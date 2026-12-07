@@ -328,6 +328,45 @@ def test_an_approval_github_interrupts_carries_on_without_making_an_issue_twice(
     assert [i.title for i in tracker.created] == ["Build store", "Build api"], "store was not created twice"
 
 
+def test_an_approval_a_deploy_cut_short_is_carried_on_by_the_next_planner_and_files_nothing_twice(world):
+    """A deploy restarts the planner while it approves a plan. The person was told nothing more was needed, so
+    the next planner finishes it as them, from the tasks already created: here the tracker made the first task
+    before the stop, and the planner never noted it."""
+    import time
+
+    from meta_harness.planner import filings, planning, plans, store
+
+    client, events, tracker, tasks = world
+    goal = _feature(client)
+    _planned(client, events, tasks, goal, [draft("store"), draft("api", ("store",))])
+    with db.connect(autocommit=True) as conn:
+        version = plans.latest(conn, goal["id"])["version"]
+        assert plans.claim_approval(conn, goal["id"], "dave", True), "the stopped planner's approval"
+    key = f"plan:{goal['id']}:{version}:store"
+    filings._start(key, REPO, goal["id"])
+    signed = provenance.Provenance(provenance.ISSUE, goal=goal["id"], filing=filings.mark(key))
+    # As the stopped approval filed it: with the goal's label, which the route gave the goal before its claim.
+    label = planning.goal_label(goal)
+    with db.connect(autocommit=True) as conn:
+        store.update(conn, goal["id"], label=label)
+    cut = asyncio.run(tracker.create_issue(REPO, "Build store", provenance.stamp("Build store.", signed), [label]))
+
+    restarted = create_app(
+        events, tracker, FakeTasks(), operator_keys={"op-key": "dave"}, service_keys={}, sweep_seconds=0,
+        titler=_no_title,
+    )  # fmt: skip
+    with TestClient(restarted):
+        for _ in range(200):
+            if client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["status"] == "active":
+                break
+            time.sleep(0.05)
+
+    assert client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["status"] == "active"
+    assert [i.title for i in tracker.created] == ["Build store", "Build api"], "each exactly once"
+    shown = client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR).json()
+    assert shown["plan"]["created"]["store"] == cut.ref and shown["approve_error"] is None
+
+
 def test_a_second_approval_while_one_runs_is_refused_and_creates_nothing_more(world):
     """On 2026-11-22 a plan of 16 new tasks became 48 issues: the approval outlasted the browser's wait, the
     operator pressed Approve twice more, and each press created every issue again. Most of the goal's work

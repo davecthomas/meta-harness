@@ -1,5 +1,5 @@
 import type { Need } from "./needActions";
-import { call, query } from "../../client";
+import { SAVES_NOTHING, call, query } from "../../client";
 import { sourceQuery, type IssueSource } from "../trackers/api";
 import type { Diagnosis, Goal, IssueLink, Page } from "../../api";
 import type { Served } from "../../said";
@@ -448,19 +448,23 @@ export const goalsApi = {
   labelIssues: (repo: string, label: string, source?: IssueSource) =>
     call<{ issues: LabelIssue[] }>(`/v1/repos/${repo}/issues` + query({ label, ...sourceQuery(source) })).then((r) => r.issues),
   // The title a goal with this description would get, saved nowhere: the New goal page shows it as its title.
-  goalTitle: (statement: string) => call<{ title: string }>("/v1/goals/title", { method: "POST", body: JSON.stringify({ statement }) }),
+  goalTitle: (statement: string) => call<{ title: string }>("/v1/goals/title", { method: "POST", body: JSON.stringify({ statement }), headers: SAVES_NOTHING }),
   // The GitHub permission the goal's issues need before it starts, from their Paths: Need objects, none when it is there.
   newGoalNeeds: (body: { labels: string[]; repos: string[]; refs: string[]; tracker?: string; tracker_settings?: Record<string, string> }) =>
-    call<{ needs: Need[] }>("/v1/goals/scope-need", { method: "POST", body: JSON.stringify(body) }).then((r) => r.needs),
+    call<{ needs: Need[] }>("/v1/goals/scope-need", { method: "POST", body: JSON.stringify(body), headers: SAVES_NOTHING }).then((r) => r.needs),
   draftGoal: (body: { labels: string[]; repos: string[]; refs: string[]; tracker?: string; tracker_settings?: Record<string, string> }) =>
-    call<GoalDraft>("/v1/goals/draft", { method: "POST", body: JSON.stringify(body) }),
+    call<GoalDraft>("/v1/goals/draft", { method: "POST", body: JSON.stringify(body), headers: SAVES_NOTHING }),
   // A title and description for the goal a specification asks for, saved nowhere: the form fills them in.
   draftFromSpec: (body: {
     spec: { name: string; text: string } | { ref: string };
     repos: string[];
     tracker?: string;
     tracker_settings?: Record<string, string>;
-  }) => call<{ title: string; statement: string; spec: string }>("/v1/goals/draft-from-spec", { method: "POST", body: JSON.stringify(body) }),
+  }) => call<{ title: string; statement: string; spec: string }>("/v1/goals/draft-from-spec", {
+    method: "POST",
+    body: JSON.stringify(body),
+    headers: SAVES_NOTHING,
+  }),
   // Cancel a goal. closeIssues: also close, as not planned, the open issues its plans created in its tracker.
   // `issues` comes back then: the refs closed, and each that could not be closed with why.
   cancelGoal: (id: string, closeIssues: boolean) =>
@@ -476,7 +480,7 @@ export const goalsApi = {
   goalAction: (id: string, action: "pause" | "resume" | "cancel" | "complete" | "reopen" | "sweep") =>
     call<unknown>(`/v1/goals/${id}/${action}`, { method: "POST" }),
   // A proposed statement for a goal, saved nowhere; and saving the one the operator accepted on a goal.
-  enrichGoal: (body: EnrichRequest) => call<GoalProposal>("/v1/goals/enrich", { method: "POST", body: JSON.stringify(body) }),
+  enrichGoal: (body: EnrichRequest) => call<GoalProposal>("/v1/goals/enrich", { method: "POST", body: JSON.stringify(body), headers: SAVES_NOTHING }),
   acceptEnrichment: (id: string, statement: string) =>
     call<Goal>(`/v1/goals/${id}/enrich/accept`, { method: "POST", body: JSON.stringify({ statement }) }),
   patchGoal: (id: string, fields: Record<string, unknown>) =>

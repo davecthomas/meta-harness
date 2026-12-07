@@ -416,6 +416,55 @@ def test_a_request_to_a_restarting_service_waits_for_it_and_arrives_once(tmp_pat
     assert len(seen) == 4, "three refused connections, then the one that arrived"
 
 
+def _cutting_edge(tmp_path, error: type[httpx.TransportError]):
+    """A local edge whose upstream drops the first request with ERROR, as a service its restart stops does."""
+    seen: list[httpx.Request] = []
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if len(seen) == 1:
+            raise error("server disconnected", request=request)
+        return httpx.Response(200, json={"title": "Exports"})
+
+    (tmp_path / "index.html").write_text("<div id=root></div>")
+    app = create_app(
+        dist=tmp_path,
+        operators={"dave@example.com"},
+        identity="dave@example.com",
+        service_key="svc-key",
+        transport=httpx.MockTransport(upstream),
+        restart_wait_seconds=5,
+    )
+    return TestClient(app), seen
+
+
+def test_a_draft_a_restart_cut_short_is_sent_again_once_the_service_is_back(tmp_path):
+    client, seen = _cutting_edge(tmp_path, httpx.RemoteProtocolError)
+
+    response = client.post("/v1/goals/draft", json={"label": "x"}, headers={"X-MH-Repeatable": "1"})
+
+    assert response.status_code == 200 and response.json() == {"title": "Exports"}
+    assert len(seen) == 2
+
+
+def test_a_change_a_restart_cut_short_is_not_sent_again_unless_it_is_marked_harmless(tmp_path):
+    client, seen = _cutting_edge(tmp_path, httpx.RemoteProtocolError)
+
+    response = client.post("/v1/goals", json={"statement": "x"})
+
+    assert response.status_code == 502 and "may or may not" in response.json()["detail"]
+    assert len(seen) == 1
+
+
+def test_a_harmless_change_that_timed_out_is_not_sent_again(tmp_path):
+    """A draft that ran out of time ran its model call: another try pays for another."""
+    client, seen = _cutting_edge(tmp_path, httpx.ReadTimeout)
+
+    response = client.post("/v1/goals/draft", json={"label": "x"}, headers={"X-MH-Repeatable": "1"})
+
+    assert response.status_code == 502 and len(seen) == 1
+
+
 def test_a_service_that_stays_down_is_a_503_saying_the_meta_harness_is_updating(tmp_path):
     client, _ = _restarting_edge(tmp_path, refusals=1000, wait=0.5)
 

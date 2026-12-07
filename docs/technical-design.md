@@ -551,7 +551,9 @@ sign-in web client must list it as an authorized JavaScript origin (`deploy/READ
 **Connections.** The edge calls the planner, task service, event service and scheduler over a private network.
 
 **When they fail.** The edge waits about 20 seconds for a restarting service. It tries again if the request never
-reached the service or is safe to repeat. Otherwise, it asks the user to check before trying again. If the planner is
+reached the service or is safe to repeat. The console marks a change that saves nothing, such as a draft, with
+`X-MH-Repeatable: 1`, and the edge sends one that a restart cut short again once the service is back; one that timed
+out it sends once, since each try can pay for a model call. Otherwise, it asks the user to check before trying again. If the planner is
 down, the edge uses its last user list. With no list, it lets nobody in. Work on the VM continues without the edge.
 
 ## Console
@@ -1138,9 +1140,15 @@ new plan.
 - Approval refuses an invalid plan. No plan can be approved or edited while a planning run is drafting the goal's
   plan. An operator can approve with review findings open.
 - Only one approval of a goal runs at a time. It renews its claim every minute, and an unrenewed claim expires after
-  15 minutes. Startup releases all claims, so **only one planner may run**.
-- Approving again skips issues already recorded. A crash after an issue is created but before it's recorded can cause
-  a duplicate. If the tracker refuses an issue, the goal stays in `planning`.
+  15 minutes. The claim keeps who approved and into which tracker. An approval runs as a task of its own, so a request
+  cut short does not stop it. A planner that stops leaves the claims of its running approvals, and the next one
+  finishes each as the person who approved it. Startup releases a claim that names nobody, so **only one planner may
+  run**.
+- Approving again skips issues already recorded. If the tracker refuses an issue, the goal stays in `planning`.
+- Every issue the planner files goes through `filings.once` (`planner/filings.py`): the plan's tasks and epic, a
+  base fix, follow-ups, a security alert and a split's parts. It records the filing's key before it asks the tracker,
+  and the issue's provenance line holds the key's mark (`filing`). A try cut between the tracker's answer and the
+  record looks for the mark among the repo's open issues, and files only when none has it.
 - Approving a plan never replaces reading an outsider's issue.
 
 **YOLO** (`planner/yolo.py`) takes the Plan page's first button (`actions.plan_decision`) as the owner, with the

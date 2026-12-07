@@ -121,6 +121,9 @@ RESTART_WAIT_SECONDS = 20.0
 PASSED_HEADERS = {"content-type", "accept", "last-event-id"}
 # cache-control: the edge sets its own (no-store), so an upstream's cannot let Firebase Hosting cache.
 DROPPED_RESPONSE_HEADERS = {"content-length", "transfer-encoding", "connection", "content-encoding", "cache-control"}
+# Marks a change the console knows is harmless to send twice, such as a draft that saves nothing: one a service's
+# restart cut short is sent again once the service is back. One that timed out is not: each try can cost a model call.
+REPEATABLE = "X-MH-Repeatable"
 
 
 USERS_PATH = "/v1/admin/users"
@@ -752,7 +755,8 @@ def create_app(
             except httpx.TransportError as err:
                 # A request that never arrived can always go again; one that may have, only if that is harmless.
                 never_arrived = isinstance(err, retrying.NOT_SENT)
-                if not never_arrived and request.method not in retrying.SAFE_METHODS:
+                cut_short = request.headers.get(REPEATABLE) == "1" and not isinstance(err, httpx.TimeoutException)
+                if not never_arrived and not cut_short and request.method not in retrying.SAFE_METHODS:
                     log.error(
                         "%s %s failed and is not safe to repeat: %s: %s",
                         request.method,

@@ -51,8 +51,8 @@ async def once(
     label: str | None = None,
 ) -> Any:
     """Files the issue KEY names, once: CREATE asks the tracker for it, with TEXT as its body. Returns the issue,
-    or the one an earlier try filed. LABEL narrows the search of the repo's open issues to the label the issue
-    carries.
+    or the open one an earlier try filed. One an earlier try filed that is closed now (a split undone, say) is
+    filed again. LABEL narrows the search of the repo's open issues to the label the issue carries.
 
     Raises:
         Unmarked: TEXT was prepared with a provenance that lacks the key's mark.
@@ -64,15 +64,17 @@ async def once(
             f"the issue for {key} has no filing mark in its provenance line, so a second try could not find it"
         )
     row = await asyncio.to_thread(_row, key)
-    if row is not None and row["ref"]:
-        return await writer.read(row["ref"])
-    if row is not None:
+    if row is None:
+        await asyncio.to_thread(_start, key, repo, goal_id)
+    elif row["ref"]:
+        filed = await writer.read(row["ref"])
+        if filed.state == "open":
+            return filed
+    else:
         for issue in await writer.list_open(repo, label):
             if _marked(getattr(issue, "body", "") or "", key):
                 await asyncio.to_thread(_filed, key, issue.ref)
                 return issue
-    else:
-        await asyncio.to_thread(_start, key, repo, goal_id)
     made = await create()
     await asyncio.to_thread(_filed, key, made.ref)
     return made
