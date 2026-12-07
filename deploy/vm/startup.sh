@@ -6,6 +6,10 @@
 # attribute mh/boot, which the deploy waits for: "running", "ok <commit>", or "failed <commit>" with
 # what happened after it (": rolled back to <commit>" when an update went back to the commit it replaced).
 exec >>/var/log/mh-boot.log 2>&1
+# One update at a time. A deploy whose SSH timed out leaves its update running here, and a second update would
+# remove the releases the first one rolls back to.
+exec 9>/run/mh-update.lock
+flock 9
 echo "[startup] $(date -u +%FT%TZ)"
 MD=http://metadata.google.internal/computeMetadata/v1/instance
 H="Metadata-Flavor: Google"
@@ -32,9 +36,15 @@ git config --system --get-all safe.directory 2>/dev/null | grep -qx /opt/meta-ha
 if [ ! -d /opt/meta-harness/.git ]; then
   git clone -q https://github.com/davecthomas/meta-harness.git /opt/meta-harness
 fi
-# The commit being replaced, so an update restarts only what changed since it.
+# The commit being replaced, so an update restarts only what changed since it, and rolls back to it: the one
+# whose release the units run. The clone names a commit that never ran when an update failed before its rollback
+# was set; it is the running one only on a VM from before releases.
 export MH_PREVIOUS_COMMIT
-MH_PREVIOUS_COMMIT=$(git -C /opt/meta-harness rev-parse HEAD 2>/dev/null || true)
+if [ -L /opt/meta-harness-current ]; then
+  MH_PREVIOUS_COMMIT=$(basename "$(readlink -f /opt/meta-harness-current)")
+else
+  MH_PREVIOUS_COMMIT=$(git -C /opt/meta-harness rev-parse HEAD 2>/dev/null || true)
+fi
 if ! git -C /opt/meta-harness fetch -q origin "$REF"; then
   echo "[startup] could not fetch $REF"
   report "failed $REF"

@@ -6,8 +6,10 @@ curl answers /health for every port except the one a test marks broken. The brok
 fails only while the new commit is checked out, as a service whose new code cannot start would.
 """
 
+import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -54,10 +56,16 @@ sudo() {
       # The update passes when the worker started, so a proxy retired after it stays.
       [ "${8:-0}" -gt 1000000000 ] || echo "retire without the worker's start" >>"$CALLS"
       echo "retire egress" >>"$CALLS"; [ -z "${RETIRE_FAILS:-}" ] ;;
+    # A release is a real worktree of the test's clone.
+    *" git "* | *" touch "*) shift 3; "$@" ;;
+    *poetry*) echo "gateway deps $(git -C "$GW" rev-parse HEAD)" >>"$CALLS" ;;
+    *"uv sync"*) echo "deps $(git -C "$MH" rev-parse HEAD)" >>"$CALLS"; [ -z "${UV_FAILS:-}" ] ;;
     *) echo "deps $(git -C "$MH" rev-parse HEAD)" >>"$CALLS" ;;
   esac
 }
-install() { :; }
+trust() { echo "trust $1" >>"$CALLS"; }
+distrust() { echo "distrust $1" >>"$CALLS"; }
+install() { if [ "$1" = -d ]; then mkdir -p "${@: -1}"; fi; }
 chown() { :; }
 systemctl() {
   case "$1" in
@@ -83,11 +91,31 @@ curl() {
 """
 
 
-def _update(tmp_path: Path, broken_port: str, broken_always: bool = False) -> tuple[int, list[str], str, str, str]:
-    """Runs update_services for the commit after PREVIOUS, with the ERR trap boot.sh sets."""
+def _releases(tmp_path: Path) -> str:
+    """Where a test's releases and the link to the running one go."""
+    return f"RELEASES={tmp_path / 'releases'} CURRENT={tmp_path / 'current'}"
+
+
+def _ready_release(tmp_path: Path, commit: str) -> Path:
+    """A release of COMMIT whose environment is installed."""
+    release = tmp_path / "releases" / commit
+    release.mkdir(parents=True)
+    (release / ".mh-release-ready").touch()
+    return release
+
+
+def _update(
+    tmp_path: Path, broken_port: str, broken_always: bool = False, releases: bool = False, extra: str = ""
+) -> tuple[int, list[str], str, str, str]:
+    """Runs update_services for the commit after PREVIOUS, with the ERR trap boot.sh sets. RELEASES: both commits
+    have a release, and the link points at the previous one, as once the deploy has releases. EXTRA: more
+    stand-ins."""
     mh, gw = tmp_path / "mh", tmp_path / "gw"
     previous, new = _repo(mh, 2)
     _repo(gw, 1)
+    if releases:
+        (tmp_path / "current").symlink_to(_ready_release(tmp_path, previous))
+        _ready_release(tmp_path, new)
     calls = tmp_path / "calls"
     calls.touch()
     (tmp_path / "expected").write_text(EXPECTED)
@@ -96,11 +124,13 @@ def _update(tmp_path: Path, broken_port: str, broken_always: bool = False) -> tu
     script = f"""
 set -eEuo pipefail
 MH={mh} GW={gw} PREVIOUS={previous} NEW={new} CALLS={calls} BROKEN_PORT={broken_port} BROKEN_ALWAYS={"yes" if broken_always else ""}
+{_releases(tmp_path)} REL={tmp_path / "releases" / new}
 EXPECTED={tmp_path / "expected"} RUNNING_IMAGE={tmp_path / "image"} RUNNING_ENV={tmp_path / "env"}
 GW_PREVIOUS=$(git -C "$GW" rev-parse HEAD)
 HEALTH_TRIES=2
 source {SERVICES}
 {STUBS}
+{extra}
 trap rollback ERR
 update_services
 """
@@ -144,6 +174,156 @@ def test_a_service_that_fails_its_health_check_rolls_the_update_back(tmp_path):
     assert not any("mh-scheduler" in c or "mh-worker" in c for c in calls)
 
 
+def test_a_rollback_to_a_kept_release_moves_the_link_back_and_installs_nothing(tmp_path):
+    code, calls, head, previous, _new = _update(tmp_path, broken_port="8303", releases=True)
+
+    assert code == 3
+    assert head == previous, "the clone matches what runs"
+    assert (tmp_path / "current").resolve() == (tmp_path / "releases" / previous).resolve()
+    assert f"deps {previous}" not in calls, "the kept release has its environment"
+    restarts = [c for c in calls if c.startswith("restart mh-")]
+    assert restarts[3:] == [f"restart {u} {previous}" for u in ("mh-events", "mh-tasks", "mh-planner")]
+
+
+def test_an_update_moves_the_link_to_its_release_after_the_migrations(tmp_path):
+    code, calls, _head, _previous, new = _update(tmp_path, broken_port="none", releases=True)
+
+    assert code == 0
+    assert (tmp_path / "current").resolve() == (tmp_path / "releases" / new).resolve()
+    services = SERVICES.read_text()
+    update = services[services.index("update_services() {") :]
+    assert update.index("apply_migrations") < update.index('use_release "$REL"') < update.index("restart mh-images")
+
+
+def test_a_rollback_whose_release_cannot_be_made_stops_and_marks_nothing_ready(tmp_path):
+    """Its release is gone and its environment fails to install: a rollback runs without errexit, and once
+    marked a half-made release ready, which every later deploy to that commit reused."""
+    code, _calls, _head, previous, _new = _update(
+        tmp_path, broken_port="8303", extra="runs_from_releases() { return 0; }\nUV_FAILS=1"
+    )
+
+    assert code == 4, "a service may be down: the startup script hears so"
+    assert not (tmp_path / "releases" / previous / ".mh-release-ready").exists()
+
+
+def test_a_rollback_to_a_commit_from_before_releases_runs_it_from_the_clone(tmp_path):
+    code, calls, _head, previous, _new = _update(tmp_path, broken_port="8303")
+
+    assert code == 3
+    assert f"deps {previous}" in calls, "the clone's environment is installed for the commit it goes back to"
+    assert not os.path.lexists(tmp_path / "current"), "no link names the failed release"
+
+
+def _bash(tmp_path: Path, mh: Path, body: str, previous: str = "") -> tuple[subprocess.CompletedProcess, list[str]]:
+    """Runs BODY with services.sh, its stand-ins and the test's releases."""
+    calls = tmp_path / "calls"
+    calls.touch()
+    script = f"""
+set -eEuo pipefail
+MH={mh} GW={mh} PREVIOUS={previous} CALLS={calls} {_releases(tmp_path)}
+source {SERVICES}
+{STUBS}
+{body}
+"""
+    run = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    return run, calls.read_text().splitlines()
+
+
+def test_a_release_is_a_worktree_of_the_clone_made_once_per_commit(tmp_path):
+    mh = tmp_path / "mh"
+    _previous, new = _repo(mh, 2)
+    release = tmp_path / "releases" / new
+
+    run, calls = _bash(tmp_path, mh, f"REL={release}; prepare_release; prepare_release")
+
+    assert run.returncode == 0, run.stderr
+    assert (release / ".git").is_file(), "a worktree, so git in it reads the clone's remote"
+    assert (release / "app.py").read_text() == "version = 1\n"
+    assert (release / ".mh-release-ready").is_file()
+    assert calls.count(f"deps {new}") == 1, "its environment is installed once"
+    assert f"trust {release}" in calls
+    assert f"the release {release} is ready" in run.stdout
+
+
+def test_a_release_a_failed_try_left_half_made_is_made_again(tmp_path):
+    mh = tmp_path / "mh"
+    _previous, new = _repo(mh, 2)
+    release = tmp_path / "releases" / new
+    release.mkdir(parents=True)
+    (release / "left-over").write_text("x")
+
+    run, _calls = _bash(tmp_path, mh, f"REL={release}; prepare_release")
+
+    assert run.returncode == 0, run.stderr
+    assert not (release / "left-over").exists()
+    assert (release / ".mh-release-ready").is_file()
+
+
+def test_a_release_whose_environment_fails_is_never_marked_ready_even_without_errexit(tmp_path):
+    mh = tmp_path / "mh"
+    _previous, new = _repo(mh, 2)
+    release = tmp_path / "releases" / new
+
+    run, _calls = _bash(tmp_path, mh, f"REL={release}; UV_FAILS=1; set +e; prepare_release; echo made=$?")
+
+    assert "made=1" in run.stdout, run.stderr
+    assert not (release / ".mh-release-ready").exists()
+
+
+def test_the_running_commit_is_the_one_the_link_names(tmp_path):
+    mh = tmp_path / "mh"
+    previous, _new = _repo(mh, 2)
+
+    before, _ = _bash(tmp_path, mh, "running_commit || echo none")
+    (tmp_path / "current").symlink_to(_ready_release(tmp_path, previous))
+    after, _ = _bash(tmp_path, mh, "running_commit")
+
+    assert before.stdout.strip() == "none", "before releases, boot.sh keeps the commit the startup script names"
+    assert after.stdout.strip() == previous
+    boot = (ROOT / "deploy" / "vm" / "boot.sh").read_text()
+    assert "PREVIOUS=$(running_commit) || PREVIOUS=${MH_PREVIOUS_COMMIT:-}" in boot
+
+
+def test_use_release_points_the_link_at_it_and_moves_it_later(tmp_path):
+    mh = tmp_path / "mh"
+    previous, new = _repo(mh, 2)
+    first, second = _ready_release(tmp_path, previous), _ready_release(tmp_path, new)
+
+    run, _calls = _bash(tmp_path, mh, f"use_release {first}; use_release {second}")
+
+    assert run.returncode == 0, run.stderr
+    assert (tmp_path / "current").resolve() == second.resolve()
+    assert not (tmp_path / "current.new").exists()
+
+
+def test_pruning_keeps_the_running_release_and_the_one_it_replaced(tmp_path):
+    mh = tmp_path / "mh"
+    oldest, previous, new = _repo(mh, 3)
+    for commit in (oldest, previous, new):
+        _ready_release(tmp_path, commit)
+    (tmp_path / "current").symlink_to(tmp_path / "releases" / new)
+
+    run, calls = _bash(tmp_path, mh, "prune_releases", previous=previous)
+
+    assert run.returncode == 0, run.stderr
+    assert sorted(p.name for p in (tmp_path / "releases").iterdir()) == sorted([previous, new])
+    assert f"distrust {tmp_path / 'releases' / oldest}" in calls
+
+
+def test_pruning_with_no_previous_commit_keeps_the_newest_other_release(tmp_path):
+    mh = tmp_path / "mh"
+    oldest, previous, new = _repo(mh, 3)
+    for age, commit in ((300, oldest), (200, previous), (100, new)):
+        release = _ready_release(tmp_path, commit)
+        os.utime(release, (time.time() - age, time.time() - age))
+    (tmp_path / "current").symlink_to(tmp_path / "releases" / new)
+
+    run, _calls = _bash(tmp_path, mh, "prune_releases")
+
+    assert run.returncode == 0, run.stderr
+    assert sorted(p.name for p in (tmp_path / "releases").iterdir()) == sorted([previous, new])
+
+
 def test_a_rollback_that_cannot_make_the_service_healthy_says_so(tmp_path):
     code, _calls, head, previous, _new = _update(tmp_path, broken_port="8303", broken_always=True)
 
@@ -179,6 +359,14 @@ def test_boot_sets_the_rollback_trap_for_an_update_only():
     assert 'report "failed $REF: rolled back to $MH_PREVIOUS_COMMIT"' in startup
 
 
+def test_one_update_runs_at_a_time_and_it_replaces_the_commit_the_link_names():
+    """A deploy whose SSH timed out left its update running, and a second update removed the first one's releases.
+    An update that failed before its rollback was set left the clone on a commit that never ran."""
+    startup = (ROOT / "deploy" / "vm" / "startup.sh").read_text()
+    assert startup.index("flock 9") < startup.index("fetch -q origin")
+    assert startup.index("readlink -f /opt/meta-harness-current") < startup.index("checkout -q -f FETCH_HEAD")
+
+
 EXPECTED = "image=sha256:new\nEGRESS_ALLOW=github.com:443\nCONTROL_ALLOW=mh-sandbox-*:8090\n"
 PROXY_ENV = "PATH=/bin\nEGRESS_ALLOW=github.com:443\nCONTROL_ALLOW=mh-sandbox-*:8090\n"
 
@@ -198,6 +386,7 @@ def _egress_update(
     script = f"""
 set -eEuo pipefail
 MH={mh} GW={gw} PREVIOUS={previous} NEW={new} CALLS={calls} BROKEN_PORT=none BROKEN_ALWAYS=
+{_releases(tmp_path)} REL={tmp_path / "releases" / new}
 EXPECTED={tmp_path / "expected"} RUNNING_IMAGE={tmp_path / "image"} RUNNING_ENV={tmp_path / "env"}
 PROXY_RUNNING={proxy_running}
 GW_PREVIOUS=$(git -C "$GW" rev-parse HEAD)
@@ -299,7 +488,7 @@ def test_a_retire_that_fails_leaves_the_update_healthy(tmp_path):
     calls = tmp_path / "calls"
     script = f"""
 set -eEuo pipefail
-MH={mh} GW={gw} CALLS={calls} RETIRE_FAILS=yes
+MH={mh} GW={gw} CALLS={calls} RETIRE_FAILS=yes REL={mh}
 source {SERVICES}
 {STUBS}
 trap 'echo trapped; exit 9' ERR

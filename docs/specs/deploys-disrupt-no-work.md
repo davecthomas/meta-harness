@@ -1,6 +1,6 @@
 # Deploys disrupt no work
 
-Status: asked for by the owner on 2026-12-07, as a first principle. Steps 1 and 2 are built.
+Status: asked for by the owner on 2026-12-07, as a first principle. Steps 1 to 3 are built.
 
 ## Requirements
 
@@ -45,10 +45,10 @@ reconnects.
 
 ## Design
 
-- **A release per commit.** The VM checks out each commit in `/opt/meta-harness/releases/<commit>` with its own
-  venv. `/opt/meta-harness/current` links to the running one, and each unit runs from that link. A process
+- **A release per commit.** The VM checks out each commit in `/opt/meta-harness-releases/<commit>` with its own
+  venv. `/opt/meta-harness-current` links to the running one, and each unit runs from that link. A process
   keeps the tree it started from until it restarts, so old code never reads new files. A boot that fails before
-  the link moves leaves the running release as it was. The VM keeps the two newest releases.
+  the link moves leaves the running release as it was. The VM keeps the running release and the one it replaced.
 - **Drain before stop.** The worker stops polling and gives its activities time to finish, under a longer
   `TimeoutStopSec`. An activity cut by a stop spends no try: one shared wrapper reads `WorkerShutdown` for
   every activity. A unit that only needs another one to have run says `Wants=`, so a restart of the images

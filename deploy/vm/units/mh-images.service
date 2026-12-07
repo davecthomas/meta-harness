@@ -7,11 +7,12 @@ Requires=docker.service
 Type=oneshot
 RemainAfterExit=yes
 User=mh
-WorkingDirectory=/opt/meta-harness/samples/temporal-run-task
+WorkingDirectory=/opt/meta-harness-current/samples/temporal-run-task
 EnvironmentFile=/etc/meta-harness/env
 ExecStart=/usr/bin/make images UV=/usr/local/bin/uv
 # The planner cannot use Docker, so each built image's programs are written where it reads them.
-ExecStartPost=/opt/meta-harness/.venv/bin/python -m meta_harness.config.programs
+# The release's own path, not the link's (mh-worker.service says why).
+ExecStartPost=/bin/sh -c 'exec "$$(cd -P ../.. && pwd)/.venv/bin/python" -m meta_harness.config.programs'
 
 [Install]
 WantedBy=multi-user.target

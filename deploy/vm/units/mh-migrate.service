@@ -7,10 +7,10 @@ Requires=mh-postgres.service
 Type=oneshot
 RemainAfterExit=yes
 User=mh
-WorkingDirectory=/opt/meta-harness
+WorkingDirectory=/opt/meta-harness-current
 EnvironmentFile=/etc/meta-harness/env
 # Postgres may still be starting: try for a minute.
-ExecStart=/bin/bash -c 'for i in $(seq 1 30); do /opt/meta-harness/.venv/bin/mh migrate && exit 0; sleep 2; done; exit 1'
+ExecStart=/bin/bash -c 'for i in $(seq 1 30); do /opt/meta-harness-current/.venv/bin/mh migrate && exit 0; sleep 2; done; exit 1'
 
 [Install]
 WantedBy=multi-user.target

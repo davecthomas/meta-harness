@@ -2736,6 +2736,18 @@ A normal deploy updates the VM by running `boot.sh` over SSH. Postgres, Temporal
 3. Restart the event service, task service, planner, scheduler and worker, one at a time. Each must be healthy within
    60 seconds.
 
+**Releases.** Each commit runs from a release of its own, `/opt/meta-harness-releases/<commit>`: a worktree of the
+clone at `/opt/meta-harness`, with its own virtual environment. The units start from `/opt/meta-harness-current`, a
+link to the running release. A process keeps the tree it started from until it restarts, so old code never reads a
+new commit's files. An update makes the release first and moves the link once its migrations ran, before it
+restarts anything, so an update that fails earlier leaves the running release as it was. A release is marked ready
+only once its environment installed in full. The commit an update replaces, and rolls back to, is the one the link
+names. The worker and the images unit start Python from the release's own path: Python finds its packages through
+the path it was started by. Each release is in git's `safe.directory`, so System health can read its origin
+remote. An update keeps the running release and the one it replaced, and removes the rest
+(`deploy/vm/services.sh`). A command run by hand on the VM runs from `/opt/meta-harness-current`: the clone's own
+environment is no longer updated.
+
 **When a deploy replaces the egress proxy.** Once the worker has restarted, `update_services` restarts `mh-egress`
 when the proxy code (`samples/temporal-run-task/egress-proxy`), its unit or `samples/temporal-run-task/Makefile`
 (which holds `EGRESS_ALLOW` and the image name) changed. `start_egress` in `stack.sh` then compares the running proxy
@@ -2758,8 +2770,10 @@ deploy reads the running proxy's image ID and settings and compares them with th
 the update, the log names each setting that differs, and the rollback runs. Restarting a stopped proxy is not part of
 the update.
 
-**Rollback:** once `boot.sh` sets its rollback trap, a failed step restores the earlier Muxxy and gateway commits,
-dependencies and units. It then restarts what the update restarted (`deploy/vm/services.sh`).
+**Rollback:** once `boot.sh` sets its rollback trap, a failed step puts back the earlier gateway commit and its
+dependencies, points the link back at the earlier release and installs its units. It then restarts what the update
+restarted (`deploy/vm/services.sh`). The update kept that release, so the rollback installs nothing for it. A commit
+from before releases runs from the clone again, with its dependencies installed there.
 
 - The database schema, environment file and App key files don't go back. Old code must work with them.
 - A full boot has no rollback. After a rollback, the deploy still fails. VM metadata still names the failed commit, so

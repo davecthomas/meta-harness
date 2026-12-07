@@ -13,7 +13,9 @@
 # The VM runs what a developer's machine runs: Postgres, the Temporal dev server (its history in a
 # file on the disk), Redis for run grants, the HTTP Gateway, the event service, task service, planner
 # and scheduler, the run worker, its per-run sandboxes and the egress proxy. Each is a systemd unit
-# from deploy/vm/units, so it restarts after a crash or a reboot. Secrets come from Secret Manager into
+# from deploy/vm/units, so it restarts after a crash or a reboot. Each commit runs from a release of its own,
+# /opt/meta-harness-releases/<commit>, with its own virtual environment, and the units start from the link
+# /opt/meta-harness-current (services.sh): a process keeps the tree it started from until it restarts. Secrets come from Secret Manager into
 # /etc/meta-harness/env, readable by root and the mh user only. Everything that must outlive the VM
 # is under /var/lib/meta-harness, the data disk the startup script mounted.
 
@@ -125,6 +127,8 @@ PREVIOUS=${MH_PREVIOUS_COMMIT:-}
 GW_PREVIOUS=$(git -C "$GW" rev-parse HEAD 2>/dev/null || true)
 # shellcheck source=deploy/vm/services.sh
 source "$(dirname "${BASH_SOURCE[0]}")/services.sh"
+# The commit the units run, once they run from releases: the clone's can be one that never ran.
+PREVIOUS=$(running_commit) || PREVIOUS=${MH_PREVIOUS_COMMIT:-}
 # From here on, a failed update goes back to the commit it replaced. A boot has nothing to go back to.
 [ "$MODE" = boot ] || trap rollback ERR
 
@@ -143,6 +147,7 @@ checkout() {
   chown -R mh:mh "$dir"
 }
 checkout "$MH" https://github.com/davecthomas/meta-harness.git "$REF"
+REL=$(release_dir "$(git -C "$MH" rev-parse HEAD)")
 # The HTTP Gateway runs with the provider keys, and none of this repo's checks covers its code. So the VM runs
 # the one commit of it this checkout names (deploy/vm/gateway.ref, which only an operator's merge changes),
 # never whatever its main holds today.
@@ -308,6 +313,11 @@ log "host firewall"
 "$MH/deploy/vm/host-firewall.sh"
 
 log "systemd units"
+# A boot starts every unit on this commit's release. An update moves the link once its migrations ran
+# (update_services); the first update to releases has no link yet, and the new units need one.
+if [ "$MODE" = boot ] || [ ! -L "$CURRENT" ]; then
+  use_release "$REL"
+fi
 install_units
 systemctl enable mh-postgres mh-temporal mh-gateway mh-images mh-egress mh-migrate \
   mh-events mh-tasks mh-planner mh-scheduler mh-worker
@@ -321,6 +331,7 @@ if [ "$MODE" = boot ]; then
   drained=
   for try in $(seq 1 30); do bash "$MH/deploy/vm/drain.sh" off && { drained=1; break; }; sleep 5; done
   [ -n "$drained" ] || log "could not end the drain: run deploy/vm/drain.sh off once the scheduler is up"
+  prune_releases || log "could not remove the old releases: the next update tries again"
 else
   update_services
 fi
