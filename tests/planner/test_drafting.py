@@ -145,3 +145,21 @@ def test_a_projects_labels_are_counted_with_no_repo_and_marked_as_every_repos():
         ("mh", 1, 1, ["g-1"]),
     ]
     assert all(r["repos"] == {} and r["everywhere"] is True for r in rows)
+
+
+async def test_a_drafted_goals_words_and_a_models_title_go_through_the_writing_pass(monkeypatch):
+    from meta_harness.run_service import writing
+
+    seen: list[str] = []
+
+    async def check_all(texts, transport=None, **how):
+        seen.extend(texts)
+        return [writing.Outcome(text=t.replace("every", "each"), before=t, kept=True) for t in texts]
+
+    monkeypatch.setattr(writing, "check_all", check_all)
+    transport, _ = _gateway(monkeypatch, {"data": DRAFTED, "finish_reason": "complete", "usd_cost": "0"})
+    draft = await drafting.draft_goal("bug", [_issue("o/a", 1, ["bug"])], transport=transport)
+    assert (draft.title, draft.statement, draft.theme) == ("Fix the bugs", "Close each bug.", "All bugs.")
+    transport, _ = _gateway(monkeypatch, {"data": {"title": "Fix every save"}, "finish_reason": "complete"})
+    assert (await drafting.title_goal("Saves fail.", transport=transport)).title == "Fix each save"
+    assert seen == ["Fix the bugs", "Close every bug.", "All bugs.", "Fix every save"]

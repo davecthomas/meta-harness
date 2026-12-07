@@ -549,14 +549,17 @@ async def publish(request: PublishRequest) -> PublishResult:
 
         return await asyncio.to_thread(ask) or await review_passed(request.task_id, request.goal_id, change.digest)
 
-    message = _commit_message(request)
+    # The commit's subject is the pull request's title as posted: the same words, and nothing in it that
+    # closes an issue or names a person by itself.
+    title = await _sealed(request.title, outbound.TITLE)
+    message = _commit_message(request, str(title))
     try:
         published = await code_host.publish(
             repo=request.repo,
             workspace=workspace,
             git_dir=sandbox.git_dir_for(ref, request.run_id),
             branch=request.branch or await _task_branch(request, ref),
-            title=await _sealed(request.title, outbound.TITLE),
+            title=title,
             body=body,
             commit_message=message,
             pr_record=sandbox.task_dir_for(ref) / "pull-request.md",
@@ -771,10 +774,11 @@ async def _task_branch(request: PublishRequest, ref: str) -> str:
     return old if exists else name
 
 
-def _commit_message(request: PublishRequest) -> str:
+def _commit_message(request: PublishRequest, title: str | None = None) -> str:
     """The commit's message: the title, the run, the issue it closes, and the provenance as git trailers: the
-    run's issue from its record, then the version, goal, task, run, model and round."""
-    message = f"{request.title}\n\nRun {request.run_id} on {request.candidate}." + (
+    run's issue from its record, then the version, goal, task, run, model and round. title: the pull request's
+    title as the outbound pipeline prepared it; the request's own when not given."""
+    message = f"{title or request.title}\n\nRun {request.run_id} on {request.candidate}." + (
         f"\n\nCloses {request.ticket}" if request.ticket else ""
     )
     if key := run_provenance.jira_key(request.provenance):

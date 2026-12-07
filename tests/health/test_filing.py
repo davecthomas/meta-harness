@@ -160,7 +160,7 @@ def offline(monkeypatch):
     """No writing pass, the task policy's redaction off, and a gateway address the fake answers at."""
     passed: list[str] = []
 
-    async def check_all(texts, transport=None):
+    async def check_all(texts, transport=None, **how):
         passed.extend(texts)
         return [None for _ in texts]
 
@@ -237,7 +237,8 @@ def test_a_suggested_defect_is_filed_once_drafted_by_the_model_with_redaction_fo
     assert "`src/meta_harness/planner/updates.py:42`" in body and "g-073fb2a27c1c" in body
     # Redaction forced on, though the task policy has it off; the body went through the writing pass.
     assert TOKEN not in body and "[redacted]" in body
-    assert any("## Problem" in text for text in offline) and title not in offline
+    # The model's title goes through the writing pass too: it names the issue.
+    assert any("## Problem" in text for text in offline) and title in offline
     assert body.rstrip().splitlines()[-1].startswith("Provenance:")
     row = store.one(conn, "sig-loud", NOW)
     assert (row["state"], row["issue"]["ref"], row["issue"]["missing"]) == (rules.FILED, "jira:VL-100", False)

@@ -713,7 +713,7 @@ def create_app(
         with app.state.pool.connection() as conn:
             task = visible(store.get(conn, task_id), who)
         with inbound.reading("the task's events", "Reload to try again"):
-            recorded = events.read(0, 5000, task_id=task_id, event_type=",".join(reviews.REVIEW_EVENT_TYPES))["events"]
+            recorded = events.read(0, 5000, task_id=task_id, event_type=",".join(reviews.SHOWN_EVENT_TYPES))["events"]
         return {"task_id": task_id, "rounds": reviews.rounds(task, recorded)}
 
     @app.get("/v1/performance")

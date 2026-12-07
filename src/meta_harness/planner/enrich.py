@@ -248,8 +248,8 @@ async def propose(known: Known, transport: httpx.AsyncBaseTransport | None = Non
     questions = [" ".join(str(q).split()) for q in raw_questions]
     questions = [q for q in questions if q][:MAX_QUESTIONS]
     # Shown on the console and posted nowhere, and still model-written text for a person to read.
-    body = outbound.Context(outbound.OWN, outbound.BODY, outbound.GENERATED)
-    line = outbound.Context(outbound.OWN, outbound.COMMENT, outbound.GENERATED)
+    body = outbound.for_console(outbound.BODY)
+    line = outbound.for_console()
     texts = [(statement, body)]
     texts += [(text, line) for item in added for text in (item["what"], item["why"])]
     texts += [(q, line) for q in questions]

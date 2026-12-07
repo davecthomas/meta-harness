@@ -71,7 +71,7 @@ def offline(monkeypatch, conn):
     policy's max_goal_usd against it."""
     passed: list[str] = []
 
-    async def check_all(texts, transport=None):
+    async def check_all(texts, transport=None, **how):
         passed.extend(texts)
         return [None for _ in texts]
 

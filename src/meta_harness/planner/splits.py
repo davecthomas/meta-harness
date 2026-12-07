@@ -14,6 +14,7 @@ A person may take a split back (undo_split.py). Whether a split issue offers tha
 say, is decided here once (`undo_offer`, `part_stands`), for the Board and the route alike.
 """
 
+import asyncio
 import json
 import logging
 import re
@@ -398,13 +399,19 @@ async def draft(
             f"the model drafted {len(parts)} parts, more than the {most} one issue may become. Try Split again, "
             "or raise the planner's Most tasks from one issue setting"
         )
-    for part in parts:
-        title = " ".join(str(part.get("title") or "").split())[:200]
+    parts = [p for p in parts if " ".join(str(p.get("title") or "").split())]
+    # The operator reads the parts before they are filed: each title and each part's own words go through the
+    # writing pass here. The lines composed around them (paths, checks, Split from) are fixed and stay exact.
+    titles, whats, outcomes = await asyncio.gather(
+        outbound.plain([" ".join(str(p.get("title") or "").split())[:200] for p in parts], outbound.TITLE),
+        outbound.plain([str(p.get("what") or "") for p in parts], outbound.BODY, outbound.ENGINEER),
+        outbound.plain([str(p.get("outcome") or "") for p in parts], outbound.BODY, outbound.ENGINEER),
+    )
+    for part, title, what, outcome in zip(parts, titles, whats, outcomes, strict=True):
         paths = [str(p).strip() for p in part.get("paths") or [] if str(p).strip()] or issue.paths
         checks = [str(c).strip() for c in part.get("checks") or [] if str(c).strip()] or issue.checks
-        if title:
-            text = compose(str(part.get("what") or ""), str(part.get("outcome") or ""), paths, checks, issue.ref)
-            drafts.append({"title": title, "body": text})
+        text = compose(str(what).strip(), str(outcome).strip(), paths, checks, issue.ref)
+        drafts.append({"title": str(title).strip(), "body": text})
     if not drafts:
         raise SplitError("the model drafted no parts. Try Split again, or run the issue as one")
     return drafts, model, str(result.get("usd_cost") or "0")
