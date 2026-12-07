@@ -1834,6 +1834,11 @@ it closes the task. Closing it without a merge cancels the task.
   goal. Muxxy starts no fix unasked, since a dependency's fix can break a build. The two kinds are read apart: a kind
   the GitHub App lacks the grant for is logged with the grant to give, and the other kind is still filed. A refused
   token request that names no missing grant is an outage, reported and read again the next day.
+  A missing setting is raised as a setting error that is also its system's error: `code_hosts.GrantMissing`
+  (a `CodeHostError`, raised wherever the GitHub App is refused for a permission it lacks) and
+  `trackers.TrackerSettingError` (a `TrackerError`: a Jira goal with no project, a pick-up status its
+  workflow cannot reach, an assignee Jira cannot assign). System health shows each as setup, and every
+  caller that goes on past a failed call to that system goes on past it.
 
 [Deployment](#deployment) covers versions and Temporal patches.
 
@@ -2383,8 +2388,10 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   `high.spread` tasks or goals in the last day (3), or went `high.hours` hours with no hour free of it (6), or while
   a line marked `defect` named a task in the last day, which it stopped. One the setting lines made high falls only
   after a day under all of them, so it never flaps.
-  A `setup` call also names where it is fixed, `extra={"problem": "setup", "fix_at": ...}`: `config:<kind>` (a
-  console settings page), `github_app` (the GitHub App's permissions page) or an https address outside Muxxy.
+  A setup problem names where it is fixed: the `SettingError` the line carries says first
+  (`SettingError.fix_at`), then its call, `extra={"problem": "setup", "fix_at": ...}`. The place is
+  `config:<kind>` (a console settings page), `github_app` (the GitHub App's permissions page) or an https
+  address outside Muxxy.
   Version 4 of `service_problem` carries it, the row keeps it in `health_problem.fix_at`, and the card draws one
   button for it, first and recommended (`health/destination.py`). A setup problem that names none keeps its card.
   The sysadmin's settings for it are the `system_health` configuration kind, and its model is the `health_issue` job.

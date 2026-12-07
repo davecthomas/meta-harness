@@ -142,3 +142,47 @@ def test_every_service_installs_both_translators():
     assert errors.MuxxyError in _client().app.exception_handlers
     worker = (SRC / "run_service" / "worker.py").read_text(encoding="utf-8")
     assert "ErrorsInterceptor()" in worker
+
+
+def test_a_missing_setting_is_setup_with_its_place_and_still_caught_where_its_system_is():
+    """A missing GitHub App grant or Jira project is a setting (docs/specs/no-plan-no-start.md): System health
+    shows it as setup with where it is fixed, and every caller of the code host or the tracker still goes on past
+    it, since it is a CodeHostError or a TrackerError too."""
+    from meta_harness.code_hosts import CodeHostError, GrantMissing
+    from meta_harness.trackers import TrackerError, TrackerSettingError
+
+    grant = GrantMissing("GitHub answered 422", {"security_events": "read"})
+    assert isinstance(grant, CodeHostError) and grant.retryable is False
+    assert (problems.mark(_record(grant)), problems.fix_at(_record(grant))) == ("setup", "github_app")
+    project = TrackerSettingError("no Jira project is named", fix_at="config:trackers")
+    assert isinstance(project, TrackerError) and grant.kind == project.kind == errors.SETTING
+    assert problems.fix_at(_record(project)) == "config:trackers"
+    # The error decides, so a catch-all that names setup still shows an outage and a code mistake as they are.
+    assert problems.mark(_record(errors.OutsideError("No answer."), extra={"problem": "setup"})) == "outside"
+    assert problems.mark(_record(KeyError("plan"), extra={"problem": "setup"})) == "defect"
+    assert problems.fix_at(_record(KeyError("plan"), extra={"problem": "setup", "fix_at": "github_app"})) is None
+
+
+@pytest.mark.parametrize(
+    "status, said, missing",
+    [
+        (
+            422,
+            'GitHub POST /app/installations/9/access_tokens answered 422: {"message":"The permissions requested '
+            'are not granted to this installation."}',
+            True,
+        ),
+        (403, 'GitHub GET answered 403: {"message":"Resource not accessible by integration"}', True),
+        (403, 'GitHub GET answered 403: {"message":"API rate limit exceeded; not accessible by integration"}', False),
+        (502, "GitHub GET answered 502", False),
+    ],
+)
+def test_the_app_lacking_a_permission_is_a_missing_grant_and_anything_else_a_code_host_failure(status, said, missing):
+    from meta_harness.code_hosts import GrantMissing
+    from meta_harness.code_hosts.github import app_failed
+    from meta_harness.github_app import GitHubAppError
+
+    found = app_failed(GitHubAppError(said, retryable=status == 502, status=status), {"security_events": "read"})
+    assert isinstance(found, GrantMissing) is missing
+    if missing:
+        assert "security_events: read" in str(found) and found.fix_at == "github_app"

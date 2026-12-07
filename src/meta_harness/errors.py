@@ -99,6 +99,9 @@ class SettingError(MuxxyError):
     answers_with = 409
     marks = "setup"
     retried = False
+    # Where the setting is fixed, for Muxxy Health's button (problems.FIX_AT): config:<name>, github_app or a link.
+    # None when the error's text says where. A class sets it, or an error for one setting sets its own.
+    fix_at: str | None = None
 
 
 class OutsideError(MuxxyError):
@@ -143,10 +146,16 @@ async def answer(request: Request, err: Exception) -> JSONResponse:
     )
 
 
-def problem_of(record: logging.LogRecord) -> str | None:
-    """The mark of the family's error a log record carries, as its exception or as one of its values."""
+def carried(record: logging.LogRecord) -> MuxxyError | None:
+    """The family's error a log record carries, as its exception or as one of its values."""
     found = record.exc_info[1] if isinstance(record.exc_info, tuple) else None
     if not isinstance(found, MuxxyError):
         args = record.args if isinstance(record.args, tuple) else ()
         found = next((a for a in args if isinstance(a, MuxxyError)), None)
+    return found
+
+
+def problem_of(record: logging.LogRecord) -> str | None:
+    """The kind Muxxy Health gives a log record from the family's error it carries, or None when it carries none."""
+    found = carried(record)
     return found.marks if found is not None else None

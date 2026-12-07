@@ -56,6 +56,8 @@ from meta_harness.github_app import GitHubAppError, GitHubApps, git_auth_env
 from meta_harness.run_service.provenance import Provenance, commit_message, stamp
 from meta_harness.code_hosts.base import (
     CodeHostError,
+    GrantMissing,
+    AlertsOff,
     AlertsPartlyRead,
     Ticket,
     Published,
@@ -113,22 +115,14 @@ PR_URL_PATTERN = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.
 CHECK_SUMMARY_CHARS = 2000
 
 
-def alerts_setup(err: CodeHostError, grant: str) -> str | None:
-    """What the sysadmin does when the code host refused a kind of security alert for the setup: give the App its
-    grant, or turn the alerts on. None when the refusal is an outage or a bug, which is no setup of theirs."""
+def app_failed(err: GitHubAppError, permissions: dict[str, str]) -> CodeHostError:
+    """The error for a call the GitHub App made and GitHub refused or failed: GrantMissing when GitHub says the App
+    lacks the permission, which a sysadmin grants; else a CodeHostError, an outage or a bug."""
     said = str(err)
-    if REFUSED_POST.match(said):
-        refusal = err.status in (403, 422) and not RATE_LIMITED.search(said)
-        return f'Grant the GitHub App "{grant}" on it' if refusal and NOT_GRANTED.search(said) else None
-    if err.status == 422:
-        return f'Grant the GitHub App "{grant}" on it' if NOT_GRANTED.search(said) else None
-    if err.status != 403 or RATE_LIMITED.search(said):
-        return None
-    if NOT_GRANTED.search(said):
-        return f'Grant the GitHub App "{grant}" on it'
-    if ALERTS_OFF.search(said):
-        return "Turn those alerts on for the repo"
-    return f'Grant the GitHub App "{grant}", or turn those alerts on for the repo'
+    refused = (err.status in (403, 422) or REFUSED_POST.match(said)) and not RATE_LIMITED.search(said)
+    if refused and NOT_GRANTED.search(said):
+        return GrantMissing(said, permissions)
+    return CodeHostError(said, retryable=err.retryable, status=err.status)
 
 
 # Why a push of a workflow file was refused when the access Muxxy has says it may make one.
@@ -642,7 +636,7 @@ class GitHub:
         try:
             return await apps().call(repo, permissions, method, path, **kwargs)
         except GitHubAppError as err:
-            raise CodeHostError(str(err), retryable=err.retryable, status=err.status) from err
+            raise app_failed(err, permissions) from err
 
     async def _token(self, repo: str, permissions: dict[str, str]) -> str:
         if who := self.acts_as:
@@ -653,7 +647,7 @@ class GitHub:
         try:
             return await apps().token(repo, permissions)
         except GitHubAppError as err:
-            raise CodeHostError(str(err), retryable=err.retryable) from err
+            raise app_failed(err, permissions) from err
 
     async def tree(self, repo: str) -> dict[str, Any]:
         """The default branch's files as GitHub lists them: `tree` holds each entry's path and type, and `truncated`
@@ -1223,13 +1217,22 @@ class GitHub:
                 # Turned off for the repo, or never set up: the code host answers 404, and there is nothing to file.
                 if err.status == 404:
                     continue
-                if remedy := alerts_setup(err, grant):
+                said = str(err)
+                if isinstance(err, GrantMissing):
+                    err = AlertsOff(said, f'Grant the GitHub App "{grant}" on it')
+                elif err.status == 403 and not RATE_LIMITED.search(said) and not REFUSED_POST.match(said):
+                    # Any other refusal of the read itself is the repo's setting or the App's grant. A refused token
+                    # request is not: the installation may be suspended, an outage of its own.
+                    off = ALERTS_OFF.search(said)
+                    either = f'Grant the GitHub App "{grant}", or turn those alerts on for the repo'
+                    err = AlertsOff(said, "Turn those alerts on for the repo" if off else either)
+                if isinstance(err, AlertsOff):
+                    # A setting: the error says so. The other kind and the other repos are still read.
                     log.warning(
-                        "the %s alerts of %s could not be read: %s. %s",
+                        "the %s alerts of %s could not be read: %s",
                         kind.replace("_", " "),
                         repo,
                         err,
-                        remedy,
                         extra={"problem": "setup", "fix_at": "github_app"},
                     )
                     continue

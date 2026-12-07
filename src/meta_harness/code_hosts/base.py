@@ -31,6 +31,32 @@ class CodeHostError(errors.OutsideError, RuntimeError):
         self.status = status
 
 
+class GrantMissing(errors.SettingError, CodeHostError):
+    """The GitHub App lacks a permission the call needs, and a sysadmin grants it. A setting error, so Muxxy Health
+    shows it as setup with its place to fix; still a CodeHostError, so every caller that goes on past a failed call
+    to the code host goes on past this one (docs/specs/no-plan-no-start.md)."""
+
+    fix_at = "github_app"
+
+    def __init__(self, said: str, permissions: dict[str, str] | None = None) -> None:
+        wanted = ", ".join(f"{name}: {level}" for name, level in (permissions or {}).items())
+        super().__init__(
+            f"the GitHub App lacks a permission{f' ({wanted})' if wanted else ''}: {said}. A sysadmin grants it in "
+            "the GitHub App's settings, then accepts the new permissions on its installation",
+            retryable=False,
+            status=403,
+        )
+        self.permissions = dict(permissions or {})
+
+
+class AlertsOff(errors.SettingError, CodeHostError):
+    """GitHub refused a read of a kind of security alert for a setting of the repo's or the App's: the alerts are
+    turned off, or the App lacks their grant. said: GitHub's answer; remedy: what the sysadmin does."""
+
+    def __init__(self, said: str, remedy: str) -> None:
+        super().__init__(f"{said}. {remedy}", retryable=False, status=403)
+
+
 class AlertsPartlyRead(CodeHostError):
     """A kind of security alert could not be read for a reason other than the setup, as an outage. `errors` holds
     each such kind with its error, and `found` the alerts of the kinds that were read, so they are still filed."""

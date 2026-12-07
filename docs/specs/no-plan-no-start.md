@@ -131,23 +131,23 @@ status `active`, or makes a task for a goal.
 Each fix is where the error is raised. `problems.py` keeps its order: the error's kind decides, and a log
 call's own kind applies only to a line with no error in it.
 
-- **A missing grant is a setting error.** Where the GitHub adapter reads GitHub's answer, "The permissions
+- **A missing grant is a setting error.** Where the GitHub adapter reads the App's failure, "The permissions
   requested are not granted to this installation" raises `code_hosts.GrantMissing`, a `SettingError` that
-  names the grant and where it is fixed (`github_app`). `alerts_setup` goes. The alerts read catches
-  `GrantMissing` where it catches `CodeHostError` today, logs it, and goes on to the other alert kind and the
-  other repos.
+  names the permission and where it is fixed (`github_app`). It is a `CodeHostError` too, so every catch of
+  a code host failure goes on past it: the alerts read logs it and reads the other alert kind and the other
+  repos. `alerts_setup` goes.
 - **Where a setting error is fixed.** `SettingError` gains `fix_at`. `problems.fix_at` reads it from the
   error in a log line, then from the log call.
 - **The other 22 calls.** Each is read once. Where the error it catches can be a missing setting, the code
   that raises the error raises a `SettingError`.
-- **A tracker with no project.** The Jira adapter raises "no Jira project is named" as
-  `trackers.ProjectMissing`, a `SettingError` with its `fix_at`. Each handler that catches `TrackerError`
-  around a call that needs a project catches it too, logs it and goes on as it does now:
+- **A tracker setting.** The Jira adapter raises "no Jira project is named", a pick-up status the workflow
+  cannot reach and an assignee Jira cannot assign as `trackers.TrackerSettingError`, a `SettingError` that
+  is a `TrackerError` too. Every handler that catches `TrackerError` goes on past it as it does now:
   `security_alerts.file_for` files the other alerts. Which project the alerts read files in is a missing
   setting, and its own issue.
-- **A setup problem stays setup.** `rules.kind` never turns a `setup` problem that goes on into a defect. It
-  does not read `fix_at`: a row keeps the `fix_at` it was once given (`COALESCE` in `health/store.py`), and a
-  later line with a code mistake in it is still a defect.
+- **A setup problem stays setup.** `rules.kind` already never turns a `setup` problem that goes on into a
+  defect, and it does not read `fix_at`: a row keeps the `fix_at` it was once given (`COALESCE` in
+  `health/store.py`), and a later line with a code mistake in it is still a defect.
 
 ## Existing data
 

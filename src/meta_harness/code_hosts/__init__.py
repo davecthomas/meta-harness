@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Any
 from meta_harness.code_hosts import github
 from meta_harness.code_hosts.base import (
     CodeHostError,
+    GrantMissing,
+    AlertsOff,
     AlertsPartlyRead,
     Ticket,
     Published,
@@ -62,6 +64,8 @@ def of(work: Work | None = None) -> GitHub:
 
 __all__ = [
     "CodeHostError",
+    "GrantMissing",
+    "AlertsOff",
     "AlertsPartlyRead",
     "Ticket",
     "Published",

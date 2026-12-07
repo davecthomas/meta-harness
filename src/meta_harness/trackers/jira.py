@@ -66,6 +66,7 @@ from meta_harness.trackers.base import (
     Source,
     Supported,
     TrackerError,
+    TrackerSettingError,
     assignee_setting,
     check_assignee,
     check_section,
@@ -352,10 +353,9 @@ class JiraTracker:
         """The project of the goal this adapter reads for."""
         project = str((self.source.settings if self.source else {}).get("project") or "")
         if not PROJECT.match(project):
-            raise TrackerError(
+            raise TrackerSettingError(
                 "no Jira project is named: a goal that uses Jira names its project, by its key (the capitals "
-                "before an issue's number, such as PROJ). Choose it when creating the goal.",
-                retryable=False,
+                "before an issue's number, such as PROJ). Choose it when creating the goal."
             )
         return project
 
@@ -624,10 +624,11 @@ class JiraTracker:
                 # Only a refusal of the parent itself is worth a second try; anything else would fail again.
                 if err.status != 400 or "parent" not in str(err).lower():
                     raise
+                # The goal's parent is a setting: said as one, so Muxxy Health shows it as setup.
+                refused = TrackerSettingError(f"Jira refused {parent} as the parent of a new issue: {err}")
                 log.warning(
-                    "Jira refused %s as the parent of a new issue, so it is created without one: %s",
-                    parent,
-                    err,
+                    "%s. It is created without one. Choose another parent for the goal",
+                    refused,
                     extra={"problem": "setup"},
                 )
                 made = await self._call("POST", "/issue", json={"fields": fields})
@@ -785,11 +786,11 @@ class JiraTracker:
         chosen = [m for m in moves if str((m.get("to") or {}).get("name") or "").strip().lower() == wanted.lower()]
         if not chosen:
             can = ", ".join(sorted((m.get("to") or {}).get("name", "?") for m in moves)) or "nowhere"
-            raise TrackerError(
+            raise TrackerSettingError(
                 f"{key} is {now.get('name')!r} and its workflow has no move to {wanted!r}, the project's pick-up "
                 f"status, from there (it can go to: {can}). Move the issue in Jira, or choose another pick-up "
                 "status under Configuration, Issue trackers, Jira, in the issue's project.",
-                retryable=False,
+                fix_at="config:trackers",
             )
         await self.mark(ref)
         await self._call("POST", f"/issue/{key}/transitions", json={"transition": {"id": chosen[0]["id"]}})
