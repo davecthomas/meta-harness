@@ -627,6 +627,32 @@ shows each repo's pull requests from `GET /v1/activity`, and the Settings tab ho
 The sidebar counts the repos whose base fails. New goal and a goal's fields show the same base marker beside each
 repo (`RepoMarker.tsx`).
 
+### Accessibility checks and what they leave out
+
+Two automated checks cover accessibility. The page tests (`console/src/*.test.tsx`) run `axe-core` in jsdom on each
+route in both themes. The browser test (`console/e2e/accessibility.e2e.ts`, run with `npm run test:browser`) opens each
+route in Chromium over the fake world in `console/e2e/world.ts`, which `page.route` serves for `/v1`. It checks that
+the skip link is first in the tab order, tabs through every focusable element and fails when the header, an open menu
+or a dialog covers the focused element (2.4.11 Focus Not Obscured), and runs `axe` for `color-contrast` and
+`target-size` in both themes, the two rules jsdom cannot measure. It stays out of `npm test` because the sandbox image
+has no browser. CI runs it after `npx playwright install chromium`.
+
+A person checks these WCAG 2.2 AA criteria before work that changes the console ships. Neither check covers them:
+
+- 1.2.4 Captions (Live) and 1.2.5 Audio Description: the console has no media, so confirm that is still so.
+- 1.3.4 Orientation and 1.4.10 Reflow: use the console at 320 pixels wide and in both orientations.
+- 1.4.4 Resize Text and 1.4.12 Text Spacing: zoom to 200 percent and apply the text-spacing bookmarklet.
+- 1.4.5 Images of Text and 1.4.11 Non-text Contrast: look at icons, chart marks and control borders.
+- 1.4.13 Content on Hover or Focus: hover and focus tooltips and popovers, which must be dismissible and persistent.
+- 2.1.1 Keyboard and 2.1.2 No Keyboard Trap: use every feature by keyboard alone, including drag and resize handles.
+- 2.4.3 Focus Order and 2.4.7 Focus Visible: confirm the order makes sense and the ring is visible on every control.
+- 2.4.5 Multiple Ways and 2.4.6 Headings and Labels: confirm the labels describe their purpose.
+- 2.5.1 Pointer Gestures, 2.5.2 Pointer Cancellation and 2.5.7 Dragging Movements: each drag has a single-pointer option.
+- 2.5.3 Label in Name: the visible text of a control is in its accessible name.
+- 3.2.1 On Focus, 3.2.2 On Input and 3.2.6 Consistent Help: nothing changes context unasked and help stays in one place.
+- 3.3.1 to 3.3.4 and 3.3.7 to 3.3.8: errors are named and explained, forms are not retyped, and sign-in has no cognitive test.
+- 4.1.3 Status Messages: use a screen reader to confirm a notification or a result is announced.
+
 ## Google Cloud
 
 Google Cloud hosts Muxxy. One Compute Engine VM runs the services, Temporal, Postgres, the HTTP Gateway, Redis and the
