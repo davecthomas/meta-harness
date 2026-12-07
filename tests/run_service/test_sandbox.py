@@ -360,6 +360,10 @@ async def test_a_new_sandbox_reads_the_proxy_once_its_network_has_it(monkeypatch
         order.append("proxy")
         raise sandbox.SandboxError("stop here")
 
+    async def no_sandbox(run_id):
+        return None
+
+    monkeypatch.setattr(sandbox, "find", no_sandbox)
     monkeypatch.setattr(sandbox, "_ensure_network", ensure_network)
     monkeypatch.setattr(sandbox, "control_proxy", control_proxy)
     with pytest.raises(sandbox.SandboxError):
