@@ -69,7 +69,7 @@ runs in a repo:
 
 1. `prepare` reads the ticket, read-only, through the owner's GitHub App: its title and body
    become the task, and a `## Acceptance checks` list in the body becomes
-   the checks (or `CHECKS`). It fills `src/meta_harness/run_service/prompts/repo-task-v1.txt`, which puts
+   the checks (or `CHECKS`). It fills `config/prompts/repo-task-v6.txt`, which puts
    the task text between markers as data, tells pi to run each check with
    `bash`, and tells it not to commit or push.
 2. `run_harness`'s Lease step clones the repo's default branch into the run's
@@ -141,7 +141,7 @@ default data converter.
 | Design step (section 7) | In this sample |
 |---|---|
 | 1. Admit | The starter calls `start_workflow` with workflow id `run-task-<REF>`. `REF` plays the design's `external_ref`, and Temporal refuses a second task with the same one. There is no scheduler and no slot. |
-| 2. Prepare | `prepare` uses `TASK`, or reads `src/meta_harness/run_service/prompts/hello-v1.txt`. There are no guardrails, no code-host token and no `AGENTS.md`. |
+| 2. Prepare | `prepare` uses `TASK`, or reads `config/prompts/hello-v1.txt`. There are no guardrails, no code-host token and no `AGENTS.md`. |
 | 3. Route and run | `route` asks the ai-api-unified router for the tier and its candidates, and the workflow's run loop tries them (section 6.3). For each, `run_harness` runs the design's run activity steps. Lease: with no pool manager, it starts the run's per-run sandbox itself with the Docker executor backend (`src/meta_harness/run_service/sandbox.py`). Grant, Start, Wait and Collect follow. A retried attempt re-attaches by run id to the same container and the same run. There is no exploration share and no task policy file. |
 | 4. Watch | `run_harness` reads the harness server's event stream and prints it to the worker log. There is no event service, pool manager or stall detection beyond the heartbeat timeout. |
 | 5. Follow up | Left out. The harness server has `POST /followup`, but no pull request, code-host webhooks or signals drive it here. |
@@ -216,7 +216,7 @@ history.
 | `src/meta_harness/run_service/workflows.py` | `RunTask`: the run loop and its Decide step, timeouts, retry policy and cancellation type for each activity, and the `current_run_id` query |
 | `src/meta_harness/run_service/activities.py` | `prepare`, `route`, `run_harness` (lease the per-run sandbox, start or re-attach, heartbeats, cancel, release) and `cleanup_run` |
 | `src/meta_harness/code_hosts/github.py` | Reads a ticket, clones the repo into a run's workspace, and publishes: commit, push, pull request, through `git` and the GitHub App on this machine, or a local bare repo |
-| `src/meta_harness/run_service/prompts/repo-task-v1.txt` | The repo-task prompt template |
+| `config/prompts/repo-task-v6.txt` | The repo-task prompt template |
 | `src/meta_harness/run_service/routing.py` | Reads harness profiles, splits a `harness:` candidate, checks every tier candidate when the worker starts, and holds the worker's `AiRouteClassifier` |
 | `config/models.json` | The router's tiers, classifier and default tier, and the `zero-cost` environment |
 | `samples/temporal-run-task/fallback-demo.json` | The `fallback-demo` environment and its harness profile `pi-missing-image`, added to copies of `config/models.json` and `config/harness_profiles.json` for `make fallback-demo`, so a deployment's configuration never holds them |
@@ -233,7 +233,7 @@ history.
 | `src/meta_harness/run_service/worker.py` | Runs the workflow and activities. Stops on SIGINT or SIGTERM. |
 | `src/meta_harness/run_service/starter.py` | Starts one task, prints its id and web UI link, waits, then prints the event history and the result. `--follow` also prints the run's events. |
 | `src/meta_harness/run_service/tasks.py` | `list`, `status`, `watch` and `cancel` for tasks already started |
-| `src/meta_harness/run_service/prompts/hello-v1.txt` | The prompt template: create hello.txt and read it back |
+| `config/prompts/hello-v1.txt` | The prompt template: create hello.txt and read it back |
 | `stack.sh` | Builds the per-run sandbox and egress proxy images, starts and stops the services and the egress proxy, and removes leftover per-run sandbox containers and networks |
 | `Makefile` | The commands below. Each one calls `stack.sh` or `meta_harness.run_service.tasks`. |
 
@@ -321,7 +321,7 @@ while the server runs.
 
 | Variable | Default |
 |---|---|
-| `TASK` | empty: the task in `src/meta_harness/run_service/prompts/hello-v1.txt` |
+| `TASK` | empty: the task in `config/prompts/hello-v1.txt` |
 | `REF` | 8 random hex characters. Letters, digits, `.`, `_` and `-`, starting with a letter or digit. A `REF` used before is refused. |
 | `ROUTER_CONFIG` | `config/models.json`: the router's tiers and classifier |
 | `MODELS_ENV` | empty: `ROUTER_CONFIG` as it is, or its `zero-cost` entry (no classifier call) with `GATEWAY=fake` |

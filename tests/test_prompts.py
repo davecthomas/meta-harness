@@ -1,0 +1,256 @@
+"""Every prompt Muxxy sends a model is a file in config/prompts, filled by prompts.render
+(docs/specs/prompts-in-one-folder.md)."""
+
+import ast
+import sys
+from pathlib import Path
+
+import pytest
+
+import meta_harness
+from meta_harness import prompts
+from meta_harness.run_service import activities, security_review
+from meta_harness.run_service.prompt_activities import LOOP_TEMPLATES
+from meta_harness.run_service.shared import DEFAULT_TEMPLATE
+
+SRC = Path(meta_harness.__file__).parent
+
+# The modules that still hold prompt text in code. A module moves its text to config/prompts and calls
+# prompts.render, then leaves this list. The list only shrinks.
+NOT_MOVED = {
+    "health/filing.py",
+    "health/summary.py",
+    "planner/drafting.py",
+    "planner/enrich.py",
+    "planner/fix_issue.py",
+    "planner/lessons.py",
+    "planner/naming.py",
+    "planner/narratives.py",
+    "planner/next_steps.py",
+    "planner/overview.py",
+    "planner/plan_review.py",
+    "planner/planning.py",
+    "planner/sizing.py",
+    "planner/spec_draft.py",
+    "planner/specs.py",
+    "planner/splits.py",
+    "planner/suggestions.py",
+    "planner/updates.py",
+    "run_service/writing.py",
+    "supervisor/diagnose.py",
+}
+
+
+@pytest.fixture
+def folder(tmp_path, monkeypatch):
+    monkeypatch.setattr(prompts, "FOLDER", tmp_path)
+    return tmp_path
+
+
+def test_a_prompt_is_filled_with_exactly_the_values_its_text_uses(folder):
+    (folder / "greet.txt").write_text("Say hello to $name in $repo.\n", encoding="utf-8")
+
+    filled = prompts.render("greet", name="Ada", repo="o/r")
+
+    assert filled == prompts.Prompt("greet", "Say hello to Ada in o/r.", filled.digest)
+    assert filled.digest == prompts.digest((folder / "greet.txt").read_text(encoding="utf-8"))
+    with pytest.raises(prompts.PromptError, match="it uses repo, which the code did not give"):
+        prompts.render("greet", name="Ada")
+    with pytest.raises(prompts.PromptError, match="the code gave extra, which it never uses"):
+        prompts.render("greet", name="Ada", repo="o/r", extra="x")
+    with pytest.raises(prompts.PromptError, match="There is no prompt missing"):
+        prompts.render("missing")
+
+
+def test_a_value_is_put_in_as_it_is(folder):
+    (folder / "echo.txt").write_text("Read: $text", encoding="utf-8")
+
+    assert prompts.render("echo", text="costs $5, see ${name}").text == "Read: costs $5, see ${name}"
+
+
+def test_the_digest_changes_with_the_text_and_only_with_it(folder):
+    (folder / "a.txt").write_text("One $x.", encoding="utf-8")
+    first = prompts.render("a", x="1").digest
+    assert prompts.render("a", x="2").digest == first
+    (folder / "a.txt").write_text("Two $x.", encoding="utf-8")
+    assert prompts.render("a", x="1").digest != first
+
+
+@pytest.mark.parametrize(
+    ("text", "said"), [("", "it is empty"), ("Pay $ now.", r"a \$ in it is neither a value's name")]
+)
+def test_a_broken_prompt_stops_the_service_with_its_name(folder, text, said):
+    (folder / "good.txt").write_text("Fine, $x.", encoding="utf-8")
+    (folder / "bad.txt").write_text(text, encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match=f"config/prompts/bad.txt cannot be used: {said}"):
+        prompts.check_settings()
+
+
+def test_every_prompt_in_the_folder_can_be_used():
+    prompts.check_settings()
+
+
+def test_every_prompt_in_the_folder_is_one_the_code_uses():
+    used = {
+        activities.REPO_TEMPLATE,
+        activities.PLAN_TEMPLATE,
+        activities.PLAN_REVIEW_TEMPLATE,
+        security_review.TEMPLATE,
+        DEFAULT_TEMPLATE,
+        *LOOP_TEMPLATES.values(),
+    }
+
+    assert set(prompts.names()) == used, "a prompt no code reads is deleted: git keeps its history"
+
+
+# The run service's prompts where the worker of the release before read them. A deploy checks the new code out
+# before it restarts the worker, so for those minutes the old worker reads them here. A later pull request deletes
+# them, once production runs this release.
+OLD_FOLDER = SRC / "run_service" / "prompts"
+
+
+def test_no_prompt_is_kept_beside_the_code():
+    beside = [str(p.relative_to(SRC)) for p in SRC.rglob("*.txt") if p.parent != OLD_FOLDER]
+
+    assert not beside, f"prompts live in config/prompts: {beside}"
+
+
+def test_the_old_workers_copies_say_what_the_folder_says():
+    for old in OLD_FOLDER.glob("*.txt"):
+        assert old.read_text(encoding="utf-8") == prompts.source(old.stem), f"change config/prompts/{old.name}"
+
+
+def _ai_names(tree: ast.Module) -> tuple[set[str], set[str]]:
+    """The names a module calls ai.ask through: the names it gives the ai module, and those it gives ask itself."""
+    modules, asks = {"ai"}, set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules |= {a.asname for a in node.names if a.name == "meta_harness.ai" and a.asname}
+        elif isinstance(node, ast.ImportFrom) and node.module == "meta_harness":
+            modules |= {a.asname or a.name for a in node.names if a.name == "ai"}
+        elif isinstance(node, ast.ImportFrom) and node.module == "meta_harness.ai":
+            asks |= {a.asname or a.name for a in node.names if a.name == "ask"}
+    return modules, asks
+
+
+def _asks(tree: ast.Module) -> list[ast.Call]:
+    """Every call to ai.ask in a module, under whatever name it imports it."""
+    modules, asks = _ai_names(tree)
+    return [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and (
+            (
+                isinstance(node.func, ast.Attribute)
+                and node.func.attr == "ask"
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id in modules
+            )
+            or (isinstance(node.func, ast.Name) and node.func.id in asks)
+        )
+    ]
+
+
+def _rendered(tree: ast.Module) -> set[str]:
+    """The names a module assigns only from prompts.render: one assigned anything else as well is not one."""
+    rendered: set[str] = set()
+    other: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            names = {t.id for t in targets if isinstance(t, ast.Name)}
+            plain = not isinstance(node, ast.AugAssign) and node.value is not None and _is_render(node.value)
+            (rendered if plain else other).update(names)
+    return rendered - other
+
+
+def _is_render(node: ast.AST) -> bool:
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "render"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "prompts"
+    )
+
+
+def _prompt_args(call: ast.Call) -> list[ast.AST]:
+    """The system prompt and the prompt an ai.ask call passes: its fourth and fifth arguments. Arguments it
+    spreads with * or ** count as prompts, since no one can read which they are."""
+    named = [k.value for k in call.keywords if k.arg in ("system", "prompt") or k.arg is None]
+    spread = [a for a in call.args if isinstance(a, ast.Starred)]
+    return [*call.args[3:5], *named, *spread]
+
+
+def _breaks(rel: str) -> list[str]:
+    """The ai.ask calls of a module that pass text prompts.render did not return, and whether it renders none."""
+    tree = ast.parse((SRC / rel).read_text(encoding="utf-8"))
+    rendered = _rendered(tree)
+    found = [
+        f"{rel}:{call.lineno}"
+        for call in _asks(tree)
+        for arg in _prompt_args(call)
+        if not (_is_render(arg) or (isinstance(arg, ast.Name) and arg.id in rendered))
+    ]
+    if not any(_is_render(node) for node in ast.walk(tree)):
+        found.append(f"{rel}: renders no prompt")
+    return found
+
+
+def _modules() -> list[str]:
+    return sorted(str(p.relative_to(SRC)) for p in SRC.rglob("*.py") if p.name != "ai.py")
+
+
+def test_a_model_is_asked_only_with_a_prompt_from_the_folder():
+    """A module outside NOT_MOVED passes ai.ask the Prompt prompts.render returned, whole, so the call records
+    which prompt it used (docs/specs/prompts-in-one-folder.md, The call records its prompt)."""
+    callers = [rel for rel in _modules() if rel not in NOT_MOVED and _asks(ast.parse((SRC / rel).read_text()))]
+
+    broken = [line for rel in callers for line in _breaks(rel)]
+
+    assert not broken, f"put the prompt's text in config/prompts and pass ai.ask what prompts.render returns: {broken}"
+
+
+def test_a_module_that_moved_its_prompts_leaves_the_list():
+    gone = sorted(rel for rel in NOT_MOVED if not (SRC / rel).is_file())
+    moved = sorted(rel for rel in NOT_MOVED if (SRC / rel).is_file() and not _breaks(rel))
+
+    assert not gone, f"take these off NOT_MOVED, they are gone: {gone}"
+    assert not moved, f"take these off NOT_MOVED, their prompts are in config/prompts: {moved}"
+
+
+@pytest.mark.parametrize(
+    ("code", "breaks"),
+    [
+        ("p = prompts.render('a')\nai.ask(w, 'j', m, p, prompts.render('b'), S)", False),
+        ("from meta_harness import ai as model\nmodel.ask(w, 'j', m, 's', 'p', S)", True),
+        ("from meta_harness.ai import ask\nask(w, 'j', m, 's', 'p', S)", True),
+        ("p = prompts.render('a')\np = f'x {y}'\nai.ask(w, 'j', m, p, p, S)", True),
+        ("p = prompts.render('a')\nai.ask(w, 'j', m, p, p, S, **extra)", True),
+        ("p = prompts.render('a')\nai.ask(w, 'j', *args)", True),
+    ],
+)
+def test_the_rule_reads_every_way_a_module_can_ask_a_model(tmp_path, monkeypatch, code, breaks):
+    monkeypatch.setattr(sys.modules[__name__], "SRC", tmp_path)
+    (tmp_path / "m.py").write_text(code, encoding="utf-8")
+
+    assert bool([b for b in _breaks("m.py") if "renders no prompt" not in b]) is breaks
+
+
+@pytest.mark.parametrize(("template", "runs"), [(DEFAULT_TEMPLATE, True), ("plan-v1", False), ("../x", False)])
+async def test_a_run_named_by_its_prompt_runs_only_one_that_needs_no_values(template, runs):
+    from temporalio.exceptions import ApplicationError
+    from temporalio.testing import ActivityEnvironment
+
+    from meta_harness.run_service.shared import RunTaskInput
+
+    request = RunTaskInput(template=template)
+    if runs:
+        prepared = await ActivityEnvironment().run(activities.prepare, request)
+        assert prepared.prompt == prompts.render(template).text
+        return
+    with pytest.raises(ApplicationError) as refused:
+        await ActivityEnvironment().run(activities.prepare, request)
+    assert refused.value.type == "UnknownTemplate" and refused.value.non_retryable

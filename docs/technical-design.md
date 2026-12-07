@@ -902,6 +902,16 @@ Every model that decides something gets the charter (`config/charter.txt`, `src/
 writing rules. A call that only writes gets the writing rules alone. The worker and planner stop at startup when the
 charter is missing or empty.
 
+### Prompts in one folder
+
+Every prompt is a text file in `config/prompts`, changed by pull request like the code that fills it
+(`docs/specs/prompts-in-one-folder.md`). `prompts.render(name, **values)` (`src/meta_harness/prompts.py`) fills one
+and refuses a value its text needs and did not get, and one its text never uses. It returns the text, the prompt's
+name and a digest of its file. The worker stops at startup when a prompt cannot be filled. A prompt no code reads is
+deleted: git keeps its history. The run service's prompts are there. Copies of them stay in
+`run_service/prompts`, where the worker of the release before reads them while a deploy restarts it. `tests/test_prompts.py` lists the modules that
+still hold prompt text, and fails one outside the list that asks a model with text `prompts.render` did not return.
+
 ## Goals and planning
 
 A goal describes one outcome and names the repos that may change. The planner, one of [Muxxy's
@@ -2629,7 +2639,7 @@ protect them. The VM's account can manage only secrets that start with `aiapi-`.
 - **Local repos:** pushing to one runs its hooks on the host. Only `MH_SMOKE_REPO` and repos under
   `MH_LOCAL_REPO_ROOTS` are allowed, after symlinks are followed. Production sets no roots. The Task API checks this,
   and the run service checks again before clone and push.
-- **Outside text:** prompts mark issues, findings and CI output as data, not instructions (`run_service/prompts/`).
+- **Outside text:** prompts mark issues, findings and CI output as data, not instructions (`config/prompts/`).
 
 ## Deployment
 

@@ -6,7 +6,7 @@ import time
 import httpx
 import pytest
 
-from meta_harness.run_service import activities
+from meta_harness import prompts
 
 
 def test_an_outside_host_does_not_resolve_and_says_so_at_once():
@@ -30,7 +30,7 @@ def test_this_machine_still_answers():
 
 
 def test_the_review_prompt_follows_refusals_and_runs_a_failing_check_on_the_base():
-    template = (activities.PROMPTS_DIR / "review-v8.txt").read_text(encoding="utf-8")
+    template = prompts.source("review-v8")
 
     assert "Something lost to a request that was then refused is a finding" in template
     assert "check the two cannot disagree" in template

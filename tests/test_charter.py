@@ -9,7 +9,9 @@ import pytest
 from meta_harness import charter
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.run_service import activities
+from meta_harness.run_service.prompt_activities import loop_template
 from meta_harness.run_service.shared import LoopPromptRequest
+from meta_harness import prompts
 
 
 def test_the_shipped_charter_passes_its_startup_check_and_states_the_merge_test():
@@ -70,7 +72,7 @@ def test_a_review_and_a_fix_run_close_with_the_charter_then_the_writing_rules(ki
 
 
 def test_the_review_prompt_sorts_findings_into_blocking_and_follow_up():
-    template = (activities.PROMPTS_DIR / "review-v8.txt").read_text(encoding="utf-8")
+    template = prompts.source("review-v8")
 
     assert "is the main branch better with it merged as it is than without it" in template
     assert "set blocking to false" in template
@@ -78,13 +80,13 @@ def test_the_review_prompt_sorts_findings_into_blocking_and_follow_up():
 
 
 def test_a_change_that_goes_around_a_shared_interface_blocks_and_the_coding_runs_are_told_to_use_it():
-    review = (activities.PROMPTS_DIR / "review-v8.txt").read_text(encoding="utf-8")
+    review = prompts.source("review-v8")
     [rule] = [line for line in review.splitlines() if "architectural-coherence" in line]
 
     assert "run its scan against origin/$base" in rule and "A break it confirms is a blocking finding" in rule
     assert "an entry the change adds to a list of files still to move" in rule
     assert "End the review's summary with the skill's receipt line" in rule
     assert review.index(rule) < review.index("- Mark each finding blocking or not."), "said before the sorting rule"
-    for name in (activities.REPO_TEMPLATE, "fix-v4"):
-        template = (activities.PROMPTS_DIR / f"{name}.txt").read_text(encoding="utf-8")
+    for name in (activities.REPO_TEMPLATE, loop_template("fix")):
+        template = prompts.source(name)
         assert "add no file to a list of files still to move, and run its scan before you finish" in template

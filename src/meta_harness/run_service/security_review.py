@@ -18,15 +18,13 @@ import hashlib
 import json
 import secrets
 from dataclasses import dataclass, field
-from pathlib import Path
-from string import Template
 from typing import Any
 
 import psycopg
 from psycopg.types.json import Jsonb
 
 from meta_harness.tasks.workflow_changes import MAX_DIFF_CHARS, plainly
-from meta_harness import errors
+from meta_harness import errors, prompts
 
 TEMPLATE = "security-v2"
 # How many fix runs a task gets for what a security review refused, until a person acts on the task. A second
@@ -108,7 +106,7 @@ def judged(review: dict[str, Any], reviewer: str) -> Verdict:
     return Verdict(passed, summary, findings, reviewer)
 
 
-def prompt(prompts: Path, repo: str, title: str, description: str, change: str, held: dict[str, str]) -> str:
+def prompt(repo: str, title: str, description: str, change: str, held: dict[str, str]) -> str:
     """The review run's prompt. Its markers are made new for each prompt, so no text in the change or the task
     can be one of them, and every line of the change is shown. held is the paths that run with the control
     plane's own authority, each with what it holds: the prompt lists them, so the list has one source.
@@ -124,11 +122,11 @@ def prompt(prompts: Path, repo: str, title: str, description: str, change: str, 
             f"the change is {len(shown):,} characters, and a review reads all of it: {MAX_DIFF_CHARS:,} at most. "
             "Split the task"
         )
-    template = (prompts / f"{TEMPLATE}.txt").read_text(encoding="utf-8")
     task = plainly(f"{title}\n\n{description}")[:20_000]
     controls = "\n".join(f"- {path}: {what}." for path, what in held.items())
-    values = {"repo": repo, "mark": secrets.token_hex(8), "task": task, "change": shown, "controls": controls}
-    return Template(template).substitute(values).strip()
+    return prompts.render(
+        TEMPLATE, repo=repo, mark=secrets.token_hex(8), task=task, change=shown, controls=controls
+    ).text
 
 
 def _whole(f: dict[str, Any]) -> bool:
