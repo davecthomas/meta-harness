@@ -9,6 +9,7 @@ import pytest
 
 import meta_harness
 from meta_harness import prompts
+from meta_harness.health import filing, summary
 from meta_harness.planner import overview, planning
 from meta_harness.run_service import activities, security_review
 from meta_harness.run_service.prompt_activities import LOOP_TEMPLATES
@@ -19,8 +20,6 @@ SRC = Path(meta_harness.__file__).parent
 # The modules that still hold prompt text in code. A module moves its text to config/prompts and calls
 # prompts.render, then leaves this list. The list only shrinks.
 NOT_MOVED = {
-    "health/filing.py",
-    "health/summary.py",
     "run_service/writing.py",
     "supervisor/diagnose.py",
 }
@@ -92,6 +91,8 @@ def test_every_prompt_in_the_folder_is_one_the_code_uses():
         activities.PLAN_TEMPLATE,
         activities.PLAN_REVIEW_TEMPLATE,
         security_review.TEMPLATE,
+        filing.INPUT,
+        summary.INPUT,
         DEFAULT_TEMPLATE,
         *LOOP_TEMPLATES.values(),
         *planning.PROMPTS,

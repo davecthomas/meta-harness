@@ -54,3 +54,21 @@ FINDINGS = [
     {"id": "f1", "severity": "blocking", "tasks": ["d1"], "says": "Too big.", "change": "Split it."},
     {"id": "f2", "severity": "advice", "tasks": [], "says": "Name it.", "change": ""},
 ]
+PROBLEM = {
+    "signature": "sig-1",
+    "service": "planner",
+    "level": "ERROR",
+    "logger": "meta_harness.planner",
+    "path": "src/meta_harness/planner/store.py",
+    "line": 12,
+    "counts": {"hour": 1, "day": 3, "week": 9},
+    "first_seen": None,
+    "last_seen": None,
+    "priority": "normal",
+    "tasks": ["t-1"],
+    "goals": [],
+    "kind": "defect",
+    "message": "goal g-1 failed: ```boom``` at 'x'",
+    "row": {"samples": ["goal g-1 failed: ```boom``` at 'x'", "goal g-2 failed"]},
+}
+CODE = "   11 def f():\n>  12     raise ValueError('boom')"

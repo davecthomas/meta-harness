@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from meta_harness import prompts
+from meta_harness.health import filing, summary
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import (
     actions,
@@ -113,6 +114,11 @@ CASES: dict[str, Callable[[], prompts.Prompt | str]] = {
     ),
     "revise-plan": lambda: plan_review.revision_note(c.FINDINGS),
     "revise-plan-blocking-only": lambda: plan_review.revision_note(c.FINDINGS[:1]),
+    "health-issue": lambda: prompts.render("health-issue"),
+    "health-issue-input": lambda: filing.prompt(c.PROBLEM, c.CODE, 100_000, {"g-1": "goal"}),
+    "health-issue-input-no-code": lambda: filing.prompt(c.PROBLEM, "", 100_000),
+    "health-summary": summary.system_prompt,
+    "health-summary-input": lambda: summary.prompt(c.PROBLEM, {}, 100_000),
 }
 
 
