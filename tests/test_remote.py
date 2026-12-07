@@ -22,7 +22,6 @@ NOT_MOVED = {
     "run_service/code_host.py",
     "run_service/sandbox.py",
     "trackers/jira.py",
-    "user_keys.py",
 }
 
 
