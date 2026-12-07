@@ -168,10 +168,17 @@ on without (`docs/technical-design.md`).
 | Need | Button | When |
 |---|---|---|
 | The goal's operator can no longer push to one of its repos | Act as me, or remove the repo | Every level |
-| An org hides its repos until the operator authorizes Muxxy on GitHub | Open GitHub's authorization page | Every level |
+| An org hides its repos from Muxxy | Open GitHub's page for Muxxy's app, or GitHub's own link when it sends one | Every level |
 | An issue names no repo | Pick its repo | Chill and Standard. Set aside at Assertive and YOLO |
 | An issue that joins late is in a repo outside the scope | Add the repo to the scope | Chill and Standard. Set aside at Assertive and YOLO |
 | The plan needs a repo outside the scope | Add the repo and plan again, with the most it may spend | With the plan's decision. At YOLO, the plan goes ahead without that part, set aside with the button |
+
+An org hides its repos from Muxxy when it enforces SAML single sign-on, or when it blocks OAuth apps it has not
+approved. GitHub's answer does not reliably tell the two apart, so Muxxy asks the same way for both. It asks when
+GitHub refuses a repo the operator named, or when an account in the scope shows no repos in the reachable list. The
+button opens GitHub's page for Muxxy's OAuth app (`github.com/settings/connections/applications/<client id>`). There
+the operator authorizes single sign-on, or asks the org to approve the app. When GitHub's answer has an
+`X-GitHub-SSO` header with a link, the button opens that link.
 
 ### Repo settings
 
@@ -241,11 +248,6 @@ Both are planning configuration. Each default is safe, since it changes only how
 3. There is no cap on repos.
 4. One task changes one repo and opens one pull request.
 
-## To settle
-
-- How Muxxy detects an org that hides its repos from the connection, so it can offer the authorization page.
-- The two settings' defaults, from the first goals that use a large scope.
-
 ## Build plan
 
 Each step is one pull request and leaves Muxxy working.
@@ -294,6 +296,8 @@ Each step updates `docs/technical-design.md` for what it changes.
 ## Checks
 
 - No test calls GitHub or a model. Code search, the reachable list and ranking run against fakes.
+- Since no test calls GitHub, a person checks the org button by hand: once against an org that enforces SAML single
+  sign-on, and once against an org that blocks unapproved OAuth apps.
 - The zero-cost end-to-end check gains a goal scoped to a fake org of several local repos. It plans over two of them,
   and one task reads the other repo.
 - Steps 2 and 10 each add a recorded replay history, for `plan-reads-repos` and `task-reads-repos`, and keep the old
