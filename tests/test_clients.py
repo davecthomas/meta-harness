@@ -55,7 +55,7 @@ def test_only_the_clients_and_the_edge_reach_a_sibling_service():
     found = sorted(
         str(path.relative_to(SRC)) for path in SRC.rglob("*.py") if reaches.search(path.read_text(encoding="utf-8"))
     )
-    assert found == ["edge/app.py", "events/client.py", "planner/client.py", "tasks/client.py"]
+    assert found == ["edge/app.py", "edge/directory.py", "events/client.py", "planner/client.py", "tasks/client.py"]
 
 
 def test_the_command_line_calls_as_the_person_with_their_own_keys(monkeypatch):
