@@ -9,7 +9,7 @@ replaced run shows the run that replaced it, not a red "failed".
 
 from typing import Any
 
-from meta_harness.run_service import code_host
+from meta_harness import code_hosts
 
 
 async def judged(repo: str, merge_sha: str, checks: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -17,14 +17,14 @@ async def judged(repo: str, merge_sha: str, checks: list[dict[str, Any]]) -> lis
     branch's newest commit when that commit holds the merge. A swapped check carries `replaced`: the commit
     and the conclusion of the run it stands in for. A canceled one with no newer run yet shows as queued."""
     unpassed = [
-        c for c in checks if c["status"] == "completed" and c.get("conclusion") not in code_host.PASSING_CONCLUSIONS
+        c for c in checks if c["status"] == "completed" and c.get("conclusion") not in code_hosts.PASSING_CONCLUSIONS
     ]
     if not unpassed:
         return checks
-    newest = await code_host.newest_containing(repo, "HEAD", merge_sha)
+    newest = await code_hosts.of().newest_containing(repo, "HEAD", merge_sha)
     if not newest or newest == merge_sha:
         return checks
-    later = {c["name"]: c for c in await code_host.check_details(repo, newest)}
+    later = {c["name"]: c for c in await code_hosts.of().check_details(repo, newest)}
     out = []
     for check in checks:
         if check in unpassed and check["name"] in later:

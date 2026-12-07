@@ -6,7 +6,7 @@ import uuid
 
 import httpx
 
-from meta_harness.run_service import code_host
+from meta_harness import code_hosts
 from meta_harness import retrying
 import pytest
 
@@ -971,7 +971,7 @@ def test_an_issue_that_changes_a_workflow_file_is_held_until_its_goals_access_ma
             raise access["why"]
         return access["why"]
 
-    monkeypatch.setattr(code_host, "why_no_workflows", why)
+    monkeypatch.setattr(code_hosts.GitHub, "why_no_workflows", staticmethod(why))
     goal = _goal(client)
     body = f"Stop cancelling main's checks.\n\nPaths: .github/workflows/deploy.yml, tests/test_deploy.py\n\n{CHECKS}"
     ref = tracker.add(REPO, _number(), body=body, labels=[goal["label"]])
@@ -991,7 +991,7 @@ def test_an_issue_that_changes_a_workflow_file_is_held_until_its_goals_access_ma
     assert "may not change a workflow file" in (_shown(client, goal)[ref]["held_reason"] or "")
 
     # Access that cannot be read is not taken to allow it.
-    access["why"] = code_host.CodeHostError("GitHub is down")
+    access["why"] = code_hosts.CodeHostError("GitHub is down")
     _sweep(client, goal)
     assert _task(tasks, ref) is None
     unread = _shown(client, goal)[ref]["held_reason"]

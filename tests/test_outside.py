@@ -10,7 +10,7 @@ import pytest
 
 from meta_harness import fallback, github_status, outside, retrying, said
 from meta_harness.planner import outside_api
-from meta_harness.run_service.code_host import CodeHostError
+from meta_harness.code_hosts import CodeHostError
 from meta_harness.trackers.base import TrackerError
 
 REQUIRED = (

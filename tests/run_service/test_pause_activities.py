@@ -84,18 +84,18 @@ def test_the_worker_runs_the_activity_that_keeps_a_paused_runs_work():
 async def test_a_commit_that_fails_says_why(tmp_path, monkeypatch):
     from temporalio.exceptions import ApplicationError
 
-    from meta_harness.run_service import code_host
+    from meta_harness import code_hosts
 
     workspace, _ = _repo(tmp_path, monkeypatch)
     (workspace / "a.txt").write_text("changed\n")
-    real = code_host._git
+    real = code_hosts.github.run_git
 
     async def refuse(git_dir, workspace, *args, **kwargs):
         if "commit" in args:
-            raise code_host.CodeHostError("disk full", retryable=False)
+            raise code_hosts.CodeHostError("disk full", retryable=False)
         return await real(git_dir, workspace, *args, **kwargs)
 
-    monkeypatch.setattr(code_host, "_git", refuse)
+    monkeypatch.setattr(code_hosts.github, "run_git", refuse)
     try:
         await _keep()
     except ApplicationError as err:

@@ -7,7 +7,8 @@ import pytest
 from temporalio.testing import ActivityEnvironment
 
 from meta_harness.planner import repos
-from meta_harness.run_service import activities, base_checks, code_host, events, sandbox
+from meta_harness.run_service import activities, base_checks, events, sandbox
+from meta_harness import code_hosts
 from meta_harness.run_service.base_checks import BaseChecksRequest, FailedBaseCheck
 from meta_harness.run_service.shared import LoopPromptRequest
 
@@ -79,8 +80,8 @@ def base(conn, monkeypatch):
     async def no_host_checks(name, commit):
         return []
 
-    monkeypatch.setattr(code_host, "check_runs", no_host_checks)
-    monkeypatch.setattr(code_host, "base_head", base_head)
+    monkeypatch.setattr(code_hosts.GitHub, "check_runs", staticmethod(no_host_checks))
+    monkeypatch.setattr(code_hosts.GitHub, "base_head", staticmethod(base_head))
     monkeypatch.setattr(base_checks, "_clone_at", clone_at)
     monkeypatch.setattr(activities, "_lease", lease)
     monkeypatch.setattr(activities, "_release", release)
@@ -222,19 +223,19 @@ async def test_a_base_with_nothing_failing_changes_no_prompt_and_runs_nothing(en
     assert script.prompts[0].base_failing == []
 
 
-def _host(monkeypatch, runs: list[code_host.CheckRun], pending: int = 0) -> None:
+def _host(monkeypatch, runs: list[code_hosts.CheckRun], pending: int = 0) -> None:
     async def check_runs(name, commit):
         return runs
 
     async def pending_suites(name, commit):
         return pending
 
-    monkeypatch.setattr(code_host, "check_runs", check_runs)
-    monkeypatch.setattr(code_host, "pending_suites", pending_suites)
+    monkeypatch.setattr(code_hosts.GitHub, "check_runs", staticmethod(check_runs))
+    monkeypatch.setattr(code_hosts.GitHub, "pending_suites", staticmethod(pending_suites))
 
 
-def _check(conclusion: str | None, status: str = "completed") -> code_host.CheckRun:
-    return code_host.CheckRun(name="tests", status=status, conclusion=conclusion, summary="")
+def _check(conclusion: str | None, status: str = "completed") -> code_hosts.CheckRun:
+    return code_hosts.CheckRun(name="tests", status=status, conclusion=conclusion, summary="")
 
 
 async def test_a_base_the_repos_own_checks_passed_is_kept_as_passing_and_the_sandbox_runs_nothing(base, monkeypatch):

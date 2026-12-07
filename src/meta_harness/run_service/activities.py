@@ -28,7 +28,7 @@ attempt re-attaches to it. That attempt asks for the grant again and gets a
 new key for the same grant.
 
 For a repo task, the Lease step first clones the task's repo into the run's
-own workspace on this machine (meta_harness/run_service/code_host.py), and once a run
+own workspace on this machine (meta_harness/code_hosts/github.py), and once a run
 finishes, the publish activity commits pi's changes to a branch, pushes it
 and opens the pull request. Code-host access stays on this machine: the
 per-run sandbox holds no code-host token and no SSH key.
@@ -63,7 +63,6 @@ from meta_harness.run_service import (
     earlier_rounds,
     owner_route,
     base_repair,
-    code_host,
     events,
     harness_client,
     pr_summary,
@@ -77,6 +76,7 @@ from meta_harness.run_service import (
     summaries,
     writing,
 )
+from meta_harness import code_hosts
 from meta_harness.run_service.prompt_activities import loop_template
 from meta_harness.planner.tracker import task_text
 from meta_harness.tasks import workflow_changes
@@ -183,10 +183,10 @@ async def _prepare_repo_task(request: RunTaskInput, pinned: Any) -> PreparedRun:
     """The repo-task prompt: the ticket's or the caller's task, the repo, and the acceptance checks."""
     try:
         # A Task API task brings its own title and text, so no ticket is read.
-        ticket = await code_host.read_ticket(request.ticket) if request.ticket and not request.title else None
+        ticket = await code_hosts.of().read_ticket(request.ticket) if request.ticket and not request.title else None
         repo = request.repo or (ticket.repo if ticket else "")
-        code_host.check_repo(repo)
-    except code_host.CodeHostError as err:
+        code_hosts.of().check_repo(repo)
+    except code_hosts.CodeHostError as err:
         # A code host that did not answer is an outage, raised as the code host's error and named as the outside
         # system it is: raised as a wrong setting, its recorded cause read as a permanent configuration failure
         # and the task asked a person (failures.CAUSES). A refusal for good (no such repo, no access) is a setting.
@@ -534,11 +534,11 @@ async def publish(request: PublishRequest) -> PublishResult:
         )
         return await asyncio.to_thread(provenance_headers.apply, workspace, created, context)
 
-    async def approved(change: code_host.WorkflowChange) -> bool:
+    async def approved(change: code_hosts.WorkflowChange) -> bool:
         """Whether a person approved exactly this change, or, at a level that asks nobody, a security review
         passed it. The change is kept to be read when not."""
         if len(change.diff) > workflow_changes.MAX_DIFF_CHARS:
-            raise code_host.CodeHostError(
+            raise code_hosts.CodeHostError(
                 f"the change to {', '.join(change.files)} is too long for a person to approve "
                 f"({len(change.diff):,} characters, and the most is {workflow_changes.MAX_DIFF_CHARS:,}). Nothing "
                 "was pushed. Split the issue, or make the change by hand",
@@ -559,7 +559,7 @@ async def publish(request: PublishRequest) -> PublishResult:
     title = await _sealed(request.title, outbound.TITLE)
     message = _commit_message(request, str(title))
     try:
-        published = await code_host.publish(
+        published = await code_hosts.of().publish(
             repo=request.repo,
             workspace=workspace,
             git_dir=sandbox.git_dir_for(ref, request.run_id),
@@ -571,7 +571,7 @@ async def publish(request: PublishRequest) -> PublishResult:
             headers=headers,
             approved=approved if request.can_wait and request.task_id else None,
         )
-    except code_host.ApprovalNeeded as err:
+    except code_hosts.ApprovalNeeded as err:
         return PublishResult(
             branch=err.branch,
             base=err.base,
@@ -581,7 +581,7 @@ async def publish(request: PublishRequest) -> PublishResult:
             created=False,
             approval=err.change.digest,
         )
-    except code_host.CodeHostError as err:
+    except code_hosts.CodeHostError as err:
         raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
     if published is not None and published.stamped:
         _record_provenance(request, published.stamped)
@@ -602,14 +602,14 @@ async def publish(request: PublishRequest) -> PublishResult:
         part = await _summary_section(request, published.files)
         heading = f"Fix round {request.fix_round} ({request.run_id})"
         try:
-            description = await code_host.add_to_description(
+            description = await code_hosts.of().add_to_description(
                 request.repo,
                 published.pr_url,
                 heading,
                 await _sealed(part.text, signed=signed),
                 sandbox.task_dir_for(ref) / "pull-request.md",
             )
-        except code_host.CodeHostError as err:
+        except code_hosts.CodeHostError as err:
             raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
         # A retry adds nothing when an earlier attempt added the round's section, and its writing pass may have
         # rewritten the summary differently, so what is recorded is the section the description holds. Its source
@@ -620,14 +620,14 @@ async def publish(request: PublishRequest) -> PublishResult:
         # The description's Run section names the run that opened the pull request; each fix run pushed to it adds
         # its own provenance under a heading named for the run, so a retry of the activity adds it once.
         try:
-            await code_host.add_to_description(
+            await code_hosts.of().add_to_description(
                 request.repo,
                 published.pr_url,
                 _fix_provenance_heading(request),
                 await _sealed("\n".join(_run_lines(request))),
                 sandbox.task_dir_for(ref) / "pull-request.md",
             )
-        except code_host.CodeHostError as err:
+        except code_hosts.CodeHostError as err:
             raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
     print(
         f"[{request.run_id} publish] {', '.join(published.files)} on branch {published.branch} at "
@@ -767,12 +767,12 @@ async def _task_branch(request: PublishRequest, ref: str) -> str:
     if name == old:
         return old
     record = sandbox.task_dir_for(ref) / "pull-request.md"
-    if code_host.is_local(request.repo):
-        head = code_host.recorded_head(record)
+    if code_hosts.is_local(request.repo):
+        head = code_hosts.recorded_head(record)
         return head if head == old else name
     try:
-        exists = bool(await code_host.branch_head(request.repo, old))
-    except code_host.CodeHostError as err:
+        exists = bool(await code_hosts.of().branch_head(request.repo, old))
+    except code_hosts.CodeHostError as err:
         if err.status not in (404, 422):
             raise
         exists = False
@@ -808,8 +808,8 @@ async def _posted_summary(request: PublishRequest, pr_url: str, pr_record: Path)
     if not request.task_id:
         return None
     try:
-        description = await code_host.description(request.repo, pr_url, pr_record)
-    except code_host.CodeHostError as err:
+        description = await code_hosts.of().description(request.repo, pr_url, pr_record)
+    except code_hosts.CodeHostError as err:
         raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
     return pr_summary.posted(description, _summary_end(request.run_id))
 
@@ -907,7 +907,7 @@ async def _guidance(tag: str, request: HarnessRequest, ref: str) -> str:
 
     workspace, git_dir = sandbox.workspace_for(ref, request.run_id), sandbox.git_dir_for(ref, request.run_id)
     try:
-        found = await guidance.read(code_host.reader(workspace, git_dir), request.prompt)
+        found = await guidance.read(code_hosts.reader(workspace, git_dir), request.prompt)
     except Exception as err:  # noqa: BLE001 - the run goes on without it
         activity.logger.warning("%s could not read the repository's guidance: %s", tag, err, extra={"problem": "work"})
         return ""
@@ -1019,8 +1019,8 @@ async def _clone(
     """
     existed = git_dir.is_dir()
     try:
-        checked_out = await code_host.clone(repo, workspace, git_dir, branch, merge_base, merge_message, onto)
-    except code_host.CodeHostError as err:
+        checked_out = await code_hosts.of().clone(repo, workspace, git_dir, branch, merge_base, merge_message, onto)
+    except code_hosts.CodeHostError as err:
         named = outside.mark(str(err), outside.classify(err))
         raise ApplicationError(named, type="CodeHostError", non_retryable=not err.retryable) from err
     if not existed:
@@ -1485,12 +1485,12 @@ NO_CHECKS_SECONDS = 300
 # How long a wait goes on for a queued workflow's jobs to show before it takes the checks listed as all there are.
 SUITES_WAIT_SECONDS = 900
 # A check run that ends with one of these did not fail.
-PASSING_CONCLUSIONS = code_host.PASSING_CONCLUSIONS
+PASSING_CONCLUSIONS = code_hosts.PASSING_CONCLUSIONS
 # How long a wait looks for a re-run's jobs to appear before it takes the old failures as the result.
 RERUN_SHOWS_SECONDS = 180
 
 
-async def _rerun_flaky(request: ChecksRequest, runs: list[code_host.CheckRun]) -> list[str]:
+async def _rerun_flaky(request: ChecksRequest, runs: list[code_hosts.CheckRun]) -> list[str]:
     """Re-run the failed GitHub Actions jobs of a pull request's head commit, once, before a fix run is sent
     for them: a check that failed by chance passes on its re-run, and one that fails again goes to the fix run.
     Stateless: a workflow run past the task policy's `remedies.rerun_checks` attempts is not re-run again.
@@ -1519,11 +1519,11 @@ async def _rerun_flaky(request: ChecksRequest, runs: list[code_host.CheckRun]) -
     rerun: list[str] = []
     for run_id in sorted({r.actions_run for r in failed if r.actions_run}):
         try:
-            attempt = await code_host.run_attempt(request.repo, run_id)
+            attempt = await code_hosts.of().run_attempt(request.repo, run_id)
             if attempt > most:
                 continue
-            await code_host.rerun_failed_jobs(request.repo, run_id)
-        except code_host.CodeHostError as err:
+            await code_hosts.of().rerun_failed_jobs(request.repo, run_id)
+        except code_hosts.CodeHostError as err:
             activity.logger.warning(
                 "wait_checks: could not re-run workflow run %s: %s; its failure stands",
                 run_id,
@@ -1612,8 +1612,8 @@ async def _suites_pending(request: ChecksRequest) -> bool:
     """Whether a workflow on the head commit has yet to start its jobs. A read that fails counts as none
     pending: the check runs listed decide, as they did before this was read."""
     try:
-        return await code_host.pending_suites(request.repo, request.head_sha) > 0
-    except code_host.CodeHostError as err:
+        return await code_hosts.of().pending_suites(request.repo, request.head_sha) > 0
+    except code_hosts.CodeHostError as err:
         activity.logger.warning(
             "wait_checks: could not read the check suites of %s: %s",
             request.head_sha[:7],
@@ -1626,8 +1626,8 @@ async def _suites_pending(request: ChecksRequest) -> bool:
 async def _required(request: ChecksRequest) -> list[str]:
     """The checks the pull request's base requires. A read that fails counts as none: the runs listed decide."""
     try:
-        return await code_host.required_checks(request.repo, request.base)
-    except code_host.CodeHostError as err:
+        return await code_hosts.of().required_checks(request.repo, request.base)
+    except code_hosts.CodeHostError as err:
         activity.logger.warning(
             "wait_checks: could not read the checks %s requires: %s", request.base, err, extra={"problem": "outside"}
         )
@@ -1640,15 +1640,15 @@ async def wait_checks(request: ChecksRequest) -> ChecksResult:
     details = activity.info().heartbeat_details
     waited = int(details[0]) if details else 0
     # A local bare repo has no code host, so it runs no checks.
-    result = ChecksResult(state="none") if code_host.is_local(request.repo) else None
+    result = ChecksResult(state="none") if code_hosts.is_local(request.repo) else None
     rerun, restarted = False, False
     # When the re-run was asked for, in seconds of this wait; None while there was none.
     rerun_at: int | None = None
     required = await _required(request) if result is None else []
     while result is None:
         try:
-            runs = await code_host.check_runs(request.repo, request.head_sha)
-        except code_host.CodeHostError as err:
+            runs = await code_hosts.of().check_runs(request.repo, request.head_sha)
+        except code_hosts.CodeHostError as err:
             raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
         pending = [r.name for r in runs if r.status != "completed"]
         restarted = restarted or bool(pending)
@@ -1674,7 +1674,7 @@ async def wait_checks(request: ChecksRequest) -> ChecksResult:
             await asyncio.sleep(CHECKS_POLL_SECONDS)
             waited += CHECKS_POLL_SECONDS
             continue
-        if settled and waited < SUITES_WAIT_SECONDS and code_host.checks_state(runs, required).missing:
+        if settled and waited < SUITES_WAIT_SECONDS and code_hosts.checks_state(runs, required).missing:
             # A check the base requires has no run yet: GitHub may still start it. What else ran is not all there
             # is, as in a GitHub Actions outage when only another app's check reports. Past the wait the merge is
             # refused for it, and the Task Manager waits out the outage or starts the checks again.
@@ -1724,9 +1724,9 @@ async def wait_merge_checks(request: MergeChecksRequest) -> ChecksResult:
     """
     details = activity.info().heartbeat_details
     waited = int(details[0]) if details else 0
-    result = ChecksResult(state="none") if code_host.is_local(request.repo) else None
+    result = ChecksResult(state="none") if code_hosts.is_local(request.repo) else None
     inherited: list[str] = []
-    runs: list[code_host.CheckRun] = []
+    runs: list[code_hosts.CheckRun] = []
     repairs = result is None and bool(request.task_id) and await asyncio.to_thread(merge_wait_minutes) > 0
     if repairs:
         try:
@@ -1742,7 +1742,7 @@ async def wait_merge_checks(request: MergeChecksRequest) -> ChecksResult:
     while result is None:
         try:
             runs = await _merge_runs(request)
-        except code_host.CodeHostError as err:
+        except code_hosts.CodeHostError as err:
             raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
         pending = [r.name for r in runs if r.status != "completed"]
         if runs and not pending:
@@ -1835,17 +1835,17 @@ async def _not_this_merges(request: MergeChecksRequest, failed: list[FailedCheck
     it was."""
     names = {check.name for check in failed}
 
-    def failures(runs: list[code_host.CheckRun]) -> set[str]:
+    def failures(runs: list[code_hosts.CheckRun]) -> set[str]:
         return {r.name for r in runs if r.status == "completed" and r.conclusion not in base_repair.HEALTHY_CONCLUSIONS}
 
     try:
-        before = await code_host.parent_of(request.repo, request.merge_sha)
-        found = names & failures(await code_host.check_runs(request.repo, before) if before else [])
-        newest = await code_host.newest_containing(request.repo, request.base, request.merge_sha)
+        before = await code_hosts.of().parent_of(request.repo, request.merge_sha)
+        found = names & failures(await code_hosts.of().check_runs(request.repo, before) if before else [])
+        newest = await code_hosts.of().newest_containing(request.repo, request.base, request.merge_sha)
         if newest and newest != request.merge_sha:
             theirs = await asyncio.to_thread(base_repair.merged_by, request.repo, newest)
             if theirs and theirs != request.task_id:
-                found |= names - failures(await code_host.check_runs(request.repo, request.merge_sha))
+                found |= names - failures(await code_hosts.of().check_runs(request.repo, request.merge_sha))
         if found:
             await look_at_base(request.repo, request.base, request.task_id, "")
     except Exception as err:  # noqa: BLE001 - the failures then go to this task's fix run, as before
@@ -1862,7 +1862,7 @@ async def _rerunning_merge(request: MergeChecksRequest) -> bool:
     while it is the base's newest commit: an older one's deploy is never run again over a newer one's. When it
     cannot be told, the failure stands."""
     try:
-        if await code_host.branch_head(request.repo, request.base) != request.merge_sha:
+        if await code_hosts.of().branch_head(request.repo, request.base) != request.merge_sha:
             return False
         found = await look_at_base(request.repo, request.base, request.task_id, "")
     except Exception as err:  # noqa: BLE001 - the failure then goes to a fix run, as it did before
@@ -1874,7 +1874,7 @@ async def _rerunning_merge(request: MergeChecksRequest) -> bool:
     return found.sha == request.merge_sha and found.state in (base_repair.RUNNING, base_repair.RERUNNING)
 
 
-async def _merge_runs(request: MergeChecksRequest) -> list[code_host.CheckRun]:
+async def _merge_runs(request: MergeChecksRequest) -> list[code_hosts.CheckRun]:
     """The merge commit's checks, with each one that did not pass swapped for the same check on the base's newest
     commit that holds the merge, when there is a newer one.
 
@@ -1884,14 +1884,14 @@ async def _merge_runs(request: MergeChecksRequest) -> list[code_host.CheckRun]:
     appeared, a canceled check waits for it; a failed one waits only while that commit's checks are still
     running, and stands as failed once they are done without it.
     """
-    runs = await code_host.check_runs(request.repo, request.merge_sha)
+    runs = await code_hosts.of().check_runs(request.repo, request.merge_sha)
     unpassed = [r for r in runs if r.status == "completed" and r.conclusion not in PASSING_CONCLUSIONS]
     if not unpassed:
         return runs
-    newest = await code_host.newest_containing(request.repo, request.base, request.merge_sha)
+    newest = await code_hosts.of().newest_containing(request.repo, request.base, request.merge_sha)
     if not newest or newest == request.merge_sha:
         return runs
-    later_runs = await code_host.check_runs(request.repo, newest)
+    later_runs = await code_hosts.of().check_runs(request.repo, newest)
     later = {r.name: r for r in later_runs}
     settled = bool(later_runs) and all(r.status == "completed" for r in later_runs)
     judged = []
@@ -1899,7 +1899,7 @@ async def _merge_runs(request: MergeChecksRequest) -> list[code_host.CheckRun]:
         if run in unpassed and run.name in later:
             run = later[run.name]
         elif run in unpassed and (run.conclusion == "cancelled" or not settled):
-            run = code_host.CheckRun(run.name, "queued", None, "")
+            run = code_hosts.CheckRun(run.name, "queued", None, "")
         judged.append(run)
     return judged
 
@@ -1975,14 +1975,14 @@ async def review_policy(author_model: str) -> ReviewPolicy:
 @activity.defn
 async def post_comment(request: CommentRequest) -> str:
     """Posts a comment on the task's pull request. A local repo has no pull request to comment on."""
-    if code_host.is_local(request.repo):
+    if code_hosts.is_local(request.repo):
         return ""
     try:
-        repo, number = code_host.pr_number(request.pr_url)
+        repo, number = code_hosts.pr_number(request.pr_url)
         [body] = await _written("comment", [request.body], request.task_id)
         signed = provenance.Provenance(provenance.COMMENT, task=request.task_id)
-        return await code_host.comment(repo, number, body, provenance=signed)
-    except code_host.CodeHostError as err:
+        return await code_hosts.of().comment(repo, number, body, provenance=signed)
+    except code_hosts.CodeHostError as err:
         raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
 
 
@@ -2000,12 +2000,12 @@ async def base_health(request: BaseHealthRequest) -> BaseHealth:
     cause, and its task would wait on, or try to fix, that failure. While checks there still run, no one
     knows yet. A local repo has no checks, and is healthy.
     """
-    if code_host.is_local(request.repo):
+    if code_hosts.is_local(request.repo):
         return BaseHealth(state="healthy")
     try:
-        sha = await code_host.branch_head(request.repo, request.base)
-        runs = await code_host.check_runs(request.repo, sha)
-    except code_host.CodeHostError as err:
+        sha = await code_hosts.of().branch_head(request.repo, request.base)
+        runs = await code_hosts.of().check_runs(request.repo, sha)
+    except code_hosts.CodeHostError as err:
         raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
     failed = sorted({r.name for r in runs if r.status == "completed" and r.conclusion not in BASE_HEALTHY_CONCLUSIONS})
     if failed:
@@ -2039,7 +2039,7 @@ async def repair_base(request: BaseRepairRequest) -> BaseRepair:
     review passed on the current base, and the base's own failure is separate work with its own fix
     (base_repair.py). So the answer is always healthy. A workflow waits only on an answer that is not, which an
     earlier version of this activity gave."""
-    if code_host.is_local(request.repo) or await asyncio.to_thread(merge_wait_minutes) <= 0:
+    if code_hosts.is_local(request.repo) or await asyncio.to_thread(merge_wait_minutes) <= 0:
         return BaseRepair("healthy")
     try:
         await look_at_base(request.repo, request.base, request.task_id, request.goal_id)
@@ -2105,9 +2105,9 @@ async def _uncovered(request: LoopPromptRequest) -> str:
     if not request.pr_url or request.pr_url.startswith("file://"):
         return ""
     try:
-        repo, number = code_host.pr_number(request.pr_url)
-        report = await code_host.uncovered_lines(repo, number)
-    except (code_host.CodeHostError, ValueError) as err:
+        repo, number = code_hosts.pr_number(request.pr_url)
+        report = await code_hosts.of().uncovered_lines(repo, number)
+    except (code_hosts.CodeHostError, ValueError) as err:
         # Most often the code host; a ValueError would be a pull request URL this code could not read.
         activity.logger.warning(
             "the changed lines' coverage of %s could not be read: %s", request.pr_url, err, extra={"problem": "outside"}
@@ -2136,9 +2136,9 @@ async def _pr_description(request: LoopPromptRequest) -> str:
         body = record.read_text(encoding="utf-8").strip() if record.is_file() else ""
     else:
         try:
-            repo, number = code_host.pr_number(request.pr_url)
-            body = str((await code_host.pull_request(repo, number)).get("body") or "").strip()
-        except code_host.CodeHostError as err:
+            repo, number = code_hosts.pr_number(request.pr_url)
+            body = str((await code_hosts.of().pull_request(repo, number)).get("body") or "").strip()
+        except code_hosts.CodeHostError as err:
             if not err.retryable:
                 return "(the pull request's description could not be read)"
             raise ApplicationError(str(err), type="CodeHostError") from err
@@ -2160,7 +2160,7 @@ def _findings(findings: list[dict], ids: bool = False) -> list[str]:
     return lines
 
 
-async def _failed_checks(repo: str, runs: list[code_host.CheckRun]) -> list[FailedCheck]:
+async def _failed_checks(repo: str, runs: list[code_hosts.CheckRun]) -> list[FailedCheck]:
     """The checks that failed, each with its job's own log when the code host has one: a check a GitHub Actions
     job ran says almost nothing in its summary, and a fix run then starts from a name alone. A log that
     cannot be read leaves the summary, which is what the fix run had before."""
@@ -2172,11 +2172,11 @@ async def _failed_checks(repo: str, runs: list[code_host.CheckRun]) -> list[Fail
         if (
             run.actions_run
             and run.conclusion == "failure"
-            and sum(1 for f in failed if f.log) < code_host.JOB_LOGS_MOST
+            and sum(1 for f in failed if f.log) < code_hosts.JOB_LOGS_MOST
         ):
             try:
-                log = await code_host.failed_job_log(repo, run.actions_run, run.name)
-            except code_host.CodeHostError as err:
+                log = await code_hosts.of().failed_job_log(repo, run.actions_run, run.name)
+            except code_hosts.CodeHostError as err:
                 activity.logger.warning(
                     "the log of the failed check %s could not be read: %s", run.name, err, extra={"problem": "outside"}
                 )
@@ -2322,7 +2322,7 @@ async def post_review(request: PostReviewRequest) -> str:
     body = await _sealed(body)
     for placed in comments:
         placed["body"] = await _sealed(placed["body"], outbound.COMMENT)
-    if code_host.is_local(request.repo):
+    if code_hosts.is_local(request.repo):
         ref = ref_for(activity.info().workflow_id)
         path = sandbox.task_dir_for(ref) / f"review-{request.round_no}.md"
         placed = "\n".join(f"- `{c['path']}` line {c['line']}: {c['body']}" for c in comments)
@@ -2330,9 +2330,9 @@ async def post_review(request: PostReviewRequest) -> str:
         url = f"file://{path}"
     else:
         try:
-            repo, number = code_host.pr_number(request.pr_url)
-            url = await code_host.post_review(repo, number, request.head_sha, body, comments, provenance=signed)
-        except code_host.CodeHostError as err:
+            repo, number = code_hosts.pr_number(request.pr_url)
+            url = await code_hosts.of().post_review(repo, number, request.head_sha, body, comments, provenance=signed)
+        except code_hosts.CodeHostError as err:
             raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
     if request.task_id:
         events.emit(
@@ -2418,8 +2418,8 @@ async def review_follow_ups(request: FollowUpsRequest) -> list[int]:
     """The findings of a review after the first that are follow-ups (follow_ups), read against what changed
     on the branch since the round before's head."""
     try:
-        changed = await code_host.changed_lines(request.repo, request.since, request.head_sha)
-    except code_host.CodeHostError as err:
+        changed = await code_hosts.of().changed_lines(request.repo, request.since, request.head_sha)
+    except code_hosts.CodeHostError as err:
         raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
     return follow_ups(request.findings, request.previous, changed)
 
@@ -2432,8 +2432,8 @@ def _finding_line(finding: dict) -> str:
 async def _branch_of(ref: str, run_id: str) -> str:
     """The branch a run's work was committed to."""
     try:
-        return await code_host.branch_at(sandbox.workspace_for(ref, run_id), sandbox.git_dir_for(ref, run_id))
-    except code_host.CodeHostError as err:
+        return await code_hosts.branch_at(sandbox.workspace_for(ref, run_id), sandbox.git_dir_for(ref, run_id))
+    except code_hosts.CodeHostError as err:
         raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
 
 
@@ -2492,9 +2492,9 @@ async def _pull_change(repo: str, number: int, head_sha: str) -> tuple[str, str]
     Raises:
         ReviewError: It is at another commit, or its change cannot be read whole.
     """
-    before = (await code_host.read_pull_request(repo, number)).head_sha
-    files = await code_host.pull_request_files(repo, number)
-    after = (await code_host.read_pull_request(repo, number)).head_sha
+    before = (await code_hosts.of().read_pull_request(repo, number)).head_sha
+    files = await code_hosts.of().pull_request_files(repo, number)
+    after = (await code_hosts.of().read_pull_request(repo, number)).head_sha
     if not before == after == head_sha:
         raise security_review.ReviewError("the pull request has another commit now")
     return security_review.pull_change(files, OPERATOR_MERGE_PATHS)
@@ -2505,12 +2505,12 @@ async def security_prompt(request: SecurityRequest) -> SecurityResult:
     """What a security review of the change needs: the verdict it already has, or the prompt for a review run.
     Not asked when the goal's level leaves the change to a person, or when a pull request changes nothing that
     runs with the control plane's access."""
-    if code_host.is_local(request.repo) or not await leaves_it_to_review(request.goal_id):
+    if code_hosts.is_local(request.repo) or not await leaves_it_to_review(request.goal_id):
         return SecurityResult(asked=False)
     subject = request.subject
     try:
         if request.pr_url:
-            repo, number = code_host.pr_number(request.pr_url)
+            repo, number = code_hosts.pr_number(request.pr_url)
             if not await operator_merge_paths(repo, number):
                 return SecurityResult(asked=False)
             subject, change = await _pull_change(repo, number, request.head_sha)
@@ -2524,7 +2524,7 @@ async def security_prompt(request: SecurityRequest) -> SecurityResult:
         if verdict := await asyncio.to_thread(_reviewed, request.task_id, subject):
             return await _as_result(verdict, request.task_id, subject)
         text = security_review.prompt(PROMPTS_DIR, request.repo, request.title, request.description, change, HELD_PATHS)
-    except code_host.CodeHostError as err:
+    except code_hosts.CodeHostError as err:
         if err.retryable:
             raise ApplicationError(str(err), type="CodeHostError") from err
         return SecurityResult(asked=True, why=str(err))
@@ -2616,7 +2616,7 @@ HELD_PATHS: dict[str, str] = {
     "deploy/": "the deploy, which applies Terraform as the project's owner and runs scripts as root on the VM",
     "src/meta_harness/versioning.py": "the version the deploy and the VM's boot script name",
     "src/meta_harness/run_service/activities.py": "this list, and the merge that reads it",
-    "src/meta_harness/run_service/code_host.py": "the push gate and every write to the code host",
+    "src/meta_harness/code_hosts/": "the push gate and every write to the code host",
     "src/meta_harness/run_service/security_review.py": "the security review a held change needs at Assertive",
     "src/meta_harness/run_service/prompts/security-": "the security review's prompt",
     "src/meta_harness/tasks/workflow_changes.py": "a person's approval of a workflow change",
@@ -2642,7 +2642,7 @@ UNLISTED = "files GitHub does not list"
 async def operator_merge_paths(repo: str, number: int) -> list[str]:
     """The paths a pull request changes that only an operator merges, renamed files' old paths included. A
     list cut short at GitHub's limit is held whole, since a held path could be among the files it leaves out."""
-    files = await code_host.pull_request_files(repo, number)
+    files = await code_hosts.of().pull_request_files(repo, number)
     paths = {p for f in files for p in (f.get("path"), f.get("previous_path")) if p}
     held = sorted(p for p in paths if p.startswith(OPERATOR_MERGE_PATHS))
     return held + [UNLISTED] if len(files) >= security_review.MAX_FILES else held
@@ -2689,7 +2689,9 @@ async def merge_lock(repo: str):
                 activity.heartbeat(f"waiting for another merge on {repo}")
             await asyncio.sleep(1)
         else:
-            raise code_host.CodeHostError(f"another merge on {repo} held its merge lock for {MERGE_LOCK_WAIT_SECONDS}s")
+            raise code_hosts.CodeHostError(
+                f"another merge on {repo} held its merge lock for {MERGE_LOCK_WAIT_SECONDS}s"
+            )
         yield
     finally:
         # Closing the connection releases the lock.
@@ -2701,8 +2703,8 @@ def _base_brought_in(request: Any, head: str, stands: bool, moved: list[str]) ->
     stands: none of its changes moved, or the base changed lines beside them in `moved`, so it is reviewed again.
     The task's steps show it, so a review round that follows a clean one says why it ran."""
     facts: dict[str, Any] = {"base": request.base, "pr_url": request.pr_url, "files": moved}
-    with contextlib.suppress(code_host.CodeHostError, ValueError):
-        facts["number"] = code_host.pr_number(request.pr_url)[1]
+    with contextlib.suppress(code_hosts.CodeHostError, ValueError):
+        facts["number"] = code_hosts.pr_number(request.pr_url)[1]
     kind = "base_in_review_stands" if stands else "base_in_review_again"
     raw = f"brought {request.base} in at {head[:12]}; " + (
         "the diff is the same" if stands else f"the change moved in {', '.join(moved) or 'files it could not read'}"
@@ -2730,14 +2732,14 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
     base's newest commit to merging, so no other pull request merges between the two."""
     same = False
     moved: list[str] = []
-    checks: code_host.ChecksState | None = None
+    checks: code_hosts.ChecksState | None = None
     merged_by = provenance.Provenance(provenance.COMMIT, task=request.task_id)
     try:
         async with merge_lock(request.repo):
-            if code_host.is_local(request.repo):
-                state, sha, head, detail = await code_host.merge_local(request.repo, request.base, request.head_sha)
+            if code_hosts.is_local(request.repo):
+                state, sha, head, detail = await code_hosts.merge_local(request.repo, request.base, request.head_sha)
             else:
-                repo, number = code_host.pr_number(request.pr_url)
+                repo, number = code_hosts.pr_number(request.pr_url)
                 held = [] if request.by_operator else await operator_merge_paths(repo, number)
                 if held and not await _pull_passed(request, repo, number):
                     shown = ", ".join(held[:5]) + (f" and {len(held) - 5} more" if len(held) > 5 else "")
@@ -2749,19 +2751,19 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
                             "alone. Read the change, then use Merge on the task's page."
                         ),
                     )
-                state, sha, head, detail = await code_host.merge_pull_request(
+                state, sha, head, detail = await code_hosts.of().merge_pull_request(
                     repo, number, request.head_sha, request.base, request.kind, provenance=merged_by
                 )
                 if state == "head_changed" and head:
-                    found = await code_host.moved_files(repo, request.base, request.head_sha, head)
+                    found = await code_hosts.of().moved_files(repo, request.base, request.head_sha, head)
                     same = found == []
-                    if detail.startswith(code_host.BROUGHT):
+                    if detail.startswith(code_hosts.BROUGHT):
                         moved = found if found is not None else []
                         if request.task_id:
                             _base_brought_in(request, head, same, moved)
                 if state == "blocked":
                     checks = await _refused_checks(repo, request.head_sha, request.base)
-    except code_host.CodeHostError as err:
+    except code_hosts.CodeHostError as err:
         raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
     if state == "merged" and request.task_id:
         events.emit(
@@ -2771,7 +2773,7 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
                 "head_sha": request.head_sha,
                 "merge_sha": sha,
                 # A local repo's merge only moves its base, so only a code host's merge commit carries trailers.
-                **({} if code_host.is_local(request.repo) else {"provenance": provenance.payload(merged_by)}),
+                **({} if code_hosts.is_local(request.repo) else {"provenance": provenance.payload(merged_by)}),
             },
             task_id=request.task_id,
             event_id=events.stable_id(request.task_id, "pull_request_merged"),
@@ -2789,13 +2791,13 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
     )
 
 
-async def _refused_checks(repo: str, head_sha: str, base: str) -> code_host.ChecksState | None:
+async def _refused_checks(repo: str, head_sha: str, base: str) -> code_hosts.ChecksState | None:
     """How the head's checks stood against what the base requires, for a merge GitHub refused: a required check
     that never started (a GitHub Actions outage) is said apart from a rule only a person meets. None when they
     cannot be read: the refusal is then said as it was."""
     try:
-        return await code_host.head_checks(repo, head_sha, base)
-    except code_host.CodeHostError as err:
+        return await code_hosts.of().head_checks(repo, head_sha, base)
+    except code_hosts.CodeHostError as err:
         activity.logger.warning(
             "merge_pr: the checks at %s could not be read after the refusal: %s",
             head_sha[:12],

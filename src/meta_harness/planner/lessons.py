@@ -24,8 +24,9 @@ import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from functools import cache
-from typing import Any, Protocol
+from typing import Any
 
+from meta_harness import code_hosts
 from meta_harness import acting, ai, db, errors, work
 from meta_harness import outbound
 from meta_harness.outbound import rules as writing_rules
@@ -259,16 +260,9 @@ def _repaired_checks(task_id: str, mine: list[dict[str, Any]]) -> list[dict[str,
     return found
 
 
-class Host(Protocol):
-    """The code host reads this needs. The service passes the code_host module, so this module holds no import of
-    it (tests/test_code_host_callers.py); a test passes its own."""
-
-    async def check_runs(self, repo: str, sha: str) -> list[Any]: ...
-
-    async def failed_job_log(self, repo: str, run_id: int, check: str) -> str: ...
-
-
-async def _with_logs(host: Host, repo: str, goal_id: str, items: list[dict[str, Any]], chars: int) -> None:
+async def _with_logs(
+    host: code_hosts.CodeHost, repo: str, goal_id: str, items: list[dict[str, Any]], chars: int
+) -> None:
     """Adds each repaired check's failed job log to its item, so a rule can say what failed. The code host is read
     as the goal's operator. A log that cannot be read leaves the check's name alone."""
     for item in items:
@@ -281,7 +275,7 @@ async def _with_logs(host: Host, repo: str, goal_id: str, items: list[dict[str, 
             with work.current().acting(await asyncio.to_thread(acting.of_goal, goal_id or None)).run():
                 runs = await host.check_runs(repo, sha)
                 run = next((r for r in runs if r.name == name and r.actions_run and r.conclusion == "failure"), None)
-                log_text = await host.failed_job_log(repo, run.actions_run, name) if run else ""
+                log_text = await host.failed_job_log(repo, run.actions_run, name) if run and run.actions_run else ""
         except errors.MuxxyError as err:
             log.warning(
                 "lessons: the log of %s in %s could not be read: %s", name, repo, err, extra={"problem": "work"}
@@ -348,7 +342,9 @@ def _apply(conn: Any, repo: str, goal_id: str, answer: dict[str, Any], items: li
     )
 
 
-async def learn(events: Any, tasks: Any, host: Host, ask: Ask = _ask, now: datetime | None = None) -> None:
+async def learn(
+    events: Any, tasks: Any, host: code_hosts.CodeHost, ask: Ask = _ask, now: datetime | None = None
+) -> None:
     """Learns from the day's work in each repo a coding run has read, once a day per repo. The goal whose tasks
     gave most of a repo's evidence pays for its call."""
     now = now or datetime.now(UTC)
@@ -484,7 +480,7 @@ def _goal_rows(repo: str) -> list[str]:
     return [str(row[0]) for row in rows]
 
 
-async def turn(events: Any, tasks: Any, host: Host) -> None:
+async def turn(events: Any, tasks: Any, host: code_hosts.CodeHost) -> None:
     """One pass: learn from each repo's day of work, then check the rules Muxxy added."""
     try:
         await learn(events, tasks, host)

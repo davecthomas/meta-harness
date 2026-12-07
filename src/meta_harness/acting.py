@@ -1,8 +1,8 @@
 """Whose GitHub access a piece of work uses: the goal's operator's own connection, or the GitHub App.
 
-A goal an operator creates after connecting GitHub acts as them (`planner.goal.acts_as`). Whatever works for
-that goal names the operator here before it calls the code host, and the code host then uses the operator's
-token in place of an App installation's. Nothing named: the App, as before.
+A goal an operator creates after connecting GitHub acts as them (`planner.goal.acts_as`). Work for that goal
+says so in its `Work.acts_as`, and the code host (code_hosts/github.py) then uses the operator's token in place of
+an App installation's. Nothing named: the App.
 
 The token is read from the planner's store each time it is needed, never kept here, never logged and never put
 in an event.
@@ -10,7 +10,6 @@ in an event.
 
 from __future__ import annotations
 
-import contextvars
 import time
 from typing import Any
 
@@ -19,7 +18,6 @@ import httpx
 from meta_harness import db, github_app, github_user
 from meta_harness import errors
 
-_acting: contextvars.ContextVar[str] = contextvars.ContextVar("mh_acting_as", default="")
 # How long a goal's operator is remembered, so a loop over many tasks does not ask the database for each.
 HELD_SECONDS = 30.0
 _held: dict[str, tuple[float, str]] = {}
@@ -32,11 +30,6 @@ class ActingError(errors.OutsideError, RuntimeError):
         super().__init__(message)
         self.retryable = retryable
         self.status = status
-
-
-def current() -> str:
-    """The operator the running work acts as; empty for the GitHub App."""
-    return _acting.get()
 
 
 def of_goal(goal_id: str | None) -> str:
@@ -146,7 +139,9 @@ async def github(apps: Any, repo: str, permissions: dict[str, str], method: str,
     """A REST call for the repo: as the operator the running work acts as, else on the GitHub App's
     installation token with these permissions. Either way a failure is a GitHubAppError, so a caller handles
     one kind."""
-    if not (who := current()):
+    from meta_harness import work
+
+    if not (who := work.current().acts_as):
         return await apps.call(repo, permissions, method, path, **kwargs)
     try:
         return await call(who, method, path, **kwargs)

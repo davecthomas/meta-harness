@@ -74,7 +74,7 @@ ALLOWED_STRINGS: list[tuple[str, str, str]] = [
 # Whole strings allowed by file and the exact string, each with its reason: code identifiers and the
 # services' names, which the rebrand leaves as they are.
 IDENTIFIERS: list[tuple[str, str, str]] = [
-    ("src/meta_harness/run_service/code_host.py", "meta-harness", "the git author name of every commit"),
+    ("src/meta_harness/code_hosts/github.py", "meta-harness", "the git author name of every commit"),
     ("src/meta_harness/trackers/own.py", "meta-harness", "the author login of an issue the planner wrote"),
     ("src/meta_harness/user_keys.py", "meta-harness", "the label of this deployment's API key at the HTTP Gateway"),
     ("src/meta_harness/config/store.py", "meta-harness", "the actor saved on shipped config, as older rows hold"),
@@ -151,7 +151,7 @@ def test_the_check_finds_each_spelling_and_leaves_the_allowed_cases_alone():
         ("console/src/a.tsx", 3, "Assigned to the meta-harness"),
         ("console/src/a.tsx", 4, "Meta Harness"),
         ("console/src/a.tsx", 5, "The METAHARNESS console"),
-        ("src/meta_harness/run_service/code_host.py", 6, "meta-harness wrote this commit"),
+        ("src/meta_harness/code_hosts/github.py", 6, "meta-harness wrote this commit"),
         ("console/src/a.tsx", 7, TAGLINE),
         ("console/src/a.tsx", 8, "https://github.com/davecthomas/meta-harness/issues"),
         ("console/src/a.tsx", 9, "Label: ai:meta-harness"),

@@ -2,9 +2,8 @@
 
 Those three facts were five hidden values, each set by its own function in its own module, and work that set none
 got a default. A `Work` holds them together, is made in a few named ways, and is the only thing that sets them:
-`work.run()` for a block and `work.begin()` for the rest of a request. The hidden values stay as the carriers the
-stores, the model calls and the code host still read. Each of those takes a `Work` as its own class is built, and
-the carrier goes when its last reader does.
+`work.run()` for a block and `work.begin()` for the rest of a request. The code host reads `Work.acts_as`. The other
+hidden values stay as the carriers the stores and the model calls still read, until each of those takes a `Work`.
 
 Made by:
 
@@ -23,6 +22,7 @@ changes for a step. A workflow carries ids and never a `Work`.
 
 from __future__ import annotations
 
+import contextvars
 import dataclasses
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -31,6 +31,10 @@ from typing import Any
 
 from meta_harness import acting as _acting
 from meta_harness import owners, user_keys
+
+# Whose GitHub access the running work uses: an operator's login, or "" for the GitHub App. Only a `Work` sets it,
+# and the code host reads it as `Work.acts_as`.
+_acts_as: contextvars.ContextVar[str] = contextvars.ContextVar("mh_acting_as", default="")
 
 
 def _name(user: str | None) -> str | None:
@@ -118,7 +122,7 @@ class Work:
             (owners._admin, owners._admin.set(self.is_admin)),
             (owners._named, owners._named.set(self.named)),
             (user_keys._payer, user_keys._payer.set(self.payer if self.payer_named else user_keys.UNNAMED)),
-            (_acting._acting, _acting._acting.set(self.acts_as)),
+            (_acts_as, _acts_as.set(self.acts_as)),
         ]
 
     def begin(self) -> None:
@@ -144,7 +148,7 @@ def current() -> Work:
         for_user=owners.asking(),
         is_admin=owners.asking_admin(),
         payer=user_keys.payer(),
-        acts_as=_acting.current(),
+        acts_as=_acts_as.get(),
         named=owners.named(),
         payer_named=payer_named,
     )

@@ -81,7 +81,6 @@ requests watched as often (follow_up_goalless).
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from typing import Protocol
 
 from meta_harness import db, outside
 from meta_harness.config import store as config_store
@@ -103,8 +102,8 @@ from meta_harness.planner import (
     tracker_replies,
 )
 from meta_harness.planner.tracker import Issue, Tracker, outside_author, task_text
-from meta_harness.run_service import code_host
-from meta_harness.run_service.code_host import CheckRun, CodeHostError, PullRequest
+from meta_harness import code_hosts
+from meta_harness.code_hosts import CodeHostError, PullRequest
 from meta_harness.tasks.client import TaskApiError, TaskClient
 from meta_harness import work
 from meta_harness.events.client import Events
@@ -117,18 +116,10 @@ PR_WATCHED_STATUSES = ["ready", "review_unresolved"]
 # The goals no sweep covers, which a follow-up looks at instead, and how often.
 FOLLOWED_UP_STATUSES = ["met", "canceled", "paused", "stalled"]
 # Where a repo's workflow files are: GitHub takes a push that changes one only from access that allows it.
-WORKFLOW_FILES = f"{code_host.WORKFLOWS_DIR}/"
+WORKFLOW_FILES = f"{code_hosts.WORKFLOWS_DIR}/"
 FOLLOW_UP_SECONDS = 3600.0
 
 log = logging.getLogger("meta_harness.planner")
-
-
-class CodeHost(Protocol):
-    """The pull request reads a sweep makes. The code_host module is one."""
-
-    async def read_pull_request(self, repo: str, number: int) -> PullRequest: ...
-
-    async def check_runs(self, repo: str, sha: str) -> list[CheckRun]: ...
 
 
 @dataclass
@@ -178,7 +169,7 @@ async def sweep_goal(
     tracker: Tracker,
     tasks: TaskClient,
     events: Events,
-    host: CodeHost | None = None,
+    host: code_hosts.CodeHost | None = None,
     sizer: sizing.Sizer | None = None,
 ) -> SweepResult:
     """One sweep of a goal, as the module says. sizer sizes each issue before it becomes a task; None: none is
@@ -204,8 +195,8 @@ async def sweep_goal(
             seen.add(issue.ref)
             await _take_in(goal, issue, tracker, tasks, events, result, sizer)
     await _take_in_added(goal, seen, tracker, tasks, events, result, sizer)
-    await _watch_pull_requests(goal, tasks, events, host or code_host, result)
-    await _watch_canceled_pull_requests(goal, tasks, events, host or code_host, result)
+    await _watch_pull_requests(goal, tasks, events, host or code_hosts.of(), result)
+    await _watch_canceled_pull_requests(goal, tasks, events, host or code_hosts.of(), result)
     await _record_closed(goal, seen, tracker, events, result)
     await _cancel_for_closed_issues(goal, tasks, result)
     await _release_unblocked(goal, tracker, tasks, events, result)
@@ -232,7 +223,7 @@ async def sweep_goal(
 
 
 async def follow_up_goal(
-    goal: dict, tracker: Tracker, tasks: TaskClient, events: Events, host: CodeHost | None = None
+    goal: dict, tracker: Tracker, tasks: TaskClient, events: Events, host: code_hosts.CodeHost | None = None
 ) -> SweepResult:
     """For a goal no sweep covers any more: refresh the title and labels of each issue it holds that has a
     task, record each open one that has closed, and record the end of each pull request its canceled tasks
@@ -257,7 +248,7 @@ async def follow_up_goal(
     # records the close once the tracker shows it.
     await splits.close_done(tracker, await asyncio.to_thread(_links, goal["id"]), goal, events)
     result.errors.extend(await refresh_states(goal, tracker, events, result))
-    await _watch_canceled_pull_requests(goal, tasks, events, host or code_host, result)
+    await _watch_canceled_pull_requests(goal, tasks, events, host or code_hosts.of(), result)
     await epics.close(goal, tracker, result.errors)
     return result
 
@@ -566,9 +557,9 @@ async def _take_in_one(
     # sweep. A person still approves the change itself before it is pushed (tasks/workflow_changes.py).
     workflow_files = [p for p in issue.paths if p.strip().removeprefix("./").startswith(WORKFLOW_FILES)]
     try:
-        refused = await code_host.why_no_workflows(issue.repo) if workflow_files else ""
+        refused = await code_hosts.of().why_no_workflows(issue.repo) if workflow_files else ""
         unread = None
-    except code_host.CodeHostError as err:
+    except code_hosts.CodeHostError as err:
         # The code host did not answer: nothing says the access is missing, so no person is asked for it. The
         # issue waits on the system that did not answer, and the next sweep asks again (outside.py).
         unread = outside.classify(err) or outside.BY_ID["github_api"]
@@ -952,7 +943,9 @@ async def _release_unblocked(goal: dict, tracker: Tracker, tasks: TaskClient, ev
         result.unblocked.append(link["ref"])
 
 
-async def _watch_pull_requests(goal: dict, tasks: TaskClient, events: Events, host: CodeHost, result: SweepResult):
+async def _watch_pull_requests(
+    goal: dict, tasks: TaskClient, events: Events, host: code_hosts.CodeHost, result: SweepResult
+):
     """Record what became of each open pull request no workflow watches, and report its merge or close."""
     try:
         waiting = await asyncio.to_thread(tasks.list, PR_WATCHED_STATUSES, goal["id"], None)
@@ -963,7 +956,7 @@ async def _watch_pull_requests(goal: dict, tasks: TaskClient, events: Events, ho
         if not task.get("pr_url"):
             continue
         try:
-            repo, number = code_host.pr_number(task["pr_url"])
+            repo, number = code_hosts.pr_number(task["pr_url"])
         except CodeHostError:
             # A local repo's pull request is a file, with no code host to read it from.
             continue
@@ -977,17 +970,17 @@ async def _watch_pull_requests(goal: dict, tasks: TaskClient, events: Events, ho
             result.errors.append(f"{task['id']}: {err}")
 
 
-async def follow_up_goalless(tasks: TaskClient, events: Events, host: CodeHost | None = None) -> SweepResult:
+async def follow_up_goalless(tasks: TaskClient, events: Events, host: code_hosts.CodeHost | None = None) -> SweepResult:
     """Record the end of each pull request a canceled task of no goal left open. A task can be made without a
     goal, and no goal's sweep or follow-up lists it, so this watches those, as often as goals are followed up."""
     work.current().acting("").begin()
     result = SweepResult("")
-    await _watch_canceled_pull_requests(None, tasks, events, host or code_host, result)
+    await _watch_canceled_pull_requests(None, tasks, events, host or code_hosts.of(), result)
     return result
 
 
 async def _watch_canceled_pull_requests(
-    goal: dict | None, tasks: TaskClient, events: Events, host: CodeHost, result: SweepResult
+    goal: dict | None, tasks: TaskClient, events: Events, host: code_hosts.CodeHost, result: SweepResult
 ) -> None:
     """Record the end of each pull request an ended task left open, which no workflow and no other watch
     reads: one merged or closed by hand after its task was canceled or failed. That task stays as it ended.
@@ -1015,7 +1008,7 @@ async def _watch_canceled_pull_requests(
         if task["id"] in ended:
             continue
         try:
-            repo, number = code_host.pr_number(task["pr_url"])
+            repo, number = code_hosts.pr_number(task["pr_url"])
         except CodeHostError:
             continue
         try:
@@ -1036,11 +1029,11 @@ async def _watch_canceled_pull_requests(
         result.ended.append(task["id"])
 
 
-async def _record_checks(goal: dict, task: dict, pull: PullRequest, host: CodeHost, events: Events) -> None:
+async def _record_checks(goal: dict, task: dict, pull: PullRequest, host: code_hosts.CodeHost, events: Events) -> None:
     """Record the head commit's checks once they settle: pending checks are recorded when they end."""
     if not pull.head_sha:
         return
-    checks = code_host.checks_state(await host.check_runs(pull.repo, pull.head_sha))
+    checks = code_hosts.checks_state(await host.check_runs(pull.repo, pull.head_sha))
     if checks.state not in ("passed", "failed"):
         return
     events.emit(
@@ -1250,7 +1243,7 @@ def swept_goals() -> list[dict]:
 
 
 async def sweep_active(
-    tracker: Tracker, tasks: TaskClient, events: Events, host: CodeHost | None = None
+    tracker: Tracker, tasks: TaskClient, events: Events, host: code_hosts.CodeHost | None = None
 ) -> list[SweepResult]:
     goals = await asyncio.to_thread(active_goals)
     return [await sweep_goal(goal, tracker, tasks, events, host) for goal in goals]

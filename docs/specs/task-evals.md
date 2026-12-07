@@ -26,7 +26,7 @@ stage gets its own results.
   (`recorded`, `files`). It names no model.
 - An issue the planner wrote has a provenance line naming its planning task (`planner/planning.py`).
 - Each commit a run makes has `Meta-Harness-Run` and `Meta-Harness-Model` trailers
-  (`run_service/provenance.py`). A pull request merges as one squash commit (`run_service/code_host.py`).
+  (`run_service/provenance.py`). A pull request merges as one squash commit (`code_hosts/github.py`).
 - A person's judgment is recorded before the merge only. An operator review records how many findings it kept
   (`operator_review_submitted`). An operator can dismiss a finding with a reason (`finding_dismissed`), and
   picks one of a task's parallel attempts (`attempt_chosen`).

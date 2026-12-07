@@ -13,8 +13,9 @@ import pytest
 from temporalio.testing import ActivityEnvironment
 
 from meta_harness import outbound
-from meta_harness.run_service import activities, code_host, routing
-from meta_harness.run_service.code_host import CheckRun, CodeHostError
+from meta_harness.run_service import activities, routing
+from meta_harness import code_hosts
+from meta_harness.code_hosts import CheckRun, CodeHostError
 from meta_harness.run_service.shared import ChecksRequest, FailedCheck, LoopPromptRequest, PostReviewRequest
 
 
@@ -219,7 +220,7 @@ def _checks_seq(monkeypatch, answers: list[list[CheckRun]]):
     async def no_sleep(_seconds):
         return None
 
-    monkeypatch.setattr(code_host, "check_runs", check_runs)
+    monkeypatch.setattr(code_hosts.GitHub, "check_runs", staticmethod(check_runs))
     monkeypatch.setattr(activities.asyncio, "sleep", no_sleep)
     monkeypatch.setattr(activities.events, "emit", lambda *a, **k: None)
     return calls
@@ -276,7 +277,7 @@ async def test_a_review_posts_line_findings_inline_and_the_rest_in_its_body(monk
         posted.append((method, path, kwargs["json"]))
         return {"html_url": "https://github.com/owner/repo/pull/7#pullrequestreview-1"}
 
-    monkeypatch.setattr(code_host, "_github", github)
+    monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(github))
     review = {
         "verdict": "changes",
         "summary": "Two things.",
@@ -308,7 +309,7 @@ async def test_a_later_reviews_judgments_of_earlier_findings_are_recorded_by_id(
         return {"html_url": "https://github.com/owner/repo/pull/7#pullrequestreview-3"}
 
     emitted = []
-    monkeypatch.setattr(code_host, "_github", github)
+    monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(github))
     monkeypatch.setattr(
         activities.events, "emit", lambda kind, payload, **fields: emitted.append((kind, payload, fields))
     )
@@ -345,7 +346,7 @@ async def test_a_finding_github_cannot_place_moves_into_the_body(monkeypatch):
             raise CodeHostError("GitHub answered 422: line must be part of the diff", retryable=False, status=422)
         return {"html_url": "https://github.com/owner/repo/pull/7#pullrequestreview-2"}
 
-    monkeypatch.setattr(code_host, "_github", github)
+    monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(github))
     review = {"verdict": "changes", "summary": "One.", "findings": [{"path": "old.py", "line": 90, "body": "Wrong."}]}
 
     await ActivityEnvironment().run(activities.post_review, _review_request(review))
@@ -372,7 +373,7 @@ async def test_a_review_or_fix_run_clones_the_pull_requests_branch(tmp_path: Pat
     _git("symbolic-ref", "HEAD", "refs/heads/main", cwd=bare)
 
     workspace, git_dir = tmp_path / "run" / "workspace", tmp_path / "run" / "git"
-    branch = await code_host.clone(str(bare), workspace, git_dir, branch="mh/t-1")
+    branch = await code_hosts.of().clone(str(bare), workspace, git_dir, branch="mh/t-1")
 
     assert branch == "mh/t-1"
     assert (workspace / "app.py").read_text() == "x = 2\n", "the branch's work is checked out"
@@ -430,7 +431,7 @@ async def test_a_review_is_told_which_checks_passed_and_not_to_run_them_again():
 
 
 async def test_wait_checks_names_the_checks_that_passed(monkeypatch):
-    from meta_harness.run_service.code_host import CheckRun
+    from meta_harness.code_hosts import CheckRun
     from meta_harness.run_service.shared import ChecksRequest
 
     async def check_runs(repo, sha):
@@ -440,7 +441,7 @@ async def test_wait_checks_names_the_checks_that_passed(monkeypatch):
             CheckRun("deploy", "completed", "failure", "x"),
         ]
 
-    monkeypatch.setattr(activities.code_host, "check_runs", check_runs)
+    monkeypatch.setattr(code_hosts.GitHub, "check_runs", staticmethod(check_runs))
     monkeypatch.setattr(activities.events, "emit", lambda *a, **k: None)
     result = await ActivityEnvironment().run(
         activities.wait_checks, ChecksRequest(repo="o/r", head_sha="abc", task_id="t-1")
@@ -458,7 +459,7 @@ async def test_a_review_prompt_shows_the_pull_requests_description_as_it_stands(
         asked.append((repo, number))
         return {"body": "## Changes outside the issue's Paths\n\nThe cost harvester reads issue_sized."}
 
-    monkeypatch.setattr(activities.code_host, "pull_request", pull_request)
+    monkeypatch.setattr(code_hosts.GitHub, "pull_request", staticmethod(pull_request))
     request = _prompt_request(kind="review", pr_url="https://github.com/owner/repo/pull/258")
     prompt = await ActivityEnvironment().run(activities.loop_prompt, request)
 
@@ -471,7 +472,7 @@ async def test_a_fix_prompt_does_not_read_the_description_and_a_review_says_when
     async def pull_request(repo: str, number: int) -> dict:
         raise AssertionError("a fix run's prompt does not read the pull request")
 
-    monkeypatch.setattr(activities.code_host, "pull_request", pull_request)
+    monkeypatch.setattr(code_hosts.GitHub, "pull_request", staticmethod(pull_request))
     await ActivityEnvironment().run(
         activities.loop_prompt, _prompt_request(kind="fix", pr_url="https://github.com/o/r/pull/1")
     )
@@ -505,19 +506,19 @@ def test_a_new_finding_on_code_nothing_changed_since_the_round_before_is_a_follo
 
 
 def test_hunk_headers_give_the_new_sides_line_ranges():
-    from meta_harness.run_service import code_host
+    from meta_harness import code_hosts
 
     patch = "@@ -1,3 +1,4 @@\n a\n+b\n@@ -20 +21 @@\n-x\n+y\n@@ -40,2 +42,0 @@\n-gone\n-gone\n"
-    assert code_host.hunk_lines(patch) == [(1, 4), (21, 21), (42, 42)]
+    assert code_hosts.github.hunk_lines(patch) == [(1, 4), (21, 21), (42, 42)]
 
 
 async def test_a_fix_runs_summary_is_added_to_a_local_pull_requests_description_once(tmp_path):
-    from meta_harness.run_service import code_host
+    from meta_harness import code_hosts
 
     record = tmp_path / "pull-request.md"
     record.write_text("# Fix the bug\n\nThe first run's summary.\n", encoding="utf-8")
     for words in ("Why lib.py changed.", "Why lib.py was changed."):
-        returned = await code_host.add_to_description(
+        returned = await code_hosts.of().add_to_description(
             str(tmp_path / "repo.git"), "", "Fix round 1 (t:run-3)", outbound.trusted(words), record
         )
     text = record.read_text(encoding="utf-8")
@@ -528,7 +529,7 @@ async def test_a_fix_runs_summary_is_added_to_a_local_pull_requests_description_
 async def test_a_local_repos_changed_lines_between_two_commits(tmp_path):
     import subprocess
 
-    from meta_harness.run_service import code_host
+    from meta_harness import code_hosts
 
     work = tmp_path / "work"
     work.mkdir()
@@ -554,7 +555,7 @@ async def test_a_local_repos_changed_lines_between_two_commits(tmp_path):
     git("commit", "-qam", "two")
     after = git("rev-parse", "HEAD")
 
-    changed = await code_host.changed_lines(str(work / ".git"), before, after)
+    changed = await code_hosts.of().changed_lines(str(work / ".git"), before, after)
     assert changed == {"app.py": [(7, 7)]}
 
 
@@ -576,9 +577,9 @@ def _checks(monkeypatch, answers: list[list[CheckRun]], attempts: dict[int, int]
     async def no_wait(seconds):
         return None
 
-    monkeypatch.setattr(activities.code_host, "check_runs", check_runs)
-    monkeypatch.setattr(activities.code_host, "run_attempt", run_attempt)
-    monkeypatch.setattr(activities.code_host, "rerun_failed_jobs", rerun_failed_jobs)
+    monkeypatch.setattr(code_hosts.GitHub, "check_runs", staticmethod(check_runs))
+    monkeypatch.setattr(code_hosts.GitHub, "run_attempt", staticmethod(run_attempt))
+    monkeypatch.setattr(code_hosts.GitHub, "rerun_failed_jobs", staticmethod(rerun_failed_jobs))
     monkeypatch.setattr(activities.asyncio, "sleep", no_wait)
     monkeypatch.setattr(activities.events, "emit", lambda *a, **k: seen["emitted"].append((a, k)))
     monkeypatch.setattr(activities, "_rerun_before", lambda task_id: (set(seen.get("before", ())), 0))
@@ -641,8 +642,8 @@ async def test_a_check_that_fails_again_or_was_re_run_already_or_is_not_actions_
 
 
 def test_a_check_runs_actions_run_is_read_from_its_details_link():
-    assert code_host._actions_run("https://github.com/o/r/actions/runs/123456/job/789") == 123456
-    assert code_host._actions_run("https://ci.example.com/build/4") is None
+    assert code_hosts.github._actions_run("https://github.com/o/r/actions/runs/123456/job/789") == 123456
+    assert code_hosts.github._actions_run("https://ci.example.com/build/4") is None
 
 
 async def test_a_queued_workflow_holds_the_wait_though_every_check_listed_has_passed(monkeypatch):
@@ -656,7 +657,7 @@ async def test_a_queued_workflow_holds_the_wait_though_every_check_listed_has_pa
     async def pending_suites(repo, sha):
         return queued.pop(0) if len(queued) > 1 else queued[0]
 
-    monkeypatch.setattr(code_host, "pending_suites", pending_suites)
+    monkeypatch.setattr(code_hosts.GitHub, "pending_suites", staticmethod(pending_suites))
 
     result = await ActivityEnvironment().run(activities.wait_checks, ChecksRequest(repo="owner/repo", head_sha="abc"))
 
@@ -670,7 +671,7 @@ async def test_no_checks_is_not_said_while_a_workflow_is_queued_and_the_wait_is_
     async def always_queued(repo, sha):
         return 1
 
-    monkeypatch.setattr(code_host, "pending_suites", always_queued)
+    monkeypatch.setattr(code_hosts.GitHub, "pending_suites", staticmethod(always_queued))
 
     result = await ActivityEnvironment().run(activities.wait_checks, ChecksRequest(repo="owner/repo", head_sha="abc"))
 
@@ -683,9 +684,9 @@ async def test_check_suites_that_cannot_be_read_leave_the_listed_checks_deciding
     _checks_seq(monkeypatch, [[CheckRun("lint", "completed", "success", "")]])
 
     async def unreadable(repo, sha):
-        raise code_host.CodeHostError("GitHub answered 403", retryable=False, status=403)
+        raise code_hosts.CodeHostError("GitHub answered 403", retryable=False, status=403)
 
-    monkeypatch.setattr(code_host, "pending_suites", unreadable)
+    monkeypatch.setattr(code_hosts.GitHub, "pending_suites", staticmethod(unreadable))
 
     result = await ActivityEnvironment().run(activities.wait_checks, ChecksRequest(repo="owner/repo", head_sha="abc"))
 

@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from meta_harness.run_service import code_host, guidance
+from meta_harness.run_service import guidance
+from meta_harness import code_hosts
 from meta_harness.run_service.workflows import gets_guidance
 from meta_harness.run_service.security_review import TEMPLATE as SECURITY_TEMPLATE
 
@@ -43,7 +44,7 @@ def _clone(tmp_path: Path, origin: Path, branch: str = "") -> tuple[Path, Path]:
 
 
 async def _read(workspace: Path, git_dir: Path, prompt: str = "") -> guidance.Guidance:
-    return await guidance.read(code_host.reader(workspace, git_dir), prompt)
+    return await guidance.read(code_hosts.github.reader(workspace, git_dir), prompt)
 
 
 async def test_a_run_gets_the_root_file_and_those_on_the_way_to_its_paths(tmp_path):

@@ -11,7 +11,7 @@ import pytest
 from meta_harness.run_service.shared import NO_REVIEWER, WAITS_FOR_BASE
 from meta_harness import db, migrations
 from meta_harness.planner import store as goal_store
-from meta_harness.run_service.code_host import CheckRun, PullRequest
+from meta_harness.code_hosts import CheckRun, PullRequest
 from meta_harness.supervisor import standing
 from meta_harness.supervisor.loop import GRACE, Supervisor, spent_so_far
 from meta_harness.tasks.client import TaskApiError

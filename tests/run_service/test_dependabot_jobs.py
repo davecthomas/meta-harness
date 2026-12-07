@@ -4,8 +4,8 @@ broken main three times: each started a fix task, and each guess was merged and 
 import pytest
 
 from meta_harness.planner import base_fix
-from meta_harness.run_service import code_host
-from meta_harness.run_service.code_host import CodeHostError
+from meta_harness import code_hosts
+from meta_harness.code_hosts import CodeHostError
 
 UPDATE = {"event": "dynamic", "path": "dynamic/dependabot/dependabot-updates"}
 OWN = {"event": "push", "path": ".github/workflows/dependabot.yml"}
@@ -38,11 +38,11 @@ class GitHub:
 
 @pytest.fixture
 def github(monkeypatch):
-    monkeypatch.setattr(code_host, "_read_runs", {})
+    monkeypatch.setattr(code_hosts.github, "_read_runs", {})
 
     def start(checks, runs):
         host = GitHub(checks, runs)
-        monkeypatch.setattr(code_host, "_github", host.call)
+        monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(host.call))
         return host
 
     return start
@@ -51,18 +51,18 @@ def github(monkeypatch):
 async def test_a_failed_dependabot_update_is_no_failed_check(github):
     host = github([_check("Dependabot", 1), _check("tests", 2, "success")], {1: UPDATE})
 
-    runs = await code_host.check_runs("o/r", "abc")
+    runs = await code_hosts.of().check_runs("o/r", "abc")
 
     assert [r.name for r in runs] == ["tests"]
-    assert code_host.checks_state(runs).state == "passed"
-    assert [c["name"] for c in await code_host.check_details("o/r", "HEAD")] == ["tests"]
+    assert code_hosts.github.checks_state(runs).state == "passed"
+    assert [c["name"] for c in await code_hosts.of().check_details("o/r", "HEAD")] == ["tests"]
     assert host.looked == [1], "each run is read once, and only for a check of that name"
 
 
 async def test_a_failed_check_beside_a_dependabot_update_still_counts(github):
     github([_check("Dependabot", 1), _check("tests", 2)], {1: UPDATE})
 
-    assert code_host.checks_state(await code_host.check_runs("o/r", "abc")).failed == ["tests"]
+    assert code_hosts.github.checks_state(await code_hosts.of().check_runs("o/r", "abc")).failed == ["tests"]
 
 
 @pytest.mark.parametrize(
@@ -79,15 +79,15 @@ async def test_a_failed_check_beside_a_dependabot_update_still_counts(github):
 async def test_any_other_check_of_that_name_counts(github, check, runs):
     github([check], runs)
 
-    assert code_host.checks_state(await code_host.check_runs("o/r", "abc")).failed == ["Dependabot"]
+    assert code_hosts.github.checks_state(await code_hosts.of().check_runs("o/r", "abc")).failed == ["Dependabot"]
 
 
 async def test_a_run_that_could_not_be_read_is_read_again(github):
     host = github([_check("Dependabot", 1)], {1: CodeHostError("no answer")})
-    assert len(await code_host.check_runs("o/r", "abc")) == 1
+    assert len(await code_hosts.of().check_runs("o/r", "abc")) == 1
 
     host.runs[1] = UPDATE
-    assert await code_host.check_runs("o/r", "abc") == []
+    assert await code_hosts.of().check_runs("o/r", "abc") == []
 
 
 async def test_a_waiting_dependabot_update_is_not_waited_for(monkeypatch, pending_suites):
@@ -101,7 +101,7 @@ async def test_a_waiting_dependabot_update_is_not_waited_for(monkeypatch, pendin
             raise answer
         return answer
 
-    monkeypatch.setattr(code_host, "_github", call)
+    monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(call))
     assert await pending_suites("o/r", "abc") == 0
 
     answer = {"workflow_runs": [{"check_suite_id": 91, **OWN}]}

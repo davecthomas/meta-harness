@@ -13,7 +13,8 @@ from temporalio.worker import Worker
 
 import meta_harness
 from meta_harness.events import types
-from meta_harness.run_service import activities, code_host, pr_summary, prompt_activities, provenance, run_provenance
+from meta_harness.run_service import activities, pr_summary, prompt_activities, provenance, run_provenance
+from meta_harness import code_hosts
 from meta_harness.run_service.prompt_activities import RunPromptRecord
 from meta_harness.run_service.resume_activities import ResumeState
 from meta_harness.run_service.shared import PublishRequest, RunTaskInput, TaskSpec
@@ -131,10 +132,10 @@ async def test_a_fix_run_pushed_to_an_open_pull_request_adds_its_provenance_once
     record = tmp_path / "pull-request.md"
     record.write_text("# Fix the bug\n\n## Run\n\n- Run: `t-1:run-1`\n", encoding="utf-8")
 
-    async def publish(**_: object) -> code_host.Published:
-        return code_host.Published("mh/t-1", "main", "abc123", ["app.py"], f"file://{record}", False)
+    async def publish(**_: object) -> code_hosts.Published:
+        return code_hosts.Published("mh/t-1", "main", "abc123", ["app.py"], f"file://{record}", False)
 
-    monkeypatch.setattr(activities.code_host, "publish", publish)
+    monkeypatch.setattr(code_hosts.GitHub, "publish", staticmethod(publish))
     monkeypatch.setattr(activities.sandbox, "task_dir_for", lambda ref: tmp_path)
     monkeypatch.setattr(activities.events, "client", lambda: _client([]))
     made = run_provenance.build(ORIGIN, "t-1:run-3", "fix", "harness:a/b:c", "fix-v1", follows="t-1:run-2")
@@ -192,7 +193,7 @@ async def test_a_local_pull_request_keeps_every_runs_provenance_across_fix_runs_
     async def run(run_id: str, kind: str, follows: str | None, fix_round: int, content: str):
         workspace = activities.sandbox.workspace_for(ref, run_id)
         branch = f"mh/{ref}" if fix_round else ""
-        await code_host.clone(str(origin), workspace, activities.sandbox.git_dir_for(ref, run_id), branch)
+        await code_hosts.of().clone(str(origin), workspace, activities.sandbox.git_dir_for(ref, run_id), branch)
         (workspace / "app.py").write_text(content)
         request = PublishRequest(
             run_id=run_id,
@@ -229,10 +230,10 @@ async def test_a_fix_run_without_provenance_adds_no_run_section(monkeypatch, tmp
     record = tmp_path / "pull-request.md"
     record.write_text("# Fix the bug\n", encoding="utf-8")
 
-    async def publish(**_: object) -> code_host.Published:
-        return code_host.Published("mh/r", "main", "abc123", ["app.py"], f"file://{record}", False)
+    async def publish(**_: object) -> code_hosts.Published:
+        return code_hosts.Published("mh/r", "main", "abc123", ["app.py"], f"file://{record}", False)
 
-    monkeypatch.setattr(activities.code_host, "publish", publish)
+    monkeypatch.setattr(code_hosts.GitHub, "publish", staticmethod(publish))
     monkeypatch.setattr(activities.sandbox, "task_dir_for", lambda ref: tmp_path)
     request = PublishRequest(
         run_id="r:run-3",

@@ -1,4 +1,4 @@
-"""Names the operator an activity acts as before it runs (meta_harness.acting).
+"""Names the operator an activity acts as before it runs: its `Work.acts_as`, which the code host reads.
 
 Every activity that reaches GitHub takes a request naming its task or its goal. The worker reads that goal's
 operator here, once per activity, so no activity or code host call has to pass it along. A request naming

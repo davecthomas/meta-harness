@@ -1,0 +1,78 @@
+"""Muxxy's code host: one interface (`base.CodeHost`) and its GitHub adapter (docs/specs/service-classes/09-code-host.md).
+
+    host = code_hosts.of(work)
+    runs = await host.check_runs(repo, sha)
+
+`of()` with no work follows the work in effect at each call. The types every call answers with are named here, and
+so are the adapter's helpers that read text or run git in a workspace and call no host, such as `pr_number`.
+"""
+
+from typing import TYPE_CHECKING, Any
+
+from meta_harness.code_hosts import github
+from meta_harness.code_hosts.base import (
+    CodeHostError,
+    AlertsPartlyRead,
+    Ticket,
+    Published,
+    WorkflowChange,
+    ApprovalNeeded,
+    CheckRun,
+    ChecksState,
+    PullRequest,
+    Release,
+    CodeHost,
+)
+from meta_harness.code_hosts.github import GitHub
+from meta_harness.work import Work
+
+if TYPE_CHECKING:
+    from meta_harness.code_hosts.github import (
+        COMMIT_NAME as COMMIT_NAME,
+        COMMIT_EMAIL as COMMIT_EMAIL,
+        PASSING_CONCLUSIONS as PASSING_CONCLUSIONS,
+        WORKFLOWS_DIR as WORKFLOWS_DIR,
+        is_local as is_local,
+        reader as reader,
+        branch_at as branch_at,
+        pr_number as pr_number,
+        JOB_LOGS_MOST as JOB_LOGS_MOST,
+        checks_state as checks_state,
+        checkout as checkout,
+        BROUGHT as BROUGHT,
+        recorded_head as recorded_head,
+        merge_local as merge_local,
+        run_git as run_git,
+        workspace_diff as workspace_diff,
+    )
+
+
+def __getattr__(name: str) -> Any:
+    """An adapter helper, read from its module when asked for, so a test that replaces one there replaces it for
+    every caller."""
+    if not name.startswith("_") and hasattr(github, name):
+        return getattr(github, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def of(work: Work | None = None) -> GitHub:
+    """The code host for this work, or with none, for whatever work is in effect when each call is made."""
+    return GitHub(work)
+
+
+__all__ = [
+    "CodeHostError",
+    "AlertsPartlyRead",
+    "Ticket",
+    "Published",
+    "WorkflowChange",
+    "ApprovalNeeded",
+    "CheckRun",
+    "ChecksState",
+    "PullRequest",
+    "Release",
+    "CodeHost",
+    "GitHub",
+    "github",
+    "of",
+]

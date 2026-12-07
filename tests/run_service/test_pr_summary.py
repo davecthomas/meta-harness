@@ -7,7 +7,8 @@ import pytest
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 
-from meta_harness.run_service import activities, code_host, pr_summary, provenance, summaries, writing
+from meta_harness.run_service import activities, pr_summary, provenance, summaries, writing
+from meta_harness import code_hosts
 from meta_harness.run_service.shared import PublishRequest
 
 FILES = ["src/app.py", "tests/test_app.py"]
@@ -132,12 +133,12 @@ def host(monkeypatch):
 
     async def publish(*, body, **kwargs):
         if not seen["created"]:
-            return code_host.Published("mh/t-1", "main", "c1", FILES, "https://github.com/o/r/pull/7", False)
+            return code_hosts.Published("mh/t-1", "main", "c1", FILES, "https://github.com/o/r/pull/7", False)
         seen["bodies"].append(body if isinstance(body, str) else await body(FILES))
         if seen["label_fails"]:
             seen["created"], seen["description"] = False, seen["bodies"][-1]
-            raise code_host.CodeHostError("POST /repos/o/r/issues/7/labels: 502")
-        return code_host.Published("mh/t-1", "main", "c1", FILES, "https://github.com/o/r/pull/7", True)
+            raise code_hosts.CodeHostError("POST /repos/o/r/issues/7/labels: 502")
+        return code_hosts.Published("mh/t-1", "main", "c1", FILES, "https://github.com/o/r/pull/7", True)
 
     async def description(repo, pr_url, pr_record):
         return seen["description"]
@@ -159,9 +160,9 @@ def host(monkeypatch):
         return [None for _ in texts]
 
     seen["created"] = True
-    monkeypatch.setattr(code_host, "publish", publish)
-    monkeypatch.setattr(code_host, "add_to_description", add_to_description)
-    monkeypatch.setattr(code_host, "description", description)
+    monkeypatch.setattr(code_hosts.GitHub, "publish", staticmethod(publish))
+    monkeypatch.setattr(code_hosts.GitHub, "add_to_description", staticmethod(add_to_description))
+    monkeypatch.setattr(code_hosts.GitHub, "description", staticmethod(description))
     monkeypatch.setattr(activities.events, "append", append)
     monkeypatch.setattr(writing, "check_all", check_all)
     monkeypatch.setattr(activities.events, "emit", lambda *args, **kwargs: seen["emitted"].append(args))

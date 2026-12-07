@@ -19,7 +19,8 @@ from meta_harness import said as plain_words
 from meta_harness import outbound
 from meta_harness import db
 from meta_harness.planner import assignees, store
-from meta_harness.run_service import code_host, run_provenance
+from meta_harness.run_service import run_provenance
+from meta_harness import code_hosts
 from meta_harness.run_service.provenance import COMMENT, Provenance
 from meta_harness.run_service.shared import ALREADY_DONE, ALREADY_DONE_REASON
 from meta_harness.trackers.base import DONE, IN_PROGRESS, IN_REVIEW, Tracker, TrackerError
@@ -73,9 +74,9 @@ async def _resolved(task: dict, ref: str) -> dict:
     repo = str(task.get("repo") or "")
     if name != old and repo.count("/") == 1:
         try:
-            if await code_host.branch_head(repo, old):
+            if await code_hosts.of().branch_head(repo, old):
                 name = old
-        except code_host.CodeHostError as err:
+        except code_hosts.CodeHostError as err:
             log.info("could not look for branch %s in %s: %s", old, repo, err)
     return {**task, "branch": name}
 

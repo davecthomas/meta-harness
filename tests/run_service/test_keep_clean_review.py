@@ -8,7 +8,8 @@ from types import SimpleNamespace
 import pytest
 from temporalio.testing import ActivityEnvironment
 
-from meta_harness.run_service import base_activities, code_host, resume_activities
+from meta_harness.run_service import base_activities, resume_activities
+from meta_harness import code_hosts
 from meta_harness.run_service.shared import BaseRequest
 
 PR = "https://github.com/owner/repo/pull/7"
@@ -30,8 +31,8 @@ async def test_bring_base_says_whether_the_branch_holds_the_base_or_has_a_new_he
     async def same(repo, base, before, after):
         return True
 
-    monkeypatch.setattr(code_host, "_bring_base_in", bring)
-    monkeypatch.setattr(code_host, "same_diff", same)
+    monkeypatch.setattr(code_hosts.GitHub, "_bring_base_in", staticmethod(bring))
+    monkeypatch.setattr(code_hosts.GitHub, "same_diff", staticmethod(same))
 
     result = await ActivityEnvironment().run(base_activities.bring_base, _request())
 
@@ -43,7 +44,7 @@ async def test_bring_base_reports_a_conflict_for_a_fix_run_to_resolve(monkeypatc
     async def bring(repo, number, base, head_sha, provenance=None):
         return "conflict", "", head_sha, "main is 3 commits ahead and does not merge in cleanly"
 
-    monkeypatch.setattr(code_host, "_bring_base_in", bring)
+    monkeypatch.setattr(code_hosts.GitHub, "_bring_base_in", staticmethod(bring))
 
     result = await ActivityEnvironment().run(base_activities.bring_base, _request())
 
