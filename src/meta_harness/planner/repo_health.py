@@ -143,7 +143,7 @@ def _fix(repo: str) -> dict | None:
     if row["why"]:
         # Its fix task did not repair it: its goal's operator is asked what to do next.
         return {"asked": True, "goal_id": row["goal_id"], "ref": row["ref"], "task_id": "", "open": True}
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         link = conn.execute("SELECT task_id, state FROM planner.issue_link WHERE ref = %s", (row["ref"],)).fetchone()
     return {
         "asked": False,
@@ -165,7 +165,7 @@ def gather(
     repo's checks with how long each usually takes, as far as they are known. deploys: each repo's deploy job
     on its default branch's newest commit (last_deploy in the planner service). names: each repo's check
     names on that commit, running ones too, where the deploy job is looked for."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         goals = store.list_goals(conn, list(OPEN))
     registered = repos.registry()
     by_task: dict[str, dict | None] = {}
@@ -208,7 +208,7 @@ def gather(
     rerun = reruns(events, lambda task_id: str((task_of(task_id) or {}).get("repo") or ""))
     live = last_live(events, task_of)
     titles = {g["id"]: g.get("title") or (g.get("statement") or "")[:80] for g in goals}
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         alerts = dict(conn.execute("SELECT repo, count(*) FROM planner.security_alert GROUP BY repo").fetchall())
     found = []
     for key in sorted({*work, *registered}):
@@ -262,7 +262,7 @@ def register(
         its deploy check said was live, and its settings. `failing` counts the repos whose base fails."""
 
         def names() -> list[str]:
-            with db.connect(autocommit=True) as conn:
+            with db.session(autocommit=True) as conn:
                 goals = store.list_goals(conn, list(OPEN))
             return sorted(
                 {name for g in goals for name in g.get("repos") or []} | {r.name for r in repos.registry().values()}

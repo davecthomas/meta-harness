@@ -231,7 +231,7 @@ def register(
     async def _filed_first(signature: str, who: str) -> None:
         """Files the problem when Fix it is pressed on one with no open issue, so one press files it and starts
         its goal. A problem already filed with an open issue goes straight to its goal."""
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             problem = store.one(conn, signature)
         if "file_issue" in store.buttons(problem):
             if why := await asyncio.to_thread(fixing.slots_refusal):
@@ -293,7 +293,7 @@ def _summaries_wait() -> dict[str, str]:
 
 def _current(signature: str) -> str:
     """The signature the problem is kept under now, for a page that still holds one from before version 3."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.current(conn, signature)
 
 

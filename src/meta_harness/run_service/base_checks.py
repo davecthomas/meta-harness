@@ -106,7 +106,7 @@ async def _checks_for(request: BaseChecksRequest) -> tuple[list[str], str]:
 
 def kept(repo: str, commit: str, commands: list[str]) -> BaseChecksResult:
     """What is kept for those checks at that commit."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         rows = conn.execute(
             "SELECT command, state, output FROM run_service.base_check "
             "WHERE repo = %s AND commit_sha = %s AND command = ANY(%s)",
@@ -125,7 +125,7 @@ def claim(repo: str, commit: str, commands: list[str], task_id: str) -> list[str
     """Takes the checks nobody has run or is running at that commit, for this task to run. One left running
     by a worker that died is taken again."""
     taken = []
-    with db.connect() as conn, conn.transaction():
+    with db.session() as conn, conn.transaction():
         for command in commands:
             row = conn.execute(
                 "INSERT INTO run_service.base_check (repo, commit_sha, command, task_id) VALUES (%s, %s, %s, %s) "
@@ -142,7 +142,7 @@ def claim(repo: str, commit: str, commands: list[str], task_id: str) -> list[str
 
 def record(repo: str, commit: str, command: str, exit_code: int, output: str) -> None:
     """Keeps how a check ended on that commit."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             "UPDATE run_service.base_check SET state = %s, exit_code = %s, output = %s, checked_at = now() "
             "WHERE repo = %s AND commit_sha = %s AND command = %s",
@@ -152,7 +152,7 @@ def record(repo: str, commit: str, command: str, exit_code: int, output: str) ->
 
 def let_go(repo: str, commit: str, commands: list[str]) -> None:
     """Gives up the checks this task took and did not finish, so another task runs them."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             "DELETE FROM run_service.base_check WHERE repo = %s AND commit_sha = %s AND command = ANY(%s) "
             "AND state = 'running'",

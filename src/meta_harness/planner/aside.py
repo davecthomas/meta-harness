@@ -81,7 +81,7 @@ def note(goal: dict[str, Any], links: list[dict[str, Any]], tasks: list[dict[str
     for link in links:
         reason = why(link, by_id.get(link.get("task_id") or ""), goal)
         if reason != link.get("set_aside"):
-            with db.connect(autocommit=True) as conn:
+            with db.session(autocommit=True) as conn:
                 wrote = conn.execute(
                     # Only over what was read: a person may have taken the issue back since (aside_api.py).
                     "UPDATE planner.issue_link SET set_aside = %s WHERE ref = %s AND goal_id = %s "

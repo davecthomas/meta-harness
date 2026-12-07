@@ -164,7 +164,7 @@ async def _refused_files(task_id: str) -> list[str]:
         return []
 
     def read() -> list[str]:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             rows = conn.execute(
                 "SELECT findings FROM tasks.security_review WHERE task_id = %s AND NOT passed", (task_id,)
             ).fetchall()
@@ -546,7 +546,7 @@ async def publish(request: PublishRequest) -> PublishResult:
             )
 
         def ask() -> bool:
-            with db.connect(autocommit=True) as conn:
+            with db.session(autocommit=True) as conn:
                 if workflow_changes.approved(conn, request.task_id, change.digest):
                     return True
                 workflow_changes.keep(conn, request.task_id, change.digest, request.run_id, change.files, change.diff)
@@ -1152,7 +1152,7 @@ async def _forget_refused_grant(tag: str, run_id: str, fresh_in_store: bool, fre
         return
 
     def forget() -> None:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             conn.execute("DELETE FROM run_service.run_cost WHERE run_id = %s AND spent_usd IS NULL", (run_id,))
 
     try:
@@ -1250,7 +1250,7 @@ async def _keep_cost(tag: str, run_id: str, spent: Decimal | None) -> None:
 
 
 def _write_cost(run_id: str, spent: Decimal | None) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         if spent is None:
             conn.execute(
                 "INSERT INTO run_service.run_cost (run_id) VALUES (%s) ON CONFLICT (run_id) DO NOTHING", (run_id,)
@@ -1268,7 +1268,7 @@ async def _kept_cost(tag: str, run_id: str) -> tuple[bool, Decimal | None] | Non
     """Whether run_cost has a row for the run, and the cost kept in it. None: the store cannot be read."""
 
     def read() -> tuple[bool, Decimal | None]:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             row = conn.execute("SELECT spent_usd FROM run_service.run_cost WHERE run_id = %s", (run_id,)).fetchone()
         return (row is not None, Decimal(row[0]) if row and row[0] is not None else None)
 
@@ -1545,7 +1545,7 @@ def _rerun_before(task_id: str) -> tuple[set[str], int]:
     if not task_id:
         return set(), 0
     try:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             row = conn.execute("SELECT person_retries FROM tasks.task WHERE id = %s", (task_id,)).fetchone()
             retries = int(row[0]) if row else 0
             rows = conn.execute(
@@ -1911,7 +1911,7 @@ def _committers(task_id: str) -> set[str]:
     if not task_id:
         return set()
     try:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             found = conn.execute(
                 "SELECT candidate, route_tier FROM run_service.run WHERE task_id = %s AND decision = 'finished' "
                 "AND route_tier IS DISTINCT FROM 'review' ORDER BY attempt_no",
@@ -2461,12 +2461,12 @@ async def asks_nobody(goal_id: str) -> bool:
 
 
 def _reviewed(task_id: str, subject: str) -> security_review.Verdict | None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return security_review.kept(conn, task_id, subject)
 
 
 def _fix_taken(task_id: str, subject: str) -> bool:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return security_review.take_fix(conn, task_id, subject)
 
 
@@ -2517,7 +2517,7 @@ async def security_prompt(request: SecurityRequest) -> SecurityResult:
         else:
 
             def read() -> str:
-                with db.connect(autocommit=True) as conn:
+                with db.session(autocommit=True) as conn:
                     return workflow_changes.diff_of(conn, request.task_id, subject)
 
             change = await asyncio.to_thread(read)
@@ -2541,7 +2541,7 @@ async def keep_security_review(request: SecurityVerdict) -> SecurityResult:
     verdict = security_review.judged(request.review, request.reviewer)
 
     def keep() -> security_review.Verdict:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             security_review.keep(conn, request.task_id, request.subject, verdict)
             return security_review.kept(conn, request.task_id, request.subject) or verdict
 
@@ -2676,7 +2676,7 @@ async def merge_lock(repo: str):
     """
     from meta_harness import db
 
-    conn = await asyncio.to_thread(db.connect, autocommit=True)
+    conn = await asyncio.to_thread(db.session, autocommit=True)
     key = f"merge:{repo.lower()}"
     try:
         for _ in range(MERGE_LOCK_WAIT_SECONDS):

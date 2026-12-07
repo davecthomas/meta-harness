@@ -385,7 +385,7 @@ _cache: dict[str, tuple[int, dict[str, Any]]] = {}
 
 def active_document(kind: str) -> tuple[int, dict[str, Any]]:
     """The active version number and document of a kind, from this process's cache when it is current."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         version = active_version(conn, kind)
         cached = _cache.get(kind)
         if cached and version is not None and cached[0] == version:
@@ -420,7 +420,7 @@ def settled_document(kind: str) -> dict[str, Any]:
     uncommitted seeds."""
     _known(kind)
     if from_database():
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             row = conn.execute(
                 "SELECT v.document FROM config.active a JOIN config.config_version v USING (kind, version) "
                 "WHERE a.kind = %s",

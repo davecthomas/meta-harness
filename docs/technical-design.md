@@ -2284,6 +2284,11 @@ direct writes to another package's tables, or joins between schemas. Existing ex
 
 Migrations describe the columns: `src/meta_harness/<package>/migrations/NNNN_<what>.sql`.
 
+**Connections.** Every connection comes from `db.session(work)` or a service's `db.pool` (`db.py`). Each sets two
+session settings, `muxxy.for_user` (the work's user) and `muxxy.reads_all` (set for the deployment's own work and an
+admin's), and clears them when the connection is given back. `tests/test_db_session.py` fails code that opens a
+connection another way.
+
 ## Observability
 
 Events and logs show what Muxxy did, its spending and what failed. The [event service](#event-service) stores events.

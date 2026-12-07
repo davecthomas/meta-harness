@@ -66,7 +66,7 @@ def is_review(task: dict) -> bool:
 
 def set_enabled(goal_id: str, on: bool) -> None:
     """Sets whether the goal's plans are reviewed."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute("UPDATE planner.goal SET adversarial_review = %s, updated_at = now() WHERE id = %s", (on, goal_id))
 
 
@@ -230,7 +230,7 @@ def _row(row: dict) -> dict:
 
 def rows(goal_id: str) -> list[dict]:
     """The goal's reviews, oldest first."""
-    with db.connect(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
+    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(f"SELECT {COLUMNS} FROM planner.plan_review WHERE goal_id = %s ORDER BY version", (goal_id,))
         return [_row(r) for r in cur.fetchall()]
 
@@ -238,7 +238,7 @@ def rows(goal_id: str) -> list[dict]:
 def _since_operator(goal_id: str, found: list[dict]) -> list[dict]:
     """The reviews of the plan as the planner has made it since an operator last made a version: one run of
     reviews and revisions. A version an operator made starts another."""
-    with db.connect(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
+    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             "SELECT coalesce(max(version), 0) AS v FROM planner.plan WHERE goal_id = %s AND source = 'edited' "
             "AND created_by <> 'planner'",
@@ -288,7 +288,7 @@ def cancel(goal_id: str, tasks: Any, events: Any, who: str, reason: str) -> dict
 def _set(goal_id: str, version: int, **fields: Any) -> None:
     sets = ", ".join(f"{name} = %s" for name in fields)
     values = [Jsonb(v) if name == "findings" else v for name, v in fields.items()]
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             f"UPDATE planner.plan_review SET {sets}, updated_at = now() WHERE goal_id = %s AND version = %s",
             (*values, goal_id, version),
@@ -361,7 +361,7 @@ def not_started(goal: dict, plan: dict, reason: str, events: Any) -> bool:
     if _row_of(found, plan) is not None:
         return False
     round_no = len(found) + 1
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         made = conn.execute(
             "INSERT INTO planner.plan_review (goal_id, version, round, task_id, reviewer, state, summary) "
             "VALUES (%s, %s, %s, NULL, '', 'failed', %s) ON CONFLICT DO NOTHING",
@@ -400,7 +400,7 @@ def marked(goal_id: str, plan: dict | None, goal: dict | None = None) -> dict | 
         running = bool(latest and latest["state"] == "running" and latest["version"] == plan.get("version"))
         stands = RUNNING if running else NONE
     # And while an approval is creating its tasks: Approve is not asked for a second time.
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         approving = plans.approval(conn, goal_id)["approving"]
     return {
         **plan,
@@ -531,7 +531,7 @@ async def maybe_start(
         raise ReviewError(f"could not start the plan's review: {err}") from err
 
     def record() -> None:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             conn.execute(
                 "INSERT INTO planner.plan_review AS r (goal_id, version, round, task_id, reviewer, state) "
                 "VALUES (%s, %s, %s, %s, %s, 'running') ON CONFLICT (goal_id, version) DO UPDATE SET "
@@ -663,7 +663,7 @@ async def collect(goal: dict, tasks: Any, events: Any, issues_of: Any) -> dict |
         return collected
 
     def untouched() -> bool:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             latest = plans.latest(conn, goal["id"])
         return bool(latest and latest["version"] == running["version"]) and not goal.get("plan_task_id")
 

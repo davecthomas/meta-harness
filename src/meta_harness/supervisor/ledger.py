@@ -14,7 +14,7 @@ COLUMNS = "task_id, ref, goal_id, situation, remedy, try, of, outcome, because, 
 
 
 def write(record: dict[str, Any]) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             "INSERT INTO supervisor.remedy (task_id, ref, goal_id, situation, remedy, try, of, outcome, because, did, "
             "next, error, finding) VALUES (%(task_id)s, %(ref)s, %(goal_id)s, %(situation)s, %(remedy)s, %(try)s, "
@@ -42,7 +42,7 @@ def read(
         clauses.append("goal_id = %s")
         params.append(goal_id)
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-    with db.connect(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
+    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(f"SELECT {COLUMNS} FROM supervisor.remedy {where} ORDER BY id DESC LIMIT %s", (*params, limit))
         rows = cur.fetchall()
     for row in rows:
@@ -52,7 +52,7 @@ def read(
 
 def tries(task_id: str, remedy: str) -> int:
     """How many times the remedy was applied to the task: its tries that did not fail to be applied."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         found = conn.execute(
             "SELECT count(*) FROM supervisor.remedy WHERE task_id = %s AND remedy = %s AND outcome <> 'failed'",
             (task_id, remedy),
@@ -77,7 +77,7 @@ def refused_in_a_row(task_id: str, remedy: str) -> int:
     """How many of the remedy's newest tries on the task, in a row and within REFUSED_WITHIN_HOURS, a Muxxy
     service refused, up to one more than REFUSALS. tries() leaves a failed try out, so a remedy that could never
     be applied was tried each hour without end: on 2026-12-05 a raise answered 404 twelve times."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         rows = conn.execute(
             "SELECT outcome, error FROM supervisor.remedy WHERE task_id = %s AND remedy = %s "
             "AND created_at > now() - make_interval(hours => %s) ORDER BY id DESC LIMIT %s",
@@ -100,7 +100,7 @@ def gave_way(task_id: str, remedy: str) -> bool:
 def applied_within(task_id: str, remedy: str, minutes: int) -> bool:
     """Whether the remedy was applied to the task in the last minutes: its answer may not have reached the
     task's workflow yet."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         found = conn.execute(
             "SELECT 1 FROM supervisor.remedy WHERE task_id = %s AND remedy = %s AND outcome <> 'failed' "
             "AND created_at > now() - make_interval(mins => %s) LIMIT 1",
@@ -112,7 +112,7 @@ def applied_within(task_id: str, remedy: str, minutes: int) -> bool:
 def tries_for_issue(ref: str, remedy: str) -> int:
     """How many times the remedy was tried on the issue, those that failed included: a remedy that keeps
     failing on an issue stops at its limit instead of trying each pass."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         found = conn.execute(
             "SELECT count(*) FROM supervisor.remedy WHERE ref = %s AND remedy = %s", (ref, remedy)
         ).fetchone()
@@ -121,7 +121,7 @@ def tries_for_issue(ref: str, remedy: str) -> int:
 
 def finding(task_id: str, remedy: str, because: str) -> str | None:
     """What the remedy found for the task the last time it ran on this same reason; None when it has not."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         found = conn.execute(
             "SELECT finding FROM supervisor.remedy WHERE task_id = %s AND remedy = %s AND because = %s "
             "ORDER BY id DESC LIMIT 1",

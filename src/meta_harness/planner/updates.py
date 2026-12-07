@@ -205,7 +205,7 @@ CLOSED_STATUSES = ("met", "canceled")
 def goals() -> list[dict]:
     """The goals a pass looks at: every open one that is not paused, and each closed in the last day that has
     had an update, so the goal's page ends on what became of it."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         found = store.list_goals(conn, [*OPEN_STATUSES, *CLOSED_STATUSES])
         told = {goal_id for (goal_id,) in conn.execute("SELECT DISTINCT goal_id FROM planner.goal_update").fetchall()}
     day_ago = datetime.now(UTC).timestamp() - 86400
@@ -462,7 +462,7 @@ def at_cap(goal_id: str) -> bool:
 
 def latest(goal_id: str, limit: int = 20) -> list[dict]:
     """The goal's updates, newest first."""
-    with db.connect(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
+    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             f"SELECT {COLUMNS} FROM planner.goal_update WHERE goal_id = %s ORDER BY number DESC LIMIT %s",
             (goal_id, limit),
@@ -473,7 +473,7 @@ def latest(goal_id: str, limit: int = 20) -> list[dict]:
 def _save(goal_id: str, state: str, written: Written, plan_version: int | None = None) -> dict:
     """Saves the update as the goal's next. plan_version: the plan version it was written about, so the page
     can tell an update about a plan that has since been replaced."""
-    with db.connect(autocommit=True) as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+    with db.session(autocommit=True) as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT id FROM planner.goal WHERE id = %s FOR UPDATE", (goal_id,))
         cur.execute("SELECT coalesce(max(number), 0) AS n FROM planner.goal_update WHERE goal_id = %s", (goal_id,))
         number = cur.fetchone()["n"] + 1
@@ -501,7 +501,7 @@ def plan_standing(goal: dict) -> dict | None:
     whether a planning task is writing a new one. None for a goal that is not being planned."""
     if goal["status"] != "planning":
         return None
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         plan = plans.latest(conn, goal["id"])
     return {"version": (plan or {}).get("version"), "replanning": bool(plan and goal.get("plan_task_id"))}
 
@@ -530,7 +530,7 @@ async def _now(goal: dict, tasks: Any, events: Any) -> tuple:
     update is written from, and the digest of those facts)."""
 
     def read() -> tuple[list[dict], dict | None]:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             return store.links(conn, goal["id"]), plans.latest(conn, goal["id"])
 
     from meta_harness.planner import suggestions
@@ -561,7 +561,7 @@ async def _now(goal: dict, tasks: Any, events: Any) -> tuple:
     from meta_harness.planner import base_fix, sound
 
     def ended_without() -> tuple[list[dict], list[dict]]:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             return sound.left_out(conn, goal["id"]), base_fix.not_repaired(goal)
 
     left_out, broken = await asyncio.to_thread(ended_without)

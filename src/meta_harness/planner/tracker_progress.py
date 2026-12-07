@@ -217,10 +217,10 @@ def _takes(tracker: Tracker, check: str, *args: str) -> bool:
 
 
 def _links(goal_id: str) -> list[dict]:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.links(conn, goal_id)
 
 
 def _save(ref: str, key: str) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         store.set_link_progress(conn, ref, key)

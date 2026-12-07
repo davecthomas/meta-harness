@@ -24,7 +24,7 @@ GRANT_HOURS = 24
 @contextmanager
 def locked(goal_id: str) -> Iterator[psycopg.Connection]:
     """A transaction holding the goal's grant lock: one task at a time reads what is left and takes its share."""
-    with db.connect() as conn, conn.transaction():
+    with db.session() as conn, conn.transaction():
         conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"goal-grant:{goal_id}",))
         yield conn
 
@@ -56,5 +56,5 @@ def reserve(conn: psycopg.Connection, task_id: str, goal_id: str, usd: Decimal) 
 
 def release(task_id: str) -> None:
     """The task's run was recorded: what it spent is counted as spent now, so its grant no longer is."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute("DELETE FROM run_service.goal_grant WHERE task_id = %s", (task_id,))

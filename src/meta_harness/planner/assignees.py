@@ -87,7 +87,7 @@ def account_of(identity: str, scheme: str) -> str:
         return identity if "@" in identity else ""
     if scheme == DEFAULT_TRACKER:
         return str((github_api.row_of(identity) or {}).get("login") or "")
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         saved = settings.read(conn, identity).planner.tracker_settings.get(scheme) or {}
     return str(saved.get(ASSIGNEE) or "").strip()
 

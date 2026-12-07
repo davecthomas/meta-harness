@@ -132,7 +132,7 @@ def reopened(events: Any) -> list[str]:
     merge kept, so the goal's next merge replaces it. Returns the problems moved."""
     from meta_harness.planner import store as planner_store
 
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         rows = conn.execute(
             f"UPDATE planner.health_problem p SET {FORGET_FIX}, state = %s, goal_ended_id = NULL, "
             "goal_ended_status = NULL, goal_ended_at = NULL, updated_at = now() FROM planner.goal g "
@@ -320,7 +320,7 @@ def stale_text(problem: dict[str, Any]) -> str:
 def _due() -> tuple[list[dict[str, Any]], datetime | None]:
     """The problems a fix is waiting on (merged, verified, or come back and not yet filed again), and how far the
     sightings are read."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         through = health_store.read_through(conn)
         with conn.cursor(row_factory=dict_row) as cur:
             due = cur.execute(
@@ -335,13 +335,13 @@ def _update(signature: str, was: str, sets: LiteralString, values: tuple[Any, ..
     assignments, never text from elsewhere."""
     query = sql.SQL("UPDATE planner.health_problem SET {}, updated_at = now() WHERE signature = %s AND state = %s "
                     "RETURNING signature").format(sql.SQL(sets))  # fmt: skip
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute(query, (*values, signature, was)).fetchone()
     return row is not None
 
 
 def _after(signature: str, at: datetime) -> tuple[int, Any, Any]:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return _sightings_after(conn, signature, at)
 
 
@@ -349,7 +349,7 @@ def _holder(ref: str, signature: str) -> str:
     """The goal that holds the issue when it is neither this problem's sysadmin goal nor none; "" otherwise."""
     from meta_harness.health import goals
 
-    with db.connect(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
+    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
         row = cur.execute(
             "SELECT g.id, g.source, g.audience FROM planner.issue_link l JOIN planner.goal g ON g.id = l.goal_id "
             "WHERE l.ref = %s AND NOT l.dropped",
@@ -446,7 +446,7 @@ async def _refile(
     if done.dismissed:
 
         def dismiss() -> bool:
-            with db.connect(autocommit=True) as conn:
+            with db.session(autocommit=True) as conn:
                 try:
                     health_store.dismiss(conn, signature, "good", filing.CLOSED_REASON, "the tracker", now)
                 except (health_store.NotFound, health_store.Refused):
@@ -534,7 +534,7 @@ def _refused(signature: str, problem: dict[str, Any], err: Exception) -> None:
     """Keeps a refusal for good on the row and counts it; logs it only when it is new, so a refusal that holds is
     said once, not at every pass."""
     said = str(err) or "the tracker or the code host refused it"
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             "UPDATE planner.health_problem SET fix_tries = fix_tries + 1, fix_error = %s WHERE signature = %s",
             (said, signature),

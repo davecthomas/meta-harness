@@ -63,7 +63,7 @@ def most_reruns() -> int:
 
 def watch(repo: str, base: str, sha: str, task_id: str, goal_id: str) -> None:
     """Records that this task merged the commit, so what its checks find is this task's to fix."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             "INSERT INTO run_service.base_repair (repo, commit_sha, base, task_id, goal_id) "
             "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (repo, commit_sha) DO UPDATE "
@@ -74,7 +74,7 @@ def watch(repo: str, base: str, sha: str, task_id: str, goal_id: str) -> None:
 
 def merged_by(repo: str, sha: str) -> str:
     """The task that merged the commit, as `watch` recorded it; "" when no task did."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute(
             "SELECT task_id FROM run_service.base_repair WHERE repo = %s AND commit_sha = %s", (repo.lower(), sha)
         ).fetchone()
@@ -83,7 +83,7 @@ def merged_by(repo: str, sha: str) -> str:
 
 def current(repo: str) -> dict[str, Any] | None:
     """The repo's base at its newest commit anyone looked at; None when nobody has."""
-    with db.connect(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
+    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             "SELECT *, coalesce(looked_at < now() - interval '1 minute', true) AS old "
             "FROM run_service.base_repair WHERE repo = %s AND looked_at IS NOT NULL ORDER BY looked_at DESC LIMIT 1",
@@ -95,7 +95,7 @@ def current(repo: str) -> dict[str, Any] | None:
 def _seen(repo: str, base: str, sha: str, state: str, goal_id: str, checks: list[dict] | None = None) -> str:
     """Records how the commit stands, and returns the state kept. While a rerun is under way its running checks
     are the rerun's, so a commit that is rerunning stays so until they end."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute(
             "INSERT INTO run_service.base_repair AS kept (repo, commit_sha, base, state, checks, goal_id, looked_at) "
             "VALUES (%(repo)s, %(sha)s, %(base)s, %(state)s, %(checks)s, %(goal)s, now()) "
@@ -118,7 +118,7 @@ def _seen(repo: str, base: str, sha: str, state: str, goal_id: str, checks: list
 def _claim(repo: str, base: str, sha: str, goal_id: str) -> bool:
     """Takes the next step for a failed commit, for this caller alone. Refused while another caller holds it or
     its rerun has not had time to show, and once its failure stands. A caller that died gives it up in time."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute(
             "INSERT INTO run_service.base_repair AS kept "
             "(repo, commit_sha, base, state, goal_id, rerun_at, looked_at) "
@@ -254,7 +254,7 @@ HELD_BY = "github_actions"
 
 def _hold(repo: str, sha: str, system: str) -> None:
     """Marks the commit's failed checks as held by an outside system's outage."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             "UPDATE run_service.base_repair SET held_by = %s WHERE repo = %s AND commit_sha = %s",
             (system, repo.lower(), sha),
@@ -263,7 +263,7 @@ def _hold(repo: str, sha: str, system: str) -> None:
 
 def _release(repo: str, sha: str) -> bool:
     """Ends the hold on the commit's failed checks. True for the one caller that ended it."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute(
             "UPDATE run_service.base_repair SET held_by = NULL WHERE repo = %s AND commit_sha = %s "
             "AND held_by IS NOT NULL RETURNING 1",
@@ -273,7 +273,7 @@ def _release(repo: str, sha: str) -> bool:
 
 
 def _rerunning(repo: str, sha: str) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             "UPDATE run_service.base_repair SET state = 'rerunning', rerun_at = now(), looked_at = now() "
             "WHERE repo = %s AND commit_sha = %s",
@@ -289,7 +289,7 @@ def held_by(repo: str) -> str:
 
 def _touch(repo: str, sha: str) -> str:
     """Marks the commit as looked at, and returns its state."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute(
             "UPDATE run_service.base_repair SET looked_at = now() WHERE repo = %s AND commit_sha = %s RETURNING state",
             (repo.lower(), sha),
@@ -322,7 +322,7 @@ async def rerun(repo: str) -> list[str]:
         )
 
     def take(state: str, held: str) -> bool:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             done = conn.execute(
                 "UPDATE run_service.base_repair SET state = %s, rerun_at = now() "
                 "WHERE repo = %s AND commit_sha = %s AND state = %s RETURNING 1",

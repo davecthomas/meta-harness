@@ -160,7 +160,7 @@ def _persona(name: str) -> dict[str, str]:
 
 
 def stored(scope: str, persona: str) -> dict[str, Any] | None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute(
             "SELECT digest, body, model, written_at FROM planner.narrative WHERE scope = %s AND persona = %s",
             (scope, persona),
@@ -169,7 +169,7 @@ def stored(scope: str, persona: str) -> dict[str, Any] | None:
 
 
 def _save(scope: str, persona: str, digest: str, text: str, model: str, usd_cost: str) -> dict[str, Any]:
-    with db.connect(autocommit=True) as conn, conn.transaction():
+    with db.session(autocommit=True) as conn, conn.transaction():
         conn.execute(
             "INSERT INTO planner.narrative (scope, persona, digest, body, model, usd_cost) "
             "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (scope, persona) DO UPDATE SET digest = EXCLUDED.digest, "
@@ -185,7 +185,7 @@ SPEND = "narratives"
 
 def _before(since: datetime) -> Decimal:
     """What the day had spent in this feature's own table, which held it before the one ledger did."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute("SELECT usd FROM planner.narrative_spend WHERE day = %s", (since.date(),)).fetchone()
     return Decimal(row[0]) if row else Decimal(0)
 
@@ -212,7 +212,7 @@ def over_limit() -> bool:
 
 def _goal_facts(goal: dict, tasks: Any, events: Any) -> dict[str, Any]:
     """What the planner's records say of the goal: the facts an update is written from (updates.facts)."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         links, plan = store.links(conn, goal["id"]), plans.latest(conn, goal["id"])
     found = updates.facts(
         goal, links, tasks.list(None, goal["id"], None), plan, None, ledger.read(None, goal["id"], 10)

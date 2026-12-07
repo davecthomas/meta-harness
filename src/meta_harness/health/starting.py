@@ -235,7 +235,7 @@ def _candidates(conn: psycopg.Connection) -> list[dict[str, Any]]:
 
 def _keep(holds: dict[str, str], now: datetime) -> None:
     """Records why each problem was held this pass, and that no other was."""
-    with db.connect(autocommit=True) as conn, conn.transaction():
+    with db.session(autocommit=True) as conn, conn.transaction():
         conn.execute(
             "UPDATE planner.health_problem SET auto_held = NULL WHERE auto_held IS NOT NULL "
             "AND NOT signature = ANY(%s)",
@@ -248,7 +248,7 @@ def _keep(holds: dict[str, str], now: datetime) -> None:
 
 def _still_filed(signature: str) -> bool:
     """Whether the problem is still filed with no goal on it: one that moved on since is no longer held."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute(
             "SELECT 1 FROM planner.health_problem WHERE signature = %s AND state = %s AND goal_id IS NULL",
             (signature, rules.FILED),
@@ -261,7 +261,7 @@ def month_drafting(events: Any, now: datetime) -> tuple[Decimal, str | None]:
     cannot be read."""
     since = _month_start(now)
     try:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             began = spend.recorded_from(conn)
         found = drafting_spend(events, since, began)
     except Exception as err:  # noqa: BLE001 - nothing starts while the month's spend cannot be counted
@@ -284,7 +284,7 @@ def run(events: Any, health: health_settings.Settings, now: datetime | None = No
     try:
         if health.auto_start != HIGH or fixing.refusal(health) or fixing.slots_refusal():
             return started
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             candidates = _candidates(conn)
         if not candidates:
             return started

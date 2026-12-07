@@ -44,19 +44,19 @@ def figures(goal: dict, tasks: Any, events: Any) -> dict:
         ended = pages.every(events.read, task_id=task["id"], event_type="attempt_finished")
         costs[task["id"]] = sum((Decimal(str(e["payload"].get("spent_usd") or 0)) for e in ended), Decimal(0))
     spent = sum(costs.values(), Decimal(0))
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         links = store.links(conn, goal["id"])
     worked = budget.worked_out(spent, found, costs, links, Decimal(DEFAULT_SPEND_LIMIT_USD))
     return {"spent": spent, "tasks": found, "resume": worked}
 
 
 def _save(goal_id: str, spent: Decimal, resume_to: Decimal | None, reached: Decimal | None = None) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         store.record_spend(conn, goal_id, spent, resume_to, reached)
 
 
 def _move(goal_id: str, origin: str, status: str) -> tuple[dict, dict]:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.update(conn, goal_id, only_if=origin, status=status)
 
 

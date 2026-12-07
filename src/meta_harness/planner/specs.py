@@ -59,7 +59,7 @@ def summary(conn: psycopg.Connection, goal_id: str) -> dict[str, Any] | None:
 
 def of(goal_id: str) -> dict[str, Any] | None:
     """The goal's specification, read on a connection of its own."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return get(conn, goal_id)
 
 

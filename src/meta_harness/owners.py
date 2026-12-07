@@ -102,7 +102,7 @@ def owner_of_goal(goal_id: str | None) -> str:
         return ""
     from meta_harness import db
 
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute(
             "SELECT lower(COALESCE(owner, created_by)) FROM planner.goal WHERE id = %s", (goal_id,)
         ).fetchone()

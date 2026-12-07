@@ -39,7 +39,7 @@ def of_goal(goal_id: str | None) -> str:
     held = _held.get(goal_id)
     if held and time.monotonic() - held[0] < HELD_SECONDS:
         return held[1]
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute("SELECT acts_as FROM planner.goal WHERE id = %s", (goal_id,)).fetchone()
     who = (row[0] if row else "") or ""
     _held[goal_id] = (time.monotonic(), who)
@@ -50,7 +50,7 @@ def of_task(task_id: str | None) -> str:
     """The operator the task's goal acts as; empty when the task has no goal, or the goal has none."""
     if not task_id:
         return ""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute("SELECT goal_id FROM tasks.task WHERE id = %s", (task_id,)).fetchone()
     return of_goal(row[0] if row else None)
 
@@ -65,7 +65,7 @@ def of_request(request: Any) -> str:
 
 def set_for(goal_id: str, identity: str) -> None:
     """Record the operator a goal acts as."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute("UPDATE planner.goal SET acts_as = %s WHERE id = %s", (identity, goal_id))
     _held.pop(goal_id, None)
 

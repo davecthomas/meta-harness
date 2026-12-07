@@ -240,7 +240,7 @@ async def draft_fix(
 
 def known_paths(goal_id: str, repo: str, ref: str) -> list[str]:
     """The paths the goal's other issues in the repo name, as their sizings recorded them."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         links = store.links(conn, goal_id)
     found: list[str] = []
     for link in links:
@@ -286,7 +286,7 @@ def register(
         goal = load(goal_id)
         if goal["status"] in ("met", "canceled"):
             raise errors.NotNow(f"the goal is {goal['status']}: reopen it first")
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             link = store.link(conn, ref)
         if link is None or link["goal_id"] != goal_id or link.get("dropped"):
             raise errors.NotThere(f"{ref} is not one of this goal's issues. Reload the page to see the issues it has")
@@ -452,7 +452,7 @@ def register(
         }
 
         def save() -> bool:
-            with db.connect(autocommit=True) as conn:
+            with db.session(autocommit=True) as conn:
                 return store.save_sizing(
                     conn,
                     ref,

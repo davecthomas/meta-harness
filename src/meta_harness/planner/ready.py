@@ -59,7 +59,7 @@ def record(goal: dict[str, Any], issues: list[Issue]) -> list[dict[str, Any]]:
     A goal in planning is not swept, so its planning run is what finds them. An issue another goal holds is
     left to that goal."""
     refs = {issue.ref for issue in issues}
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         for link in store.links(conn, goal["id"]):
             if waiting(link) and link["ref"] not in refs:
                 store.set_link_status(conn, link["ref"], goal["id"], None, None)
@@ -82,7 +82,7 @@ def undecided(links: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def waits_for_choice(goal_id: str) -> bool:
     """Whether the goal has an issue nobody has chosen for yet, as it was last found."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return bool(undecided(store.links(conn, goal_id)))
 
 

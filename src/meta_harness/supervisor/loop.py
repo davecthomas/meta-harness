@@ -709,7 +709,7 @@ def dependency(task: dict, by_id: dict[str, dict], before: dict[str, standing.St
     is running, queued, or being retried by the supervisor is not in the way.
     """
     own = task.get("external_ref") or ""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         link = goal_store.link(conn, own) if own else None
         refs = (link or {}).get("depends_on") or task.get("depends_on") or []
         unheld = ""
@@ -891,7 +891,7 @@ def _size(task: dict) -> str | None:
     ref = task.get("external_ref")
     if not ref:
         return None
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute(
             "SELECT size FROM planner.issue_link WHERE ref = %s AND goal_id IS NOT DISTINCT FROM %s",
             (ref, task.get("goal_id")),
@@ -934,33 +934,33 @@ def spent_so_far(events: Events, task_id: str) -> Decimal:
 
 
 def _standings() -> dict[str, standing.Standing]:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return standing.read(conn)
 
 
 def _save(task_id: str, decision: Decision) -> bool:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return standing.save(conn, task_id, decision)
 
 
 def _acted(task_id: str, error: str) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         standing.acted(conn, task_id, error)
 
 
 def _forget(keep: list[str]) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         standing.forget(conn, keep)
 
 
 def _admitted() -> set[str]:
     """The tasks the scheduler holds a place for: it started a workflow for each."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return {row[0] for row in conn.execute("SELECT DISTINCT task_id FROM scheduler.repo_area_lock").fetchall()}
 
 
 def _goal(goal_id: str) -> dict | None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         try:
             return goal_store.get(conn, goal_id)
         except goal_store.NotFound:

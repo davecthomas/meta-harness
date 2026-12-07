@@ -45,7 +45,7 @@ def main() -> None:
 @main.command()
 def migrate() -> None:
     """Apply every component's pending schema migrations."""
-    with db.connect() as conn:
+    with db.session() as conn:
         applied = migrations.apply(conn)
     if not applied:
         click.echo("migrate: nothing to apply")

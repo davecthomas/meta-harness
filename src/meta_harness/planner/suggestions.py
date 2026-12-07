@@ -158,7 +158,7 @@ def _row(row: dict) -> dict:
 
 def _claim(goal_id: str, version: int) -> bool:
     """Records that a suggestion is being made for this version. False when one was made already."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         made = conn.execute(
             "INSERT INTO planner.plan_suggestion (goal_id, for_version, status) VALUES (%s, %s, 'assessing') "
             "ON CONFLICT DO NOTHING",
@@ -170,7 +170,7 @@ def _claim(goal_id: str, version: int) -> bool:
 def _set(goal_id: str, version: int, **fields: Any) -> None:
     assignments = ", ".join(f"{key} = %s" for key in fields)
     values = [Jsonb(v) if isinstance(v, (list, dict)) else v for v in fields.values()]
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             f"UPDATE planner.plan_suggestion SET {assignments}, updated_at = now() WHERE goal_id = %s AND for_version = %s",
             (*values, goal_id, version),
@@ -235,7 +235,7 @@ async def maybe_start(
 
 
 def _drafting(goal_id: str) -> list[dict]:
-    with db.connect(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
+    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             f"SELECT {COLUMNS} FROM planner.plan_suggestion WHERE goal_id = %s AND status = 'drafting'", (goal_id,)
         )
@@ -260,7 +260,7 @@ async def collect(goal: dict, tasks: Any, events: Any) -> dict | None:
             continue
 
         def given() -> list[dict]:
-            with db.connect(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
+            with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
                     "SELECT issues FROM planner.plan WHERE goal_id = %s AND version = %s",
                     (goal["id"], row["for_version"]),
@@ -269,7 +269,7 @@ async def collect(goal: dict, tasks: Any, events: Any) -> dict | None:
             return list((found or {}).get("issues") or [])
 
         def revises() -> dict | None:
-            with db.connect(autocommit=True) as conn:
+            with db.session(autocommit=True) as conn:
                 return plans.at(conn, goal["id"], row["for_version"])
 
         issues = await asyncio.to_thread(given)
@@ -302,7 +302,7 @@ def _untouched(goal: dict, version: int) -> bool:
     dismissed one of its gaps, and no planning task is writing another."""
     if goal.get("plan_task_id") or goal["status"] != "planning":
         return False
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         latest = plans.latest(conn, goal["id"])
     return bool(
         latest and latest["version"] == version and latest["source"] == "planned" and not latest["dismissed_gaps"]
@@ -316,7 +316,7 @@ def dismiss_gap(goal_id: str, version: int, gap: str, who: str) -> tuple[bool, b
     A fix is left behind only when every change it makes is for a gap the operator has now dismissed: nothing
     it would do is still wanted. A fix that also settles another gap stays, and accepting it leaves the
     dismissed gaps out (accept)."""
-    with db.connect(autocommit=True) as conn, conn.transaction():
+    with db.session(autocommit=True) as conn, conn.transaction():
         if not plans.dismiss_gap(conn, goal_id, version, gap, who):
             return False, False
         gone = {d["gap"] for d in plans.at(conn, goal_id, version)["dismissed_gaps"]}
@@ -347,7 +347,7 @@ def _still_open(plan: dict, gaps: list[str]) -> list[str]:
 def applied(goal_id: str) -> dict | None:
     """The fix the planner applied to make the goal's latest plan version, with why and what it changed; None
     when the latest version is not one."""
-    with db.connect(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
+    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
         latest = plans.latest(conn, goal_id)
         if latest is None or latest["source"] != "suggested" or latest["created_by"] != PLANNER:
             return None
@@ -379,7 +379,7 @@ def undo(goal: dict, who: str) -> dict:
         raise SuggestionError(
             "this goal's plan is not a fix the planner applied, so there is none to undo. Edit the plan, or plan again"
         )
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         before = plans.at(conn, goal["id"], fix["from_version"])
         return plans.save(
             conn,
@@ -406,7 +406,7 @@ def changes(before: dict, after: dict) -> list[str]:
 
 def current(goal_id: str) -> dict | None:
     """The goal's open suggestion for its latest plan version, with what it changes; None when there is none."""
-    with db.connect(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
+    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
         latest = plans.latest(conn, goal_id)
         if latest is None:
             return None
@@ -435,7 +435,7 @@ def accept(goal: dict, who: str, events: Any) -> dict:
     Raises:
         SuggestionError: The goal has no open suggestion for its latest plan.
     """
-    with db.connect(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
+    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
         latest = plans.latest(conn, goal["id"])
         cur.execute(
             f"SELECT {COLUMNS} FROM planner.plan_suggestion WHERE goal_id = %s AND for_version = %s AND status = 'open'",
@@ -489,7 +489,7 @@ def dismiss(goal: dict) -> None:
     Raises:
         SuggestionError: The goal has no open suggestion.
     """
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         done = conn.execute(
             "UPDATE planner.plan_suggestion SET status = 'dismissed', updated_at = now() "
             "WHERE goal_id = %s AND status = 'open'",

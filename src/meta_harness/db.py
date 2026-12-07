@@ -7,7 +7,8 @@ role; locally they share one database and one user.
 import os
 import threading
 import time
-
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import psycopg
@@ -113,26 +114,57 @@ def connect(url: str | None = None, *, autocommit: bool = False) -> psycopg.Conn
 ASKING = ("muxxy.for_user", "muxxy.reads_all")
 
 
-def session(work: Any, url: str | None = None, *, autocommit: bool = False) -> psycopg.Connection:
+def _say(conn: psycopg.Connection, work: Any) -> None:
+    """Tells the database who the connection reads as, outside any transaction so a rollback cannot undo it."""
+    autocommit = conn.autocommit
+    conn.autocommit = True
+    conn.execute(
+        "SELECT set_config(%s, %s, false), set_config(%s, %s, false)",
+        (ASKING[0], work.for_user or "", ASKING[1], "1" if work.for_user is None or work.is_admin else ""),
+    )
+    conn.autocommit = autocommit
+
+
+def _work(work: Any) -> Any:
+    if work is not None:
+        return work
+    from meta_harness import work as works
+
+    return works.current()
+
+
+def session(work: Any = None, url: str | None = None, *, autocommit: bool = False) -> psycopg.Connection:
     """A connection that has told the database who is asking: the work's user, and whether the work reads
     everything, which the deployment's own work and an admin's do. The settings hold until the connection is
-    given back, whatever a transaction on it does. work: a `Work` (meta_harness/work.py)."""
+    given back, whatever a transaction on it does. work: a `Work` (meta_harness/work.py); none is the work in
+    effect now."""
     conn = connect(url, autocommit=autocommit)
     try:
-        # Outside any transaction, so a rollback cannot undo it.
-        conn.autocommit = True
-        conn.execute(
-            "SELECT set_config(%s, %s, false), set_config(%s, %s, false)",
-            (ASKING[0], work.for_user or "", ASKING[1], "1" if work.for_user is None or work.is_admin else ""),
-        )
-        conn.autocommit = autocommit
+        _say(conn, _work(work))
     except BaseException:
         psycopg.Connection.close(conn)
         raise
     return conn
 
 
-def pool(url: str | None = None, max_size: int = 10) -> ConnectionPool:
+class Pool(ConnectionPool):
+    """A service's connection pool, whose every connection says who is asking, as `session`'s does."""
+
+    @contextmanager
+    def connection(self, timeout: float | None = None) -> Iterator[psycopg.Connection]:
+        with super().connection(timeout) as conn:
+            _say(conn, _work(None))
+            yield conn
+
+
+def _forget(conn: psycopg.Connection) -> None:
+    """A pooled connection given back reads as nobody named until its next caller says who they are."""
+    conn.execute("SELECT set_config(%s, '', false), set_config(%s, '', false)", ASKING)
+
+
+def pool(url: str | None = None, max_size: int = 10) -> Pool:
     """A service's connection pool. Connections autocommit, so every `conn.transaction()` is a real
     transaction that commits when its block ends, never a savepoint inside an implicit one."""
-    return ConnectionPool(url or database_url(), min_size=1, max_size=max_size, open=True, kwargs={"autocommit": True})
+    return Pool(
+        url or database_url(), min_size=1, max_size=max_size, open=True, kwargs={"autocommit": True}, reset=_forget
+    )

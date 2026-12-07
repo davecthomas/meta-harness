@@ -121,7 +121,7 @@ def world(monkeypatch):
         return None
 
     monkeypatch.setattr(planner_service.db, "pool", lambda url=None: Pool())
-    monkeypatch.setattr(enrich.db, "connect", no_database)
+    monkeypatch.setattr(enrich.db, "session", no_database)
     monkeypatch.setattr(store, "get", get)
     monkeypatch.setattr(store, "update", update)
     monkeypatch.setattr(costs_store, "record", lambda conn, found: costs.extend(found))

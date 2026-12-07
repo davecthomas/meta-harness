@@ -163,7 +163,7 @@ def end_work(email: str) -> dict:
     email = email.strip().lower()
     paused: list[str] = []
     # The sysadmin asked for this, and the goals are another user's: it is the deployment's own work.
-    with work.current().seen_by(None).run(), db.connect(autocommit=True) as conn:
+    with work.current().seen_by(None).run(), db.session(autocommit=True) as conn:
         rows = conn.execute(
             "SELECT id FROM planner.goal WHERE lower(COALESCE(owner, created_by)) = %s AND status IN ('planning', 'active')",
             (email,),
@@ -183,7 +183,7 @@ def end_work(email: str) -> dict:
         providers = [row[0] for row in conn.execute("SELECT provider FROM planner.user_key WHERE email = %s", (email,))]
     for provider in providers:
         user_keys.remove(email, provider)
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute("DELETE FROM planner.user_key WHERE email = %s", (email,))
         gone = conn.execute("DELETE FROM planner.github_connection WHERE lower(identity) = %s", (email,))
     return {"paused": paused, "keys": providers, "github": gone.rowcount > 0}

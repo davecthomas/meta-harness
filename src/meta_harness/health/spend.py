@@ -48,7 +48,7 @@ def record(signature: str, what: str, usd: Any, now: datetime | None = None, kee
         cost = amount(usd)
         if cost < 0 or (cost == 0 and not keep_zero):
             return
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             conn.execute(
                 "INSERT INTO planner.health_spend (at, signature, what, usd) VALUES (%s, %s, %s, %s)",
                 (now or datetime.now(UTC), signature, what, cost),

@@ -117,7 +117,7 @@ def harvest_all(
                 cache[task_id] = None
         return cache.get(task_id)
 
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         for source, run in (
             (model_source.SOURCE, lambda: model_source.harvest(conn, events, task, goal)),
             (cloud_source.SOURCE, lambda: cloud_source.harvest(conn, datetime.now(UTC).date())),
@@ -231,7 +231,7 @@ def register(
         first = start or last - timedelta(days=29)
         if first > last or (last - first).days > MAX_DAYS:
             raise errors.YoursToFix(f"give a span of 1 to {MAX_DAYS} days")
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             rows = store.by_goal(conn, first, last, None if is_admin else who)
         found: dict[str, dict] = {}
         for goal_id, item, usd in rows:
@@ -317,7 +317,7 @@ def register(
                 matching &= set(filters["task"])
             filters["task"] = sorted(matching)
         days = (last - first).days + 1
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             if group_by in TASK_FACTS:
                 rows = by_fact(store.by_day(conn, first, last, "task", filters), known, group_by)
             else:

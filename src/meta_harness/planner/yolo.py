@@ -92,7 +92,7 @@ def next_step(goal: dict, plan: dict | None, decision: dict, has_sound: bool = F
 
 def taken_at(goal_id: str, action: str, version: int) -> datetime | None:
     """When Muxxy claimed the step on this version of the plan; None when it has not."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute(
             "SELECT taken_at FROM planner.yolo_step WHERE goal_id = %s AND action = %s AND plan_version = %s",
             (goal_id, action, version),
@@ -103,7 +103,7 @@ def taken_at(goal_id: str, action: str, version: int) -> datetime | None:
 def failed(goal_id: str, action: str, version: int) -> str | None:
     """Why Muxxy's press of the step on this version of the plan failed; None when it went through, or was
     never made."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute(
             "SELECT failed FROM planner.yolo_step WHERE goal_id = %s AND action = %s AND plan_version = %s",
             (goal_id, action, version),
@@ -113,7 +113,7 @@ def failed(goal_id: str, action: str, version: int) -> str | None:
 
 def fail(goal_id: str, action: str, version: int, why: str) -> None:
     """Records why Muxxy's press of the step failed, so the plan's page hands the step to its owner at once."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             "UPDATE planner.yolo_step SET failed = %s WHERE goal_id = %s AND action = %s AND plan_version = %s",
             (why or "it failed", goal_id, action, version),
@@ -123,7 +123,7 @@ def fail(goal_id: str, action: str, version: int, why: str) -> None:
 def review_ended(goal_id: str, version: int) -> bool:
     """Whether the review Muxxy started of this version of the plan ended with nothing read: it failed or was
     canceled after Muxxy took the step. A version gets one such review, so the plan is then its owner's."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute(
             "SELECT 1 FROM planner.yolo_step s JOIN planner.plan_review r "
             "ON r.goal_id = s.goal_id AND r.version = s.plan_version "
@@ -204,7 +204,7 @@ def acting(goal: dict) -> str:
 
 def tries(goal_id: str, action: str) -> int:
     """How many times the action was taken for the goal, over every version of its plan."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute(
             "SELECT count(*) FROM planner.yolo_step WHERE goal_id = %s AND action = %s", (goal_id, action)
         ).fetchone()
@@ -213,7 +213,7 @@ def tries(goal_id: str, action: str) -> int:
 
 def claim(goal_id: str, action: str, version: int) -> bool:
     """Marks the step as taken for this version of the plan. False when it was taken already."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         made = conn.execute(
             "INSERT INTO planner.yolo_step (goal_id, action, plan_version) VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
             (goal_id, action, version),
@@ -223,7 +223,7 @@ def claim(goal_id: str, action: str, version: int) -> bool:
 
 def unclaim(goal_id: str, action: str, version: int) -> None:
     """Gives a step back, so the next pass takes it again."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             "DELETE FROM planner.yolo_step WHERE goal_id = %s AND action = %s AND plan_version = %s",
             (goal_id, action, version),

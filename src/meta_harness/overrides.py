@@ -52,7 +52,7 @@ def of(user: str | None) -> dict[str, Any]:
     if kept and time.monotonic() - kept[0] < HELD_SECONDS:
         return kept[1]
     try:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             row = conn.execute(
                 "SELECT settings->'overrides' FROM planner.user_settings WHERE identity = %s", (who,)
             ).fetchone()

@@ -28,12 +28,12 @@ def reason(who: str, goal: dict) -> str:
 
 
 def _link(ref: str) -> dict | None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.link(conn, ref)
 
 
 def _closed(ref: str) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         store.set_link_state(conn, ref, "closed")
 
 

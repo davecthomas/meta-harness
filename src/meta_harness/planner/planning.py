@@ -349,7 +349,7 @@ def stopped_at(task: dict) -> str | None:
 
 
 def _plan_count(goal_id: str) -> int:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         latest = plans.latest(conn, goal_id)
     return latest["version"] if latest else 0
 
@@ -387,7 +387,7 @@ async def start(
             raise PlanError(why)
 
     def previous() -> dict | None:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             return plans.latest(conn, goal["id"])
 
     latest = await asyncio.to_thread(previous)
@@ -421,7 +421,7 @@ async def start(
         raise PlanError(f"could not start the planning task: {err}") from err
 
     def on_goal() -> None:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             plans.set_plan_task(
                 conn,
                 goal["id"],
@@ -544,13 +544,13 @@ async def _collect(
         return None
 
     def issues_given() -> list[dict[str, Any]]:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             return plans.plan_issues(conn, goal["id"])
 
     def revises() -> dict | None:
         if not goal.get("plan_base_version"):
             return None
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             return plans.at(conn, goal["id"], goal["plan_base_version"])
 
     issues = await asyncio.to_thread(issues_given)
@@ -568,7 +568,7 @@ async def _collect(
     drafts, summary, gaps, gap_choices = await plain_plan(goal["id"], drafts, summary, gaps, gap_choices, events)
 
     def save() -> dict | None:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             if plans.from_task(conn, goal["id"], task_id):
                 return None
             plan = plans.save(
@@ -732,7 +732,7 @@ def edit(
     decisions on the goal's issues when given (items; None keeps those of the version before). The summary,
     the gaps and the issues the plan was made over are the planner's, and carry over."""
     cleaned = [plans.clean(d) for d in drafts]
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         before = plans.latest(conn, goal["id"]) or {}
         issues = list(before.get("issues") or [])
         decided = plans.complete(
@@ -857,7 +857,7 @@ async def approve(
     """
 
     def load() -> dict | None:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             return plans.latest(conn, goal["id"])
 
     plan = await asyncio.to_thread(load)
@@ -926,7 +926,7 @@ async def approve(
             def note(
                 draft_id: str = draft["draft_id"], ref: str = ref, repo: str = draft["repo"], waits: list[str] = waits
             ) -> None:
-                with db.connect(autocommit=True) as conn:
+                with db.session(autocommit=True) as conn:
                     plans.record_created(conn, goal["id"], plan["version"], draft_id, ref)
                     store.add_refs(conn, goal["id"], [(ref, repo)])
                     store.plan_keep(conn, goal["id"], ref, repo, [w for w in waits if ":" in w])
@@ -947,7 +947,7 @@ async def approve(
     repo_of = {issue["ref"]: issue["repo"] for issue in plan.get("issues") or []}
 
     def settle() -> None:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             plans.set_tracked(conn, goal["id"], plan["version"], tracked)
             for item in plan.get("items") or []:
                 ref, repo = item["ref"], repo_of.get(item["ref"]) or goal["repos"][0]
