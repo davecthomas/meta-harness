@@ -6,14 +6,16 @@ Wants=mh-egress.service
 
 [Service]
 User=mh
-WorkingDirectory=/opt/meta-harness
+WorkingDirectory=/opt/meta-harness-current
 EnvironmentFile=/etc/meta-harness/env
 # The router's tiers, with their harness candidates. Only this unit reads this file: the HTTP Gateway cannot
 # build a `harness` engine, so it reads its own config/models.json.
-Environment=AI_MODELS_CONFIG=/opt/meta-harness/config/models.json
+Environment=AI_MODELS_CONFIG=config/models.json
 # A worker with no egress proxy would fail every run it starts: it waits, and Restart tries again.
 ExecStartPre=/bin/sh -c 'test "$$(/usr/bin/docker inspect -f {{.State.Running}} mh-egress-proxy 2>/dev/null)" = true'
-ExecStart=/opt/meta-harness/.venv/bin/python -m meta_harness.run_service.worker
+# The release's own path, not the link's: Python finds its packages through the path it was started by, and the
+# link moves to the next release while this worker still runs.
+ExecStart=/bin/sh -c 'exec "$$(pwd -P)/.venv/bin/python" -m meta_harness.run_service.worker'
 Restart=always
 RestartSec=5
 # Let a running activity hand its run to the next worker attempt. The worker gives its activities 60 seconds

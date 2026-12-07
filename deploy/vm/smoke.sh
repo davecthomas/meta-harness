@@ -9,5 +9,6 @@ set +a
 export MH_TASK_API_KEY=$MH_SERVICE_KEY
 export MH_DEPLOYED_COMMIT=${1:-$(git -C /opt/meta-harness rev-parse HEAD)}
 install -d -o mh -g mh /var/lib/meta-harness/smoke
-cd /opt/meta-harness
+# The running release's code and environment; the clone's, on a VM from before releases.
+cd /opt/meta-harness-current 2>/dev/null || cd /opt/meta-harness
 sudo -u mh -E .venv/bin/mh deploy smoke

@@ -9,7 +9,7 @@ Wants=mh-images.service
 Type=oneshot
 RemainAfterExit=yes
 User=mh
-WorkingDirectory=/opt/meta-harness/samples/temporal-run-task
+WorkingDirectory=/opt/meta-harness-current/samples/temporal-run-task
 EnvironmentFile=/etc/meta-harness/env
 ExecStart=/usr/bin/make egress UV=/usr/local/bin/uv
 

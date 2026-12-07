@@ -29,8 +29,25 @@ def test_the_shared_environment_file_never_sets_the_models_config():
     assert written == [], "AI_MODELS_CONFIG in the shared env file reaches the HTTP Gateway, which cannot read it"
 
 
+def test_every_unit_runs_muxxy_from_the_running_release():
+    """A unit starts from the link to the running release, so a process keeps the tree it started from."""
+    for unit in UNITS.glob("*.service"):
+        text = unit.read_text()
+        assert "/opt/meta-harness/" not in text and "=/opt/meta-harness\n" not in text, f"{unit.name} runs the clone"
+        # Python finds its packages through the path it was started by: through the link, a module it imports
+        # late would come from the next release.
+        assert "/opt/meta-harness-current/.venv/bin/python" not in text, f"{unit.name} starts Python through the link"
+
+
+def test_the_scripts_a_deploy_runs_over_ssh_use_the_running_release():
+    for script in ("drain.sh", "smoke.sh"):
+        text = (ROOT / "deploy" / "vm" / script).read_text()
+        assert "cd /opt/meta-harness-current 2>/dev/null || cd /opt/meta-harness" in text, script
+
+
 def test_only_the_worker_unit_gets_the_router_models_config():
-    assert _env_lines("mh-worker.service") == ["Environment=AI_MODELS_CONFIG=/opt/meta-harness/config/models.json"]
+    # Relative to the worker's working directory, the release it started from.
+    assert _env_lines("mh-worker.service") == ["Environment=AI_MODELS_CONFIG=config/models.json"]
     for unit in UNITS.glob("*.service"):
         if unit.name == "mh-worker.service":
             continue
@@ -750,7 +767,7 @@ def test_only_the_units_that_run_containers_run_as_the_docker_user():
 def test_the_planner_reads_an_images_programs_from_the_file_the_image_builder_writes():
     """The planner has no Docker, so mh-images writes the list after each build and both read one directory."""
     images = (UNITS / "mh-images.service").read_text()
-    assert "ExecStartPost=/opt/meta-harness/.venv/bin/python -m meta_harness.config.programs" in images
+    assert "-m meta_harness.config.programs" in images
     boot = (ROOT / "deploy/vm/boot.sh").read_text()
     assert 'echo "MH_IMAGE_PROGRAMS_DIR=$STATE/programs"' in boot and '"$STATE/programs"' in boot
 

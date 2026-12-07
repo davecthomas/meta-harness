@@ -13,7 +13,9 @@
 # The VM runs what a developer's machine runs: Postgres, the Temporal dev server (its history in a
 # file on the disk), Redis for run grants, the HTTP Gateway, the event service, task service, planner
 # and scheduler, the run worker, its per-run sandboxes and the egress proxy. Each is a systemd unit
-# from deploy/vm/units, so it restarts after a crash or a reboot. Secrets come from Secret Manager into
+# from deploy/vm/units, so it restarts after a crash or a reboot. Each commit runs from a release of its own,
+# /opt/meta-harness-releases/<commit>, with its own virtual environment, and the units start from the link
+# /opt/meta-harness-current (services.sh): a process keeps the tree it started from until it restarts. Secrets come from Secret Manager into
 # /etc/meta-harness/env, readable by root and the mh user only. Everything that must outlive the VM
 # is under /var/lib/meta-harness, the data disk the startup script mounted.
 
@@ -143,6 +145,7 @@ checkout() {
   chown -R mh:mh "$dir"
 }
 checkout "$MH" https://github.com/davecthomas/meta-harness.git "$REF"
+REL=$(release_dir "$(git -C "$MH" rev-parse HEAD)")
 # The HTTP Gateway runs with the provider keys, and none of this repo's checks covers its code. So the VM runs
 # the one commit of it this checkout names (deploy/vm/gateway.ref, which only an operator's merge changes),
 # never whatever its main holds today.
@@ -308,6 +311,8 @@ log "host firewall"
 "$MH/deploy/vm/host-firewall.sh"
 
 log "systemd units"
+# From here on, a unit that starts runs this commit's release.
+use_release "$REL"
 install_units
 systemctl enable mh-postgres mh-temporal mh-gateway mh-images mh-egress mh-migrate \
   mh-events mh-tasks mh-planner mh-scheduler mh-worker
@@ -321,6 +326,7 @@ if [ "$MODE" = boot ]; then
   drained=
   for try in $(seq 1 30); do bash "$MH/deploy/vm/drain.sh" off && { drained=1; break; }; sleep 5; done
   [ -n "$drained" ] || log "could not end the drain: run deploy/vm/drain.sh off once the scheduler is up"
+  prune_releases || log "could not remove the old releases: the next update tries again"
 else
   update_services
 fi

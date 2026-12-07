@@ -10,7 +10,8 @@ set -a
 source /etc/meta-harness/env
 set +a
 export MH_TASK_API_KEY=$MH_SERVICE_KEY
-cd /opt/meta-harness
+# The running release's code and environment; the clone's, on a VM from before releases.
+cd /opt/meta-harness-current 2>/dev/null || cd /opt/meta-harness
 case "${1:-}" in
   on | off) sudo -u mh -E .venv/bin/mh scheduler drain "$1" ;;
   running) sudo -u mh -E .venv/bin/mh task list --status running --limit 200 ;;
