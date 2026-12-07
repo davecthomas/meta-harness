@@ -71,8 +71,8 @@ def test_a_session_tells_the_database_who_is_asking_and_the_next_caller_starts_w
     # The same connection, given back and lent again, reads as nobody named.
     with db.connect() as again:
         assert _asking(again) in (("", ""), (None, None))
-    # The deployment's own work and an admin's read everything.
+    # The deployment's own work names nobody, and reads everything; an admin is said as one.
     with db.session(Work.for_deployment("a test")) as own:
-        assert _asking(own) == ("", "1")
+        assert _asking(own) == ("", "")
     with db.session(Work.from_request("root@example.com", "admin")) as admin:
         assert _asking(admin) == ("root@example.com", "1")

@@ -25,6 +25,7 @@ import asyncio
 import logging
 import threading
 import time
+from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Callable
 
@@ -32,6 +33,7 @@ from fastapi import Depends, FastAPI, Query
 
 from meta_harness import db, fallback
 from meta_harness.costs import cloud_source, model_source, series, store
+from meta_harness.work import Work
 from meta_harness import environment
 
 log = logging.getLogger("meta_harness.costs")
@@ -191,6 +193,12 @@ def by_fact(rows: list[tuple[date, str, Any]], facts: dict[str, dict], name: str
     return found
 
 
+def _reading(is_admin: bool) -> AbstractContextManager[Any]:
+    """An admin's costs are every goal's, read as the deployment past each user's row rules (row_rules.py);
+    anyone else's are read as themselves."""
+    return Work.for_deployment("an admin's costs of every goal").run() if is_admin else nullcontext()
+
+
 def register(
     app: FastAPI,
     operator: Callable[..., str],
@@ -231,7 +239,7 @@ def register(
         first = start or last - timedelta(days=29)
         if first > last or (last - first).days > MAX_DAYS:
             raise errors.YoursToFix(f"give a span of 1 to {MAX_DAYS} days")
-        with db.session(autocommit=True) as conn:
+        with _reading(is_admin), db.session(autocommit=True) as conn:
             rows = store.by_goal(conn, first, last, None if is_admin else who)
         found: dict[str, dict] = {}
         for goal_id, item, usd in rows:
@@ -317,7 +325,7 @@ def register(
                 matching &= set(filters["task"])
             filters["task"] = sorted(matching)
         days = (last - first).days + 1
-        with db.session(autocommit=True) as conn:
+        with _reading(is_admin), db.session(autocommit=True) as conn:
             if group_by in TASK_FACTS:
                 rows = by_fact(store.by_day(conn, first, last, "task", filters), known, group_by)
             else:

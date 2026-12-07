@@ -2284,10 +2284,17 @@ direct writes to another package's tables, or joins between schemas. Existing ex
 
 Migrations describe the columns: `src/meta_harness/<package>/migrations/NNNN_<what>.sql`.
 
-**Connections.** Every connection comes from `db.session(work)` or a service's `db.pool` (`db.py`). Each sets two
-session settings, `muxxy.for_user` (the work's user) and `muxxy.reads_all` (set for the deployment's own work and an
-admin's), and clears them when the connection is given back. `tests/test_db_session.py` fails code that opens a
-connection another way.
+**Connections and row rules.** Every connection comes from `db.session(work)` or a service's `db.pool` (`db.py`).
+Each says who is asking in two session settings, `muxxy.for_user` and `muxxy.admin`, and works as the role
+`muxxy_app`. The tables' owner is a superuser in production, and Postgres applies no row rule to one. `mh migrate`
+works as the owner (`db.as_owner`). After each run it makes the role, grants it every schema's tables and sets the
+row rules (`row_rules.py`). The rules mirror `owners.py`: a user reads their own goals, and an admin also reads the
+sysadmin goals. A table that names a goal or a task shows the rows of the goals and tasks its reader may see. Work
+that names nobody reads every row. An admin page that counts every user's work, such as the sysadmin's counts,
+System health or an admin's costs, reads as `Work.for_deployment`. The rules hold reads only, because a rule on
+writes would refuse an insert that reads back a row its writer may not read. Events have no rule: their store holds
+them to `owners.event_clause`. `tests/test_db_session.py` fails code that opens a connection another way, and checks
+the rules.
 
 ## Observability
 

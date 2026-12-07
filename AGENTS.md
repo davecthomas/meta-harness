@@ -107,10 +107,12 @@ is. Its Classes section lists the main classes.
   New code uses the interface the list waits on. When the interface lacks what the code needs, the same pull
   request adds it to the interface. Every coding run and review loads the `architectural-coherence` skill
   (`config/skills/architectural-coherence/`), whose scan reports an entry a change added, and a review blocks on it.
-- A connection comes from `db.session(work)`, or from a service's `db.pool`, and both tell the database who is
-  asking: the work's user, or everything for the deployment's own work. `db.session()` with no work uses the work
-  in effect. Connections are reused, and leaving the `with` block gives one back: a block that opened its own ran
-  the host out of ports. `tests/test_db_session.py` fails code that opens one another way.
+- A connection comes from `db.session(work)`, or from a service's `db.pool`: both tell the database who is asking
+  and work as the role the row rules hold (`src/meta_harness/row_rules.py`), so a user reads only their own goals
+  and what belongs to them, whatever the query says. `db.session()` with no work uses the work in effect. A page
+  that counts every user's work reads as `Work.for_deployment`. A new table that names a goal or a task goes in
+  `row_rules.py`. Only `mh migrate` works as the tables' owner (`db.as_owner`). Connections are reused, and
+  leaving the `with` block gives one back. `tests/test_db_session.py` fails code that opens one another way.
 - Every text written for people to a tracker or the code host goes through
   `outbound.prepare` (`src/meta_harness/outbound/`): it redacts credentials
   when the task policy turns that on, runs

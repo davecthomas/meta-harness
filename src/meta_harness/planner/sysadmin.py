@@ -15,6 +15,7 @@ from typing import Any
 from fastapi import Depends, FastAPI
 from psycopg.rows import dict_row
 
+from meta_harness.work import Work
 from meta_harness import auth, owners
 from meta_harness.config import kinds
 
@@ -134,8 +135,12 @@ def register(app: FastAPI, operator: Callable[..., str]) -> None:
     @app.get("/v1/sysadmin/users", dependencies=[Depends(auth.admin_only)])
     def user_statistics(who: str = Depends(operator)) -> dict:
         """Each user with their last sign-in, how many goals and tasks they have, what their work has spent,
-        which providers they have a key for and their GitHub login. Counts only: nothing of a user's work."""
-        with app.state.pool.connection() as conn:
+        which providers they have a key for and their GitHub login. Counts only: nothing of a user's work. Read as
+        the deployment, past each user's row rules: a sysadmin counts every user's work, and reads none of it."""
+        with (
+            Work.for_deployment("the sysadmin's counts of each user's work").run(),
+            app.state.pool.connection() as conn,
+        ):
             found = users(conn)
             own = system(conn)
             full = capacity(conn)

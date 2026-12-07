@@ -1,0 +1,132 @@
+"""Which rows of the users' tables a piece of work may read, held by the database (docs/specs/service-classes/
+05-database.md).
+
+A console user reads their own goals only, and everything made for them: a goal's tasks, plans, runs, costs and
+the rest (owners.py says who may see a goal). Each connection says who is asking (db.session), and works as the
+role `muxxy_app`, to which the row rules below apply, so a query that names no owner is held to them all the same.
+Work that names nobody, such as a service's own loop, reads every row, as before.
+
+The rules hold reads only. A write in a user's request is theirs already, and a rule on writes would refuse an
+insert that reads back a row the writer may not read, such as an event about no goal.
+
+`planner.goal` holds the rule itself. A table that names a goal shows the rows of the goals its reader may see,
+and one that names only a task shows the rows of the tasks they may see: the rule is said once. Events are read
+only through their store, which holds them to `owners.event_clause`, and have no rule here: an event about no goal
+is written in users' requests, and a rule would refuse its insert.
+
+`apply` runs at the end of every `mh migrate`, as the tables' owner, and makes the role, its grants, and the rules
+again. Each step can run any number of times.
+"""
+
+from __future__ import annotations
+
+from typing import LiteralString, cast
+
+import psycopg
+from psycopg import sql
+
+from meta_harness import db, owners
+
+GOAL = "planner.goal"
+TASK = "tasks.task"
+# The tables whose rows belong to a goal, by their goal_id. A row of no goal is shown to every reader, as before.
+BY_GOAL = (
+    "costs.daily_cost",
+    "planner.base_fix",
+    "planner.goal_embedding",
+    "planner.goal_next_steps",
+    "planner.goal_spec",
+    "planner.goal_update",
+    "planner.health_auto_start",
+    "planner.health_problem",
+    "planner.issue_link",
+    "planner.plan",
+    "planner.plan_left_out",
+    "planner.plan_review",
+    "planner.plan_suggestion",
+    "planner.repo_rule",
+    "planner.yolo_step",
+    "run_service.base_repair",
+    "run_service.goal_grant",
+    "supervisor.remedy",
+)
+# The tables whose rows belong to a task, by their task_id.
+BY_TASK = (
+    "planner.pull_request_end",
+    "run_service.base_check",
+    "run_service.guidance_writer",
+    "run_service.routing_decision",
+    "run_service.run",
+    "scheduler.repo_area_lock",
+    "scheduler.task_hold",
+    "supervisor.standing",
+    "tasks.security_review",
+    "tasks.task_message",
+    "tasks.workflow_change",
+)
+# Read only through their store, which applies the owner's rule itself.
+BY_STORE = ("events.event",)
+
+READER = "planner.muxxy_user()"
+ADMIN = "planner.muxxy_admin()"
+FUNCTIONS = f"""
+CREATE OR REPLACE FUNCTION {READER} RETURNS text LANGUAGE sql STABLE AS
+$$ SELECT COALESCE(current_setting('{db.ASKING[0]}', true), '') $$;
+CREATE OR REPLACE FUNCTION {ADMIN} RETURNS boolean LANGUAGE sql STABLE AS
+$$ SELECT COALESCE(current_setting('{db.ASKING[1]}', true), '') = '1' $$;
+"""
+EVERYTHING = f"{READER} = ''"
+RULES: dict[str, str] = {
+    # owners.may_see: a goal's owner, and for a sysadmin goal a sysadmin and nobody else.
+    GOAL: (
+        f"{EVERYTHING} OR (audience IS DISTINCT FROM '{owners.SYSADMIN}' AND lower(COALESCE(owner, created_by)) = "
+        f"{READER}) OR (audience = '{owners.SYSADMIN}' AND {ADMIN})"
+    ),
+    # owners.goal_clause: a task of no goal is an admin's, as the deployment's own.
+    TASK: f"{EVERYTHING} OR goal_id IN (SELECT id FROM {GOAL}) OR (goal_id IS NULL AND {ADMIN})",
+    **{table: f"{EVERYTHING} OR goal_id IS NULL OR goal_id IN (SELECT id FROM {GOAL})" for table in BY_GOAL},
+    **{table: f"{EVERYTHING} OR task_id IS NULL OR task_id IN (SELECT id FROM {TASK})" for table in BY_TASK},
+}
+
+
+def _name(table: str) -> sql.Composable:
+    schema, name = table.split(".")
+    return sql.Identifier(schema, name)
+
+
+def apply(conn: psycopg.Connection, schemas: list[str]) -> None:
+    """Makes the role every connection works as, grants it each schema's tables, and sets each users' table's
+    rule. conn: the tables' owner's, in autocommit."""
+    role = sql.Identifier(db.APP_ROLE)
+    conn.execute(
+        sql.SQL(
+            "DO $$ BEGIN CREATE ROLE {} NOLOGIN; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$"
+        ).format(role)
+    )
+    # A superuser may work as any role; an owner that is not one needs to be a member.
+    member = conn.execute("SELECT pg_has_role(current_user, %s, 'MEMBER')", (db.APP_ROLE,)).fetchone()
+    if not (member and member[0]):
+        conn.execute(sql.SQL("GRANT {} TO CURRENT_USER").format(role))
+    for schema in schemas:
+        name = sql.Identifier(schema)
+        conn.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(name, role))
+        conn.execute(sql.SQL("GRANT ALL ON ALL TABLES IN SCHEMA {} TO {}").format(name, role))
+        conn.execute(sql.SQL("GRANT ALL ON ALL SEQUENCES IN SCHEMA {} TO {}").format(name, role))
+        conn.execute(sql.SQL("GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA {} TO {}").format(name, role))
+    conn.execute(FUNCTIONS)
+    conn.execute(sql.SQL("GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA planner TO {}").format(role))
+    for table, rule in RULES.items():
+        with conn.transaction():
+            target = _name(table)
+            conn.execute(sql.SQL("ALTER TABLE {} ENABLE ROW LEVEL SECURITY").format(target))
+            # The rules are this module's own text, never a caller's.
+            reads = sql.SQL(cast(LiteralString, rule))
+            for policy, statement in (
+                ("muxxy_reads", sql.SQL("CREATE POLICY {} ON {} FOR SELECT USING ({})")),
+                ("muxxy_inserts", sql.SQL("CREATE POLICY {} ON {} FOR INSERT WITH CHECK (true)")),
+                ("muxxy_updates", sql.SQL("CREATE POLICY {} ON {} FOR UPDATE USING (true) WITH CHECK (true)")),
+                ("muxxy_deletes", sql.SQL("CREATE POLICY {} ON {} FOR DELETE USING (true)")),
+            ):
+                name = sql.Identifier(policy)
+                conn.execute(sql.SQL("DROP POLICY IF EXISTS {} ON {}").format(name, target))
+                conn.execute(statement.format(name, target, reads))
