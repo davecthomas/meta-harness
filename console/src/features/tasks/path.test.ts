@@ -381,3 +381,48 @@ test("a task parked at its pull request says its standing's sentence, and keeps 
   // With no standing to say, the card keeps the words its run ended with.
   expect(withWait(parked, { title: "Ready", detail: "" })).toEqual(parked);
 });
+
+test("a planning task's steps show its run's work and the planner's after it, with the count of tasks sized", () => {
+  // VL-15422: the page showed Queued, Task run and Closed while the run drafted 22 tasks and Muxxy sized them.
+  const R = { run_id: "t:run-1" };
+  const drafted = (id: string, title: string) => ev("issue_drafted", { draft_id: id, title, repo: "o/web", depends_on: [] }, 20, R);
+  const sized = (id: string, size: string) => ev("issue_sized", { ref: `draft:g-1:${id}`, goal_id: "g-1", size, usd_cost: "0.001" }, 25, { actor: "planner" });
+  const path = steps([
+    ...START(),
+    ev("run_prompt", { kind: "task", run_id: "t:run-1" }, 0, R),
+    ev("tool_call", { tool: "read", tool_call_id: "1" }, 5, R),
+    ev("tool_call", { tool: "grep", tool_call_id: "2" }, 5, R),
+    ev("tool_call", { tool: "read", tool_call_id: "3" }, 5, R),
+    drafted("store", "Store the exports"), drafted("api", "Serve the exports"),
+    ev("plan_summarized", { summary: "Two tasks reach it.", gaps: ["No UI"] }, 10, R),
+    ev("run_finished", { turns: 9, usage: { usd: 0.5 } }, 5, R),
+    ev("task_status_changed", { from: "running", to: "closed" }, 1),
+    sized("store", "small"),
+  ]);
+  expect(path.map((s) => s.title)).toEqual([
+    "Queued", "Task run", "Read the repository", "Drafted a task", "Drafted a task", "Wrote the summary and gaps", "Closed", "Sizing the tasks",
+  ]);
+  expect(path[2].detail).toBe("2 files read, 1 search");
+  expect(path[3].detail).toBe("Store the exports");
+  expect(path.at(-1)).toMatchObject({ detail: "1 of 2 tasks sized", end: null, kind: "planning" });
+  expect(rows(path)).toHaveLength(1);
+
+  const done = steps([
+    ...START(),
+    ev("run_prompt", { kind: "task", run_id: "t:run-1" }, 0, R),
+    drafted("store", "Store the exports"), drafted("api", "Serve the exports"),
+    ev("task_status_changed", { from: "running", to: "closed" }, 1),
+    sized("store", "small"), sized("api", "large"),
+    ev("writing_checked", { kind: "issue", texts: 3, rewritten: 2, usd_cost: "0.002" }, 30, { actor: "planner" }),
+    ev("plan_saved", { goal_id: "g-1", version: 1, source: "planned", drafts: 2, invalid: [] }, 1, { actor: "planner" }),
+  ]);
+  const after = done.slice(done.findIndex((s) => s.title === "Closed") + 1);
+  expect(after.map((s) => [s.title, s.detail])).toEqual([
+    ["Sizing the tasks", "2 of 2 tasks sized, 1 too large"],
+    ["Writing pass", expect.any(String)],
+    ["Plan saved as version 1", "2 tasks"],
+  ]);
+  expect(after.every((s) => s.end)).toBe(true);
+  expect(after[2].url).toBe("/goals/g-1?tab=plan");
+  expect(linkLabel(after[2])).toBe("Open the plan");
+});

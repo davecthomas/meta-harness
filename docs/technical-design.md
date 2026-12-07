@@ -2644,6 +2644,9 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
   what Muxxy is doing now, from the task's status. Earlier tries are closed. The diagram is a second view.
 - **Task timeline:** each kind of box has its own icon and color (`tasks/kinds.ts`). Teal, red, yellow and gray show how
   a step went, and blue marks Now. No kind uses them.
+- **Planning task:** its steps show what the run did: reading the repository, each task it drafted, the summary and
+  gaps. Then come the planner's sizing, writing pass and saved plan, whose events name the planning task. Its board
+  has a card for each drafted task, with its size and its words after the writing pass (`tasks/PlanningBoard.tsx`).
 - **Failures:** never show a failed read as an empty list, or an unknown cost as zero.
 - **Confirm** actions that spend, ship, stop work or can't be undone. Show the effect, the most it can spend, and any
   unfixed findings or unpublished work. If the kill switch can't be read, admins must still be able to stop

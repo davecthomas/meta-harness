@@ -70,12 +70,14 @@ async def findings(
     sizer: sizing.Sizer | None,
     events: Any,
     progress: Callable[[int], None] | None = None,
+    task_id: str | None = None,
 ) -> list[dict]:
     """Each draft the sizer would not let run as one task: too large, or lacking what a run needs. Each
     sizing is recorded as issue_sized, as an issue's is, so its cost counts as planning. A draft that cannot
     be sized is let through: the sweep's own look is not this one's to replace.
 
-    progress: told how many drafts are sized so far, as each one is, so the Plan tab can say it."""
+    progress: told how many drafts are sized so far, as each one is, so the Plan tab can say it. task_id: the
+    planning task that drafted them, named on each issue_sized, so its page shows the sizing."""
     if sizer is None:
         return []
     found = []
@@ -147,6 +149,7 @@ async def findings(
                     "usd_cost": sized.usd_cost,
                 },
                 actor="planner",
+                task_id=task_id,
                 tags={"goal_id": goal["id"]},
                 event_id=stable_event_id("issue_sized", issue.ref, goal["id"], str(len(issue.body)), sized.size),
             )

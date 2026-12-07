@@ -39,6 +39,8 @@ export const KIND_COLORS: Record<BoxKind, string> = {
 // The kind of a step's box. planner: the step is a run of a planner task.
 export function boxKind(step: Pick<Step, "kind" | "title">, planner = false): BoxKind {
   if (step.kind === "end") return step.title === "Canceled" ? "canceled" : "closed";
+  // A planning task's own steps are the planner's work.
+  if (step.kind === "planning") return "planner";
   if (step.kind === "run" && planner) return "planner";
   return step.kind;
 }

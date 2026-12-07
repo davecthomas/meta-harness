@@ -267,3 +267,17 @@ def test_while_muxxy_sizes_an_ended_runs_tasks_the_plan_says_how_many_it_has_siz
         time.sleep(0.02)
         shown = client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR).json()
     assert planning.step(goal["id"]) is None, "the step clears once the plan is saved"
+
+
+def test_the_planners_work_after_a_run_names_the_planning_task_so_its_page_shows_it(world):
+    """The planning task's page showed Queued, Task run and Closed: the sizing, the writing pass and the plan
+    saved were recorded under the goal alone."""
+    client, events, tasks, sizer = world
+    goal = _feature(client)
+    task = next(t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"] and t["status"] == "queued")
+
+    _ends(client, events, tasks, goal, [draft("store"), draft("api", ("store",))])
+
+    after = [e for e in events.stored.values() if e["event_type"] in ("issue_sized", "writing_checked", "plan_saved")]
+    assert {e["event_type"] for e in after} >= {"issue_sized", "plan_saved"}
+    assert all(e.get("task_id") == task["id"] for e in after), [(e["event_type"], e.get("task_id")) for e in after]
