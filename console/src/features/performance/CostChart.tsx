@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useElementSize } from "@mantine/hooks";
+import { ChartTable } from "../../components/ChartTable";
 import type { Costs } from "./api";
 
 // Cost over time: one stacked column per bucket, a segment per series, and the trend line through the totals.
@@ -59,9 +60,12 @@ export function CostChart({ costs, order, label }: { costs: Costs; order: string
   const rows = hover === null ? [] : costs.series.filter((s) => s.usd[hover] > 0);
   const tipLeft = hover === null ? 0 : Math.min(Math.max(x(hover) + 12, 0), Math.max(width - 230, 0));
 
+  const lastAt = n - 1;
+  const latest = n === 0 ? "" : `, latest ${costs.bucket} ${bucketLabel(costs.buckets[lastAt], costs.bucket)} ${usd(costs.totals[lastAt])}`;
   return (
+    <div>
     <div ref={ref} style={{ position: "relative" }} data-testid="cost-chart">
-      <svg width={width} height={HEIGHT} role="img" aria-label={`Cost per ${costs.bucket} from ${costs.from} to ${costs.to}, ${usd(costs.total)} in all`}>
+      <svg width={width} height={HEIGHT} role="img" aria-label={`Cost per ${costs.bucket} from ${costs.from} to ${costs.to}, ${usd(costs.total)} in all${latest}`}>
         {ticks.map((t) => (
           <g key={t}>
             <line x1={PAD.left} x2={width - PAD.right} y1={y(t)} y2={y(t)} stroke="var(--mantine-color-default-border)" strokeWidth={1} opacity={t === 0 ? 1 : 0.5} />
@@ -159,6 +163,12 @@ export function CostChart({ costs, order, label }: { costs: Costs; order: string
           )}
         </div>
       )}
+    </div>
+    <ChartTable
+      caption={`Cost per ${costs.bucket} from ${costs.from} to ${costs.to}`}
+      columns={[costs.bucket === "month" ? "Month" : costs.bucket === "week" ? "Week from" : "Day", ...costs.series.map((s) => label(s.key)), "Total"]}
+      rows={costs.buckets.map((b, i) => [bucketLabel(b, costs.bucket), ...costs.series.map((s) => usd(s.usd[i])), usd(costs.totals[i])])}
+    />
     </div>
   );
 }
