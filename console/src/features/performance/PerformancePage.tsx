@@ -6,7 +6,7 @@ import { useMediaQuery } from "@mantine/hooks";
 import { IconTrendingDown, IconTrendingUp } from "@tabler/icons-react";
 import { api, type CostFilter, type Costs } from "../../api";
 import { SimilarShown } from "./SimilarShown";
-import { DataTable, Empty, ErrorAlert, PageHeader, SectionTitle, when } from "../../components/ui";
+import { DataTable, Empty, ErrorAlert, PageHeader, SectionTitle, when, usePageTitle } from "../../components/ui";
 import { GoalCosts } from "./GoalCosts";
 import { useOutside } from "../../components/Outside";
 import { SideScroll } from "../../components/SideScroll";
@@ -112,6 +112,7 @@ export function costLabel(key: string, costs: Pick<Costs, "labels" | "group_by">
 // Performance: the AI costs of the work, with the key numbers, the goals' costs and the similar goals shown.
 // The cloud bill is the deployment's, so it is on the sysadmin's Google Cloud page (CostExplorer, cloud).
 export function PerformancePage() {
+  usePageTitle("Performance");
   return (
     <>
       <PageHeader title="Performance" />

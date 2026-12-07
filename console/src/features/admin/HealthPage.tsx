@@ -4,7 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../../api";
 import { errorText } from "../../components/ReadFailed";
 import { Said } from "../../components/Said";
-import { Empty, ErrorAlert, PageHeader } from "../../components/ui";
+import { Empty, ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
 import { reloadNeeds } from "../overview/needsYou";
 import type { HealthList, HealthProblem } from "./api";
 import { HealthCard, KINDS, Named } from "./HealthCard";
@@ -17,6 +17,7 @@ import { counts, DEFAULTS, isDefault, quietShown, readFilters, shown, writeFilte
 // which problems need attention; the search, view and filters only pick among what it served.
 
 export function HealthPage() {
+  usePageTitle("Muxxy Health");
   const [list, setList] = useState<HealthList | null>(null);
   const [commit, setCommit] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -126,7 +127,7 @@ export function HealthPage() {
       )}
       {groups.map(({ kind, rows }) => (
         <Stack key={kind} gap="xs" mb="lg" data-testid={`health-${kind}`}>
-          <Title order={3} size="h4">{`${KINDS[kind]?.title ?? kind} ${rows.length}`}</Title>
+          <Title order={2} size="h4">{`${KINDS[kind]?.title ?? kind} ${rows.length}`}</Title>
           {kind === "work"
             ? // A work problem belongs to the task or goal it names, so it is listed under that.
               [...new Set(rows.map((p) => p.under))].map((under) => (

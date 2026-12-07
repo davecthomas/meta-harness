@@ -9,7 +9,7 @@ import { api, type SettingDefaults, type UserSettings } from "../../api";
 import { InlineField } from "../../components/InlineField";
 import { AutonomyPicker, autonomyOf, mergesItself } from "../goals/autonomy";
 import { errorText } from "../../components/ReadFailed";
-import { ErrorAlert, Facts, PageHeader } from "../../components/ui";
+import { ErrorAlert, Facts, PageHeader, usePageTitle } from "../../components/ui";
 
 const APPEARANCES = [
   { value: "light", label: "Light" },
@@ -40,6 +40,7 @@ export function modelName(candidate: string): string {
 // appearance and notifications.
 // Each field edits in place and saves when it is committed.
 export function SettingsPage() {
+  usePageTitle("Settings");
   const [settings, setSettings] = useState<UserSettings | null>(null);
   // The settings as last stored, so two quick commits each build on the other.
   const latest = useRef<UserSettings | null>(null);
@@ -124,7 +125,7 @@ export function SettingsPage() {
       <GitHubSection />
       <ModelKeysSection />
       <Paper p="md" withBorder maw={720} mb="lg">
-        <Title order={4} mb="sm">New goal defaults</Title>
+        <Title order={2} size="h4" mb="sm">New goal defaults</Title>
         <Facts
           items={[
             ...trackerDefaults.map((t): [string, ReactNode, string] => [
@@ -178,7 +179,7 @@ export function SettingsPage() {
         />
       </Paper>
       <Paper p="md" withBorder maw={720} mb="lg" data-testid="my-overrides">
-        <Title order={4}>Planner, spend limits and models</Title>
+        <Title order={2} size="h4">Planner, spend limits and models</Title>
         <Text size="sm" c="dimmed" mb="sm">{SAYS.overrides}</Text>
         <Facts
           items={[
@@ -212,7 +213,7 @@ export function SettingsPage() {
       </Paper>
       <RepoSettings settings={{ ...settings, overrides: mine }} repos={repos} defaults={defaults?.repos ?? {}} save={save} />
       <Paper p="md" withBorder maw={720} mb="lg">
-        <Title order={4} mb="sm">Appearance and notifications</Title>
+        <Title order={2} size="h4" mb="sm">Appearance and notifications</Title>
         <Facts
           items={[
             [

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useSearchParams } from "react-router-dom";
 import { Badge, Box, Button, Code, Group, Modal, ScrollArea, Select, Switch, Table, Text, TextInput } from "@mantine/core";
 import { api, type LogEntry } from "../../api";
-import { Empty, ErrorAlert, PageHeader } from "../../components/ui";
+import { Empty, ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
 import { Said } from "../../components/Said";
 import { errorText } from "../../components/ReadFailed";
 
@@ -52,6 +52,7 @@ const isoOf = (local: string) => {
 // The VM's services' logs and the edge's, from Cloud Logging, newest first. Older entries load as the list is
 // scrolled to its end, until none are left.
 export function LogsPage() {
+  usePageTitle("Logs");
   const [unit, setUnit] = useState<string | null>(null);
   // Opens on warnings and errors: what went wrong, without the routine lines around it. A link may name the
   // search and the range, as a failed task's page does (?q=<task id>&minutes=1440).

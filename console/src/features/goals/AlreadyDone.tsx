@@ -69,7 +69,7 @@ export function AlreadyDone({ goalId, issues, watch }: { goalId: string; issues:
         <Group gap={6} wrap="nowrap">
           {opened ? <IconChevronDown size={16} /> : <IconChevronRight size={16} />}
           <IconCircleCheck size={16} color="var(--mantine-color-teal-6)" />
-          <Title order={5}>{count}</Title>
+          <Title order={2} size="h5">{count}</Title>
           <Text size="sm" c="dimmed">
             Nothing was built for {items.length === 1 ? "it" : "them"}
             {planned > 0 && checked > 0 ? `: ${planned} found by the plan, ${checked} by a task's check.` : "."}

@@ -13,7 +13,7 @@ import { issueSourceLabel } from "./issueSource";
 import { budgetColor, budgetOf } from "./budget";
 import { budgetLine, costOf, money, sortGoals, totals, usedPercent, type SortKey } from "./goalCost";
 import { RowCards } from "../../components/RowCards";
-import { DataTable, Empty, ErrorAlert, PageHeader, StatusBadge, TitleLink, when, NameCell } from "../../components/ui";
+import { DataTable, Empty, ErrorAlert, PageHeader, StatusBadge, TitleLink, when, NameCell, usePageTitle } from "../../components/ui";
 
 const FILTERS: Record<string, { label: string; statuses: string[] }> = {
   open: { label: "Open", statuses: ["planning", "active", "paused", "stalled", "budget_exhausted"] },
@@ -60,6 +60,7 @@ function goalCells(g: Goal) {
 // system: the goals System health started, which the sysadmin's own section of the left pane opens. The same
 // page as every goal's, so the two never differ.
 export function GoalsPage({ system = false }: { system?: boolean }) {
+  usePageTitle(system ? "System Health Goals" : "Goals");
   const [params, setParams] = useSearchParams();
   const asked = params.get("show");
   const show = FILTERS[asked ?? "open"] ? (asked ?? "open") : "open";
