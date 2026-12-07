@@ -73,6 +73,7 @@ history prints one line saying it replayed.
 import asyncio
 import json
 import re
+from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
 from typing import Any
@@ -2499,9 +2500,12 @@ class RunTask:
 
     async def _activity(self, fn: Any, *args: Any, **options: Any) -> Any:
         """An activity's result, as workflow.execute_activity gives it. A deploy restarts the worker on every merge,
-        and an activity the stop cut short spends tries of its own that its work never used: when that is how it
-        ended, it runs again once the worker is back, up to WORKER_RESTARTS times. Behind a patch, asked for only
-        on that failure, so a workflow that never meets a restart replays as it ran."""
+        and a stop that cuts an activity short is no failure of its work, so it spends none of the activity's tries.
+        A worker stop ends the activity at once, and it runs again once the worker is back, up to WORKER_RESTARTS
+        times. An activity that takes up its wait where its last attempt left it (RESUMES) keeps Temporal's own
+        retries, which carry that over, with WORKER_RESTARTS more of them for the stops. Behind a patch."""
+        if workflow.patched("worker-stop-spends-no-try"):
+            options["retry_policy"] = _through_stops(fn, options.get("retry_policy"))
         restarts = 0
         while True:
             try:
@@ -2719,6 +2723,20 @@ class RunTask:
         if request.ceiling and route_result.tiers.index(request.ceiling) <= index:
             return None
         return route_result.tiers[index + 1]
+
+
+# The activities that take up their wait where the last attempt left it, from their heartbeat (activities.py).
+RESUMES = frozenset({"wait_checks", "wait_merge_checks"})
+
+
+def _through_stops(fn: Any, policy: RetryPolicy | None) -> RetryPolicy:
+    """An activity's retry policy with a worker's stop spending none of its tries (RunTask._activity)."""
+    policy = policy or RetryPolicy()
+    if getattr(fn, "__name__", "") in RESUMES:
+        more = policy.maximum_attempts + WORKER_RESTARTS if policy.maximum_attempts else 0
+        return replace(policy, maximum_attempts=more)
+    kept = list(policy.non_retryable_error_types or [])
+    return replace(policy, non_retryable_error_types=[*kept, WORKER_SHUTDOWN])
 
 
 def _pr_facts(pr_url: str) -> dict:

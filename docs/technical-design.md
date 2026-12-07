@@ -1539,10 +1539,13 @@ after the old one ends (`run_service/start.py`).
   request stands, up to five times, behind the `review-loop-worker-restart` patch. Its rounds count from the task's
   runs, so none repeats.
 - **Worker restart under any other activity:** a stopping worker takes no new work and gives its activities 60
-  seconds to finish (`worker.GRACEFUL_STOP`, under `TimeoutStopSec=90`). An activity the stop still cut short runs
-  again once the worker is back, up to five times, and spends none of its own tries (`RunTask._activity`, behind the
-  `worker-stop-spends-no-try` patch). Rebuilding the images restarts neither the egress proxy nor the worker: their
-  units want the units before them and do not require them.
+  seconds to finish (`worker.GRACEFUL_STOP`, under `TimeoutStopSec=90`). The stop signal reaches the worker alone,
+  so a command an activity runs finishes in the drain. A stop that still cuts an activity short spends none of its
+  tries (`RunTask._activity`, behind the `worker-stop-spends-no-try` patch): it ends the activity at once, and the
+  activity runs again once the worker is back, up to five times. The two waits for checks take up their wait where it
+  stopped, so they keep Temporal's retries, with five more of them for stops. Rebuilding the images restarts neither
+  the egress proxy nor the worker: their units want the units before them. The worker starts only once the proxy
+  runs, and a deploy replaces the proxy whenever it runs another image or allowlist than expected.
 - **Gateway restart:** the gateway waits for running calls, and the harness retries a call the restart refused. The run
   continues on the same grant, with no failed turn and no new run.
 - **Control-plane service restart:** the event service, task service, planner and scheduler keep their state in Postgres

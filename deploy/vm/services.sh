@@ -139,8 +139,11 @@ update_services() {
     log "the sandbox images changed: rebuilding (running sandboxes keep their images)"
     restart mh-images
   fi
-  # start_egress replaces a running proxy whose image or allowlist differs, so the restart applies them.
-  if changed samples/temporal-run-task/egress-proxy samples/temporal-run-task/Makefile deploy/vm/units/mh-egress.service; then
+  # start_egress replaces a running proxy whose image or allowlist differs, so the restart applies them. A proxy
+  # that differs with no change to its sources (an image rebuilt from a cleaned cache) is replaced too: nothing
+  # else restarts it now that its unit only wants the images.
+  if changed samples/temporal-run-task/egress-proxy samples/temporal-run-task/Makefile deploy/vm/units/mh-egress.service \
+    || ! verify_egress; then
     replace_egress
   fi
   verify_egress

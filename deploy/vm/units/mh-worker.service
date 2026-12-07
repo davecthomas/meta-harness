@@ -11,12 +11,16 @@ EnvironmentFile=/etc/meta-harness/env
 # The router's tiers, with their harness candidates. Only this unit reads this file: the HTTP Gateway cannot
 # build a `harness` engine, so it reads its own config/models.json.
 Environment=AI_MODELS_CONFIG=/opt/meta-harness/config/models.json
+# A worker with no egress proxy would fail every run it starts: it waits, and Restart tries again.
+ExecStartPre=/bin/sh -c 'test "$$(/usr/bin/docker inspect -f {{.State.Running}} mh-egress-proxy 2>/dev/null)" = true'
 ExecStart=/opt/meta-harness/.venv/bin/python -m meta_harness.run_service.worker
 Restart=always
 RestartSec=5
 # Let a running activity hand its run to the next worker attempt. The worker gives its activities 60 seconds
 # to finish (worker.GRACEFUL_STOP) and then sends its events, so systemd waits longer than that.
 KillSignal=SIGINT
+# The signal goes to the worker alone: a git or docker command an activity runs finishes in the drain.
+KillMode=mixed
 TimeoutStopSec=90
 
 [Install]

@@ -178,7 +178,8 @@ class Script:
             self.prepared_times += 1
             if self.prepare_restarts > 0:
                 self.prepare_restarts -= 1
-                raise ApplicationError("Worker is shutting down", type="WorkerShutdown", non_retryable=True)
+                # As a worker's stop ends an activity: retryable, so Temporal's retries would spend its tries.
+                raise ApplicationError("Worker is shutting down", type="WorkerShutdown")
             return PreparedRun(
                 template="repo-task-v1",
                 prompt="task",
@@ -1214,3 +1215,24 @@ async def test_a_run_that_changes_nothing_fails_as_before_with_no_other_model_to
     with pytest.raises(WorkflowFailureError):
         await _run(env, unreviewed, review=False)
     assert len(unreviewed.runs) == 1, "a task that asked for no review gets no check either"
+
+
+async def test_a_wait_for_checks_hands_over_as_soon_as_its_worker_stops(monkeypatch):
+    """A deploy's drain would hold the worker for the whole wait: the wait ends at once and its next attempt, on the
+    new worker, takes it up where it was (its heartbeat)."""
+    import asyncio
+
+    from temporalio.exceptions import ApplicationError as Failed
+    from temporalio.testing import ActivityEnvironment
+
+    from meta_harness.run_service import activities
+
+    monkeypatch.setattr(activities, "CHECKS_POLL_SECONDS", 3600)
+    env = ActivityEnvironment()
+    pausing = asyncio.ensure_future(env.run(activities._poll_pause))
+    await asyncio.sleep(0.05)
+    env.worker_shutdown()
+
+    with pytest.raises(Failed) as stopped:
+        await asyncio.wait_for(pausing, 5)
+    assert stopped.value.type == "WorkerShutdown" and not stopped.value.non_retryable
