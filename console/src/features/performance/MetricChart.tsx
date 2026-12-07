@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Group, Loader, Center, Modal, Stack, Text } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
 import { api } from "../../api";
+import { ChartTable } from "../../components/ChartTable";
 import { ErrorAlert } from "../../components/ui";
 import { errorText } from "../../components/ReadFailed";
 import { axisTicks, bucketLabel } from "./CostChart";
@@ -45,7 +46,7 @@ function segments(values: (number | null)[], x: (i: number) => number, y: (v: nu
   return d;
 }
 
-export function MetricLines({ series, metric, show, bucket, buckets }: { series: MetricSeries; metric: ChartedFigure["metric"]; show: (value: number | null) => string; bucket: string; buckets: string[] }) {
+export function MetricLines({ series, metric, show, bucket, buckets, label }: { series: MetricSeries; metric: ChartedFigure["metric"]; label?: string; show: (value: number | null) => string; bucket: string; buckets: string[] }) {
   const { ref, width: measured } = useElementSize();
   const [hover, setHover] = useState<number | null>(null);
   const width = measured || 720;
@@ -64,6 +65,16 @@ export function MetricLines({ series, metric, show, bucket, buckets }: { series:
   const x = (i: number) => PAD.left + (n <= 1 ? plotW / 2 : (i / (n - 1)) * plotW);
   const y = (v: number) => PAD.top + plotH - (Math.max(v, 0) / top) * plotH;
   const every = Math.max(1, Math.ceil(n / 8));
+  const name = label ?? "The figure";
+  const unit = bucket === "week" ? "week" : "day";
+  const latestAt = values.reduce<number>((at, v, i) => (v === null ? at : i), -1);
+  const latest = latestAt < 0 ? "no task in view" : `latest ${show(values[latestAt])}${rate ? "" : " average"} on ${bucketLabel(buckets[latestAt] ?? "", "day")}`;
+  const tableRows = values.map((v, i) => {
+    const row = [bucketLabel(buckets[i] ?? "", "day"), v === null ? "No task" : show(v)];
+    if (!rate) row.push(medians[i] === null || medians[i] === undefined ? "No task" : show(medians[i]));
+    row.push(String(series.count[i] ?? 0));
+    return row;
+  });
   const flat = (v: number | null, line: keyof typeof LINES) =>
     v === null ? null : <line x1={PAD.left} x2={PAD.left + plotW} y1={y(v)} y2={y(v)} stroke={LINES[line].color} strokeWidth={LINES[line].width} strokeDasharray={LINES[line].dash} data-testid={`line-${line}`} />;
   const shown = (key: keyof typeof LINES) =>
@@ -81,7 +92,7 @@ export function MetricLines({ series, metric, show, bucket, buckets }: { series:
         ))}
       </Group>
       <div ref={ref} style={{ position: "relative" }}>
-        <svg width="100%" height={HEIGHT} role="img" aria-label="The figure over the days in view" data-testid="metric-chart">
+        <svg width="100%" height={HEIGHT} role="img" aria-label={`${name} each ${unit} over the days in view, ${latest}`} data-testid="metric-chart">
           {ticks.map((t) => (
             <g key={t}>
               <line x1={PAD.left} x2={PAD.left + plotW} y1={y(t)} y2={y(t)} stroke="var(--mantine-color-default-border)" strokeWidth={1} />
@@ -123,6 +134,11 @@ export function MetricLines({ series, metric, show, bucket, buckets }: { series:
           </div>
         )}
       </div>
+      <ChartTable
+        caption={`${name} each ${unit}`}
+        columns={[unit === "week" ? "Week from" : "Day", rate ? "Share" : "Average", ...(rate ? [] : ["Median"]), "Tasks"]}
+        rows={tableRows}
+      />
     </Stack>
   );
 }
@@ -142,7 +158,7 @@ export function MetricDialog({ figure, from, to, onClose }: { figure: ChartedFig
     <Modal opened onClose={onClose} title={`${figure.label}, ${from} to ${to}`} size="xl" data-testid="metric-dialog">
       <ErrorAlert error={error} />
       {!found && !error && <Center h={200}><Loader /></Center>}
-      {series && <MetricLines series={series} metric={figure.metric} show={figure.show} bucket={found!.bucket} buckets={found!.buckets} />}
+      {series && <MetricLines series={series} metric={figure.metric} label={figure.label} show={figure.show} bucket={found!.bucket} buckets={found!.buckets} />}
     </Modal>
   );
 }
