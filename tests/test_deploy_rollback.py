@@ -83,6 +83,8 @@ docker() {
   esac
 }
 egress_expected() { cat "$EXPECTED"; }
+# The gateway keeps its release unless a test says it changed: the swap has tests of its own, below.
+gateway_changed() { [ -n "${GATEWAY_CHANGES:-}" ]; }
 curl() {
   local port=${2#http://127.0.0.1:}
   port=${port%%/*}
@@ -126,7 +128,6 @@ set -eEuo pipefail
 MH={mh} GW={gw} PREVIOUS={previous} NEW={new} CALLS={calls} BROKEN_PORT={broken_port} BROKEN_ALWAYS={"yes" if broken_always else ""}
 {_releases(tmp_path)} REL={tmp_path / "releases" / new}
 EXPECTED={tmp_path / "expected"} RUNNING_IMAGE={tmp_path / "image"} RUNNING_ENV={tmp_path / "env"}
-GW_PREVIOUS=$(git -C "$GW" rev-parse HEAD)
 HEALTH_TRIES=2
 source {SERVICES}
 {STUBS}
@@ -337,7 +338,7 @@ def test_an_update_with_no_previous_commit_does_not_roll_back(tmp_path):
     _repo(gw, 1)
     script = f"""
 set -eEuo pipefail
-MH={mh} GW={gw} PREVIOUS= GW_PREVIOUS=
+MH={mh} GW={gw} PREVIOUS=
 source {SERVICES}
 log() {{ echo "[boot] $*"; }}
 trap rollback ERR
@@ -389,7 +390,6 @@ MH={mh} GW={gw} PREVIOUS={previous} NEW={new} CALLS={calls} BROKEN_PORT=none BRO
 {_releases(tmp_path)} REL={tmp_path / "releases" / new}
 EXPECTED={tmp_path / "expected"} RUNNING_IMAGE={tmp_path / "image"} RUNNING_ENV={tmp_path / "env"}
 PROXY_RUNNING={proxy_running}
-GW_PREVIOUS=$(git -C "$GW" rev-parse HEAD)
 HEALTH_TRIES=2
 source {SERVICES}
 {STUBS}
@@ -499,3 +499,192 @@ echo done
 
     assert run.returncode == 0 and "done" in run.stdout, run.stdout + run.stderr
     assert "the next update tries again" in run.stdout
+
+
+# A systemd that keeps each unit's state in a file, and an ss that lists the active gateways' listeners.
+GATEWAY_STUBS = r"""
+pid_of() { case "$1" in mh-gateway) echo 100 ;; mh-gateway@1) echo 101 ;; mh-gateway@2) echo 102 ;; *) echo 0 ;; esac; }
+state() { cat "$UNITS_STATE/$1" 2>/dev/null || echo inactive; }
+systemctl() {
+  local unit=${@: -1}
+  case "$1" in
+    is-active) [ "$(state "$unit")" = active ] ;;
+    show)
+      case "$3" in
+        MainPID) if [ "$(state "$unit")" = active ]; then pid_of "$unit"; else echo 0; fi ;;
+        ActiveState) state "$unit" ;;
+      esac ;;
+    start) local env; env=$(cat "$GATEWAY_SLOTS/gateway-${unit#mh-gateway@}.env" 2>/dev/null || true)
+      echo "start $unit${env:+ $env}" >>"$CALLS"
+      echo active >"$UNITS_STATE/$unit" ;;
+    stop) echo "$*" >>"$CALLS"; echo inactive >"$UNITS_STATE/$unit" ;;
+    enable | disable) echo "$1 $unit" >>"$CALLS" ;;
+  esac
+}
+install() { case "$1" in -d) mkdir -p "${@: -1}" ;; *) echo "install ${@: -1}" >>"$CALLS" ;; esac; }
+curl() { echo "health ${2#http://127.0.0.1:}" >>"$CALLS"; }
+ss() {
+  local unit
+  for unit in mh-gateway mh-gateway@1 mh-gateway@2; do
+    if [ "$(state "$unit")" = active ] && [ "$unit" != "${NEVER_LISTENS:-}" ]; then
+      echo "LISTEN 0 2048 0.0.0.0:8080 0.0.0.0:* users:((\"python\",pid=$(pid_of "$unit"),fd=6))"
+    fi
+  done
+}
+"""
+
+
+def _gateway(tmp_path: Path, body: str, active: dict[str, str] | None = None, slots: dict[int, str] | None = None):
+    """Runs BODY with services.sh, the stand-ins and a systemd where ACTIVE units run, and each slot's file names
+    the release SLOTS gives it. Returns the run, its calls and each unit's state after it."""
+    units = tmp_path / "units"
+    units.mkdir()
+    for unit, state in (active or {}).items():
+        (units / unit).write_text(f"{state}\n")
+    slot_dir = tmp_path / "slots"
+    slot_dir.mkdir()
+    for slot, release in (slots or {}).items():
+        (slot_dir / f"gateway-{slot}.env").write_text(f"GATEWAY_RELEASE={release}\n")
+    calls = tmp_path / "calls"
+    calls.touch()
+    script = f"""
+set -eEuo pipefail
+MH={tmp_path} GW={tmp_path} CALLS={calls} BROKEN_PORT=none BROKEN_ALWAYS= NEW=
+UNITS_STATE={units} GATEWAY_SLOTS={slot_dir} GATEWAY_RELEASES={tmp_path / "gw-releases"} HEALTH_TRIES=2
+REL={tmp_path / "rel"}
+source {SERVICES}
+{STUBS}
+{GATEWAY_STUBS}
+# The real one, in place of the stand-in the other tests use.
+eval "$(sed -n '/^gateway_changed() {{/,/^}}/p' {SERVICES})"
+{body}
+"""
+    run = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    states = {unit.name: unit.read_text().strip() for unit in units.iterdir()}
+    return run, calls.read_text().splitlines(), states
+
+
+def test_a_gateway_swap_starts_the_idle_slot_and_stops_the_serving_one_without_waiting(tmp_path):
+    run, calls, states = _gateway(
+        tmp_path, 'swap_gateway /r/new; echo "replaced=$GATEWAY_REPLACED"', {"mh-gateway@1": "active"}, {1: "/r/old"}
+    )
+
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert calls.index("start mh-gateway@2 GATEWAY_RELEASE=/r/new") < calls.index("stop --no-block mh-gateway@1")
+    assert "enable mh-gateway@2" in calls and "disable mh-gateway@1" in calls
+    assert states == {"mh-gateway@1": "inactive", "mh-gateway@2": "active"}
+    assert "replaced=/r/old" in run.stdout
+    assert "install /r/new/.mh-gateway-serve.py" in calls, "the slot runs the launcher in its own release"
+    assert "health 8082/health" in calls, "the health check reads the new slot on its own port"
+
+
+def test_a_swap_stops_a_slot_that_was_restarting_so_only_the_new_one_stays_enabled(tmp_path):
+    """A slot between its crashes is not serving: the next update would wait on it and fail."""
+    run, calls, states = _gateway(tmp_path, "swap_gateway /r/new", {"mh-gateway@2": "activating"}, {2: "/r/old"})
+
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "disable mh-gateway@2" in calls and "stop --no-block mh-gateway@2" in calls
+    assert states == {"mh-gateway@1": "active", "mh-gateway@2": "inactive"}
+
+
+def test_the_first_swap_stops_the_gateway_from_before_slots_and_starts_once_the_port_is_free(tmp_path):
+    """The old unit's socket has no SO_REUSEPORT, so a slot cannot listen beside it."""
+    run, calls, states = _gateway(
+        tmp_path, 'swap_gateway /r/new; echo "replaced=$GATEWAY_REPLACED"', {"mh-gateway": "active"}
+    )
+
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert calls.index("disable mh-gateway") < calls.index("stop --no-block mh-gateway")
+    assert calls.index("stop --no-block mh-gateway") < calls.index("start mh-gateway@1 GATEWAY_RELEASE=/r/new")
+    assert states["mh-gateway@1"] == "active" and "replaced=legacy" in run.stdout
+
+
+def test_a_new_gateway_that_never_listens_fails_the_swap_and_the_serving_one_serves_on(tmp_path):
+    run, calls, states = _gateway(
+        tmp_path,
+        "NEVER_LISTENS=mh-gateway@2\nswap_gateway /r/new || echo failed\nrollback_gateway && echo back",
+        {"mh-gateway@1": "active"},
+        {1: "/r/old"},
+    )
+
+    assert "failed" in run.stdout and "back" in run.stdout, run.stdout + run.stderr
+    assert "did not listen on port 8080" in run.stdout
+    assert not any(c.startswith("stop --no-block mh-gateway@1") for c in calls)
+    assert states == {"mh-gateway@1": "active", "mh-gateway@2": "inactive"}
+
+
+def test_a_rollback_after_a_swap_puts_the_replaced_release_back_beside_the_new_one(tmp_path):
+    old = tmp_path / "gw-releases" / "old"
+    old.mkdir(parents=True)
+    (old / ".mh-release-ready").touch()
+    run, calls, states = _gateway(
+        tmp_path, "swap_gateway /r/new\nrollback_gateway && echo back", {"mh-gateway@1": "active"}, {1: str(old)}
+    )
+
+    assert "back" in run.stdout, run.stdout + run.stderr
+    assert "stop --no-block mh-gateway@2" in calls
+    assert f"start mh-gateway@1 GATEWAY_RELEASE={old}" in calls
+    assert states == {"mh-gateway@1": "active", "mh-gateway@2": "inactive"}
+
+
+def test_a_rollback_of_the_first_swap_starts_the_gateway_from_before_slots_again(tmp_path):
+    run, calls, states = _gateway(
+        tmp_path, "swap_gateway /r/new\nrollback_gateway && echo back", {"mh-gateway": "active"}
+    )
+
+    assert "back" in run.stdout, run.stdout + run.stderr
+    assert calls.index("stop --no-block mh-gateway@1") < calls.index("start mh-gateway")
+    assert states["mh-gateway"] == "active" and states["mh-gateway@1"] == "inactive"
+
+
+def test_a_rollback_of_the_first_swap_runs_the_old_gateway_at_the_commit_it_ran(tmp_path):
+    """The clone moved to the new gateway commit for the release; the old unit runs from the clone."""
+    gw = tmp_path / "gw"
+    gw.mkdir()
+    git = ["git", "-C", str(gw), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*git[:3], "init", "-q"], check=True)
+    for message in ("before", "after"):
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", message], check=True)
+    before = subprocess.run([*git[:3], "rev-parse", "HEAD~1"], capture_output=True, text=True).stdout.strip()
+
+    run, calls, _states = _gateway(
+        tmp_path,
+        f"GW={gw} GW_BEFORE={before}\nswap_gateway /r/new\nrollback_gateway && echo back",
+        {"mh-gateway": "active"},
+    )
+
+    assert "back" in run.stdout, run.stdout + run.stderr
+    assert calls.index(f"gateway deps {before}") < calls.index("start mh-gateway")
+
+
+def test_a_rollback_puts_the_gateway_back_after_the_other_services():
+    """Putting it back can wait minutes for its running calls, and the other services need none of it."""
+    body = SERVICES.read_text().split("\nrollback() {", 1)[1].split("\n}\n", 1)[0]
+
+    assert body.index('for unit in ${RESTARTED[@]+"${RESTARTED[@]}"}') < body.index("rollback_gateway")
+
+
+@pytest.mark.parametrize(
+    ("serving", "changed", "swaps"), [("/r/a", "", False), ("/r/b", "", True), ("/r/a", "yes", True)]
+)
+def test_the_gateway_is_swapped_when_its_release_its_unit_or_its_launcher_changed(tmp_path, serving, changed, swaps):
+    run, _calls, _states = _gateway(
+        tmp_path,
+        f"GW_REL=/r/a\nchanged() {{ [ -n '{changed}' ]; }}\nif gateway_changed; then echo swap; else echo keep; fi",
+        {"mh-gateway@1": "active"},
+        {1: serving},
+    )
+
+    assert run.stdout.strip().endswith("swap" if swaps else "keep"), run.stdout + run.stderr
+
+
+def test_pruning_keeps_the_release_of_each_slot(tmp_path):
+    releases = tmp_path / "gw-releases"
+    for name in ("a", "b", "c"):
+        (releases / name).mkdir(parents=True)
+    run, _calls, _states = _gateway(
+        tmp_path, "prune_gateway_releases", {}, {1: str(releases / "a"), 2: str(releases / "b")}
+    )
+
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert sorted(path.name for path in releases.iterdir()) == ["a", "b"]

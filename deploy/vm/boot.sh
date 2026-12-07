@@ -124,7 +124,8 @@ fi
 
 MODE=${MH_DEPLOY_MODE:-boot}
 PREVIOUS=${MH_PREVIOUS_COMMIT:-}
-GW_PREVIOUS=$(git -C "$GW" rev-parse HEAD 2>/dev/null || true)
+# What the gateway's clone held, which the unit from before slots ran: a rollback to it checks it out again.
+GW_BEFORE=$(git -C "$GW" rev-parse HEAD 2>/dev/null || true)
 # shellcheck source=deploy/vm/services.sh
 source "$(dirname "${BASH_SOURCE[0]}")/services.sh"
 # The commit the units run, once they run from releases: the clone's can be one that never ran.
@@ -158,6 +159,7 @@ if ! [[ "$GW_REF" =~ ^[0-9a-f]{40}$ ]]; then
   false
 fi
 checkout "$GW" https://github.com/davecthomas/ai-api-unified-http.git "$GW_REF"
+GW_REL=$(gateway_release_dir "$GW_REF")
 log "the HTTP Gateway at $GW_REF"
 
 log "secrets from Secret Manager into $ETC/env"
@@ -311,6 +313,10 @@ install_dependencies
 # Before any service starts: a run's sandbox must not reach them on this machine (deploy/vm/host-firewall.sh).
 log "host firewall"
 "$MH/deploy/vm/host-firewall.sh"
+# Two gateways share a port while one replaces the other (deploy/vm/gateway_serve.py). A call waiting to be accepted
+# by the one that stops moves to the other, so no call is dropped as its socket closes.
+echo "net.ipv4.tcp_migrate_req = 1" >/etc/sysctl.d/60-mh-gateway.conf
+sysctl -q -p /etc/sysctl.d/60-mh-gateway.conf
 
 log "systemd units"
 # A boot starts every unit on this commit's release. An update moves the link once its migrations ran
@@ -319,22 +325,25 @@ if [ "$MODE" = boot ] || [ ! -L "$CURRENT" ]; then
   use_release "$REL"
 fi
 install_units
-systemctl enable mh-postgres mh-temporal mh-gateway mh-images mh-egress mh-migrate \
+# The gateway's serving slot is enabled by swap_gateway.
+systemctl enable mh-postgres mh-temporal mh-images mh-egress mh-migrate \
   mh-events mh-tasks mh-planner mh-scheduler mh-worker
 
 if [ "$MODE" = boot ]; then
   # A boot starts everything.
   systemctl restart mh-postgres mh-temporal
   systemctl restart mh-images mh-egress mh-migrate
-  systemctl restart mh-gateway mh-events mh-tasks mh-planner mh-scheduler mh-worker
+  swap_gateway "$GW_REL"
+  systemctl restart mh-events mh-tasks mh-planner mh-scheduler mh-worker
   # A deploy that replaced the VM drained the scheduler first; this VM ends the drain once it is up.
   drained=
   for try in $(seq 1 30); do bash "$MH/deploy/vm/drain.sh" off && { drained=1; break; }; sleep 5; done
   [ -n "$drained" ] || log "could not end the drain: run deploy/vm/drain.sh off once the scheduler is up"
   prune_releases || log "could not remove the old releases: the next update tries again"
+  prune_gateway_releases || log "could not remove the old gateway releases: the next update tries again"
 else
   update_services
 fi
 # After the code is checked out, so the config is this commit's. In a || list, a failure stops nothing.
 ops_agent || log "ops agent: not installed or not configured; logs stay in the VM's journal"
-log "done: $(systemctl is-active mh-postgres mh-temporal mh-gateway mh-events mh-tasks mh-planner mh-scheduler mh-worker | tr '\n' ' ')"
+log "done: gateway slot $(serving_gateway), $(systemctl is-active mh-postgres mh-temporal mh-events mh-tasks mh-planner mh-scheduler mh-worker | tr '\n' ' ')"

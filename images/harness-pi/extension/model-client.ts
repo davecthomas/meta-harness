@@ -97,9 +97,9 @@ export interface ModelClientOptions {
 	onRetry?: (message: string) => void;
 }
 
-// Longer than a gateway restart: it waits up to 600 seconds for running calls and refuses new ones meanwhile
-// (deploy/vm/units/mh-gateway.service), then takes a few seconds to start. A shorter budget fails a run whose
-// turn began during the wait.
+// Longer than a gateway that stops: it waits up to 600 seconds for running calls and refuses new ones meanwhile
+// (deploy/vm/units/mh-gateway@.service). An update starts a new one beside it first, so only a gateway that
+// stops on its own makes a turn wait. A shorter budget fails a run whose turn began during the wait.
 export const RETRY_BUDGET_MS = 12 * 60 * 1000;
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {

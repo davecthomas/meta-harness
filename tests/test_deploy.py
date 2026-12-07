@@ -195,7 +195,7 @@ def test_a_deploy_updates_the_running_vm_in_place_unless_terraform_replaced_it()
     # A new machine type stops and starts the VM, which boots the commit: no update over SSH on top of it.
     assert ".change.before.machine_type != .change.after.machine_type" in deploy
     assert "allow_stopping_for_update = true" in release
-    assert "terraform apply -input=false release.tfplan" in deploy
+    assert "terraform apply -input=false vm.tfplan" in deploy
     # A failed resize never leaves the VM stopped: it is started, and put back on its old type if it must be.
     assert "if: failure() && steps.apply.outcome == 'failure'" in deploy
     assert "gcloud compute instances start mh-vm" in deploy and "set-machine-type mh-vm" in deploy
@@ -228,7 +228,7 @@ def test_an_update_keeps_the_databases_running_and_restarts_services_one_at_a_ti
     # A gateway or egress restart disturbs running sandbox model calls, so each restarts only when it changed.
     assert "if changed samples/temporal-run-task/egress-proxy samples/temporal-run-task/Makefile" in update
     assert "verify_egress" in update
-    assert 'GW_PREVIOUS" ] || changed deploy/vm/units/mh-gateway.service' in update
+    assert 'if gateway_changed; then\n    swap_gateway "$GW_REL"' in update
     startup = (ROOT / "deploy" / "vm" / "startup.sh").read_text()
     assert startup.index("MH_PREVIOUS_COMMIT=$(git") < startup.index("checkout -q -f FETCH_HEAD")
 
@@ -308,7 +308,7 @@ def test_terraform_init_is_tried_again_after_a_passing_storage_error():
 def test_each_plan_is_tried_again_when_reading_the_state_fails():
     """A deploy failed once on 'error loading state: Failed to open state file at gs://...'."""
     deploy = (WORKFLOWS / "deploy.yml").read_text()
-    assert deploy.count("for try in 1 2 3; do") == 4, "init and plan, in both stacks"
+    assert deploy.count("for try in 1 2 3; do") == 5, "init and plan in both stacks, and the edge's plan"
 
 
 def test_a_deploy_blocked_by_a_failed_check_opens_an_issue_that_names_the_check():
@@ -329,9 +329,9 @@ def test_a_deploy_that_replaces_the_vm_drains_running_tasks_first():
     deploy = (WORKFLOWS / "deploy.yml").read_text()
     drain, apply = (
         deploy.index("name: drain running tasks before the VM is replaced"),
-        deploy.index("name: apply the release stack"),
+        deploy.index("name: move the VM to the commit"),
     )
-    assert deploy.index("name: plan the release stack") < drain < apply
+    assert deploy.index("name: plan the VM's move to the commit") < drain < apply
     assert "if: steps.release_plan.outputs.replaced == 'true'" in deploy[drain:apply]
     assert "drain.sh on" in deploy[drain:apply] and "max_minutes" in deploy[drain:apply]
     assert "$GITHUB_STEP_SUMMARY" in deploy[drain:apply], "tasks interrupted past the ceiling are named"
@@ -755,7 +755,7 @@ def test_only_the_units_that_run_containers_run_as_the_docker_user():
         "mh-worker", "mh-images", "mh-egress", "mh-temporal", "mh-migrate",
     }  # fmt: skip
     assert {name for name, user in users.items() if user == "mh-svc"} == {
-        "mh-gateway", "mh-planner", "mh-tasks", "mh-events", "mh-scheduler",
+        "mh-gateway@", "mh-planner", "mh-tasks", "mh-events", "mh-scheduler",
     }  # fmt: skip
     assert users["mh-postgres"] == "root" and len(users) == 11
     boot = (ROOT / "deploy/vm/boot.sh").read_text()
@@ -775,7 +775,7 @@ def test_the_planner_reads_an_images_programs_from_the_file_the_image_builder_wr
 def test_the_gateway_writes_its_cost_log_and_artifacts_where_its_user_may_write():
     """Both default to the gateway's checkout, which mh-svc may not write: each call's cost then failed to write.
     The paths are in the unit, since an update restarts the gateway only when its unit or its code changed."""
-    unit = (UNITS / "mh-gateway.service").read_text().splitlines()
+    unit = (UNITS / "mh-gateway@.service").read_text().splitlines()
     assert "Environment=HTTP_COST_LOG_PATH=/var/lib/meta-harness/gateway/cost-events.jsonl" in unit
     assert "Environment=HTTP_ARTIFACT_DIR=/var/lib/meta-harness/gateway/artifacts" in unit
     boot = (ROOT / "deploy/vm/boot.sh").read_text()
@@ -1257,10 +1257,10 @@ def test_stop_egress_removes_every_proxy_so_a_stopped_local_stack_stays_stopped(
 
 def test_the_gateway_restart_waits_for_running_calls_and_systemd_waits_longer():
     """uvicorn waits 600 seconds for running model calls; systemd must not kill it before that."""
-    unit = (UNITS / "mh-gateway.service").read_text()
-    assert "--timeout-graceful-shutdown 600" in unit
+    unit = (UNITS / "mh-gateway@.service").read_text()
+    assert "8080 600 --own 808%i'" in unit
     assert "TimeoutStopSec=660" in unit
-    graceful = int(re.search(r"--timeout-graceful-shutdown (\d+)", unit).group(1))
+    graceful = int(re.search(r"gateway-serve.py\" 8080 (\d+)", unit).group(1))
     stop = int(re.search(r"^TimeoutStopSec=(\d+)$", unit, re.M).group(1))
     assert stop > graceful, "systemd waits longer than uvicorn does"
 
@@ -1395,3 +1395,16 @@ def test_rebuilding_the_images_restarts_neither_the_proxy_nor_the_worker():
     requires = {line for unit in (egress, work) for line in unit.splitlines() if line.startswith("Requires=")}
     assert not any("mh-images" in line or "mh-egress" in line for line in requires)
     assert "Wants=mh-images.service" in egress and "Wants=mh-egress.service" in work
+
+
+def test_the_vm_moves_to_the_commit_before_the_edge_and_the_console():
+    """An edge or a console that moved first called routes the old services lacked."""
+    deploy = (WORKFLOWS / "deploy.yml").read_text()
+    plan = deploy.index("terraform plan -input=false -target=google_compute_instance.vm -out=vm.tfplan")
+    booted = deploy.index("name: wait for the VM to boot the commit")
+    edge = deploy.index("name: move the edge and the console to the commit")
+    assert plan < deploy.index("terraform apply -input=false vm.tfplan") < booted < edge
+    assert "terraform apply -input=false release.tfplan" in deploy[edge:]
+    release = (ROOT / "deploy" / "terraform" / "release" / "main.tf").read_text()
+    vm = release.split('resource "google_compute_instance" "vm"')[1].split("\nresource ")[0]
+    assert "cloud_run" not in vm and "firebase" not in vm, "the VM's own apply leaves the edge and the console"

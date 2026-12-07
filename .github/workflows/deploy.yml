@@ -297,26 +297,27 @@ jobs:
           gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
           docker build -f deploy/edge.Dockerfile --build-arg "MH_VERSION=$MH_VERSION" -t "$EDGE_IMAGE" .
           docker push "$EDGE_IMAGE"
-      - name: plan the release stack
+      - name: plan the VM's move to the commit
         id: release_plan
         working-directory: deploy/terraform/release
         run: |
           # Init reads the state bucket; a passing Cloud Storage error is tried again, three times in all.
           for try in 1 2 3; do terraform init -input=false -backend-config="bucket=$STATE_BUCKET" && break; [ "$try" = 3 ] && exit 1; sleep 20; done
-          # No -replace: the VM keeps running, and only its metadata (the commit) changes. Terraform
-          # replaces it only when its definition changed, and stops and starts it for a new machine type;
-          # either way it boots the commit by itself. The plan says which: a VM change that deletes is a
-          # replacement, and one that changes the machine type is a restart.
+          # The VM alone: the edge and the console move once it runs the commit (the last apply below), so the
+          # console never calls a route the running services lack. No -replace: the VM keeps running, and only
+          # its metadata (the commit) changes. Terraform replaces it only when its definition changed, and stops
+          # and starts it for a new machine type; either way it boots the commit by itself. The plan says which:
+          # a VM change that deletes is a replacement, and one that changes the machine type is a restart.
           for try in 1 2 3; do
-            terraform plan -input=false -out=release.tfplan -var "state_bucket=$STATE_BUCKET" -var "commit=${{ github.sha }}" -var "edge_image=$EDGE_IMAGE" && break
+            terraform plan -input=false -target=google_compute_instance.vm -out=vm.tfplan -var "state_bucket=$STATE_BUCKET" -var "commit=${{ github.sha }}" -var "edge_image=$EDGE_IMAGE" && break
             [ "$try" = 3 ] && exit 1
             sleep 20
           done
           vm='[.resource_changes[] | select(.address == "google_compute_instance.vm")]'
-          deleted=$(terraform show -json release.tfplan | jq -r "$vm"' | [.[].change.actions[]] | index("delete") != null')
-          resized=$(terraform show -json release.tfplan | jq -r "$vm"' | any(.[]; .change.before != null and .change.before.machine_type != .change.after.machine_type)')
+          deleted=$(terraform show -json vm.tfplan | jq -r "$vm"' | [.[].change.actions[]] | index("delete") != null')
+          resized=$(terraform show -json vm.tfplan | jq -r "$vm"' | any(.[]; .change.before != null and .change.before.machine_type != .change.after.machine_type)')
           # A VM the plan creates, with none to delete (the first deploy to a project), boots the commit too.
-          created=$(terraform show -json release.tfplan | jq -r "$vm"' | any(.[]; .change.actions == ["create"])')
+          created=$(terraform show -json vm.tfplan | jq -r "$vm"' | any(.[]; .change.actions == ["create"])')
           replaced=$([ "$deleted" = true ] || [ "$resized" = true ] && echo true || echo false)
           boots=$([ "$replaced" = true ] || [ "$created" = true ] && echo true || echo false)
           echo "replaced=$replaced" >> "$GITHUB_OUTPUT"
@@ -346,10 +347,10 @@ jobs:
             echo "waiting for $(echo "$running" | wc -l | tr -d ' ') running tasks"
             sleep 60
           done
-      - name: apply the release stack
+      - name: move the VM to the commit
         id: apply
         working-directory: deploy/terraform/release
-        run: terraform apply -input=false release.tfplan
+        run: terraform apply -input=false vm.tfplan
       - name: start the VM if a failed apply left it stopped
         # A new machine type stops the VM, changes it and starts it. When the start fails, for quota or because
         # the zone has none of the new type, the VM stays stopped, and the next deploy finds nothing to update.
@@ -361,7 +362,7 @@ jobs:
           echo "after the failed apply the VM is $state"
           [ "$state" = TERMINATED ] || [ "$state" = STOPPED ] || exit 0
           gcloud compute instances start mh-vm --zone "$ZONE" --project "$PROJECT" && exit 0
-          before=$(terraform show -json release.tfplan | jq -r '[.resource_changes[] | select(.address == "google_compute_instance.vm")][0].change.before.machine_type // empty')
+          before=$(terraform show -json vm.tfplan | jq -r '[.resource_changes[] | select(.address == "google_compute_instance.vm")][0].change.before.machine_type // empty')
           [ -n "$before" ] || { echo "the plan names no machine type to go back to; start mh-vm by hand"; exit 1; }
           echo "the VM did not start; it goes back to $before"
           gcloud compute instances set-machine-type mh-vm --machine-type "$before" --zone "$ZONE" --project "$PROJECT"
@@ -396,6 +397,18 @@ jobs:
           done
           echo "the VM did not report in 30 minutes (last: ${result:-nothing})"
           exit 1
+      - name: move the edge and the console to the commit
+        # Once the VM runs the commit: an edge or a console that moved first called routes the old services
+        # lacked. A VM that failed its update rolled back, and this step never runs, so all stay on the old commit.
+        id: edge
+        working-directory: deploy/terraform/release
+        run: |
+          for try in 1 2 3; do
+            terraform plan -input=false -out=release.tfplan -var "state_bucket=$STATE_BUCKET" -var "commit=${{ github.sha }}" -var "edge_image=$EDGE_IMAGE" && break
+            [ "$try" = 3 ] && exit 1
+            sleep 20
+          done
+          terraform apply -input=false release.tfplan
       - name: run a smoke task through the deployed system
         # One small task on the cheapest model, through the Task API, the scheduler, a sandbox and the gateway:
         # a deploy that broke task runs fails here, not at the next task someone needs (src/meta_harness/smoke.py).
@@ -459,7 +472,7 @@ jobs:
             --title "Deploy of ${GITHUB_SHA::7} failed" \
             --body "The deploy of ${{ github.sha }} failed: $RUN_URL
 
-          The platform stack step: ${{ steps.platform.outcome || 'not reached' }}. The release stack step: ${{ steps.apply.outcome || 'not reached' }}. A platform step that failed with \"refused\" lines met deploy/platform_guard.py: the change destroys something a deploy must keep.
+          The platform stack step: ${{ steps.platform.outcome || 'not reached' }}. The VM step: ${{ steps.apply.outcome || 'not reached' }}. The edge step: ${{ steps.edge.outcome || 'not reached' }}. A platform step that failed with \"refused\" lines met deploy/platform_guard.py: the change destroys something a deploy must keep.
 
           $( [ -s smoke.txt ] && { echo "The smoke task:"; echo; sed 's/^/    /' smoke.txt; echo; } )
           The VM reported: \`${result:-nothing}\`. A result ending in \"rolled back to <commit>\" means the VM runs that commit again and every service is healthy; the change in ${GITHUB_SHA::7} needs fixing before it can deploy. Its boot log is /var/log/mh-boot.log on mh-vm."
