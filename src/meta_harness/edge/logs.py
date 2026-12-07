@@ -79,7 +79,8 @@ def log_filter(
     if unit == EDGE:
         source = edge
     elif unit:
-        source = f'{vm} AND jsonPayload._SYSTEMD_UNIT="{unit}.service"'
+        # A unit with instances, such as the gateway's two slots (mh-gateway@1), is one unit on the page.
+        source = f'{vm} AND jsonPayload._SYSTEMD_UNIT=~"^{unit}(@[^.]+)?[.]service$"'
     else:
         source = f'(({vm} AND jsonPayload._SYSTEMD_UNIT=~"^mh-") OR ({edge}))'
     parts = [source, f'timestamp>="{since.astimezone(timezone.utc).isoformat()}"']
@@ -156,7 +157,7 @@ def entry_row(entry: dict[str, Any]) -> dict[str, Any]:
     """One log entry as the page shows it: time, service, severity and message, with the whole entry."""
     payload = entry.get("jsonPayload") or {}
     unit = payload.get("_SYSTEMD_UNIT", "")
-    service = unit.removesuffix(".service") if unit else EDGE
+    service = unit.removesuffix(".service").split("@")[0] if unit else EDGE
     severity = entry.get("severity", "DEFAULT")
     # Cloud Run gives a served request no severity of its own: one that failed is not a default line.
     status = (entry.get("httpRequest") or {}).get("status")

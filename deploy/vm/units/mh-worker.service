@@ -1,6 +1,6 @@
 [Unit]
 Description=meta-harness run service worker: RunTask workflows, per-run sandboxes in Docker
-After=mh-temporal.service mh-gateway.service mh-egress.service mh-tasks.service mh-events.service
+After=mh-temporal.service mh-gateway@1.service mh-gateway@2.service mh-egress.service mh-tasks.service mh-events.service
 # Wants, not Requires: replacing the egress proxy must not restart the worker under its runs.
 Wants=mh-egress.service
 

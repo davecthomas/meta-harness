@@ -539,7 +539,7 @@ def test_an_admin_reads_logs_from_cloud_logging_with_the_edges_own_token(tmp_pat
     }
     sent = json.loads(asked[1].content)
     assert asked[1].headers["authorization"] == "Bearer tok"
-    assert 'jsonPayload._SYSTEMD_UNIT="mh-worker.service"' in sent["filter"]
+    assert 'jsonPayload._SYSTEMD_UNIT=~"^mh-worker(@[^.]+)?[.]service$"' in sent["filter"]
     assert "severity>=WARNING" in sent["filter"] and 'SEARCH("say  hi ")' in sent["filter"]
     assert sent["orderBy"] == "timestamp desc" and sent["pageSize"] == 500 and "pageToken" not in sent
     assert shown["next"] is None and shown["start"] and shown["end"] is None
@@ -958,3 +958,12 @@ def test_an_unsigned_request_is_logged_below_warning_with_its_path_as_a_sentence
     assert record.levelname == "INFO"
     assert "GET /v1/goals" in record.getMessage()
     assert record.getMessage().endswith("No action is needed.")
+
+
+def test_a_gateway_slots_lines_show_as_the_gateway():
+    """The gateway runs in two slots (deploy/vm/units/mh-gateway@.service), one unit on the Logs page."""
+    from meta_harness.edge import logs
+
+    row = logs.entry_row({"jsonPayload": {"_SYSTEMD_UNIT": "mh-gateway@2.service", "MESSAGE": "started"}})
+
+    assert row["service"] == "mh-gateway"

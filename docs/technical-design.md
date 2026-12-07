@@ -270,9 +270,13 @@ VM. Only the gateway uses it. It holds run grants, spend totals and model profil
 
 - **The gateway is down.** Muxxy repeats a request when that is safe. A failed turn ends its run, and the next
   candidate may start. Other features handle it themselves: the writing pass keeps the original text, for example.
-  systemd restarts the gateway. There is only one.
-- **The gateway restarts.** A restart waits up to 600 seconds for running calls to answer, then refuses new ones. The
-  harness retries a call the restart refused. Run grants are in Redis, so the same grant key works afterwards. The
+  systemd restarts the gateway. One serves, except while a deploy replaces it.
+- **A deploy replaces the gateway.** It starts the new one beside the old one, on the same port
+  (`deploy/vm/gateway_serve.py`, SO_REUSEPORT), then stops the old one. That one closes its socket at once and
+  finishes its running calls, for up to 600 seconds. With `net.ipv4.tcp_migrate_req` on, a call waiting for it to
+  accept moves to the new one. Run grants are in Redis, so a grant works on either.
+- **The gateway restarts on its own.** A restart waits up to 600 seconds for running calls to answer, then refuses
+  new ones. The harness retries a call the restart refused. Run grants are in Redis, so the same grant key works afterwards. The
   zero-cost end-to-end check proves it: its `service-restart` step restarts the fake gateway while a task's agent
   runs, and the task finishes with one run and no failed turn. The fake keeps its grants in a file for that step. Its
   grant check is the same.
@@ -2708,7 +2712,9 @@ one may have failed. If any of this is in doubt, the merge deploys. A deploy sta
    for main's checks.
 2. **Update the platform** if its plan changed and `platform_guard.py` allows it. Nobody reviews this plan, and a
    failed apply isn't rolled back. Add any new Google Cloud role the deploy needs in an earlier pull request.
-3. **Build the edge image and apply the release.** Update the VM in place.
+3. **Build the edge image and move the VM.** The first apply changes only the VM (`-target`), and the update
+   runs on it. The edge and the console move once the VM runs the commit, so the console never calls a route the
+   running services lack. A VM that rolled back leaves both on the old commit.
 4. **Run the smoke task** with a $0.25 limit per try and at most two tries (`smoke.py`). A failure fails the deploy,
    but doesn't roll back the VM. The task is skipped while the kill switch is on or the scheduler is draining.
 5. **Publish `v<version>`.** Pull requests can change `versioning.py`, so it runs without cloud access or secrets in
@@ -2743,7 +2749,8 @@ logs it and goes on.
 A normal deploy updates the VM by running `boot.sh` over SSH. Postgres, Temporal and running sandboxes stay up:
 
 1. Run `mh migrate` beside the services. Never restart the `mh-migrate` unit, because that stops the API services.
-2. Rebuild changed images. Restart the gateway only if its commit or unit changed. This drops model calls in progress.
+2. Rebuild changed images. Replace the gateway only if its commit, its unit or `gateway_serve.py` changed. A new
+   gateway starts beside the old one, which finishes its calls.
 3. Restart the event service, task service, planner, scheduler and worker, one at a time. Each must be healthy within
    60 seconds.
 
@@ -2758,6 +2765,14 @@ the path it was started by. Each release is in git's `safe.directory`, so System
 remote. An update keeps the running release and the one it replaced, and removes the rest
 (`deploy/vm/services.sh`). A command run by hand on the VM runs from `/opt/meta-harness-current`: the clone's own
 environment is no longer updated.
+
+**Gateway releases.** The gateway runs from a release too, `/opt/ai-api-unified-http-releases/<commit>`: a worktree
+of its clone with its own environment. It runs in one of two slots, `mh-gateway@1` and `mh-gateway@2`, and each
+slot's file (`/etc/meta-harness/gateway-<slot>.env`) names its release. `swap_gateway` in `services.sh` starts the
+idle slot, waits until its process listens and answers `/health`, enables it, and stops the serving slot without
+waiting. A slot still finishing an earlier swap's calls starts again once they end. The unit from before slots holds
+the port alone, so the first swap stops it first and starts slot 1 once the port is free. A rollback puts back the
+replaced release the same way. An update keeps the releases the two slots name and removes the rest.
 
 **When a deploy replaces the egress proxy.** Once the worker has restarted, `update_services` restarts `mh-egress`
 when the proxy code (`samples/temporal-run-task/egress-proxy`), its unit or `samples/temporal-run-task/Makefile`
