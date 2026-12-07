@@ -62,7 +62,7 @@ export function Splash({ where }: { where: string }) {
     if (!node) return;
     // The artwork's own markup, from this repository, put in by hand and once. Given to React to render, it
     // was written again on every render, and the animation went on moving a drawing no longer on the page.
-    node.innerHTML = symbol;
+    node.innerHTML = symbol.replace('role="img"', 'aria-hidden="true"');
     const svg = node.querySelector("svg");
     if (!svg) return;
     const octopus = createOctopus(svg as SVGSVGElement);

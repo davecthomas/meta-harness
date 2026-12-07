@@ -119,7 +119,7 @@ function DeploymentSteps() {
       <Stack gap="md">
         {steps.map((step, i) => (
           <Group key={step.key} align="flex-start" wrap="nowrap" gap="sm" data-testid={`step-${step.key}`} data-done={step.done}>
-            <ThemeIcon radius="xl" size={26} color={step.done ? "teal" : step === next ? "indigo" : "gray"} variant={step.done ? "filled" : "light"} aria-label={step.done ? "Done" : `Step ${i + 1}`}>
+            <ThemeIcon radius="xl" role="img" size={26} color={step.done ? "teal" : step === next ? "indigo" : "gray"} variant={step.done ? "filled" : "light"} aria-label={step.done ? "Done" : `Step ${i + 1}`}>
               {step.done ? <IconCheck size={15} /> : <Text size="xs" fw={700}>{i + 1}</Text>}
             </ThemeIcon>
             <Stack gap={2} style={{ flex: 1, minWidth: 0 }}>

@@ -241,7 +241,7 @@ export function GoalProgress(props: { issues: IssueProgress[]; all?: IssueProgre
     <Group gap="xl" mb="md" data-testid="goal-progress">
       <Stack gap={2} w={220}>
         <Text size="xs" c="dimmed">{done} of {counted.length} tasks done</Text>
-        <Progress value={counted.length ? (100 * done) / counted.length : 0} color="teal" />
+        <Progress value={counted.length ? (100 * done) / counted.length : 0} color="teal" aria-label="Tasks done" />
       </Stack>
       <Stack gap={2} w={220}>
         <Text size="sm" c="dimmed">
@@ -255,7 +255,7 @@ export function GoalProgress(props: { issues: IssueProgress[]; all?: IssueProgre
           )}
         </Text>
         {budget !== null && (
-          <Progress value={Math.min(100, (100 * spent) / budget)} color={props.goal ? (standing !== "ok" ? budgetColor(standing) : spent >= 0.8 * budget ? "yellow" : "blue") : spent >= budget ? "red" : spent >= 0.8 * budget ? "yellow" : "blue"} />
+          <Progress aria-label="Budget used" value={Math.min(100, (100 * spent) / budget)} color={props.goal ? (standing !== "ok" ? budgetColor(standing) : spent >= 0.8 * budget ? "yellow" : "blue") : spent >= budget ? "red" : spent >= 0.8 * budget ? "yellow" : "blue"} />
         )}
       </Stack>
     </Group>

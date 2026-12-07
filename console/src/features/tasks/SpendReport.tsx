@@ -46,7 +46,7 @@ export function SpendReport({ taskId, status }: { taskId: string; status: string
           <Text size="sm">
             <Text span fw={650}>${total.toFixed(2)}</Text> spent{limit !== null ? ` of $${limit.toFixed(2)}` : ""}, in {spend.totals.runs} runs and {spend.totals.turns} turns
           </Text>
-          {limit !== null && <Progress value={Math.min(100, (100 * total) / limit)} color={total >= limit ? "red" : total >= 0.8 * limit ? "orange" : "blue"} />}
+          {limit !== null && <Progress aria-label="Budget used" value={Math.min(100, (100 * total) / limit)} color={total >= limit ? "red" : total >= 0.8 * limit ? "orange" : "blue"} />}
         </Stack>
         {Object.entries(spend.totals.by_kind).filter(([, usd]) => Number(usd) > 0).map(([kind, usd]) => (
           <Text key={kind} size="sm" c="dimmed">
@@ -81,7 +81,7 @@ export function SpendReport({ taskId, status }: { taskId: string; status: string
                   <Text size="sm" fw={usd === costliest ? 700 : 400}>${usd.toFixed(2)}</Text>
                   {usd === costliest && spend.runs.length > 1 && <Badge size="xs" color="red" variant="light" tt="none">most expensive</Badge>}
                 </Group>
-                <Progress value={costliest ? (100 * usd) / costliest : 0} size="xs" mt={4} />
+                <Progress aria-label="Cost against the costliest run" value={costliest ? (100 * usd) / costliest : 0} size="xs" mt={4} />
               </Table.Td>
               <Table.Td><Text size="xs" c={run.status === "FINISHED" ? "dimmed" : "red"}>{run.status === "FINISHED" ? "finished" : <>{run.status ?? "did not start"}{run.end_reason ? <> (<AsWritten>{run.end_reason}</AsWritten>)</> : null}</>}</Text></Table.Td>
             </Table.Tr>
