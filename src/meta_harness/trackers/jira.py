@@ -66,6 +66,7 @@ from meta_harness.trackers.base import (
     Source,
     Supported,
     TrackerError,
+    TrackerSettingError,
     assignee_setting,
     check_assignee,
     check_section,
@@ -313,16 +314,16 @@ class JiraTracker:
     def _site(self) -> Site:
         site = self.site()
         if not site.site.startswith("https://"):
-            raise TrackerError(
+            raise TrackerSettingError(
                 "Jira's site is not set: set it under Configuration, Issue trackers, Jira, as "
                 "https://<name>.atlassian.net",
-                retryable=False,
+                fix_at="config:trackers",
             )
         if not site_allowed(site.site):
-            raise TrackerError(
+            raise TrackerSettingError(
                 "Jira's site is not allowed: the sign-in is sent only to https://<name>.atlassian.net or a host "
                 "listed in MH_JIRA_ALLOWED_HOSTS",
-                retryable=False,
+                fix_at="config:trackers",
             )
         return site
 
@@ -352,10 +353,9 @@ class JiraTracker:
         """The project of the goal this adapter reads for."""
         project = str((self.source.settings if self.source else {}).get("project") or "")
         if not PROJECT.match(project):
-            raise TrackerError(
+            raise TrackerSettingError(
                 "no Jira project is named: a goal that uses Jira names its project, by its key (the capitals "
-                "before an issue's number, such as PROJ). Choose it when creating the goal.",
-                retryable=False,
+                "before an issue's number, such as PROJ). Choose it when creating the goal."
             )
         return project
 
@@ -380,10 +380,9 @@ class JiraTracker:
     async def _call(self, method: str, path: str, **kwargs: Any) -> Any:
         site = self._site()
         if not self.email or not self.token:
-            raise TrackerError(
+            raise TrackerSettingError(
                 "Jira is not signed in: add the secrets MH_JIRA_EMAIL (the Jira account) and MH_JIRA_TOKEN (an "
-                "API token of that account) to the deployment, then deploy",
-                retryable=False,
+                "API token of that account) to the deployment, then deploy"
             )
         try:
             data = await self.connections.client(self.transport).call(
@@ -586,10 +585,9 @@ class JiraTracker:
         """Jira makes a label when an issue first carries it, so there is nothing to create; a label Jira could
         not hold is refused here, before any issue is made."""
         if not label or re.search(r"\s", label):
-            raise TrackerError(
+            raise TrackerSettingError(
                 f"a Jira label has no spaces, and the goal's label is {label!r}: change the goal's label to one "
-                "without spaces",
-                retryable=False,
+                "without spaces"
             )
 
     async def create_issue(
@@ -624,10 +622,11 @@ class JiraTracker:
                 # Only a refusal of the parent itself is worth a second try; anything else would fail again.
                 if err.status != 400 or "parent" not in str(err).lower():
                     raise
+                # The goal's parent is a setting: said as one, so Muxxy Health shows it as setup.
+                refused = TrackerSettingError(f"Jira refused {parent} as the parent of a new issue: {err}")
                 log.warning(
-                    "Jira refused %s as the parent of a new issue, so it is created without one: %s",
-                    parent,
-                    err,
+                    "%s. It is created without one. Choose another parent for the goal",
+                    refused,
                     extra={"problem": "setup"},
                 )
                 made = await self._call("POST", "/issue", json={"fields": fields})
@@ -665,11 +664,11 @@ class JiraTracker:
         except TrackerError as err:
             if err.status != 400:
                 raise
-            raise TrackerError(
+            raise TrackerSettingError(
                 f"Jira would not create the plan's epic as a {kind} in {self._project()}: {err}. Name the "
                 "project's epic issue type as epic_type in the trackers configuration, or set the goal's parent "
                 "to an existing issue, then approve again",
-                status=err.status,
+                fix_at="config:trackers",
             ) from err
         self._open.clear()
         self.marked.refs.add((ref_for(made["key"]), self.label()))
@@ -748,12 +747,12 @@ class JiraTracker:
                     chosen = chosen or [m for m in moves if to(m)[1] == CATEGORY[status]]
         if not chosen:
             can = ", ".join(sorted(m.get("to", {}).get("name", "?") for m in moves)) or "nowhere"
-            raise TrackerError(
+            raise TrackerSettingError(
                 f"{key} is {now.get('name')!r} and its workflow has no move to "
                 f"{named or status.replace('_', ' ')!r} from there (it can go to: {can}). Name the site's "
                 f"status for {status} under Configuration, Issue trackers, Jira, in the issue's project, or move the "
                 "issue in Jira.",
-                retryable=False,
+                fix_at="config:trackers",
             )
         await self.mark(ref)
         await self._call("POST", f"/issue/{key}/transitions", json={"transition": {"id": chosen[0]["id"]}})
@@ -785,11 +784,11 @@ class JiraTracker:
         chosen = [m for m in moves if str((m.get("to") or {}).get("name") or "").strip().lower() == wanted.lower()]
         if not chosen:
             can = ", ".join(sorted((m.get("to") or {}).get("name", "?") for m in moves)) or "nowhere"
-            raise TrackerError(
+            raise TrackerSettingError(
                 f"{key} is {now.get('name')!r} and its workflow has no move to {wanted!r}, the project's pick-up "
                 f"status, from there (it can go to: {can}). Move the issue in Jira, or choose another pick-up "
                 "status under Configuration, Issue trackers, Jira, in the issue's project.",
-                retryable=False,
+                fix_at="config:trackers",
             )
         await self.mark(ref)
         await self._call("POST", f"/issue/{key}/transitions", json={"transition": {"id": chosen[0]["id"]}})
@@ -826,11 +825,11 @@ class JiraTracker:
                 if named
                 else "a status for work that will not be done"
             )
-            raise TrackerError(
+            raise TrackerSettingError(
                 f"{key} is {now.get('name')!r} and its workflow has no move to {wanted} from there (it can go to: "
                 f"{can}). Choose the project's status under Configuration, Issue trackers, Jira, When closing "
                 "without doing it, or close the issue in Jira.",
-                retryable=False,
+                fix_at="config:trackers",
             )
         await self.mark(ref)
         await self._call("POST", f"/issue/{key}/transitions", json={"transition": {"id": chosen[0]["id"]}})

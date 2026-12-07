@@ -147,9 +147,10 @@ def mark(record: logging.LogRecord) -> str | None:
 
 
 def fix_at(record: logging.LogRecord) -> str | None:
-    """Where the log call said its setup problem is fixed, or None when it named none, or the problem is not a
-    setup one, or the destination is not one of FIX_AT's."""
-    found = getattr(record, "fix_at", None)
+    """Where a setup problem is fixed: what the setting error the record carries says (errors.SettingError.fix_at),
+    else what its log call said. None when neither names a place, the problem is not a setup one, or the place is
+    not one of FIX_AT's."""
+    found = getattr(errors.carried(record), "fix_at", None) or getattr(record, "fix_at", None)
     if mark(record) != "setup" or not isinstance(found, str):
         return None
     return found if FIX_AT.match(found) else None

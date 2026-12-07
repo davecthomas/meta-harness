@@ -42,6 +42,13 @@ class GitHubAppError(errors.OutsideError, RuntimeError):
         self.status = status
 
 
+class AppNotSet(errors.SettingError, GitHubAppError):
+    """The deployment's GitHub App setting is missing or unreadable: an admin fixes the deployment's settings."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, retryable=False)
+
+
 @dataclass(frozen=True)
 class AppConfig:
     owner: str
@@ -76,19 +83,22 @@ class GitHubApps:
         self._lock = asyncio.Lock()
 
     def app_for(self, repo: str) -> AppConfig:
+        """The App for the repo's owner.
+
+        Raises:
+            AppNotSet: The deployment names no App for the owner.
+        """
         owner = repo.split("/", 1)[0].lower()
         app = self.apps.get(owner)
         if app is None:
-            raise GitHubAppError(
-                f"no GitHub App for {owner}: add {owner}=<app id>:<key file> to MH_GITHUB_APPS", retryable=False
-            )
+            raise AppNotSet(f"no GitHub App for {owner}: add {owner}=<app id>:<key file> to MH_GITHUB_APPS")
         return app
 
     def _jwt(self, app: AppConfig) -> str:
         try:
             key = app.key_file.read_text()
         except OSError as err:
-            raise GitHubAppError(f"cannot read the GitHub App key {app.key_file}: {err}", retryable=False) from err
+            raise AppNotSet(f"cannot read the GitHub App key {app.key_file}: {err}. Restore the key file") from err
         now = int(time.time())
         return jwt.encode({"iat": now - 60, "exp": now + 540, "iss": app.app_id}, key, algorithm="RS256")
 

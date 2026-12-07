@@ -1834,6 +1834,13 @@ it closes the task. Closing it without a merge cancels the task.
   goal. Muxxy starts no fix unasked, since a dependency's fix can break a build. The two kinds are read apart: a kind
   the GitHub App lacks the grant for is logged with the grant to give, and the other kind is still filed. A refused
   token request that names no missing grant is an outage, reported and read again the next day.
+  A missing setting is raised as a setting error that is also its system's error:
+  `code_hosts.CodeHostSettingError` (a `CodeHostError`: the GitHub App lacking a permission, `GrantMissing`, or
+  the repo, `RepoNotInstalled`, the App not configured, alerts turned off, a workflow push not allowed) and
+  `trackers.TrackerSettingError` (a `TrackerError`: Jira's site, sign-in, project, statuses, epic type and
+  assignees, a label it cannot take, a tracker Muxxy does not support, and the GitHub tracker's App refusals).
+  Each keeps the system's status and names where it is fixed. System health shows each as setup, and every
+  caller that goes on past a failed call to that system goes on past it.
 
 [Deployment](#deployment) covers versions and Temporal patches.
 
@@ -2354,8 +2361,10 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   a `person` problem, which is never sent. `SettingError` (an admin or the user fixes a setting) answers 409, is never
   retried and marks a `setup` problem. `OutsideError` (another system failed) answers 502 and marks an `outside`
   problem. `Fault` (Muxxy is wrong) answers 500 and marks a defect. `errors.answer` turns one into the API's answer, and `run_service/errors_interceptor.py` turns
-  one into an activity's `ApplicationError`, keeping the type string recorded histories know. `tests/test_errors.py`
-  fails a class outside the family.
+  one into an activity's `ApplicationError`, keeping the type string recorded histories know. A setting error a
+  handler wrapped as an outage or a fault (`raise ... from err`) still decides (`errors.deciding`): the API, the
+  activity and System health read the setting, never "try again". `tests/test_errors.py` fails a class outside the
+  family.
 - **System health** (`health/`): version 2 of `service_problem` also says where the
   problem was logged, what its log call says it means (`extra={"problem": "setup"}`) and the tasks and goals it named.
   Version 5 lets that mark say `outside`.
@@ -2383,8 +2392,10 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   `high.spread` tasks or goals in the last day (3), or went `high.hours` hours with no hour free of it (6), or while
   a line marked `defect` named a task in the last day, which it stopped. One the setting lines made high falls only
   after a day under all of them, so it never flaps.
-  A `setup` call also names where it is fixed, `extra={"problem": "setup", "fix_at": ...}`: `config:<kind>` (a
-  console settings page), `github_app` (the GitHub App's permissions page) or an https address outside Muxxy.
+  A setup problem names where it is fixed: the `SettingError` the line carries says first
+  (`SettingError.fix_at`), then its call, `extra={"problem": "setup", "fix_at": ...}`. The place is
+  `config:<kind>` (a console settings page), `github_app` (the GitHub App's permissions page) or an https
+  address outside Muxxy.
   Version 4 of `service_problem` carries it, the row keeps it in `health_problem.fix_at`, and the card draws one
   button for it, first and recommended (`health/destination.py`). A setup problem that names none keeps its card.
   The sysadmin's settings for it are the `system_health` configuration kind, and its model is the `health_issue` job.

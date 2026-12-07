@@ -245,7 +245,8 @@ def _token(client: remote.SyncRemote) -> str:
         answer = client.get(METADATA_TOKEN, headers={"Metadata-Flavor": "Google"})
         return str(answer["access_token"])
     except (errors.OutsideError, KeyError, TypeError) as err:
-        log.warning("no access token for the key store: %s: %s", type(err).__name__, err, extra={"problem": "setup"})
+        # Google Cloud's metadata server did not give one: an outage, which the error says by its kind.
+        log.warning("no access token for the key store: %s: %s", type(err).__name__, err, extra={"problem": "outside"})
         raise KeyError_(
             "Google Cloud gave this service no access token, so the key store cannot be reached. Try again in a minute"
         ) from err

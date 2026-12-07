@@ -6,7 +6,9 @@ import uuid
 import pytest
 
 from meta_harness.planner import repos, security_alerts
-from meta_harness import code_hosts
+from meta_harness import code_hosts, problems
+from meta_harness.code_hosts import github as github_adapter
+from meta_harness.github_app import GitHubAppError
 
 from .test_planner import Events, migrated  # noqa: F401
 from .test_planning import WritingTracker
@@ -154,6 +156,10 @@ def _serve_kinds(monkeypatch, code: list | Exception, dependency: list | Excepti
 
     async def github(name, permissions, method, path, **kwargs):
         answer = code if path.endswith("/code-scanning/alerts") else dependency
+        if isinstance(answer, code_hosts.CodeHostError):
+            # What the adapter makes of the GitHub App's failure, as its _github does (github.app_failed).
+            failed = GitHubAppError(str(answer), retryable=answer.retryable, status=answer.status)
+            raise github_adapter.app_failed(failed, permissions)
         if isinstance(answer, Exception):
             raise answer
         return answer
@@ -162,7 +168,8 @@ def _serve_kinds(monkeypatch, code: list | Exception, dependency: list | Excepti
 
 
 def _marks(caplog) -> list[tuple[str, str | None]]:
-    return [(r.getMessage(), getattr(r, "problem", None)) for r in caplog.records if r.levelname == "WARNING"]
+    """Each warning, with the kind System health gives it (problems.mark)."""
+    return [(r.getMessage(), problems.mark(r)) for r in caplog.records if r.levelname == "WARNING"]
 
 
 @pytest.mark.parametrize(
@@ -300,3 +307,25 @@ async def test_alerts_turned_off_are_skipped_without_a_word(monkeypatch, caplog)
     with caplog.at_level("WARNING"):
         assert await code_hosts.of().security_alerts("o/r") == []
     assert _marks(caplog) == []
+
+
+def test_a_jira_goal_with_no_project_is_setup_and_the_other_alerts_are_still_filed(repo, monkeypatch, caplog):
+    from meta_harness.trackers import TrackerSettingError
+
+    tracker = WritingTracker()
+    made = tracker.create_issue
+
+    async def create_issue(repo_name, title, body, labels, *args, **kwargs):
+        if title.startswith("Code scanning"):
+            raise TrackerSettingError("no Jira project is named: choose it when creating the goal.")
+        return await made(repo_name, title, body, labels, *args, **kwargs)
+
+    tracker.create_issue = create_issue
+    _serve_kinds(monkeypatch, [CODE_ALERT], [DEPENDENCY_ALERT])
+
+    with caplog.at_level("WARNING"):
+        filed = asyncio.run(security_alerts.file_all(tracker, Events()))
+
+    assert len(filed) == 1 and tracker.created[0].title.startswith("Dependency")
+    [record] = [r for r in caplog.records if "could not be filed" in r.getMessage()]
+    assert problems.mark(record) == "setup" and "no Jira project is named" in record.getMessage()
