@@ -40,8 +40,8 @@ them where Muxxy's first principles call for it, and keeps its decisions, with d
 - **Access only a person can give is asked of that person,** at every level, with a button to the fix.
 - **An outside system's failure waits.** A code search held by GitHub's rate limit asks nobody and spends nothing.
 - **Cheap reads come first.** Names and descriptions before READMEs, and READMEs before clones.
-- **One record says which repos a goal changes.** Plan approval sets the goal's repos once, and every later step reads
-  them. Nothing guesses a repo.
+- **One record says which repos a goal changes.** Plan approval first sets the goal's repos. An operator's change and
+  a late issue's join write the same record, and every later step reads it. Nothing guesses a repo.
 
 ## What we want
 
@@ -73,8 +73,9 @@ The goal stores its scope in one new field, `scope`. Each shape is a different f
 | Repos that match a rule | `{"kind": "match", "text": "left-pad", "file": "package.json", "account": "acme"}`. With no `file`, any file. With no `account`, each account the operator can reach |
 | Named repos | `{"kind": "named", "repos": ["acme/api", "acme/web"]}` |
 
-- Any shape may carry `added`, the repos an operator added to the scope with a button. Muxxy works out the starting
-  points (a spec file's repo, the goal's issues' repos) from the goal and does not store them.
+- Any shape may carry `added`: the repos an operator added to the scope with a button, and the previous goal's repos
+  on a follow-on goal. Muxxy works out the other starting points (a spec file's repo, the goal's issues' repos) from
+  the goal and does not store them.
 - A goal saved before this, or made with a service key, has no `scope`. Its scope is its named repos.
 - An event, `goal_scope_changed`, records each change to the scope and who made it.
 - The remembered scope is the same value, kept in the operator's own settings as `planner.scope`. Creating a goal
@@ -83,16 +84,20 @@ The goal stores its scope in one new field, `scope`. Each shape is a different f
 ### How the planner finds the repos
 
 - The planner always reads the repos the goal already points at: a spec file's repo, the repos of the goal's issues,
-  and repos its text names. Muxxy works these out from the goal, so it keeps no separate list.
+  repos its text names, and the scope's `added` repos. Muxxy works out all but `added` from the goal, so it keeps no
+  separate list.
 - The planning run gets a catalog of the scope's repos: each one's name, description, main language, topics and last
   push.
 - When the scope holds more repos than the catalog's limit, Muxxy ranks them against the goal. It compares names,
   descriptions and topics for every repo, then reads READMEs only for the closest. The planner gets the closest repos
   and can search the rest by name or by text in the repos.
-- Ranking embeds the goal's text and each repo's text with `ai.embed`, beside `ai.ask` in `ai.py`, for the goal's
-  `Work`. The goal's owner pays, and the spend limits and the goal's budget count it. The model is a new job in AI
-  models, set in `config/`, so ranking adds no client and code names no model.
-- Muxxy keeps a repo's vectors until someone pushes to it. A push drops them.
+- Ranking embeds the goal's text and each repo's text with `ai.embed`, beside `ai.ask` in `ai.py`, under the job
+  `embed` that Find similar goals uses. It uses the same embedding model (`similar_goals.model`, set in `config/`), so
+  ranking adds no client, code names no model, and the one-model rule in `docs/specs/ai-models.md` holds. The call is
+  for the goal's `Work`: the spend limits and the goal's budget count it. Like every embedding, it runs on the
+  deployment's keys.
+- Muxxy keeps a repo's vectors with the model that made them. A push to the repo drops them, and so does a change of
+  model, as Find similar goals does.
 - For a match rule, GitHub's code search lists the matching repos. New goal shows them as they arrive, and the
   operator can save the goal first. Planning waits for the whole list.
 - The planner names the repos it needs to read. The control plane clones each one read-only, side by side, on its
@@ -116,8 +121,10 @@ The goal stores its scope in one new field, `scope`. Each shape is a different f
   list, in rank order, is one click away.
 - For a match rule, the plan covers each matched repo. A matched repo it leaves out has a reason. When the match holds
   more repos than the catalog's limit, the planner plans it in pages of that size, one planning run each, into the
-  same plan. When the budget stops it, the plan lists each matched repo it has not reached, with that reason, and the
-  goal's budget need asks for more.
+  same plan. When the budget stops it, the plan counts the matched repos it has not reached, with the budget as the
+  reason, and the list is one click away. The goal's budget need asks for more.
+- No one approves a paged plan, and YOLO does not either, until the planner has planned every page or the budget
+  stops it. So no task starts while later matches are still unread.
 - A plan that changes several repos can group its drafts by repo.
 - The operator can change a draft's repo, or the repos it reads, picked from the scope.
 - When the operator asks for a left-out repo, the planner plans again with it.
@@ -125,8 +132,9 @@ The goal stores its scope in one new field, `scope`. Each shape is a different f
 
 ### Approving the plan sets the repos
 
-- Approving the plan sets the goal's repos to its drafts' repos. An event records the repos and what set them: a plan
-  approval, an issue or an operator.
+- Approving the plan sets the goal's repos to its drafts' repos. An operator adding or removing a repo, and a late
+  issue joining with its repo, update the same record. An event, `goal_repos_changed`, records each change, with the
+  repos and what set them: a plan approval, an issue or an operator.
 - At YOLO the planner approves its own plan inside a scope the operator narrowed: an account or org, a match rule or
   named repos. Under All my repos, a plan that adds a repo waits for its owner's approval, as it would at Chill. A
   replan that keeps the same repos goes ahead. The budget bounds what the work spends, and the operator can pause the
@@ -186,7 +194,7 @@ on without (`docs/technical-design.md`).
 | Goal page | The scope. "Chosen by the plan" until approval, then the repos, each linking to GitHub |
 | Goals list | "Chosen by the plan" for a goal with no repos yet |
 | Add issues, Label field | The goal's repos first, then its scope |
-| Follow-on goal | Takes this goal's scope. This goal's repos become starting points |
+| Follow-on goal | Takes this goal's scope, with this goal's repos in `added`, so the planner reads them first |
 | Task page | The repos the task could read |
 | Settings | The default repos field goes. Repo settings lists reachable repos |
 | Configuration | Repositories becomes Repo defaults. Skill import picks from the admin's reachable repos |
@@ -209,7 +217,7 @@ Both are planning configuration. Each default is safe, since it changes only how
 
 - A sandbox never holds a GitHub credential. The control plane makes every clone and every push.
 - The operator's token writes only to the repos of an approved plan and to issues the operator chose.
-- Ranking sends repo names, descriptions, topics and the closest repos' READMEs to the ranking job's model, through
+- Ranking sends repo names, descriptions, topics and the closest repos' READMEs to the embedding model, through
   `ai.embed`. The scope bounds which repos.
 - Muxxy reads a repo's ranking data only for a goal whose operator can reach that repo.
 - Migrations only add. New event types get new names. Each change to a workflow goes behind a patch, with a recorded
@@ -260,8 +268,8 @@ Each step is one pull request and leaves Muxxy working.
    last scope remembered.
 6. **Issues bring their repos.** A picked issue's repo joins the goal and its scope. A labeled issue that joins late
    follows the existing rule. Muxxy holds one outside the scope, or sets it aside, with its button.
-7. **Ranking.** Cheap reads first, embedded with `ai.embed` under the ranking job, a repo's vectors dropped on a
-   push, and the planner's search over the rest of the scope.
+7. **Ranking.** Cheap reads first, embedded with `ai.embed` under the job `embed`, a repo's vectors dropped on a push
+   or a change of model, and the planner's search over the rest of the scope.
 8. **Match rules.** Code search, the list in New goal, the wait for rate limits, and a plan that covers each match,
    in pages when the match is larger than the catalog.
 9. **What the plan left out.** The list of repos read and left out, the count of the rest with why, and asking the
@@ -294,7 +302,8 @@ Each step updates `docs/technical-design.md` for what it changes.
   and one task reads the other repo.
 - Steps 2 and 10 each add a recorded replay history, for `plan-reads-repos` and `task-reads-repos`, and keep the old
   ones.
-- The principles tests cover each new need: Muxxy asks for it at every level, with a button. A code search held by a
-  rate limit is an outside wait.
+- The principles tests cover each new need as its When column says. Muxxy asks for the two access needs at every
+  level. It sets the other three aside at Assertive and YOLO, each with its button, and at YOLO the plan goes ahead
+  without the part that needs a repo outside the scope. A code search held by a rate limit is an outside wait.
 - Console tests cover the scope field's pickers, including when a list cannot be read, the count above five, and
   Repo settings over reachable repos.
