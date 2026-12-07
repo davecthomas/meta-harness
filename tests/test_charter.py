@@ -70,8 +70,21 @@ def test_a_review_and_a_fix_run_close_with_the_charter_then_the_writing_rules(ki
 
 
 def test_the_review_prompt_sorts_findings_into_blocking_and_follow_up():
-    template = (activities.PROMPTS_DIR / "review-v7.txt").read_text(encoding="utf-8")
+    template = (activities.PROMPTS_DIR / "review-v8.txt").read_text(encoding="utf-8")
 
     assert "is the main branch better with it merged as it is than without it" in template
     assert "set blocking to false" in template
     assert "Use verdict changes only when at least one finding blocks" in template
+
+
+def test_a_change_that_goes_around_a_shared_interface_blocks_and_the_coding_runs_are_told_to_use_it():
+    review = (activities.PROMPTS_DIR / "review-v8.txt").read_text(encoding="utf-8")
+    [rule] = [line for line in review.splitlines() if "architectural-coherence" in line]
+
+    assert "run its scan against origin/$base" in rule and "A break it confirms is a blocking finding" in rule
+    assert "an entry the change adds to a list of files still to move" in rule
+    assert "End the review's summary with the skill's receipt line" in rule
+    assert review.index(rule) < review.index("- Mark each finding blocking or not."), "said before the sorting rule"
+    for name in ("repo-task-v5", "fix-v4"):
+        template = (activities.PROMPTS_DIR / f"{name}.txt").read_text(encoding="utf-8")
+        assert "add no file to a list of files still to move, and run its scan before you finish" in template

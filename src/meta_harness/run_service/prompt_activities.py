@@ -1,7 +1,7 @@
 """record_prompt: the filled-in prompt each run of a task is given, recorded before the run starts.
 
-The first run's prompt is repo-task-v4 (or the caller's own text) filled in by
-prepare (plan-v1 for a goal's planning task); a review or fix run's is review-v7 or fix-v3, filled in by
+The first run's prompt is repo-task-v5 (or the caller's own text) filled in by
+prepare (plan-v1 for a goal's planning task); a review or fix run's is review-v8 or fix-v4, filled in by
 loop_prompt. Neither result is in an event, so when a run goes wrong an
 operator could not tell a bad prompt (a missing check, a wrong path, an issue
 body cut short) from a bad model. The RunTask workflow calls this activity
@@ -24,11 +24,11 @@ from temporalio.exceptions import ApplicationError
 from meta_harness.run_service import events, run_provenance
 
 # The template each review loop run's kind fills in, in prompts/.
-LOOP_TEMPLATES = {"review": "review-v7", "fix": "fix-v3", "already_done": "already-done-v1"}
+LOOP_TEMPLATES = {"review": "review-v8", "fix": "fix-v4", "already_done": "already-done-v1"}
 
 
 def loop_template(kind: str) -> str:
-    """The template a review loop run of this kind is given: review-v7 for a review, fix-v3 for any fix."""
+    """The template a review loop run of this kind is given: review-v8 for a review, fix-v4 for any fix."""
     return LOOP_TEMPLATES[kind] if kind in ("review", "already_done") else LOOP_TEMPLATES["fix"]
 
 

@@ -55,8 +55,8 @@ def test_a_claim_passes_on_once_its_task_has_ended_and_never_on_a_timer(store):
     [
         ("o/r", "task", REPO_TEMPLATE, True),
         ("o/r", "task", "plan-v1", False),
-        ("o/r", "review", "review-v7", False),
-        ("o/r", "fix", "fix-v3", False),
+        ("o/r", "review", "review-v8", False),
+        ("o/r", "fix", "fix-v4", False),
         ("o/r", "review", SECURITY_TEMPLATE, False),
         ("", "task", REPO_TEMPLATE, False),
     ],

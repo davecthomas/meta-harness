@@ -14,8 +14,9 @@ The document:
 or `{"kind": "shipped"}`). Its content is stored with the version, so a run gets exactly what was approved,
 whatever its source does later.
 
-A locked skill is one the control plane itself depends on: it runs the skill's script in its own process, or
-puts the skill's text in its prompts. So what the skill holds is decided by a pull request, never by a save.
+A locked skill is one the control plane itself depends on: it runs the skill's script in its own process, puts
+the skill's text in its prompts, or blocks a pull request on what the skill finds (architectural-coherence). So
+what the skill holds is decided by a pull request, never by a save.
 config/skills/locked.json names the locked skills. Each is always the shipped files, with `"locked": true`
 in its source: a save that changes or removes one is refused, an import under its name is refused, and a
 deploy sets the stored copy to the shipped files (store.sync_locked). Every other skill is imported, changed

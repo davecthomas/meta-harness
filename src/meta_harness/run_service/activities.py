@@ -117,7 +117,7 @@ from meta_harness.run_service.shared import (
 )
 
 PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
-REPO_TEMPLATE = "repo-task-v4"
+REPO_TEMPLATE = "repo-task-v5"
 # A goal's planning task: the planner wrote what it asks; this wraps it with where the run is and what it may do.
 PLAN_TEMPLATE = "plan-v1"
 # A plan's adversarial review (planner/plan_review.py): a planning task whose pinned profile cannot draft issues.
@@ -2051,7 +2051,7 @@ def _closing() -> str:
 
 @activity.defn
 async def loop_prompt(request: LoopPromptRequest) -> str:
-    """A review or fix run's prompt, from prompts/review-v7.txt or prompts/fix-v3.txt. A fix run is told what
+    """A review or fix run's prompt, from prompts/review-v8.txt or prompts/fix-v4.txt. A fix run is told what
     the pull request's earlier rounds asked for and what their fix runs changed (earlier_rounds.py). It closes with the
     charter (charter.py), so the reviewer and the fix are held to the same bar, then the writing rules. A review's shows the pull
     request's description as it stands, since the reviewer judges what it explains (why a file outside the

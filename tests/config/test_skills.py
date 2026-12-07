@@ -88,7 +88,7 @@ def test_the_shipped_skills_seed_the_kind_and_no_ai_slop_is_one_of_them(tmp_path
 
 def test_a_locked_skill_is_always_the_shipped_files_and_every_other_skill_is_open():
     shipped = skills.seed_skills()["skills"]
-    assert skills.locked() == {"no-ai-slop2", "adversarial-plan-review", "speak-simply"}
+    assert skills.locked() == {"no-ai-slop2", "adversarial-plan-review", "speak-simply", "architectural-coherence"}
     held = {**shipped, "tidy-notes": _skill()}
     assert skills.check_skills({"skills": held}, {}) == [], "a skill is imported beside a locked one"
 
@@ -98,7 +98,7 @@ def test_a_locked_skill_is_always_the_shipped_files_and_every_other_skill_is_ope
     assert reason.startswith("no-ai-slop2 is locked and cannot be changed here")
     assert "pull request to config/skills/no-ai-slop2/" in reason
 
-    kept = {"tidy-notes": _skill(), **{name: shipped[name] for name in ("adversarial-plan-review", "speak-simply")}}
+    kept = {"tidy-notes": _skill(), **{name: shipped[name] for name in skills.locked() - {"no-ai-slop2"}}}
     [reason] = skills.check_skills({"skills": kept}, {})
     assert reason.startswith("no-ai-slop2 is locked and cannot be removed here")
 
@@ -197,3 +197,23 @@ def test_a_run_is_sent_the_skills_its_profile_names_with_their_files(monkeypatch
 
     monkeypatch.setattr(activities.routing, "skills", unreadable)
     assert activities.run_skills({"name": "pi-lean", "skills": ["tidy-notes"]}) == [], "the run goes on without them"
+
+
+def test_the_coherence_skill_ships_locked_with_its_scan_and_the_coding_and_review_profiles_load_it():
+    from meta_harness.config import kinds as profiles
+
+    shipped = skills.seed_skills()["skills"]["architectural-coherence"]
+    assert shipped["source"] == {"kind": "shipped", "locked": True}, "a deploy sets it to the shipped files"
+    assert set(shipped["files"]) == {"SKILL.md", "coherence-scan.py"}
+    instructions = shipped["files"]["SKILL.md"]
+    assert "coherence-scan.py --base origin/<base branch> --report" in instructions
+    assert "architectural-coherence: clean" in instructions, "the receipt line a review ends with"
+
+    loading = {
+        name: "architectural-coherence" in profile["skills"]
+        for name, profile in profiles.seed_profiles()["profiles"].items()
+    }
+    assert loading == {"pi-lean": True, "pi-careful": True, "pi-review": True, "pi-plan": False}
+    for name, profile in profiles.seed_profiles()["profiles"].items():
+        if loading[name]:
+            assert {"python3", "git"} <= set(profile["bash_allow"]), f"{name} can run the scan"
