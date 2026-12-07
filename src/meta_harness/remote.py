@@ -15,6 +15,7 @@ are the retry transport's (retrying.py), which every `Remote` is built on.
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -42,7 +43,7 @@ SYSTEMS: dict[str, System] = {
     "tasks": System("Muxxy's task service", 30.0, retrying.THROUGH_RESTART),
     "planner": System("Muxxy's planner", 30.0, retrying.THROUGH_RESTART),
     "events": System("Muxxy's event service", 10.0, retrying.THROUGH_RESTART),
-    "harness": System("the run's sandbox", 30.0),
+    "harness": System("the run's sandbox", 10.0),
 }
 
 
@@ -118,6 +119,37 @@ class Remote:
             raise Unreachable(self.system, f"{method} {httpx.URL(path).path}") from err
         return _data(self.system, response)
 
+    async def answered(self, method: str, path: str, **kwargs: Any) -> tuple[int, Any]:
+        """One call whose status is part of the answer, such as a 202 that means started and a 200 that means
+        already there: the status and the data. Raises as `call`."""
+        try:
+            response = await self.http.request(method, path, **kwargs)
+        except httpx.HTTPError as err:
+            raise Unreachable(self.system, f"{method} {httpx.URL(path).path}") from err
+        return response.status_code, _data(self.system, response)
+
+    async def lines(self, path: str, quiet: float | None = None, **kwargs: Any) -> AsyncIterator[str]:
+        """A streamed answer to a GET, line by line, from a system that sends events as they happen.
+
+        quiet: how many seconds the stream may send nothing before it counts as lost.
+
+        Raises:
+            Refused: The system answered 400 or above.
+            Unreachable: No answer came, or the stream was lost.
+        """
+        where = f"GET {httpx.URL(path).path}"
+        if quiet is not None:
+            kwargs["timeout"] = httpx.Timeout(self.http.timeout.connect, read=quiet)
+        try:
+            async with self.http.stream("GET", path, **kwargs) as stream:
+                if stream.status_code >= 400:
+                    await stream.aread()
+                    raise Refused(self.system, where, stream.status_code, _detail(stream))
+                async for line in stream.aiter_lines():
+                    yield line
+        except httpx.HTTPError as err:
+            raise Unreachable(self.system, where) from err
+
     async def get(self, path: str, **kwargs: Any) -> Any:
         return await self.call("GET", path, **kwargs)
 
@@ -192,17 +224,21 @@ def connect(
     repeat: retrying.Safe | None = None,
     timeout: float | None = None,
     policy: retrying.Policy | None = None,
+    proxy: str | None = None,
 ) -> Remote:
     """A `Remote` for one system.
 
     base_url, auth: where it is and the headers that sign a call, which the caller knows: an installation's
         token, a connection's host, a run's address.
     transport: a test's stand-in for the network.
+    proxy: the proxy every call goes through, for a system reached only by one, such as a run's sandbox.
     repeat: says a request that may have been acted on is harmless to send again (retrying.always for a read
         sent as a POST).
     timeout, policy: for the one call that differs from its system's row, such as a long model call.
     """
     row = SYSTEMS[system]
+    if proxy and transport is None:
+        transport = httpx.AsyncHTTPTransport(proxy=proxy)
     http = httpx.AsyncClient(
         transport=retrying.async_transport(transport, policy or row.policy, repeat or retrying.never),
         base_url=base_url.rstrip("/"),

@@ -19,8 +19,7 @@ import logging
 import re
 from typing import Any
 
-import httpx
-
+from meta_harness import remote
 from meta_harness.run_service.pr_summary import FALLBACK_PREFIX
 
 log = logging.getLogger(__name__)
@@ -135,12 +134,14 @@ _COMMAND = re.compile(
 _SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
 
 
-async def fetch(client: httpx.AsyncClient, run_id: str) -> dict[str, Any] | None:
+async def fetch(client: remote.Remote, run_id: str) -> dict[str, Any] | None:
     """The harness server's record of the run, or None when it has none: an image from before GET /record,
     a run it does not know, or an answer that cannot be read. A summary is never worth failing the run for."""
     try:
-        response = await client.get("/record", params={"run_id": run_id})
-    except httpx.HTTPError as err:
+        record = await client.get("/record", params={"run_id": run_id})
+    except remote.Refused:
+        return None
+    except remote.Unreachable as err:
         log.warning(
             "run %s: could not read the harness server's record of the run: %s",
             run_id,
@@ -148,11 +149,7 @@ async def fetch(client: httpx.AsyncClient, run_id: str) -> dict[str, Any] | None
             extra={"problem": "outside"},
         )
         return None
-    if response.status_code != 200:
-        return None
-    try:
-        record = response.json()
-    except ValueError:
+    if isinstance(record, str):
         log.warning("run %s: the harness server's record of the run is not JSON", run_id, extra={"problem": "defect"})
         return None
     return record if isinstance(record, dict) else None

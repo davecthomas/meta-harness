@@ -80,7 +80,9 @@ from meta_harness.run_service import (
 from meta_harness.run_service.prompt_activities import loop_template
 from meta_harness.planner.tracker import task_text
 from meta_harness.tasks import workflow_changes
+from meta_harness import errors
 from meta_harness import passes
+from meta_harness import remote
 from meta_harness import work
 from meta_harness import clients
 from meta_harness import issue_text
@@ -432,7 +434,7 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
                     await _revoke_grant(tag, run_id)
                     await _release(tag, run_id, ref)
                 raise
-            except httpx.HTTPError as err:
+            except (remote.Unreachable, remote.Refused) as err:
                 raise ApplicationError(
                     f"lost the harness server's event stream: {err}", type="HarnessUnavailable"
                 ) from err
@@ -450,7 +452,7 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
                 )
             if finished is None:
                 raise ApplicationError("the event stream ended before run_finished", type="HarnessUnavailable")
-            usage = (await client.get("/usage", params={"run_id": run_id})).json()
+            usage = await client.get("/usage", params={"run_id": run_id})
             record = await summaries.fetch(client, run_id)
     except ApplicationError as err:
         # No later attempt will re-attach, so nothing needs the per-run sandbox or the grant.
@@ -1328,7 +1330,7 @@ def run_skills(profile: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 async def _start_or_reattach(
-    client: httpx.AsyncClient,
+    client: remote.Remote,
     tag: str,
     request: HarnessRequest,
     grant_key: str,
@@ -1339,31 +1341,33 @@ async def _start_or_reattach(
     """POST /run. Returns True when the run already existed, so this attempt re-attached to it."""
     body = run_body(request, grant_key, guidance)
     try:
-        response = await client.post("/run", json=body)
-    except httpx.HTTPError as err:
+        status, answer = await client.answered("POST", "/run", json=body)
+    except remote.Unreachable as err:
         raise ApplicationError(f"no harness server at {harness_url}: {err}", type="HarnessUnavailable") from err
-    if response.status_code == 202:
+    except remote.Refused as err:
+        if err.status in (400, 401, 409):
+            raise ApplicationError(
+                f"harness server refused the run ({err.status}): {err.detail}",
+                type="HarnessConfigError",
+                non_retryable=True,
+            ) from err
+        raise ApplicationError(
+            f"harness server answered {err.status}: {err.detail}", type="HarnessUnavailable"
+        ) from err
+    if status == 202:
         print(f"{tag} POST /run started run {request.run_id} on {request.candidate.label}", flush=True)
         return False
-    if response.status_code == 200:
-        status = response.json()["status"]
+    if status == 200:
         print(
-            f"{tag} POST /run: run {request.run_id} already exists ({status}). "
+            f"{tag} POST /run: run {request.run_id} already exists ({answer['status']}). "
             f"Re-attaching after event {progress['last_event_id']}, without starting pi again",
             flush=True,
         )
         return True
-    error = response.json().get("error", response.text)
-    if response.status_code in (400, 401, 409):
-        raise ApplicationError(
-            f"harness server refused the run ({response.status_code}): {error}",
-            type="HarnessConfigError",
-            non_retryable=True,
-        )
-    raise ApplicationError(f"harness server answered {response.status_code}: {error}", type="HarnessUnavailable")
+    raise ApplicationError(f"harness server answered {status}: {answer}", type="HarnessUnavailable")
 
 
-async def _on_cancel(client: httpx.AsyncClient, tag: str) -> bool:
+async def _on_cancel(client: remote.Remote, tag: str) -> bool:
     """Stops pi when the workflow was canceled. Leaves the run going when only this worker is stopping.
 
     Returns True when the run was stopped, so its grant can be revoked.
@@ -1371,8 +1375,8 @@ async def _on_cancel(client: httpx.AsyncClient, tag: str) -> bool:
     details = activity.cancellation_details()
     if details and details.cancel_requested:
         print(f"{tag} cancellation received (cancel_requested), sending POST /cancel", flush=True)
-        response = await client.post("/cancel")
-        print(f"{tag} harness server stopped pi: run {response.json().get('status')}", flush=True)
+        stopped = await client.post("/cancel")
+        print(f"{tag} harness server stopped pi: run {(stopped or {}).get('status')}", flush=True)
         return True
     reason = "worker shutdown" if activity.is_worker_shutdown() else "unknown"
     print(
@@ -1395,7 +1399,7 @@ def _progress_from(heartbeat_details: object) -> dict[str, Any]:
 SERVICE_LOST = "ServiceLost"
 
 
-async def _watch_services(client: httpx.AsyncClient, tag: str, run_id: str, services: tuple[str, ...]) -> str:
+async def _watch_services(client: remote.Remote, tag: str, run_id: str, services: tuple[str, ...]) -> str:
     """Looks at the run's services until one has stopped, then stops the run and returns why. The harness
     server ends the run when asked, which ends the event stream the activity follows."""
     while True:
@@ -1413,7 +1417,7 @@ async def _watch_services(client: httpx.AsyncClient, tag: str, run_id: str, serv
         print(f"{tag} stopping the run: {lost}", flush=True)
         try:
             await client.post("/cancel")
-        except httpx.HTTPError as err:
+        except errors.OutsideError as err:
             activity.logger.error(
                 "could not stop run %s after it lost a service: %s", run_id, err, extra={"problem": "outside"}
             )
@@ -2811,10 +2815,11 @@ async def deliver_message(request: DeliverRequest) -> str:
         return f"no per-run sandbox for {request.run_id}: the run has ended"
     message = request.message
     async with harness_client.client(box) as http:
-        if message.when == "stop":
-            response = await http.post("/stop")
-        else:
-            response = await http.post("/messages", json={"text": message.text, "when": message.when})
-    if response.status_code >= 400:
-        return f"the harness server answered {response.status_code}: {response.text}"
+        try:
+            if message.when == "stop":
+                await http.post("/stop")
+            else:
+                await http.post("/messages", json={"text": message.text, "when": message.when})
+        except remote.Refused as err:
+            return f"the harness server answered {err.status}: {err.detail}"
     return "delivered"

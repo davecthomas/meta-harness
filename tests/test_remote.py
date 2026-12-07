@@ -20,7 +20,6 @@ NOT_MOVED = {
     "github_app.py",
     "github_user.py",
     "run_service/code_host.py",
-    "run_service/harness_client.py",
     "run_service/sandbox.py",
     "trackers/jira.py",
     "user_keys.py",
@@ -106,3 +105,34 @@ def test_only_remote_builds_an_http_client():
     added = sorted(found - NOT_MOVED)
     assert not added, f"call the system through meta_harness.remote.connect: {added}"
     assert not sorted(NOT_MOVED - found), "take what has moved out of NOT_MOVED"
+
+
+async def test_a_call_whose_status_is_part_of_the_answer_gives_both():
+    async with remote.connect("harness", "http://box.test", transport=_answers(202, json={"run": "t:0"})) as box:
+        assert await box.answered("POST", "/run") == (202, {"run": "t:0"})
+    async with remote.connect("harness", "http://box.test", transport=_answers(409, json={"error": "busy"})) as box:
+        with pytest.raises(remote.Refused) as raised:
+            await box.answered("POST", "/run")
+    assert (raised.value.status, raised.value.detail) == (409, "busy")
+
+
+async def test_a_streamed_answer_comes_line_by_line_and_a_refused_or_lost_one_raises():
+    def events(request: httpx.Request) -> httpx.Response:
+        assert request.headers["Last-Event-ID"] == "4"
+        return httpx.Response(200, text="data: one\n\ndata: two\n\n")
+
+    async with remote.connect("harness", "http://box.test", transport=httpx.MockTransport(events)) as box:
+        lines = [line async for line in box.lines("/events", quiet=30.0, headers={"Last-Event-ID": "4"})]
+    assert lines == ["data: one", "", "data: two", ""]
+
+    async with remote.connect("harness", "http://box.test", transport=_answers(401, json={"error": "no"})) as box:
+        with pytest.raises(remote.Refused) as refused:
+            [line async for line in box.lines("/events")]
+    assert (refused.value.status, refused.value.detail) == (401, "no")
+
+    def lost(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("quiet", request=request)
+
+    async with remote.connect("harness", "http://box.test", transport=httpx.MockTransport(lost)) as box:
+        with pytest.raises(remote.Unreachable):
+            [line async for line in box.lines("/events")]
