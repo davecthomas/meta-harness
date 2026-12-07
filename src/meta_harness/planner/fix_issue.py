@@ -35,7 +35,7 @@ from functools import cache
 from typing import Any, Callable
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
 from meta_harness import passes
@@ -307,7 +307,7 @@ def register(
         except TaskApiError as err:
             if err.status == 404:
                 return None
-            raise HTTPException(status_code=502, detail=f"could not read task {task_id}: {err}. Try again") from err
+            raise errors.OutsideError(f"could not read task {task_id}: {err}. Try again") from err
         if task.get("status") in TASK_ENDED:
             return None
         return (
@@ -390,7 +390,7 @@ def register(
             for given in body.parts:
                 section_text(given.part, given.text)
         except ValueError as err:
-            raise HTTPException(status_code=422, detail=str(err)) from err
+            raise errors.YoursToFix(str(err)) from err
         if why := await running(link):
             parts = [{"part": p.part, "text": p.text} for p in body.parts]
             await asyncio.to_thread(issue_fix.keep, goal_id, body.ref, parts, who)
@@ -405,9 +405,9 @@ def register(
                 check_section(body.ref, issue.body, heading)
                 sections.append((heading, section_text(given.part, given.text)))
         except ValueError as err:
-            raise HTTPException(status_code=422, detail=str(err)) from err
+            raise errors.YoursToFix(str(err)) from err
         except TrackerError as err:
-            raise HTTPException(status_code=409, detail=str(err)) from err
+            raise errors.NotNow(str(err)) from err
         writer = goal_tracker(tracker, goal)
         signed = Provenance(ISSUE, goal=goal_id, by=who)
         added: list[str] = []
@@ -419,11 +419,9 @@ def register(
                 added.append(heading)
             await writer.mark(body.ref)
         except outbound.Blocked as err:
-            raise HTTPException(status_code=422, detail=f"{err}{written(added)}") from err
+            raise errors.YoursToFix(f"{err}{written(added)}") from err
         except TrackerError as err:
-            raise HTTPException(
-                status_code=502, detail=f"the tracker refused the change: {err}{written(added)}"
-            ) from err
+            raise errors.OutsideError(f"the tracker refused the change: {err}{written(added)}") from err
         await asyncio.to_thread(issue_fix.clear, goal_id, body.ref)
         sized, error = await size_again(goal, link, body.ref)
         if goal["status"] == "active":

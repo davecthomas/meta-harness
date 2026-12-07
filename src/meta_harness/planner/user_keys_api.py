@@ -19,7 +19,7 @@ from collections.abc import Callable
 from typing import Any
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
@@ -253,7 +253,7 @@ def register_routes(
         try:
             task = await asyncio.to_thread(tasks.get, task_id)
         except Exception as err:  # noqa: BLE001 - the task service is the caller's 502
-            raise HTTPException(status_code=502, detail=f"the task could not be read: {err}. Try again") from err
+            raise errors.OutsideError(f"the task could not be read: {err}. Try again") from err
         if not task.get("goal_id"):
             return {"owner": None, "profile_id": None}
         owner = owners.owner_of(await asyncio.to_thread(load, task["goal_id"]))
@@ -269,9 +269,7 @@ def register_routes(
         try:
             await register(owner, transport)
         except ProfileError as err:
-            raise HTTPException(
-                status_code=502, detail=f"{owner}'s keys could not be given to the gateway: {err}"
-            ) from err
+            raise errors.OutsideError(f"{owner}'s keys could not be given to the gateway: {err}") from err
         # providers: the ones the owner has a key for. A model of any other provider cannot run for them.
         providers = sorted(await asyncio.to_thread(held, owner))
         # The run service's own model calls for the task (the writing pass), by job.
@@ -333,11 +331,11 @@ def register_routes(
             key = user_keys.check(body.key)
             await key_check.check(provider, key, provider_transport)
         except (user_keys.KeyError_, key_check.Refused) as err:
-            raise HTTPException(status_code=422, detail=str(err)) from err
+            raise errors.YoursToFix(str(err)) from err
         try:
             ref = user_keys.store(who, provider, key, store_transport)
         except user_keys.KeyError_ as err:
-            raise HTTPException(status_code=422, detail=str(err)) from err
+            raise errors.YoursToFix(str(err)) from err
         _record(who, provider, ref, user_keys.hint(key))
         events.emit("user_key_set", {"provider": provider}, actor=who)
         try:
@@ -350,9 +348,8 @@ def register_routes(
                 err,
                 extra={"problem": "outside"},
             )
-            raise HTTPException(
-                status_code=502,
-                detail=f"the key is saved, and Muxxy could not check it yet: {err}. Muxxy checks it again at the next model call",
+            raise errors.OutsideError(
+                f"the key is saved, and Muxxy could not check it yet: {err}. Muxxy checks it again at the next model call"
             ) from err
         return shown(who)
 

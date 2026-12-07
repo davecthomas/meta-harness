@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
 from meta_harness import outbound
@@ -154,9 +154,7 @@ def register(
         try:
             made = await write(name, text)
         except drafting.DraftError as err:
-            raise HTTPException(
-                status_code=502, detail=f"could not draft the goal from {name}: {err}. {REMEDY}"
-            ) from err
+            raise errors.OutsideError(f"could not draft the goal from {name}: {err}. {REMEDY}") from err
         proposal = enrich.Proposal(made.statement, [], [], made.model, made.usd_cost, made.writing)
         await asyncio.to_thread(enrich.record_costs, enrich.costs_of(proposal, None, body.repos, who))
         return {

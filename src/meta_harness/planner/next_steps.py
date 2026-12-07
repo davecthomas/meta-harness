@@ -37,7 +37,7 @@ from decimal import Decimal
 from typing import Any
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Query
 from psycopg.types.json import Jsonb
 
 from meta_harness import db, outbound
@@ -46,6 +46,7 @@ from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import narratives, overview, specs, updates
 from meta_harness import errors
 from meta_harness import passes
+from meta_harness import inbound
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -360,7 +361,7 @@ def register(
         except NextStepsError as err:
             # Its reason says what to do when it knows; else the refusal does.
             then = "" if "again" in str(err) else ". Try again in a minute"
-            raise HTTPException(status_code=503, detail=f"there are no next steps to show yet: {err}{then}") from err
+            raise inbound.NotReady(f"there are no next steps to show yet: {err}{then}") from err
 
     @app.post("/v1/goals/{goal_id}/next-steps/{step}/goal", status_code=201)
     async def start_goal(goal_id: str, step: str, who: str = Depends(operator)) -> dict:

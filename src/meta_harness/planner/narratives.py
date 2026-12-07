@@ -43,6 +43,7 @@ from meta_harness import passes
 from datetime import datetime
 
 from meta_harness import spend, work
+from meta_harness import inbound
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -392,7 +393,7 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
     def refused(err: NarrativeError) -> HTTPException:
         # Its reason says what to do when it knows; else the refusal does.
         then = "" if "again" in str(err) else ". Try again in a minute"
-        return HTTPException(status_code=503, detail=f"there is no narrative to show yet: {err}{then}")
+        return inbound.NotReady(f"there is no narrative to show yet: {err}{then}")
 
     @app.get("/v1/overview/personas")
     def readers(who: str = Depends(operator)) -> dict:

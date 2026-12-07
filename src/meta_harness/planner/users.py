@@ -243,10 +243,8 @@ def register(app: FastAPI, operator: Callable[..., str], events: Any) -> None:
 
     def refused(err: Exception) -> HTTPException:
         if isinstance(err, NotFound):
-            return HTTPException(
-                status_code=404, detail=f"{err.args[0]} is not a user. Reload the Users page to see who is"
-            )
-        return HTTPException(status_code=409, detail=str(err))
+            return errors.NotThere(f"{err.args[0]} is not a user. Reload the Users page to see who is")
+        return errors.NotNow(str(err))
 
     @app.get("/v1/admin/users", dependencies=[Depends(auth.admin_only)])
     def users(who: str = Depends(operator)) -> dict:

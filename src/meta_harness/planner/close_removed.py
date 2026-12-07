@@ -14,7 +14,7 @@ from meta_harness import errors
 import asyncio
 from typing import Any, Callable
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI
 
 from meta_harness import db, outbound
 from meta_harness.planner import store
@@ -66,9 +66,6 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
                 await post(ref, text, progress=False)
             changed = await found.close_unplanned(ref)
         except (TrackerError, ValueError) as err:
-            raise HTTPException(
-                status_code=502,
-                detail=f"{ref} was removed from the goal but is still open: {err}",
-            ) from err
+            raise errors.OutsideError(f"{ref} was removed from the goal but is still open: {err}") from err
         await asyncio.to_thread(_closed, ref)
         return {"ref": ref, "closed": changed}

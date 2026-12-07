@@ -115,7 +115,7 @@ def register(
             # The person's own refusal answers as itself; another system's failure is said as nothing started.
             if isinstance(err, (HTTPException, errors.YoursToFix)):
                 raise
-            raise HTTPException(status_code=409, detail=str(getattr(err, "detail", "") or err)) from err
+            raise errors.NotNow(str(getattr(err, "detail", "") or err)) from err
         # A sweep that looked just before the work started may have set it aside again, and met the goal.
         await asyncio.to_thread(_set, body.ref, goal_id, None)
         if (await asyncio.to_thread(load, goal_id))["status"] == "met":

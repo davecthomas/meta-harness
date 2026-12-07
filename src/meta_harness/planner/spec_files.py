@@ -63,13 +63,11 @@ def register(
 
     def failed(repo: str, what: str, err: GitHubAppError) -> HTTPException:
         if err.status == 404:
-            return HTTPException(
-                status_code=404,
-                detail=f"{repo} has no {what} on its default branch: pick another file, or load the specification as a file",
+            return errors.NotThere(
+                f"{repo} has no {what} on its default branch: pick another file, or load the specification as a file"
             )
-        return HTTPException(
-            status_code=502,
-            detail=f"{what} of {repo} could not be read from GitHub ({err}). Try again in a minute, or load the specification as a file",
+        return errors.OutsideError(
+            f"{what} of {repo} could not be read from GitHub ({err}). Try again in a minute, or load the specification as a file"
         )
 
     @app.get("/v1/repos/{owner}/{name}/spec-files")
@@ -122,9 +120,8 @@ def register(
         try:
             text = base64.b64decode(found["content"]).decode("utf-8")
         except (ValueError, UnicodeDecodeError) as err:
-            raise HTTPException(
-                status_code=422,
-                detail=f"{path} is not a text file: pick the Markdown or text file that holds the specification",
+            raise errors.YoursToFix(
+                f"{path} is not a text file: pick the Markdown or text file that holds the specification"
             ) from err
         if not text.strip():
             raise errors.YoursToFix(f"{path} is empty: pick the file that holds the specification")

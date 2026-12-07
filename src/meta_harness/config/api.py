@@ -25,7 +25,7 @@ the operator as actor.
 from meta_harness import errors
 from typing import Any, Callable
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 
@@ -34,6 +34,7 @@ from meta_harness.config import ai_models, images, programs, skills, store
 from meta_harness.config.classifiers import classifier_engines
 from meta_harness.config.kinds import KINDS, ConfigError, sandbox_ceiling
 from meta_harness.config.models import catalog, embedding_catalog
+from meta_harness import inbound
 
 
 class SaveIn(BaseModel):
@@ -69,7 +70,7 @@ def router(
     def refuse_extra(kind: str, document: dict[str, Any]) -> None:
         reasons = extra_check(kind, document) if extra_check else []
         if reasons:
-            raise HTTPException(status_code=422, detail={"reasons": reasons})
+            raise inbound.Refused(reasons)
 
     def kind_or_404(kind: str) -> str:
         if kind not in KINDS:
@@ -132,7 +133,7 @@ def router(
         try:
             return {"images": images.built(), "default": images.DEFAULT_IMAGE}
         except images.ImagesUnreadable as err:
-            raise HTTPException(status_code=422, detail=str(err)) from err
+            raise errors.YoursToFix(str(err)) from err
 
     @api.get("/v1/config/images/programs")
     def image_programs(image: str | None = Query(default=None, max_length=300), who: str = Depends(operator)) -> dict:
@@ -140,7 +141,7 @@ def router(
         try:
             return programs.listed(image)
         except programs.ProgramsUnreadable as err:
-            raise HTTPException(status_code=422, detail=str(err)) from err
+            raise errors.YoursToFix(str(err)) from err
 
     @api.get("/v1/config/ai-models", dependencies=[Depends(auth.admin_only)])
     def every_model(who: str = Depends(operator)) -> dict:
@@ -198,7 +199,7 @@ def router(
             with pool().connection() as conn:
                 saved = store.save(conn, kind_or_404(kind), body.document, who, body.note)
         except ConfigError as err:
-            raise HTTPException(status_code=422, detail={"reasons": err.reasons}) from err
+            raise inbound.Refused(err.reasons) from err
         changed(kind, saved, who)
         return saved
 
@@ -208,9 +209,9 @@ def router(
             with pool().connection() as conn:
                 saved = store.rollback(conn, kind_or_404(kind), body.version, who, body.note)
         except LookupError as err:
-            raise HTTPException(status_code=404, detail=str(err)) from err
+            raise errors.NotThere(str(err)) from err
         except ConfigError as err:
-            raise HTTPException(status_code=422, detail={"reasons": err.reasons}) from err
+            raise inbound.Refused(err.reasons) from err
         changed(kind, saved, who)
         return saved
 

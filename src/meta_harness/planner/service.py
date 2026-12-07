@@ -49,7 +49,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, Literal, cast
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, Header, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
 
@@ -1195,7 +1195,7 @@ def create_app(
         try:
             return tracker.named(chosen)
         except TrackerError as err:
-            raise HTTPException(status_code=422, detail=str(err)) from err
+            raise errors.YoursToFix(str(err)) from err
 
     def bound_tracker(scheme: str | None, names: list[str], settings: dict | None):
         """The tracker by name for a goal, or a goal to be: its repos and what it tells the tracker. 422 when
@@ -1282,7 +1282,7 @@ def create_app(
         try:
             repo, number = code_host.pr_number(task["pr_url"])
         except code_host.CodeHostError as err:
-            raise HTTPException(status_code=404, detail=str(err)) from err
+            raise errors.NotThere(str(err)) from err
         # The rest of this request reads and writes the pull request as the goal's operator, when it has one.
         work.current().acting(await asyncio.to_thread(acting.of_goal, task.get("goal_id"))).begin()
         return task, repo, number
@@ -1459,7 +1459,7 @@ def create_app(
                 provenance=signed,
             )
         except code_host.CodeHostError as err:
-            raise HTTPException(status_code=422 if err.status == 422 else 502, detail=str(err)) from err
+            raise (errors.YoursToFix if err.status == 422 else errors.OutsideError)(str(err)) from err
         comment = {"path": body.path, "line": body.line, "start_line": body.start_line, "body": body.body, "url": url}
         events.emit("pull_request_commented", {**comment, "provenance": payload(signed)}, task_id=task_id, actor=who)
         return comment
@@ -1579,8 +1579,8 @@ def create_app(
         try:
             installed = await apps.installed()
         except Exception as err:  # noqa: BLE001 - say why; the page still lists the registry
-            raise HTTPException(
-                status_code=502, detail=f"could not list the GitHub Apps' repos: {err}. Reload the page to try again"
+            raise errors.OutsideError(
+                f"could not list the GitHub Apps' repos: {err}. Reload the page to try again"
             ) from err
         registered = {name.lower() for name in repos.registry()}
         return {
@@ -1768,8 +1768,8 @@ def create_app(
         try:
             titled = await name(body.statement)
         except Exception as err:  # noqa: BLE001 - the model is the caller's 502
-            raise HTTPException(
-                status_code=502, detail=f"no title could be written ({err}). Type one with the pencil, or save without"
+            raise errors.OutsideError(
+                f"no title could be written ({err}). Type one with the pencil, or save without"
             ) from err
         # What the title cost is recorded, as a saved goal's is: of no goal yet, so it counts as planning.
         events.emit(
@@ -1851,12 +1851,9 @@ def create_app(
         try:
             issue = await reader.read(spec.ref)
         except (TrackerError, ValueError) as err:
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    f"the specification {spec.ref} could not be read: {err}. Name an issue of the goal's tracker "
-                    "by its ref, such as jira:PROJ-12, or load the specification as a file"
-                ),
+            raise errors.YoursToFix(
+                f"the specification {spec.ref} could not be read: {err}. Name an issue of the goal's tracker "
+                "by its ref, such as jira:PROJ-12, or load the specification as a file"
             ) from err
         if not (issue.body or "").strip():
             raise errors.YoursToFix(
@@ -2208,7 +2205,7 @@ def create_app(
                 err,
                 extra={"problem": "outside"},
             )
-            raise HTTPException(status_code=502, detail=f"the update could not be written: {err}. Ask again") from err
+            raise errors.OutsideError(f"the update could not be written: {err}. Ask again") from err
         app.state.update_errors.pop(goal_id, None)
         return {"update": written}
 
@@ -2363,9 +2360,7 @@ def create_app(
                 try:
                     tasks.cancel(task["id"], f"its issue was removed from goal {goal_id}", who)
                 except TaskApiError as err:
-                    raise HTTPException(
-                        status_code=502, detail=f"could not cancel the issue's task: {err}. Try again"
-                    ) from err
+                    raise errors.OutsideError(f"could not cancel the issue's task: {err}. Try again") from err
                 ended = task["id"]
         with app.state.pool.connection() as conn:
             store.drop_ref(conn, goal_id, ref)
@@ -2672,17 +2667,14 @@ def create_app(
             try:
                 await goal_repos([parse_ref(ref)[0]], owners.asking() or "")
             except ValueError as err:
-                raise HTTPException(status_code=422, detail=f"{ref} is not an issue's ref: {err}") from err
+                raise errors.YoursToFix(f"{ref} is not an issue's ref: {err}") from err
         reader = bound_tracker(scheme, spelled, settings) if hasattr(tracker, "named") else tracker
         try:
             return await reader.read(ref)
         except (TrackerError, ValueError) as err:
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    f"the specification {ref} could not be read: {err}. Pick an issue of the goal's tracker, "
-                    "or write the title and description yourself"
-                ),
+            raise errors.YoursToFix(
+                f"the specification {ref} could not be read: {err}. Pick an issue of the goal's tracker, "
+                "or write the title and description yourself"
             ) from err
 
     spec_draft.register(app, operator, spec_issue, spec_drafter)
@@ -2720,9 +2712,7 @@ def create_app(
         try:
             return await create(GoalIn(**fields), who)
         except ValidationError as err:
-            raise HTTPException(
-                status_code=422, detail=f"the new goal could not be made: {err}. Create it from New goal instead"
-            ) from err
+            raise errors.YoursToFix(f"the new goal could not be made: {err}. Create it from New goal instead") from err
 
     next_steps.register(app, operator, load, next_steps.NextSteps(tasks, events, next_steps_writer), start_goal)
 

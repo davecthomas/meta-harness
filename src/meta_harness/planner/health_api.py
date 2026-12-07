@@ -20,7 +20,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Query
 from pydantic import BaseModel, Field
 
 from meta_harness import auth, db, outbound, outside, owners
@@ -28,6 +28,8 @@ from meta_harness.health import destination, filing, fixing, moves, rules, store
 from meta_harness.health import schedule as fix_schedule
 from meta_harness.health import settings as health_settings
 from meta_harness.planner import actions
+from meta_harness import errors
+from meta_harness import inbound
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -110,9 +112,7 @@ def register(
         try:
             settings = health_settings.current()
         except Exception as err:  # noqa: BLE001 - the page then shows the saved setting alone
-            raise HTTPException(
-                status_code=503, detail=f"the System health settings could not be read: {err}. Reload the page"
-            ) from err
+            raise inbound.NotReady(f"the System health settings could not be read: {err}. Reload the page") from err
         return {"account": settings.assignee, "matched": settings.assignee_matched}
 
     @app.get("/v1/sysadmin/health-preview", dependencies=[Depends(auth.admin_only)])
@@ -178,21 +178,20 @@ def register(
             signature = await asyncio.to_thread(_current, signature)
             filed = await filing.file(signature, tracker, events, who)
         except store.NotFound:
-            raise HTTPException(status_code=404, detail=_gone(signature)) from None
+            raise errors.NotThere(_gone(signature)) from None
         except store.Refused as err:
-            raise HTTPException(status_code=409, detail=str(err)) from None
+            raise errors.NotNow(str(err)) from None
         except outbound.Blocked as err:
-            raise HTTPException(status_code=422, detail=f"{err}. Nothing was filed") from None
+            raise errors.YoursToFix(f"{err}. Nothing was filed") from None
         except filing.FilingError as err:
-            raise HTTPException(status_code=502, detail=str(err)) from None
+            raise errors.OutsideError(str(err)) from None
         except Exception as err:  # noqa: BLE001 - every failure answers with what to do
             log.error(
                 "File issue failed for problem %s: %s: %s", signature, type(err).__name__, err,
                 extra={"problem": "defect"},
             )  # fmt: skip
-            raise HTTPException(
-                status_code=500,
-                detail="Muxxy could not file the problem. The planner's log says why. Try File issue again later",
+            raise errors.Fault(
+                "Muxxy could not file the problem. The planner's log says why. Try File issue again later"
             ) from None
         return {"signature": signature, "state": rules.FILED, **filed}
 
@@ -205,20 +204,19 @@ def register(
             await _filed_first(signature, who)
             goal = await asyncio.to_thread(fixing.start, signature, events, who)
         except store.NotFound:
-            raise HTTPException(status_code=404, detail=_gone(signature)) from None
+            raise errors.NotThere(_gone(signature)) from None
         except store.Refused as err:
-            raise HTTPException(status_code=409, detail=str(err)) from None
+            raise errors.NotNow(str(err)) from None
         except outbound.Blocked as err:
-            raise HTTPException(status_code=422, detail=f"{err}. Nothing was filed") from None
+            raise errors.YoursToFix(f"{err}. Nothing was filed") from None
         except filing.FilingError as err:
-            raise HTTPException(status_code=502, detail=str(err)) from None
+            raise errors.OutsideError(str(err)) from None
         except Exception as err:  # noqa: BLE001 - every failure answers with what to do
             log.error(
                 "Fix it failed for problem %s: %s: %s", signature, type(err).__name__, err, extra={"problem": "defect"}
             )
-            raise HTTPException(
-                status_code=500,
-                detail="Muxxy could not start a goal on the problem. The planner's log says why. Try Fix it again later",
+            raise errors.Fault(
+                "Muxxy could not start a goal on the problem. The planner's log says why. Try Fix it again later"
             ) from None
         if started is not None:
             try:
@@ -248,7 +246,7 @@ def register(
             try:
                 store.dismiss(conn, signature, body.held_for, body.reason, who)
             except store.NotFound:
-                raise HTTPException(status_code=404, detail=_gone(signature)) from None
+                raise errors.NotThere(_gone(signature)) from None
         return {"signature": signature, "state": rules.DISMISSED}
 
     @app.post("/v1/sysadmin/health/{signature}/undismiss", dependencies=[Depends(auth.admin_only)])
@@ -259,7 +257,7 @@ def register(
             try:
                 store.undismiss(conn, signature, _outage(), lines, suggestions)
             except store.NotFound:
-                raise HTTPException(status_code=404, detail=_gone(signature)) from None
+                raise errors.NotThere(_gone(signature)) from None
         return {"signature": signature}
 
     @app.put("/v1/sysadmin/health/{signature}/kind", dependencies=[Depends(auth.admin_only)])
@@ -271,9 +269,9 @@ def register(
             try:
                 store.choose_kind(conn, signature, body.kind, who, _outage(), lines, suggestions)
             except store.NotFound:
-                raise HTTPException(status_code=404, detail=_gone(signature)) from None
+                raise errors.NotThere(_gone(signature)) from None
             except store.Refused as err:
-                raise HTTPException(status_code=422, detail=str(err)) from None
+                raise errors.YoursToFix(str(err)) from None
         return {"signature": signature, "kind": body.kind}
 
 

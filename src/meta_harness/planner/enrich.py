@@ -34,7 +34,7 @@ from functools import cache
 from typing import Any, Callable
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
 from meta_harness import charter, db, outbound
@@ -386,9 +386,8 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
         try:
             proposal = await propose(known_of(body, goal))
         except EnrichError as err:
-            raise HTTPException(
-                status_code=502,
-                detail=f"could not propose a statement: {err}. Try again, or write the statement yourself",
+            raise errors.OutsideError(
+                f"could not propose a statement: {err}. Try again, or write the statement yourself"
             ) from err
         await asyncio.to_thread(record_costs, costs_of(proposal, goal, body.repos, who))
         return {
