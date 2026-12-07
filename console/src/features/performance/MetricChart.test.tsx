@@ -73,3 +73,15 @@ test("a range over five weeks is charted a week at a time", async () => {
   await screen.findByTestId("metric-dialog");
   expect(asked.some((url) => url.endsWith("bucket=week"))).toBe(true);
 });
+
+test("the chart names its metric and latest value, and offers its numbers as a table", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Cost per task: show it over time" }));
+  const dialog = await screen.findByTestId("metric-dialog");
+  const chart = await within(dialog).findByTestId("metric-chart");
+  expect(chart.getAttribute("aria-label")).toMatch(/^Cost per task each day over the days in view, latest .* average on Nov 23$/);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Show as a table" }));
+  const table = within(dialog).getByRole("table", { name: "Cost per task each day" });
+  expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Day", "Average", "Median", "Tasks"]);
+  expect(within(table).getAllByRole("row")).toHaveLength(5);
+});
