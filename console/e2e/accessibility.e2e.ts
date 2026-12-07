@@ -123,5 +123,8 @@ test("keeps focus in view inside the command palette dialog", async ({ page }) =
   await open(page, "/", "light");
   await page.keyboard.press("Control+k");
   await page.getByRole("dialog").first().waitFor();
+  // The palette takes focus a moment after it is drawn. A Tab pressed before that goes to the page behind it,
+  // which no person can do: they see the palette, then type.
+  await page.waitForFunction(() => document.querySelector("[role=dialog]")?.contains(document.activeElement) ?? false);
   expect(await tabThrough(page), "focus is hidden in the command palette").toEqual([]);
 });
