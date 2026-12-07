@@ -148,7 +148,7 @@ export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepte
 
   return (
     // The card opens its task on a click or Enter; nothing here should, the draft's window included.
-    <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+    <div role="presentation" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
       <Stack gap={4}>
         <Group gap={6}>
           <Button size="compact-xs" variant="light" color="grape" leftSection={<IconSparkles size={12} />} loading={drafting} onClick={() => void draft()}>

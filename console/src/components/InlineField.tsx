@@ -471,7 +471,9 @@ export function InlineField(props: InlineFieldProps) {
         onFocus={() => setHover(true)}
         onBlur={() => setHover(false)}
       >
+        {/* The edit button beside it is the keyboard way in, so this click is a mouse shortcut. */}
         <div
+          role="presentation"
           onClick={start}
           style={{ cursor: props.readOnly ? undefined : "pointer", minWidth: 0 }}
           data-inline-field={props.label}
