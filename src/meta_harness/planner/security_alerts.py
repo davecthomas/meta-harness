@@ -13,11 +13,12 @@ are still read.
 """
 
 import asyncio
+import functools
 import logging
 from typing import Any
 
 from meta_harness import db, fallback, outbound
-from meta_harness.planner import repos
+from meta_harness.planner import filings, repos
 from meta_harness.run_service import provenance
 from meta_harness import code_hosts
 from meta_harness.trackers.base import TrackerError
@@ -94,11 +95,14 @@ async def file_for(repo: str, tracker: Any, events: Any) -> list[str]:
     where = getattr(writer, "scheme", "") or "github"
     filed: list[str] = []
     for alert in new[:MOST]:
-        signed = provenance.Provenance(provenance.ISSUE)
+        key = f"security-alert:{repo.lower()}:{alert['kind']}:{alert['number']}"
+        signed = provenance.Provenance(provenance.ISSUE, filing=filings.mark(key))
         text = await outbound.for_tracker(body(repo, alert), where, outbound.BODY, outbound.FIXED, provenance=signed)
         headed = await outbound.for_tracker(title(alert), where, outbound.TITLE, outbound.FIXED)
         try:
-            made = await writer.create_issue(repo, headed, text, [])
+            made = await filings.once(
+                key, writer, repo, text, functools.partial(writer.create_issue, repo, headed, text, [])
+            )
         except (TrackerError, ValueError) as err:
             log.error(
                 "the security alert %s #%d of %s could not be filed: %s. It is tried again at the next read",

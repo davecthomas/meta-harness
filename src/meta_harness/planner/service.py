@@ -891,6 +891,7 @@ def create_app(
         if config_store.from_database():
             await asyncio.to_thread(add_shipped_configuration, app.state.pool, events)
         await asyncio.to_thread(end_orphaned_approvals)
+        await resume_approvals()
         # The planner's own passes, off wherever the sweeps are (tests). Each is named, and a turn that fails is
         # recorded and logged under its name while the next still runs (meta_harness/passes.py).
         started: list[asyncio.Task | None] = []
@@ -920,7 +921,25 @@ def create_app(
             yield
         finally:
             passes.stop(*started)
+            # Before the database goes: a running approval keeps its claim, and the next planner carries it on.
+            app.state.stop_approvals()
             app.state.pool.close()
+
+    async def resume_approvals() -> None:
+        """Carries on the approvals a stopped planner left, as the people who approved them."""
+        try:
+            resumed = await app.state.resume_approvals()
+        except Exception as err:  # noqa: BLE001 - the claims age out, and approving again carries on
+            log.error(
+                "could not carry on the approvals a stopped planner left: %s. Approve each plan again in %s "
+                "minutes to finish it: the tasks already created are kept",
+                err,
+                plans.APPROVAL_CLAIM_MINUTES,
+                extra={"problem": "outside"},
+            )
+            return
+        for goal_id in resumed:
+            log.info("goal %s: carrying on the approval a stopped planner left", goal_id)
 
     def end_orphaned_approvals() -> None:
         """An approval a stopped planner was running holds its plan until it ages out: it is let go here, and

@@ -10,11 +10,12 @@ comment naming its parts (splits.announce).
 """
 
 import asyncio
+import functools
 from typing import Any
 
 from meta_harness import outbound
 from meta_harness import db
-from meta_harness.planner import assignees, ready, splits, store
+from meta_harness.planner import assignees, filings, ready, splits, store
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.run_service import provenance, writing
 from meta_harness.trackers.base import TrackerError
@@ -81,12 +82,14 @@ async def split_issue(
     try:
         if label:
             await writer.ensure_label(repo, label)
-        # Each part says it came from the goal, and who split it: an operator, or the planner itself.
-        signed = provenance.Provenance(provenance.ISSUE, goal=goal_id, by=who)
         where = getattr(writer, "scheme", "") or ref
         # Each part goes where the original is in the tracker's hierarchy: under its parent, if it has one.
         parent = getattr(await writer.read(ref), "parent", None)
         for title, body in parts:
+            # Each part says it came from the goal, and who split it: an operator, or the planner itself. A
+            # split cut short and asked again with the same part finds the issue it filed (filings.py).
+            key = f"split:{goal_id}:{ref}:{title.strip()}"
+            signed = provenance.Provenance(provenance.ISSUE, goal=goal_id, by=who, filing=filings.mark(key))
             # The part's own words go through the writing pass; its Split from line and provenance are added
             # after, and the whole goes out as composed.
             checked = await outbound.for_tracker(body, where, outbound.BODY, outbound.GENERATED)
@@ -99,7 +102,15 @@ async def split_issue(
             # have edited it since: it is filed as it stands.
             name = await outbound.for_tracker(title.strip(), where, outbound.TITLE, outbound.FIXED)
             under = {"parent": parent} if parent else {}
-            made = await writer.create_issue(repo, name, text, [label] if label else [], **under)
+            made = await filings.once(
+                key,
+                writer,
+                repo,
+                text,
+                functools.partial(writer.create_issue, repo, name, text, [label] if label else [], **under),
+                goal_id,
+                label or None,
+            )
             created.append(made.ref)
             if parent and made.parent != parent:
                 parent_refused(events, goal_id, ref, made.ref, parent)

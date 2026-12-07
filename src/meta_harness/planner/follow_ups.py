@@ -11,11 +11,12 @@ pull request left nothing to file.
 """
 
 import asyncio
+import functools
 import logging
 from typing import Any
 
 from meta_harness import db, outbound
-from meta_harness.planner import splits
+from meta_harness.planner import filings, splits
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.run_service import provenance, writing
 from meta_harness.tasks import reviews
@@ -88,7 +89,10 @@ async def file(goal: dict, tracker: Any, events: Any, errors: list[str]) -> list
                 await asyncio.to_thread(_remember, link["ref"], "")
                 continue
             where = getattr(writer, "scheme", "") or link["ref"]
-            signed = provenance.Provenance(provenance.ISSUE, goal=goal["id"], task=link["task_id"])
+            key = f"follow-ups:{link['ref']}"
+            signed = provenance.Provenance(
+                provenance.ISSUE, goal=goal["id"], task=link["task_id"], filing=filings.mark(key)
+            )
             checked = await outbound.for_tracker(body(pr_url, findings), where, outbound.BODY, outbound.GENERATED)
             if payload := writing.record("issue", outbound.writing_outcomes([checked]), goal_id=goal["id"]):
                 events.emit("writing_checked", payload, actor="planner", tags={"goal_id": goal["id"]})
@@ -96,7 +100,14 @@ async def file(goal: dict, tracker: Any, events: Any, errors: list[str]) -> list
             title = await outbound.for_tracker(
                 f"Follow-ups from: {link['title']}"[:200], where, outbound.TITLE, outbound.FIXED
             )
-            made = await writer.create_issue(link["repo"], title, text, [])
+            made = await filings.once(
+                key,
+                writer,
+                link["repo"],
+                text,
+                functools.partial(writer.create_issue, link["repo"], title, text, []),
+                goal["id"],
+            )
         except (TrackerError, ValueError) as err:
             errors.append(f"{link['ref']}: its follow-ups could not be filed: {err}")
             continue

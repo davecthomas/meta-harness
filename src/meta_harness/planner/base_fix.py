@@ -30,7 +30,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import db, outbound, outside
-from meta_harness.planner import aside, store
+from meta_harness.planner import aside, filings, store
 from meta_harness.said import capped
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.run_service import base_repair, provenance
@@ -308,13 +308,24 @@ async def start(goal: dict, row: dict, tracker: Any, events: Any, who: str) -> s
     # Kept in Muxxy when the goal's tracker carries its own beside it: nobody asked for this in theirs.
     writer = getattr(writer, "own", None) or writer
     where = getattr(writer, "scheme", "") or "github"
-    signed = provenance.Provenance(provenance.ISSUE, goal=goal["id"], by=who)
+    # The fix before it, if any, is in the key: a stronger fix, or one the operator asks for, is a filing of its
+    # own, and a try cut before the row names this one finds it.
+    key = f"base-fix:{goal['id']}:{row['repo'].lower()}:{row['commit_sha']}:{row.get('ref') or ''}"
+    signed = provenance.Provenance(provenance.ISSUE, goal=goal["id"], by=who, filing=filings.mark(key))
     text = await outbound.for_tracker(body(row), where, outbound.BODY, outbound.FIXED, provenance=signed)
     headed = await outbound.for_tracker(title(row), where, outbound.TITLE, outbound.FIXED)
     labels = [goal["label"]] if goal.get("label") else []
     if labels:
         await writer.ensure_label(row["repo"], labels[0])
-    made = await writer.create_issue(row["repo"], headed, text, labels)
+    made = await filings.once(
+        key,
+        writer,
+        row["repo"],
+        text,
+        lambda: writer.create_issue(row["repo"], headed, text, labels),
+        goal["id"],
+        labels[0] if labels else None,
+    )
 
     def keep() -> None:
         with db.session(autocommit=True) as conn:

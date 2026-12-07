@@ -1286,6 +1286,7 @@ def jira_split(monkeypatch):
     monkeypatch.setattr(split_issue.db, "session", lambda *_, **kw: contextlib.nullcontext(None))
     monkeypatch.setattr(split_issue.store, "claim_split", lambda conn, goal_id, ref, failed_task=None: True)
     monkeypatch.setattr(split_issue.store, "record_split", lambda conn, ref, created, reason: recorded.append(created))
+    monkeypatch.setattr(split_issue.filings, "once", lambda key, writer, repo, text, create, *a, **k: create())
 
     async def split(jira: MockJira) -> tuple[list[str], Events]:
         site = Site(site=JIRA_SITE)

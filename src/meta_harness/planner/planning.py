@@ -15,6 +15,7 @@ Only the control plane writes to the code host: the planning run proposes, and t
 """
 
 import asyncio
+import functools
 import logging
 import re
 from typing import Any, Protocol
@@ -30,6 +31,7 @@ from meta_harness.planner import (
     assignees,
     draft_sizes,
     epics,
+    filings,
     planning_spend,
     plans,
     ready,
@@ -814,7 +816,10 @@ async def _epic(goal: dict, plan: dict, writer: Any, who: str, spec: dict[str, A
     ]
     if plan.get("summary"):
         said += ["", "## The plan", "", str(plan["summary"]).strip()]
-    signed = provenance.Provenance(provenance.ISSUE, goal=goal["id"], task=plan.get("task_id") or "", by=who)
+    key = f"epic:{goal['id']}"
+    signed = provenance.Provenance(
+        provenance.ISSUE, goal=goal["id"], task=plan.get("task_id") or "", by=who, filing=filings.mark(key)
+    )
     body = await outbound.for_tracker("\n".join(said), where, outbound.BODY, outbound.GENERATED, provenance=signed)
     title = await outbound.for_tracker(
         # The goal's title went through the writing pass when a model wrote it (drafting.cleaned), and one a
@@ -826,7 +831,7 @@ async def _epic(goal: dict, plan: dict, writer: Any, who: str, spec: dict[str, A
     )
     repo = sorted({d["repo"] for d in plan["drafts"]})[0]
     await writer.ensure_label(repo, label)
-    epic = await create(repo, title, body, [label])
+    epic = await filings.once(key, writer, repo, body, lambda: create(repo, title, body, [label]), goal["id"], label)
     ref = epic.ref or ref_for(epic.repo, epic.number)
     await asyncio.to_thread(epics.keep, goal["id"], ref)
     return ref
@@ -909,12 +914,25 @@ async def approve(
                 text = splits.with_origin(text, origin[draft["draft_id"]])
             # Last, after the writing pass: the issue says which goal's plan, drafted by which planning task and
             # approved by whom, it came from. The lines added here are fixed, so the whole goes out as composed.
-            signed = provenance.Provenance(provenance.ISSUE, goal=goal["id"], task=plan.get("task_id") or "", by=who)
+            # Its filing's key names the plan version and the draft: an approval cut between the tracker's answer
+            # and the note below finds the issue by it, and files none twice (filings.py).
+            key = f"plan:{goal['id']}:{plan['version']}:{draft['draft_id']}"
+            signed = provenance.Provenance(
+                provenance.ISSUE, goal=goal["id"], task=plan.get("task_id") or "", by=who, filing=filings.mark(key)
+            )
             text = await outbound.for_tracker(text, where, outbound.BODY, outbound.FIXED, provenance=signed)
             # The title had its writing pass when the plan was saved (plain_plan), and a person may have edited
             # it since: it is filed as it stands.
             title = await outbound.for_tracker(draft["title"], where, outbound.TITLE, outbound.FIXED)
-            issue = await writer.create_issue(draft["repo"], title, text, labels, **under)
+            issue = await filings.once(
+                key,
+                writer,
+                draft["repo"],
+                text,
+                functools.partial(writer.create_issue, draft["repo"], title, text, labels, **under),
+                goal["id"],
+                label,
+            )
             ref = issue.ref or ref_for(draft["repo"], issue.number)
             created[draft["draft_id"]] = ref
             if parent and getattr(issue, "parent", None) != parent:

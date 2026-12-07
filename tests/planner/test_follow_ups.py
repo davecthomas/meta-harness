@@ -90,6 +90,8 @@ def world(monkeypatch):
     monkeypatch.setattr(follow_ups.outbound, "for_tracker", passed)
     monkeypatch.setattr(follow_ups.outbound, "writing_outcomes", lambda checked: [])
     monkeypatch.setattr(follow_ups.writing, "record", lambda *a, **k: None)
+    # No database here: each filing is made at once (filings.py has its own tests).
+    monkeypatch.setattr(follow_ups.filings, "once", lambda key, writer, repo, text, create, *a, **k: create())
     return remembered
 
 
