@@ -7,6 +7,7 @@ fails only while the new commit is checked out, as a service whose new code cann
 """
 
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -164,6 +165,17 @@ def test_an_update_applies_migrations_beside_the_running_services_and_a_stop_nev
         assert "TimeoutStopSec=15" in text, f"mh-{unit} could hold a deploy for systemd's 90 seconds"
     cli = (ROOT / "src" / "meta_harness" / "cli.py").read_text()
     assert cli.count("uvicorn.run(") == cli.count("**SERVE") == 5
+
+
+def test_every_return_in_the_update_says_its_status():
+    """The rollback runs as the ERR trap. In bash 5, a bare return in a function it calls gives back the status from
+    before the trap, so a healthy service reads as down. The bash 3.2 on a Mac does not, so its tests pass."""
+    bare = [
+        n
+        for n, line in enumerate(SERVICES.read_text().splitlines(), 1)
+        if re.search(r"(^|[;&|{ ])return\s*($|;|\})", line.split("#")[0])
+    ]
+    assert not bare, f"deploy/vm/services.sh lines {bare}: write return $? or return 0"
 
 
 def test_a_service_that_fails_its_health_check_rolls_the_update_back(tmp_path):

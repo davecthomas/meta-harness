@@ -65,7 +65,7 @@ healthy() {
   for _ in $(seq 1 "$HEALTH_TRIES"); do
     if systemctl is-active -q "$1" && { [ -z "${2:-}" ] || curl -fs "http://127.0.0.1:$2/health" >/dev/null; }; then
       [ "$1" != mh-worker ] || worker_polls
-      return
+      return $?
     fi
     sleep 1
   done
@@ -551,7 +551,7 @@ rollback_gateway() {
     systemctl enable -q mh-gateway || true
     systemctl start mh-gateway
     healthy mh-gateway "$GATEWAY_PORT"
-    return
+    return $?
   fi
   if [ -n "$GATEWAY_OLD_SLOT" ] && systemctl is-active -q "mh-gateway@$GATEWAY_OLD_SLOT"; then
     # The swap failed before it stopped the serving slot, which serves on.
