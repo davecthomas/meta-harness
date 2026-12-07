@@ -1633,6 +1633,24 @@ async def _required(request: ChecksRequest) -> list[str]:
         return []
 
 
+# How often a wait for checks looks whether its worker is stopping (_poll_pause).
+STOP_LOOK_SECONDS = 1.0
+
+
+async def _poll_pause() -> None:
+    """The pause between two reads of a wait for checks. A stopping worker ends the wait at once: the wait has
+    heartbeat what it waited, so its next attempt, on the new worker, takes it up there (workflows.RESUMES)."""
+    waited = 0.0
+    while True:
+        if activity.is_worker_shutdown():
+            raise ApplicationError("Worker is shutting down", type="WorkerShutdown")
+        if waited >= CHECKS_POLL_SECONDS:
+            return
+        step = min(STOP_LOOK_SECONDS, CHECKS_POLL_SECONDS - waited)
+        await asyncio.sleep(step)
+        waited += step
+
+
 @activity.defn
 async def wait_checks(request: ChecksRequest) -> ChecksResult:
     """Waits until every check on the head commit has completed, and says how they ended."""
@@ -1657,20 +1675,20 @@ async def wait_checks(request: ChecksRequest) -> ChecksResult:
             if await _rerun_flaky(request, runs):
                 rerun_at, restarted = waited, False
                 activity.heartbeat(waited)
-                await asyncio.sleep(CHECKS_POLL_SECONDS)
+                await _poll_pause()
                 waited += CHECKS_POLL_SECONDS
                 continue
         if rerun_at is not None and not restarted and not pending and waited - rerun_at < RERUN_SHOWS_SECONDS:
             # The re-run's jobs have not appeared yet: the old failures are still the newest the host shows.
             activity.heartbeat(waited)
-            await asyncio.sleep(CHECKS_POLL_SECONDS)
+            await _poll_pause()
             waited += CHECKS_POLL_SECONDS
             continue
         settled = (runs and not pending) or (not runs and waited >= NO_CHECKS_SECONDS)
         if settled and waited < SUITES_WAIT_SECONDS and await _suites_pending(request):
             # A workflow is queued and none of its jobs is a check yet: what is listed is not all there will be.
             activity.heartbeat(waited)
-            await asyncio.sleep(CHECKS_POLL_SECONDS)
+            await _poll_pause()
             waited += CHECKS_POLL_SECONDS
             continue
         if settled and waited < SUITES_WAIT_SECONDS and code_hosts.checks_state(runs, required).missing:
@@ -1678,7 +1696,7 @@ async def wait_checks(request: ChecksRequest) -> ChecksResult:
             # is, as in a GitHub Actions outage when only another app's check reports. Past the wait the merge is
             # refused for it, and the Task Manager waits out the outage or starts the checks again.
             activity.heartbeat(waited)
-            await asyncio.sleep(CHECKS_POLL_SECONDS)
+            await _poll_pause()
             waited += CHECKS_POLL_SECONDS
             continue
         if runs and not pending:
@@ -1690,7 +1708,7 @@ async def wait_checks(request: ChecksRequest) -> ChecksResult:
             result = ChecksResult(state="none")
             break
         activity.heartbeat(waited)
-        await asyncio.sleep(CHECKS_POLL_SECONDS)
+        await _poll_pause()
         waited += CHECKS_POLL_SECONDS
     if request.task_id:
         events.emit(
@@ -1762,7 +1780,7 @@ async def wait_merge_checks(request: MergeChecksRequest) -> ChecksResult:
             result = ChecksResult(state="pending", failed=[FailedCheck(name, "still running") for name in pending])
             break
         activity.heartbeat(waited)
-        await asyncio.sleep(CHECKS_POLL_SECONDS)
+        await _poll_pause()
         waited += CHECKS_POLL_SECONDS
     if request.task_id:
         # The repo's deploy check as the task's goal's owner set it, else the registry's.

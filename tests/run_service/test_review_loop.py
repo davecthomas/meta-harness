@@ -135,6 +135,9 @@ class Script:
     worker_restarts: int = 0
     # How many times the worker stops under the loop's wait for checks, as a deploy does.
     loop_restarts: int = 0
+    # How many times the worker stops under prepare, as a deploy stops it.
+    prepare_restarts: int = 0
+    prepared_times: int = 0
     base: list[str] = field(default_factory=list)
     base_asked: list[BaseRepairRequest] = field(default_factory=list)
     # The follow-ups each review after the first is found to have, in order (finding indexes). None left: none.
@@ -172,6 +175,11 @@ class Script:
     def activities(self):
         @activity.defn(name="prepare")
         async def prepare(request: RunTaskInput) -> PreparedRun:
+            self.prepared_times += 1
+            if self.prepare_restarts > 0:
+                self.prepare_restarts -= 1
+                # As a worker's stop ends an activity: retryable, so Temporal's retries would spend its tries.
+                raise ApplicationError("Worker is shutting down", type="WorkerShutdown")
             return PreparedRun(
                 template="repo-task-v1",
                 prompt="task",
@@ -991,6 +999,30 @@ async def test_a_review_loop_the_workers_restart_stops_goes_on_where_it_was_and_
     assert _kinds(result).count("review") == 1, "one review round, not one for each restart"
 
 
+async def test_an_activity_a_deploy_stopped_runs_again_and_spends_no_try_of_the_task(env):
+    """A deploy restarts the worker on every merge. An activity it cut short runs again once the worker is back,
+    and the task goes on as if nothing happened (docs/specs/deploys-disrupt-no-work.md)."""
+    script = Script(verdicts=[CLEAN], prepare_restarts=2, auto_merge=True)
+
+    result = await _run(env, script, goal_id="g-1")
+
+    assert result.outcome == "merged", result.outcome_reason
+    assert script.prepared_times == 3, "prepared again after each stop"
+    assert _kinds(result) == ["standard", "review"], "one attempt, as with no deploy"
+
+
+async def test_an_activity_a_worker_keeps_stopping_under_fails_in_the_end(env):
+    from temporalio.client import WorkflowFailureError
+
+    script = Script(verdicts=[CLEAN], prepare_restarts=50)
+
+    with pytest.raises(WorkflowFailureError) as failure:
+        await _run(env, script)
+
+    assert failure.value.cause.cause.type == "WorkerShutdown"
+    assert script.prepared_times == 6, "the activity and five more tries of it"
+
+
 async def test_a_worker_that_keeps_stopping_under_the_review_loop_ends_it_as_before(env):
     script = Script(verdicts=[CLEAN], loop_restarts=50)
 
@@ -1183,3 +1215,24 @@ async def test_a_run_that_changes_nothing_fails_as_before_with_no_other_model_to
     with pytest.raises(WorkflowFailureError):
         await _run(env, unreviewed, review=False)
     assert len(unreviewed.runs) == 1, "a task that asked for no review gets no check either"
+
+
+async def test_a_wait_for_checks_hands_over_as_soon_as_its_worker_stops(monkeypatch):
+    """A deploy's drain would hold the worker for the whole wait: the wait ends at once and its next attempt, on the
+    new worker, takes it up where it was (its heartbeat)."""
+    import asyncio
+
+    from temporalio.exceptions import ApplicationError as Failed
+    from temporalio.testing import ActivityEnvironment
+
+    from meta_harness.run_service import activities
+
+    monkeypatch.setattr(activities, "CHECKS_POLL_SECONDS", 3600)
+    env = ActivityEnvironment()
+    pausing = asyncio.ensure_future(env.run(activities._poll_pause))
+    await asyncio.sleep(0.05)
+    env.worker_shutdown()
+
+    with pytest.raises(Failed) as stopped:
+        await asyncio.wait_for(pausing, 5)
+    assert stopped.value.type == "WorkerShutdown" and not stopped.value.non_retryable
