@@ -3,13 +3,14 @@ import { CostExplorer } from "../performance/PerformancePage";
 import { Alert, Anchor, Code, Paper, SimpleGrid, Stack, Table, Tabs, Text, Title } from "@mantine/core";
 import { Decisions } from "./Decisions";
 import { api, type MhEvent } from "../../api";
-import { DataTable, ErrorAlert, Facts, PageHeader, when } from "../../components/ui";
+import { DataTable, ErrorAlert, Facts, PageHeader, when, usePageTitle } from "../../components/ui";
 import { Details } from "../../components/Said";
 import { errorText } from "../../components/ReadFailed";
 
 const REPO_URL = "https://github.com/davecthomas/meta-harness";
 
 export function DeploysPage() {
+  usePageTitle("Deploys");
   const [deployed, setDeployed] = useState<{ version: string; commit: string | null; revision: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -36,6 +37,7 @@ export function DeploysPage() {
 const AUDITED = ["config_changed", "kill_switch_changed", "user_invited", "user_role_changed", "user_deprovisioned"];
 
 export function AuditPage() {
+  usePageTitle("Audit");
   const [view, setView] = useState("changes");
   const [events, setEvents] = useState<MhEvent[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -85,6 +87,7 @@ export function describeAudit(e: MhEvent): string {
 }
 
 export function CloudPage() {
+  usePageTitle("Google Cloud");
   // Where the deployment runs, as the edge reports it (deploy/environment.json, through the release stack).
   const [where, setWhere] = useState<{ project: string; region: string | null; zone: string | null } | null>(null);
   useEffect(() => {
@@ -121,7 +124,7 @@ export function CloudPage() {
       </SimpleGrid>
       {/* What the deployment's Google Cloud bill comes to: the deployment's cost, not any user's work, so it is
           here and not on Performance. */}
-      <Title order={3} mt="xl" mb="md">Cloud costs</Title>
+      <Title order={2} size="h3" mt="xl" mb="md">Cloud costs</Title>
       <CostExplorer fixed="cloud" />
     </>
   );

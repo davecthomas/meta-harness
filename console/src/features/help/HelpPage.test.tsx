@@ -44,7 +44,7 @@ afterEach(() => {
 test("Help is one page in the order a new user needs it, with the sysadmin's topics last", () => {
   show("/help");
 
-  const titles = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
+  const titles = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
   expect(titles).toEqual(TOPICS.map((t) => t.title));
   expect(titles.slice(0, 6)).toEqual(["What Muxxy is for", "First principles", "What Muxxy does", "Set up your account", "Where issues come from", "Create a goal"]);
   const first = titles.findIndex((title) => title?.startsWith("For the sysadmin"));
@@ -91,7 +91,7 @@ test("every link into Help from the rest of the console leads to a topic", () =>
 test("How I decide opens where Help says what the Task Manager does", () => {
   show("/help#stuck-tasks");
   const section = document.getElementById("stuck-tasks")!;
-  expect(within(section).getAllByRole("heading", { level: 4 })[0].textContent).toBe("What the Task Manager does");
+  expect(within(section).getAllByRole("heading", { level: 3 })[0].textContent).toBe("What the Task Manager does");
 });
 
 test("a link to another topic goes there, and pressing it again goes there again", () => {

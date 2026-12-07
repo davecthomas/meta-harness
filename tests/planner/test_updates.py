@@ -117,10 +117,13 @@ def test_an_update_is_written_once_for_a_state_and_again_when_the_goal_moves(wor
     ), "a plan still being drafted cannot be approved, so nothing about it is asked"
     found, before = writer.calls[0]
     assert before is None and found["goal"]["status"] == "planning" and found["plan"]["planning_task"] == "queued"
-    assert (
-        "goal_update_written",
-        {"goal_id": goal["id"], "number": 1, "model": "claude:test-model", "usd_cost": "0.0021"},
-    ) in events.events
+    [written] = [p for t, p in events.events if t == "goal_update_written"]
+    assert {k: written[k] for k in ("goal_id", "number", "model", "usd_cost")} == {
+        "goal_id": goal["id"],
+        "number": 1,
+        "model": "claude:test-model",
+        "usd_cost": "0.0021",
+    }
     assert _write(goal, tasks, events, writer) is None, "nothing moved: nothing is written, and nothing spent"
     assert len(writer.calls) == 1
 
@@ -146,7 +149,7 @@ def test_an_updates_words_go_through_the_writing_pass_before_a_person_reads_them
     goal = _feature(client)
     seen: list[str] = []
 
-    async def check_all(texts, transport=None):
+    async def check_all(texts, transport=None, **how):
         seen.extend(texts)
         plain = "The plan is ready."
         return [

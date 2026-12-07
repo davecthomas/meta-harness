@@ -260,7 +260,7 @@ async def write(system: str, prompt: str, transport: httpx.AsyncBaseTransport | 
     text = str(result["data"].get("narrative") or "").strip()
     if not text:
         raise NarrativeError("the model wrote nothing")
-    where = outbound.Context(outbound.OWN, outbound.COMMENT, outbound.GENERATED)
+    where = outbound.for_console()
     return str(await outbound.prepare(text, where)), str(config["model"]), str(result.get("usd_cost") or "0")
 
 

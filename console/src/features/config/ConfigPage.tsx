@@ -8,7 +8,7 @@ import { api, ApiError, type ConfigKind, type ConfigSummary, type ConfigVersion 
 import { useAdmin } from "../../components/Role";
 import { SideScroll } from "../../components/SideScroll";
 import { useUnsavedChanges } from "../../components/UnsavedChanges";
-import { DataTable, ErrorAlert, PageHeader, SectionTitle, when } from "../../components/ui";
+import { DataTable, ErrorAlert, PageHeader, SectionTitle, when, usePageTitle } from "../../components/ui";
 import { TaskPolicyView, type Staging } from "./ConfigViews";
 import { PlanningView } from "./PlanningView";
 import { SystemHealthView } from "./SystemHealthView";
@@ -28,6 +28,7 @@ const ORIGIN_COLORS: Record<string, string> = { seed: "gray", edit: "indigo", ro
 // reviewed as a diff and saved together as one version (refused with every reason, each beside its value,
 // when the service would refuse it). The version history makes any version active again.
 export function ConfigPage() {
+  usePageTitle("Configuration");
   const [params, setParams] = useSearchParams();
   const [kinds, setKinds] = useState<ConfigSummary[] | null>(null);
   const [source, setSource] = useState<"db" | "file">("db");
@@ -54,7 +55,7 @@ export function ConfigPage() {
 
   // The repositories' settings are on the Repos page, with everything else about a repo: the old address goes there.
   if (kind === "repos") return <Navigate to="/repos?tab=settings" replace />;
-  if (!kinds) return error ? <ErrorAlert error={error} /> : <Center h={240}><Loader /></Center>;
+  if (!kinds) return error ? <><PageHeader title="Configuration" /><ErrorAlert error={error} /></> : <Center h={240}><Loader /></Center>;
   const shown = kinds.some((k) => tabbed(k) && k.kind === kind) ? kind : kinds.find(tabbed)?.kind ?? null;
   return (
     <>

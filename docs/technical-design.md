@@ -1762,6 +1762,21 @@ it closes the task. Closing it without a merge cancels the task.
 - **Posting:** text for trackers and code hosts goes through `outbound.prepare`. Adapters accept only its `Checked`
   result (`outbound/__init__.py`). If credential redaction fails, nothing is posted. If another stage fails, such as
   the writing pass, the text continues unchanged (`run_service/writing.py`).
+- **One skill per text:** the writing pass cleans each text with one locked skill, chosen by who reads it
+  (`run_service/writing.py`). An engineer's text (an issue, a pull request, a review, a comment) runs no-ai-slop2:
+  its scanner decides with no model whether the text needs it, and the model runs the skill on the findings. An
+  operator's text, on Muxxy's own pages, runs speak-simply in the operator's tone (`voice.tone`), which the skill's
+  own Reader and tone section describes. A title or a name runs no-ai-slop2 whoever reads it. The model gets the
+  skill's own file. The pass drops a rewrite that loses a fact; a failed call, or one that leaves findings, gets one
+  more try. `writing_pass.daily_max_usd` caps a day's rewrites.
+- **Model-written text:** every text a model writes for people goes through the writing pass where Muxxy receives
+  it, so each page and post shows the same words. That covers titles, which stay on one line. It also covers goal
+  drafts and titles, a planning run's tasks, summary and gaps, plan fix suggestions and review summaries, split
+  parts, Fix with AI's outcome, task short names, the supervisor's reading of a failure, and new AGENTS.md rules.
+  Text for Muxxy's own pages goes through `outbound.plain`; a text the pass leaves nothing of shows as written. A
+  commit's subject is its pull request's prepared title. The Reviews tab shows each round's words as the pull
+  request does, from the round's `writing_checked` record. `tests/outbound/test_model_text_cleaned.py` fails a
+  module that calls a model and sends nothing through the pass.
 - **Credential redaction:** it's off unless `credential_redaction` is `true`, or the text's `Context` sets `redact`,
   as System health's issues do, since a log message can hold a token. If the policy can't be read, Muxxy uses
   the last value it read. If it never read one, redaction is on. Muxxy logs each credential's type, never its value.
@@ -2438,6 +2453,11 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
 
 - **Needs:** use only `GET /v1/needs`, through `needsYou.ts` and `NeedButton`. Define needs in `planner/actions.py`.
   Call `reloadNeeds()` after an action that can change needs.
+- **Headings and titles:** every page draws one `h1`, with `PageHeader`, and its sections use `h2` and their parts
+  `h3`, with no level skipped. A page without `PageHeader` still draws its own `h1`. Each page sets its tab title with
+  `usePageTitle` (`components/ui.tsx`): "Tasks · Muxxy" for a list, "<name> · Goal · Muxxy" or "<name> · Task · Muxxy"
+  for one goal or task. `console/src/everyRoute.test.tsx` fails a route in the route table with no `h1`, two, a skipped
+  level, or the title "Muxxy" alone.
 - **Choices:** if a service can list valid values, offer that list and refuse unknown names. Mark saved values that no
   longer match. If the list can't be read, say why and allow typing.
 - **Updates:** use the shared signals, so every part that shows the work changes together (`goals/goalSync.ts`).
@@ -2773,7 +2793,7 @@ name used more than once in the code has its module beside it.
 |---|---|---|
 | `Checked` | `str` | Marks text that came through `prepare`, with its context. |
 | `Context` (`outbound/__init__.py`) | none (dataclass) | Tells stages a text's destination, kind, source and provenance. |
-| `Deslop` | `Stage` | Runs the writing pass on model-written text, except titles. |
+| `Deslop` | `Stage` | Runs the writing pass on model-written text, titles included. |
 | `Fit` | `Stage` | Cuts text to the destination's limit. |
 | `Inert` | `Stage` | Stops GitHub mentions and issue-closing references from acting. |
 | `Redact` | `Stage` | Redacts credentials when the task policy turns redaction on, or the text's `Context` asks. |

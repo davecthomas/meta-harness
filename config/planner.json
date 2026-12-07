@@ -41,6 +41,8 @@
   "writing_pass": {
     "skill": "no-ai-slop2",
     "scanner": "no-ai-slop-scan.py",
+    "plain_skill": "speak-simply",
+    "daily_max_usd": "20.00",
     "rules": "WRITING-RULES.md",
     "names": [
       "harness",

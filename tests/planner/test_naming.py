@@ -138,3 +138,23 @@ def test_a_goals_owners_keys_pay_for_naming_its_tasks(monkeypatch):
     assert sorted(paid, key=str) == sorted([None, "ana@example.com"], key=str), (
         "the owner for their goal, nobody for a task of no goal"
     )
+
+
+def test_a_short_name_goes_through_the_writing_pass_like_a_title(monkeypatch):
+    from meta_harness.run_service import writing
+
+    monkeypatch.setenv("GATEWAY_URL", "http://gateway")
+    monkeypatch.setenv("GATEWAY_API_KEY", "k")
+    monkeypatch.setattr(naming.updates, "settings", lambda: {"model": "claude:test-model"})
+
+    async def check_all(texts, transport=None, **how):
+        return [writing.Outcome(text=t.replace("Robust ", ""), before=t, kept=True) for t in texts]
+
+    monkeypatch.setattr(writing, "check_all", check_all)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        data = {"names": [{"id": "t-1", "name": "Robust hint contrast"}]}
+        return httpx.Response(200, json={"finish_reason": "complete", "data": data, "usd_cost": "0"})
+
+    names, _, _ = asyncio.run(naming.write([_task("t-1")], [], httpx.MockTransport(handler)))
+    assert names == {"t-1": "hint contrast"}

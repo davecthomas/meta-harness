@@ -118,7 +118,6 @@ async def test_plain_text_is_posted_as_it_is_with_no_model_call():
 @pytest.mark.parametrize(
     ("answer", "status", "reason"),
     [
-        (SLOPPY.replace("robust and ", ""), 200, "still has"),
         (PLAIN.replace("`save()`", "the save function"), 200, "lost a code span"),
         (None, 503, "answered 503"),
         ("", 200, "wrote nothing"),
@@ -128,6 +127,16 @@ async def test_a_rewrite_that_fails_its_checks_is_dropped_and_the_original_is_po
     outcome = await writing.check(SLOPPY, _gateway(answer, status))
 
     assert outcome.text == SLOPPY and not outcome.kept and reason in outcome.reason
+
+
+async def test_a_rewrite_with_fewer_findings_is_kept_and_says_what_it_still_has():
+    asked: list = []
+    better = SLOPPY.replace("robust and ", "")
+
+    outcome = await writing.check(SLOPPY, _gateway(better, asked=asked))
+
+    assert outcome.kept and outcome.text == better.strip() and "still has" in outcome.reason
+    assert len(asked) == writing.TRIES, "a rewrite with findings left gets one more try"
 
 
 def test_a_long_sentence_finding_quotes_its_sentence_to_the_model_that_rewrites_it():
@@ -151,7 +160,7 @@ def test_a_long_sentence_finding_quotes_its_sentence_to_the_model_that_rewrites_
     # A finding whose line or count matches no sentence is still listed, without one.
     stray = [{"line": 99, "match": "sentence of 40 words"}, {"line": 1, "match": "sentence of 90 words"}]
     assert writing.long_sentences(text, stray) == {}
-    assert "25 words" in writing.REWRITE_SYSTEM_PROMPT
+    assert "25 words" in writing.SCANNED
 
 
 def test_the_scanner_is_the_shipped_file_and_runs_with_none_of_this_process_environment(monkeypatch):
@@ -212,6 +221,9 @@ def test_the_settings_are_checked_and_a_bad_one_is_named(monkeypatch):
         ("max_response_tokens", 0),
         ("names", "harness"),
         ("names", [""]),
+        ("plain_skill", ""),
+        ("daily_max_usd", None),
+        ("daily_max_usd", "0"),
     ):
         monkeypatch.setattr(writing, "settings", lambda key=key, bad=bad: {**good, key: bad})
         with pytest.raises(RuntimeError, match=f"writing_pass.{key}"):
@@ -227,7 +239,7 @@ def passed(monkeypatch):
     emitted: list = []
     check_all = writing.check_all
 
-    async def with_gateway(texts, transport=None):
+    async def with_gateway(texts, transport=None, **how):
         return await check_all(texts, _gateway(PLAIN))
 
     monkeypatch.setattr(writing, "check_all", with_gateway)
@@ -401,3 +413,76 @@ def test_the_limit_is_spent_only_when_one_is_set_and_the_day_has_reached_it(monk
     for limit, spent in ((None, False), ("2.00", False), ("1.50", True)):
         monkeypatch.setattr(writing, "settings", lambda limit=limit: {**base, "daily_max_usd": limit})
         assert writing.limit_spent() is spent
+
+
+# --- One skill per text, chosen by who reads it ------------------------------------------------------------
+
+
+def test_each_reader_gets_one_skill_and_a_title_always_gets_the_writing_skill():
+    config = writing.settings()
+    assert writing.skill_for(writing.ENGINEER, short=False) == config["skill"] == "no-ai-slop2"
+    assert writing.skill_for(writing.OPERATOR, short=False) == config["plain_skill"] == "speak-simply"
+    assert writing.skill_for(writing.OPERATOR, short=True) == "no-ai-slop2"
+
+
+def test_the_model_runs_the_shipped_skills_own_file_never_a_prompt_written_here():
+    for reader, short, skill in (
+        (writing.ENGINEER, False, "no-ai-slop2"),
+        (writing.OPERATOR, False, "speak-simply"),
+        (writing.OPERATOR, True, "no-ai-slop2"),
+    ):
+        prompt = writing.system_prompt(reader, short)
+        shipped = (skills.skills_dir() / skill / "SKILL.md").read_text(encoding="utf-8")
+        body = shipped.split("---\n", 2)[2].strip()
+        assert f'<skill name="{skill}">\n{body}\n</skill>' in prompt
+        assert ("Tone:" in prompt) == (skill == "speak-simply"), "only the plain-language skill takes a tone"
+        assert (writing.SHORT in prompt) == short
+
+
+async def test_an_operators_text_is_rewritten_in_their_tone_with_no_scan_to_decide(monkeypatch):
+    asked: list = []
+    monkeypatch.setattr(writing, "tone", lambda: "casual")
+    monkeypatch.setattr(writing, "scanner_source", lambda: (_ for _ in ()).throw(AssertionError("no scan")))
+
+    outcome = await writing.check(
+        PLAIN, _gateway(PLAIN.replace("The fix", "I fixed it so"), asked=asked), reader=writing.OPERATOR
+    )
+
+    assert outcome.kept and outcome.skill == "speak-simply" and outcome.text.startswith("## Summary\n\nI fixed it so")
+    [sent] = asked
+    assert "Tone: casual." in sent["system_prompt"] and '<skill name="speak-simply">' in sent["system_prompt"]
+    assert "--- findings ---" not in sent["prompt"] and PLAIN.strip() in sent["prompt"]
+
+
+async def test_an_engineers_text_gets_the_scan_findings_and_candidates_with_the_writing_skill():
+    asked: list = []
+
+    outcome = await writing.check(SLOPPY, _gateway(PLAIN, asked=asked))
+
+    assert outcome.kept and outcome.skill == "no-ai-slop2"
+    [sent] = asked
+    assert '<skill name="no-ai-slop2">' in sent["system_prompt"] and "Tone:" not in sent["system_prompt"]
+    assert "--- findings ---" in sent["prompt"] and "rich tapestry" in sent["prompt"]
+
+
+async def test_a_failed_call_is_tried_once_more_and_the_second_answer_is_kept():
+    answers = [httpx.Response(503, text="busy"), None]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        answer = answers.pop(0)
+        return answer or httpx.Response(
+            200, json={"finish_reason": "complete", "data": {"text": PLAIN}, "usd_cost": "0.002"}
+        )
+
+    outcome = await writing.check(SLOPPY, httpx.MockTransport(handler))
+
+    assert outcome.kept and outcome.text == PLAIN.strip() and answers == []
+
+
+def test_a_text_says_who_reads_it_and_the_console_is_an_operators():
+    from meta_harness import outbound
+
+    assert outbound.for_console().reader == outbound.OPERATOR
+    assert outbound.Context(outbound.GITHUB).reader == outbound.ENGINEER
+    with pytest.raises(ValueError, match="reader"):
+        outbound.Context(outbound.GITHUB, reader="robot")
