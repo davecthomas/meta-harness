@@ -7,7 +7,7 @@ import pytest
 import uvicorn
 from fastapi.testclient import TestClient
 
-from meta_harness import db, migrations
+from meta_harness import db, migrations, remote
 from meta_harness.events import store
 from meta_harness.events.client import EventClient, new_event
 from meta_harness.events.service import create_app
@@ -218,7 +218,7 @@ def test_a_refused_batch_is_dropped_with_what_to_do_and_later_events_still_go(mo
         return httpx.Response(status, json={"detail": "unknown API key"} if status == 401 else {"positions": [1]})
 
     made = EventClient("http://events.test", source="test")
-    made.http = httpx.Client(base_url="http://events.test", transport=httpx.MockTransport(handle))
+    made.http = remote.connect_sync("events", "http://events.test", transport=httpx.MockTransport(handle))
 
     with caplog.at_level("ERROR", logger=events_client.log.name):
         made.emit("debug_ping", {"n": 1})

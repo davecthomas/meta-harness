@@ -15,7 +15,8 @@ are the retry transport's (retrying.py), which every `Remote` is built on.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+import math
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -87,6 +88,11 @@ def _detail(response: httpx.Response) -> str:
     return response.text.strip()
 
 
+def _quiet(timeout: httpx.Timeout, quiet: float) -> httpx.Timeout:
+    """The client's timeout, with a stream allowed to send nothing for `quiet` seconds."""
+    return httpx.Timeout(timeout.connect, read=None if math.isinf(quiet) else quiet)
+
+
 def _data(system: str, response: httpx.Response) -> Any:
     where = f"{response.request.method} {response.request.url.path}"
     if response.status_code >= 400:
@@ -131,7 +137,8 @@ class Remote:
     async def lines(self, path: str, quiet: float | None = None, **kwargs: Any) -> AsyncIterator[str]:
         """A streamed answer to a GET, line by line, from a system that sends events as they happen.
 
-        quiet: how many seconds the stream may send nothing before it counts as lost.
+        quiet: how many seconds the stream may send nothing before it counts as lost; `math.inf` for a stream
+            that may stay quiet for as long as it likes.
 
         Raises:
             Refused: The system answered 400 or above.
@@ -139,7 +146,7 @@ class Remote:
         """
         where = f"GET {httpx.URL(path).path}"
         if quiet is not None:
-            kwargs["timeout"] = httpx.Timeout(self.http.timeout.connect, read=quiet)
+            kwargs["timeout"] = _quiet(self.http.timeout, quiet)
         try:
             async with self.http.stream("GET", path, **kwargs) as stream:
                 if stream.status_code >= 400:
@@ -189,6 +196,20 @@ class SyncRemote:
         except httpx.HTTPError as err:
             raise Unreachable(self.system, f"{method} {httpx.URL(path).path}") from err
         return _data(self.system, response)
+
+    def lines(self, path: str, quiet: float | None = None, **kwargs: Any) -> Iterator[str]:
+        """A streamed answer to a GET, line by line, as `Remote.lines`."""
+        where = f"GET {httpx.URL(path).path}"
+        if quiet is not None:
+            kwargs["timeout"] = _quiet(self.http.timeout, quiet)
+        try:
+            with self.http.stream("GET", path, **kwargs) as stream:
+                if stream.status_code >= 400:
+                    stream.read()
+                    raise Refused(self.system, where, stream.status_code, _detail(stream))
+                yield from stream.iter_lines()
+        except httpx.HTTPError as err:
+            raise Unreachable(self.system, where) from err
 
     def get(self, path: str, **kwargs: Any) -> Any:
         return self.call("GET", path, **kwargs)
