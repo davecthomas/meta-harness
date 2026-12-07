@@ -268,6 +268,7 @@ def connect(
     timeout: float | None = None,
     policy: retrying.Policy | None = None,
     proxy: str | None = None,
+    follow_redirects: bool = False,
 ) -> Remote:
     """A `Remote` for one system.
 
@@ -275,6 +276,7 @@ def connect(
         token, a connection's host, a run's address.
     transport: a test's stand-in for the network.
     proxy: the proxy every call goes through, for a system reached only by one, such as a run's sandbox.
+    follow_redirects: for an answer the system keeps at another address, such as a stored log.
     repeat: says a request that may have been acted on is harmless to send again (retrying.always for a read
         sent as a POST).
     timeout, policy: for the one call that differs from its system's row, such as a long model call.
@@ -286,6 +288,7 @@ def connect(
         transport=retrying.async_transport(transport, policy or row.policy, repeat or retrying.never),
         base_url=base_url.rstrip("/"),
         headers=auth or {},
+        follow_redirects=follow_redirects,
         **row.client_options(timeout),
     )
     return Remote(system, http)

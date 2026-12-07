@@ -10,14 +10,12 @@ from meta_harness import errors, remote, retrying
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "meta_harness"
 BUILDS = re.compile(r"\bhttpx\.(Async)?Client\(")
-# Files that still build an httpx client themselves. The list only shrinks: a caller moves to remote.connect, and
-# a new caller starts there. The gateway's callers move with AI services, GitHub's with the code host, and a
-# sibling service's with the service clients (docs/specs/service-classes.md).
-NOT_MOVED = {
-    "edge/app.py",
-    "github_user.py",
-    "run_service/code_host.py",
-    "run_service/sandbox.py",
+# The two clients with loops of their own (docs/specs/service-classes/04-outbound-http.md): the edge passes a
+# browser's request through to a service and streams the answer back as it comes, and the sandbox asks a harness
+# server that is still starting until it answers. Every other caller is on remote.connect.
+OWN_LOOPS = {
+    "edge/app.py": 1,
+    "run_service/sandbox.py": 1,
 }
 
 
@@ -93,13 +91,11 @@ def test_code_that_does_not_await_calls_the_same_way():
 
 def test_only_remote_builds_an_http_client():
     found = {
-        str(path.relative_to(SRC))
+        str(path.relative_to(SRC)): len(BUILDS.findall(path.read_text(encoding="utf-8")))
         for path in SRC.rglob("*.py")
         if path.name != "remote.py" and BUILDS.search(path.read_text(encoding="utf-8"))
     }
-    added = sorted(found - NOT_MOVED)
-    assert not added, f"call the system through meta_harness.remote.connect: {added}"
-    assert not sorted(NOT_MOVED - found), "take what has moved out of NOT_MOVED"
+    assert found == OWN_LOOPS, "call the system through meta_harness.remote.connect"
 
 
 async def test_a_call_whose_status_is_part_of_the_answer_gives_both():

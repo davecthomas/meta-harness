@@ -46,7 +46,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from meta_harness import acting, local_repos, outbound, retrying
+from meta_harness import acting, github_app, local_repos, outbound, remote
 from meta_harness.github_app import GitHubAppError, GitHubApps, git_auth_env
 from meta_harness.run_service.provenance import Provenance, commit_message, stamp
 from meta_harness import errors
@@ -811,25 +811,21 @@ async def failed_job_log(repo: str, run_id: int, check: str, transport: httpx.As
         return ""
     token = await _token(repo, READ_ACTIONS)
     # The log is plain text behind a redirect to where it is stored, which takes no token.
-    async with httpx.AsyncClient(
-        timeout=httpx.Timeout(30.0, connect=10.0),
-        transport=retrying.async_transport(transport),
-        follow_redirects=True,
-        headers={"Authorization": f"token {token}", "X-GitHub-Api-Version": "2022-11-28"},
-    ) as http:
+    signed = {"Authorization": f"token {token}", "X-GitHub-Api-Version": "2022-11-28"}
+    async with remote.connect("github", github_app.API, signed, transport=transport, follow_redirects=True) as http:
         try:
-            response = await http.get(f"https://api.github.com/repos/{repo}/actions/jobs/{job['id']}/logs")
-        except httpx.HTTPError as err:
-            raise CodeHostError(f"the log of {check} could not be read: {err}") from err
-    if response.status_code >= 400:
-        if response.status_code in (404, 410):
-            return ""
-        raise CodeHostError(
-            f"the log of {check} could not be read: GitHub answered {response.status_code}",
-            retryable=response.status_code >= 500,
-            status=response.status_code,
-        )
-    return log_tail(response.text)
+            log = await http.get(f"/repos/{repo}/actions/jobs/{job['id']}/logs")
+        except remote.Unreachable as err:
+            raise CodeHostError(f"the log of {check} could not be read: {err.__cause__}") from err
+        except remote.Refused as err:
+            if err.status in (404, 410):
+                return ""
+            raise CodeHostError(
+                f"the log of {check} could not be read: GitHub answered {err.status}",
+                retryable=err.status >= 500,
+                status=err.status,
+            ) from err
+    return log_tail(log if isinstance(log, str) else str(log or ""))
 
 
 async def run_attempt(repo: str, run_id: int) -> int:

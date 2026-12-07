@@ -19,7 +19,7 @@ from urllib.parse import urlencode
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
 
-from meta_harness import retrying
+from meta_harness import remote
 from meta_harness.said import capped
 from meta_harness import errors
 from meta_harness import environment
@@ -126,13 +126,11 @@ def authorize_url(config: Settings, nonce: str) -> str:
     return f"{AUTHORIZE}?{urlencode({'client_id': config.client_id, 'scope': SCOPE, 'state': nonce})}"
 
 
-def _client(transport: httpx.AsyncBaseTransport | None, token: str | None = None) -> httpx.AsyncClient:
+def _client(transport: httpx.AsyncBaseTransport | None, token: str | None = None) -> remote.Remote:
     headers = {"Accept": "application/json", "X-GitHub-Api-Version": "2022-11-28"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    return httpx.AsyncClient(
-        timeout=httpx.Timeout(30.0, connect=10.0), transport=retrying.async_transport(transport), headers=headers
-    )
+    return remote.connect("github", auth=headers, transport=transport)
 
 
 async def exchange(config: Settings, code: str, transport: httpx.AsyncBaseTransport | None = None) -> dict[str, str]:
@@ -141,16 +139,22 @@ async def exchange(config: Settings, code: str, transport: httpx.AsyncBaseTransp
     Raises:
         GitHubUserError: GitHub refused the code, or could not be reached after its retries.
     """
+    body: Any = {}
+    why = ""
     try:
         async with _client(transport) as http:
-            response = await http.post(
+            body = await http.post(
                 EXCHANGE, data={"client_id": config.client_id, "client_secret": config.client_secret, "code": code}
             )
-    except httpx.HTTPError as err:
-        raise GitHubUserError(f"GitHub could not be reached to finish connecting ({err}). Connect again") from err
-    body: dict[str, Any] = response.json() if response.status_code == 200 else {}
-    if not body.get("access_token"):
-        why = body.get("error_description") or body.get("error") or f"HTTP {response.status_code}"
+    except remote.Unreachable as err:
+        raise GitHubUserError(
+            f"GitHub could not be reached to finish connecting ({err.__cause__}). Connect again"
+        ) from err
+    except remote.Refused as err:
+        why = f"HTTP {err.status}"
+    if not isinstance(body, dict) or not body.get("access_token"):
+        body = body if isinstance(body, dict) else {}
+        why = body.get("error_description") or body.get("error") or why or "HTTP 200"
         raise GitHubUserError(f"GitHub did not accept the sign-in ({why}). Connect again")
     return {"token": str(body["access_token"]), "scopes": str(body.get("scope") or "")}
 
@@ -165,14 +169,15 @@ async def call(
     """
     try:
         async with _client(transport, token) as http:
-            response = await http.request(method, f"{API}{path}", **kwargs)
-    except httpx.HTTPError as err:
-        raise GitHubUserError(f"GitHub could not be reached ({err}). Try again in a minute") from err
-    if response.status_code == 401:
-        raise GitHubUserError("GitHub no longer accepts this connection. Connect GitHub again", reconnect=True)
-    if response.status_code >= 400:
-        raise GitHubUserError(f"GitHub answered {response.status_code} to {method} {path}: {capped(response.text)}")
-    return response.json() if response.content else None
+            return await http.call(method, f"{API}{path}", **kwargs)
+    except remote.Unreachable as err:
+        raise GitHubUserError(f"GitHub could not be reached ({err.__cause__}). Try again in a minute") from err
+    except remote.Refused as err:
+        if err.status == 401:
+            raise GitHubUserError(
+                "GitHub no longer accepts this connection. Connect GitHub again", reconnect=True
+            ) from err
+        raise GitHubUserError(f"GitHub answered {err.status} to {method} {path}: {capped(err.body)}") from err
 
 
 async def login_of(token: str, transport: httpx.AsyncBaseTransport | None = None) -> str:
