@@ -42,7 +42,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Query
 from pydantic import BaseModel, Field
 
 from meta_harness.config import ai_models
@@ -55,6 +55,7 @@ from meta_harness.supervisor import ledger
 from meta_harness import errors
 from meta_harness import work
 from meta_harness import ai
+from meta_harness import inbound
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -1159,12 +1160,12 @@ def register(app: FastAPI, operator: Callable[..., str], overview: "Overview | O
         try:
             looked = _when(since) if since else None
         except ValueError as err:
-            raise HTTPException(status_code=422, detail="since must be a date and time, as ISO 8601") from err
+            raise errors.YoursToFix("since must be a date and time, as ISO 8601") from err
         try:
             shown = await overview.report(looked)
         except OverviewError as err:
-            raise HTTPException(
-                status_code=502, detail=f"the Overview report could not be read: {err}. Reload the page to try again"
+            raise errors.OutsideError(
+                f"the Overview report could not be read: {err}. Reload the page to try again"
             ) from err
         # What each goal in the report needs now, for the buttons on its rows.
         return {**shown, "actions": await asyncio.to_thread(overview.actions, shown.get("report"))}
@@ -1180,14 +1181,10 @@ def register(app: FastAPI, operator: Callable[..., str], overview: "Overview | O
         try:
             looked = _when(body.since) if body.since else None
         except ValueError as err:
-            raise HTTPException(status_code=422, detail="since must be a date and time, as ISO 8601") from err
+            raise errors.YoursToFix("since must be a date and time, as ISO 8601") from err
         try:
             return await overview.ask(question, who, looked)
         except OverLimit as err:
-            raise HTTPException(
-                status_code=429, detail=str(err), headers={"Retry-After": str(err.retry_after())}
-            ) from err
+            raise inbound.TooMany(str(err), err.retry_after()) from err
         except OverviewError as err:
-            raise HTTPException(
-                status_code=502, detail=f"the question could not be answered: {err}. Ask it again"
-            ) from err
+            raise errors.OutsideError(f"the question could not be answered: {err}. Ask it again") from err

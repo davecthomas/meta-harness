@@ -20,7 +20,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI
 
 from meta_harness import outside
 from meta_harness.run_service import code_host
@@ -74,7 +74,7 @@ def register(
         except code_host.CodeHostError as err:
             down = outside.classify(err)
             detail = outside.says(down) if down is not None else f"GitHub would not restart the checks: {err}"
-            raise HTTPException(status_code=502, detail=detail) from err
+            raise errors.OutsideError(detail) from err
         restarted = {"repo": repo, "number": number, "head_sha": pull.head_sha}
         events.emit(EVENT, restarted, task_id=task_id, actor=who)
         # Kept where the Task Manager keeps its own restarts, so it knows the checks were restarted at this commit.

@@ -24,7 +24,7 @@ from decimal import Decimal
 from typing import Literal
 from datetime import date, datetime, timedelta, timezone
 
-from fastapi import Depends, FastAPI, Header, Query, Response
+from fastapi import Depends, FastAPI, Query, Response
 from pydantic import BaseModel, Field
 
 from meta_harness import inbound
@@ -290,13 +290,11 @@ def create_app(
     # held to the tasks of their own goals from here on.
     caller = inbound.identify(services, callers)
 
-    def service_only(
-        who: Caller = Depends(caller), role: str | None = Header(default=None, alias="X-MH-Role")
-    ) -> Caller:
+    def service_only(who: Caller = Depends(caller)) -> Caller:
         """A control-plane service acting for itself. The edge also holds a service key, and names the signed-in
         user's role on everything it forwards (X-MH-Role), which no service does: a request that carries a role
         came from a browser, and is refused here whether or not the edge's own list of such calls has it."""
-        if not who.service or role is not None:
+        if not who.service or who.from_browser:
             raise inbound.NotAllowed("only a control-plane service may do this")
         return who
 

@@ -18,7 +18,7 @@ import logging
 from decimal import Decimal
 from typing import Any, Callable
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
 from meta_harness import db, overrides, owners
@@ -561,8 +561,8 @@ def register(
                 actor=who,
                 tags={"goal_id": goal_id},
             )
-            code = 502 if str(err).startswith(planning.REFUSED) else 409
-            raise HTTPException(status_code=code, detail=str(err)) from err
+            kind = errors.OutsideError if str(err).startswith(planning.REFUSED) else errors.NotNow
+            raise kind(str(err)) from err
         except BaseException as err:
             # Whatever stopped it, the claim is let go and the reason kept: the operator whose request timed
             # out reads it on the goal's page, and approving again carries on from the tasks already created.

@@ -42,6 +42,8 @@ class MuxxyError(Exception):
     # The type an activity's failure carries. Recorded histories and retry policies read it, so a class that
     # had one keeps it. Defaults to the class's name, as Temporal does for any exception.
     activity_type: ClassVar[str | None] = None
+    # Whether an API answers with the error's `reasons` as a list, in place of its text.
+    lists_reasons: ClassVar[bool] = False
 
     def __init__(self, what: object = "", do: str = "", *rest: Any) -> None:
         text = f"{what} {do}".strip() if do else str(what)
@@ -51,6 +53,10 @@ class MuxxyError(Exception):
 
     def __str__(self) -> str:
         return str(self.args[0]) if self.args else ""
+
+    def answer_headers(self) -> dict[str, str]:
+        """Headers an API's answer carries for this error, such as when to ask again."""
+        return {}
 
     def answers(self) -> int:
         """The status an API answers with for this error. Its kind's, unless one class covers two cases and the
@@ -111,6 +117,10 @@ class Fault(MuxxyError):
 def body(err: MuxxyError, detail: str) -> dict[str, Any]:
     """What an API answers for an error. `detail` stays the text a caller reads, as before this family, so old
     and new code read the same body while a deploy runs both."""
+    if err.lists_reasons:
+        # A refusal that lists its reasons (inbound.Refused) answers with the list, as such a refusal always has.
+        reasons = [str(reason) for reason in getattr(err, "reasons", [])]
+        return {"detail": {"reasons": reasons}, "kind": err.kind, "error": err.code()}
     return {"detail": detail, "kind": err.kind, "error": err.code()}
 
 
@@ -126,7 +136,11 @@ async def answer(request: Request, err: Exception) -> JSONResponse:
     level = logging.ERROR if err.kind == FAULT else logging.WARNING
     status = err.answers()
     _log.log(level, "%s %s answered %s: %s", request.method, request.url.path, status, text, exc_info=err)
-    return JSONResponse(body(err, said.scrub_detail(text) if text else NO_TEXT), status_code=status)
+    return JSONResponse(
+        body(err, said.scrub_detail(text) if text else NO_TEXT),
+        status_code=status,
+        headers=err.answer_headers() or None,
+    )
 
 
 def problem_of(record: logging.LogRecord) -> str | None:

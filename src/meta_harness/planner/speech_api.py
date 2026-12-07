@@ -14,12 +14,13 @@ from collections.abc import Callable
 from typing import Any
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Request
 
 from meta_harness import retrying, said, user_keys
 from meta_harness import errors
 from meta_harness import environment
 from meta_harness import ai, remote, work
+from meta_harness import inbound
 
 # The longest recording the console takes, and the most sound one call may carry: two minutes of speech is well
 # under a megabyte as browsers record it.
@@ -129,8 +130,7 @@ def register(app: FastAPI, operator: Callable[..., str], transport: httpx.AsyncB
         if not audio:
             raise errors.YoursToFix("the recording was empty. Record it again")
         if len(audio) > MAX_BYTES:
-            raise HTTPException(
-                status_code=413,
-                detail=f"the recording is too long: at most {MAX_SECONDS // 60} minutes. Record a shorter one",
+            raise inbound.TooLarge(
+                f"the recording is too long: at most {MAX_SECONDS // 60} minutes. Record a shorter one"
             )
         return {"text": await heard(audio, mime_type, transport)}

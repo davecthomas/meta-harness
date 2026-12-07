@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
 from meta_harness import outbound
@@ -130,7 +130,7 @@ def register(
     drafter: Callable[[str, str], Awaitable[SpecDraft]] | None = None,
 ) -> None:
     """Adds the route. read_issue reads an issue of a goal's tracker by ref, for a specification that is one:
-    it answers the issue, or raises HTTPException saying why it could not."""
+    it answers the issue, or raises the error saying why it could not."""
     write = drafter or draft
 
     @app.post("/v1/goals/draft-from-spec")
@@ -154,9 +154,7 @@ def register(
         try:
             made = await write(name, text)
         except drafting.DraftError as err:
-            raise HTTPException(
-                status_code=502, detail=f"could not draft the goal from {name}: {err}. {REMEDY}"
-            ) from err
+            raise errors.OutsideError(f"could not draft the goal from {name}: {err}. {REMEDY}") from err
         proposal = enrich.Proposal(made.statement, [], [], made.model, made.usd_cost, made.writing)
         await asyncio.to_thread(enrich.record_costs, enrich.costs_of(proposal, None, body.repos, who))
         return {

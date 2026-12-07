@@ -7,10 +7,21 @@ and event. In the cloud the values come from Secret Manager.
 
 import hmac
 
-from fastapi import Header, HTTPException
+from fastapi import Header
 
-from meta_harness import owners
-from meta_harness import environment
+from meta_harness import environment, errors, owners
+
+
+class NoKey(errors.YoursToFix):
+    """The request carries no API key."""
+
+    answers_with = 401
+
+
+class NotAllowed(errors.YoursToFix):
+    """The caller is known and may not do this."""
+
+    answers_with = 403
 
 
 def parse_keys(value: str) -> dict[str, str]:
@@ -35,7 +46,7 @@ def keys_from_env(name: str) -> dict[str, str]:
 
 def bearer(authorization: str | None = Header(default=None)) -> str:
     if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="send Authorization: Bearer <API key>")
+        raise NoKey("send Authorization: Bearer <API key>")
     return authorization[len("Bearer ") :]
 
 
@@ -50,9 +61,7 @@ def not_system(actor: str | None) -> None:
     """Refuses a request that names `system` as who is acting: it owns Muxxy's own goals, and whatever a caller
     makes is recorded as theirs (created_by, a cost's operator)."""
     if owners.is_system(actor):
-        raise HTTPException(
-            status_code=403, detail=f"{actor!r} is the owner of Muxxy's own goals and acts for no caller. Name yourself"
-        )
+        raise NotAllowed(f"{actor!r} is the owner of Muxxy's own goals and acts for no caller. Name yourself")
 
 
 def admin_only(role: str | None = Header(default=None, alias="X-MH-Role")) -> None:
@@ -60,4 +69,4 @@ def admin_only(role: str | None = Header(default=None, alias="X-MH-Role")) -> No
     it forwards; a service or an operator key acting for itself sends none. The edge checks the role first:
     this is the same rule held where the change is made, so a mistake in the edge's path rules is not enough."""
     if role is not None and role != "admin":
-        raise HTTPException(status_code=403, detail="only an admin may do this; an admin can change your role")
+        raise NotAllowed("only an admin may do this; an admin can change your role")

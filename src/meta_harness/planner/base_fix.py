@@ -25,7 +25,7 @@ import asyncio
 import logging
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
@@ -471,9 +471,8 @@ def register(app: FastAPI, operator: Any, load: Any, tracker: Any, events: Any) 
         try:
             refs = [await start(goal, row, tracker, events, who) for row in rows]
         except (TrackerError, ValueError) as err:
-            raise HTTPException(
-                status_code=502,
-                detail=f"the task to fix the default branch could not be started: {err}. Press Fix it again",
+            raise errors.OutsideError(
+                f"the task to fix the default branch could not be started: {err}. Press Fix it again"
             ) from err
         if goal["status"] == "met":
             # Its report offers this. Reopened only now that it has the open issue, so no sweep meets it again
@@ -505,10 +504,8 @@ def register(app: FastAPI, operator: Any, load: Any, tracker: Any, events: Any) 
             with work.current().acting(goal.get("acts_as")).run():
                 names = {row["repo"]: await base_repair.rerun(row["repo"]) for row in rows}
         except base_repair.RepairError as err:
-            raise HTTPException(status_code=409, detail=str(err)) from err
+            raise errors.NotNow(str(err)) from err
         except CodeHostError as err:
-            raise HTTPException(
-                status_code=502, detail=f"the checks could not be rerun: {err}. Press Rerun checks again"
-            ) from err
+            raise errors.OutsideError(f"the checks could not be rerun: {err}. Press Rerun checks again") from err
         log.info("goal %s: %s reran %s", goal_id, who, names)
         return {"goal_id": goal_id, "rerun": names}

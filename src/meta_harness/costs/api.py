@@ -28,7 +28,7 @@ import time
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Callable
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Query
 
 from meta_harness import db, fallback
 from meta_harness.costs import cloud_source, model_source, series, store
@@ -309,7 +309,7 @@ def register(
                 known = facts()
             except Exception as err:  # noqa: BLE001 - without them only these filters and breakdowns fail
                 if needed:
-                    raise HTTPException(status_code=502, detail=f"could not read the tasks: {err}") from err
+                    raise errors.OutsideError(f"could not read the tasks: {err}") from err
                 log.warning("could not read the tasks' labels and outcomes: %s", err, extra={"problem": "outside"})
         if wanted:
             matching = {task_id for task_id, fact in known.items() if _matches(fact, wanted)}

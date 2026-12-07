@@ -100,8 +100,9 @@ is. Its Classes section lists the main classes.
   or the request's, and a failure is recorded under its name. No service writes its own loop or calls
   `asyncio.create_task`: `tests/test_passes.py` fails one that does.
 - A route returns data or raises an error of the family; `inbound.found(row, what)` raises the one for a row that
-  is not there (`src/meta_harness/inbound.py`). New code builds no `HTTPException`; `tests/test_inbound.py` holds
-  how many each file still builds, and a count only goes down.
+  is not there (`src/meta_harness/inbound.py`), which also holds the refusals a route may need: `NotAllowed`,
+  `Refused` (a list of reasons), `TooLarge`, `TooMany` and `NotReady`. No code builds an `HTTPException`:
+  `tests/test_inbound.py` fails a file that does.
 - A list of files still to move (`NOT_MOVED` in the tests named above) never grows, and no count in one rises.
   New code uses the interface the list waits on. When the interface lacks what the code needs, the same pull
   request adds it to the interface. Every coding run and review loads the `architectural-coherence` skill

@@ -29,10 +29,7 @@ class UnknownKey(errors.YoursToFix):
     answers_with = 401
 
 
-class NotAllowed(errors.YoursToFix):
-    """The caller is known and may not do this."""
-
-    answers_with = 403
+NotAllowed = auth.NotAllowed
 
 
 @dataclass(frozen=True)
@@ -98,6 +95,47 @@ def identify(
         raise UnknownKey(unknown)
 
     return caller
+
+
+class Refused(errors.YoursToFix):
+    """A request refused for several reasons at once, such as a configuration document: the answer lists each
+    (`reasons`), and a caller shows them beside what they are about."""
+
+    lists_reasons = True
+
+    def __init__(self, reasons: list[str]) -> None:
+        super().__init__("; ".join(reasons))
+        self.reasons = list(reasons)
+
+
+class TooLarge(errors.YoursToFix):
+    """What the person sent is larger than the route takes."""
+
+    answers_with = 413
+
+
+class TooMany(errors.YoursToFix):
+    """A limit on how much may be asked is reached. `retry_after`: seconds until it resets, which the answer
+    carries as Retry-After."""
+
+    answers_with = 429
+
+    def __init__(self, what: object, retry_after: int) -> None:
+        super().__init__(what)
+        self.retry_after = retry_after
+
+    def answer_headers(self) -> dict[str, str]:
+        return {"Retry-After": str(self.retry_after)}
+
+
+class NotReady(errors.MuxxyError):
+    """What was asked for is being made and is not there to show yet: the caller asks again shortly. Nobody's
+    fault and nothing to fix, so it marks no problem."""
+
+    kind = errors.OUTSIDE
+    answers_with = 503
+    marks = None
+    retried = True
 
 
 class Missing(errors.NotThere):
