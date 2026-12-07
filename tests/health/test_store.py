@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from meta_harness import db, migrations, problems
-from meta_harness.health import rules, store
+from meta_harness.health import deploys, rules, store
 import goal_rows
 
 
@@ -24,13 +24,17 @@ NOW = datetime(2026, 12, 4, 12, tzinfo=UTC)
 
 
 class Events:
-    """The event service's read of service_problem events, after a position, a page at a time."""
+    """The event service's read of service_problem events, after a position, a page at a time, and of the
+    deploy_window events the VM sent (health/deploys.py)."""
 
-    def __init__(self, events: list[dict]):
+    def __init__(self, events: list[dict], windows: list[dict] | None = None):
         self.events = events
+        self.windows = windows or []
         self.reads = 0
 
     def read(self, from_position: int = 0, limit: int = 500, **filters: str) -> dict:
+        if filters == {"event_type": deploys.EVENT}:
+            return {"events": [e for e in self.windows if e["position"] > from_position][:limit]}
         self.reads += 1
         assert filters == {"event_type": problems.EVENT}
         return {"events": [e for e in self.events if e["position"] > from_position][:limit]}
@@ -56,8 +60,8 @@ def problem(position: int, hours_ago: float, signature: str = "sig-a", **payload
 @pytest.fixture
 def conn():
     with db.connect(autocommit=True) as conn:
-        conn.execute("TRUNCATE planner.health_problem, planner.health_sighting")
-        conn.execute("UPDATE planner.health_cursor SET position = 0")
+        conn.execute("TRUNCATE planner.health_problem, planner.health_sighting, planner.health_deploy")
+        conn.execute("UPDATE planner.health_cursor SET position = 0, deploy_position = 0")
         yield conn
 
 
@@ -465,3 +469,77 @@ def test_a_setup_problem_logged_with_a_destination_is_served_with_it_and_one_wit
         conn.execute("SELECT fix_at FROM planner.health_problem WHERE signature = 'sig-a'").fetchone()[0]
         == "github_app"
     )
+
+
+def window(position: int, hours_ago: float, state: str, commit: str = "c1", outcome: str = "") -> dict:
+    """A deploy_window event the VM's update sent."""
+    return {
+        "position": position,
+        "time_utc": (NOW - timedelta(hours=hours_ago)).isoformat(),
+        "payload": {"state": state, "commit": commit, "outcome": outcome},
+    }
+
+
+def test_a_problem_seen_only_while_a_deploy_restarted_the_services_is_the_deploys_and_never_a_defect(conn):
+    """docs/specs/deploys-disrupt-no-work.md: a deploy's interruptions never reach the sysadmin as Muxxy's defects."""
+    started, ended = window(1, 3, deploys.STARTED), window(2, 2.9, deploys.ENDED, outcome="updated")
+    events = Events(
+        [problem(1, 2.95, "sig-cut", level="ERROR", count=40, mark="defect", named=[], logger="l", path="p", line=1)],
+        [started, ended],
+    )
+    assert deploys.ingest(conn, events) == 2
+    store.ingest(conn, events)
+
+    found = {p["signature"]: p for p in store.refresh(conn, now=NOW)}
+
+    cut = found["sig-cut"]
+    assert (cut["kind"], cut["priority"], cut["state"]) == (rules.DEPLOY, rules.NORMAL, rules.SEEN)
+    assert not store.attention({**cut, "buttons": store.buttons(cut)})
+    assert "file_issue" not in store.buttons(cut) and "fix_it" not in store.buttons(cut)
+
+
+def test_a_problem_that_goes_on_after_the_deploy_is_judged_by_what_came_after(conn):
+    events = Events(
+        [
+            problem(1, 2.95, "sig-on", level="ERROR", mark="defect", named=[], logger="l", path="p", line=1),
+            problem(2, 1, "sig-on", level="ERROR", mark="defect", named=[], logger="l", path="p", line=1),
+        ],
+        [window(1, 3, deploys.STARTED), window(2, 2.9, deploys.ENDED)],
+    )
+    deploys.ingest(conn, events)
+    store.ingest(conn, events)
+
+    found = {p["signature"]: p for p in store.refresh(conn, now=NOW)}
+
+    assert found["sig-on"]["kind"] == rules.DEFECT
+
+
+def test_a_deploy_whose_end_never_came_counts_for_the_longest_an_update_runs(conn):
+    deploys.ingest(conn, Events([], [window(1, 3, deploys.STARTED)]))
+
+    (only,) = deploys.windows(conn, NOW - timedelta(days=7))
+
+    assert only.end - only.start == deploys.LONGEST
+
+
+def test_an_end_closes_the_newest_deploy_started_before_it_and_a_window_reaches_a_little_past_it(conn):
+    deploys.ingest(
+        conn,
+        Events(
+            [],
+            [
+                window(1, 5, deploys.STARTED, "c1"),
+                window(2, 4.9, deploys.ENDED, "c1"),
+                window(3, 3, deploys.STARTED, "c2"),
+                window(4, 2.8, deploys.ENDED, "c2", "rolled_back"),
+            ],
+        ),
+    )
+
+    found = sorted(deploys.windows(conn, NOW - timedelta(days=7)), key=lambda w: w.start)
+
+    assert [(w.start, w.end) for w in found] == [
+        (NOW - timedelta(hours=5), NOW - timedelta(hours=4.9) + deploys.AFTER),
+        (NOW - timedelta(hours=3), NOW - timedelta(hours=2.8) + deploys.AFTER),
+    ]
+    assert conn.execute("SELECT outcome FROM planner.health_deploy WHERE commit = 'c2'").fetchone() == ("rolled_back",)

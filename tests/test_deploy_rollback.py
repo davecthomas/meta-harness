@@ -85,6 +85,8 @@ docker() {
 egress_expected() { cat "$EXPECTED"; }
 # The gateway keeps its release unless a test says it changed: the swap has tests of its own, below.
 gateway_changed() { [ -n "${GATEWAY_CHANGES:-}" ]; }
+# What the update tells System health: the real one has a test of its own, below.
+deploy_window() { echo "window $*" >>"$CALLS"; }
 # The worker polls at once: worker_polls has tests of its own, below.
 worker_polls() { :; }
 curl() {
@@ -150,6 +152,7 @@ def test_a_healthy_update_restarts_each_service_once_on_the_new_commit(tmp_path)
     assert restarts == [
         f"restart {u} {new}" for u in ("mh-events", "mh-tasks", "mh-planner", "mh-scheduler", "mh-worker")
     ], "and never mh-migrate: restarting it stops every service that requires it, all at once"
+    assert calls[0] == "window started" and calls[-1] == "window ended updated", "System health knows the deploy"
 
 
 def test_an_update_applies_migrations_beside_the_running_services_and_a_stop_never_waits_long():
@@ -175,6 +178,7 @@ def test_a_service_that_fails_its_health_check_rolls_the_update_back(tmp_path):
     assert restarts[3:] == [f"restart {u} {previous}" for u in ("mh-events", "mh-tasks", "mh-planner")]
     assert f"deps {previous}" in calls
     assert not any("mh-scheduler" in c or "mh-worker" in c for c in calls)
+    assert calls[0] == "window started" and calls[-1] == "window ended rolled_back"
 
 
 def test_a_rollback_to_a_kept_release_moves_the_link_back_and_installs_nothing(tmp_path):
@@ -332,6 +336,7 @@ def test_a_rollback_that_cannot_make_the_service_healthy_says_so(tmp_path):
 
     assert code == 4, "4 tells the startup script a service is still down"
     assert head == previous
+    assert _calls[-1] == "window ended failed"
 
 
 def test_an_update_with_no_previous_commit_does_not_roll_back(tmp_path):
@@ -472,7 +477,9 @@ def test_a_proxy_replacement_waits_for_no_task_and_retires_the_old_proxy_after_t
     code, calls, out = _egress_update(tmp_path, "samples/temporal-run-task/Makefile")
 
     assert code == 0, out
-    steps = [c.rsplit(" ", 1)[0] if c.startswith("restart") else c for c in calls if not c.startswith("deps")]
+    steps = [
+        c.rsplit(" ", 1)[0] if c.startswith("restart") else c for c in calls if not c.startswith(("deps", "window"))
+    ]
     assert steps[-3:] == ["restart mh-worker", "restart mh-egress", "retire egress"]
     assert "drain" not in (ROOT / "deploy" / "vm" / "services.sh").read_text()
 
@@ -481,7 +488,7 @@ def test_an_update_that_replaces_no_proxy_still_retires_one_an_earlier_update_le
     code, calls, out = _egress_update(tmp_path, "")
 
     assert code == 0, out
-    assert calls[-1] == "retire egress"
+    assert calls[-2:] == ["retire egress", "window ended updated"]
 
 
 def test_a_retire_that_fails_leaves_the_update_healthy(tmp_path):
@@ -722,3 +729,24 @@ def test_the_worker_check_names_the_queue_the_worker_polls():
     from meta_harness.run_service.shared import TASK_QUEUE
 
     assert f"WORKER_QUEUE={TASK_QUEUE}\n" in SERVICES.read_text()
+
+
+def test_telling_system_health_of_the_update_never_fails_it(tmp_path):
+    """The event service may be down, or the release from before this one has no `mh deploy window`."""
+    script = f"""
+set -eEuo pipefail
+trap 'echo trapped' ERR
+MH={ROOT} REL={tmp_path}
+source {SERVICES}
+log() {{ echo "[boot] $*"; }}
+sudo() {{ echo "$*" >{tmp_path / "said"}; return 1; }}
+eval "$(sed -n '/^deploy_window() {{/,/^}}/p' {SERVICES})"
+deploy_window ended rolled_back
+echo "went on"
+"""
+    run = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+
+    assert "went on" in run.stdout and "trapped" not in run.stdout, run.stdout + run.stderr
+    assert "System health was not told the update ended" in run.stdout
+    said = (tmp_path / "said").read_text()
+    assert f"cd {tmp_path} && .venv/bin/mh deploy window ended --commit " in said and "--outcome 'rolled_back'" in said

@@ -408,6 +408,7 @@ retire_egress() {
 # Then a new egress proxy starts beside the old one, which keeps its open connections until they end. The update
 # fails, and rolls back, when the proxy then runs another image or allowlist than expected.
 update_services() {
+  deploy_window started
   systemctl start mh-postgres mh-temporal
   apply_migrations
   # Units start from this commit's release from here on. Not before the migrations: a unit that crashed and
@@ -437,6 +438,17 @@ update_services() {
   retire_egress "$worker_started"
   prune_releases || log "could not remove the old releases: the next update tries again"
   prune_gateway_releases || log "could not remove the old gateway releases: the next update tries again"
+  deploy_window ended updated
+}
+
+# deploy_window STATE [OUTCOME]: tells System health the update started or ended (health/deploys.py), so a problem
+# its restarts cause is the deploy's and never a defect. Runs the mh of the release REL names. Telling it never
+# fails the update: a window with no end counts for the longest an update runs.
+deploy_window() {
+  local commit
+  commit=$(git -C "$MH" rev-parse HEAD)
+  sudo -u mh -H bash -c "set -a; . /etc/meta-harness/env; set +a; cd $REL && .venv/bin/mh deploy window $1 --commit $commit --outcome '${2:-}'" \
+    || log "System health was not told the update $1: a problem it caused may show as a defect, which a sysadmin may dismiss"
 }
 
 # The ERR trap of an in-place update: puts the meta-harness back at the commit the update replaced, reinstalls
@@ -494,9 +506,11 @@ rollback() {
   rollback_gateway || healthy_all=false
   if [ "$healthy_all" = true ]; then
     log "rolled back to $PREVIOUS"
+    deploy_window ended rolled_back
     exit 3
   fi
   log "the rollback to $PREVIOUS left a service down"
+  deploy_window ended failed
   exit 4
 }
 

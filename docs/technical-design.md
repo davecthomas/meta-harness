@@ -2430,7 +2430,13 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   naming an older signature acts on the row moved from it (`store.current`). Rolling back past this change files
   duplicates, since the older code keys rows and finds issues by the template signature again: fix forward.
   Each planner pass reads new events once into `planner.health_problem` and `health_sighting`, kept a week, and works
-  out each problem's kind (outage, setup, work, defect) and a defect's priority (`health/rules.py`).
+  out each problem's kind (outage, setup, work, defect, deploy) and a defect's priority (`health/rules.py`).
+  A problem seen only while a deploy restarted the services is `deploy` (`health/deploys.py`). The VM's update sends
+  a `deploy_window` event as it starts and as it ends (`mh deploy window`, `deploy_window` in `services.sh`), which
+  the sweep reads into `planner.health_deploy` before the problems. A window runs from the start to 5 minutes after
+  the end, or 30 minutes when no end came. A `deploy` problem is never a defect, never filed and needs no one. The
+  sweep judges a problem also seen outside every window by those sightings alone. A sysadmin's chosen kind wins, and
+  the kinds a sysadmin picks from leave out `deploy`.
   The cause decides the kind. Every warning and error log call says what it means (`problems.MARKS`,
   `tests/health/test_marks.py`): `defect` (Muxxy's own code is wrong), `outside` (another system, a sibling service
   included, failed or did not answer), `setup` (a sysadmin fixes a setting), `work` (a task's or goal's own failure)
@@ -2748,16 +2754,19 @@ logs it and goes on.
 
 A normal deploy updates the VM by running `boot.sh` over SSH. Postgres, Temporal and running sandboxes stay up:
 
-1. Run `mh migrate` beside the services. Never restart the `mh-migrate` unit, because that stops the API services.
+1. Tell System health the update started (`deploy_window started`), so a problem its restarts cause is the
+   deploy's. It ends with `deploy_window ended`, saying `updated`, `rolled_back` or `failed`. The update logs a
+   failure to tell it and goes on.
+2. Run `mh migrate` beside the services. Never restart the `mh-migrate` unit, because that stops the API services.
    A statement waits 5 seconds at most for a lock a running service holds, so the queries queued behind it never
    wait longer, and the migrate tries that migration again, up to 12 times (`migrations.locked`). Every try failing
    stops the update, which rolls back. The migrate sets a row rule again only on a table whose rule changed
    (`planner.row_rule_applied`): setting one takes a lock every query on the table waits behind.
    `tests/test_migrations_only_add.py` fails a migration that drops or renames what code still names, changes a
    column's type or makes a column required.
-2. Rebuild changed images. Replace the gateway only if its commit, its unit or `gateway_serve.py` changed. A new
+3. Rebuild changed images. Replace the gateway only if its commit, its unit or `gateway_serve.py` changed. A new
    gateway starts beside the old one, which finishes its calls.
-3. Restart the event service, task service, planner, scheduler and worker, one at a time. Each must be healthy within
+4. Restart the event service, task service, planner, scheduler and worker, one at a time. Each must be healthy within
    60 seconds. The worker is healthy once Temporal lists its process among the `run-task` queue's pollers
    (`worker_polls`): one that crash-loops is active between its crashes.
 

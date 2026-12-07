@@ -23,6 +23,7 @@ export const KINDS: Record<string, { title: string; label: string }> = {
   setup: { title: "Setup", label: "Setup" },
   outage: { title: "Outages", label: "Outage" },
   work: { title: "Work", label: "Work" },
+  deploy: { title: "During a deploy", label: "Deploy" },
 };
 const STATES: Record<string, [State, string]> = {
   seen: ["info", "Seen"],

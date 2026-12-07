@@ -21,7 +21,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import db, problems
-from meta_harness.health import rules, trend
+from meta_harness.health import deploys, rules, trend
 from meta_harness import errors
 
 log = logging.getLogger("meta_harness.health")
@@ -373,12 +373,19 @@ def _worked(
     suggestions: bool,
     now: datetime,
     may_rise: bool = True,
+    windows: list[deploys.Window] | None = None,
 ) -> None:
     """Works out one problem's kind, priority and state again, keeps what changed, and updates the row in place.
     A kind a sysadmin chose wins over the rules'. may_rise: whether a rise to high may end a timed dismissal. Only
-    a sweep's new sightings may: a kind changed by hand never lifts a dismissal."""
+    a sweep's new sightings may: a kind changed by hand never lifts a dismissal. windows: the deploys of the week.
+    A problem seen only inside them is the deploy's, and one seen outside them too is judged by those sightings."""
     was = rules.Priority(problem["priority"], problem["high_by"], problem["quiet_since"])
-    of_kind = problem.get("kind_chosen") or rules.kind(problem["mark"], seen, behind, lines, now, was)
+    kept = deploys.outside(seen, windows or [])
+    by_deploy = bool(seen) and not kept
+    seen = kept
+    of_kind = problem.get("kind_chosen") or (
+        rules.DEPLOY if by_deploy else rules.kind(problem["mark"], seen, behind, lines, now, was)
+    )
     now_is = rules.priority(of_kind, seen, lines, now, was, problem["mark"])
     dismissal = rules.Dismissal(problem.get("dismissed_until")) if problem["state"] == rules.DISMISSED else None
     rose = may_rise and now_is.priority == rules.HIGH and was.priority != rules.HIGH
@@ -442,9 +449,10 @@ def refresh(
             found = cur.execute("SELECT * FROM planner.health_problem ORDER BY signature FOR UPDATE").fetchall()
         found.sort(key=lambda p: p["last_seen"], reverse=True)
         week = _sightings(conn, now - WEEK)
+        windows = deploys.windows(conn, now - WEEK)
         for problem in found:
             behind = outage({**problem, "last_at": problem["last_seen"].isoformat()})
-            _worked(conn, problem, week.get(problem["signature"], []), behind, lines, suggestions, now)
+            _worked(conn, problem, week.get(problem["signature"], []), behind, lines, suggestions, now, windows=windows)
     return [p for p in found if now - p["last_seen"] <= WEEK]
 
 
@@ -465,6 +473,7 @@ def sweep(
     try:
         with db.session(autocommit=True) as conn:
             try:
+                deploys.ingest(conn, events)
                 ingest(conn, events)
             except Exception as err:  # noqa: BLE001 - what is already kept is still worked out below
                 # The event service's own reads retry and log their failure; this says what it held up.
@@ -493,7 +502,7 @@ class Refused(errors.NotNow, ValueError):
 
 # How a row on the Health page is ordered: kind, defect first, then a dismissed one after the rest, then high
 # before normal.
-KIND_ORDER = (rules.DEFECT, rules.SETUP, rules.OUTAGE, rules.WORK)
+KIND_ORDER = (rules.DEFECT, rules.SETUP, rules.OUTAGE, rules.WORK, rules.DEPLOY)
 # A word holding a digit: an id, a count, a time or an address, which changes from one time a line is logged to
 # the next.
 CHANGES = re.compile(r"\S*\d\S*")
@@ -688,10 +697,12 @@ def attention(problem: dict[str, Any]) -> bool:
     that view. One not dismissed that a sysadmin alone can fix (a setup problem, or one with Muxxy's own systems),
     a high defect that waits for someone (suggested, filed with no goal, or back after its fix), one whose filing,
     fix or automatic start failed or was held, or one offering File issue or Fix it. A fix on its way waits for no
-    one unless it failed. problem: as the page shows it, with the buttons and automatic start it offers now."""
+    one unless it failed, and one a deploy caused waits for no one. problem: as the page shows it, with the buttons
+    and automatic start it offers now."""
     from meta_harness import outside
 
-    if problem["state"] == rules.DISMISSED:
+    if problem["state"] == rules.DISMISSED or problem["kind"] == rules.DEPLOY:
+        # A deploy's restarts caused it, and it ended with them.
         return False
     failed = bool(problem.get("filing_error") or problem.get("fix_error"))
     failed = failed or (problem.get("auto_start") or {}).get("state") == "held"
@@ -1070,7 +1081,9 @@ def _again(
     lifts a dismissal: only a sweep's new sightings do."""
     seen = _sightings(conn, now - WEEK, problem["signature"]).get(problem["signature"], [])
     behind = outage({**problem, "last_at": problem["last_seen"].isoformat()})
-    _worked(conn, problem, seen, behind, lines, suggestions, now, may_rise=False)
+    _worked(
+        conn, problem, seen, behind, lines, suggestions, now, may_rise=False, windows=deploys.windows(conn, now - WEEK)
+    )
 
 
 def undismiss(

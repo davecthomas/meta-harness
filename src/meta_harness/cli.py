@@ -160,6 +160,18 @@ def deploy() -> None:
     """What a deploy runs on the deployment's own machine."""
 
 
+@deploy.command("window")
+@click.argument("state", type=click.Choice(["started", "ended"]))
+@click.option("--commit", required=True, help="The commit the update deploys.")
+@click.option("--outcome", default="", help="How an update ended: updated, rolled_back or failed.")
+def deploy_window(state: str, commit: str, outcome: str) -> None:
+    """Tell System health an update started or ended, so a problem its restarts cause is the deploy's
+    (health/deploys.py). The VM's update sends both (deploy/vm/services.sh)."""
+    from meta_harness.health import deploys
+
+    deploys.send(clients.events("deploy"), state, commit, outcome)
+
+
 @deploy.command("smoke")
 def deploy_smoke() -> None:
     """Run one small task through the deployed system, and exit 1 if it does not end closed (smoke.py)."""
