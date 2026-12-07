@@ -1,6 +1,6 @@
 # Prompts in one folder
 
-Status: the owner asked on 2026-12-07 for it to be built. Step 1 is done.
+Status: the owner asked on 2026-12-07 for it to be built. Steps 1 and 2 are done.
 
 ## Requirements
 

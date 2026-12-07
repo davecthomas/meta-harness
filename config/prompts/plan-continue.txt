@@ -1,0 +1,1 @@
+The planning run before this one ended at its limit before it finished. Everything it recorded is in the plan so far, below. Continue from there. Find the parts of the goal and its specification those tasks do not cover yet, and write the tasks that are missing. Then call $plan_summary.

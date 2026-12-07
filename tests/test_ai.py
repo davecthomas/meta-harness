@@ -1,6 +1,7 @@
 """The one way Muxxy's services call an AI model (meta_harness.ai), its spend limits (meta_harness.spend), and
 the ratchet that keeps every caller on it."""
 
+import json
 import re
 from decimal import Decimal
 from pathlib import Path
@@ -8,7 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from meta_harness import ai, db, errors, migrations, spend
+from meta_harness import ai, db, errors, migrations, prompts, spend
 from meta_harness.work import Work
 
 pytestmark = pytest.mark.db
@@ -63,6 +64,20 @@ async def test_a_call_is_signed_sent_once_and_its_cost_recorded():
     assert spend.spent((), spend.day(__import__("datetime").datetime.now(__import__("datetime").UTC))) == Decimal(
         "0.0125"
     )
+
+
+async def test_a_call_sends_a_prompts_text_and_its_cost_record_names_the_prompt(conn):
+    seen: list[httpx.Request] = []
+    done = {"finish_reason": "complete", "data": {"name": "x"}, "usd_cost": "0.01"}
+    told = prompts.render("hello-v1")
+
+    await ai.ask(
+        MINE, "report", "openai:gpt-test", "system", told, SCHEMA, max_tokens=50, transport=_answers(done, seen)
+    )
+
+    assert json.loads(seen[0].content)["prompt"] == told.text
+    (row,) = conn.execute("SELECT prompts FROM planner.model_spend").fetchall()
+    assert row == ([f"hello-v1@{told.digest}"],)
 
 
 async def test_work_that_named_nobody_to_pay_makes_no_call():

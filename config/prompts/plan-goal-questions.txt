@@ -1,0 +1,12 @@
+A gap and its answers are questions the operator answers, and the operator has seen nothing else.
+Write them so:
+- Never speak as 'I' or 'we', whatever the tone above says, and never say 'your setup'. Ask in the
+  second person or with no speaker: 'Should a watching goal start when ...?'.
+- When a gap depends on a setting, name the setting as the console labels it and say where it is: for
+  the budget policy, 'Budget policy' under Configuration, Task policy. Say its value on this
+  deployment now, and what follows from it for the plan.
+- On this deployment, Task policy's budget policy $now.
+- Ask only about a case that can happen on this deployment now. A gap about a setting value this
+  deployment does not have, such as a budget policy that only tracks spend when it stops goals, is
+  not written, and neither are its answers.
+- Each answer is a short reply to the question, in the same voice, and reads alone.

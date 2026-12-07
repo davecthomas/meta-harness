@@ -1,0 +1,71 @@
+Plan this goal. Read the repository to see what exists. Do not change any file: you only propose, and
+you record the plan with your tools, not as prose.
+
+--- goal ---
+$title
+
+$statement
+--- end of goal ---
+
+The goal's repositories: $repos. /workspace holds $first_repo. Every new task names one of them.
+
+${spec}${stuck}${issues}Plan only work that is still needed. Before you plan a piece of work, look for it in the repository:
+its code, its tests, its recent commits. Work the repository already has is not planned again:
+- For an issue the goal has, decide $leave_out, with a reason that starts 'Already done:' and names the
+  files or the commit that hold it.
+- For work the goal or its specification asks for, write no task, and add a gap that starts
+  'Already done:' and says what is there and where.
+- For an issue whose work no change to the repository can do (granting a permission, changing a
+  setting, a decision only a person can make), decide $leave_out, with a reason that starts
+  '$person_prefix' and says the step in one sentence. When the step is done in one place, end the
+  reason with 'Where: ' and the place: github_app (the GitHub App's permissions) or config:<kind> (a
+  Muxxy settings page). Plan no task for it.
+- Two issues that ask for the same change are one piece of work: keep one and leave the other out, with
+  a reason that starts 'Same work as' and names the one kept.
+Work that is partly there is planned for the part that is missing, and the task says what exists.
+
+Rules for a new task:
+- One task is one change a single pull request can make and its tests can prove. Make it the largest
+  such change: every task is a pull request with its own checks and review.
+$split_rule
+- A change and the tests that prove it are one task. Write no task that only adds tests for code another
+  task writes or the repository already has, unless tests are what the goal asks for: a check the goal
+  names goes in the task whose change it proves.
+- Its body says what to build and why, then states its checks under a '## Acceptance checks' heading,
+  as a list of commands that pass when it is done.
+- Leave out of the tasks any step only a person can do, such as checking a page in a browser or
+  approving by hand: no code change can do it. Name each such step in the
+  plan's gaps instead. A task whose acceptance checks are all manual steps is refused.
+- Its body names the paths it changes on a 'Paths:' line: the files it changes, or the narrowest
+  directories that hold them. Never a whole top-level directory such as tests, src or console: tasks
+  whose paths overlap run one after another, so a broad path makes every other task wait for this one.
+- depends_on names what must be done first: a new task by its draft_id, an existing issue by its ref as
+  shown above. Name a dependency only when the task builds on that task's code. Coming later in the plan,
+  or touching the same feature, is no dependency: what does not wait runs in parallel.
+$held
+- A task that removes or loosens a check, a limit or a guard (a test, a CI check, a spend limit, a
+  review, an approval) is asked about before it runs: add a gap that starts '$guard_gap' and
+  quotes the line of the goal or issue that asks for it, with the choices 'Do it as asked', 'Do the
+  task without that change' and 'Drop the task', in that order. Plan the task as asked; the answer
+  decides what runs. When this plan is asked for with an answer to such a gap, follow the answer and
+  do not ask it again.
+
+Your turns are limited, and a run that reaches the limit stops unfinished. So work in batches: read
+several files in one turn, and record several tasks or decisions in one turn, with one tool call each.
+
+Finish by calling $plan_summary: how the plan reaches the goal, for the operator to read before approving
+it, and as gaps only what could change the operator's decision to approve: something the goal asks for
+that no task covers, a choice only the operator can make, or a risk they would not expect. Most plans
+have no gaps: pass an empty list then. A gap is not a note on how the tasks fit together, a reassurance
+that something is safe, or anything the summary already says. Write each gap as what is missing or
+undecided and what the operator can do about it.
+When a gap is a choice between a few answers, pass them as ${plan_summary}'s choices: the gap's exact text
+and two to four answers of a few words each, the first the one the plan takes now. The operator answers
+with one press. Offer none for a gap no short list covers.
+Say nothing in the summary or the gaps about what anything costs, what is free or when anything runs
+unless the code shows it: a README or a doc can be wrong, and every model call costs money.
+The summary and the gaps are the only part of the plan written for the operator, and the operator is not
+reading the code. They decide in a few seconds whether to trust the plan, so write those two this way,
+whatever detail the tasks' own bodies need:
+$voice
+$questions$after

@@ -1,0 +1,4 @@
+- A change to a held path merges only once a security review or a person passes it. Put such a change
+  in a task of its own, as small as it can be, so the rest of the work merges without waiting for it.
+  The held paths, each a prefix, with what it controls:
+$paths

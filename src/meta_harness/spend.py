@@ -115,11 +115,11 @@ class Ledger:
             ).fetchone()
         return Decimal(str(row[0] if row else 0))
 
-    def add(self, purpose: str, payer: str | None, model: str, usd: Decimal) -> None:
+    def add(self, purpose: str, payer: str | None, model: str, usd: Decimal, used: tuple[str, ...] = ()) -> None:
         with db.session(autocommit=True) as conn:
             conn.execute(
-                "INSERT INTO planner.model_spend (purpose, payer, model, usd) VALUES (%s, %s, %s, %s)",
-                (purpose, payer, model or None, usd),
+                "INSERT INTO planner.model_spend (purpose, payer, model, usd, prompts) VALUES (%s, %s, %s, %s, %s)",
+                (purpose, payer, model or None, usd, list(used) or None),
             )
 
 
@@ -129,6 +129,8 @@ class Memory(Ledger):
 
     def __init__(self) -> None:
         self.rows: list[tuple[datetime, str, str | None, str, Decimal]] = []
+        # The prompts each row's call used (Prompt.used), in the rows' order.
+        self.prompts: list[tuple[str, ...]] = []
 
     def spent(self, purposes: tuple[str, ...], since: datetime) -> Decimal:
         return sum(
@@ -140,8 +142,9 @@ class Memory(Ledger):
             Decimal(0),
         )
 
-    def add(self, purpose: str, payer: str | None, model: str, usd: Decimal) -> None:
+    def add(self, purpose: str, payer: str | None, model: str, usd: Decimal, used: tuple[str, ...] = ()) -> None:
         self.rows.append((datetime.now(UTC), purpose, payer, model, usd))
+        self.prompts.append(used)
 
 
 ledger: Ledger = Ledger()
@@ -190,12 +193,12 @@ def over(work: Work, purpose: str) -> OverLimit | None:
     return None
 
 
-def record(work: Work, purpose: str, usd: Any, model: str = "") -> None:
-    """Records what one model call cost. A cost that cannot be recorded is logged as Muxxy's fault: the call
-    already happened, and the totals are short by it."""
+def record(work: Work, purpose: str, usd: Any, model: str = "", used: list[str] | None = None) -> None:
+    """Records what one model call cost, and the prompts it used (prompts.Prompt.used). A cost that cannot be
+    recorded is logged as Muxxy's fault: the call already happened, and the totals are short by it."""
     cost = amount(usd)
     try:
-        ledger.add(purpose, work.payer, model, cost)
+        ledger.add(purpose, work.payer, model, cost, tuple(used or ()))
     except Exception as err:  # noqa: BLE001 - the call stands; its cost is missing from the totals
         log.error(
             "could not record the %s a %s call cost, so the spend limits count less than was spent: %s: %s",

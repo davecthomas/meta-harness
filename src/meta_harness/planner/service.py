@@ -570,7 +570,7 @@ def create_app(
             # Anyone may open an issue, and the planning agent reads these as its instructions' material. So an
             # issue from someone with no write access reaches it by its title alone until an operator has read it,
             # as it reaches no task before then.
-            i if i.ref in read or not outside_author(i) else dataclasses.replace(i, body=planning.WITHHELD)
+            i if i.ref in read or not outside_author(i) else dataclasses.replace(i, body=planning.withheld())
             for i in open_issues
             if i.ref not in left_out
         ]
