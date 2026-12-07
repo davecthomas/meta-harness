@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from meta_harness import prompts
 from meta_harness.config import store as config_store
 from meta_harness.planner import planning, stuck_causes
 from meta_harness.planner.tracker import Issue
@@ -43,6 +44,12 @@ def _cases() -> dict[str, dict]:
         "replan": {"issues": ISSUES, "note": "Split the route in two.", "previous": PREVIOUS, "stuck": STUCK},
         "continue": {"note": planning.continue_note(), "previous": PREVIOUS},
         "track": {"policy": "track"},
+        # Review of VL-15379: a draft with no body, a note that ends in a new line, more issues than are shown.
+        "blank-body": {
+            "note": "Name the route.\n",
+            "previous": [*PREVIOUS, {"draft_id": "d3", "repo": "o/api", "title": "Docs", "body": "", "depends_on": []}],
+        },
+        "cut": {"issues": ISSUES, "settings": {"max_issues": 2}},
     }
 
 
@@ -50,7 +57,7 @@ def _cases() -> dict[str, dict]:
 def test_the_planning_prompt_says_what_it_said_before_it_moved(case, monkeypatch):
     given = dict(_cases()[case])
     monkeypatch.setattr(config_store, "budget_policy", lambda: given.pop("policy", "block"))
-    shipped = planning.settings()
+    shipped = {**planning.settings(), **given.pop("settings", {})}
     monkeypatch.setattr(planning, "settings", lambda: shipped)
     # The stuck tasks' markers carry a new code each time.
     monkeypatch.setattr(stuck_causes.secrets, "token_hex", lambda n: "0" * 2 * n)
@@ -63,3 +70,33 @@ def test_the_planning_prompt_says_what_it_said_before_it_moved(case, monkeypatch
     if os.environ.get("MH_WRITE_PROMPT_CASES"):
         expected.write_text(said + "\n", encoding="utf-8")
     assert said + "\n" == expected.read_text(encoding="utf-8")
+
+
+def test_the_planners_startup_fills_every_planning_prompt(monkeypatch):
+    """Review of VL-15379: a prompt file missing, or whose names drifted from the code's, stops the planner at
+    startup, before any goal is planned with it."""
+    filled = []
+    render = prompts.render
+
+    def recorded(name: str, **values: str) -> prompts.Prompt:
+        filled.append(name)
+        return render(name, **values)
+
+    monkeypatch.setattr(prompts, "render", recorded)
+    planning.check_prompts(planning.settings())
+
+    assert set(filled) == set(planning.PROMPTS)
+
+
+def test_a_planning_prompt_that_cannot_be_filled_stops_the_planner(monkeypatch):
+    render = prompts.render
+
+    def broken(name: str, **values: str) -> prompts.Prompt:
+        if name == "plan-goal-issues-cut":
+            raise prompts.PromptError("plan-goal-issues-cut needs a value it did not get: shown")
+        return render(name, **values)
+
+    monkeypatch.setattr(prompts, "render", broken)
+
+    with pytest.raises(RuntimeError, match="the planning prompt: plan-goal-issues-cut"):
+        planning.check_prompts(planning.settings())

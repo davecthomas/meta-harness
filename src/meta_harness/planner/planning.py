@@ -97,17 +97,13 @@ def continue_note() -> str:
     return prompts.render("plan-continue", plan_summary=PLAN_SUMMARY).text
 
 
-# How a PlanError for a tracker's refusal starts: the API answers those 502, since asking again may work.
-# What the planning agent is shown in place of the text of an issue from someone with no write access, until
-# an operator has read it.
-
-
 def withheld() -> str:
     """What the planning agent is shown in place of the text of an issue from someone with no write access, until
     an operator has read it."""
     return prompts.render("plan-withheld").text
 
 
+# How a PlanError for a tracker's refusal starts: the API answers those 502, since asking again may work.
 REFUSED = "the issue tracker refused"
 
 
@@ -154,6 +150,28 @@ def check_settings() -> None:
         raise RuntimeError(f"{PLANNER_CONFIG_PATH.name}: no planning settings ({err})") from err
     if reasons := config_kinds.check_planning(config, None):
         raise RuntimeError(f"the planning configuration ({PLANNER_CONFIG_PATH.name}'s planning): {'; '.join(reasons)}")
+    check_prompts(config)
+
+
+def check_prompts(config: dict[str, Any]) -> None:
+    """Fills every planning prompt (PROMPTS) as a planning run does, each block at least once, so a prompt file
+    missing from config/prompts, or one whose names no longer match the code's, stops the planner at startup
+    rather than a goal's plan. Raises RuntimeError naming the prompt."""
+    goal = {"title": "t", "statement": "s", "repos": ["o/r"]}
+    many = [
+        Issue(f"o/r#{n}", "o/r", n, "t", "" if n == 1 else "b", [], "open")
+        for n in range(1, int(config.get("max_issues", MAX_ISSUES)) + 2)
+    ]
+    previous = [{"draft_id": "d1", "repo": "o/r", "title": "t", "body": "b", "depends_on": ["d0"]}]
+    try:
+        for policy in ("track", "block"):
+            filled(config, policy, goal, "n", previous, many)
+        _issues([], True, config)
+        _issues([], False, config)
+        continue_note()
+        withheld()
+    except prompts.PromptError as err:
+        raise RuntimeError(f"the planning prompt: {err}") from err
 
 
 def goal_label(goal: dict) -> str:
@@ -173,10 +191,24 @@ def prompt(
     """What the planning task is asked (config/prompts/plan-goal.txt): the goal, its repos, the specification it
     was created with if it has one, the issues it already has, and the rules for the plan. A replan adds the
     operator's note and the plan it replaces."""
-    config = settings()
+    return filled(settings(), config_store.budget_policy(), goal, note, previous, issues, spec, stuck)
+
+
+def filled(
+    config: dict[str, Any],
+    budget_policy: str,
+    goal: dict,
+    note: str | None,
+    previous: list[dict[str, Any]] | None,
+    issues: list[Issue] | None = None,
+    spec: dict[str, Any] | None = None,
+    stuck: list[tuple[str, str, str]] | None = None,
+) -> str:
+    """The planning prompt for a planning configuration and a budget policy (prompt)."""
     after = ""
     if note:
-        after += "\n\n" + prompts.render("plan-goal-note", note=note).text
+        # The note as given, whitespace and all: only the prompt's own ends are trimmed.
+        after += "\n\n" + prompts.render("plan-goal-note").text + "\n" + note
     if previous:
         after += "\n\n" + revising(previous)
     return prompts.render(
@@ -195,7 +227,7 @@ def prompt(
         guard_gap=plans.GUARD_GAP,
         plan_summary=PLAN_SUMMARY,
         voice=voice.instructions(config, "plan"),
-        questions=questions(config_store.budget_policy()),
+        questions=questions(budget_policy),
         after=after,
     ).text
 
@@ -267,16 +299,15 @@ def revising(previous: list[dict[str, Any]]) -> str:
             if draft.get("depends_on")
             else ""
         )
-        drafts.append(
-            prompts.render(
-                "plan-goal-draft",
-                draft_id=draft["draft_id"],
-                repo=draft["repo"],
-                title=task_text(draft["title"]),
-                waits=f" {waits}" if waits else "",
-                body=draft["body"].strip(),
-            ).text
-        )
+        heading = prompts.render(
+            "plan-goal-draft",
+            draft_id=draft["draft_id"],
+            repo=draft["repo"],
+            title=task_text(draft["title"]),
+            waits=f" {waits}" if waits else "",
+        ).text
+        # A draft with no body still has its line, blank.
+        drafts.append(heading + "\n" + draft["body"].strip())
     return prompts.render(
         "plan-goal-revising",
         create_issue=CREATE_ISSUE,
