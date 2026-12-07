@@ -81,6 +81,19 @@ COMMIT_EMAIL = "meta-harness@users.noreply.github.com"
 TICKET_PATTERN = re.compile(r"^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(\d+)$")
 GITHUB_REPO_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
+
+def checkout_name(repo: str) -> str | None:
+    """Where a repo's checkout sits in a folder of them, such as the /repos a run reads: owner/name, or
+    local/<name> for a bare repo on this machine. None for a name that is neither, or that would lead out of the
+    folder: GitHub names no owner or repo `.` or `..`."""
+    if is_local(repo):
+        name = Path(repo).stem
+        return None if name in ("", ".", "..") else f"local/{name}"
+    if not GITHUB_REPO_PATTERN.match(repo) or any(part in (".", "..") for part in repo.split("/")):
+        return None
+    return repo
+
+
 READ_CODE = {"contents": "read"}
 WRITE_CODE = {"contents": "write"}
 READ_ISSUES = {"issues": "read"}
@@ -624,7 +637,7 @@ class GitHub:
             if not (Path(repo) / "HEAD").is_file():
                 raise CodeHostError(f"{repo} is not a bare git repo", retryable=False)
             return
-        if not GITHUB_REPO_PATTERN.match(repo):
+        if checkout_name(repo) is None:
             raise CodeHostError(f"REPO {repo!r} must be owner/name on GitHub, or the path of a bare git repo", False)
         if self.acts_as:
             # The goal acts as its operator, whose own access decides; the repo needs no App.

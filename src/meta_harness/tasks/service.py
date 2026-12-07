@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field
 from meta_harness import inbound
 from meta_harness import said, shown
 from meta_harness import auth, budget_request, db, local_repos, owners, prompts
+from meta_harness import code_hosts
 from meta_harness.scheduler import holds
 from meta_harness.supervisor import moves, standing
 from meta_harness.tasks import leaderboard, performance, reviewers, reviews, spend, store, workflow_changes
@@ -362,6 +363,16 @@ def create_app(
         for name in [body.repo, *body.reads]:
             if local_repos.is_local(name) and not local_repos.allowed(name):
                 raise errors.YoursToFix(local_repos.refusal(name))
+        # Each read is cloned at /repos/<its checkout name>, so a name must be a repo's, and two must not share one.
+        where: dict[str, str] = {}
+        for read in body.reads:
+            name = code_hosts.checkout_name(read)
+            if name is None:
+                raise errors.YoursToFix(
+                    f"{read!r} is not a repo to read. Name it as owner/name, or as the path of a local bare repo"
+                )
+            if (other := where.setdefault(name.lower(), read)) != read:
+                raise errors.YoursToFix(f"{other} and {read} would be read in the same folder: name one of them")
         if not who.service:
             # A caller's key is not the planner's. It names a repo only from the registry, the deployment's own
             # list of where it works, and it puts no task into a goal: a goal's budget and limits are its own.

@@ -41,3 +41,11 @@ def test_a_read_naming_an_unlisted_local_path_is_refused(api, tmp_path, monkeypa
     monkeypatch.setenv("MH_LOCAL_REPO_ROOTS", str(tmp_path / "repos"))
     refused = api.post("/v1/tasks", json=_task(reads=[str(tmp_path / "elsewhere.git")]), headers=_as(SERVICE_KEY))
     assert refused.status_code == 422 and "MH_LOCAL_REPO_ROOTS" in refused.json()["detail"]
+
+
+def test_a_read_must_be_a_repo_and_two_reads_never_share_a_folder(api):  # noqa: F811
+    for bad in ("../..", "o/..", "", "o/api/sub"):
+        refused = api.post("/v1/tasks", json=_task(goal_id="g-reads", reads=[bad]), headers=_as(SERVICE_KEY))
+        assert refused.status_code == 422 and "is not a repo to read" in refused.json()["detail"], bad
+    clash = api.post("/v1/tasks", json=_task(goal_id="g-reads", reads=["o/API", "O/api"]), headers=_as(SERVICE_KEY))
+    assert clash.status_code == 422 and "would be read in the same folder" in clash.json()["detail"]

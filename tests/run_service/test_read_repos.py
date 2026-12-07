@@ -8,6 +8,7 @@ from temporalio.activity import _Definition
 from temporalio.testing import ActivityEnvironment
 from temporalio.worker import Worker
 
+from meta_harness import code_hosts
 from meta_harness.run_service import sandbox, task_activities
 from meta_harness.run_service.shared import RunTaskInput, TaskSpec
 from meta_harness.run_service.workflows import RunTask
@@ -50,9 +51,11 @@ def test_a_run_that_reads_nothing_mounts_no_repos(tmp_path: Path, monkeypatch):
     assert _volumes(_args(tmp_path)) == [f"{tmp_path / 'workspace'}:/workspace"]
 
 
-def test_a_read_repo_is_under_its_owner_and_name():
-    assert sandbox.read_name("o/api") == "o/api"
-    assert sandbox.read_name("/srv/runs/e2e/reads.git") == "local/reads"
+def test_a_read_repo_is_under_its_owner_and_name_and_never_outside_the_folder():
+    assert code_hosts.checkout_name("o/api") == "o/api"
+    assert code_hosts.checkout_name("/srv/runs/e2e/reads.git") == "local/reads"
+    for bad in ("", "..", "../..", "o/..", "./api", "o/api/sub", "/", "/srv/..", "o api/x"):
+        assert code_hosts.checkout_name(bad) is None, bad
 
 
 async def test_the_worker_reads_a_tasks_reads_from_the_task_api(monkeypatch):
