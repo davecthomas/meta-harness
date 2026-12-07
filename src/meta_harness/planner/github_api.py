@@ -45,7 +45,7 @@ class OwnersIn(BaseModel):
 
 
 def row_of(identity: str) -> dict | None:
-    with db.connect(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
+    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             "SELECT identity, login, token, scopes, state, nonce, connected_at, checked_at, owners, reached "
             "FROM planner.github_connection WHERE identity = %s",
@@ -69,7 +69,7 @@ def token_of(identity: str) -> str | None:
 
 def mark_broken(identity: str) -> None:
     """GitHub refused the operator's token: the connection says so until they connect again."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             "UPDATE planner.github_connection SET state = 'broken', checked_at = now(), updated_at = now() "
             "WHERE identity = %s",
@@ -106,7 +106,7 @@ def reached_of(identity: str) -> list[dict[str, Any]]:
 def save_reached(identity: str, owners: list[dict[str, Any]], repos: list[dict[str, Any]] | None = None) -> None:
     """Keep what a read of the operator's repos found: the accounts, and the repos themselves, so a restart of
     the planner answers from them at once."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         if repos is None:
             conn.execute(
                 "UPDATE planner.github_connection SET reached = %s, checked_at = now() WHERE identity = %s",
@@ -123,7 +123,7 @@ def save_reached(identity: str, owners: list[dict[str, Any]], repos: list[dict[s
 def reached_repos_of(identity: str) -> tuple[float, list[dict[str, Any]]] | None:
     """The repos the operator's last read found, with when (seconds since the epoch); None before a first read,
     or for a connection that does not work."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute(
             "SELECT reached_repos, reached_at FROM planner.github_connection "
             "WHERE identity = %s AND state = 'connected' AND reached_at IS NOT NULL",
@@ -162,7 +162,7 @@ def register(
         the one before it, and leaves a working connection in place until the new one finishes."""
         config = config_or_409()
         nonce = secrets.token_urlsafe(32)
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             conn.execute(
                 "INSERT INTO planner.github_connection (identity, nonce) VALUES (%s, %s) "
                 "ON CONFLICT (identity) DO UPDATE SET nonce = EXCLUDED.nonce, updated_at = now()",
@@ -182,7 +182,7 @@ def register(
             )
         got = await github_user.exchange(config, body.code, transport)
         login = await github_user.login_of(got["token"], transport)
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             conn.execute(
                 "UPDATE planner.github_connection SET login = %s, token = %s, scopes = %s, state = 'connected', "
                 "nonce = NULL, connected_at = now(), checked_at = now(), updated_at = now() WHERE identity = %s",
@@ -208,7 +208,7 @@ def register(
                 f"your GitHub connection reaches no repo of {', '.join(unknown)}. Pick from the list"
             )
         chosen = sorted({known[name.lower()] for name in body.owners})
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             conn.execute(
                 "UPDATE planner.github_connection SET owners = %s, updated_at = now() WHERE identity = %s",
                 (chosen, who),
@@ -218,7 +218,7 @@ def register(
     @app.delete("/v1/github/connection")
     def disconnect(who: str = Depends(operator)) -> dict:
         """Forget the caller's connection. Their goals then stop where they next need GitHub as them."""
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             gone = conn.execute("DELETE FROM planner.github_connection WHERE identity = %s", (who,))
         if gone.rowcount:
             events.emit("github_disconnected", {}, actor=who)

@@ -164,7 +164,7 @@ async def set_task_status(request: TaskStatusRequest) -> str:
 
 def _insert_route(record: RouteRecord, labels: list[str]) -> None:
     route = record.route
-    with db.connect(autocommit=True) as conn, conn.transaction():
+    with db.session(autocommit=True) as conn, conn.transaction():
         conn.execute(
             "INSERT INTO run_service.routing_decision (task_id, route_no, route_tier, route_method, route_confidence, "
             "candidates, route_floor, route_ceiling, classifier_usd, config_id, classifier) "
@@ -212,7 +212,7 @@ async def record_route(record: RouteRecord) -> None:
 
 def _insert_run(record: AttemptRecord) -> None:
     a, h = record.attempt, record.harness
-    with db.connect(autocommit=True) as conn, conn.transaction():
+    with db.session(autocommit=True) as conn, conn.transaction():
         conn.execute(
             "INSERT INTO run_service.run (id, task_id, attempt_no, route_tier, candidate, harness_profile, model, "
             "decision, detail, status, end_reason, turns, tokens_in, tokens_out, spent_usd, files_changed, pr_review) "

@@ -109,14 +109,14 @@ class Ledger:
         if purposes:
             where += " AND (" + " OR ".join("purpose LIKE %s" for _ in purposes) + ")"
             values += [p.replace("%", r"\%").replace("_", r"\_") + "%" for p in purposes]
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             row = conn.execute(
                 f"SELECT COALESCE(sum(usd), 0) FROM planner.model_spend WHERE {where}", values
             ).fetchone()
         return Decimal(str(row[0] if row else 0))
 
     def add(self, purpose: str, payer: str | None, model: str, usd: Decimal) -> None:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             conn.execute(
                 "INSERT INTO planner.model_spend (purpose, payer, model, usd) VALUES (%s, %s, %s, %s)",
                 (purpose, payer, model or None, usd),

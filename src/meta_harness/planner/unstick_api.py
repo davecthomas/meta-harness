@@ -105,7 +105,7 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
 
     def stuck(goal_id: str) -> list[dict]:
         found = tasks.list(None, goal_id, None)
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             stood = standing.for_tasks(conn, [task["id"] for task in found])
         return [task | {"standing": moves.served(stood.get(task["id"]), task)} for task in found]
 

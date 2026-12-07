@@ -22,14 +22,14 @@ def keep(goal_id: str, ref: str) -> None:
     """Record the epic made for the goal, and name it as the parent its plan's issues are created under."""
     from meta_harness.planner import store
 
-    with db.connect(autocommit=True) as conn, conn.transaction():
+    with db.session(autocommit=True) as conn, conn.transaction():
         store.set_parent(conn, goal_id, ref)
         conn.execute("UPDATE planner.goal SET epic_ref = %s WHERE id = %s", (ref, goal_id))
 
 
 def among(refs: list[str]) -> set[str]:
     """Which of these refs are epics Muxxy made for a goal."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         rows = conn.execute("SELECT epic_ref FROM planner.goal WHERE epic_ref = ANY(%s)", (refs,)).fetchall()
     return {row[0] for row in rows}
 
@@ -50,7 +50,7 @@ async def close(goal: dict[str, Any], tracker: Any, errors: list[str]) -> bool:
         return False
 
     def open_epic() -> str:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             row = conn.execute(
                 "SELECT epic_ref FROM planner.goal g WHERE id = %s AND epic_closed_at IS NULL AND NOT EXISTS ("
                 "SELECT 1 FROM planner.issue_link l WHERE l.goal_id = g.id AND l.set_aside IS NOT NULL "
@@ -60,7 +60,7 @@ async def close(goal: dict[str, Any], tracker: Any, errors: list[str]) -> bool:
         return str(row[0] or "") if row else ""
 
     def closed() -> None:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             conn.execute("UPDATE planner.goal SET epic_closed_at = now() WHERE id = %s", (goal["id"],))
 
     ref = await asyncio.to_thread(open_epic)

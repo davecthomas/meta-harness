@@ -27,7 +27,7 @@ class RetryIn(BaseModel):
 
 
 def _set(ref: str, goal_id: str, reason: str | None) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             "UPDATE planner.issue_link SET set_aside = %s WHERE ref = %s AND goal_id = %s", (reason, ref, goal_id)
         )
@@ -73,7 +73,7 @@ def register(
         goal = await asyncio.to_thread(load, goal_id)
 
         def link_of() -> dict | None:
-            with db.connect(autocommit=True) as conn:
+            with db.session(autocommit=True) as conn:
                 return store.link(conn, body.ref)
 
         link = await asyncio.to_thread(link_of)
@@ -94,7 +94,7 @@ def register(
             elif link["held_reason"]:
 
                 def release() -> dict:
-                    with db.connect(autocommit=True) as conn:
+                    with db.session(autocommit=True) as conn:
                         return store.run_anyway(conn, goal_id, body.ref)
 
                 was = await asyncio.to_thread(release)

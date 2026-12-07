@@ -186,7 +186,7 @@ def register(
         return sound_part(goal["id"], plan) is not None
 
     def shown(goal: dict) -> dict:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             plan = plans.latest(conn, goal["id"])
             approval = plans.approval(conn, goal["id"])
             asked = plans.asked_at(conn, goal["id"])
@@ -261,7 +261,7 @@ def register(
     def plan_versions(goal_id: str, who: str = Depends(operator)) -> dict:
         """The plan's versions, oldest first: who or what made each, when, and how many tasks it had."""
         goal = load(goal_id)
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             return {"goal_id": goal["id"], "versions": plan_view.versions(conn, goal["id"])}
 
     @app.get("/v1/goals/{goal_id}/plan")
@@ -313,7 +313,7 @@ def register(
             # An answer to a question about a task that loosens a guard (the Plan page sends "About <gap>:
             # <answer>") is the person's: it is recorded on the version it was asked on and leaves its gaps, so
             # the next version does not ask it again.
-            with db.connect(autocommit=True) as conn:
+            with db.session(autocommit=True) as conn:
                 latest = plans.latest(conn, goal_id)
                 if latest is None:
                     return
@@ -343,7 +343,7 @@ def register(
         """Have a second model review the plan as it stands now, whatever the goal's setting and however many
         reviews it has had: the operator asked."""
         goal = planning_goal(goal_id)
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             plan = plans.latest(conn, goal_id)
         started = await plan_review.maybe_start(goal, plan, tasks, events, asked_by=who)
         if started is None:
@@ -402,7 +402,7 @@ def register(
         """Say one of the plan's open questions is not a problem: it leaves the newest version's gaps, and the
         version keeps who dismissed it. A fix the planner suggested only for dismissed questions goes with them."""
         goal = planning_goal(goal_id)
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             latest = plans.latest(conn, goal_id)
         if latest is None or latest["version"] != body.version:
             raise errors.NotNow(f"version {body.version} is not the plan's newest: reload the plan and look again")
@@ -467,7 +467,7 @@ def register(
             raise errors.NotNow("the planning task is still drafting: wait for its plan")
 
         def latest() -> dict | None:
-            with db.connect(autocommit=True) as conn:
+            with db.session(autocommit=True) as conn:
                 return plans.latest(conn, goal_id)
 
         if open_guard := plans.guard_gaps(await asyncio.to_thread(latest)):
@@ -479,7 +479,7 @@ def register(
         if not goal["label"]:
             # The plan's issues carry the goal's own label, so its sweep and the operator both find them.
             def label() -> None:
-                with db.connect(autocommit=True) as conn:
+                with db.session(autocommit=True) as conn:
                     store.update(conn, goal_id, label=planning.goal_label(goal))
 
             await asyncio.to_thread(label)
@@ -492,15 +492,15 @@ def register(
         tracked = getattr(writer, "scheme", "") != OWN and (track or kept is None)
 
         def claim() -> bool:
-            with db.connect(autocommit=True) as conn:
+            with db.session(autocommit=True) as conn:
                 return plans.claim_approval(conn, goal_id)
 
         def end(error: str | None = None) -> None:
-            with db.connect(autocommit=True) as conn:
+            with db.session(autocommit=True) as conn:
                 plans.end_approval(conn, goal_id, error)
 
         def keep() -> None:
-            with db.connect(autocommit=True) as conn:
+            with db.session(autocommit=True) as conn:
                 plans.keep_approval(conn, goal_id)
 
         async def alive() -> None:
@@ -528,7 +528,7 @@ def register(
         try:
 
             def approvable() -> bool:
-                with db.connect(autocommit=True) as conn:
+                with db.session(autocommit=True) as conn:
                     latest = plans.latest(conn, goal_id)
                 return bool(latest) and not latest["invalid"]
 
@@ -548,7 +548,7 @@ def register(
             )
 
             def approved() -> None:
-                with db.connect(autocommit=True) as conn:
+                with db.session(autocommit=True) as conn:
                     plans.set_approved(conn, goal_id)
 
             await asyncio.to_thread(approved)
@@ -582,12 +582,12 @@ def register(
     def keep_sound(goal_id: str, who: str) -> dict:
         """Make the plan's sound part its next version. It is approved, or stopped by the budget, as any other."""
         goal = planning_goal(goal_id)
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             plan = plans.latest(conn, goal_id)
         found = sound_part(goal_id, plan) if plan else None
         if found is None:
             raise errors.NotNow("no part of the plan is free of its open problems. Fix them, or plan again")
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             sound.keep(conn, goal_id, found.left_out)
         planning.edit(goal, found.drafts, who, events, found.items)
         return shown(goal)
@@ -616,7 +616,7 @@ def register(
         from meta_harness.planner import base_fix
 
         goal = load(goal_id)
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             plan = sound.left_out(conn, goal_id)
         return {"goal_id": goal_id, "plan": plan, "bases": actions.for_bases(base_fix.not_repaired(goal))}
 

@@ -42,7 +42,7 @@ class ResumeState:
 
 
 def _earlier_runs(task_id: str) -> list[Attempt]:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         rows = conn.execute(
             "SELECT attempt_no, route_tier, candidate, id, decision, detail, spent_usd, pr_review FROM run_service.run "
             "WHERE task_id = %s ORDER BY attempt_no",

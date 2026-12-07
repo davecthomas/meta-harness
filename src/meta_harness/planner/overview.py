@@ -430,13 +430,13 @@ def _shown(found: dict[str, Any]) -> dict[str, Any]:
 
 def running_goals() -> list[dict]:
     """The goals a report covers."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.list_goals(conn, list(RUNNING))
 
 
 def finished_goals(since: datetime | None) -> list[dict]:
     """The goals met since the operator last looked."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return [g for g in store.list_goals(conn, ["met"]) if _after(g.get("closed_at"), since)]
 
 
@@ -471,7 +471,7 @@ def gather(tasks: Any, events: Any, before: dict | None, since: datetime | None)
     newest = position
     goals, finished = [], []
     for goal in running_goals():
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             links = store.links(conn, goal["id"])
         of_goal = tasks.list(None, goal["id"], None)
         update = next(iter(updates.latest(goal["id"], 1)), None)
@@ -540,7 +540,7 @@ def named_records(tasks: Any, events: Any, question: str, found: dict[str, Any])
     goals, issues = [], []
     for goal_id in goal_ids:
         try:
-            with db.connect(autocommit=True) as conn:
+            with db.session(autocommit=True) as conn:
                 goal = store.get(conn, goal_id)
         except store.NotFound:
             goals.append({"goal_id": goal_id, "in_record": False})
@@ -556,7 +556,7 @@ def named_records(tasks: Any, events: Any, question: str, found: dict[str, Any])
             }
         )
     for ref in refs:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             link = store.link(conn, ref)
         if not link:
             continue
@@ -1127,7 +1127,7 @@ def _is_admin(owner: str | None) -> bool:
     if not owner:
         return False
     try:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             row = conn.execute(
                 "SELECT 1 FROM planner.console_user WHERE email = %s AND role = 'admin' AND status <> 'deprovisioned'",
                 (owner,),

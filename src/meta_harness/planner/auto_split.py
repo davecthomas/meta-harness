@@ -39,7 +39,7 @@ REMEDY = "auto_split"
 def _held_large(goal_id: str, claimed: bool = False) -> list[dict]:
     """The goal's open issues held for their size that no one has split, run anyway or made a task of. With
     claimed, also those whose split is claimed and whose parts are still being made (split_into empty)."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         links = store.links(conn, goal_id)
     return [
         link
@@ -63,7 +63,7 @@ NOT_SPLIT = "Muxxy did not split this issue within 2 minutes, so it is yours."
 
 def promised_at(ref: str, attempt: int) -> datetime:
     """When Muxxy first said it makes this try at splitting the issue. The first time it is asked is that time."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute(
             "INSERT INTO planner.auto_split_promise (ref, try) VALUES (%s, %s) "
             "ON CONFLICT (ref, try) DO UPDATE SET ref = EXCLUDED.ref RETURNING promised_at",
@@ -112,7 +112,7 @@ def mark(goal: dict, issues: list[dict]) -> None:
 def _too_large_for_a_run(goal_id: str, tasks: Any, events: Any) -> list[tuple[dict, str]]:
     """Each open issue of the goal whose task failed at its run's turn or time limit on the strongest tier,
     with no pull request, and that no one has split: the work is larger than one run. With the task's id."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         links = {link["task_id"]: link for link in store.links(conn, goal_id) if link.get("task_id")}
     found = []
     for task in tasks.list(["failed"], goal_id, None):

@@ -320,7 +320,7 @@ def record_costs(found: list[costs_store.Cost]) -> None:
     if not found:
         return
     try:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             costs_store.record(conn, found)
     except Exception as err:  # noqa: BLE001 - the proposal stands; the log keeps what it cost
         spent = ", ".join(f"{c.item} {c.usd} USD" for c in found)
@@ -409,7 +409,7 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
         statement = body.statement.strip()
         if not statement:
             raise errors.YoursToFix("the statement is empty. Write the goal's statement, then accept")
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             saved, changed = store.update(conn, goal_id, only_if=goal["status"], statement=statement)
         if not changed and saved.get("statement") != statement:
             raise errors.NotNow(f"the goal became {saved['status']} meanwhile: look at it, then accept again")

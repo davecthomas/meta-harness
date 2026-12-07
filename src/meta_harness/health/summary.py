@@ -164,7 +164,7 @@ def _rows(now: datetime | None = None) -> tuple[list[dict[str, Any]], dict[str, 
     """Every problem kept, as the Health page shows it at `now`, and each one's row as kept, by signature. The
     pass's own time is used for the counts too: read at the clock's, a pass run for another time gave the model
     counts for a different hour, day and week."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         shown = [*store.listed(conn, now), *store.listed(conn, now, quiet=True)]
         with conn.cursor(row_factory=dict_row) as cur:
             rows = {r["signature"]: r for r in cur.execute("SELECT * FROM planner.health_problem").fetchall()}
@@ -192,7 +192,7 @@ def _picked(now: datetime) -> list[dict[str, Any]]:
             continue
         due.append({**problem, "row": row})
     if cleared:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             conn.execute(
                 "UPDATE planner.health_problem SET summary = NULL, summary_at = NULL, summary_basis = NULL "
                 "WHERE signature = ANY(%s)",
@@ -204,7 +204,7 @@ def _picked(now: datetime) -> list[dict[str, Any]]:
 def reserve(now: datetime) -> Decimal:
     """What the next summary is expected to cost: the recent average of a summary's call and its writing pass,
     and never less than FAILED_SUMMARY_USD."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         since = now - AVERAGED_OVER
         found = spend.average(conn, spend.SUMMARY, since) + spend.average(conn, spend.SUMMARY_WRITING, since)
     return max(found, spend.FAILED_SUMMARY_USD)
@@ -214,7 +214,7 @@ def budget_holds(health: health_settings.Settings, drafting: Decimal, now: datet
     """Why the budget leaves no room for another summary, and where to lift it; None when it has room. The one
     place the spend a summary is held against is read: the model costs harvested on time, and the month's
     System health spend, with room for the next summary, under `monthly_budget` (starting.over_monthly_budget)."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         if starting.harvest_holds(conn, now):
             return "the model costs are not harvested on time, so the month's spend is not known. They wait for it", ""
         over = starting.over_monthly_budget(conn, health, drafting, now, reserve(now))
@@ -228,7 +228,7 @@ def _hold(why: str, config: str = "") -> None:
     if why and why != _held[0]:
         log.info("system health writes no summaries now: %s", why)
     _held[0] = why
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             "UPDATE planner.health_cursor SET summary_held = %s, summary_held_config = %s WHERE id = 1",
             (why or None, config or None),
@@ -238,7 +238,7 @@ def _hold(why: str, config: str = "") -> None:
 def held() -> dict[str, str]:
     """Why summaries wait now, as the Health page shows it, and the configuration that lifts it; empty when none
     waits."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute(
             "SELECT summary_held, summary_held_config FROM planner.health_cursor WHERE id = 1"
         ).fetchone()
@@ -246,12 +246,12 @@ def held() -> dict[str, str]:
 
 
 def _tried_today(now: datetime) -> int:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return spend.tries_since(conn, (spend.SUMMARY, spend.SUMMARY_FAILED), now - DAY)
 
 
 def _keep(signature: str, text: str, made_from: dict[str, Any], now: datetime) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             "UPDATE planner.health_problem SET summary = %s, summary_at = %s, summary_basis = %s, "
             "summary_failed_at = NULL WHERE signature = %s",
@@ -261,7 +261,7 @@ def _keep(signature: str, text: str, made_from: dict[str, Any], now: datetime) -
 
 def _failed(signature: str, err: BaseException, now: datetime) -> None:
     """Holds the problem's summary back an hour, and logs why."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute("UPDATE planner.health_problem SET summary_failed_at = %s WHERE signature = %s", (now, signature))
     log.warning(
         "system health could not summarize problem %s: %s: %s", signature, type(err).__name__, err,

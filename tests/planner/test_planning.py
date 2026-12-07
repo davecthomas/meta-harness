@@ -1135,7 +1135,7 @@ class MockJira:
 def jira_split(monkeypatch):
     """split_issue against the mock Jira, with the split's claim and record kept in memory."""
     recorded: list[list[str]] = []
-    monkeypatch.setattr(split_issue.db, "connect", lambda **kw: contextlib.nullcontext(None))
+    monkeypatch.setattr(split_issue.db, "session", lambda *_, **kw: contextlib.nullcontext(None))
     monkeypatch.setattr(split_issue.store, "claim_split", lambda conn, goal_id, ref, failed_task=None: True)
     monkeypatch.setattr(split_issue.store, "record_split", lambda conn, ref, created, reason: recorded.append(created))
 

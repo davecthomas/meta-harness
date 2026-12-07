@@ -1106,37 +1106,37 @@ def _edited_since(recorded: dict, issue: Issue) -> bool:
 
 
 def _split_part(goal_id: str, ref: str) -> bool:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.split_part(conn, goal_id, ref)
 
 
 def _strongest(ref: str) -> bool:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.second_base_fix(conn, ref)
 
 
 def _link(ref: str) -> dict | None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.link(conn, ref)
 
 
 def _links(goal_id: str) -> list[dict]:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.links(conn, goal_id)
 
 
 def _save(ref, goal_id, repo, state, depends_on, task_id, refused_reason, title=None, labels=None) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         store.save_link(conn, ref, goal_id, repo, state, depends_on, task_id, refused_reason, title, labels)
 
 
 def _save_sizing(ref, goal_id, repo, depends_on, size, record, title, labels) -> bool:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.save_sizing(conn, ref, goal_id, repo, depends_on, size, record, title, labels)
 
 
 def _set_content(ref: str, goal_id: str, content: str) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         store.set_link_content(conn, ref, goal_id, content)
 
 
@@ -1154,91 +1154,91 @@ async def still_as_read(issue: Issue, link: dict) -> bool:
 
 
 def _set_approved(ref: str, approved: str) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         store.set_link_approved(conn, ref, approved)
 
 
 def _earlier_copy(goal_id: str, ref: str, content: str) -> str | None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.earlier_copy(conn, goal_id, ref, content)
 
 
 def _set_status(ref: str, goal_id: str, status: str | None, awaits: str | None) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         store.set_link_status(conn, ref, goal_id, status, awaits)
 
 
 def _hold(ref: str, reason: str | None, kind: str | None = None, system: str | None = None) -> None:
     """Hold the issue, saying why and what holds it (failures.HOLDS), or with None let it go on. system: the
     outside system a hold of kind `outside` waits on."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         store.set_link_held(conn, ref, reason, kind, system)
 
 
 def _bind(ref, goal_id, repo, depends_on, task_id, title, labels) -> bool:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.bind_task(conn, ref, goal_id, repo, depends_on, task_id, title, labels)
 
 
 def _release(ref: str, goal_id: str, linked: bool) -> str:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.release_for_task(conn, ref, goal_id, linked)
 
 
 def _release_from_ended_goal(ref: str) -> bool:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.release_from_ended_goal(conn, ref)
 
 
 def _forget_link(ref: str) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         store.forget_link(conn, ref)
 
 
 def _set_title(ref: str, title: str) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         store.set_link_title(conn, ref, title)
 
 
 def _set_labels(ref: str, labels: list[str]) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         store.set_link_labels(conn, ref, labels)
 
 
 def _ended(task_ids: list[str]) -> set[str]:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.ended_pull_requests(conn, task_ids)
 
 
 def _save_end(task_id: str, state: str) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         store.save_pull_request_end(conn, task_id, "merged" if state == "merged" else "closed")
 
 
 def _complete(goal_id: str) -> tuple[dict, dict]:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.update(conn, goal_id, only_if="active", status="met")
 
 
 def _set_state(ref: str, state: str) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         store.set_link_state(conn, ref, state)
 
 
 def active_goals() -> list[dict]:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.list_goals(conn, ["active"])
 
 
 def followed_up_goals() -> list[dict]:
     """The goals a follow-up covers: those no timed sweep does."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.list_goals(conn, FOLLOWED_UP_STATUSES)
 
 
 def swept_goals() -> list[dict]:
     """The goals a timed sweep covers: the active ones, and those stopped by their budget."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.list_goals(conn, ["active", "budget_exhausted"])
 
 

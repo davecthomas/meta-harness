@@ -117,8 +117,8 @@ def test_the_checks_re_run_for_a_task_count_until_a_person_retries_it(monkeypatc
                 ]
             )
 
-    monkeypatch.setattr(activities.db, "connect", lambda **k: Conn(0))
+    monkeypatch.setattr(activities.db, "session", lambda *_, **k: Conn(0))
     assert activities._rerun_before("t-1") == ({"tests"}, 0)
-    monkeypatch.setattr(activities.db, "connect", lambda **k: Conn(1))
+    monkeypatch.setattr(activities.db, "session", lambda *_, **k: Conn(1))
     assert activities._rerun_before("t-1") == ({"lint"}, 1), "a person's retry starts a new count"
     assert activities._rerun_before("") == (set(), 0)

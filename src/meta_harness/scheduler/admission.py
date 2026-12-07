@@ -543,7 +543,7 @@ class Admission:
             ended = pages.every(self.events.read, task_id=task["id"], event_type="attempt_finished")
             total += sum((Decimal(e["payload"]["spent_usd"]) for e in ended), Decimal(0))
         running = [task["id"] for task in tasks if task["status"] == "running"]
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             granted = goal_grants.outstanding(conn, goal_id, running)
         return total, granted
 
@@ -597,7 +597,7 @@ def kill_switch_engaged() -> bool:
 
 def kill_switch_state() -> tuple[bool, bool]:
     """Whether the kill switch is on, and whether the scheduler is draining."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute("SELECT engaged, draining FROM scheduler.kill_switch WHERE id = 1").fetchone()
     return (bool(row and row[0]), bool(row and row[1]))
 
@@ -605,7 +605,7 @@ def kill_switch_state() -> tuple[bool, bool]:
 def kill_switch() -> dict:
     """The switch, and how many tasks run now: every admitted task holds at least one area lock row, so the
     console offers Stop everything only while there is something to stop. A deploy's smoke task is not counted."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute(
             "SELECT engaged, changed_by, reason, changed_at, draining FROM scheduler.kill_switch WHERE id = 1"
         ).fetchone()
@@ -627,7 +627,7 @@ def kill_switch() -> dict:
 
 def set_draining(draining: bool, changed_by: str, reason: str | None) -> dict:
     """Starts or ends a drain: no new task is admitted, and running ones finish. engaged is left as it is."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             "UPDATE scheduler.kill_switch SET draining = %s, changed_by = %s, reason = %s, changed_at = now() "
             "WHERE id = 1",
@@ -637,7 +637,7 @@ def set_draining(draining: bool, changed_by: str, reason: str | None) -> dict:
 
 
 def set_kill_switch(engaged: bool, changed_by: str, reason: str | None) -> dict:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             "UPDATE scheduler.kill_switch SET engaged = %s, changed_by = %s, reason = %s, changed_at = now() WHERE id = 1",
             (engaged, changed_by, reason),
@@ -646,7 +646,7 @@ def set_kill_switch(engaged: bool, changed_by: str, reason: str | None) -> dict:
 
 
 def _locks() -> list[dict]:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         rows = conn.execute("SELECT task_id, repo, area FROM scheduler.repo_area_lock").fetchall()
     return [{"task_id": r[0], "repo": r[1], "area": r[2]} for r in rows]
 
@@ -655,7 +655,7 @@ def _lock(task_id: str, repo: str, areas: list[str], published: set[str] | froze
     """Locks the task's areas, or returns why it cannot: the tasks holding a conflicting area. A task in
     `published` has its pull request open, and its areas block no one."""
     repo = repo.lower()
-    with db.connect(autocommit=True) as conn, conn.transaction():
+    with db.session(autocommit=True) as conn, conn.transaction():
         # One admission pass at a time per repo, so two schedulers never lock the same area.
         conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (repo,))
         conn.execute("DELETE FROM scheduler.repo_area_lock WHERE expires_at < now()")
@@ -691,12 +691,12 @@ def _lock(task_id: str, repo: str, areas: list[str], published: set[str] | froze
 
 
 def _renew(task_id: str) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             "UPDATE scheduler.repo_area_lock SET expires_at = now() + %s WHERE task_id = %s", (LOCK_TTL, task_id)
         )
 
 
 def _unlock(task_id: str) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute("DELETE FROM scheduler.repo_area_lock WHERE task_id = %s", (task_id,))

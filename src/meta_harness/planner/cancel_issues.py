@@ -56,7 +56,7 @@ ENDED = ("canceled", "met")
 
 
 def _ended_pull_requests(task_ids: list[str]) -> set[str]:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.ended_pull_requests(conn, task_ids)
 
 
@@ -82,7 +82,7 @@ async def with_open_pull_request(goal_id: str, tasks: Any) -> list[str]:
 def _open_links(goal_id: str) -> tuple[list[dict], set[str]]:
     """The goal's open issues, and the refs it is on record as having created: by one of its plans, or as a
     part of an issue it split."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         links = store.links(conn, goal_id)
         created = plans.created_refs(conn, goal_id)
         for link in links:
@@ -91,7 +91,7 @@ def _open_links(goal_id: str) -> tuple[list[dict], set[str]]:
 
 
 def _links(goal_id: str) -> list[dict]:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.links(conn, goal_id)
 
 
@@ -164,7 +164,7 @@ async def _say(tracker: Tracker, ref: str, body: str) -> bool:
 
 
 def _closed(ref: str) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         store.set_link_state(conn, ref, "closed")
 
 

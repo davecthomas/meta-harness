@@ -34,7 +34,7 @@ KINDS = {CODE: "Code scanning", DEPENDENCY: "Dependency"}
 
 
 def _known(repo: str) -> set[tuple[str, int]]:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         rows = conn.execute(
             "SELECT kind, number FROM planner.security_alert WHERE repo = %s", (repo.lower(),)
         ).fetchall()
@@ -42,7 +42,7 @@ def _known(repo: str) -> set[tuple[str, int]]:
 
 
 def _remember(repo: str, alert: dict, ref: str) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             "INSERT INTO planner.security_alert (repo, kind, number, severity, ref) VALUES (%s, %s, %s, %s, %s) "
             "ON CONFLICT (repo, kind, number) DO NOTHING",

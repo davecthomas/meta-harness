@@ -27,7 +27,7 @@ def recent(repos: list[str]) -> list[tuple[str, str, str]]:
     if not repos:
         return []
     try:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             rows = conn.execute(
                 "SELECT t.repo, s.situation, s.reason FROM supervisor.standing s JOIN tasks.task t ON t.id = s.task_id "
                 "WHERE t.repo = ANY(%s) AND s.since >= now() - %s "

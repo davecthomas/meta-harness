@@ -609,7 +609,7 @@ def create_app(
             await suggestions.collect(goal, tasks, events)
 
             def latest() -> dict | None:
-                with db.connect(autocommit=True) as conn:
+                with db.session(autocommit=True) as conn:
                     return plans.latest(conn, goal["id"])
 
             plan = await asyncio.to_thread(latest)
@@ -634,7 +634,7 @@ def create_app(
         A failure is logged when it changes and leaves the plan as it is, still the operator's to approve."""
 
         def latest() -> dict | None:
-            with db.connect(autocommit=True) as conn:
+            with db.session(autocommit=True) as conn:
                 return plans.latest(conn, goal["id"])
 
         fresh, plan = goal, None

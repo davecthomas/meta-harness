@@ -76,7 +76,7 @@ def register(
         goal = load(goal_id)
         if goal["status"] in ("met", "canceled"):
             raise errors.NotNow(f"the goal is {goal['status']}: reopen it first")
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             link = store.link(conn, ref)
         # A removed issue is the goal's no longer, whatever its row still says.
         if link is None or link["goal_id"] != goal_id or link.get("dropped"):
@@ -99,7 +99,7 @@ def register(
         if issue.state != "open":
 
             def closed() -> None:
-                with db.connect(autocommit=True) as conn:
+                with db.session(autocommit=True) as conn:
                     store.set_link_state(conn, ref, "closed")
 
             await asyncio.to_thread(closed)
@@ -123,7 +123,7 @@ def register(
         goal, _ = await held_open(goal_id, body.ref)
 
         def release() -> dict:
-            with db.connect(autocommit=True) as conn:
+            with db.session(autocommit=True) as conn:
                 return store.run_anyway(conn, goal_id, body.ref)
 
         was = await asyncio.to_thread(release)

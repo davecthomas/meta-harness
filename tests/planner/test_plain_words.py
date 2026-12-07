@@ -268,7 +268,7 @@ def _goal_world(monkeypatch, acting: str) -> dict:
     plan = {"version": 1, "drafts": [_draft("one")], "invalid": []}
     from meta_harness.planner import base_fix, plan_review, store, suggestions
 
-    monkeypatch.setattr(needs.db, "connect", lambda **_: contextlib.nullcontext(None))
+    monkeypatch.setattr(needs.db, "session", lambda *_a, **_k: contextlib.nullcontext(None))
     monkeypatch.setattr(store, "links", lambda conn, goal_id: [])
     monkeypatch.setattr(store, "get", lambda conn, goal_id: goal)
     monkeypatch.setattr(plans, "latest", lambda conn, goal_id: plan)

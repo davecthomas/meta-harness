@@ -1,104 +1,136 @@
-"""Every connection that reads users' rows says who is asking (docs/specs/service-classes/05-database.md).
+"""Every connection says who is asking, and the database holds each user to their own rows
+(docs/specs/service-classes/05-database.md, row_rules.py).
 
-`db.session(work)` opens a connection and tells the database who the work reads as, so the row policies of the
-users' tables can hold a user to their own goals whatever the query says. NOT_MOVED lists the files that still open
-a connection with `db.connect`, which says nobody. The list only shrinks: open the connection with `db.session`,
-then take the file out.
+`db.session(work)` and every connection a service's pool lends tell the database who the work reads as, and work as
+the role the row rules apply to. `db.connect` says nobody and works as the tables' owner: only `db.py` calls it.
 """
 
 import re
+import uuid
 from pathlib import Path
 
+import pytest
+
+from meta_harness import db, migrations, row_rules
+from meta_harness.work import Work
+
 SRC = Path(__file__).resolve().parents[1] / "src" / "meta_harness"
-CONNECTS = re.compile(r"\bdb\.connect\(")
-
-NOT_MOVED = {
-    "acting.py",
-    "cli.py",
-    "config/store.py",
-    "costs/api.py",
-    "health/filing.py",
-    "health/fixing.py",
-    "health/spend.py",
-    "health/starting.py",
-    "health/store.py",
-    "health/summary.py",
-    "health/verifying.py",
-    "overrides.py",
-    "owners.py",
-    "planner/aside.py",
-    "planner/aside_api.py",
-    "planner/assignees.py",
-    "planner/auto_split.py",
-    "planner/base_fix.py",
-    "planner/budget_api.py",
-    "planner/cancel_issues.py",
-    "planner/close_removed.py",
-    "planner/covered.py",
-    "planner/enrich.py",
-    "planner/epics.py",
-    "planner/fix_issue.py",
-    "planner/follow_ups.py",
-    "planner/github_api.py",
-    "planner/health_api.py",
-    "planner/informs.py",
-    "planner/issue_fix.py",
-    "planner/narratives.py",
-    "planner/needs.py",
-    "planner/next_steps.py",
-    "planner/outside_api.py",
-    "planner/overview.py",
-    "planner/plan_api.py",
-    "planner/plan_review.py",
-    "planner/planning.py",
-    "planner/ready.py",
-    "planner/ready_api.py",
-    "planner/repo_health.py",
-    "planner/security_alerts.py",
-    "planner/service.py",
-    "planner/similar_goals.py",
-    "planner/sizing_api.py",
-    "planner/specs.py",
-    "planner/split_issue.py",
-    "planner/stuck_causes.py",
-    "planner/suggestions.py",
-    "planner/sweep.py",
-    "planner/tracker_progress.py",
-    "planner/tracker_replies.py",
-    "planner/unstick_api.py",
-    "planner/updates.py",
-    "planner/user_keys_api.py",
-    "planner/users.py",
-    "planner/yolo.py",
-    "run_service/activities.py",
-    "run_service/base_checks.py",
-    "run_service/base_repair.py",
-    "run_service/goal_grants.py",
-    "run_service/resume_activities.py",
-    "run_service/task_activities.py",
-    "scheduler/admission.py",
-    "scheduler/holds.py",
-    "spend.py",
-    "supervisor/ledger.py",
-    "supervisor/loop.py",
-    "tasks/service.py",
-    "trackers/own.py",
-}
 
 
-def _connecting() -> set[str]:
-    return {
+def test_no_code_opens_a_connection_that_says_nobody() -> None:
+    connecting = sorted(
         str(path.relative_to(SRC))
         for path in SRC.rglob("*.py")
-        if path.name != "db.py" and CONNECTS.search(path.read_text())
-    }
+        if path.name != "db.py" and re.search(r"\bdb\.connect\b|psycopg\.connect\(|ConnectionPool\(", path.read_text())
+    )
+    assert not connecting, f"open the connection with db.session(work), or take it from db.pool: {connecting}"
 
 
-def test_no_new_file_opens_a_connection_that_says_nobody() -> None:
-    new = sorted(_connecting() - NOT_MOVED)
-    assert not new, f"open the connection with db.session(work), which says who is asking: {new}"
+def test_only_migrate_works_as_the_tables_owner() -> None:
+    owning = sorted(str(path.relative_to(SRC)) for path in SRC.rglob("*.py") if "db.as_owner(" in path.read_text())
+    assert owning == ["cli.py"], owning
 
 
-def test_a_file_that_moved_is_taken_out_of_the_list() -> None:
-    moved = sorted(NOT_MOVED - _connecting())
-    assert not moved, f"these no longer call db.connect: take them out of NOT_MOVED: {moved}"
+def _said(conn) -> tuple[str, str, str]:
+    row = conn.execute(
+        "SELECT current_user, current_setting(%s, true), current_setting(%s, true)", db.ASKING
+    ).fetchone()
+    return (row[0], row[1] or "", row[2] or "")
+
+
+@pytest.fixture
+def migrated(conn):
+    migrations.apply(conn)
+
+
+@pytest.mark.db
+def test_a_session_says_who_is_asking_and_a_connection_given_back_forgets_it(migrated) -> None:
+    with Work.from_request("ana@example.com", "user").run():
+        with db.session(autocommit=True) as conn:
+            assert _said(conn) == (db.APP_ROLE, "ana@example.com", "")
+    with db.session(Work.from_request("root@example.com", "admin"), autocommit=True) as conn:
+        assert _said(conn)[1:] == ("root@example.com", "1")
+    with db.connect(autocommit=True) as conn:
+        assert _said(conn)[1:] == ("", ""), "a connection given back reads as nobody named"
+        assert _said(conn)[0] != db.APP_ROLE, "and works as the owner"
+
+
+@pytest.mark.db
+def test_a_pooled_connection_says_who_is_asking_and_forgets_it_when_given_back(migrated) -> None:
+    pool = db.pool(max_size=1)
+    try:
+        with Work.from_request("bo@example.com", "user").run():
+            with pool.connection() as conn:
+                assert _said(conn) == (db.APP_ROLE, "bo@example.com", "")
+        with pool.getconn() as conn:
+            assert _said(conn)[1:] == ("", "")
+    finally:
+        pool.close()
+
+
+def _goal(conn, owner: str, audience: str | None = None) -> str:
+    goal_id = "g-" + uuid.uuid4().hex[:12]
+    conn.execute(
+        "INSERT INTO planner.goal (id, created_by, owner, statement, repos, label, modality, modality_source, "
+        "status, audience) VALUES (%s, %s, %s, 'Work.', %s, %s, 'fix', 'operator', 'active', %s)",
+        (goal_id, owner, owner, ["o/r"], f"mh:test-{goal_id}", audience),
+    )
+    return goal_id
+
+
+def _task(conn, goal_id: str | None) -> str:
+    task_id = "t-" + uuid.uuid4().hex[:12]
+    conn.execute(
+        "INSERT INTO tasks.task (id, caller, external_ref, repo, task_type, goal_id, priority, title, name, "
+        "description, acceptance_checks, status) VALUES (%s, 'planner', %s, 'o/r', 'bug', %s, 0, 'Fix it', "
+        "'fix-it', 'Do it.', '[]', 'queued')",
+        (task_id, f"ref-{task_id}", goal_id),
+    )
+    return task_id
+
+
+@pytest.mark.db
+def test_a_user_reads_only_their_own_goals_and_what_was_made_for_them(conn, migrated) -> None:
+    ana, bo = f"ana-{uuid.uuid4().hex[:6]}@example.com", f"bo-{uuid.uuid4().hex[:6]}@example.com"
+    mine, theirs, system = _goal(conn, ana), _goal(conn, bo), _goal(conn, "system", "sysadmin")
+    my_task, their_task, loose = _task(conn, mine), _task(conn, theirs), _task(conn, None)
+    for task in (my_task, their_task):
+        conn.execute(
+            "INSERT INTO tasks.task_message (task_id, actor, body, deliver) VALUES (%s, 'planner', 'hi', 'next')",
+            (task,),
+        )
+    ids = [mine, theirs, system]
+    tasks = [my_task, their_task, loose]
+
+    def seen(work: Work) -> tuple[set, set, set]:
+        with db.session(work, autocommit=True) as held:
+            goals = {r[0] for r in held.execute("SELECT id FROM planner.goal WHERE id = ANY(%s)", (ids,))}
+            found = {r[0] for r in held.execute("SELECT id FROM tasks.task WHERE id = ANY(%s)", (tasks,))}
+            said = {
+                r[0] for r in held.execute("SELECT task_id FROM tasks.task_message WHERE task_id = ANY(%s)", (tasks,))
+            }
+        return goals, found, said
+
+    assert seen(Work.from_request(ana, "user")) == ({mine}, {my_task}, {my_task})
+    assert seen(Work.from_request(ana, "admin")) == ({mine, system}, {my_task, loose}, {my_task}), (
+        "an admin also sees the sysadmin's goals and the deployment's own tasks, and no other user's"
+    )
+    assert seen(Work.for_deployment("a test")) == (set(ids), set(tasks), {my_task, their_task})
+
+
+@pytest.mark.db
+def test_a_user_still_writes_what_they_may_not_read_back(conn, migrated) -> None:
+    """The rules hold reads only: an insert in a user's request is theirs already."""
+    other = _goal(conn, f"cy-{uuid.uuid4().hex[:6]}@example.com")
+    with db.session(Work.from_request("ana@example.com", "user"), autocommit=True) as held:
+        held.execute(
+            "INSERT INTO planner.goal_update (goal_id, number, digest, headline, body) VALUES (%s, 1, 'd', 'h', 'b')",
+            (other,),
+        )
+        assert not held.execute("SELECT 1 FROM planner.goal_update WHERE goal_id = %s", (other,)).fetchall()
+
+
+def test_every_users_table_has_a_rule() -> None:
+    tables = {*row_rules.RULES, *row_rules.BY_STORE}
+    assert row_rules.GOAL in tables and row_rules.TASK in tables
+    assert len(tables) == len(row_rules.BY_GOAL) + len(row_rules.BY_TASK) + len(row_rules.BY_STORE) + 2

@@ -130,7 +130,7 @@ def step_id(statement: str) -> str:
 
 
 def stored(goal_id: str) -> dict[str, Any] | None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute(
             "SELECT digest, steps, model, written_at FROM planner.goal_next_steps WHERE goal_id = %s", (goal_id,)
         ).fetchone()
@@ -138,7 +138,7 @@ def stored(goal_id: str) -> dict[str, Any] | None:
 
 
 def _save(goal_id: str, digest: str, steps: list[dict[str, str]], model: str, usd_cost: str) -> None:
-    with db.connect(autocommit=True) as conn, conn.transaction():
+    with db.session(autocommit=True) as conn, conn.transaction():
         conn.execute(
             "INSERT INTO planner.goal_next_steps (goal_id, digest, steps, model, usd_cost) VALUES (%s, %s, %s, %s, %s) "
             "ON CONFLICT (goal_id) DO UPDATE SET digest = EXCLUDED.digest, steps = EXCLUDED.steps, "
@@ -149,7 +149,7 @@ def _save(goal_id: str, digest: str, steps: list[dict[str, str]], model: str, us
 
 def started(goal_id: str) -> list[dict[str, Any]]:
     """The goals started from this goal's steps, oldest first, each with the step it came from."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         rows = conn.execute(
             "SELECT id, title, statement, status, from_step FROM planner.goal WHERE from_goal = %s ORDER BY created_at",
             (goal_id,),
@@ -161,7 +161,7 @@ def started(goal_id: str) -> list[dict[str, Any]]:
 
 def continues(goal_id: str) -> dict[str, str] | None:
     """The goal this one was started from, when it was started from a next step."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute(
             "SELECT first.id, first.title, first.statement FROM planner.goal g JOIN planner.goal first "
             "ON first.id = g.from_goal WHERE g.id = %s",
@@ -171,7 +171,7 @@ def continues(goal_id: str) -> dict[str, str] | None:
 
 
 def _record_origin(goal_id: str, from_goal: str, step: str) -> None:
-    with db.connect(autocommit=True) as conn, conn.transaction():
+    with db.session(autocommit=True) as conn, conn.transaction():
         conn.execute("UPDATE planner.goal SET from_goal = %s, from_step = %s WHERE id = %s", (from_goal, step, goal_id))
 
 
