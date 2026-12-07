@@ -47,7 +47,7 @@ export function UndoSplit({ goalId, issue, onChanged }: { goalId: string; issue:
   }
   // The card around it opens the issue, which a press here must not.
   return (
-    <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} data-testid="undo-split">
+    <span role="presentation" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} data-testid="undo-split">
       {offer.offered ? (
         <Button size="compact-xs" variant="default" leftSection={<IconArrowBackUp size={12} />} onClick={() => setAsking(true)} aria-label={`Undo the split of ${name}`}>
           Undo split

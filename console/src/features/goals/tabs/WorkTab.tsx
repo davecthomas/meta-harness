@@ -207,7 +207,7 @@ export function WorkTab(props: GoalTabProps) {
                   ) : null}
                   {!i.task_id && !read?.was_split && <Text size="sm" c="dimmed">No task</Text>}
                   {/* The issue link opens GitHub, not the task. */}
-                  <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}><IssueLink issueRef={i.ref} /></span>
+                  <span role="presentation" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}><IssueLink issueRef={i.ref} /></span>
                   {read && <SplitNote issue={read} from={splitFrom.get(i.ref)} />}
                 </Table.Td>
                 <Table.Td><Text size="sm">{i.state}</Text></Table.Td>
