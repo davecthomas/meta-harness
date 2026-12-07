@@ -200,7 +200,11 @@ CAUSES: dict[str, Cause] = {
 
 
 # What held an issue, recorded as `held_kind` on its link beside the reason (planner/sweep.py, planner/store.py).
-HOLDS = ("reread", "no_repo", "outsider", "access", "outside", "copy", "after_plan", "size", "gaps", "split", "by_plan")
+HOLDS = (
+    "reread", "no_repo", "outsider", "access", "outside", "copy", "after_plan", "size", "gaps", "split", "by_plan",
+    # Work only a person can do, which the plan left for them (planner/person_steps.py).
+    "person",
+)  # fmt: skip
 # The words each hold's reason starts with, for a link held before its kind was recorded. Two are found anywhere in
 # the reason: a hold for workflow access starts with the files, and one for an edit with the author's name.
 _HELD_STARTS = (
@@ -212,6 +216,7 @@ _HELD_STARTS = (
     ("it joined the goal after", "after_plan"),
     ("split into", "split"),
     ("the plan split it", "by_plan"),
+    ("Needs a person:", "person"),
 )
 _HELD_WITHIN = (("Muxxy may not change a workflow file", "access"), ("changed it after an operator read it", "reread"))
 # The task's own kinds (said.py KINDS) that each say one thing a page or a rule reads, and the words that said it

@@ -191,6 +191,7 @@ HELD = {
     "gaps": "the goal is strict and the issue is missing acceptance checks. Add them, or run it anyway",
     "split": "split into o/r#8, o/r#9, which run in its place",
     "by_plan": "the plan split it into o/r#8 and o/r#9",
+    "person": "Needs a person: grant the GitHub App the code scanning permission.",
 }
 
 

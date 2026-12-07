@@ -8,12 +8,13 @@ import asyncio
 import contextlib
 import json
 import uuid
+from datetime import UTC, datetime
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import outbound
+from meta_harness import db, outbound
 from meta_harness.trackers import TrackerError
 from meta_harness.planner import split_issue
 from meta_harness.planner.service import create_app
@@ -563,6 +564,13 @@ class GitHubIssues(WritingTracker):
 
         return parse_ref(ref)[0]
 
+    async def set_status(self, ref: str, status: str) -> bool:
+        """Closes the issue for the done status, as GitHub does."""
+        from dataclasses import replace
+
+        self.issues[ref] = replace(self.issues[ref], state="closed")
+        return True
+
 
 @pytest.fixture
 def untracked(monkeypatch):
@@ -829,6 +837,125 @@ def test_the_plan_holds_a_decision_for_each_issue_the_new_tasks_the_summary_and_
     assert f"{big}: is split, so name the new tasks that replace it" in edited["invalid"]
     assert edited["gap_choices"] == plan["gap_choices"], "an edit keeps the planner's answers with its gaps"
     assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 409
+
+
+def test_an_issue_only_a_person_can_do_is_held_for_them_with_a_one_click_fix_and_never_runs(planned):
+    """No plan, no start (docs/specs/no-plan-no-start.md): a plan that leaves every issue for a person is a plan.
+    The issue stays the goal's, held with the step, its readers are told it, and its first button opens the place
+    the step is done in."""
+    client, events, github, tasks, _ = planned
+    goal, (grant,) = _labeled(client, github, ["Read code scanning alerts"])
+    reason = 'Needs a person: grant the GitHub App "Code scanning alerts: Read-only". Where: github_app'
+    # System health filed a problem as this issue and started this goal on it: once the plan leaves the issue for
+    # a person, the problem is setup. A problem another goal was started on is that goal's, and is left as it is.
+    signature, other, now = f"sig-{uuid.uuid4().hex}", f"sig-{uuid.uuid4().hex}", datetime.now(UTC)
+    with db.connect(autocommit=True) as conn:
+        for sig, owner in ((signature, goal["id"]), (other, "g-another")):
+            conn.execute(
+                "INSERT INTO planner.health_problem (signature, service, level, message, first_seen, last_seen, "
+                "issue_ref, goal_id) VALUES (%s, 'planner', 'ERROR', 'alerts could not be read', %s, %s, %s, %s)",
+                (sig, now, now, grant, owner),
+            )
+
+    shown = _plan(
+        client, events, tasks, goal, [("issue_planned", {"ref": grant, "decision": "leave_out", "reason": reason})]
+    )
+    assert shown["plan"]["invalid"] == [], "a plan that leaves its work for a person is a plan"
+    approved = client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR)
+    assert approved.status_code == 200, approved.text
+    client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
+
+    assert not [t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"] and t["task_type"] != "plan"]
+    card = next(
+        i for i in client.get(f"/v1/goals/{goal['id']}/issues", headers=OPERATOR).json()["issues"] if i["ref"] == grant
+    )
+    assert card["held_kind"] == "person" and card["lifted_by"] == "do_step"
+    assert card["held_buttons"] == ["open_fix", "step_done", "open_issue"]
+    assert card["held_fix"] == {"label": "Open the GitHub App", "href": "https://github.com/settings/apps"}
+    assert card["held_reason"].startswith('Needs a person: grant the GitHub App "Code scanning alerts: Read-only"')
+    assert any(ref == grant and "No code change can do this" in body for ref, body in getattr(github, "comments", []))
+    assert client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["status"] == "active"
+    with db.connect(autocommit=True) as conn:
+        kept = conn.execute(
+            "SELECT kind_chosen, kind_chosen_by, fix_at FROM planner.health_problem WHERE signature = %s", (signature,)
+        ).fetchone()
+        left = conn.execute("SELECT kind_chosen FROM planner.health_problem WHERE signature = %s", (other,)).fetchone()
+        conn.execute("DELETE FROM planner.health_problem WHERE signature = ANY(%s)", ([signature, other],))
+    assert kept == ("setup", "planner", "github_app"), "no fix starts on it again, and its card opens the place"
+    assert left == (None,), "another goal's problem is that goal's"
+    # Its readers are told the step once, and nothing runs it: not Run anyway either.
+    assert [r for r, body in github.comments if r == grant and "No code change can do this" in body] == [grant]
+    refused = client.post(f"/v1/goals/{goal['id']}/issues/run-anyway", json={"ref": grant}, headers=OPERATOR)
+    assert refused.status_code == 409 and "only a person can take" in refused.text, refused.text
+    needs = client.get("/v1/needs", headers=OPERATOR).json()
+    mine = [n for n in needs.get("needs", needs) if n.get("goal_id") == goal["id"]]
+    assert [(n["action"], n["ref"]) for n in mine] == [("do_step", grant)], mine
+
+    # Done closes the issue as done, and the goal, with nothing else left, is met.
+    done = client.post(f"/v1/goals/{goal['id']}/issues/{grant.replace('#', '%23')}/close", headers=OPERATOR)
+    assert done.status_code == 200, done.text
+    assert any(ref == grant and "Closed as done" in body for ref, body in getattr(github, "comments", []))
+    again = client.post(f"/v1/goals/{goal['id']}/issues/{grant.replace('#', '%23')}/close", headers=OPERATOR)
+    assert again.json()["closed"] is False, "a second press closes nothing and says nothing"
+    assert len([r for r, body in github.comments if "Closed as done" in body]) == 1
+    client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
+    assert client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["status"] == "met"
+
+
+def test_a_persons_step_stands_through_plan_again_and_goes_when_the_issue_is_removed_and_added_back(planned):
+    """Plan again never decides again on an issue left for a person: kept by default, it would become a coding task
+    for a step no code does. Removed and added back, it is planned again from nothing."""
+    client, events, github, tasks, _ = planned
+    goal, (grant, other) = _labeled(client, github, ["Grant the permission", "Fix the footer"])
+    reason = "Needs a person: grant the GitHub App the code scanning permission. Where: github_app"
+    _plan(
+        client,
+        events,
+        tasks,
+        goal,
+        [
+            ("issue_planned", {"ref": grant, "decision": "leave_out", "reason": reason}),
+            ("issue_planned", {"ref": other, "decision": "keep", "reason": "Ready."}),
+        ],
+    )
+    assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
+
+    replanned = client.post(f"/v1/goals/{goal['id']}/replan", headers=OPERATOR)
+    assert replanned.status_code == 202, replanned.text
+    prompt = tasks.tasks[replanned.json()["planning_task_id"]]["description"]
+    assert f"## {other} " in prompt and f"## {grant} " not in prompt, "the person's step is not the new plan's"
+
+    from meta_harness.planner import store
+
+    with db.connect(autocommit=True) as conn:
+        store.drop_ref(conn, goal["id"], grant)
+        store.add_refs(conn, goal["id"], [(grant, REPO)])
+        link = store.link(conn, grant)
+    assert link is not None and (link["held_kind"], link["held_reason"], link["held_fix_at"]) == (None, None, None)
+
+
+def test_a_persons_step_is_read_from_the_plans_reason_with_where_it_is_done():
+    from meta_harness.planner import person_steps
+
+    # An address is never taken from a plan, whose words can come from an issue anyone wrote.
+    assert person_steps.step("Needs a person: turn on code scanning. Where: https://evil.example/login") == (
+        "turn on code scanning.",
+        None,
+    )
+    assert person_steps.step("Needs a person: pick the Jira project. Where: config:trackers.") == (
+        "pick the Jira project.",
+        "config:trackers",
+    )
+    # A place of a shape no button is drawn for is dropped, and the step is kept.
+    assert person_steps.step("Needs a person: ask Ana. Where: Slack") == ("ask Ana.", None)
+    assert person_steps.step("Needs a person: decide the name.") == ("decide the name.", None)
+    assert not person_steps.wanted("Already done: in src/app.py")
+    # A plan that leaves an issue for a person says what they do.
+    from meta_harness.planner import plans
+
+    item = {"ref": "o/r#1", "decision": "leave_out", "reason": "Needs a person: Where: github_app"}
+    refused = plans.problems([], ["o/r"], [item], [{"ref": "o/r#1", "repo": "o/r", "title": "x"}])
+    assert any("without saying what they do" in person for _, person in refused), refused
 
 
 def _decided(client, events, tasks, github, **approve) -> tuple[dict, dict, tuple]:

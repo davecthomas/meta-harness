@@ -68,6 +68,8 @@ LINK_COLUMNS = (
     # The issue's size and what its sizing found, why it is held if it is, whether an operator ran it anyway, and
     # the issues an operator split it into.
     "size, sizing, held_reason, held_kind, held_system, run_anyway, split_into, content_hash, approved_hash, "
+    # Where the step a person takes is done, for an issue a plan left for a person (person_steps.py).
+    "held_fix_at, "
     # What the planner last told the issue's tracker about its task (tracker_progress.py).
     "progress, "
     # The reason the planner last gave the issue's tracker for not starting it (tracker_replies.py).
@@ -560,7 +562,9 @@ def add_refs(
                 conn.execute(
                     # The plan's decision to leave it out no longer stands: it is planned again before it runs.
                     "UPDATE planner.issue_link SET dropped = false, picked = true, task_id = NULL, planned_at = NULL, "
-                    "refused_reason = NULL, state = 'open' WHERE ref = %s",
+                    "refused_reason = NULL, state = 'open', "
+                    "held_reason = CASE WHEN held_kind = 'person' THEN NULL ELSE held_reason END, "
+                    "held_fix_at = NULL, held_kind = NULLIF(held_kind, 'person') WHERE ref = %s",
                     (ref,),
                 )
                 added.append(ref)
@@ -806,7 +810,8 @@ def claim_split(conn: psycopg.Connection, goal_id: str, ref: str, failed_task: s
     with conn.transaction():
         claimed = conn.execute(
             f"UPDATE planner.issue_link SET split_into = '{{}}' "
-            f"WHERE ref = %s AND goal_id = %s AND split_into IS NULL AND {held} AND NOT dropped AND state = 'open'",
+            f"WHERE ref = %s AND goal_id = %s AND split_into IS NULL AND {held} AND NOT dropped AND state = 'open' "
+            "AND held_kind IS DISTINCT FROM 'person'",
             (ref, goal_id) if failed_task is None else (ref, goal_id, failed_task),
         )
         return claimed.rowcount == 1
@@ -835,7 +840,9 @@ def plan_covers(conn: psycopg.Connection, goal_id: str, ref: str, seen: frozense
     """Whether the goal's approved plan decided on the issue, and kept it, or on the issue it is a part of. Only
     then does it become a task (docs/specs/no-plan-no-start.md)."""
     found = conn.execute(
-        "SELECT 1 FROM planner.issue_link WHERE ref = %s AND goal_id = %s AND planned_at IS NOT NULL AND NOT dropped",
+        "SELECT 1 FROM planner.issue_link WHERE ref = %s AND goal_id = %s AND planned_at IS NOT NULL AND NOT dropped "
+        # One the plan left for a person is decided on, and never runs.
+        "AND held_kind IS DISTINCT FROM 'person'",
         (ref, goal_id),
     ).fetchone()
     if found is not None:
@@ -876,6 +883,8 @@ def run_anyway(conn: psycopg.Connection, goal_id: str, ref: str) -> dict:
             raise GoalError(f"{ref} is {row['state']}: only an open issue becomes a task")
         if not row["held_reason"] or row["task_id"]:
             raise GoalError(f"{ref} is not held: nothing to run anyway")
+        if row.get("held_kind") == "person":
+            raise GoalError(f"{ref} waits for a step only a person can take: do the step, then press Done")
         if row["split_into"] == []:
             # claim_split holds the row's lock only while it claims, so this check is what keeps a split's
             # smaller issues and the original's task from both starting.
@@ -898,7 +907,7 @@ def run_anyway(conn: psycopg.Connection, goal_id: str, ref: str) -> dict:
         return _link(row)
 
 
-def _plan_row(cur: psycopg.Cursor, goal_id: str, ref: str, repo: str) -> dict | None:
+def _plan_row(cur: psycopg.Cursor[Any], goal_id: str, ref: str, repo: str) -> dict | None:
     """The issue's link, locked, for a plan to settle; made, as the goal's, when the issue has none yet (a
     label's issue the goal has not swept). None when the goal cannot settle it: its task is under way.
 
@@ -950,6 +959,28 @@ def plan_leave_out(conn: psycopg.Connection, goal_id: str, ref: str, repo: str) 
             (ref,),
         )
         return True
+
+
+def plan_for_person(
+    conn: psycopg.Connection, goal_id: str, ref: str, repo: str, reason: str, fix_at: str | None
+) -> bool:
+    """An approved plan leaves the issue for a person: no change to the repository does its work. It stays the
+    goal's, held with the step (reason, which starts person_steps.PREFIX) and where it is done, and never runs
+    (person_steps.py). Returns whether it is newly held so, for its readers to be told once: False for one held so
+    already, and, changing nothing, for one whose task is already under way."""
+    with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+        if _plan_row(cur, goal_id, ref, repo) is None:
+            return False
+        cur.execute("SELECT held_kind, dropped FROM planner.issue_link WHERE ref = %s", (ref,))
+        was = cur.fetchone()
+        already = was is not None and was["held_kind"] == "person" and not was["dropped"]
+        cur.execute(
+            "UPDATE planner.issue_link SET held_reason = %s, held_kind = 'person', held_fix_at = %s, "
+            "held_system = NULL, run_anyway = false, dropped = false, planned_at = now(), last_seen_at = now() "
+            "WHERE ref = %s",
+            (reason, fix_at, ref),
+        )
+        return not already
 
 
 def plan_split(conn: psycopg.Connection, goal_id: str, ref: str, repo: str, into: list[str], reason: str) -> bool:

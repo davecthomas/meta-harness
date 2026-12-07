@@ -21,7 +21,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness.planner import split_rule
+from meta_harness.planner import person_steps, split_rule
 from meta_harness.issue_text import acceptance_checks, issue_paths
 
 DRAFT_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
@@ -374,7 +374,10 @@ def problems(
     items, issues = items or [], issues or []
     refs = {issue["ref"] for issue in issues}
     kept = [item for item in items if item["decision"] == KEEP and item["ref"] in refs]
-    if not drafts and not kept:
+    for_person = [
+        i for i in items if i["decision"] == LEAVE_OUT and i["ref"] in refs and person_steps.wanted(i["reason"])
+    ]
+    if not drafts and not kept and not for_person:
         if issues:
             return [
                 (
@@ -384,6 +387,18 @@ def problems(
             ]
         return [("the plan has no drafts", "The plan has no tasks.")]
     found: list[tuple[str, str]] = []
+    for item in items:
+        if (
+            item["decision"] == LEAVE_OUT
+            and person_steps.wanted(item["reason"])
+            and not person_steps.step(item["reason"])[0]
+        ):
+            found.append(
+                (
+                    f"{item['ref']}: its reason says a person does its work but not the step: say the step",
+                    f"The plan leaves {item['ref']} for a person without saying what they do.",
+                )
+            )
     allowed = {name.lower() for name in repos}
     ids = [d["draft_id"] for d in drafts]
     by_id = {d["draft_id"]: d for d in drafts}

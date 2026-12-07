@@ -26,6 +26,7 @@ REASONS = {
     "after_plan": "it joined the goal after its plan was approved, so the plan does not cover it",
     "split": "split into #8 and #9",
     "by_plan": "the plan split it into two tasks",
+    "person": "Needs a person: grant the GitHub App the code scanning permission.",
 }
 # A person's answer lifts these: each gets one need, about the issue, with the action that lifts it.
 ASKED = {
@@ -36,6 +37,7 @@ ASKED = {
     "no_repo": "edit_issue",
     "copy": "remove_or_run",
     "after_plan": "plan_or_run",
+    "person": "do_step",
     # Only while no need for the GitHub permission names it: then taking the workflow file out of its Paths.
     "access": "edit_issue",
 }
@@ -122,4 +124,5 @@ def test_an_issue_nothing_holds_has_no_hold_view():
         "held_buttons": [],
         "held_said": None,
         "run_label": None,
+        "held_fix": None,
     }

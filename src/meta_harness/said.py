@@ -1119,6 +1119,7 @@ HELD: dict[str, Kind] = {
     ),
     "split": Kind("This issue was split into smaller issues.", "Its parts do its work, so nothing is needed here."),
     "by_plan": Kind("The plan split this issue into tasks.", "Its parts do its work, so nothing is needed here."),
+    "person": Kind("Only a person can do this issue's work.", "Open the place it is done, then press Done."),
 }
 
 

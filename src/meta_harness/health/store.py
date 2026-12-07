@@ -1107,6 +1107,24 @@ def undismiss(
         _again(conn, problem, outage, lines, suggestions, now)
 
 
+# Who chose a problem's kind when a plan left its issue for a person (planner/person_steps.py).
+PLANNER = "planner"
+
+
+def left_for_person(conn: psycopg.Connection, issue_ref: str, goal_id: str, fix_at: str | None) -> bool:
+    """The plan of the goal started on a problem left the problem's issue for a person: no change to the code fixes
+    it. Its kind is setup from then on, kept as a sysadmin's choice is, so no fix starts on it again; a sysadmin
+    sees it chosen by the planner and may choose again. A kind a sysadmin chose stands, and so does a place the
+    problem names itself. False when the goal started on no problem with that issue."""
+    found = conn.execute(
+        "UPDATE planner.health_problem SET kind_chosen = %s, kind_chosen_by = %s, "
+        "fix_at = COALESCE(fix_at, %s), updated_at = now() "
+        "WHERE issue_ref = %s AND goal_id = %s AND kind_chosen IS NULL RETURNING signature",
+        (rules.SETUP, PLANNER, fix_at, issue_ref, goal_id),
+    ).fetchall()
+    return bool(found)
+
+
 def choose_kind(
     conn: psycopg.Connection,
     signature: str,

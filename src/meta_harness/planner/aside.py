@@ -50,7 +50,7 @@ def why(link: dict[str, Any], task: dict[str, Any] | None, goal: dict[str, Any])
     if not held:
         return None
     # One that joined after the plan waits for Plan again, which Muxxy presses itself for a goal that asks nobody.
-    kept = ("access", "size", "after_plan")
+    kept = ("access", "size", "after_plan", "person")
     return None if link.get("held_reason") and failures.hold_of(link) in kept else held
 
 

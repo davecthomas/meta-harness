@@ -932,6 +932,17 @@ after its plan left it out is planned again, and an issue that joined after the 
 A goal with such an issue is not met. A Plan again whose run does not start puts the goal back to work under the
 plan it has.
 
+Work no code change can do, such as granting a permission, is left out by the plan with a reason that starts
+"Needs a person:", says the step and may end "Where: config:<kind>" or "Where: github_app"
+(`planner/person_steps.py`); an address is never taken from a plan. Approving the plan holds the issue with the
+kind `person` and the place (`held_fix_at`) and comments the step on it once. Nothing runs or splits it, and Plan
+again leaves it out of the next plan; removed and added back, it loses the hold.
+Needs you offers `do_step`: its first button opens the place (`health/destination.button`, the System health setup
+card's), its second, Done, closes the issue as done (`close_removed.py`), and the goal is met once nothing else is
+left. A plan whose every issue is left for a person is valid. The System health problem the goal was started on
+becomes `setup`, chosen by `planner` unless a sysadmin chose its kind, so no fix starts on it again
+(`health/store.left_for_person`).
+
 Each goal records its source once, when it's created (`planner.goal.source`), and the API returns it. The source is a
 list. It can name a label, a specification or its epic, `prompt`, `picked issues` and `assigned issues`. A
 specification or prompt replaces the label. The source never holds the prompt's text, and later edits don't change it.
