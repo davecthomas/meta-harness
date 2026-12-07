@@ -99,10 +99,6 @@ export function WorkTab(props: GoalTabProps) {
       )}
 
       <div id="goal-issues" />
-      {/* A goal being planned with no issue yet lists its tasks in the plan above: a section here saying there are
-          none contradicted it. */}
-      {!(goal.status === "planning" && issues.length === 0) && (
-      <>
       <SectionTitle
         right={
           issues.length > 0 && (
@@ -231,7 +227,7 @@ export function WorkTab(props: GoalTabProps) {
       ) : status === "not_started" ? (
         <Empty>No tasks yet. They appear when the goal starts.</Empty>
       ) : goal.status === "planning" ? (
-        <Empty>No tasks yet. They're created when you approve the plan.</Empty>
+        <Empty>Muxxy is planning this goal. Its tasks appear here once you approve the plan.</Empty>
       ) : goal.ended ? (
         <Empty>The goal ended before it had any tasks.</Empty>
       ) : goal.tracker === "mh" ? (
@@ -242,8 +238,6 @@ export function WorkTab(props: GoalTabProps) {
         </Empty>
       )}
       </ListBox>
-      </>
-      )}
       <div ref={shown.sentinel} />
       {/* What the goal goes on without, below the issues: they matter more. */}
       {progress && <SetAsideIssues goalId={goal.id} issues={progress} ended={!open} onChanged={() => reload()} />}

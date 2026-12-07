@@ -222,6 +222,7 @@ def register(
             _review_usd(),
             choosing=plan is None and goal["status"] == "planning" and ready.waits_for_choice(goal["id"]),
             yolo_stop=yolo_stop,
+            step=planning.step(goal["id"]),
         )
         return {
             # The plan's adversarial review: who reviewed, its rounds, and every finding with its status; None

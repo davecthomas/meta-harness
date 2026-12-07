@@ -237,3 +237,33 @@ def test_a_plans_tasks_are_sized_a_few_at_once_and_kept_in_the_drafts_order():
     assert [f["draft_id"] for f in found] == ["t3", "t11"]
     sized = [payload["ref"] for kind, payload in events.events if kind == "issue_sized"]
     assert sized == [f"draft:g-at-once:t{n}" for n in range(15)]
+
+
+def test_while_muxxy_sizes_an_ended_runs_tasks_the_plan_says_how_many_it_has_sized(world, monkeypatch):
+    """The Plan tab said the planner task was writing the plan for ten minutes after its run had ended."""
+    client, events, tasks, sizer = world
+    goal = _feature(client)
+    monkeypatch.setattr(plan_api, "PLAN_WAIT_SECONDS", 0.05)
+    release = asyncio.Event()
+
+    async def held(issue):
+        if issue.title == "Build api":
+            await release.wait()
+        return Sized("small", model="m")
+
+    monkeypatch.setattr(type(sizer), "__call__", lambda self, issue: held(issue))
+
+    shown = _ends(client, events, tasks, goal, [draft("store"), draft("api", ("store",))])
+    deadline = time.monotonic() + 10
+    while shown["decision"]["says"] != "The plan is written. Muxxy has sized 1 of its 2 tasks.":
+        assert time.monotonic() < deadline, shown["decision"]["says"]
+        time.sleep(0.02)
+        shown = client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR).json()
+    assert planning.step(goal["id"]) == {"step": "sizing", "sized": 1, "of": 2}
+
+    client.portal.call(release.set)
+    while not shown["plan"]:
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
+        shown = client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR).json()
+    assert planning.step(goal["id"]) is None, "the step clears once the plan is saved"

@@ -510,7 +510,9 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
         </Stack>
       )}
       {drafting && (
-        <Alert color="blue" mb="md" title={plan ? `The planner task is writing version ${plan.version + 1} of the plan` : "The planner task is writing the plan"} data-testid="plan-drafting">
+        // What the planner is doing is the decision's sentence (planner/actions.py): the run writing the plan, or
+        // the step Muxxy is on once it ended. On the Plan tab the decision bar above says it.
+        <Alert color="blue" mb="md" title={embedded ? undefined : shown.decision?.says} data-testid="plan-drafting">
           <Group gap="xs">
             <Loader size="xs" />
             <Text size="sm">

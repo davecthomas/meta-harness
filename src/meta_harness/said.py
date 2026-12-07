@@ -557,9 +557,7 @@ KINDS: dict[str, Kind] = {
     ),
     # --- What a goal's page says of work it waits for (served with the goal: `awaited`) ---
     "goal_tasks_awaited": Kind("The goal has no tasks yet.", "Muxxy makes its tasks at {sweep}."),
-    "goal_plan_awaited": Kind(
-        "The goal has no tasks yet.", "Once you approve the plan, Muxxy makes its tasks at {sweep}."
-    ),
+    "goal_plan_awaited": Kind("The goal has no tasks yet.", "Muxxy makes its tasks when you approve the plan."),
     "goal_issues_awaited": Kind(
         "Muxxy picks up an issue for this goal at {sweep}.",
         "Press Check for new issues now to read the goal's issues right away.",
@@ -1377,6 +1375,7 @@ def awaited(swept_at: str | None, interval: float, planning: bool = False) -> di
     if when and interval > 0 and when > datetime.now(UTC):
         facts = {"sweep": f"{when:%H:%M} UTC", "until": when.isoformat()}
     return {
-        "tasks": served("", "goal_plan_awaited" if planning else "goal_tasks_awaited", facts),
+        # Approving the plan sweeps the goal at once (service.activate), so its tasks wait on no sweep's time.
+        "tasks": served("", "goal_plan_awaited") if planning else served("", "goal_tasks_awaited", facts),
         "issues": served("", "goal_issues_awaited", facts),
     }

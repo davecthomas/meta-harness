@@ -438,6 +438,19 @@ async def start(
 _collecting: set[str] = set()
 
 
+# What Muxxy is doing with each goal's ended planning run before it saves the plan: reading the run's drafts,
+# sizing them (how many of how many so far), or the writing pass. Kept while one caller collects the plan (collect),
+# so the Plan tab says the step under way.
+_steps: dict[str, dict[str, Any]] = {}
+
+
+def step(goal_id: str) -> dict[str, Any] | None:
+    """The step under way in collecting the goal's plan: {"step": "reading"}, {"step": "sizing", "sized", "of"}
+    or {"step": "writing"}. None when no collecting of it is under way."""
+    found = _steps.get(goal_id)
+    return dict(found) if found else None
+
+
 async def collect(
     goal: dict,
     tasks: TaskClient,
@@ -462,6 +475,7 @@ async def collect(
         return await _collect(goal, tasks, events, sizer, issues_of, complete_of)
     finally:
         _collecting.discard(goal["id"])
+        _steps.pop(goal["id"], None)
 
 
 async def plain_plan(
@@ -535,6 +549,7 @@ async def _collect(
         return None
     if task["status"] not in ENDED:
         return None
+    _steps[goal["id"]] = {"step": "reading"}
 
     def issues_given() -> list[dict[str, Any]]:
         with db.session(autocommit=True) as conn:
@@ -554,10 +569,17 @@ async def _collect(
     stopped = stopped_at(task)
     complete = bool(drafts) and complete_of is not None and bool(await complete_of(goal))
     held_to = {**goal, "strict_issues": True} if complete else goal
-    oversized = await draft_sizes.findings(held_to, drafts, sizer, events) if drafts else []
+    if drafts and sizer is not None:
+        _steps[goal["id"]] = {"step": "sizing", "sized": 0, "of": len(drafts)}
+
+    def sized(count: int) -> None:
+        _steps[goal["id"]]["sized"] = count
+
+    oversized = await draft_sizes.findings(held_to, drafts, sizer, events, sized) if drafts else []
     drafts = draft_sizes.with_sizes(goal, drafts) if sizer is not None else drafts
     invalid = [*invalid, *draft_sizes.reasons(oversized)]
     invalid_facts.update(draft_sizes.facts(oversized))
+    _steps[goal["id"]] = {"step": "writing"}
     drafts, summary, gaps, gap_choices = await plain_plan(goal["id"], drafts, summary, gaps, gap_choices, events)
 
     def save() -> dict | None:

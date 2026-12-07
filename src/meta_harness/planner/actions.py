@@ -279,6 +279,18 @@ def _count(n: int, word: str) -> str:
     return f"{n} {word}{'' if n == 1 else 's'}"
 
 
+def _collecting(step: dict | None, written: str) -> str | None:
+    """What Muxxy does with an ended planning run before the plan is saved (planning.step), for the Plan tab;
+    None when nothing is under way. written: the sentence that says the run has ended."""
+    if not step:
+        return None
+    if step.get("step") == "sizing":
+        return f"{written} Muxxy has sized {step.get('sized', 0)} of its {_count(int(step.get('of') or 0), 'task')}."
+    if step.get("step") == "writing":
+        return f"{written} Muxxy is running the writing pass on it."
+    return f"{written} Muxxy is reading its tasks."
+
+
 def plan_decision(
     goal: dict,
     plan: dict | None,
@@ -289,6 +301,7 @@ def plan_decision(
     review_usd: object = None,
     choosing: bool = False,
     yolo_stop: str | None = None,
+    step: dict | None = None,
 ) -> dict:
     """The plan's decision (_decision), with what a page draws around it, so no page works any of it out from
     the goal's status, its autonomy or the review's findings:
@@ -307,7 +320,7 @@ def plan_decision(
 
     An approved plan of an active or stalled goal offers Plan again: Muxxy plans again by itself only while a
     goal is planning (yolo.py), so that step is always the owner's."""
-    decision = _decision(goal, plan, glance, suggestion, planning_usd, review, review_usd, choosing, yolo_stop)
+    decision = _decision(goal, plan, glance, suggestion, planning_usd, review, review_usd, choosing, yolo_stop, step)
     return {**decision, **_around(goal, plan, review, review_usd, planning_usd, decision)}
 
 
@@ -402,6 +415,7 @@ def _decision(
     review_usd: object = None,
     choosing: bool = False,
     yolo_stop: str | None = None,
+    step: dict | None = None,
 ) -> dict:
     """The plan's state and the one thing it asks of the operator now, from the goal's records: what the Plan
     page's decision bar says, in two sentences at most, and its buttons, the recommended one first.
@@ -416,6 +430,8 @@ def _decision(
 
     choosing: planning waits for the goal's owner to choose issues (ready.py).
 
+    step: what Muxxy is doing with the planning run once it ended, before the plan is saved (planning.step).
+
     While a review runs the decision has a link (Approve now): a way through that is not the recommended
     course. The console draws it as a plain button beside the others, never the filled one."""
     if plan is not None and plan.get("approving") and goal["status"] == "planning":
@@ -429,7 +445,8 @@ def _decision(
     drafting = bool(goal.get("plan_task_id"))
     if plan is None:
         if drafting:
-            return {"state": "drafting", "says": "The planner task is writing the plan.", "buttons": []}
+            says = _collecting(step, "The plan is written.") or "The planner task is writing the plan."
+            return {"state": "drafting", "says": says, "buttons": []}
         if choosing:
             # The Plan page draws the goal's own button for this (choose_issues) beside the sentence.
             return {
@@ -461,9 +478,10 @@ def _decision(
         added = f" Its {_count(tasks, 'task')} {'is' if tasks == 1 else 'are'} now part of the goal." if tasks else ""
         return {"state": "approved", "says": f"This plan is approved.{added}", "buttons": []}
     if drafting:
+        says = _collecting(step, "The new version is written.")
         return {
             "state": "improving",
-            "says": f"The planner is revising the plan. It has {_count(tasks, 'task')} so far.",
+            "says": says or f"The planner is revising the plan. It has {_count(tasks, 'task')} so far.",
             "buttons": [],
         }
     if (

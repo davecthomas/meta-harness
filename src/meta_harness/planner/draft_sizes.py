@@ -13,6 +13,7 @@ issues, the rule the sweep keeps for an issue. What it could not get right in th
 import asyncio
 import logging
 import re
+from collections.abc import Callable
 from typing import Any
 
 from meta_harness import goal_repos
@@ -63,10 +64,18 @@ def resize_ref(goal_id: str, version: int, round_no: int) -> str:
     return f"plan:{goal_id}:{version}:resize{round_no}"
 
 
-async def findings(goal: dict, drafts: list[dict[str, Any]], sizer: sizing.Sizer | None, events: Any) -> list[dict]:
+async def findings(
+    goal: dict,
+    drafts: list[dict[str, Any]],
+    sizer: sizing.Sizer | None,
+    events: Any,
+    progress: Callable[[int], None] | None = None,
+) -> list[dict]:
     """Each draft the sizer would not let run as one task: too large, or lacking what a run needs. Each
     sizing is recorded as issue_sized, as an issue's is, so its cost counts as planning. A draft that cannot
-    be sized is let through: the sweep's own look is not this one's to replace."""
+    be sized is let through: the sweep's own look is not this one's to replace.
+
+    progress: told how many drafts are sized so far, as each one is, so the Plan tab can say it."""
     if sizer is None:
         return []
     found = []
@@ -77,6 +86,14 @@ async def findings(goal: dict, drafts: list[dict[str, Any]], sizer: sizing.Sizer
     while len(_sized) > MAX_GOALS_REMEMBERED:
         del _sized[next(iter(_sized))]
     room = asyncio.Semaphore(SIZED_AT_ONCE)
+    done = 0
+
+    def counted(result: tuple[Issue, str, sizing.Sized | None, bool]) -> tuple[Issue, str, sizing.Sized | None, bool]:
+        nonlocal done
+        done += 1
+        if progress is not None:
+            progress(done)
+        return result
 
     async def one(draft: dict[str, Any]) -> tuple[Issue, str, sizing.Sized | None, bool]:
         """The draft as an issue, its text's hash, its size, and whether it was sized just now."""
@@ -94,10 +111,11 @@ async def findings(goal: dict, drafts: list[dict[str, Any]], sizer: sizing.Sizer
         )
         text = copies.text_hash(issue.title, body)
         if text in known:
-            return issue, text, known[text], False
+            return counted((issue, text, known[text], False))
         try:
             async with room:
-                return issue, text, await sizer(issue), True
+                sized = await sizer(issue)
+            return counted((issue, text, sized, True))
         except Exception as err:  # noqa: BLE001 - a task the sizer fails on is let through, as the sweep does
             # Most often the sizer's model call failed.
             log.warning(
@@ -107,7 +125,7 @@ async def findings(goal: dict, drafts: list[dict[str, Any]], sizer: sizing.Sizer
                 err,
                 extra={"problem": "outside"},
             )
-            return issue, text, None, False
+            return counted((issue, text, None, False))
 
     # Each result in the drafts' order, whichever sizing finished first.
     sizings = await asyncio.gather(*(one(d) for d in drafts))
