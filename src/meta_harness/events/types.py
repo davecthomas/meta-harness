@@ -352,6 +352,23 @@ REGISTRY: list[EventType] = [
         1,
         _object({"name": {"type": "string"}, "shipped": {"type": "boolean"}}, ["name", "shipped"]),
     ),
+    # The VM's update started or ended (deploy/vm/services.sh, health/deploys.py): the id its start and end share, the
+    # commit it deploys, when a start began if before it was sent (a boot), and how it ended (updated, rolled_back,
+    # failed or booted). System health gives a problem seen only inside one to the deploy.
+    EventType(
+        "deploy_window",
+        1,
+        _object(
+            {
+                "state": {"type": "string", "enum": ["started", "ended"]},
+                "deploy_id": {"type": "string"},
+                "commit": {"type": "string"},
+                "since": {"type": "string"},
+                "outcome": {"type": "string"},
+            },
+            ["state", "deploy_id", "commit"],
+        ),
+    ),
     # A service logged an error, or a warning that is not a retry (problems.py): what it said, and how many
     # times since it was last sent. The planner lists the day's as what needs the sysadmin.
     EventType(
@@ -1744,6 +1761,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "run_service_lost": ("task", "needs"),
     "security_alert_filed": (),
     "security_reviewed": (),
+    "deploy_window": (),
     "service_problem": (),
     "settings_checked": (),
     "shipped_version": (),

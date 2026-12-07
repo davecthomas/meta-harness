@@ -60,15 +60,38 @@ changed() {
 }
 
 # healthy UNIT PORT: waits up to HEALTH_TRIES seconds for the unit to be active and, with a port, to
-# answer /health.
+# answer /health. The worker has no port: it is healthy once it polls (worker_polls).
 healthy() {
   for _ in $(seq 1 "$HEALTH_TRIES"); do
     if systemctl is-active -q "$1" && { [ -z "${2:-}" ] || curl -fs "http://127.0.0.1:$2/health" >/dev/null; }; then
-      return 0
+      [ "$1" != mh-worker ] || worker_polls
+      return $?
     fi
     sleep 1
   done
   log "$1 did not come back"
+  return 1
+}
+
+# The task queue the worker polls (run_service/shared.py), and the Temporal namespace it polls in.
+WORKER_QUEUE=run-task
+TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-default}
+
+# worker_polls: waits up to HEALTH_TRIES seconds for Temporal to list the worker's process among its task queue's
+# pollers. A worker that crash-loops is active between its crashes, and never polls.
+worker_polls() {
+  local pid pollers
+  for _ in $(seq 1 "$HEALTH_TRIES"); do
+    pid=$(systemctl show -p MainPID --value mh-worker)
+    if [ "${pid:-0}" != 0 ]; then
+      pollers=$(temporal task-queue describe --task-queue "$WORKER_QUEUE" --namespace "$TEMPORAL_NAMESPACE" \
+        --address 127.0.0.1:7233 --output json 2>/dev/null || true)
+      # The SDK's poller identity is PID@host.
+      [[ "$pollers" == *"\"$pid@"* ]] && return 0
+    fi
+    sleep 1
+  done
+  log "mh-worker did not poll its task queue $WORKER_QUEUE: read journalctl -u mh-worker for why"
   return 1
 }
 
@@ -385,6 +408,7 @@ retire_egress() {
 # Then a new egress proxy starts beside the old one, which keeps its open connections until they end. The update
 # fails, and rolls back, when the proxy then runs another image or allowlist than expected.
 update_services() {
+  deploy_window started
   systemctl start mh-postgres mh-temporal
   apply_migrations
   # Units start from this commit's release from here on. Not before the migrations: a unit that crashed and
@@ -414,6 +438,31 @@ update_services() {
   retire_egress "$worker_started"
   prune_releases || log "could not remove the old releases: the next update tries again"
   prune_gateway_releases || log "could not remove the old gateway releases: the next update tries again"
+  deploy_window ended updated
+}
+
+# The id an update's start and its end share (health/deploys.py), once its start was sent. An end goes only with it.
+DEPLOY_ID=
+# deploy_window STATE [OUTCOME] [SINCE]: tells System health the update started or ended (health/deploys.py), so a
+# problem its restarts cause is the deploy's and never a defect. SINCE: when a start began, if before now (a boot).
+# Runs the mh of the release REL names. Telling it never fails the update: a window with no end counts for the
+# longest an update runs.
+deploy_window() {
+  local commit id
+  commit=$(git -C "$MH" rev-parse HEAD)
+  if [ "$1" = started ]; then
+    id="$(date -u +%Y%m%dT%H%M%SZ)-${commit:0:12}"
+  elif [ -n "$DEPLOY_ID" ]; then
+    id=$DEPLOY_ID
+    DEPLOY_ID=
+  else
+    return 0
+  fi
+  if sudo -u mh -H bash -c "set -a; . /etc/meta-harness/env; set +a; cd $REL && .venv/bin/mh deploy window $1 --id $id --commit $commit --outcome '${2:-}' --since '${3:-}'"; then
+    if [ "$1" = started ]; then DEPLOY_ID=$id; fi
+  else
+    log "System health was not told the update $1: a problem it caused may show as a defect, which a sysadmin may dismiss"
+  fi
 }
 
 # The ERR trap of an in-place update: puts the meta-harness back at the commit the update replaced, reinstalls
@@ -471,9 +520,11 @@ rollback() {
   rollback_gateway || healthy_all=false
   if [ "$healthy_all" = true ]; then
     log "rolled back to $PREVIOUS"
+    deploy_window ended rolled_back
     exit 3
   fi
   log "the rollback to $PREVIOUS left a service down"
+  deploy_window ended failed
   exit 4
 }
 
@@ -500,7 +551,7 @@ rollback_gateway() {
     systemctl enable -q mh-gateway || true
     systemctl start mh-gateway
     healthy mh-gateway "$GATEWAY_PORT"
-    return
+    return $?
   fi
   if [ -n "$GATEWAY_OLD_SLOT" ] && systemctl is-active -q "mh-gateway@$GATEWAY_OLD_SLOT"; then
     # The swap failed before it stopped the serving slot, which serves on.

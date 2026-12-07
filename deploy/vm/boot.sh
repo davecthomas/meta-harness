@@ -29,6 +29,8 @@ GW=$HOME_DIR/ai-api-unified-http
 STATE=/var/lib/meta-harness
 ETC=/etc/meta-harness
 log() { echo "[boot] $*"; }
+# When this run began: a boot's window for System health starts then (deploy_window).
+STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
 log "packages"
 export DEBIAN_FRONTEND=noninteractive
@@ -335,6 +337,9 @@ if [ "$MODE" = boot ]; then
   systemctl restart mh-images mh-egress mh-migrate
   swap_gateway "$GW_REL"
   systemctl restart mh-events mh-tasks mh-planner mh-scheduler mh-worker
+  # Every service started at once: what they logged meanwhile is the boot's, and never a defect.
+  deploy_window started "" "$STARTED_AT"
+  deploy_window ended booted
   # A deploy that replaced the VM drained the scheduler first; this VM ends the drain once it is up.
   drained=
   for try in $(seq 1 30); do bash "$MH/deploy/vm/drain.sh" off && { drained=1; break; }; sleep 5; done

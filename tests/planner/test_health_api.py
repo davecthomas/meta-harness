@@ -35,7 +35,7 @@ HEALTH = Settings(
 def _serve(tracker) -> Iterator[TestClient]:
     now = datetime.now(UTC)
     with db.connect(autocommit=True) as conn:
-        conn.execute("TRUNCATE planner.health_problem, planner.health_sighting")
+        conn.execute("TRUNCATE planner.health_problem, planner.health_sighting, planner.health_deploy")
         conn.execute("UPDATE planner.health_cursor SET summary_held = NULL, summary_held_config = NULL")
         for signature, level, mark in (("sig-err", "ERROR", "defect"), ("sig-setup", "WARNING", "setup")):
             conn.execute(
@@ -58,7 +58,7 @@ def _serve(tracker) -> Iterator[TestClient]:
         yield http
     # Its rows would be another test's System health needs.
     with db.connect(autocommit=True) as conn:
-        conn.execute("TRUNCATE planner.health_problem, planner.health_sighting")
+        conn.execute("TRUNCATE planner.health_problem, planner.health_sighting, planner.health_deploy")
 
 
 @pytest.fixture
@@ -189,6 +189,32 @@ def test_a_high_problem_and_one_with_muxxys_own_database_are_a_sysadmins_needs_a
     client.post("/v1/sysadmin/health/sig-loud/dismiss", json={"for": "day", "reason": "known"}, headers=ROOT)
     needs = client.get("/v1/needs", headers=ROOT).json()["needs"]
     assert {n["signature"] for n in needs if n["action"] == "check_health"} == {"health:sig-db"}
+
+
+def test_muxxys_own_system_failing_only_while_a_deploy_restarted_it_asks_nothing(client: TestClient) -> None:
+    """Review of VL-15388: a deploy restarting the database is the deploy's, never a sysadmin's need."""
+    now = datetime.now(UTC)
+    with db.connect(autocommit=True) as conn:
+        message = "supervisor: the pass failed: OperationalError: connection to server at 10.0.0.5 failed"
+        conn.execute(
+            "INSERT INTO planner.health_problem (signature, service, level, message, first_seen, last_seen) "
+            "VALUES ('sig-cut', 'planner', 'ERROR', %s, %s, %s)",
+            (message, now - timedelta(hours=1), now - timedelta(hours=1)),
+        )
+        conn.execute(
+            "INSERT INTO planner.health_sighting (signature, position, at, service, level, count) "
+            "VALUES ('sig-cut', 2, %s, 'planner', 'ERROR', 3)",
+            (now - timedelta(hours=1),),
+        )
+        conn.execute(
+            "INSERT INTO planner.health_deploy (deploy_id, commit, started_at, ended_at, outcome) "
+            "VALUES ('d-1', 'c1', %s, %s, 'updated')",
+            (now - timedelta(minutes=65), now - timedelta(minutes=58)),
+        )
+        store.refresh(conn)
+        assert store.one(conn, "sig-cut", now)["kind"] == rules.DEPLOY
+    needs = client.get("/v1/needs", headers=ROOT).json()["needs"]
+    assert not any(n.get("signature") == "health:sig-cut" for n in needs)
 
 
 class Filed:

@@ -23,6 +23,9 @@ from datetime import datetime, timedelta
 
 OUTAGE, SETUP, WORK, DEFECT = "outage", "setup", "work", "defect"
 KINDS = (OUTAGE, SETUP, WORK, DEFECT)
+# A problem seen only while a deploy restarted the services (health/deploys.py). The sweep alone decides it: a
+# sysadmin picks one of KINDS.
+DEPLOY = "deploy"
 HIGH, NORMAL = "high", "normal"
 # What made a problem high: the sysadmin's lines, or a defect that stopped a task.
 BY_LINES, BY_TASK = "lines", "task"
@@ -58,6 +61,8 @@ class Sighting:
     level: str
     count: int
     named: tuple[str, ...] = ()
+    # For records the reporter held, when it sent them: they happened between `at` and then (store._sighted).
+    until: datetime | None = None
 
 
 def kind(

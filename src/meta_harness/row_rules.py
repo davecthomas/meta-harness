@@ -20,12 +20,13 @@ again. Each step can run any number of times.
 
 from __future__ import annotations
 
+import hashlib
 from typing import LiteralString, cast
 
 import psycopg
 from psycopg import sql
 
-from meta_harness import db, owners
+from meta_harness import db, migrations, owners
 
 GOAL = "planner.goal"
 TASK = "tasks.task"
@@ -90,6 +91,53 @@ RULES: dict[str, str] = {
 }
 
 
+# The policies each users' table gets, the first one holding its rule: muxxy_reads reads by the rule, and the role
+# may insert, update and delete what it reads.
+POLICIES: tuple[tuple[str, str], ...] = (
+    ("muxxy_reads", "CREATE POLICY {} ON {} FOR SELECT USING ({})"),
+    ("muxxy_inserts", "CREATE POLICY {} ON {} FOR INSERT WITH CHECK (true)"),
+    ("muxxy_updates", "CREATE POLICY {} ON {} FOR UPDATE USING (true) WITH CHECK (true)"),
+    ("muxxy_deletes", "CREATE POLICY {} ON {} FOR DELETE USING (true)"),
+)
+# Where apply keeps the rule each table has in place (planner migration 0092).
+APPLIED = "planner.row_rule_applied"
+
+
+def _digest(rule: str) -> str:
+    """What a table's rule is, with the policies that carry it: a change to either applies it again."""
+    return hashlib.sha256("\n".join([rule, *(text for _, text in POLICIES)]).encode()).hexdigest()
+
+
+def _in_place(conn: psycopg.Connection, table: str) -> bool:
+    """Whether the table has row level security on, with each of its policies."""
+    schema, name = table.split(".")
+    row = conn.execute(
+        "SELECT c.relrowsecurity AND (SELECT count(*) FROM pg_policies p WHERE p.schemaname = %s "
+        "AND p.tablename = %s AND p.policyname = ANY(%s)) = %s "
+        "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = %s AND c.relname = %s",
+        (schema, name, [policy for policy, _ in POLICIES], len(POLICIES), schema, name),
+    ).fetchone()
+    return bool(row and row[0])
+
+
+def _set(conn: psycopg.Connection, table: str, rule: str, digest: str) -> None:
+    """Puts the table's rule in place, and records it, in one transaction."""
+    with conn.transaction():
+        target = _name(table)
+        conn.execute(sql.SQL("ALTER TABLE {} ENABLE ROW LEVEL SECURITY").format(target))
+        # The rules are this module's own text, never a caller's.
+        reads = sql.SQL(cast(LiteralString, rule))
+        for policy, text in POLICIES:
+            name = sql.Identifier(policy)
+            conn.execute(sql.SQL("DROP POLICY IF EXISTS {} ON {}").format(name, target))
+            conn.execute(sql.SQL(cast(LiteralString, text)).format(name, target, reads))
+        conn.execute(
+            f"INSERT INTO {APPLIED} (relation, digest) VALUES (%s, %s) "
+            "ON CONFLICT (relation) DO UPDATE SET digest = EXCLUDED.digest, applied_at = now()",
+            (table, digest),
+        )
+
+
 def _name(table: str) -> sql.Composable:
     schema, name = table.split(".")
     return sql.Identifier(schema, name)
@@ -97,7 +145,8 @@ def _name(table: str) -> sql.Composable:
 
 def apply(conn: psycopg.Connection, schemas: list[str]) -> None:
     """Makes the role every connection works as, grants it each schema's tables, and sets each users' table's
-    rule. conn: the tables' owner's, in autocommit."""
+    rule. conn: the tables' owner's, in autocommit. A table whose rule is in place as written is left alone: a
+    deploy runs this beside the services, and setting a rule takes a lock every query on the table waits behind."""
     role = sql.Identifier(db.APP_ROLE)
     conn.execute(
         sql.SQL(
@@ -116,18 +165,13 @@ def apply(conn: psycopg.Connection, schemas: list[str]) -> None:
         conn.execute(sql.SQL("GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA {} TO {}").format(name, role))
     conn.execute(FUNCTIONS)
     conn.execute(sql.SQL("GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA planner TO {}").format(role))
+    # Only the tables' owner keeps what is in place: the role may not mark a rule applied.
+    conn.execute(sql.SQL("REVOKE ALL ON {} FROM {}").format(_name(APPLIED), role))
+    applied = dict(conn.execute(f"SELECT relation, digest FROM {APPLIED}").fetchall())
     for table, rule in RULES.items():
-        with conn.transaction():
-            target = _name(table)
-            conn.execute(sql.SQL("ALTER TABLE {} ENABLE ROW LEVEL SECURITY").format(target))
-            # The rules are this module's own text, never a caller's.
-            reads = sql.SQL(cast(LiteralString, rule))
-            for policy, statement in (
-                ("muxxy_reads", sql.SQL("CREATE POLICY {} ON {} FOR SELECT USING ({})")),
-                ("muxxy_inserts", sql.SQL("CREATE POLICY {} ON {} FOR INSERT WITH CHECK (true)")),
-                ("muxxy_updates", sql.SQL("CREATE POLICY {} ON {} FOR UPDATE USING (true) WITH CHECK (true)")),
-                ("muxxy_deletes", sql.SQL("CREATE POLICY {} ON {} FOR DELETE USING (true)")),
-            ):
-                name = sql.Identifier(policy)
-                conn.execute(sql.SQL("DROP POLICY IF EXISTS {} ON {}").format(name, target))
-                conn.execute(statement.format(name, target, reads))
+        digest = _digest(rule)
+        if applied.get(table) == digest and _in_place(conn, table):
+            continue
+        migrations.locked(
+            lambda table=table, rule=rule, digest=digest: _set(conn, table, rule, digest), f"the row rule of {table}"
+        )

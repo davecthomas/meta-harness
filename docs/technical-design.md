@@ -2434,7 +2434,18 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   naming an older signature acts on the row moved from it (`store.current`). Rolling back past this change files
   duplicates, since the older code keys rows and finds issues by the template signature again: fix forward.
   Each planner pass reads new events once into `planner.health_problem` and `health_sighting`, kept a week, and works
-  out each problem's kind (outage, setup, work, defect) and a defect's priority (`health/rules.py`).
+  out each problem's kind (outage, setup, work, defect, deploy) and a defect's priority (`health/rules.py`).
+  A problem seen only while a deploy restarted the services is `deploy` (`health/deploys.py`). The VM's update sends
+  a `deploy_window` event as it starts and as it ends (`mh deploy window`, `deploy_window` in `services.sh`), which
+  the sweep reads into `planner.health_deploy` before the problems. A boot sends both once its services start, with
+  the start set to when the boot began. The start and the end carry one id, and an end closes only its own start.
+  A window runs from the start to 5 minutes after the end, and lasts 30 minutes at most, or when no end came. A
+  `deploy` problem is never a defect, never filed and needs no one, unless its filing or fix failed. A filed problem,
+  or one with a fix under way, keeps its kind. The sweep judges a problem also seen outside every window by those
+  sightings: the ones inside count nothing, but keep their time, so a problem that goes on for hours still goes on
+  across a deploy (`deploys.bridged`). A held record counts outside a window when the reporter sent it after the window ended.
+  A fix's 24 quiet hours and a closed issue's follow-up leave the windows out too (`store.seen_after`). A sysadmin's
+  chosen kind wins, and the kinds a sysadmin picks from leave out `deploy`.
   The cause decides the kind. Every warning and error log call says what it means (`problems.MARKS`,
   `tests/health/test_marks.py`): `defect` (Muxxy's own code is wrong), `outside` (another system, a sibling service
   included, failed or did not answer), `setup` (a sysadmin fixes a setting), `work` (a task's or goal's own failure)
@@ -2752,11 +2763,22 @@ logs it and goes on.
 
 A normal deploy updates the VM by running `boot.sh` over SSH. Postgres, Temporal and running sandboxes stay up:
 
-1. Run `mh migrate` beside the services. Never restart the `mh-migrate` unit, because that stops the API services.
-2. Rebuild changed images. Replace the gateway only if its commit, its unit or `gateway_serve.py` changed. A new
+1. Tell System health the update started (`deploy_window started`), so a problem its restarts cause is the
+   deploy's. It ends with `deploy_window ended`, saying `updated`, `rolled_back` or `failed`, and only when its
+   start was sent. The update logs a failure to tell it and goes on.
+2. Run `mh migrate` beside the services. Never restart the `mh-migrate` unit, because that stops the API services.
+   A statement waits 5 seconds at most for a lock a running service holds, so the queries queued behind it never
+   wait longer, and the migrate tries that migration again, up to 12 times (`migrations.locked`). Every try failing
+   stops the update, which rolls back. The migrate sets a row rule again only on a table whose rule changed
+   (`planner.row_rule_applied`): setting one takes a lock every query on the table waits behind.
+   `tests/test_migrations_only_add.py` fails a migration that drops or renames what code still names, changes a
+   column's type, makes a column required or adds a check, unless its `ALLOWED` list names it with why old code's
+   writes still pass.
+3. Rebuild changed images. Replace the gateway only if its commit, its unit or `gateway_serve.py` changed. A new
    gateway starts beside the old one, which finishes its calls.
-3. Restart the event service, task service, planner, scheduler and worker, one at a time. Each must be healthy within
-   60 seconds.
+4. Restart the event service, task service, planner, scheduler and worker, one at a time. Each must be healthy within
+   60 seconds. The worker then has 60 more to show in Temporal's list of the `run-task` queue's pollers
+   (`worker_polls`): one that crash-loops is active between its crashes, and never polls.
 
 **Releases.** Each commit runs from a release of its own, `/opt/meta-harness-releases/<commit>`: a worktree of the
 clone at `/opt/meta-harness`, with its own virtual environment. The units start from `/opt/meta-harness-current`, a
