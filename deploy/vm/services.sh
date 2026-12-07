@@ -89,7 +89,8 @@ prepare_release() (
   install -d -o mh -g mh "$RELEASES" || exit 1
   sudo -u mh -H git -C "$MH" worktree add -q --detach --force "$REL" "$(git -C "$MH" rev-parse HEAD)" || exit 1
   trust "$REL" || exit 1
-  sudo -u mh -H bash -c "cd $REL && /usr/local/bin/uv sync --frozen --no-dev -q" || exit 1
+  # Compiled here: the services cannot write bytecode into a tree mh owns, and would compile at every start.
+  sudo -u mh -H bash -c "cd $REL && /usr/local/bin/uv sync --frozen --no-dev --compile-bytecode -q" || exit 1
   sudo -u mh -H touch "$REL/$READY"
 )
 
@@ -286,8 +287,10 @@ rollback() {
     fi
     use_release "$back"
   else
-    # A commit from before releases ran its units from the clone.
+    # A commit from before releases ran its units from the clone. The link names the failed release, which the
+    # next update would take for the running one.
     back=$MH
+    rm -f "$CURRENT"
     sudo -u mh -H bash -c "cd $MH && /usr/local/bin/uv sync --frozen --no-dev -q"
   fi
   install_gateway_dependencies

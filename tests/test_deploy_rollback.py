@@ -211,7 +211,7 @@ def test_a_rollback_to_a_commit_from_before_releases_runs_it_from_the_clone(tmp_
 
     assert code == 3
     assert f"deps {previous}" in calls, "the clone's environment is installed for the commit it goes back to"
-    assert not (tmp_path / "current").exists()
+    assert not os.path.lexists(tmp_path / "current"), "no link names the failed release"
 
 
 def _bash(tmp_path: Path, mh: Path, body: str, previous: str = "") -> tuple[subprocess.CompletedProcess, list[str]]:
@@ -357,6 +357,14 @@ def test_boot_sets_the_rollback_trap_for_an_update_only():
     assert "update_services" in boot
     startup = (ROOT / "deploy" / "vm" / "startup.sh").read_text()
     assert 'report "failed $REF: rolled back to $MH_PREVIOUS_COMMIT"' in startup
+
+
+def test_one_update_runs_at_a_time_and_it_replaces_the_commit_the_link_names():
+    """A deploy whose SSH timed out left its update running, and a second update removed the first one's releases.
+    An update that failed before its rollback was set left the clone on a commit that never ran."""
+    startup = (ROOT / "deploy" / "vm" / "startup.sh").read_text()
+    assert startup.index("flock 9") < startup.index("fetch -q origin")
+    assert startup.index("readlink -f /opt/meta-harness-current") < startup.index("checkout -q -f FETCH_HEAD")
 
 
 EXPECTED = "image=sha256:new\nEGRESS_ALLOW=github.com:443\nCONTROL_ALLOW=mh-sandbox-*:8090\n"
