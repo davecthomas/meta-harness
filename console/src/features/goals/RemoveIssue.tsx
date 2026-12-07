@@ -44,7 +44,7 @@ export function RemoveIssue({ goalId, issueRef, effect = UNREAD, onRemoved }: { 
     }
   }
   return (
-    <span onClick={(e) => e.stopPropagation()}>
+    <span role="presentation" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
       <Anchor component="button" type="button" size="xs" c="dimmed" onClick={() => setAsking(true)} aria-label={`Remove ${name} from the goal`}>
         Remove from goal
       </Anchor>

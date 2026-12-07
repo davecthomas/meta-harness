@@ -104,8 +104,20 @@ export function Changes({ taskId }: { taskId: string }) {
     return (
       <div
         key={`${side}-${i}`}
+        {...(commentable
+          ? {
+              role: "button",
+              tabIndex: 0,
+              onClick: (e: React.MouseEvent) => pick(l.new, e.shiftKey),
+              onKeyDown: (e: React.KeyboardEvent) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  pick(l.new, e.shiftKey);
+                }
+              },
+            }
+          : {})}
         data-testid={l.new !== null && side !== "old" ? `line-${l.new}` : undefined}
-        onClick={(e) => commentable && pick(l.new, e.shiftKey)}
         style={{
           background: inRange(l.new) && side !== "old" ? "var(--mantine-color-yellow-light)" : COLORS[l.kind],
           whiteSpace: "pre",
