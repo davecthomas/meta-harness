@@ -72,3 +72,9 @@ PROBLEM = {
     "row": {"samples": ["goal g-1 failed: ```boom``` at 'x'", "goal g-2 failed"]},
 }
 CODE = "   11 def f():\n>  12     raise ValueError('boom')"
+WRITTEN = "A short one. This is robust.\n\nKeep $5 here."
+WRITING_HITS = [
+    {"line": 1, "match": "robust", "category_name": "excess vocabulary", "fix": "say what it does"},
+    {"line": 3, "match": "here", "category_name": "filler"},
+]
+WRITING_MAYBE = [{"line": 1, "match": "short one", "category_name": "antithesis"}]

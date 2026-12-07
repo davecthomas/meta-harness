@@ -1,0 +1,1 @@
+The text is a title or a name: return one line, no longer than it was, with no full stop at its end.

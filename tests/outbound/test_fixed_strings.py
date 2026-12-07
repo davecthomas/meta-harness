@@ -37,8 +37,6 @@ MODEL_FACING: dict[str, set[str]] = {
     "issue_text.py": {"VERSION_RULE", "PATHS_RULE", "paths_rule"},
     # The repository guidance's framing and asks, in a run's system prompt.
     "run_service/guidance.py": {"PREAMBLE", "ADD", "write_ask", "_framed"},
-    # What the writing pass's model is told around the skill it runs.
-    "run_service/writing.py": {"JOB", "SCANNED", "SHORT", "READER", "KEEP"},
     # The scripted model of the zero-cost end-to-end check.
     "run_service/fake_gateway.py": {"*"},
     # A shell script an image runs.

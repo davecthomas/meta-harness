@@ -20,7 +20,6 @@ SRC = Path(meta_harness.__file__).parent
 # The modules that still hold prompt text in code. A module moves its text to config/prompts and calls
 # prompts.render, then leaves this list. The list only shrinks.
 NOT_MOVED = {
-    "run_service/writing.py",
     "supervisor/diagnose.py",
 }
 

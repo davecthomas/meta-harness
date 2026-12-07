@@ -11,6 +11,7 @@ import pytest
 from meta_harness import prompts
 from meta_harness.health import filing, summary
 from meta_harness.outbound import rules as writing_rules
+from meta_harness.run_service import writing
 from meta_harness.planner import (
     actions,
     drafting,
@@ -119,6 +120,12 @@ CASES: dict[str, Callable[[], prompts.Prompt | str]] = {
     "health-issue-input-no-code": lambda: filing.prompt(c.PROBLEM, "", 100_000),
     "health-summary": summary.system_prompt,
     "health-summary-input": lambda: summary.prompt(c.PROBLEM, {}, 100_000),
+    "clean-up-engineer": lambda: writing.system_prompt(writing.ENGINEER, False),
+    "clean-up-engineer-short": lambda: writing.system_prompt(writing.ENGINEER, True),
+    "clean-up-operator": lambda: writing.system_prompt(writing.OPERATOR, False),
+    "clean-up-operator-short": lambda: writing.system_prompt(writing.OPERATOR, True),
+    "clean-up-input": lambda: writing._prompt(c.WRITTEN, c.WRITING_HITS, c.WRITING_MAYBE),
+    "clean-up-input-plain": lambda: writing._prompt(c.WRITTEN, []),
 }
 
 
