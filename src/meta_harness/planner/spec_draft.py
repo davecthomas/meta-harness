@@ -130,7 +130,7 @@ def register(
     drafter: Callable[[str, str], Awaitable[SpecDraft]] | None = None,
 ) -> None:
     """Adds the route. read_issue reads an issue of a goal's tracker by ref, for a specification that is one:
-    it answers the issue, or raises HTTPException saying why it could not."""
+    it answers the issue, or raises the error saying why it could not."""
     write = drafter or draft
 
     @app.post("/v1/goals/draft-from-spec")

@@ -19,7 +19,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Query
 
 from meta_harness import acting, local_repos
 from meta_harness.github_app import GitHubAppError
@@ -61,7 +61,7 @@ def register(
             )
         return repo
 
-    def failed(repo: str, what: str, err: GitHubAppError) -> HTTPException:
+    def failed(repo: str, what: str, err: GitHubAppError) -> errors.MuxxyError:
         if err.status == 404:
             return errors.NotThere(
                 f"{repo} has no {what} on its default branch: pick another file, or load the specification as a file"

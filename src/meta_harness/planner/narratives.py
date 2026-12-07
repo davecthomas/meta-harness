@@ -30,7 +30,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Query
 
 from meta_harness.config import ai_models
 from meta_harness import db, outbound, owners
@@ -390,7 +390,7 @@ class Narratives:
 def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], dict], narratives: Narratives) -> None:
     """Adds the routes. load(goal_id) reads the goal or answers 404."""
 
-    def refused(err: NarrativeError) -> HTTPException:
+    def refused(err: NarrativeError) -> errors.MuxxyError:
         # Its reason says what to do when it knows; else the refusal does.
         then = "" if "again" in str(err) else ". Try again in a minute"
         return inbound.NotReady(f"there is no narrative to show yet: {err}{then}")

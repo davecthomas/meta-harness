@@ -13,7 +13,7 @@ from meta_harness import errors
 import asyncio
 from typing import Any, Callable
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI
 from pydantic import BaseModel
 
 from meta_harness import passes
@@ -38,7 +38,7 @@ def restart(tasks: Any, task: dict[str, Any], who: str) -> str:
     Returns what was done.
 
     Raises:
-        HTTPException: 409, for a task with nothing of its own to try.
+        errors.NotNow: For a task with nothing of its own to try.
     """
     status = task["status"]
     if status == "failed":
@@ -107,13 +107,13 @@ def register(
                 did = "released it to run"
             else:
                 did = "looks at it again now"
-        except (TaskApiError, HTTPException, errors.MuxxyError) as err:
+        except (TaskApiError, errors.MuxxyError) as err:
             # Nothing was started, so everything is put back as it was.
             await asyncio.to_thread(_set, body.ref, goal_id, link["set_aside"])
             if was_met:
                 await asyncio.to_thread(move, goal_id, who, "met", {"active"})
             # The person's own refusal answers as itself; another system's failure is said as nothing started.
-            if isinstance(err, (HTTPException, errors.YoursToFix)):
+            if isinstance(err, errors.YoursToFix):
                 raise
             raise errors.NotNow(str(getattr(err, "detail", "") or err)) from err
         # A sweep that looked just before the work started may have set it aside again, and met the goal.
