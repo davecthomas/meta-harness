@@ -48,6 +48,9 @@ export const cssVariablesResolver: CSSVariablesResolver = () => ({
 
 export const theme = createTheme({
   primaryColor: "indigo",
+  // Mantine's light default, indigo 6, is 4.32:1 on white; indigo 7 clears 4.5:1 for links and filled buttons.
+  // Dark keeps Mantine's default shade (theme.test.tsx checks both).
+  primaryShade: { light: 7, dark: 8 },
   defaultRadius: "md",
   fontFamily: "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
   fontFamilyMonospace: "ui-monospace, SFMono-Regular, Menlo, monospace",

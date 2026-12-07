@@ -1,5 +1,5 @@
 import { render, screen } from "@testing-library/react";
-import { Badge, MantineProvider, type MantineTheme } from "@mantine/core";
+import { Badge, DEFAULT_THEME, MantineProvider, type MantineTheme } from "@mantine/core";
 import { expect, test } from "vitest";
 import { borderColors, cssVariablesResolver, disabledInputOpacity, textColors, theme } from "./theme";
 
@@ -70,3 +70,16 @@ test("each heading level is a clear step smaller than the one above it", () => {
   const sizes = (["h1", "h2", "h3", "h4", "h5", "h6"] as const).map((h) => parseFloat(String(theme.headings?.sizes?.[h]?.fontSize)));
   for (let i = 1; i < sizes.length; i++) expect(sizes[i - 1] / sizes[i]).toBeGreaterThanOrEqual(1.1);
 });
+
+// Link text sits on the page and on a card; a filled primary button carries white text. Mantine draws a link in
+// the primary shade in light and in shade 4 in dark, and a filled button in the primary shade of the scheme.
+for (const scheme of ["light", "dark"] as const) {
+  test(`${scheme}: primary links and filled buttons meet 4.5:1`, () => {
+    const shade = theme.primaryShade as { light: number; dark: number };
+    const palette = DEFAULT_THEME.colors[theme.primaryColor as string];
+    const link = palette[scheme === "light" ? shade.light : 4];
+    const filled = palette[shade[scheme]];
+    for (const bg of [textColors[scheme].page, textColors[scheme].card]) expect(contrast(link, bg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast("#ffffff", filled)).toBeGreaterThanOrEqual(4.5);
+  });
+}
