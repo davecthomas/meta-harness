@@ -78,6 +78,9 @@ NOT_GRANTED = re.compile(r"permissions requested are not granted|not accessible 
 ALERTS_OFF = re.compile(r"disabled|advanced security|not enabled", re.I)
 # How GitHub says a 403 is its rate limit: an outage that passes, never a grant to give.
 RATE_LIMITED = re.compile(r"rate limit|x-ratelimit-remaining\W+0\b", re.I)
+# How a refused POST reads (github_app._call). In an alerts read the only POST is the token request, so a refusal
+# there is never alerts turned off: it is a missing grant when GitHub says so, else an outage or a bug.
+REFUSED_POST = re.compile(r"^GitHub POST ")
 # Each kind of security alert, the permission that reads it, and the grant that fixes a refusal, in the App's words.
 ALERT_KINDS = (
     ("code_scanning", READ_CODE_ALERTS, "code-scanning/alerts", "Code scanning alerts: Read-only"),
@@ -108,6 +111,9 @@ def alerts_setup(err: CodeHostError, grant: str) -> str | None:
     """What the sysadmin does when the code host refused a kind of security alert for the setup: give the App its
     grant, or turn the alerts on. None when the refusal is an outage or a bug, which is no setup of theirs."""
     said = str(err)
+    if REFUSED_POST.match(said):
+        refusal = err.status in (403, 422) and not RATE_LIMITED.search(said)
+        return f'Grant the GitHub App "{grant}" on it' if refusal and NOT_GRANTED.search(said) else None
     if err.status == 422:
         return f'Grant the GitHub App "{grant}" on it' if NOT_GRANTED.search(said) else None
     if err.status != 403 or RATE_LIMITED.search(said):

@@ -256,3 +256,47 @@ def test_both_kinds_failing_differently_keep_both_errors(repo, monkeypatch, capl
     marks = _marks(caplog)
     assert [mark for _, mark in marks] == ["outside", "outside"]
     assert "502" in marks[0][0] and "Validation Failed" in marks[1][0]
+
+
+TOKEN_POST = "GitHub POST /app/installations/9/access_tokens answered"
+
+
+@pytest.mark.parametrize(
+    "status, text",
+    [
+        (401, '{"message":"A JSON web token could not be decoded"}'),
+        (403, '{"message":"This installation has been suspended"}'),
+        (403, '{"message":"API rate limit exceeded"}'),
+    ],
+)
+async def test_a_refused_token_that_names_no_missing_grant_is_an_outage(monkeypatch, status, text):
+    """A token request refused for another reason than a missing grant is never alerts turned off: it is kept as a
+    failure, so it is reported and read again."""
+    refusal = code_host.CodeHostError(f"{TOKEN_POST} {status}: {text}", retryable=False, status=status)
+    _serve_kinds(monkeypatch, refusal, [DEPENDENCY_ALERT])
+
+    with pytest.raises(code_host.AlertsPartlyRead) as raised:
+        await code_host.security_alerts("o/r")
+
+    assert [(kind, err.status) for kind, err in raised.value.errors] == [("code_scanning", status)]
+    assert [a["kind"] for a in raised.value.found] == ["dependency"]
+
+
+@pytest.mark.parametrize("status", [403, 422])
+def test_a_token_refused_for_a_missing_grant_is_setup_with_its_remedy(repo, monkeypatch, caplog, status):
+    said = f'{TOKEN_POST} {status}: {{"message":"The permissions requested are not granted to this installation."}}'
+    _serve_kinds(monkeypatch, code_host.CodeHostError(said, retryable=False, status=status), [])
+
+    with caplog.at_level("WARNING"):
+        assert asyncio.run(security_alerts.file_all(WritingTracker(), Events())) == []
+
+    [(message, mark)] = _marks(caplog)
+    assert mark == "setup" and 'Grant the GitHub App "Code scanning alerts: Read-only" on it' in message
+
+
+async def test_alerts_turned_off_are_skipped_without_a_word(monkeypatch, caplog):
+    _serve_kinds(monkeypatch, code_host.CodeHostError("GitHub GET answered 404", status=404), [])
+
+    with caplog.at_level("WARNING"):
+        assert await code_host.security_alerts("o/r") == []
+    assert _marks(caplog) == []
