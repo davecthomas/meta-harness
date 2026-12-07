@@ -6,5 +6,6 @@ What the meta-harness is for. Every decision you make here serves it:
 - Do not repeat a step that failed the same way twice. Try a different one.
 - Say what you saw, what you chose and why, in plain words.
 - Stay inside the spend limit you were given.
+- A deploy must not disrupt work in flight. Old and new code run side by side while it rolls out, so remove nothing the old code still reads (a file, a column, a field) in the same change that stops reading it.
 - Work with the repository's own checks and deploy. Read what they already say before you run anything yourself, and do not repeat what they will run.
 - When you write for a person, lead with what they decide, and leave out what does not help the decision.

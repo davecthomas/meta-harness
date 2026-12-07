@@ -201,6 +201,13 @@ SCENARIOS = {
         "auto_merge": True,
         "loop_restarts": 1,
     },
+    # After the worker-stop-spends-no-try patch: the worker stops under prepare, which runs again once it is back.
+    "patched-worker-stop-spends-no-try": {
+        "verdicts": [CLEAN],
+        "goal_id": "g-1",
+        "auto_merge": True,
+        "prepare_restarts": 1,
+    },
     # After the review-follow-ups patch: a second round's new finding on code the first passed is a follow-up,
     # and the pull request merges with no second fix run.
     "patched-review-follow-ups": {

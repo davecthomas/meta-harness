@@ -362,7 +362,7 @@ class RunTask:
                 workflow.logger.info("operator message %s: no run in progress", message.message_id)
                 continue
             try:
-                said = await workflow.execute_activity(
+                said = await self._activity(
                     deliver_message,
                     DeliverRequest(run_id=self._current_run_id, message=message),
                     start_to_close_timeout=timedelta(seconds=30),
@@ -396,7 +396,7 @@ class RunTask:
         # Behind a patch: workflows started before it have no message delivery, and replay as they ran.
         if workflow.patched("operator-messages"):
             asyncio.ensure_future(self._deliver_messages())
-        spec = await workflow.execute_activity(
+        spec = await self._activity(
             load_task, request.task_id, start_to_close_timeout=TASK_API_TIMEOUT, retry_policy=TASK_API_RETRY
         )
         request = RunTaskInput(
@@ -517,7 +517,7 @@ class RunTask:
             why = "" if left >= need else budget_request.task_why(left, limit)
             share = None
             if goal_id:
-                goal = await workflow.execute_activity(
+                goal = await self._activity(
                     goal_budget, goal_id, start_to_close_timeout=TASK_API_TIMEOUT, retry_policy=TASK_API_RETRY
                 )
                 share = goal.share()
@@ -566,7 +566,7 @@ class RunTask:
         held = False
         while True:
             share = (limit / runs).quantize(Decimal("0.0001"))
-            goal = await workflow.execute_activity(
+            goal = await self._activity(
                 goal_parallel_budget,
                 ParallelRequest(self._goal_id, runs, str(share)),
                 start_to_close_timeout=TASK_API_TIMEOUT,
@@ -618,7 +618,7 @@ class RunTask:
     async def _hold(self, waiting: bool, reason: str, on: str) -> None:
         """Marks the running task as waiting on an operator (for budget, or for its review), or as waiting no
         longer, with why."""
-        await workflow.execute_activity(
+        await self._activity(
             budget_hold,
             BudgetHold(task_id=self._task_id, waiting=waiting, reason=reason, on=on),
             start_to_close_timeout=TASK_API_TIMEOUT,
@@ -634,7 +634,7 @@ class RunTask:
     async def _keep_paused(self, run_id: str, pr_url: str = "") -> str:
         """Keeps a paused run's work as a commit that is never pushed, waits for the goal to resume, and returns
         the run the next one goes on from: run_id, or "" when it changed nothing."""
-        kept = await workflow.execute_activity(
+        kept = await self._activity(
             keep_paused_work, run_id, start_to_close_timeout=CLEANUP_TIMEOUT, retry_policy=PREPARE_RETRY
         )
         await self._hold_paused(pr_url)
@@ -664,7 +664,7 @@ class RunTask:
     ) -> None:
         """Moves the task, with the kind of change and its facts (said.py KINDS) beside the reason for the log."""
         facts = {**_pr_facts(pr_url), **(facts or {})}
-        await workflow.execute_activity(
+        await self._activity(
             set_task_status,
             TaskStatusRequest(
                 task_id=self._task_id,
@@ -679,9 +679,7 @@ class RunTask:
         )
 
     async def _record(self, activity_fn, record) -> None:
-        await workflow.execute_activity(
-            activity_fn, record, start_to_close_timeout=RECORD_TIMEOUT, retry_policy=RECORD_RETRY
-        )
+        await self._activity(activity_fn, record, start_to_close_timeout=RECORD_TIMEOUT, retry_policy=RECORD_RETRY)
 
     async def _run_loop(self, request: RunTaskInput) -> RunTaskResult:
         info = workflow.info()
@@ -701,7 +699,7 @@ class RunTask:
             f"pinned to {request.pin}" if request.pin else _hints(request),
             request.spend_limit_usd,
         )
-        prepared = await workflow.execute_activity(
+        prepared = await self._activity(
             prepare, request, start_to_close_timeout=PREPARE_TIMEOUT, retry_policy=PREPARE_RETRY
         )
         log.info("%s: prepare returned a %d-character prompt", info.workflow_id, len(prepared.prompt))
@@ -720,7 +718,7 @@ class RunTask:
             # ones too. Numbered from 1 again, each run found the directory, the clone and the record of the
             # failed run with its number: it worked in that run's leftovers, and a review run read an old
             # tree, not the pull request.
-            state = await workflow.execute_activity(
+            state = await self._activity(
                 resume_state, self._task_id, start_to_close_timeout=CODE_HOST_TIMEOUT, retry_policy=CODE_HOST_RETRY
             )
             attempts = list(state.attempts)
@@ -851,7 +849,7 @@ class RunTask:
             profile=dict(candidate.profile),
         )
         try:
-            self._base = await workflow.execute_activity(
+            self._base = await self._activity(
                 known_base_checks, asked, start_to_close_timeout=CODE_HOST_TIMEOUT, retry_policy=PREPARE_RETRY
             )
         except ActivityError as err:
@@ -1091,7 +1089,7 @@ class RunTask:
 
     async def _route(self, prompt: str, floor: str, ceiling: str) -> RouteResult:
         info = workflow.info()
-        result = await workflow.execute_activity(
+        result = await self._activity(
             route,
             RouteRequest(prompt=prompt, floor=floor, ceiling=ceiling, task_id=self._task_id),
             start_to_close_timeout=ROUTE_TIMEOUT,
@@ -1155,7 +1153,7 @@ class RunTask:
         passed, rounds, refused = "", 0, ""
         while True:
             self._workflow_approved = False
-            published = await workflow.execute_activity(
+            published = await self._activity(
                 publish, request, start_to_close_timeout=PUBLISH_TIMEOUT, retry_policy=PUBLISH_RETRY
             )
             if not published.approval:
@@ -1228,7 +1226,7 @@ class RunTask:
         task's spend limit holds, and it runs on the default branch, which the change's author cannot have
         changed. A review that gives no verdict is no pass: it comes back with why."""
         try:
-            check = await workflow.execute_activity(
+            check = await self._activity(
                 security_prompt,
                 SecurityRequest(
                     task_id=self._task_id,
@@ -1245,7 +1243,7 @@ class RunTask:
             )
             if not check.prompt:
                 return check
-            policy = await workflow.execute_activity(
+            policy = await self._activity(
                 review_policy,
                 f"{loop.author.engine}:{loop.author.model}",
                 start_to_close_timeout=RECORD_TIMEOUT,
@@ -1267,7 +1265,7 @@ class RunTask:
                     purpose="a security review of the change to the held files",
                 )
                 if harness is not None and harness.review:
-                    return await workflow.execute_activity(
+                    return await self._activity(
                         keep_security_review,
                         SecurityVerdict(
                             task_id=self._task_id,
@@ -1292,7 +1290,7 @@ class RunTask:
 
     async def _fix_rounds(self, loop: "_Loop") -> int:
         """How many fix runs the task policy allows."""
-        policy = await workflow.execute_activity(
+        policy = await self._activity(
             review_policy,
             f"{loop.author.engine}:{loop.author.model}",
             start_to_close_timeout=RECORD_TIMEOUT,
@@ -1353,7 +1351,7 @@ class RunTask:
         merged since ends the task merged.
         """
         info = workflow.info()
-        state = await workflow.execute_activity(
+        state = await self._activity(
             resume_state, self._task_id, start_to_close_timeout=CODE_HOST_TIMEOUT, retry_policy=CODE_HOST_RETRY
         )
         attempts = list(state.attempts)
@@ -1380,7 +1378,7 @@ class RunTask:
             # An operator started the task over: its pull request is closed and its branch deleted, and a new
             # first run starts from the current base. A new resume value, so no earlier history reaches here.
             if state.pr_state == "open" and state.published is not None:
-                await workflow.execute_activity(
+                await self._activity(
                     close_for_restart,
                     RestartRequest(
                         task_id=self._task_id,
@@ -1455,7 +1453,7 @@ class RunTask:
         info = workflow.info()
         log = workflow.logger
         try:
-            policy = await workflow.execute_activity(
+            policy = await self._activity(
                 review_policy,
                 f"{loop.author.engine}:{loop.author.model}",
                 start_to_close_timeout=RECORD_TIMEOUT,
@@ -1501,7 +1499,7 @@ class RunTask:
                 # Why a security review kept this round's clean pull request from merging, when one did.
                 insecure = ""
                 if base_first and not standing:
-                    brought = await workflow.execute_activity(
+                    brought = await self._activity(
                         bring_base,
                         BaseRequest(
                             task_id=self._task_id,
@@ -1533,7 +1531,7 @@ class RunTask:
                 if steps:
                     waiting = f"its pull request is open, waiting for its checks at {loop.head[:12]}"
                     await self._task_status("running", waiting, loop.published.pr_url, kind="waiting_for_checks")
-                checks = await workflow.execute_activity(
+                checks = await self._activity(
                     wait_checks,
                     ChecksRequest(
                         repo=loop.prepared.repo, head_sha=loop.head, task_id=self._task_id, base=loop.published.base
@@ -1585,7 +1583,7 @@ class RunTask:
                     # touched since, is a follow-up and does not hold the merge.
                     later: list[int] = []
                     if follows and reviewed and review["verdict"] != "clean" and review.get("findings"):
-                        later = await workflow.execute_activity(
+                        later = await self._activity(
                             review_follow_ups,
                             FollowUpsRequest(
                                 repo=loop.prepared.repo,
@@ -1604,7 +1602,7 @@ class RunTask:
                     marked = [n for n, f in enumerate(review.get("findings") or []) if f.get("blocking") is False]
                     if marked and workflow.patched("review-merge-bar"):
                         later = sorted({*later, *marked})
-                    await workflow.execute_activity(
+                    await self._activity(
                         post_review,
                         PostReviewRequest(
                             task_id=self._task_id,
@@ -1759,7 +1757,7 @@ class RunTask:
             if told and self._task_id:
                 waiting = f"{reason}; waiting for its checks on the default branch"
                 await self._task_status("running", waiting, loop.published.pr_url, kind="merge_checks_waiting")
-            checks = await workflow.execute_activity(
+            checks = await self._activity(
                 wait_merge_checks,
                 MergeChecksRequest(
                     repo=loop.prepared.repo,
@@ -1914,7 +1912,7 @@ class RunTask:
         # it waits as it did.
         goal_id = loop.request.goal_id or self._goal_id
         if goal_id and workflow.patched("no-review-hold"):
-            if await workflow.execute_activity(
+            if await self._activity(
                 asks_nobody, goal_id, start_to_close_timeout=TASK_API_TIMEOUT, retry_policy=TASK_API_RETRY
             ):
                 return findings
@@ -1963,7 +1961,7 @@ class RunTask:
             for n in sorted(dismissed):
                 where = numbered[n].get("path") or "the change"
                 lines.append(f"- Finding {n} ({where}): dismissed. {dismissed[n]}")
-            await workflow.execute_activity(
+            await self._activity(
                 post_comment,
                 CommentRequest(
                     repo=loop.prepared.repo,
@@ -2025,7 +2023,7 @@ class RunTask:
             where = finding.get("path") or "the change"
             line = f":{finding['line']}" if finding.get("line") else ""
             lines.append(f"- {where}{line}: {finding.get('body', '')}")
-        await workflow.execute_activity(
+        await self._activity(
             post_comment,
             CommentRequest(
                 repo=loop.prepared.repo,
@@ -2055,7 +2053,7 @@ class RunTask:
         base = loop.published.base
         waited, told = 0, False
         while True:
-            health = await workflow.execute_activity(
+            health = await self._activity(
                 base_health,
                 BaseHealthRequest(repo=loop.prepared.repo, base=base),
                 start_to_close_timeout=CODE_HOST_TIMEOUT,
@@ -2096,7 +2094,7 @@ class RunTask:
         base = loop.published.base
         waited, told = 0, ""
         while True:
-            found = await workflow.execute_activity(
+            found = await self._activity(
                 repair_base,
                 BaseRepairRequest(
                     repo=loop.prepared.repo,
@@ -2184,7 +2182,7 @@ class RunTask:
         merge's result, whose detail is the reason the task ends with."""
         auto = asked_for
         if loop.request.goal_id and not asked_for:
-            auto = await workflow.execute_activity(
+            auto = await self._activity(
                 goal_auto_merge,
                 loop.request.goal_id,
                 start_to_close_timeout=TASK_API_TIMEOUT,
@@ -2198,7 +2196,7 @@ class RunTask:
             # asks nobody to press Merge. Behind a patch: a workflow from before it says the goal leaves it to you.
             opens = ""
             if loop.request.goal_id and workflow.patched("merge-off-hours-said"):
-                opens = await workflow.execute_activity(
+                opens = await self._activity(
                     goal_merge_opens,
                     loop.request.goal_id,
                     start_to_close_timeout=TASK_API_TIMEOUT,
@@ -2251,7 +2249,7 @@ class RunTask:
                 why = f"{said} The security review of {pr} gave no verdict, so it did not merge. The Task Manager takes it on."
                 self._because("security_no_verdict")
                 return MergeResult(state="unchecked", head_sha=loop.head, detail=why)
-        merged = await workflow.execute_activity(
+        merged = await self._activity(
             merge_pr,
             MergeRequest(
                 task_id=self._task_id,
@@ -2458,7 +2456,7 @@ class RunTask:
         to the repository can do the work: every blocking finding is such a step, or a clean verdict's summary is
         one, which is never taken as done. (False, "", "") when no other model could be asked: the task then fails
         as one that changed nothing always has."""
-        policy = await workflow.execute_activity(
+        policy = await self._activity(
             review_policy,
             f"{loop.author.engine}:{loop.author.model}",
             start_to_close_timeout=RECORD_TIMEOUT,
@@ -2499,8 +2497,32 @@ class RunTask:
                 return False, (missing or summary).strip()[:ALREADY_DONE_CHARS], step[:ALREADY_DONE_CHARS]
         return False, "", ""
 
+    async def _activity(self, fn: Any, *args: Any, **options: Any) -> Any:
+        """An activity's result, as workflow.execute_activity gives it. A deploy restarts the worker on every merge,
+        and an activity the stop cut short spends tries of its own that its work never used: when that is how it
+        ended, it runs again once the worker is back, up to WORKER_RESTARTS times. Behind a patch, asked for only
+        on that failure, so a workflow that never meets a restart replays as it ran."""
+        restarts = 0
+        while True:
+            try:
+                return await workflow.execute_activity(fn, *args, **options)
+            except ActivityError as err:
+                stopped = getattr(err.cause, "type", None) == WORKER_SHUTDOWN
+                if not (stopped and restarts < WORKER_RESTARTS and workflow.patched("worker-stop-spends-no-try")):
+                    raise
+                restarts += 1
+                workflow.logger.warning(
+                    "%s: the worker restarted under %s; running it again once the worker is back (%d of %d)",
+                    self._where(),
+                    getattr(fn, "__name__", "an activity"),
+                    restarts,
+                    WORKER_RESTARTS,
+                    extra={"problem": "outside"},
+                )
+                await workflow.sleep(WORKER_RESTART_WAIT)
+
     async def _loop_prompt(self, request: LoopPromptRequest) -> str:
-        return await workflow.execute_activity(
+        return await self._activity(
             loop_prompt, request, start_to_close_timeout=PREPARE_TIMEOUT, retry_policy=PREPARE_RETRY
         )
 
@@ -2623,7 +2645,7 @@ class RunTask:
         if failed is not None:
             self._run_kind = ""
             err = failed
-            cleanup = await workflow.execute_activity(
+            cleanup = await self._activity(
                 cleanup_run, run_id, start_to_close_timeout=CLEANUP_TIMEOUT, retry_policy=PREPARE_RETRY
             )
             run_spent = self._run_cost(run_id, cleanup.grant_spent_usd, left)
@@ -2668,7 +2690,7 @@ class RunTask:
     ) -> None:
         """Counts a run canceled with its workflow: cleanup_run reads what it spent, kept when run_harness
         revoked its grant, and a Task API task records it as its attempt, which its goal's spend adds up."""
-        cleanup = await workflow.execute_activity(
+        cleanup = await self._activity(
             cleanup_run, run_id, start_to_close_timeout=CLEANUP_TIMEOUT, retry_policy=PREPARE_RETRY
         )
         spent = self._run_cost(run_id, cleanup.grant_spent_usd, limit)

@@ -98,6 +98,10 @@ def _configure_logging() -> None:
     activity.logger.activity_info_on_message = False
 
 
+# How long a stopping worker lets its running activities finish (mh-worker.service's TimeoutStopSec is longer).
+GRACEFUL_STOP = timedelta(seconds=60)
+
+
 async def main() -> None:
     _configure_logging()
     try:
@@ -185,6 +189,9 @@ async def main() -> None:
         # heartbeats back to 0.8 x the heartbeat timeout by default (8 s here); this
         # sends them every second, so a cancel stops pi within about a second.
         max_heartbeat_throttle_interval=timedelta(seconds=1),
+        # A deploy stops the worker on every merge. It stops taking work at once, and the activities it is running
+        # get this long to finish before they are cut short: deploy/vm/units/mh-worker.service waits longer.
+        graceful_shutdown_timeout=GRACEFUL_STOP,
     )
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()

@@ -1538,6 +1538,11 @@ after the old one ends (`run_service/start.py`).
   checks, ends neither the review nor a try of the task's. The loop waits for the new worker and goes on where the pull
   request stands, up to five times, behind the `review-loop-worker-restart` patch. Its rounds count from the task's
   runs, so none repeats.
+- **Worker restart under any other activity:** a stopping worker takes no new work and gives its activities 60
+  seconds to finish (`worker.GRACEFUL_STOP`, under `TimeoutStopSec=90`). An activity the stop still cut short runs
+  again once the worker is back, up to five times, and spends none of its own tries (`RunTask._activity`, behind the
+  `worker-stop-spends-no-try` patch). Rebuilding the images restarts neither the egress proxy nor the worker: their
+  units want the units before them and do not require them.
 - **Gateway restart:** the gateway waits for running calls, and the harness retries a call the restart refused. The run
   continues on the same grant, with no failed turn and no new run.
 - **Control-plane service restart:** the event service, task service, planner and scheduler keep their state in Postgres

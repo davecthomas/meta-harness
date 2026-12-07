@@ -1142,3 +1142,22 @@ def test_the_edge_image_copies_every_fixture_the_console_imports_from_the_python
     assert imported, "the console imports shared fixtures"
     left_out = sorted(name for name in imported if not any(fnmatch.fnmatch(name, pattern) for pattern in copied))
     assert not left_out, f"deploy/edge.Dockerfile copies none of these into /tests: {left_out}"
+
+
+def test_a_stopping_worker_lets_its_activities_finish_and_systemd_waits_longer():
+    """A deploy stops the worker on every merge: its activities get time to finish before they are cut short."""
+    from meta_harness.run_service import worker
+
+    unit = (UNITS / "mh-worker.service").read_text()
+    stop = int(re.search(r"^TimeoutStopSec=(\d+)$", unit, re.M).group(1))
+    assert stop >= worker.GRACEFUL_STOP.total_seconds() + 20, "time after the drain to send the worker's events"
+
+
+def test_rebuilding_the_images_restarts_neither_the_proxy_nor_the_worker():
+    """systemd restarts a unit that Requires one being restarted: the proxy and the worker only want theirs, so a
+    rebuild of the sandbox images leaves the runs' proxy and the worker running."""
+    egress = (UNITS / "mh-egress.service").read_text()
+    work = (UNITS / "mh-worker.service").read_text()
+    requires = {line for unit in (egress, work) for line in unit.splitlines() if line.startswith("Requires=")}
+    assert not any("mh-images" in line or "mh-egress" in line for line in requires)
+    assert "Wants=mh-images.service" in egress and "Wants=mh-egress.service" in work
