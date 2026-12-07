@@ -49,7 +49,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, Literal, cast
 
-from fastapi import Depends, FastAPI, Header, Query, Request
+from fastapi import Depends, FastAPI, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
 
@@ -954,9 +954,9 @@ def create_app(
     app.state.supervisor = supervisor
     app.state.title_untitled = title_untitled
 
-    async def operator_async(
-        who: inbound.Caller = Depends(inbound.identify(services, operators, always_a_user=True)),
-    ) -> str:
+    calling = inbound.identify(services, operators, always_a_user=True)
+
+    async def operator_async(who: inbound.Caller = Depends(calling)) -> str:
         """Who is acting: the operator key's label, or for a service key (the console) the operator it names. A
         console user the edge names is held to their own goals from here on (meta_harness/inbound.py)."""
         return who.actor
@@ -2716,9 +2716,9 @@ def create_app(
 
     next_steps.register(app, operator, load, next_steps.NextSteps(tasks, events, next_steps_writer), start_goal)
 
-    def admin(key: str = Depends(auth.bearer), role: str | None = Header(default=None, alias="X-MH-Role")) -> bool:
+    def admin(who: inbound.Caller = Depends(calling)) -> bool:
         """Whether the caller is an admin: an operator key is, and the edge names the role of who it acts for."""
-        return bool(auth.label_for(key, operators)) or role == "admin"
+        return who.admin
 
     def goal_or_none(goal_id: str) -> dict | None:
         if not goal_id:

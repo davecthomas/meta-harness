@@ -26,6 +26,15 @@ def test_no_file_builds_an_http_error() -> None:
     assert not found, f"raise an error of the family and let its kind set the status: {found}"
 
 
+def test_only_the_shared_dependency_and_the_edge_read_who_is_calling() -> None:
+    readers = sorted(
+        str(p.relative_to(SRC))
+        for p in SRC.rglob("*.py")
+        if 'alias="X-MH-' in p.read_text() or "alias=owners." in p.read_text()
+    )
+    assert [r for r in readers if not r.startswith("edge/")] == ["auth.py", "inbound.py"]
+
+
 def test_each_refusal_kind_answers_with_its_status_and_what_it_carries() -> None:
     app = FastAPI()
     said.install_scrubber(app)
