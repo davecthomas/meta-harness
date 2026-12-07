@@ -135,6 +135,8 @@ with workflow.unsafe.imports_passed_through():
         FollowUpsRequest,
         ALREADY_DONE,
         ALREADY_DONE_REASON,
+        NEEDS_PERSON,
+        needs_person,
         Attempt,
         BaseHealthRequest,
         BaseRepairRequest,
@@ -457,7 +459,7 @@ class RunTask:
                 "%s ended review_unresolved: %s", self._where(), result.outcome_reason, extra={"problem": "work"}
             )
             await self._task_status("review_unresolved", result.outcome_reason, pr_url, kind=kind, facts=facts)
-        elif result.outcome in ("merged", "planned", ALREADY_DONE):
+        elif result.outcome in ("merged", "planned", ALREADY_DONE, NEEDS_PERSON):
             await self._task_status("closed", result.outcome_reason, pr_url, kind=kind, facts=facts)
         elif result.outcome == "merge_checks_failed":
             workflow.logger.error("%s failed: %s", self._where(), result.outcome_reason, extra={"problem": "work"})
@@ -954,7 +956,23 @@ class RunTask:
             # Behind a patch, as every change to what a workflow runs is.
             if request.review and workflow.patched("nothing-changed-check"):
                 loop = _Loop(request, prepared, candidate, published, limit, spent, attempts, None)
-                done, said = await self._already_done(loop, harness)
+                done, said, step = await self._already_done(loop, harness)
+                # The check found that no change to the repository can do the work: a person takes a step, and the
+                # task closes with no pull request, its issue held for them. Behind a patch: it ends a workflow
+                # that failed, or closed as already done, before it.
+                if step and workflow.patched("needs-a-person"):
+                    workflow.logger.info("%s: only a person can do the work: %s", info.workflow_id, step)
+                    self._because("needs_person")
+                    return RunTaskResult(
+                        template=prepared.template,
+                        prompt=prepared.prompt,
+                        route=route_result,
+                        attempts=attempts,
+                        harness=harness,
+                        spent_usd=str(loop.spent),
+                        outcome=NEEDS_PERSON,
+                        outcome_reason=step,
+                    )
                 if done:
                     workflow.logger.info("%s: the base branch already has the work: %s", info.workflow_id, said)
                     self._because("already_done")
@@ -2434,10 +2452,12 @@ class RunTask:
             )
         return harness, detail
 
-    async def _already_done(self, loop: "_Loop", harness: HarnessResult) -> tuple[bool, str]:
+    async def _already_done(self, loop: "_Loop", harness: HarnessResult) -> tuple[bool, str, str]:
         """Whether the base branch already has the work of a task whose run changed nothing, as another model
-        that read it says, with what that model found. (False, "") when no other model could be asked: the
-        task then fails as one that changed nothing always has."""
+        that read it says, with what that model found, and the step a person takes when that model found no change
+        to the repository can do the work: every blocking finding is such a step, or a clean verdict's summary is
+        one, which is never taken as done. (False, "", "") when no other model could be asked: the task then fails
+        as one that changed nothing always has."""
         policy = await workflow.execute_activity(
             review_policy,
             f"{loop.author.engine}:{loop.author.model}",
@@ -2445,11 +2465,11 @@ class RunTask:
             retry_policy=PREPARE_RETRY,
         )
         if not policy.reviewers:
-            return False, ""
+            return False, "", ""
         prompt = await self._loop_prompt(loop.prompt_request("already_done", answer=harness.answer or ""))
         for reviewer in policy.reviewers:
             if loop.left() <= 0 and not self._holds():
-                return False, ""
+                return False, "", ""
             # On the base branch itself: the run's own branch holds nothing the base does not.
             checked, _ = await self._loop_run(
                 loop,
@@ -2464,11 +2484,20 @@ class RunTask:
             )
             if checked is not None and checked.review:
                 review = checked.review
+                summary = str(review.get("summary") or "").strip()
+                if review.get("verdict") == "clean" and needs_person(summary):
+                    return False, summary[:ALREADY_DONE_CHARS], summary[:ALREADY_DONE_CHARS]
                 if review.get("verdict") == "clean":
-                    return True, str(review.get("summary") or "").strip()[:ALREADY_DONE_CHARS]
-                missing = "; ".join(str(f.get("body") or "").strip() for f in review.get("findings") or [])
-                return False, (missing or str(review.get("summary") or "")).strip()[:ALREADY_DONE_CHARS]
-        return False, ""
+                    return True, summary[:ALREADY_DONE_CHARS], ""
+                bodies = [str(f.get("body") or "").strip() for f in review.get("findings") or []]
+                blocking = [
+                    str(f.get("body") or "").strip() for f in review.get("findings") or [] if f.get("blocking", True)
+                ]
+                missing = "; ".join(bodies)
+                # A step only when every part the check found missing is a person's: code work is never dropped.
+                step = "; ".join(blocking) if blocking and all(needs_person(b) for b in blocking) else ""
+                return False, (missing or summary).strip()[:ALREADY_DONE_CHARS], step[:ALREADY_DONE_CHARS]
+        return False, "", ""
 
     async def _loop_prompt(self, request: LoopPromptRequest) -> str:
         return await workflow.execute_activity(

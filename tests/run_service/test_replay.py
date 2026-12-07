@@ -268,6 +268,26 @@ SCENARIOS = {
         "verdicts": [{"verdict": "clean", "summary": "app.py already has the fix.", "findings": []}],
         "goal_id": "g-1",
     },
+    # After the needs-a-person patch: the run changed nothing, and the check found that only a person can do the
+    # work, so the task closed with the step.
+    "patched-nothing-changed-needs-a-person": {
+        "run_changes_nothing": True,
+        "verdicts": [
+            {
+                "verdict": "changes",
+                "summary": "Only a person can grant it.",
+                "findings": [
+                    {
+                        "path": None,
+                        "line": None,
+                        "body": "Needs a person: grant the App a permission.",
+                        "blocking": True,
+                    }
+                ],
+            }
+        ],
+        "goal_id": "g-1",
+    },
     # After the sandbox-blocked patch: the run ends `blocked` and changed nothing, so the task records its cause
     # and fails with no already-done check, no stronger model and no split.
     "patched-sandbox-blocked": {

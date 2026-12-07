@@ -11,8 +11,10 @@ button (docs/specs/no-plan-no-start.md).
 import re
 
 from meta_harness import problems
+from meta_harness.run_service.shared import NEEDS_PERSON_REASON, needs_person
 
-PREFIX = "Needs a person:"
+# What a plan's reason, or a run's check, starts with (run_service/shared.py).
+PREFIX = NEEDS_PERSON_REASON
 # The hold's kind on the issue's link (supervisor/failures.py HOLDS).
 HOLD = "person"
 # Where the step is done, at the end of the reason.
@@ -21,7 +23,7 @@ WHERE = re.compile(r"\s*Where:\s*(\S+?)\s*\.?\s*$", re.I)
 
 def wanted(reason: str | None) -> bool:
     """Whether a plan's reason for leaving an issue out says a person does its work."""
-    return (reason or "").strip().lower().startswith(PREFIX.lower())
+    return needs_person(reason)
 
 
 def step(reason: str) -> tuple[str, str | None]:

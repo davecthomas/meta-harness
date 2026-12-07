@@ -983,6 +983,21 @@ def plan_for_person(
         return not already
 
 
+def ran_for_person(
+    conn: psycopg.Connection, goal_id: str, ref: str, task_id: str, reason: str, fix_at: str | None
+) -> bool:
+    """The issue's task closed because no change to the repository can do its work: it is held for a person, as a
+    plan's leaving it for one holds it (plan_for_person), and its task is let go so the hold reads as one. False,
+    changing nothing, when its link holds another task, or none."""
+    found = conn.execute(
+        "UPDATE planner.issue_link SET held_reason = %s, held_kind = 'person', held_fix_at = %s, "
+        "held_system = NULL, run_anyway = false, task_id = NULL, last_seen_at = now() "
+        "WHERE ref = %s AND goal_id = %s AND task_id = %s AND NOT dropped RETURNING ref",
+        (reason, fix_at, ref, goal_id, task_id),
+    ).fetchall()
+    return bool(found)
+
+
 def plan_split(conn: psycopg.Connection, goal_id: str, ref: str, repo: str, into: list[str], reason: str) -> bool:
     """An approved plan replaces the issue with the tasks it was split into: it stays the goal's, held, with no
     task of its own. Returns False, changing nothing, for an issue whose task is already under way."""
