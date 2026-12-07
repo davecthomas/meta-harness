@@ -570,6 +570,11 @@ again on the work stream's change signal) with the last. It says a new need by i
 label (`components/status.ts`) and a goal that was met. The first reading after sign-in says nothing. It decides nothing
 about needs and has no timer.
 
+**Skip link and page focus.** The app shell starts with a "Skip to main content" link (`console/src/components/SkipLink.tsx`),
+first in the tab order and hidden until it has focus. It moves focus to `AppShell.Main`. `RouteFocus`
+(`components/RouteFocus.tsx`) moves focus to the new page's `h1` when the path changes, and waits for an `h1` that
+appears after the page's data loads. The first load moves no focus.
+
 **Connections.** Every request goes through the edge. The browser never connects to Temporal, Postgres, a tracker or a
 sandbox, and holds no service key.
 
