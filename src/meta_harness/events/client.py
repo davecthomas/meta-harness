@@ -13,6 +13,7 @@ from its last position after any disconnect.
 
 import json
 import logging
+import math
 import queue
 import threading
 import time
@@ -21,9 +22,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
-import httpx
-
-from meta_harness import owners, retrying
+from meta_harness import owners, remote, retrying
 from meta_harness import environment
 
 log = logging.getLogger("meta_harness.events.client")
@@ -101,12 +100,7 @@ class EventClient:
         # The event service takes a control-plane service key on every call.
         self.auth = {"Authorization": f"Bearer {key}"} if (key := environment.MH_SERVICE_KEY()) else {}
         # An event carries its own id, so one sent twice is stored once.
-        self.http = httpx.Client(
-            base_url=self.base_url,
-            timeout=timeout,
-            headers=self.auth,
-            transport=retrying.transport(safe=retrying.always),
-        )
+        self.http = remote.connect_sync("events", self.base_url, self.auth, repeat=retrying.always, timeout=timeout)
         self._outbox: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=OUTBOX_LIMIT)
         self._sender: threading.Thread | None = None
         self._stop = threading.Event()
@@ -119,9 +113,7 @@ class EventClient:
 
     def append(self, events: list[dict[str, Any]]) -> list[int]:
         """Append now and return the positions. Raises on any failure; most producers use `emit`."""
-        response = self.http.post("/v1/events", json={"events": events})
-        response.raise_for_status()
-        return response.json()["positions"]
+        return self.http.post("/v1/events", json={"events": events})["positions"]
 
     def emit(self, event_type: str, payload: dict[str, Any] | None = None, **fields: Any) -> str:
         """Queue one event for sending and return its event_id. Never blocks and never raises."""
@@ -169,7 +161,7 @@ class EventClient:
                     self._send(batch)
                     backoff = 0.5
                     break
-                except httpx.HTTPError as err:
+                except (remote.Unreachable, remote.Refused) as err:
                     log.warning(
                         "event service unreachable (%s); retrying %d events in %.1fs",
                         err,
@@ -195,46 +187,50 @@ class EventClient:
         return batch
 
     def _send(self, batch: list[dict[str, Any]]) -> None:
-        response = self.http.post("/v1/events", json={"events": batch})
-        if response.status_code == 422:
-            if len(batch) == 1:
-                self.rejected += 1
-                log.error(
-                    "event service rejected %s: %s", batch[0]["event_type"], response.text, extra={"problem": "defect"}
-                )
+        """Sends a batch. Raises the service's error when sending again may work: no answer, a failure of its
+        own, a timeout or too many requests. A refusal that sending again cannot change is logged and dropped."""
+        try:
+            self.http.post("/v1/events", json={"events": batch})
+        except remote.Refused as refused:
+            if refused.status >= 500 or refused.status in RETRIED_STATUSES:
+                raise
+            if refused.status == 422:
+                if len(batch) == 1:
+                    self.rejected += 1
+                    log.error(
+                        "event service rejected %s: %s",
+                        batch[0]["event_type"],
+                        refused.detail,
+                        extra={"problem": "defect"},
+                    )
+                    return
+                # The service refuses the whole batch for one bad event; send each, so only that one drops.
+                for event in batch:
+                    self._send([event])
                 return
-            # The service refuses the whole batch for one bad event; send each, so only that one drops.
-            for event in batch:
-                self._send([event])
-            return
-        if response.status_code >= 500 or response.status_code in RETRIED_STATUSES:
-            raise httpx.HTTPStatusError(
-                f"event service {response.status_code}", request=response.request, response=response
-            )
-        if response.status_code >= 400:
             # A refusal that sending again cannot change. Retried, this batch would hold every later event back
             # until the outbox filled and dropped them, with a log that says the service is unreachable.
             self.rejected += len(batch)
+            unsigned = refused.status in (401, 403)
             remedy = (
                 f"set {SERVICE_KEY_SETTING} in this service's environment to a key the event service accepts, then restart it"
-                if response.status_code in (401, 403)
+                if unsigned
                 else "read the event service's log for why it refuses them"
             )
             kinds = ", ".join(sorted({event["event_type"] for event in batch}))
-            if response.status_code in (401, 403):
+            if unsigned:
                 # A service key the event service does not accept: the sysadmin's to set.
                 log.error(
                     "event service refused %d events with %d and they are dropped (%s): %s. To fix: %s",
-                    len(batch), response.status_code, kinds, response.text[:300], remedy, extra={"problem": "setup"},
+                    len(batch), refused.status, kinds, refused.detail[:300], remedy, extra={"problem": "setup"},
                 )  # fmt: skip
             else:
                 # Any other refusal is a request Muxxy built that its own event service will not take.
                 log.error(
                     "event service refused %d events it will not take, with %d, and they are dropped (%s): %s. "
                     "To fix: %s",
-                    len(batch), response.status_code, kinds, response.text[:300], remedy, extra={"problem": "defect"},
+                    len(batch), refused.status, kinds, refused.detail[:300], remedy, extra={"problem": "defect"},
                 )  # fmt: skip
-            return
 
     # Consumers
 
@@ -247,9 +243,7 @@ class EventClient:
         if before_position is not None:
             params["before_position"] = before_position
         # The console user this read is made for goes with it (owners.for_headers).
-        response = self.http.get("/v1/events", params=params, headers=owners.for_headers() or None)
-        response.raise_for_status()
-        return response.json()
+        return self.http.get("/v1/events", params=params, headers=owners.for_headers() or None)
 
     def tail(self, from_position: int = 0, reconnect: bool = True, **filters: str) -> Iterator[dict[str, Any]]:
         """Every event matching the filters after from_position, then new ones as they commit.
@@ -260,23 +254,15 @@ class EventClient:
         backoff = 0.5
         while True:
             try:
-                headers = {
-                    **self.auth,
-                    **owners.for_headers(),
-                    **({"Last-Event-ID": str(position)} if position else {}),
-                }
+                headers = {**owners.for_headers(), **({"Last-Event-ID": str(position)} if position else {})}
                 params = {**filters, "from_position": position}
-                with httpx.stream(
-                    "GET", f"{self.base_url}/v1/events/tail", params=params, headers=headers, timeout=None
-                ) as response:
-                    response.raise_for_status()
+                for line in self.http.lines("/v1/events/tail", quiet=math.inf, params=params, headers=headers):
                     backoff = 0.5
-                    for line in response.iter_lines():
-                        if line.startswith("data: "):
-                            event = json.loads(line[len("data: ") :])
-                            position = max(position, event["position"])
-                            yield event
-            except httpx.HTTPError as err:
+                    if line.startswith("data: "):
+                        event = json.loads(line[len("data: ") :])
+                        position = max(position, event["position"])
+                        yield event
+            except (remote.Unreachable, remote.Refused) as err:
                 if not reconnect:
                     raise
                 log.warning(

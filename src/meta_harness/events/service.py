@@ -26,6 +26,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from meta_harness import passes
 from meta_harness import inbound
 from meta_harness import said
 from meta_harness import auth, db, owners
@@ -70,7 +71,7 @@ class CommitSignal:
         self.task: asyncio.Task | None = None
 
     async def start(self) -> None:
-        self.task = asyncio.create_task(self._listen())
+        self.task = passes.once("event listener", self._listen())
 
     async def stop(self) -> None:
         if self.task:

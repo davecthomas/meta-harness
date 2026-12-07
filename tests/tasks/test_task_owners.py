@@ -150,7 +150,9 @@ def test_the_clients_carry_the_asking_user_and_nothing_for_a_services_own_work(m
         "tasks", httpx.Client(base_url="http://tasks.test", transport=httpx.MockTransport(answer))
     )
     reader = EventClient(base_url="http://events.test")
-    reader.http = httpx.Client(base_url="http://events.test", transport=httpx.MockTransport(answer))
+    reader.http = remote.SyncRemote(
+        "events", httpx.Client(base_url="http://events.test", transport=httpx.MockTransport(answer))
+    )
 
     tasks.get("t-1")
     reader.read(0, 1)

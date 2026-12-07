@@ -20,7 +20,6 @@ import asyncio
 import sys
 from typing import Any
 
-import httpx
 from temporalio.client import (
     Client,
     WorkflowExecutionStatus,
@@ -31,6 +30,7 @@ from temporalio.client import (
 from temporalio.exceptions import CancelledError
 from temporalio.service import RPCError
 
+from meta_harness import errors
 from meta_harness.run_service import harness_client, run_grants, sandbox
 from meta_harness.run_service.shared import TEMPORAL_ADDRESS, TEMPORAL_NAMESPACE, RunTaskResult, workflow_id_for
 from meta_harness.run_service.workflows import RunTask
@@ -141,10 +141,9 @@ async def _harness_get(path: str, run_id: str | None) -> dict[str, Any] | None:
         return None
     try:
         async with harness_client.client(box) as http:
-            response = await http.get(path, params={"run_id": run_id})
-    except httpx.HTTPError:
+            return await http.get(path, params={"run_id": run_id})
+    except errors.OutsideError:
         return None
-    return response.json() if response.status_code == 200 else None
 
 
 async def main(args: argparse.Namespace) -> int:

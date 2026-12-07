@@ -3,6 +3,7 @@
 import httpx
 import pytest
 
+from meta_harness import remote, retrying
 from meta_harness.run_service import activities, pr_summary, summaries
 
 RECORD = {
@@ -341,8 +342,8 @@ def test_long_lists_are_cut_with_a_count_of_the_rest():
     assert summary is not None and "- and 5 more" in summary and f"f{summaries.MAX_LINES}.py" not in summary
 
 
-def _client(handler) -> httpx.AsyncClient:
-    return httpx.AsyncClient(base_url="http://harness.test", transport=httpx.MockTransport(handler))
+def _client(handler) -> remote.Remote:
+    return remote.connect("harness", "http://harness.test", transport=httpx.MockTransport(handler))
 
 
 async def test_fetch_reads_the_record_of_the_run():
@@ -367,7 +368,12 @@ async def test_fetch_gives_none_for_an_image_without_a_record_or_an_answer_it_ca
         assert await summaries.fetch(client, "t:0") is None
 
 
-async def test_fetch_gives_none_when_the_harness_server_cannot_be_reached():
+async def test_fetch_gives_none_when_the_harness_server_cannot_be_reached(monkeypatch):
+    async def at_once(seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(retrying, "_async_sleep", at_once)
+
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("gone", request=request)
 

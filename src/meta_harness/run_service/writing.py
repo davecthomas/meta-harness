@@ -40,6 +40,7 @@ from typing import Any
 
 import httpx
 
+from meta_harness import passes
 from meta_harness import said
 from meta_harness.config import store as config_store
 from meta_harness.run_service.paths import REPO_ROOT
@@ -607,7 +608,7 @@ async def check_all(
 ) -> list[Outcome | None]:
     """Run the pass on the texts of one post, at once, within PASS_SECONDS in all. A text the pass did not
     finish in time is posted as it was, and its outcome says so."""
-    jobs = [asyncio.ensure_future(check(text, transport, reader=reader, short=short)) for text in texts]
+    jobs = [passes.awaited("writing pass", check(text, transport, reader=reader, short=short)) for text in texts]
     if not jobs:
         return []
     _, late = await asyncio.wait(jobs, timeout=PASS_SECONDS)

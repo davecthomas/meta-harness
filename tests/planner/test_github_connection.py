@@ -5,7 +5,7 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
-from meta_harness import github_user
+from meta_harness import github_user, passes
 from meta_harness.planner import github_api
 from meta_harness.planner.service import create_app
 
@@ -354,7 +354,7 @@ async def test_settings_lists_the_accounts_at_once_from_the_last_read(reaching):
     kept = await reach.accounts("dave", github)
 
     assert kept["owners"] == [{"name": "acme", "repos": 2}] and kept["repos"] == [] and kept["age_seconds"] is None
-    await asyncio.gather(*reach._tasks)
+    await asyncio.gather(*passes.running("reachable repos"))
     assert len(github.asked) == asked + 1 and "dave" in reach._held and not reach._reading
 
 
@@ -375,7 +375,7 @@ async def test_a_picker_is_answered_from_a_list_past_its_time_while_it_is_read_a
     found = await reach.offered("dave", github)
 
     assert [r["name"] for r in found["repos"]] == ["acme/api", "acme/docs"], "answered at once, from the list held"
-    await asyncio.gather(*reach._tasks)
+    await asyncio.gather(*passes.running("reachable repos"))
     assert len(github.asked) == asked + 1 and time.time() - reach._held["dave"][0] < 60, "and read again behind it"
     # A list older than a day is not trusted: the read is waited for.
     reach._held["dave"] = (time.time() - 2 * 86400, repos)
@@ -400,7 +400,7 @@ async def test_after_a_restart_the_picker_answers_from_the_list_the_last_read_ke
 
     assert [r["name"] for r in found["repos"]] == ["acme/api", "acme/docs"], "answered from what the last read kept"
     assert len(github.asked) == asked, "with no wait on GitHub"
-    await asyncio.gather(*reach._tasks)
+    await asyncio.gather(*passes.running("reachable repos"))
 
 
 def test_a_new_goal_default_repo_may_be_one_the_operator_can_push_to(reaching):

@@ -5,9 +5,7 @@ import json
 from collections.abc import AsyncIterator
 from typing import Any
 
-import httpx
-
-from meta_harness import retrying
+from meta_harness import errors, remote
 from temporalio.client import WorkflowQueryFailedError
 from temporalio.service import RPCError
 
@@ -17,30 +15,25 @@ from meta_harness.run_service import sandbox
 EVENT_READ_TIMEOUT_SECONDS = 30.0
 
 
-def client(box: sandbox.Sandbox) -> httpx.AsyncClient:
-    """An HTTP client for the harness server in a per-run sandbox, through the egress proxy's control listener."""
-    return httpx.AsyncClient(
-        base_url=box.url,
-        headers={"authorization": f"Bearer {box.token}"},
-        timeout=10.0,
-        transport=retrying.async_transport(httpx.AsyncHTTPTransport(proxy=box.proxy)),
-    )
+def client(box: sandbox.Sandbox) -> remote.Remote:
+    """The harness server in a per-run sandbox, reached through the egress proxy's control listener."""
+    return remote.connect("harness", box.url, remote.bearer(box.token), proxy=box.proxy)
 
 
-async def events_after(client: httpx.AsyncClient, last_event_id: int) -> AsyncIterator[dict[str, Any]]:
-    """GET /events from Last-Event-ID, yielding each event as a dict."""
-    timeout = httpx.Timeout(10.0, read=EVENT_READ_TIMEOUT_SECONDS)
-    async with client.stream(
-        "GET", "/events", headers={"Last-Event-ID": str(last_event_id)}, timeout=timeout
-    ) as stream:
-        stream.raise_for_status()
-        data: list[str] = []
-        async for line in stream.aiter_lines():
-            if line.startswith("data: "):
-                data.append(line[6:])
-            elif line == "" and data:
-                yield json.loads("\n".join(data))
-                data = []
+async def events_after(client: remote.Remote, last_event_id: int) -> AsyncIterator[dict[str, Any]]:
+    """GET /events from Last-Event-ID, yielding each event as a dict.
+
+    Raises:
+        remote.Refused, remote.Unreachable: The harness server refused the stream, or the stream was lost.
+    """
+    data: list[str] = []
+    headers = {"Last-Event-ID": str(last_event_id)}
+    async for line in client.lines("/events", quiet=EVENT_READ_TIMEOUT_SECONDS, headers=headers):
+        if line.startswith("data: "):
+            data.append(line[6:])
+        elif line == "" and data:
+            yield json.loads("\n".join(data))
+            data = []
 
 
 async def follow(box: sandbox.Sandbox, run_id: str, prefix: str) -> dict[str, Any] | None:
@@ -59,7 +52,7 @@ async def follow(box: sandbox.Sandbox, run_id: str, prefix: str) -> dict[str, An
                     print(f"{prefix} #{event['id']} {line}", flush=True)
                 if event["type"] == "run_finished":
                     return event
-        except httpx.HTTPError:
+        except errors.OutsideError:
             return None
     return None
 

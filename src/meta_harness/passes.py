@@ -1,6 +1,7 @@
 """Every piece of background work a service starts (docs/specs/service-classes/10-background-passes.md).
 
-A service starts a pass that repeats with `every`, and a piece of work behind a request with `once`. A part of
+A service starts a pass that repeats with `every`, and a piece of work behind a request with `once`. Work whose
+answer the caller waits for, beside other work or under a time limit, starts with `awaited`. A part of
 a turn that must not stop the parts after it runs in `part`. Each runs
 under this module's care: it is named, its failure is caught, logged as that pass's own problem and kept, and
 `status` says when it last ran and why it last failed, so the page that shows its results can say so. A pass that
@@ -70,7 +71,7 @@ class _Run:
         self.status.runs += 1
         self.status.last_started = time.time()
 
-    def ended(self, err: BaseException | None) -> None:
+    def ended(self, err: BaseException | None, logged: bool = True) -> None:
         self.status.seconds = time.monotonic() - self.started
         self.status.last_ended = time.time()
         if err is None:
@@ -79,6 +80,8 @@ class _Run:
         self.status.failures += 1
         self.status.failing += 1
         self.status.last_error = said.capped(str(err)) or "It failed and gave no reason."
+        if not logged:
+            return
         # Each pass logs under its own name, so Muxxy Health holds each pass's failures as one problem.
         logging.getLogger(f"meta_harness.passes.{self.status.name}").error(
             "the %s pass failed (%d in a row): %s: %s",
@@ -144,6 +147,26 @@ def once(name: str, work: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
     return _keep(asyncio.create_task(part(name, body), name=name))
 
 
+def awaited(name: str, work: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
+    """Starts work whose answer the caller waits for, beside other work or under a time limit, and returns its
+    task. It keeps the `Work` in effect where it is started. A failure is recorded under the name and raised to
+    whoever awaits the task, which reports it: it is logged there, once."""
+
+    async def body() -> Any:
+        turn = _Run(status(name))
+        try:
+            result = await work
+        except asyncio.CancelledError:
+            raise
+        except BaseException as err:
+            turn.ended(err, logged=False)
+            raise
+        turn.ended(None)
+        return result
+
+    return _keep(asyncio.create_task(body(), name=name))
+
+
 def every(name: str, seconds: float, turn: Callable[[], Awaitable[Any]]) -> asyncio.Task[Any]:
     """Starts a service's own repeating work and returns its task, which the service cancels as it stops. `turn`
     runs, then the pass waits `seconds`, for as long as the service runs. Each turn is the deployment's own work
@@ -157,6 +180,11 @@ def every(name: str, seconds: float, turn: Callable[[], Awaitable[Any]]) -> asyn
             await asyncio.sleep(seconds)
 
     return _keep(asyncio.create_task(kept(), name=name))
+
+
+def running(name: str) -> list[asyncio.Task[Any]]:
+    """The work started here under a name that has not ended, for a caller that waits for it."""
+    return [task for task in _running if task.get_name() == name]
 
 
 def stop(*tasks: asyncio.Task[Any] | None) -> None:

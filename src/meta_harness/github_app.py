@@ -22,7 +22,7 @@ from typing import Any
 
 import httpx
 
-from meta_harness import retrying
+from meta_harness import remote
 from meta_harness.said import capped
 import jwt
 from meta_harness import errors
@@ -92,17 +92,8 @@ class GitHubApps:
         now = int(time.time())
         return jwt.encode({"iat": now - 60, "exp": now + 540, "iss": app.app_id}, key, algorithm="RS256")
 
-    def _client(self, auth: str) -> httpx.AsyncClient:
-        return httpx.AsyncClient(
-            base_url=API,
-            timeout=httpx.Timeout(30.0, connect=10.0),
-            transport=retrying.async_transport(self._transport),
-            headers={
-                "Authorization": auth,
-                "Accept": "application/vnd.github+json",
-                "X-GitHub-Api-Version": "2022-11-28",
-            },
-        )
+    def _client(self, auth: str) -> remote.Remote:
+        return client(auth, self._transport)
 
     async def token(self, repo: str, permissions: dict[str, str]) -> str:
         """An installation token for one repo with exactly these permissions."""
@@ -186,19 +177,24 @@ class GitHubApps:
             return await _call(http, method, path, **kwargs)
 
 
-async def _call(http: httpx.AsyncClient, method: str, path: str, **kwargs: Any) -> Any:
+def client(auth: str, transport: httpx.AsyncBaseTransport | None = None) -> remote.Remote:
+    """GitHub's REST API, signed with `auth`: an App's JWT, an installation's token or a person's."""
+    signed = {"Authorization": auth, "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+    return remote.connect("github", API, signed, transport=transport)
+
+
+async def _call(http: remote.Remote, method: str, path: str, **kwargs: Any) -> Any:
     try:
-        response = await http.request(method, path, **kwargs)
-    except httpx.HTTPError as err:
-        raise GitHubAppError(f"GitHub {method} {path}: {err}") from err
-    if response.status_code >= 400:
-        rate_limited = response.status_code in (403, 429) and response.headers.get("x-ratelimit-remaining") == "0"
+        return await http.call(method, path, **kwargs)
+    except remote.Unreachable as err:
+        raise GitHubAppError(f"GitHub {method} {path}: {err.__cause__}") from err
+    except remote.Refused as err:
+        rate_limited = err.status in (403, 429) and err.headers.get("x-ratelimit-remaining") == "0"
         raise GitHubAppError(
-            f"GitHub {method} {path} answered {response.status_code}: {capped(response.text)}",
-            retryable=response.status_code >= 500 or rate_limited,
-            status=response.status_code,
-        )
-    return response.json() if response.content else None
+            f"GitHub {method} {path} answered {err.status}: {capped(err.body)}",
+            retryable=err.status >= 500 or rate_limited,
+            status=err.status,
+        ) from err
 
 
 def git_auth_env(token: str) -> dict[str, str]:

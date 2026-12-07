@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from meta_harness import remote
 from meta_harness.planner import actions
 from meta_harness.supervisor.goals import goal_standing
 
@@ -247,7 +248,7 @@ def _real_events():
     app = events_app(service_keys=events_key)
     with TestClient(app, headers={"Authorization": "Bearer ev-key"}) as http:
         reader = EventClient(base_url="http://events.test")
-        reader.http = http
+        reader.http = remote.SyncRemote("events", http)
         reader.append(
             [
                 new_event(

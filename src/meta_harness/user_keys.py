@@ -35,6 +35,7 @@ import httpx
 from meta_harness import owners
 from meta_harness import errors
 from meta_harness import environment
+from meta_harness import remote
 
 log = logging.getLogger("meta_harness.user_keys")
 
@@ -239,27 +240,24 @@ def _secret_id(ref: str) -> str:
     return f"{PREFIX}{label()}--{ref}"
 
 
-def _token(client: httpx.Client) -> str:
+def _token(client: remote.SyncRemote) -> str:
     try:
         answer = client.get(METADATA_TOKEN, headers={"Metadata-Flavor": "Google"})
-        answer.raise_for_status()
-        return str(answer.json()["access_token"])
-    except (httpx.HTTPError, KeyError, ValueError) as err:
+        return str(answer["access_token"])
+    except (errors.OutsideError, KeyError, TypeError) as err:
         log.warning("no access token for the key store: %s: %s", type(err).__name__, err, extra={"problem": "setup"})
         raise KeyError_(
             "Google Cloud gave this service no access token, so the key store cannot be reached. Try again in a minute"
         ) from err
 
 
-def _client(transport: httpx.BaseTransport | None) -> httpx.Client:
-    from meta_harness import retrying
-
-    return httpx.Client(timeout=20.0, transport=retrying.transport(transport))
+def _client(transport: httpx.BaseTransport | None) -> remote.SyncRemote:
+    return remote.connect_sync("google cloud", transport=transport, timeout=20.0)
 
 
-def _refused(what: str, answer: httpx.Response) -> KeyError_:
+def _refused(what: str, answer: remote.Refused) -> KeyError_:
     return KeyError_(
-        f"the key store refused to {what} ({answer.status_code}). Try again, and if it keeps failing an admin "
+        f"the key store refused to {what} ({answer.status}). Try again, and if it keeps failing an admin "
         "checks the service account's Secret Manager access"
     )
 
@@ -279,19 +277,22 @@ def store(email: str, provider: str, key: str, transport: httpx.BaseTransport | 
     secret = f"projects/{where}/secrets/{_secret_id(ref)}"
     with _client(transport) as client:
         auth = {"Authorization": f"Bearer {_token(client)}"}
-        made = client.post(
-            f"{SECRETS}/projects/{where}/secrets",
-            params={"secretId": _secret_id(ref)},
-            json={"replication": {"automatic": {}}},
-            headers=auth,
-        )
-        # 409: the secret exists already, and gets a new version.
-        if made.status_code not in (200, 409):
-            raise _refused("make the secret", made)
+        try:
+            client.post(
+                f"{SECRETS}/projects/{where}/secrets",
+                params={"secretId": _secret_id(ref)},
+                json={"replication": {"automatic": {}}},
+                headers=auth,
+            )
+        except remote.Refused as err:
+            # 409: the secret exists already, and gets a new version.
+            if err.status != 409:
+                raise _refused("make the secret", err) from err
         data = base64.b64encode(key.encode()).decode()
-        added = client.post(f"{SECRETS}/{secret}:addVersion", json={"payload": {"data": data}}, headers=auth)
-        if added.status_code != 200:
-            raise _refused("store the key", added)
+        try:
+            client.post(f"{SECRETS}/{secret}:addVersion", json={"payload": {"data": data}}, headers=auth)
+        except remote.Refused as err:
+            raise _refused("store the key", err) from err
     return ref
 
 
@@ -306,9 +307,11 @@ def remove(email: str, provider: str, transport: httpx.BaseTransport | None = No
         return
     with _client(transport) as client:
         auth = {"Authorization": f"Bearer {_token(client)}"}
-        gone = client.delete(f"{SECRETS}/projects/{where}/secrets/{_secret_id(ref)}", headers=auth)
-        if gone.status_code not in (200, 404):
-            raise _refused("remove the key", gone)
+        try:
+            client.delete(f"{SECRETS}/projects/{where}/secrets/{_secret_id(ref)}", headers=auth)
+        except remote.Refused as err:
+            if err.status != 404:
+                raise _refused("remove the key", err) from err
 
 
 def job_id(email: str, job: str) -> str:

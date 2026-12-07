@@ -63,7 +63,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from starlette.background import BackgroundTask
 
 from meta_harness import said
-from meta_harness import __version__, retrying
+from meta_harness import __version__, remote, retrying
 from meta_harness.edge.directory import Directory
 from meta_harness.edge.logs import EDGE, MAX_MINUTES, UNITS, BadRange, LogsError, read_logs, time_range
 from meta_harness.run_service.paths import REPO_ROOT
@@ -400,7 +400,7 @@ def create_app(
     verify = verify_google or (google_verifier(client_id) if client_id else None)
     client = httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=None), transport=transport)
     # For the edge's own reads of the planner (the privacy and terms pages): a GET, retried before it fails.
-    reader = httpx.AsyncClient(timeout=10.0, transport=retrying.async_transport(transport, retrying.QUICK))
+    reader = remote.connect("planner", transport=transport, timeout=10.0, policy=retrying.QUICK)
     # The planner's users decide who may sign in and who is an admin. With a stand-in transport (a test) and no
     # directory given, there is no planner to ask and the first access list decides.
     users = directory or Directory(
@@ -841,9 +841,8 @@ def create_app(
             found = await reader.get(
                 f"{base}/v1/pages/{name}", headers={"Authorization": f"Bearer {key}", "X-MH-Actor": "edge"}
             )
-            found.raise_for_status()
-            page = str(found.json()["html"])
-        except (httpx.HTTPError, ValueError, KeyError) as err:
+            page = str(found["html"])
+        except (errors.OutsideError, TypeError, KeyError) as err:
             log.error("the %s page could not be read from the planner: %s", name, err, extra={"problem": "outside"})
             return HTMLResponse(
                 "<!doctype html><title>Muxxy</title><p>Muxxy is updating and this page is not back yet. "

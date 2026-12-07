@@ -10,18 +10,6 @@ import pytest
 from meta_harness import passes, work
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "meta_harness"
-# Files that still start a task themselves. The list only shrinks: move the task to `passes`, then take the
-# file out.
-NOT_MOVED = {
-    "events/service.py",
-    "planner/issue_finder.py",
-    "planner/plan_api.py",
-    "planner/reach.py",
-    "run_service/activities.py",
-    "run_service/starter.py",
-    "run_service/writing.py",
-    "trackers/jira.py",
-}
 # A workflow's tasks are Temporal's: it replays them, and a workflow may not log, keep time or hold state here.
 TEMPORALS = {"run_service/workflows.py"}
 
@@ -83,6 +71,24 @@ async def test_work_started_behind_a_request_keeps_its_work_and_its_failure(capl
     assert any("lost before" in r.getMessage() for r in caplog.records)
 
 
+async def test_awaited_work_keeps_its_work_gives_its_answer_and_raises_its_failure_to_the_awaiter(caplog):
+    async def answers() -> str:
+        return work.current().payer or ""
+
+    async def fails() -> None:
+        raise RuntimeError("the tracker is down")
+
+    with work.Work.as_user("ana@example.com").run(), caplog.at_level(logging.ERROR):
+        answer = passes.awaited("issue search", answers())
+        failing = passes.awaited("issue search", fails())
+    assert await answer == "ana@example.com"
+    with pytest.raises(RuntimeError, match="the tracker is down"):
+        await failing
+    found = passes.status("issue search")
+    assert (found.runs, found.failures, found.last_error) == (2, 1, "the tracker is down")
+    assert not caplog.records, "the awaiter reports the failure, so it is logged once, there"
+
+
 async def test_run_raises_what_its_body_raised():
     async def fails() -> None:
         raise ValueError("bad")
@@ -101,5 +107,4 @@ def test_only_passes_starts_a_task():
         and str(p.relative_to(SRC)) not in TEMPORALS
         and starts.search(p.read_text(encoding="utf-8"))
     }
-    assert not found - NOT_MOVED, f"start it with passes.once or passes.every: {sorted(found - NOT_MOVED)}"
-    assert not NOT_MOVED - found, f"take what has moved out of NOT_MOVED: {sorted(NOT_MOVED - found)}"
+    assert not found, f"start it with passes.once, passes.awaited or passes.every: {sorted(found)}"

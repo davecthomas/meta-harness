@@ -34,7 +34,16 @@ from email.utils import parsedate_to_datetime
 
 import httpx
 
-from meta_harness import outside, user_keys
+from meta_harness import outside
+
+
+def _stamp(request: httpx.Request) -> None:
+    """Marks a call to the gateway with the keys that pay for it (user_keys.stamp). Read when called: user_keys
+    reaches its key store through remote, which is built on this module."""
+    from meta_harness import user_keys
+
+    user_keys.stamp(request)
+
 
 log = logging.getLogger("meta_harness.retrying")
 
@@ -191,7 +200,7 @@ class RetryTransport(httpx.BaseTransport):
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         request.read()
-        user_keys.stamp(request)
+        _stamp(request)
         tries = _Tries(request, self.policy, self.safe)
         while True:
             tries.attempt += 1
@@ -221,7 +230,7 @@ class AsyncRetryTransport(httpx.AsyncBaseTransport):
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         await request.aread()
-        user_keys.stamp(request)
+        _stamp(request)
         tries = _Tries(request, self.policy, self.safe)
         while True:
             tries.attempt += 1
