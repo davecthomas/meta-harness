@@ -69,9 +69,10 @@ is. Its Classes section lists the main classes.
   when that is harmless. The console's `call` does the same. A test fails a
   client built without it. Never report a transient failure after one try.
 - A call to another system over HTTP goes through `remote.connect` (`src/meta_harness/remote.py`): it returns the
-  answer's data or raises `remote.Unreachable` or `remote.Refused`, which name the system. New code builds no
-  `httpx` client and reads no status code; `tests/test_remote.py` lists the files still to move, and the list
-  only shrinks.
+  answer's data or raises `remote.Unreachable` or `remote.Refused`, which name the system. A status that is part
+  of the answer comes from `answered`, and a streamed answer from `lines`. Code builds no `httpx` client and
+  reads no status code: `tests/test_remote.py` fails one that does, and names the two clients that keep a loop
+  of their own (the edge's streaming proxy and the sandbox's readiness check).
 - The environment is read in one module, `src/meta_harness/environment.py`, where each setting is declared once
   with its default. Code calls the declaration (`environment.GATEWAY_URL()`). `tests/test_environment.py` fails
   another module that reads `os.environ`.
