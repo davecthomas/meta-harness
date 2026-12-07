@@ -1766,7 +1766,8 @@ it closes the task. Closing it without a merge cancels the task.
   alerts. It files each new high or critical one once, as an issue in the repo's tracker with no goal's label, at
   most ten per repo in a pass (`planner/security_alerts.py`, `planner.security_alert`). An operator takes one into a
   goal. Muxxy starts no fix unasked, since a dependency's fix can break a build. The two kinds are read apart: a kind
-  the GitHub App lacks the grant for is logged with the grant to give, and the other kind is still filed.
+  the GitHub App lacks the grant for is logged with the grant to give, and the other kind is still filed. A refused
+  token request that names no missing grant is an outage, reported and read again the next day.
 
 [Deployment](#deployment) covers versions and Temporal patches.
 
