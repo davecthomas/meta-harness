@@ -2749,10 +2749,17 @@ logs it and goes on.
 A normal deploy updates the VM by running `boot.sh` over SSH. Postgres, Temporal and running sandboxes stay up:
 
 1. Run `mh migrate` beside the services. Never restart the `mh-migrate` unit, because that stops the API services.
+   A statement waits 5 seconds at most for a lock a running service holds, so the queries queued behind it never
+   wait longer, and the migrate tries that migration again, up to 12 times (`migrations.locked`). Every try failing
+   stops the update, which rolls back. The migrate sets a row rule again only on a table whose rule changed
+   (`planner.row_rule_applied`): setting one takes a lock every query on the table waits behind.
+   `tests/test_migrations_only_add.py` fails a migration that drops or renames what code still names, changes a
+   column's type or makes a column required.
 2. Rebuild changed images. Replace the gateway only if its commit, its unit or `gateway_serve.py` changed. A new
    gateway starts beside the old one, which finishes its calls.
 3. Restart the event service, task service, planner, scheduler and worker, one at a time. Each must be healthy within
-   60 seconds.
+   60 seconds. The worker is healthy once Temporal lists its process among the `run-task` queue's pollers
+   (`worker_polls`): one that crash-loops is active between its crashes.
 
 **Releases.** Each commit runs from a release of its own, `/opt/meta-harness-releases/<commit>`: a worktree of the
 clone at `/opt/meta-harness`, with its own virtual environment. The units start from `/opt/meta-harness-current`, a

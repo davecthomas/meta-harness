@@ -85,6 +85,8 @@ docker() {
 egress_expected() { cat "$EXPECTED"; }
 # The gateway keeps its release unless a test says it changed: the swap has tests of its own, below.
 gateway_changed() { [ -n "${GATEWAY_CHANGES:-}" ]; }
+# The worker polls at once: worker_polls has tests of its own, below.
+worker_polls() { :; }
 curl() {
   local port=${2#http://127.0.0.1:}
   port=${port%%/*}
@@ -688,3 +690,35 @@ def test_pruning_keeps_the_release_of_each_slot(tmp_path):
 
     assert run.returncode == 0, run.stdout + run.stderr
     assert sorted(path.name for path in releases.iterdir()) == ["a", "b"]
+def _polls(tmp_path: Path, pollers: str) -> subprocess.CompletedProcess:
+    """Runs worker_polls with a worker whose MainPID is 4242 and a Temporal that lists POLLERS."""
+    script = f"""
+set -eEuo pipefail
+HEALTH_TRIES=2
+source {SERVICES}
+log() {{ echo "[boot] $*"; }}
+sleep() {{ :; }}
+systemctl() {{ echo 4242; }}
+temporal() {{ echo '{pollers}'; }}
+worker_polls && echo polls
+"""
+    return subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+
+
+def test_the_worker_is_healthy_once_temporal_lists_its_process_among_the_pollers(tmp_path):
+    run = _polls(tmp_path, '{"pollers": [{"identity": "4242@mh-vm", "taskQueueType": "workflow"}]}')
+
+    assert "polls" in run.stdout, run.stdout + run.stderr
+
+
+def test_a_worker_that_never_polls_fails_its_health_check(tmp_path):
+    """One that crash-loops is active between its crashes; the old worker's identity is still listed a while."""
+    run = _polls(tmp_path, '{"pollers": [{"identity": "1717@mh-vm"}]}')
+
+    assert run.returncode != 0 and "did not poll its task queue run-task" in run.stdout
+
+
+def test_the_worker_check_names_the_queue_the_worker_polls():
+    from meta_harness.run_service.shared import TASK_QUEUE
+
+    assert f"WORKER_QUEUE={TASK_QUEUE}\n" in SERVICES.read_text()

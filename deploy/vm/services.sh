@@ -60,15 +60,38 @@ changed() {
 }
 
 # healthy UNIT PORT: waits up to HEALTH_TRIES seconds for the unit to be active and, with a port, to
-# answer /health.
+# answer /health. The worker has no port: it is healthy once it polls (worker_polls).
 healthy() {
   for _ in $(seq 1 "$HEALTH_TRIES"); do
     if systemctl is-active -q "$1" && { [ -z "${2:-}" ] || curl -fs "http://127.0.0.1:$2/health" >/dev/null; }; then
-      return 0
+      [ "$1" != mh-worker ] || worker_polls
+      return
     fi
     sleep 1
   done
   log "$1 did not come back"
+  return 1
+}
+
+# The task queue the worker polls (run_service/shared.py), and the Temporal namespace it polls in.
+WORKER_QUEUE=run-task
+TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-default}
+
+# worker_polls: waits up to HEALTH_TRIES seconds for Temporal to list the worker's process among its task queue's
+# pollers. A worker that crash-loops is active between its crashes, and never polls.
+worker_polls() {
+  local pid pollers
+  for _ in $(seq 1 "$HEALTH_TRIES"); do
+    pid=$(systemctl show -p MainPID --value mh-worker)
+    if [ "${pid:-0}" != 0 ]; then
+      pollers=$(temporal task-queue describe --task-queue "$WORKER_QUEUE" --namespace "$TEMPORAL_NAMESPACE" \
+        --address 127.0.0.1:7233 --output json 2>/dev/null || true)
+      # The SDK's poller identity is PID@host.
+      [[ "$pollers" == *"\"$pid@"* ]] && return 0
+    fi
+    sleep 1
+  done
+  log "mh-worker did not poll its task queue $WORKER_QUEUE: read journalctl -u mh-worker for why"
   return 1
 }
 
