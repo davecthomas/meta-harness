@@ -17,7 +17,7 @@ Status: asked for by the owner on 2026-12-07. Not built.
 ## What happened
 
 - The GitHub App lacked "Code scanning alerts: Read-only". The planner's daily read of a repo's alerts logged
-  a warning, marked as a setup problem that is fixed in the GitHub App.
+  a warning that called it a setup problem, fixed in the GitHub App.
 - System health read the warning as GitHub failing. As it went on, it became a high defect. System health
   filed an issue for it and started a goal on the issue at YOLO.
 - The goal had no plan. Its issue became a coding task at once.
@@ -36,7 +36,7 @@ person's goals from 2026-11-18 and 2026-11-19.
 | --- | --- | --- |
 | A goal is made | The create route in `planner/service.py`, and `health/goals.py` | The route sets `planned` from the planning setting. System health's maker never sets it, so its goals start `active`. |
 | A goal becomes active | `store.create`, resume, reopen, plan approval, the set-aside routes (`aside_api.py`), `base_fix.py`, `budget_api.py` | Resume and plan approval. The others move the goal with no look at its plan. |
-| An issue becomes a task | `sweep._take_in_one` and `sweep._retake` | `_take_in_one`, and only for a goal marked `planned` whose plan is approved. |
+| An issue becomes a task | `sweep._take_in_one` and `sweep._retake` | `_take_in_one`, and only for a goal whose `planned` flag is set and whose plan is approved. |
 
 - `_take_in_one` skips its plan check for an issue that joins later at Assertive and YOLO, for a picked issue,
   and for one included by its status.
@@ -57,19 +57,20 @@ person's goals from 2026-11-18 and 2026-11-19.
   thing, whether the work is already done. Any other answer fails the task with "The task's run changed no
   files."
 
-### System health dropped the setup mark
+### System health lost the setup kind
 
-- Since 2026-12-06, `problems.mark` lets the error a log line carries decide before the mark its call gave.
-  The alerts warning carries a `CodeHostError`, an `OutsideError`, so its `setup` mark and its `fix_at` are
-  dropped. 22 other log calls marked `setup` also pass the error they caught.
-- AGENTS.md says an error's kind sets its mark, "so no route, activity or log call decides those again". The
-  alerts read decides at its log call, by matching GitHub's text (`alerts_setup`). The code host adapter
-  raises one error class for an outage and for a missing grant.
+- Since 2026-12-06, `problems.py` takes a problem's kind from the error in a log line before the kind its log
+  call names. The alerts warning holds a `CodeHostError`, an `OutsideError`, so its `setup` kind and its
+  `fix_at` are lost. 22 other log calls that name `setup` also pass the error they caught.
+- That order is right. AGENTS.md says the error's kind decides, "so no route, activity or log call decides
+  those again", and it keeps an outage counted as `outside` when a catch-all names `setup`. The fault is at
+  the `raise`: the code host adapter raises one error class for an outage and for a missing grant, and the
+  alerts read tells them apart by GitHub's text (`alerts_setup`).
 - `health/rules.py` calls an outside failure that goes on a defect. System health files a high defect, and
   with `auto_start` at `high` starts a goal on it.
 - With the grant made, the same read found a high alert and could not file its issue: the tracker is Jira,
-  and the alerts read names no project. Its log call marks that `outside` (`planner/security_alerts.py`), so
-  System health shows a missing setting as an outage.
+  and the alerts read names no project. The Jira adapter raises that as a `TrackerError`, an outside failure,
+  so System health shows a missing setting as an outage.
 
 ## Design
 
@@ -122,26 +123,33 @@ status `active`, or makes a task for a goal.
 
 ### What a logged problem means
 
+Each fix is where the error is raised. `problems.py` keeps its order: the error's kind decides, and a log
+call's own kind applies only to a line with no error in it.
+
 - **A missing grant is a setting error.** Where the GitHub adapter reads GitHub's answer, "The permissions
-  requested are not granted to this installation" raises `code_hosts.GrantMissing`, a `SettingError`. It
-  names the grant and where it is fixed (`github_app`). Every caller gets it, and `alerts_setup` goes.
+  requested are not granted to this installation" raises `code_hosts.GrantMissing`, a `SettingError` that
+  names the grant and where it is fixed (`github_app`). `alerts_setup` goes. The alerts read catches
+  `GrantMissing` where it catches `CodeHostError` today, logs it, and goes on to the other alert kind and the
+  other repos.
 - **Where a setting error is fixed.** `SettingError` gains `fix_at`. `problems.fix_at` reads it from the
-  error a log line carries, then from the log call.
-- **A call's mark beats `outside`.** In `problems.mark`, an error that says only that another system failed
-  no longer overrides the mark its log call gave. A code mistake, by its type, still decides first.
+  error in a log line, then from the log call.
 - **The other 22 calls.** Each is read once. Where the error it catches can be a missing setting, the code
   that raises the error raises a `SettingError`.
-- **A tracker with no project.** The Jira adapter's "no Jira project is named" is raised as a `SettingError`,
-  so every caller's log line is a setup problem. Which project the alerts read files in is a missing setting,
-  and its own issue.
-- **A problem with a place to fix it is a setup problem.** `rules.kind` returns `setup` for a row that has
-  `fix_at`.
+- **A tracker with no project.** The Jira adapter raises "no Jira project is named" as
+  `trackers.ProjectMissing`, a `SettingError` with its `fix_at`. Each handler that catches `TrackerError`
+  around a call that needs a project catches it too, logs it and goes on as it does now:
+  `security_alerts.file_for` files the other alerts. Which project the alerts read files in is a missing
+  setting, and its own issue.
+- **A setup problem stays setup.** `rules.kind` never turns a `setup` problem that goes on into a defect. It
+  does not read `fix_at`: a row keeps the `fix_at` it was once given (`COALESCE` in `health/store.py`), and a
+  later line with a code mistake in it is still a defect.
 
 ## Existing data
 
 - The 8 goals that started with no plan are met or canceled. Reopening one sends it to planning.
 - Every active goal on production has an approved plan, so the constraint stops nothing that runs.
-- The code scanning problem's row has `fix_at`. It turns to `setup` at the first sweep after the deploy.
+- The code scanning problem is set to `setup` once, through System health's choice of kind (`kind_chosen`),
+  as a sysadmin sets one.
 - The grant was made by hand on 2026-12-07: the GitHub App now reads code scanning and Dependabot alerts.
 
 ## Other specs
@@ -169,9 +177,13 @@ planned, as an issue that joins later is.
   closes the issue.
 - A run service test: a run that changed nothing and whose check says the work needs a person closes its
   task with no pull request.
-- A problems test: a log call marked `setup` that carries an `OutsideError` is marked `setup` and keeps its
-  `fix_at`; one that carries a `KeyError` is a defect.
+- A problems test: a line with `GrantMissing` in it is `setup` with `fix_at` `github_app`. A line whose
+  call names `setup` and that holds an `OutsideError` is `outside`. One that holds a `KeyError` is a
+  defect.
 - A code host test: GitHub's "not granted" answer raises `GrantMissing` with its grant and `github_app`.
+- An alerts test: a repo with no grant logs a setup problem, and the read goes on to the other alert kind and
+  the other repos. A Jira goal with no project logs a setup problem and files the other alerts.
+- A rules test: a problem with `fix_at` whose later line holds a code mistake is a defect.
 - `tests/planner/test_starting_work.py`, the rule test above.
 
 ## Build order

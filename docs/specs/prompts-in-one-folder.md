@@ -34,7 +34,7 @@ what a model is told, and a run's record names a template only for the run servi
   from data. A block that is there only sometimes is a file of its own, which the code adds. The files stay
   plain text, with no template language.
 - **Names the code reads come from the code.** A decision's name (`keep`, `split`, `leave_out`), a tool's
-  name and a marker such as `plans.GUARD_GAP` are passed in as values. The text never types them, so a prompt
+  name and a fixed string such as `plans.GUARD_GAP` are passed in as values. The text never types them, so a prompt
   cannot ask for an answer its parser no longer reads.
 - **The call records its prompt.** `ai.ask` takes what `prompts.render` returns: the text, the prompt's name
   and a hash of its file. The cost record and the `run_prompt` event carry the name and the hash.
