@@ -539,6 +539,25 @@ test("a goal being planned has no narrative yet and no empty tasks section under
   expect(screen.queryByText(/No tasks yet/)).toBeNull();
 });
 
+test("an ended goal with no tasks says it ended, and asks for no issue to be labeled", async () => {
+  // VL-15336: a goal canceled while it was planned told its owner to label an issue for Muxxy's next sweep.
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    return respond({ ...goal("canceled"), tracker: "jira", issues: [] });
+  });
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={["/goals/g-1?tab=work"]}>
+        <Routes>
+          <Route path="/goals/:goalId" element={<GoalPage />} />
+        </Routes>
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  expect(await screen.findByText("The goal ended before it had any tasks.")).toBeTruthy();
+  expect(screen.queryByText(/Label an open issue/)).toBeNull();
+});
+
 test("a review's open problems are in the decision's box, over Fix and Approve, and not said again under it", async () => {
   const finding = { id: "f-1", kind: "missing_work", severity: "blocking", status: "open", says: "The new event is not in the schema snapshot.", change: "Add it to registered_schemas.json.", tasks: ["dismiss-api"] };
   const plan = {
