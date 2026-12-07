@@ -29,6 +29,7 @@ from meta_harness.planner import (
     splits,
     voice,
 )
+from meta_harness.supervisor import diagnose
 from meta_harness.tasks import store as task_store
 
 from . import prompt_cases as c
@@ -126,6 +127,8 @@ CASES: dict[str, Callable[[], prompts.Prompt | str]] = {
     "clean-up-operator-short": lambda: writing.system_prompt(writing.OPERATOR, True),
     "clean-up-input": lambda: writing._prompt(c.WRITTEN, c.WRITING_HITS, c.WRITING_MAYBE),
     "clean-up-input-plain": lambda: writing._prompt(c.WRITTEN, []),
+    "diagnose-failure": lambda: prompts.render("diagnose-failure"),
+    "diagnose-failure-input": lambda: diagnose.prompt("connection reset by peer while the gateway answered"),
 }
 
 
