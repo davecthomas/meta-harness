@@ -263,7 +263,7 @@ async def test_a_local_action_change_is_held_like_a_workflow_change(origin, run_
 
 async def test_a_script_a_workflow_runs_is_in_the_change(origin, run_dir, access, monkeypatch):  # noqa: F811
     from meta_harness.run_service import security_review
-    from meta_harness.run_service.activities import HELD_PATHS, PROMPTS_DIR
+    from meta_harness.run_service.activities import HELD_PATHS
 
     workspace, _ = await _clone(origin, run_dir, monkeypatch)
     _write(workspace, "tools/lint.py", "print('lint')\n")
@@ -276,7 +276,7 @@ async def test_a_script_a_workflow_runs_is_in_the_change(origin, run_dir, access
     first = person.asked[-1]
     assert first.files == [WORKFLOW, "tools/lint.py"]
     assert "+print('lint')" in first.diff and "other.py" not in first.diff
-    prompt = security_review.prompt(PROMPTS_DIR, "o/r", "t", "d", first.diff, HELD_PATHS)
+    prompt = security_review.prompt("o/r", "t", "d", first.diff, HELD_PATHS)
     assert "+print('lint')" in prompt
 
     person.approved.add(first.digest)

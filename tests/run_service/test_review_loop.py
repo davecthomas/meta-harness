@@ -52,6 +52,7 @@ from meta_harness.run_service.shared import (
     SecurityVerdict,
 )
 from meta_harness.run_service.workflows import RunTask
+from meta_harness import prompts
 
 QUEUE = "test-review-loop"
 REPO = "owner/repo"
@@ -1114,7 +1115,7 @@ def test_the_coding_run_and_its_check_are_told_how_to_say_only_a_person_can_do_t
     from meta_harness.run_service.shared import NEEDS_PERSON_REASON
 
     for name in (activities.REPO_TEMPLATE, loop_template("already_done")):
-        text = (activities.PROMPTS_DIR / f"{name}.txt").read_text(encoding="utf-8")
+        text = prompts.source(name)
         assert f'starts "{NEEDS_PERSON_REASON}"' in text, name
 
 

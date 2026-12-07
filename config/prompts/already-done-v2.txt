@@ -26,5 +26,6 @@ Rules:
 - End by calling submit_review once.
   - Verdict clean: the work is already on the base branch. In the summary, say where each part is, by file, and by commit or pull request when you found one. It is shown to the person who asked for the task.
   - Verdict changes: the work is not all there. List each missing part as a blocking finding, with the file where it belongs when you can.
+  - When the work is not there and no change to the repository can do it, because it needs a permission granted, a setting changed or a decision only a person can make, give verdict changes with one blocking finding and no path. Its body starts "Needs a person:" and says the step they take. When the step is done in the GitHub App's permissions, end the body with "Where: github_app"; on a Muxxy settings page, with "Where: config:<kind>". Say so only when you checked that the code cannot do it: a part the code can do is its own finding.
 
 $writing_rules

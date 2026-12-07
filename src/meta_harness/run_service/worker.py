@@ -21,7 +21,7 @@ from temporalio import activity, workflow
 from temporalio.client import Client
 from temporalio.worker import Worker
 
-from meta_harness import charter, clients, fallback, local_repos
+from meta_harness import charter, clients, fallback, local_repos, prompts
 from meta_harness.outbound import rules as writing_rules
 from meta_harness import passes
 from meta_harness.run_service import events, provenance_headers, routing, run_folders
@@ -115,6 +115,11 @@ async def main() -> None:
         charter.check_settings()
     except RuntimeError as err:
         print(f"[worker] the charter is not usable: {err}", flush=True)
+        sys.exit(1)
+    try:
+        prompts.check_settings()
+    except RuntimeError as err:
+        print(f"[worker] a prompt is not usable: {err}", flush=True)
         sys.exit(1)
     try:
         provenance_headers.check_settings()

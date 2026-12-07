@@ -11,12 +11,19 @@ from meta_harness.config import skills
 from meta_harness.config import store as config_store
 from meta_harness.outbound import rules
 from meta_harness.run_service import activities, writing
+from meta_harness.run_service.prompt_activities import LOOP_TEMPLATES
 from meta_harness.run_service.shared import LoopPromptRequest
+from meta_harness import prompts
 
 SRC = Path(__file__).resolve().parents[2] / "src" / "meta_harness"
 SHIPPED = (skills.skills_dir() / "no-ai-slop2" / "WRITING-RULES.md").read_text(encoding="utf-8").strip()
 # The run prompts that end in text for people: a pull request's summary, a review, a plan's issues.
-RUN_PROMPTS = ("repo-task-v1", "fix-v1", "review-v8", "plan-v1", "plan-review-v1")
+RUN_PROMPTS = (
+    activities.REPO_TEMPLATE,
+    *LOOP_TEMPLATES.values(),
+    activities.PLAN_TEMPLATE,
+    activities.PLAN_REVIEW_TEMPLATE,
+)
 
 
 def _skills(monkeypatch, files: dict[str, str] | Exception) -> None:
@@ -91,7 +98,7 @@ def test_every_model_call_made_here_ends_its_system_prompt_with_the_rules():
 def test_each_run_prompt_that_writes_for_people_carries_the_rules(monkeypatch):
     _skills(monkeypatch, {"WRITING-RULES.md": SHIPPED})
     for name in RUN_PROMPTS:
-        template = (activities.PROMPTS_DIR / f"{name}.txt").read_text(encoding="utf-8")
+        template = prompts.source(name)
         assert template.rstrip().endswith("$writing_rules"), f"prompts/{name}.txt does not end with $writing_rules"
 
     request = LoopPromptRequest(

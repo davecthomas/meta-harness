@@ -9,6 +9,7 @@ from temporalio.testing import ActivityEnvironment
 
 import meta_harness
 from meta_harness import versioning
+from meta_harness import prompts
 from meta_harness.run_service import activities, provenance, security_review
 from meta_harness import code_hosts
 from meta_harness.code_hosts import CodeHostError
@@ -471,7 +472,7 @@ def test_the_files_that_define_the_controls_are_held_with_the_controls():
         "src/meta_harness/run_service/activities.py",
         "src/meta_harness/code_hosts/",
         "src/meta_harness/run_service/security_review.py",
-        "src/meta_harness/run_service/prompts/security-",
+        "src/meta_harness/prompts.py",
         "src/meta_harness/tasks/workflow_changes.py",
         "src/meta_harness/run_service/sandbox.py",
         "src/meta_harness/run_service/workflows.py",
@@ -493,7 +494,8 @@ def test_the_files_that_define_the_controls_are_held_with_the_controls():
             assert (root / path).is_dir(), path
         elif not path.endswith("-"):
             assert (root / path).is_file(), path
-    assert list((root / "src/meta_harness/run_service/prompts").glob("security-*"))
+    assert prompts.FOLDER.is_relative_to(root / "config"), "the security review's prompt is held with config/"
+    assert prompts.exists(security_review.TEMPLATE)
 
 
 async def test_a_pull_request_github_may_not_list_whole_is_held(monkeypatch):

@@ -47,7 +47,6 @@ import re
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
-from string import Template
 from collections.abc import Awaitable, Collection
 from typing import Any
 
@@ -80,7 +79,7 @@ from meta_harness import code_hosts
 from meta_harness.run_service.prompt_activities import loop_template
 from meta_harness.planner.tracker import task_text
 from meta_harness.tasks import workflow_changes
-from meta_harness import errors
+from meta_harness import errors, prompts
 from meta_harness import passes
 from meta_harness import remote
 from meta_harness import work
@@ -119,7 +118,6 @@ from meta_harness.run_service.shared import (
     ref_for,
 )
 
-PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
 REPO_TEMPLATE = "repo-task-v6"
 # A goal's planning task: the planner wrote what it asks; this wraps it with where the run is and what it may do.
 PLAN_TEMPLATE = "plan-v1"
@@ -149,11 +147,15 @@ async def prepare(request: RunTaskInput) -> PreparedRun:
     if request.task:
         activity.logger.info("prepare attempt %d: using the task text from the caller", info.attempt)
         return PreparedRun(template=INLINE_TEMPLATE, prompt=request.task.strip(), pinned=pinned, pinned_more=more)
-    path = PROMPTS_DIR / f"{request.template}.txt"
-    if not path.is_file():
-        raise ApplicationError(f"no prompt template {path.name}", type="UnknownTemplate", non_retryable=True)
-    prompt = path.read_text(encoding="utf-8").strip()
-    activity.logger.info("prepare attempt %d: read the prompt from prompts/%s", info.attempt, path.name)
+    if not prompts.exists(request.template) or prompts.needs(request.template):
+        raise ApplicationError(
+            f"no prompt {request.template} that runs as it is: name one in config/prompts with no values to fill, "
+            "or give the task's text",
+            type="UnknownTemplate",
+            non_retryable=True,
+        )
+    prompt = prompts.render(request.template).text
+    activity.logger.info("prepare attempt %d: read the prompt %s", info.attempt, request.template)
     return PreparedRun(template=request.template, prompt=prompt, pinned=pinned, pinned_more=more)
 
 
@@ -212,14 +214,11 @@ async def _prepare_repo_task(request: RunTaskInput, pinned: Any) -> PreparedRun:
         # records findings, so it is not told to draft issues, and its instructions are not shut out as data.
         reviews = pinned is not None and "create_issue" not in (pinned.profile.get("tools") or [])
         name = PLAN_REVIEW_TEMPLATE if reviews else PLAN_TEMPLATE
-        template = (PROMPTS_DIR / f"{name}.txt").read_text(encoding="utf-8")
-        prompt = Template(template).safe_substitute(
-            repo=repo, title=title, description=description, writing_rules=_closing()
-        )
+        prompt = prompts.render(name, repo=repo, title=title, description=description, writing_rules=_closing()).text
         activity.logger.info("prepare: a %s task in %s", "plan review" if reviews else "planning", repo)
         return PreparedRun(
             template=name,
-            prompt=prompt.strip(),
+            prompt=prompt,
             pinned=pinned,
             repo=repo,
             title=title[:200],
@@ -228,8 +227,8 @@ async def _prepare_repo_task(request: RunTaskInput, pinned: Any) -> PreparedRun:
     listed = (
         "\n".join(f"- {check}" for check in checks) or "- None were given. Run the repository's tests, if it has them."
     )
-    template = (PROMPTS_DIR / f"{REPO_TEMPLATE}.txt").read_text(encoding="utf-8")
-    prompt = Template(template).safe_substitute(
+    prompt = prompts.render(
+        REPO_TEMPLATE,
         repo=repo,
         title=title,
         description=description,
@@ -248,7 +247,7 @@ async def _prepare_repo_task(request: RunTaskInput, pinned: Any) -> PreparedRun:
     )
     return PreparedRun(
         template=REPO_TEMPLATE,
-        prompt=prompt.strip(),
+        prompt=prompt.text,
         pinned=pinned,
         repo=repo,
         ticket=ticket.ref if ticket else request.closes,
@@ -2058,7 +2057,7 @@ def _closing() -> str:
 
 @activity.defn
 async def loop_prompt(request: LoopPromptRequest) -> str:
-    """A review or fix run's prompt, from prompts/review-v8.txt or prompts/fix-v4.txt. A fix run is told what
+    """A review, fix or already-done check's prompt (config/prompts, loop_template). A fix run is told what
     the pull request's earlier rounds asked for and what their fix runs changed (earlier_rounds.py). It closes with the
     charter (charter.py), so the reviewer and the fix are held to the same bar, then the writing rules. A review's shows the pull
     request's description as it stands, since the reviewer judges what it explains (why a file outside the
@@ -2072,24 +2071,30 @@ async def loop_prompt(request: LoopPromptRequest) -> str:
         "description": request.description,
         "checks": checks,
         "base": request.base,
-        "branch": request.branch,
-        "round_no": str(request.round_no),
-        "requested": _requested(request),
-        "paths": issue_text.paths_rule(request.description, request.kind),
-        "previous": _previous(request),
-        "checks_rule": _checks_rule(request) + (await _uncovered(request) if request.kind == "review" else ""),
-        "pr_description": await _pr_description(request) if request.kind == "review" else "",
-        # A line of the answer that reads as the block's end would close it early: the answer is a model's words.
-        "answer": request.answer.replace("--- end of the run's answer ---", "")[:ANSWER_CHARS].strip()
-        or "(the run said nothing)",
         "writing_rules": _closing(),
-        "earlier": await asyncio.to_thread(earlier_rounds.read, events.client(), request.task_id, request.round_no)
-        if request.kind == "fix"
-        else "",
     }
     name = loop_template(request.kind)
-    template = (PROMPTS_DIR / f"{name}.txt").read_text(encoding="utf-8")
-    return Template(template).safe_substitute(values).strip()
+    if name == loop_template("review"):
+        values |= {
+            "branch": request.branch,
+            "paths": issue_text.paths_rule(request.description, request.kind),
+            "previous": _previous(request),
+            "checks_rule": _checks_rule(request) + await _uncovered(request),
+            "pr_description": await _pr_description(request),
+        }
+    elif name == loop_template("already_done"):
+        # A line of the answer that reads as the block's end would close it early: the answer is a model's words.
+        answer = request.answer.replace("--- end of the run's answer ---", "")[:ANSWER_CHARS].strip()
+        values["answer"] = answer or "(the run said nothing)"
+    else:
+        values |= {
+            "branch": request.branch,
+            "round_no": str(request.round_no),
+            "requested": _requested(request),
+            "paths": issue_text.paths_rule(request.description, request.kind),
+            "earlier": await asyncio.to_thread(earlier_rounds.read, events.client(), request.task_id, request.round_no),
+        }
+    return prompts.render(name, **values).text
 
 
 # How much of the answer of a run that changed nothing its check is shown.
@@ -2523,7 +2528,7 @@ async def security_prompt(request: SecurityRequest) -> SecurityResult:
             change = await asyncio.to_thread(read)
         if verdict := await asyncio.to_thread(_reviewed, request.task_id, subject):
             return await _as_result(verdict, request.task_id, subject)
-        text = security_review.prompt(PROMPTS_DIR, request.repo, request.title, request.description, change, HELD_PATHS)
+        text = security_review.prompt(request.repo, request.title, request.description, change, HELD_PATHS)
     except code_hosts.CodeHostError as err:
         if err.retryable:
             raise ApplicationError(str(err), type="CodeHostError") from err
@@ -2618,7 +2623,7 @@ HELD_PATHS: dict[str, str] = {
     "src/meta_harness/run_service/activities.py": "this list, and the merge that reads it",
     "src/meta_harness/code_hosts/": "the push gate and every write to the code host",
     "src/meta_harness/run_service/security_review.py": "the security review a held change needs at Assertive",
-    "src/meta_harness/run_service/prompts/security-": "the security review's prompt",
+    "src/meta_harness/prompts.py": "where every prompt, the security review's among them, is read from",
     "src/meta_harness/tasks/workflow_changes.py": "a person's approval of a workflow change",
     "src/meta_harness/run_service/sandbox.py": "the sandbox a run is kept in",
     "src/meta_harness/run_service/workflows.py": "when a task's change is reviewed, held, pushed and merged",
@@ -2631,7 +2636,7 @@ HELD_PATHS: dict[str, str] = {
     "images/": "the harness image every run starts from",
     "samples/temporal-run-task/Makefile": "the egress allow list, which production builds its proxy from",
     "samples/temporal-run-task/egress-proxy/": "the egress proxy production runs",
-    "config/": "models, harness profiles and the task policy production runs with",
+    "config/": "models, harness profiles, the task policy and the prompts production runs with",
 }
 OPERATOR_MERGE_PATHS = tuple(HELD_PATHS)
 HELD_FOR_OPERATOR = "held for an operator"

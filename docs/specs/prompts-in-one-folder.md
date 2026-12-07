@@ -1,6 +1,6 @@
 # Prompts in one folder
 
-Status: proposed to the owner on 2026-12-07, who asked whether prompts should leave the code. Not built.
+Status: the owner asked on 2026-12-07 for it to be built. Step 1 is done.
 
 ## Requirements
 
@@ -37,7 +37,8 @@ what a model is told, and a run's record names a template only for the run servi
   name and a fixed string such as `plans.GUARD_GAP` are passed in as values. The text never types them, so a prompt
   cannot ask for an answer its parser no longer reads.
 - **The call records its prompt.** `ai.ask` takes what `prompts.render` returns: the text, the prompt's name
-  and a hash of its file. The cost record and the `run_prompt` event carry the name and the hash.
+  and a hash of its file. The cost record holds the name and the hash. A run's `run_prompt` event already
+  holds its prompt's name and the whole text the run read.
 - **Startup.** `prompts.check_settings` renders every prompt once with sample values, as `charter.py` checks
   the charter. A missing or broken file stops the service with its name.
 - **Versions.** Git holds a prompt's history, and the hash says which text a call used. The 15 unread
@@ -65,6 +66,6 @@ move, and the list only shrinks.
 
 1. The loader, the startup check, the rule test with all 20 modules listed, and the run service's templates
    moved to the folder.
-2. The planning prompt, as one file with its blocks. `no-plan-no-start.md` changes this prompt, so it moves
-   first.
+2. The planning prompt, as one file with its blocks, and `ai.ask` taking a rendered prompt and recording it.
+   `no-plan-no-start.md` changes this prompt, so it moves first.
 3. The other planner prompts, then System health's, the writing pass and the supervisor's.

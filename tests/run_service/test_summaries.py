@@ -5,6 +5,8 @@ import pytest
 
 from meta_harness import remote, retrying
 from meta_harness.run_service import activities, pr_summary, summaries
+from meta_harness.run_service.prompt_activities import loop_template
+from meta_harness import prompts
 
 RECORD = {
     "run_id": "t:0",
@@ -317,16 +319,14 @@ def test_the_fallback_is_one_publish_keeps_under_its_own_heading():
     assert pr_summary.section(summary, [], source) == pr_summary.Section(pr_summary.FALLBACK_HEADING, summary, False)
 
 
-@pytest.mark.parametrize(
-    "name", ["repo-task-v3", "repo-task-v4", "repo-task-v5", "repo-task-v6", "fix-v2", "fix-v3", "fix-v4"]
-)
+@pytest.mark.parametrize("name", [activities.REPO_TEMPLATE, loop_template("fix")])
 def test_the_prompts_ask_for_the_summary_between_the_markers(name):
-    text = (activities.PROMPTS_DIR / f"{name}.txt").read_text(encoding="utf-8")
+    text = prompts.source(name)
     assert f"a line `{summaries.SUMMARY_OPEN}` and a line `{summaries.SUMMARY_CLOSE}`" in text
 
 
 def test_the_task_prompt_asks_for_what_a_description_should_say():
-    text = (activities.PROMPTS_DIR / f"{activities.REPO_TEMPLATE}.txt").read_text(encoding="utf-8")
+    text = prompts.source(activities.REPO_TEMPLATE)
     for part in ("What changed and why", "outside the task's paths", "acceptance checks", "What it does not do"):
         assert part in text
 

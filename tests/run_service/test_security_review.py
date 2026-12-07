@@ -24,7 +24,7 @@ LEAKS = {"verdict": "changes", "summary": "It leaks.", "findings": [{"path": WOR
 
 
 def _prompt(change: str, description: str = "Why.") -> str:
-    return security_review.prompt(activities.PROMPTS_DIR, "o/r", "Add CI", description, change, activities.HELD_PATHS)
+    return security_review.prompt("o/r", "Add CI", description, change, activities.HELD_PATHS)
 
 
 def _file(path: str, patch: str | None = "@@\n-a\n+b", sha: str = "s1", **fields) -> dict:
