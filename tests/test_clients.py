@@ -8,9 +8,10 @@ import pytest
 from meta_harness import clients, errors
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "meta_harness"
-# Where the service key may be read: this class's module, the event client that signs with it, the edge, which
-# signs what it forwards, and the command line and the smoke check, which act as an operator's own tools.
-KEY_READERS = {"clients.py", "environment.py", "events/client.py", "edge/app.py", "cli.py", "smoke.py"}
+# Where the service key may be read: this class's module, the event client that signs with it, and the edge,
+# which signs what it forwards.
+KEY_READERS = {"clients.py", "environment.py", "events/client.py", "edge/app.py"}
+BUILDS = re.compile(r"\b(TaskClient|GoalsClient|EventClient)\(")
 
 
 def test_a_service_with_no_key_is_refused_by_name_where_the_call_is_needed(monkeypatch):
@@ -38,6 +39,31 @@ def test_only_this_class_reads_the_service_key():
         if str(path.relative_to(SRC)) not in KEY_READERS and "MH_SERVICE_KEY()" in path.read_text(encoding="utf-8")
     )
     assert not found, f"call the other service through meta_harness.clients: {found}"
+
+
+def test_only_this_class_builds_a_client():
+    found = sorted(
+        str(path.relative_to(SRC))
+        for path in SRC.rglob("*.py")
+        if path.name != "clients.py" and BUILDS.search(path.read_text(encoding="utf-8"))
+    )
+    assert not found, f"get the client from meta_harness.clients: {found}"
+
+
+def test_only_the_clients_and_the_edge_reach_a_sibling_service():
+    reaches = re.compile(r"""connect(_sync)?\(\s*["'](tasks|planner|events)["']""")
+    found = sorted(
+        str(path.relative_to(SRC)) for path in SRC.rglob("*.py") if reaches.search(path.read_text(encoding="utf-8"))
+    )
+    assert found == ["edge/app.py", "events/client.py", "planner/client.py", "tasks/client.py"]
+
+
+def test_the_command_line_calls_as_the_person_with_their_own_keys(monkeypatch):
+    monkeypatch.setenv("MH_SERVICE_KEY", "svc")
+    monkeypatch.setenv("MH_OPERATOR_KEY", "mine")
+    monkeypatch.setenv("MH_TASK_API_KEY", "tasks-key")
+    assert clients.operator_planner().http.http.headers["Authorization"] == "Bearer mine"
+    assert clients.operator_tasks().http.http.headers["Authorization"] == "Bearer tasks-key"
 
 
 def test_events_is_declared_once():

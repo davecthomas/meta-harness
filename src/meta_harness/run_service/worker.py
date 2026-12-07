@@ -21,7 +21,7 @@ from temporalio import activity, workflow
 from temporalio.client import Client
 from temporalio.worker import Worker
 
-from meta_harness import charter, fallback, local_repos
+from meta_harness import charter, clients, fallback, local_repos
 from meta_harness.outbound import rules as writing_rules
 from meta_harness import passes
 from meta_harness.run_service import events, provenance_headers, routing, run_folders
@@ -87,9 +87,8 @@ def _configure_logging() -> None:
     logs.configure(formatter=_TagFormatter("%(message)s"))
     # The worker's errors reach the sysadmin too (problems.py).
     from meta_harness import problems
-    from meta_harness.events.client import EventClient
 
-    client = EventClient(source="worker")
+    client = clients.events("worker")
     problems.install("run service", client.emit)
     # What the worker sees of the systems outside Muxxy is shared with the other services (outside.py).
     from meta_harness import outside

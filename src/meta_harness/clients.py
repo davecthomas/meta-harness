@@ -63,8 +63,22 @@ def tasks(strict: bool = False) -> TaskClient:
     return TaskClient(api_key=key() if strict else environment.MH_SERVICE_KEY())
 
 
-def events(source: str) -> EventClient:
+def events(source: str = "unknown") -> EventClient:
     """The event service, recording as `source`. It signs with the service key when there is one."""
     from meta_harness.events.client import EventClient
 
     return EventClient(source=source)
+
+
+def operator_planner() -> GoalsClient:
+    """The planner, called as the person at the command line, with their operator key."""
+    from meta_harness.planner.client import GoalsClient
+
+    return GoalsClient()
+
+
+def operator_tasks() -> TaskClient:
+    """The task service, called as the person at the command line, with their task API key."""
+    from meta_harness.tasks.client import TaskClient
+
+    return TaskClient()

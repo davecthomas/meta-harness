@@ -73,6 +73,10 @@ is. Its Classes section lists the main classes.
   of the answer comes from `answered`, and a streamed answer from `lines`. Code builds no `httpx` client and
   reads no status code: `tests/test_remote.py` fails one that does, and names the two clients that keep a loop
   of their own (the edge's streaming proxy and the sandbox's readiness check).
+- One Muxxy service calls another through the client `src/meta_harness/clients.py` gives it: `clients.tasks()`,
+  `clients.planner()`, `clients.events(source)`, and `clients.operator_tasks()` or `clients.operator_planner()`
+  for the person at the command line. No other code builds a client, reads the service key or names a sibling
+  service's address, except the edge, which forwards requests; `tests/test_clients.py` fails code that does.
 - The environment is read in one module, `src/meta_harness/environment.py`, where each setting is declared once
   with its default. Code calls the declaration (`environment.GATEWAY_URL()`). `tests/test_environment.py` fails
   another module that reads `os.environ`.

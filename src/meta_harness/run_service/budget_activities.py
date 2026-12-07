@@ -78,13 +78,12 @@ def _goal_budget(goal_id: str, task_id: str = "", runs: int = 0, run_usd: Decima
     of run_usd each instead: as many as fit in what the goal has left are written down as granted, as one grant,
     and the budget says how many (fit)."""
     from meta_harness.events import pages
-    from meta_harness.events.client import EventClient
 
     goal = clients.planner().get(goal_id)
     # No blocking line: the goal only warns at its budget, or the budget policy only tracks spend.
     if goal.get("max_usd") is None or ("budget_block_at" in goal and goal["budget_block_at"] is None):
         return GoalBudget()
-    events = EventClient(source="run_service")
+    events = clients.events("run_service")
 
     def read() -> tuple[GoalBudget, set[str]]:
         """The budget with nothing granted to others yet, and the goal's running tasks."""

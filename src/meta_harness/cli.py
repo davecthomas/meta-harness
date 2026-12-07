@@ -6,8 +6,7 @@ import time
 
 import click
 
-from meta_harness import __version__, db, migrations
-from meta_harness import environment
+from meta_harness import __version__, clients, db, migrations
 
 # How every service is served. On a stop, open requests get this many seconds to finish and are then closed:
 # without it a restart waits on any connection a client keeps open, such as the console's live event stream,
@@ -28,9 +27,8 @@ def _serve_logs(tag: str) -> None:
     # (problems.py). Not the event service's own: it would report through itself.
     if tag != "events":
         from meta_harness import problems
-        from meta_harness.events.client import EventClient
 
-        client = EventClient(source=tag)
+        client = clients.events(tag)
         problems.install(tag, client.emit)
         # What this service sees of the systems outside Muxxy is shared with the others (outside.py).
         from meta_harness import outside
@@ -79,9 +77,8 @@ def events_serve(host: str, port: int) -> None:
 @click.option("--run", "run_id", default=None, help="The run_id to put on each event.")
 def events_emit(count: int, every: float, run_id: str | None) -> None:
     """Send debug_ping events through the client library's outbox, as a test producer."""
-    from meta_harness.events.client import EventClient
 
-    client = EventClient(source="mh-cli")
+    client = clients.events("mh-cli")
     for n in range(1, count + 1):
         client.emit("debug_ping", {"n": n}, run_id=run_id)
         if every:
@@ -110,9 +107,8 @@ def _line(event: dict) -> str:
 @click.option("--from", "from_position", default=0, show_default=True, help="Start after this position.")
 def events_tail(run_id, task_id, event_type, source, from_position) -> None:
     """Print events as they commit, reconnecting across event service restarts. Ctrl-C stops."""
-    from meta_harness.events.client import EventClient
 
-    client = EventClient()
+    client = clients.events()
     try:
         for event in client.tail(from_position, **_filters(run_id, task_id, event_type, source)):
             click.echo(_line(event))
@@ -143,13 +139,10 @@ def tasks_serve(host: str, port: int) -> None:
     _check_event_key()
     import uvicorn
 
-    from meta_harness.events.client import EventClient
     from meta_harness.tasks.service import create_app
 
     _serve_logs("tasks")
-    uvicorn.run(
-        create_app(EventClient(source="task")), host=host, port=port, log_level="warning", log_config=None, **SERVE
-    )
+    uvicorn.run(create_app(clients.events("task")), host=host, port=port, log_level="warning", log_config=None, **SERVE)
 
 
 @main.group()
@@ -175,9 +168,8 @@ def _task_line(t: dict) -> str:
 
 
 def _client():
-    from meta_harness.tasks.client import TaskClient
 
-    return TaskClient()
+    return clients.operator_tasks()
 
 
 def _task_call(fn, *args, **kwargs):
@@ -253,11 +245,9 @@ def planner() -> None:
 
 def _planner_parts():
 
-    from meta_harness.events.client import EventClient
     from meta_harness import trackers
-    from meta_harness.tasks.client import TaskClient
 
-    return EventClient(source="planner"), trackers.connected(), TaskClient(api_key=environment.MH_SERVICE_KEY())
+    return clients.events("planner"), trackers.connected(), clients.tasks()
 
 
 def _report_settings(events_client, service: str) -> None:
@@ -324,9 +314,8 @@ def goal() -> None:
 
 
 def _goals():
-    from meta_harness.planner.client import GoalsClient
 
-    return GoalsClient()
+    return clients.operator_planner()
 
 
 def _goal_line(g: dict) -> str:
@@ -511,12 +500,9 @@ def scheduler() -> None:
 
 def _admission():
 
-    from meta_harness.events.client import EventClient
-    from meta_harness.planner.client import GoalsClient
     from meta_harness.health import schedule as health_schedule
     from meta_harness.scheduler.admission import Admission
     from meta_harness.scheduler.service import cancel_run_task, signal_run_task, start_run_task
-    from meta_harness.tasks.client import TaskClient
 
     from meta_harness.config import store
     from meta_harness.config.kinds import ConfigError
@@ -527,11 +513,10 @@ def _admission():
         store.system_parallel()
     except ConfigError as err:
         raise click.ClickException(str(err)) from err
-    service_key = environment.MH_SERVICE_KEY()
     return Admission(
-        TaskClient(api_key=service_key),
-        GoalsClient(api_key=service_key),
-        EventClient(source="scheduler"),
+        clients.tasks(),
+        clients.planner(),
+        clients.events("scheduler"),
         start_run_task,
         max_running=store.max_parallel,
         system_running=store.system_parallel,
@@ -551,11 +536,9 @@ def scheduler_serve(host: str, port: int) -> None:
 
     from meta_harness.scheduler.service import create_app
 
-    from meta_harness.events.client import EventClient
-
     _serve_logs("scheduler")
     app = create_app(_admission())
-    _report_settings(EventClient(source="scheduler"), "scheduler")
+    _report_settings(clients.events("scheduler"), "scheduler")
     uvicorn.run(app, host=host, port=port, log_level="warning", log_config=None, **SERVE)
 
 
@@ -565,7 +548,6 @@ def scheduler_serve(host: str, port: int) -> None:
 def scheduler_drain(state: str, reason: str | None) -> None:
     """Start or end a drain: no new task starts, and running tasks finish. A deploy that replaces the VM drains
     first (deploy/vm/drain.sh), and the new VM's boot ends it."""
-    from meta_harness.events.client import EventClient
     from meta_harness.scheduler.admission import set_draining
     from meta_harness.scheduler.service import mode_of
 
@@ -573,7 +555,7 @@ def scheduler_drain(state: str, reason: str | None) -> None:
     why = reason or ("a deploy replaces the VM" if draining else "the VM booted")
     switch = set_draining(draining, "deploy", why)
     try:
-        EventClient(source="scheduler").emit(
+        clients.events("scheduler").emit(
             "kill_switch_changed",
             {"engaged": switch["engaged"], "reason": why, "mode": mode_of(switch)},
             actor="deploy",
@@ -641,9 +623,8 @@ def run_start(task_id: str, wait: bool) -> None:
                 f"run: run {a.attempt} on {a.candidate} (tier {a.tier or 'pinned'}): {a.decision}, ${a.spent_usd}"
             )
         click.echo(f"run: spent ${result.spent_usd}")
-    from meta_harness.tasks.client import TaskClient
 
-    t = _task_call(TaskClient(api_key=environment.MH_SERVICE_KEY()).get, task_id)
+    t = _task_call(clients.tasks().get, task_id)
     click.echo(f"run: task {task_id} is {t['status']}" + (f", pull request {t['pr_url']}" if t["pr_url"] else ""))
     if result is None:
         raise SystemExit(1)
@@ -658,9 +639,8 @@ def run_start(task_id: str, wait: bool) -> None:
 @click.option("--limit", default=500, show_default=True)
 def events_read(run_id, task_id, event_type, source, from_position, limit) -> None:
     """Print stored events after a position."""
-    from meta_harness.events.client import EventClient
 
-    page = EventClient().read(from_position, limit, **_filters(run_id, task_id, event_type, source))
+    page = clients.events().read(from_position, limit, **_filters(run_id, task_id, event_type, source))
     for event in page["events"]:
         click.echo(_line(event))
 

@@ -12,6 +12,7 @@ import uuid
 from functools import cache
 from typing import Any
 
+from meta_harness import clients
 from meta_harness.events.client import EventClient, new_event
 
 # Fixed, so the same inputs give the same event id in every process.
@@ -20,7 +21,7 @@ NAMESPACE = uuid.UUID("5b1f3a52-7d0c-4c3e-9a3b-6f1e2d4c8a90")
 
 @cache
 def client() -> EventClient:
-    return EventClient(source="run")
+    return clients.events("run")
 
 
 def emit(event_type: str, payload: dict[str, Any], **fields: Any) -> None:
