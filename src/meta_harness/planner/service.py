@@ -2107,7 +2107,11 @@ def create_app(
         goal["sweep"] = app.state.sweeps.get(goal_id)
         # What the page says of the tasks and issues it waits for, with the time of the next sweep.
         goal["awaited"] = said.awaited(
-            (goal["sweep"] or {}).get("at"), interval, planning=goal.get("status") == "planning"
+            (goal["sweep"] or {}).get("at"),
+            interval,
+            planning=goal.get("status") == "planning",
+            plan_only=bool(goal.get("plan_only")),
+            approves_itself=goal.get("autonomy") == yolo.YOLO,
         )
         await asyncio.to_thread(standings, [goal])
         # What the goal has cost, the one figure every page shows for it: the same as on the goal list.

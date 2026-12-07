@@ -38,7 +38,10 @@ function served(p: Plan, goal: Goal = GOAL): Plan {
   return {
     ...p,
     decision: {
-      state: planning ? "ready" : "approved", says: "", buttons: [...approve, ...again], planning,
+      // While the planner drafts, the server's sentence for it (planner/actions.py).
+      state: planning ? (drafting ? (plan ? "improving" : "drafting") : "ready") : "approved",
+      says: planning && drafting ? (plan ? `The planner is revising the plan. It has ${plan.drafts.length} ${plan.drafts.length === 1 ? "task" : "tasks"} so far.` : "The planner task is writing the plan.") : "",
+      buttons: [...approve, ...again], planning,
       findings: { blocking: [], advice: [], fixed: [] }, review_first: false, review_button: null, review_again: null,
       note: planning && drafting ? shown + next : "",
       ...p.decision,
@@ -76,7 +79,7 @@ function show(first: Plan, goal: Goal = GOAL, issues?: { ref: string; title: str
 
 test("while the planning task drafts, the page says so and links to its run", async () => {
   show({ ...planned(), plan: null, planning_task_id: "t-plan" });
-  expect(await screen.findByText("The planner task is writing the plan")).toBeTruthy();
+  expect(await screen.findByText("The planner task is writing the plan.")).toBeTruthy();
   expect(screen.getByRole("link", { name: "Open the planner task" }).getAttribute("href")).toBe("/tasks/t-plan");
   expect(screen.queryByRole("button", { name: "Approve the plan" })).toBeNull();
 });
@@ -183,7 +186,7 @@ test("Approve says what it will create, creates the issues and tells the page", 
 
 test("asked to approve while the planner is still planning, the page says so and offers nothing to press", async () => {
   const { asked } = show({ ...planned(), plan: null, planning_task_id: "t-plan" });
-  await screen.findByText("The planner task is writing the plan");
+  await screen.findByText("The planner task is writing the plan.");
 
   window.dispatchEvent(new CustomEvent("mh:approve-plan"));
 
@@ -268,7 +271,7 @@ test("Replan takes a note and starts a new planning task", async () => {
   fireEvent.click(within(dialog).getByRole("button", { name: "Plan again" }));
   await waitFor(() => expect(asked.some((a) => a.url.endsWith("/replan"))).toBe(true));
   expect(asked.find((a) => a.url.endsWith("/replan"))!.body).toEqual({ note: "Smaller issues." });
-  expect(await screen.findByText("The planner task is writing version 2 of the plan")).toBeTruthy();
+  expect(await screen.findByText("The planner is revising the plan. It has 3 tasks so far.")).toBeTruthy();
 });
 
 // --- A plan over the issues a goal already has ---------------------------------------------------------
@@ -504,11 +507,11 @@ test("until the plan is read, its section says so under its title, not a spinner
   expect(screen.getByTestId("plan-reading").textContent).toBe("Reading the plan.");
 });
 
-test("while the planner writes a new version, the section says which, and keeps the version it has", async () => {
+test("while the planner writes a new version, the section says so as the server does, and keeps the version it has", async () => {
   show(planned({}, { planning_task_id: "t-plan-2", planning_asked_at: "2026-11-10T10:05:00Z" } as Partial<Plan>));
 
   const drafting = await screen.findByTestId("plan-drafting");
-  expect(within(drafting).getByText("The planner task is writing version 2 of the plan")).toBeTruthy();
+  expect(within(drafting).getByText("The planner is revising the plan. It has 3 tasks so far.")).toBeTruthy();
   expect(drafting.textContent).toContain("Version 1 stays below until the new one is ready. The new one appears here without a reload.");
   expect(drafting.textContent).toMatch(/Planning for /);
   expect(screen.getAllByText("Build store").length).toBeGreaterThan(0);
@@ -619,4 +622,38 @@ test("a goal that waits for the choice of unready issues does not say AI is plan
   await screen.findByText("The plan");
   expect(screen.queryByText("AI is planning this goal")).toBeNull();
   expect(screen.queryByTestId("plan-waiting")).toBeNull();
+});
+
+test("on the Plan tab the drafting note has no title of its own: the decision bar above says what the planner is doing", async () => {
+  vi.stubGlobal("fetch", () =>
+    Promise.resolve(new Response(JSON.stringify(served({ ...planned(), plan: null, planning_task_id: "t-plan" })), { status: 200, headers: { "Content-Type": "application/json" } })),
+  );
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <GoalPlan goal={GOAL} embedded onApproved={() => undefined} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+
+  const drafting = await screen.findByTestId("plan-drafting");
+  expect(drafting.textContent).not.toContain("The planner task is writing the plan.");
+  expect(within(drafting).getByRole("link", { name: "Open the planner task" })).toBeTruthy();
+});
+
+test("a YOLO goal's quiet plan has no decision bar, so its drafting note on the Plan tab says what Muxxy is doing", async () => {
+  const said = "The new version is written. Muxxy has sized 1 of its 3 tasks.";
+  vi.stubGlobal("fetch", () => {
+    const shown = served(planned({}, { planning_task_id: "t-plan-2" } as Partial<Plan>));
+    return Promise.resolve(new Response(JSON.stringify({ ...shown, decision: { ...shown.decision!, says: said, quiet: true } }), { status: 200, headers: { "Content-Type": "application/json" } }));
+  });
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <GoalPlan goal={GOAL} embedded onApproved={() => undefined} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+
+  expect(within(await screen.findByTestId("plan-drafting")).getByText(said)).toBeTruthy();
 });

@@ -514,7 +514,7 @@ test("a goal being planned shows its plan where the operator lands, with the dec
   expect(screen.queryByTestId("planner-updates")).toBeNull();
 });
 
-test("a goal being planned has no narrative yet and no empty tasks section under its plan", async () => {
+test("a goal being planned has no narrative yet, and its Work tab says Muxxy is planning it", async () => {
   const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
     asked.push(url);
@@ -535,7 +535,8 @@ test("a goal being planned has no narrative yet and no empty tasks section under
   // Its summary is named, the story of its work waits for there to be work, and nothing says "no tasks".
   expect(screen.getByText("Goal summary")).toBeTruthy();
   expect(asked.some((url) => url.includes("/narrative"))).toBe(false);
-  expect(screen.queryByText("Issues and tasks")).toBeNull();
+  // The Work tab was empty while a goal planned: it showed only the specification's line (VL-15420).
+  expect(screen.getByText("Muxxy is planning this goal.")).toBeTruthy();
   expect(screen.queryByText(/No tasks yet/)).toBeNull();
 });
 
