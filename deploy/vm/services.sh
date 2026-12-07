@@ -8,13 +8,9 @@
 # The units an update restarted, in order, so a rollback restarts the same ones.
 RESTARTED=()
 HEALTH_TRIES=${HEALTH_TRIES:-60}
-# drain.sh, and how long an update waits for running tasks before a proxy replacement: DRAIN_TRIES checks,
-# DRAIN_INTERVAL seconds apart (20 minutes by default).
-DRAIN=${DRAIN:-$MH/deploy/vm/drain.sh}
-DRAIN_TRIES=${DRAIN_TRIES:-240}
-DRAIN_INTERVAL=${DRAIN_INTERVAL:-5}
-# true while this update holds the drain on, so a rollback ends it.
-DRAINING=false
+# How long an update waits, once the worker has restarted, for a replaced egress proxy's connections to end
+# (stack.sh egress-retire). One still busy then is removed by the next update.
+RETIRE_WAIT=${RETIRE_WAIT:-300}
 
 # The port whose /health a unit answers, or nothing for a unit with no HTTP server.
 port_of() {
@@ -105,33 +101,21 @@ verify_egress() {
   log "the egress proxy runs the expected image and allowlists"
 }
 
-# replace_egress: turns the drain on, waits for running tasks to end (up to DRAIN_TRIES checks), restarts the
-# proxy and turns the drain off. Replacing the proxy cuts the connections of every running sandbox. On a
-# timeout it logs the tasks still running and replaces the proxy anyway.
-replace_egress() {
-  local running="" try
-  DRAINING=true
-  "$DRAIN" on
-  for try in $(seq 1 "$DRAIN_TRIES"); do
-    running=$("$DRAIN" running)
-    [ -n "$running" ] || break
-    [ "$try" -lt "$DRAIN_TRIES" ] && sleep "$DRAIN_INTERVAL"
-  done
-  if [ -n "$running" ]; then
-    log "tasks still running after waiting to replace the egress proxy; replacing it anyway:"
-    log "$running"
-  fi
-  restart mh-egress
-  DRAINING=false
-  "$DRAIN" off
+# retire_egress: removes the egress proxies a replacement retired, once their open connections end, waiting
+# up to RETIRE_WAIT seconds. It runs after the worker restarted, so no worker reads through an old one. A
+# failure leaves them for the next update and does not fail this one.
+retire_egress() {
+  sudo -u mh -H bash "$MH/samples/temporal-run-task/stack.sh" egress-retire "$RETIRE_WAIT" \
+    || log "could not remove the replaced egress proxies: the next update tries again"
 }
 
 # An in-place update. Postgres and Temporal keep running, the migrations are applied beside the running
 # services (a migration only adds, so the old code runs against the new schema), the sandbox images are
-# rebuilt only when their sources changed, the egress proxy (when its code, unit or the Makefile changed;
-# after draining and waiting for running tasks) and the HTTP Gateway restart only when they changed (a restart waits up to 600 seconds for running model calls, then refuses them; the harness retries a refused call), and
-# the control-plane services restart one at a time, each healthy before the next, so at most one is down at
-# once. The update fails, and rolls back, when the proxy then runs another image or allowlist than expected.
+# rebuilt only when their sources changed, and the HTTP Gateway restarts only when it changed (a restart waits
+# up to 600 seconds for running model calls, then refuses them; the harness retries a refused call). The
+# control-plane services restart one at a time, each healthy before the next, so at most one is down at once.
+# Then a new egress proxy starts beside the old one, which keeps its open connections until they end. The update
+# fails, and rolls back, when the proxy then runs another image or allowlist than expected.
 update_services() {
   systemctl start mh-postgres mh-temporal
   apply_migrations
@@ -139,14 +123,6 @@ update_services() {
     log "the sandbox images changed: rebuilding (running sandboxes keep their images)"
     restart mh-images
   fi
-  # start_egress replaces a running proxy whose image or allowlist differs, so the restart applies them. A proxy
-  # that differs with no change to its sources (an image rebuilt from a cleaned cache) is replaced too: nothing
-  # else restarts it now that its unit only wants the images.
-  if changed samples/temporal-run-task/egress-proxy samples/temporal-run-task/Makefile deploy/vm/units/mh-egress.service \
-    || ! verify_egress; then
-    replace_egress
-  fi
-  verify_egress
   if [ "$(git -C "$GW" rev-parse HEAD)" != "$GW_PREVIOUS" ] || changed deploy/vm/units/mh-gateway.service; then
     restart mh-gateway
   fi
@@ -154,6 +130,16 @@ update_services() {
   for unit in mh-events mh-tasks mh-planner mh-scheduler mh-worker; do
     restart "$unit"
   done
+  # After the worker, so the worker that sees the replacement knows to ask again over its moment and to take
+  # every proxy off a finished run's network. start_egress starts a new proxy beside one whose image or allowlist
+  # differs. A proxy that differs with no change to its sources (an image rebuilt from a cleaned cache) is
+  # replaced too: nothing else restarts it now that its unit only wants the images.
+  if changed samples/temporal-run-task/egress-proxy samples/temporal-run-task/Makefile deploy/vm/units/mh-egress.service \
+    || ! verify_egress; then
+    restart mh-egress
+  fi
+  verify_egress
+  retire_egress
 }
 
 # The ERR trap of an in-place update: puts both checkouts back at the commits the update replaced,
@@ -166,9 +152,6 @@ rollback() {
   [ "$BASH_SUBSHELL" -eq 0 ] || exit 1
   trap - ERR
   set +e
-  if [ "$DRAINING" = true ]; then
-    "$DRAIN" off || log "could not turn the drain off"
-  fi
   if [ -z "$PREVIOUS" ]; then
     log "the update failed, and there is no previous commit to roll back to"
     exit 4

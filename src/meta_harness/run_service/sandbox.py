@@ -57,6 +57,13 @@ CONTAINER_PORT = 8090
 EGRESS_PROXY = environment.EGRESS_PROXY_CONTAINER()
 EGRESS_PORT = 3128
 CONTROL_PORT = 8091
+# Every egress proxy carries this label: the one named EGRESS_PROXY, a new one starting beside it, and one a
+# replacement retired, which keeps its open connections until they end (stack.sh start_egress).
+EGRESS_ROLE = "meta-harness.role=egress-proxy"
+# A replacement renames the old proxy away and the new one into EGRESS_PROXY: for that moment no container has
+# the name, so a docker command naming it is asked again, PROXY_TRIES times, PROXY_PAUSE_SECONDS apart.
+PROXY_TRIES = 5
+PROXY_PAUSE_SECONDS = 1.0
 
 
 log = logging.getLogger("meta_harness.run_service")
@@ -271,7 +278,7 @@ def run_args(
 
 async def control_proxy() -> str:
     """The egress proxy's control listener as this machine reaches it."""
-    code, out, _ = await _docker("port", EGRESS_PROXY, f"{CONTROL_PORT}/tcp")
+    code, out, _ = await _at_proxy("port", EGRESS_PROXY, f"{CONTROL_PORT}/tcp")
     if code != 0 or not out.strip():
         raise SandboxError(
             f"the egress proxy container {EGRESS_PROXY} is not running. `make run` and `make up` start it."
@@ -424,8 +431,9 @@ async def lost_service(run_id: str, services: tuple[str, ...] | list[str]) -> st
             )
         if running != "true":
             return f"its database ({name}) stopped"
-    code, out, _ = await _docker("inspect", "--format", "{{.State.Running}}", EGRESS_PROXY)
-    if code != 0 or out.strip() != "true":
+    # Any running proxy: while a new one replaces the old, both serve the run's network under its name.
+    code, out, _ = await _docker("ps", "--quiet", "--filter", f"label={EGRESS_ROLE}", "--filter", "status=running")
+    if code != 0 or not out.strip():
         return (
             f"the egress proxy ({EGRESS_PROXY}) is not running, so the run can reach neither the model nor a "
             "package registry"
@@ -518,14 +526,29 @@ async def _ensure_network(network: str, run_id: str, ref: str) -> None:
         )
         await asyncio.sleep(pause)
         wait *= 2
-    code, _, err = await _docker("network", "connect", network, EGRESS_PROXY)
+    code, _, err = await _at_proxy("network", "connect", network, EGRESS_PROXY, done="already exists")
     if code != 0 and "already exists" not in err:
         raise SandboxError(f"could not attach the egress proxy to {network}: {err.strip()}")
 
 
 async def _remove_network(network: str) -> None:
-    await _docker("network", "disconnect", "--force", network, EGRESS_PROXY)
+    """Removes the run's network, after taking every egress proxy off it: one a replacement retired may still
+    be on it."""
+    code, out, _ = await _docker("ps", "--all", "--quiet", "--filter", f"label={EGRESS_ROLE}")
+    for proxy in out.split() if code == 0 and out.strip() else [EGRESS_PROXY]:
+        await _docker("network", "disconnect", "--force", network, proxy)
     await _docker("network", "rm", network)
+
+
+async def _at_proxy(*args: str, done: str = "") -> tuple[int, str, str]:
+    """docker ARGS, which name the egress proxy, asked again while they fail: a replacement leaves no container
+    with the proxy's name for a moment. An error that says DONE ends the asking."""
+    for attempt in range(1, PROXY_TRIES + 1):
+        code, out, err = await _docker(*args)
+        if code == 0 or (done and done in err) or attempt == PROXY_TRIES:
+            return code, out, err
+        await asyncio.sleep(PROXY_PAUSE_SECONDS)
+    raise AssertionError("unreachable")
 
 
 async def _wait_ready(sandbox: Sandbox, run_id: str, ref: str) -> None:

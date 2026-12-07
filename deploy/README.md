@@ -161,10 +161,11 @@ A deploy replaces the egress proxy when its code (`samples/temporal-run-task/egr
 `samples/temporal-run-task/Makefile` changed, so a changed `EGRESS_ALLOW` or image applies at once. A deploy that
 changes none of them leaves it running. `start_egress` keeps a proxy whose image ID, `EGRESS_ALLOW` and
 `CONTROL_ALLOW` match and replaces one that differs. After the update, the deploy compares the running proxy with
-the expected settings. A difference fails the deploy, names the setting and rolls back. Before it replaces the proxy, the deploy
-turns the drain on and waits for active runs, up to 20 minutes. On a timeout it logs the tasks still running and
-replaces the proxy anyway. It turns the drain off after the replacement, and a rollback turns it off too. A deploy
-that leaves the proxy alone does not drain.
+the expected settings. A difference fails the deploy, names the setting and rolls back. The proxy is replaced
+after the worker restarts. The new proxy starts beside the old one and takes its name on every run's network, so
+no run waits or loses a connection. The old one takes no new connection and keeps its open ones until they end.
+`stack.sh egress-retire` then removes it once it has none, waiting up to five minutes. A proxy still busy then is
+removed by the next deploy.
 
 ## The HTTP Gateway's commit
 

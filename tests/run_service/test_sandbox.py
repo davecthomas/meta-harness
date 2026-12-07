@@ -3,6 +3,8 @@
 import re
 from pathlib import Path
 
+import pytest
+
 from meta_harness import environment
 from meta_harness.run_service import sandbox
 
@@ -230,6 +232,10 @@ async def test_a_network_docker_refuses_for_a_moment_is_asked_for_again(monkeypa
 # --- A run's services, watched while it runs -----------------------------------------------------------
 
 
+# What docker says when an egress proxy runs: the check asks for any running container with the proxy's label.
+PROXY_UP = {"status=running": (0, "abc123\n")}
+
+
 def _docker_saying(states: dict[str, tuple[int, str]]):
     """A stand-in for docker inspect: each container's exit code and output, by name."""
 
@@ -242,19 +248,17 @@ def _docker_saying(states: dict[str, tuple[int, str]]):
 
 async def test_a_run_whose_services_are_up_has_lost_none(monkeypatch):
     name = sandbox.database_name("task:run-1")
-    monkeypatch.setattr(
-        sandbox, "_docker", _docker_saying({name: (0, "true false 0\n"), sandbox.EGRESS_PROXY: (0, "true\n")})
-    )
+    monkeypatch.setattr(sandbox, "_docker", _docker_saying({name: (0, "true false 0\n"), **PROXY_UP}))
     assert await sandbox.lost_service("task:run-1", ("postgres",)) == ""
     # A run with no database is not asked about one.
-    monkeypatch.setattr(sandbox, "_docker", _docker_saying({sandbox.EGRESS_PROXY: (0, "true\n")}))
+    monkeypatch.setattr(sandbox, "_docker", _docker_saying(PROXY_UP))
     assert await sandbox.lost_service("task:run-1", ()) == ""
 
 
 async def test_a_database_killed_for_memory_is_lost_even_once_it_has_started_again(monkeypatch):
     """What happened on 2026-11-29: the kernel killed the run's database, and nothing told the run."""
     name = sandbox.database_name("task:run-1")
-    up = {sandbox.EGRESS_PROXY: (0, "true\n")}
+    up = PROXY_UP
     monkeypatch.setattr(sandbox, "_docker", _docker_saying({**up, name: (0, "false true 0\n")}))
     assert "stopped for using more memory" in await sandbox.lost_service("task:run-1", ("postgres",))
     # Started again by its restart policy: it runs, and it is empty.
@@ -266,8 +270,84 @@ async def test_a_database_killed_for_memory_is_lost_even_once_it_has_started_aga
 
 
 async def test_a_stopped_egress_proxy_is_lost(monkeypatch):
-    monkeypatch.setattr(sandbox, "_docker", _docker_saying({sandbox.EGRESS_PROXY: (0, "false\n")}))
+    monkeypatch.setattr(sandbox, "_docker", _docker_saying({"status=running": (0, "")}))
     assert "the egress proxy" in await sandbox.lost_service("task:run-1", ())
+
+
+# --- An egress proxy replaced beside the old one (stack.sh start_egress) ------------------------------------
+
+
+async def test_a_run_has_lost_no_proxy_while_a_new_one_takes_the_old_ones_name(monkeypatch):
+    """For a moment no container has the proxy's name; the new one already serves the run's network under it."""
+    calls = []
+
+    async def docker(*args: str, env=None):
+        calls.append(args)
+        if "status=running" in args:
+            return 0, "def456\n", ""
+        return 1, "", f"Error: No such container: {sandbox.EGRESS_PROXY}"
+
+    monkeypatch.setattr(sandbox, "_docker", docker)
+    assert await sandbox.lost_service("task:run-1", ()) == ""
+    assert all(sandbox.EGRESS_PROXY not in call for call in calls), "it asks for any proxy, not the name"
+
+
+async def test_the_proxy_is_asked_for_again_over_the_moment_of_its_rename(monkeypatch):
+    answers = [(1, "", "Error: No such container: mh-egress-proxy")] * 2 + [(0, "127.0.0.1:49153\n", "")]
+
+    async def docker(*args: str, env=None):
+        return answers.pop(0)
+
+    monkeypatch.setattr(sandbox, "_docker", docker)
+    monkeypatch.setattr(sandbox, "PROXY_PAUSE_SECONDS", 0)
+    assert await sandbox.control_proxy() == "http://127.0.0.1:49153"
+    assert answers == []
+
+
+async def test_a_proxy_that_stays_gone_is_reported_after_its_tries(monkeypatch):
+    tries = []
+
+    async def docker(*args: str, env=None):
+        tries.append(args)
+        return 1, "", "Error: No such container: mh-egress-proxy"
+
+    monkeypatch.setattr(sandbox, "_docker", docker)
+    monkeypatch.setattr(sandbox, "PROXY_PAUSE_SECONDS", 0)
+    with pytest.raises(sandbox.SandboxError, match="is not running"):
+        await sandbox.control_proxy()
+    assert len(tries) == sandbox.PROXY_TRIES
+
+
+async def test_a_network_the_proxy_has_joined_already_is_not_asked_again(monkeypatch):
+    tries = []
+
+    async def docker(*args: str, env=None):
+        tries.append(args)
+        if args[:2] == ("network", "inspect"):
+            return 0, "[]", ""
+        return 1, "", "endpoint with name mh-egress-proxy already exists in network mh-run-x"
+
+    monkeypatch.setattr(sandbox, "_docker", docker)
+    await sandbox._ensure_network("mh-run-x", "run-x", "ref")
+    assert [t[:2] for t in tries] == [("network", "inspect"), ("network", "connect")]
+
+
+async def test_a_finished_runs_network_is_left_by_every_proxy_the_retired_one_too(monkeypatch):
+    calls = []
+
+    async def docker(*args: str, env=None):
+        calls.append(args)
+        if args[0] == "ps":
+            return 0, "abc123\ndef456\n", ""
+        return 0, "", ""
+
+    monkeypatch.setattr(sandbox, "_docker", docker)
+    await sandbox._remove_network("mh-run-x")
+    assert calls[1:] == [
+        ("network", "disconnect", "--force", "mh-run-x", "abc123"),
+        ("network", "disconnect", "--force", "mh-run-x", "def456"),
+        ("network", "rm", "mh-run-x"),
+    ]
 
 
 def test_a_failed_sandbox_call_gives_a_reason_with_no_exception_class_name(monkeypatch):

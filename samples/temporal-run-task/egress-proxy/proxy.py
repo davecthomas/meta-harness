@@ -14,6 +14,9 @@ ordinary network, so it is the only way in or out. It has two listeners:
            sandbox cannot reach this listener: its network has no route to the
            ordinary network.
 
+SIGUSR1 retires the proxy: the egress listener closes, so a sandbox's next connection goes to the proxy that
+replaced it, and the open connections and the control listener go on.
+
 Both take HTTP CONNECT tunnels and plain HTTP requests in absolute form. Each
 egress decision, and each refused or failed control request, is logged on one
 line. Python standard library only.
@@ -28,12 +31,14 @@ import asyncio
 import fnmatch
 import os
 import re
+import signal
 import socket
 import sys
 from urllib.parse import urlsplit
 
-EGRESS_PORT = 3128
-CONTROL_PORT = 8091
+# The container's ports; a test on one machine gives its own.
+EGRESS_PORT = int(os.environ.get("EGRESS_PORT") or 3128)
+CONTROL_PORT = int(os.environ.get("CONTROL_PORT") or 8091)
 HEAD_LIMIT = 64 * 1024
 HEAD_TIMEOUT_SECONDS = 30
 CONNECT_TIMEOUT_SECONDS = 10
@@ -181,16 +186,22 @@ async def main() -> None:
     control_host = os.environ.get("CONTROL_BIND") or socket.gethostbyname(socket.gethostname())
 
     async def serve(listener: str, rules: list[str], host: str, port: int) -> asyncio.Server:
-        return await asyncio.start_server(
-            lambda r, w: handle(listener, rules, r, w), host, port, limit=HEAD_LIMIT
-        )
+        return await asyncio.start_server(lambda r, w: handle(listener, rules, r, w), host, port, limit=HEAD_LIMIT)
 
     egress = await serve("egress", egress_rules, "0.0.0.0", EGRESS_PORT)
     control = await serve("control", control_rules, control_host, CONTROL_PORT)
     log(f"egress listener on 0.0.0.0:{EGRESS_PORT}, allowing {', '.join(egress_rules) or 'nothing'}")
     log(f"control listener on {control_host}:{CONTROL_PORT}, allowing {', '.join(control_rules) or 'nothing'}")
+
+    # A replacement retires this proxy (stack.sh start_egress): it takes no new egress connection, so a sandbox's
+    # next one goes to the new proxy, and it serves the connections it has open and its control listener.
+    def retire() -> None:
+        egress.close()
+        log("retired: taking no new egress connections; open ones go on")
+
+    asyncio.get_running_loop().add_signal_handler(signal.SIGUSR1, retire)
     async with egress, control:
-        await asyncio.gather(egress.serve_forever(), control.serve_forever())
+        await asyncio.Event().wait()
 
 
 if __name__ == "__main__":
