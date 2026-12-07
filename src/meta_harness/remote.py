@@ -48,7 +48,7 @@ class System:
 
 SYSTEMS: dict[str, System] = {
     "gateway": System("the HTTP Gateway", 60.0),
-    "github": System("GitHub", 30.0),
+    "github": System("GitHub", 30.0, connect=10.0),
     "github status": System("GitHub's status page", 10.0, retrying.QUICK),
     # All of Jira is one address, and the VM reaches it through Cloud NAT, which has a limited number of ports
     # for one destination and holds each for a while after its connection closes: connections are kept and few.
@@ -77,13 +77,15 @@ class Unreachable(errors.OutsideError):
 
 
 class Refused(errors.OutsideError):
-    """The system answered with a failure. `status` and `detail` are its answer, for a caller that reads them,
-    and `body` is the whole answer as text, for a system that says why in a form of its own."""
+    """The system answered with a failure. `status` and `detail` are its answer, for a caller that reads them.
+    `body` is the whole answer as text and `headers` its headers, for a system that says why in a form of its
+    own, such as a rate limit told in a header."""
 
     retried = False
 
-    def __init__(self, system: str, where: str, status: int, detail: str, body: str = "") -> None:
+    def __init__(self, system: str, where: str, status: int, detail: str, body: str = "", headers: Any = None) -> None:
         self.system, self.where, self.status, self.detail, self.body = system, where, status, detail, body
+        self.headers: dict[str, str] = {k.lower(): v for k, v in dict(headers or {}).items()}
         told = f": {said.capped(detail)}" if detail else ""
         super().__init__(f"{SYSTEMS[system].says} answered {status}{told}")
 
@@ -116,7 +118,7 @@ def _quiet(timeout: httpx.Timeout, quiet: float) -> httpx.Timeout:
 def _data(system: str, response: httpx.Response) -> Any:
     where = f"{response.request.method} {response.request.url.path}"
     if response.status_code >= 400:
-        raise Refused(system, where, response.status_code, _detail(response), response.text)
+        raise Refused(system, where, response.status_code, _detail(response), response.text, response.headers)
     if response.status_code == 204 or not response.content:
         return None
     try:

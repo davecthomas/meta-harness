@@ -14,9 +14,7 @@ BUILDS = re.compile(r"\bhttpx\.(Async)?Client\(")
 # a new caller starts there. The gateway's callers move with AI services, GitHub's with the code host, and a
 # sibling service's with the service clients (docs/specs/service-classes.md).
 NOT_MOVED = {
-    "acting.py",
     "edge/app.py",
-    "github_app.py",
     "github_user.py",
     "run_service/code_host.py",
     "run_service/sandbox.py",

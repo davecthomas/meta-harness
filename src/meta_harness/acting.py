@@ -16,7 +16,7 @@ from typing import Any
 
 import httpx
 
-from meta_harness import db, github_app, github_user, retrying
+from meta_harness import db, github_app, github_user
 from meta_harness import errors
 
 _acting: contextvars.ContextVar[str] = contextvars.ContextVar("mh_acting_as", default="")
@@ -128,16 +128,7 @@ async def call(
     """
     from meta_harness.planner import github_api
 
-    async with httpx.AsyncClient(
-        base_url=github_app.API,
-        timeout=httpx.Timeout(30.0, connect=10.0),
-        transport=retrying.async_transport(transport),
-        headers={
-            "Authorization": f"token {token(identity)}",
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-        },
-    ) as http:
+    async with github_app.client(f"token {token(identity)}", transport) as http:
         try:
             return await github_app._call(http, method, path, **kwargs)
         except github_app.GitHubAppError as err:
