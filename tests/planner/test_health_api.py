@@ -12,6 +12,7 @@ from meta_harness import db
 from meta_harness.health import rules, store
 from meta_harness.health.settings import Settings
 from meta_harness.planner.service import create_app
+import goal_rows
 
 from .test_planner import Events, FakeTasks, FakeTracker, _no_title, migrated  # noqa: F401
 
@@ -99,12 +100,7 @@ def test_the_sysadmin_reads_each_problem_with_its_buttons_and_what_its_choices_a
 def test_the_page_finds_a_problem_by_the_titles_of_what_it_names(client: TestClient) -> None:
     goal, task = "g-" + uuid.uuid4().hex[:12], "t-" + uuid.uuid4().hex[:12]
     with db.connect(autocommit=True) as conn:
-        conn.execute(
-            "INSERT INTO planner.goal (id, created_by, owner, title, statement, repos, label, modality, "
-            "modality_source, status) VALUES (%s, 'root', 'root', 'Export reports', 'Work.', %s, %s, 'fix', "
-            "'operator', 'active')",
-            (goal, ["o/muxxy"], f"mh:test-{uuid.uuid4().hex[:6]}"),
-        )
+        goal_rows.insert(conn, "root", goal_id=goal, title="Export reports", repos=["o/muxxy"])
         conn.execute(
             "INSERT INTO tasks.task (id, caller, external_ref, repo, task_type, goal_id, priority, title, name, "
             "description, acceptance_checks, status) VALUES (%s, 'planner', %s, 'o/muxxy', 'bug', %s, 0, "

@@ -13,6 +13,7 @@ import pytest
 
 from meta_harness import db, migrations, row_rules
 from meta_harness.work import Work
+import goal_rows
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "meta_harness"
 
@@ -70,11 +71,7 @@ def test_a_pooled_connection_says_who_is_asking_and_forgets_it_when_given_back(m
 
 def _goal(conn, owner: str, audience: str | None = None) -> str:
     goal_id = "g-" + uuid.uuid4().hex[:12]
-    conn.execute(
-        "INSERT INTO planner.goal (id, created_by, owner, statement, repos, label, modality, modality_source, "
-        "status, audience) VALUES (%s, %s, %s, 'Work.', %s, %s, 'fix', 'operator', 'active', %s)",
-        (goal_id, owner, owner, ["o/r"], f"mh:test-{goal_id}", audience),
-    )
+    goal_rows.insert(conn, owner, goal_id=goal_id, repos=["o/r"], label=f"mh:test-{goal_id}", audience=audience)
     return goal_id
 
 

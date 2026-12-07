@@ -381,8 +381,10 @@ def remove_effect(row: dict, task: dict | None) -> dict[str, Any]:
 
 def set_aside_retry(row: dict, goal_status: str, held: str | None) -> bool:
     """Whether a set-aside issue offers its button (actions.set_aside_button): the goal goes on without it, and Muxxy never takes it back by
-    itself at any autonomy, so trying it again is its owner's. Not while an outside system holds it."""
-    return bool(row.get("set_aside")) and goal_status in RETRIES_SET_ASIDE and not held
+    itself at any autonomy, so trying it again is its owner's. Not while an outside system holds it, and not for an
+    issue its goal's approved plan does not cover: Plan again takes that one in (docs/specs/no-plan-no-start.md)."""
+    unplanned = failures.hold_of(row) == "after_plan"
+    return bool(row.get("set_aside")) and goal_status in RETRIES_SET_ASIDE and not held and not unplanned
 
 
 def already_done(row: dict, task: dict | None) -> str | None:

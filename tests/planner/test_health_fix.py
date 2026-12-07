@@ -101,7 +101,8 @@ def test_fix_it_starts_a_sysadmin_goal_on_the_issue_with_a_hard_capped_budget_an
     signature, ref = _filed()
     goal = fixing.start(signature, events, "root@example.com", HEALTH)
 
-    assert goal["status"] == "active" and goal["owner"] == owners.SYSTEM and goal["audience"] == owners.SYSADMIN
+    # No plan, no start: the goal is planned first, as a person's goal is (docs/specs/no-plan-no-start.md).
+    assert goal["status"] == "planning" and goal["owner"] == owners.SYSTEM and goal["audience"] == owners.SYSADMIN
     assert goal["source"] == [goals.SOURCE, signature]
     assert Decimal(str(goal["max_usd"])) == Decimal("40") and goal["budget_mode"] == "block"
     # Standard: its pull requests wait for a person, as any Standard goal's do.
@@ -390,7 +391,7 @@ def test_a_start_stands_when_its_records_fail(caplog: pytest.LogCaptureFixture) 
     assert _row(signature)["goal_id"] == goal["id"]
     assert "was not recorded as started" in caplog.text
     other, _ = _filed()
-    assert fixing.start(other, None, "root@example.com", HEALTH)["status"] == "active"
+    assert fixing.start(other, None, "root@example.com", HEALTH)["status"] == "planning"
 
 
 def test_a_sysadmin_goals_budget_and_repo_come_from_the_system_and_no_change_sets_them(client: TestClient) -> None:
@@ -413,6 +414,9 @@ def test_a_sysadmin_goals_budget_and_repo_come_from_the_system_and_no_change_set
 
 def _met(goal_id: str) -> None:
     with db.connect(autocommit=True) as conn:
+        # A goal is met once its approved plan's work is done.
+        conn.execute("UPDATE planner.goal SET plan_approved_at = now() WHERE id = %s", (goal_id,))
+        planner_store.update(conn, goal_id, status="active")
         planner_store.update(conn, goal_id, status="met")
 
 

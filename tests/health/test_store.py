@@ -7,6 +7,7 @@ import pytest
 
 from meta_harness import db, migrations, problems
 from meta_harness.health import rules, store
+import goal_rows
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -213,11 +214,18 @@ def goal(conn):
     """A sysadmin goal made for OLD_A, and the tables resign moves with a row, empty."""
     conn.execute("TRUNCATE planner.health_auto_start, planner.health_spend")
     made = f"g-{uuid.uuid4().hex[:12]}"
-    conn.execute(
-        "INSERT INTO planner.goal (id, created_by, statement, repos, label, modality, modality_source, status, "
-        "source, audience) VALUES (%s, 'root', 'fix', ARRAY['o/muxxy'], 'l', 'standard', 'default', 'active', "
-        "ARRAY['system_health', %s], 'sysadmin')",
-        (made, OLD_A),
+    goal_rows.insert(
+        conn,
+        "root",
+        goal_id=made,
+        statement="fix",
+        repos=["o/muxxy"],
+        label="l",
+        modality="standard",
+        modality_source="default",
+        source=["system_health", OLD_A],
+        audience="sysadmin",
+        owner=None,
     )
     yield made
     conn.execute("DELETE FROM planner.goal WHERE id = %s", (made,))

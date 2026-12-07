@@ -300,11 +300,12 @@ def register(
         go on, the issues no task has started on are planned again, and nothing new starts until the new plan
         is approved."""
         goal = load(goal_id)
-        if goal["status"] in ("active", "stalled") and goal.get("planned"):
+        if goal["status"] in ("active", "stalled"):
             goal = await plan_again(goal_id, who)
         elif goal["status"] != "planning":
-            why = "it was never planned" if goal["status"] in ("active", "stalled") else f"it is {goal['status']}"
-            raise errors.NotNow(f"this goal cannot be planned again: {why}. Reload the page to see what it can do now")
+            raise errors.NotNow(
+                f"this goal cannot be planned again: it is {goal['status']}. Reload the page to see what it can do now"
+            )
         if goal.get("plan_task_id"):
             raise errors.NotNow("a planning task is already drafting this goal's plan: wait for it, then look again")
         note = (body.note.strip() if body else "") or None

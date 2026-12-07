@@ -12,6 +12,7 @@ from meta_harness.events.service import create_app
 
 from .test_event_service import AUTH, KEYS, _service_key, migrated  # noqa: F401
 from meta_harness import work
+import goal_rows
 
 pytestmark = pytest.mark.db
 
@@ -42,11 +43,7 @@ def anas():
         f"t-{uuid.uuid4().hex[:12]}",
     )
     with db.connect(autocommit=True) as conn:
-        conn.execute(
-            "INSERT INTO planner.goal (id, created_by, owner, statement, repos, label, modality, modality_source, "
-            "status) VALUES (%s, %s, %s, 'Work.', %s, %s, 'fix', 'operator', 'active')",
-            (goal, ana, ana, ["davecthomas/meta-harness"], f"mh:test-{uuid.uuid4().hex[:6]}"),
-        )
+        goal_rows.insert(conn, ana, goal_id=goal)
         conn.execute(
             "INSERT INTO tasks.task (id, caller, external_ref, repo, task_type, goal_id, priority, title, "
             "description, acceptance_checks, status) VALUES (%s, 'planner', %s, 'davecthomas/meta-harness', 'bug', "
@@ -102,12 +99,7 @@ def test_a_health_goal_started_event_is_a_sysadmins_alone():
     """System health's start of a sysadmin goal names the goal, so only a sysadmin reads it (owners.event_clause)."""
     run, goal = f"run-{uuid.uuid4().hex[:8]}", f"g-{uuid.uuid4().hex[:12]}"
     with db.connect(autocommit=True) as conn:
-        conn.execute(
-            "INSERT INTO planner.goal (id, created_by, owner, statement, repos, label, modality, modality_source, "
-            "status, audience) VALUES (%s, 'system', 'system', 'Fix it.', %s, NULL, 'fix', 'operator', 'active', "
-            "'sysadmin')",
-            (goal, ["davecthomas/meta-harness"]),
-        )
+        goal_rows.insert(conn, "system", goal_id=goal, statement="Fix it.", label=None, audience="sysadmin")
     started = {"signature": "meta_harness.planner:abc", "goal_id": goal, "ref": "jira:VL-9", "by": "root@example.com"}
     with TestClient(create_app(service_keys=KEYS), headers=AUTH) as http:
         event = new_event("health_goal_started", "test", started, run_id=run, tags={"goal_id": goal})

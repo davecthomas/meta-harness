@@ -81,8 +81,9 @@ requests watched as often (follow_up_goalless).
 import asyncio
 import logging
 from dataclasses import dataclass, field
+from typing import Any
 
-from meta_harness import db, outside
+from meta_harness import db, errors, outside
 from meta_harness.config import store as config_store
 from meta_harness.events.client import stable_event_id
 from meta_harness.trackers.base import TrackerError
@@ -133,6 +134,8 @@ class SweepResult:
     waiting: list[str] = field(default_factory=list)
     # Held issues the planner split itself after the sweep (auto_split.py).
     split: list[str] = field(default_factory=list)
+    # Issues the goal's approved plan does not cover: each is planned before it runs (no-plan-no-start.md).
+    unplanned: list[str] = field(default_factory=list)
     closed: list[str] = field(default_factory=list)
     unblocked: list[str] = field(default_factory=list)
     # Task ids canceled because their issue was closed with their work not yet published.
@@ -603,20 +606,15 @@ async def _take_in_one(
             await asyncio.to_thread(_hold, issue.ref, reason, "copy")
         result.held.append(issue.ref)
         return
-    # A planned goal runs what its plan covers. An issue that joins after the plan was approved (its label put
-    # on later, or assigned later) waits as a proposed addition, for an operator to add it or plan again. One the
-    # plan settled, one an operator picked by ref, one run anyway, and one its owner included whatever its
-    # status (ready.py) have all been looked at. At Assertive and YOLO it joins the work: putting the goal's label
-    # on it was the person's decision, and the goal asks nobody (aside.asks_nobody).
-    covered = any((existing or {}).get(key) for key in ("planned_at", "picked", "run_anyway"))
-    covered = covered or (existing or {}).get("status_choice") == ready.INCLUDE
-    if not covered and goal.get("planned") and goal.get("plan_approved_at"):
-        # A part of an issue the plan covered, made by splitting it, is that issue's work and no addition.
-        covered = await asyncio.to_thread(_split_part, goal["id"], issue.ref)
-    if goal.get("planned") and goal.get("plan_approved_at") and not covered and not aside.asks_nobody(goal):
+    # No plan, no start: a goal runs only what its approved plan decided on, or a part of such an issue
+    # (docs/specs/no-plan-no-start.md). An issue that joins after the plan was approved (its label put on later,
+    # assigned or picked later) is planned before it runs. A goal that asks nobody plans again itself
+    # (service.sweep_one); any other asks its owner to.
+    if not await asyncio.to_thread(_plan_covers, goal["id"], issue.ref):
         reason = (
-            "it joined the goal after its plan was approved, so the plan does not cover it. Press Add to plan, or "
-            "plan the goal again"
+            "it joined the goal after its plan was approved. The goal is planned again to take it in"
+            if aside.asks_nobody(goal)
+            else "it joined the goal after its plan was approved, so the plan does not cover it. Press Plan again"
         )
         if not existing:
             await asyncio.to_thread(
@@ -625,12 +623,13 @@ async def _take_in_one(
         if reason != (existing or {}).get("held_reason"):
             await asyncio.to_thread(_hold, issue.ref, reason, "after_plan")
         result.held.append(issue.ref)
+        result.unplanned.append(issue.ref)
         return
     # An issue refused before is looked at again each sweep, so one given its acceptance checks since, or
     # whose repo was given default checks, becomes a task without anyone dropping and adding it.
     # The repo's checks as the goal's owner set them, else the registry's (repos.settings).
     checks = issue.checks or repos.settings(issue.repo).default_checks
-    found = await _size(goal, issue, existing, sizer, events, title, labels, result)
+    found = await _size(goal, issue, existing, sizer, events, title, labels)
     if found is None:
         return
     size, sized = found
@@ -686,25 +685,24 @@ async def _take_in_one(
         # A second fix for a base runs on the strongest tier (base_fix.py).
         complexity = "high"
     try:
-        task = await asyncio.to_thread(
-            tasks.create,
-            external_ref=issue.ref,
+        task = await new_task(
+            tasks,
+            goal,
+            issue.ref,
             repo=issue.repo,
             task_type=task_type_for(issue),
-            priority=goal["priority"],
             title=task_text(issue.title)[:300],
             # An issue whose split a person undid names the parts done already, so its task does not redo them.
             description=splits.with_done_parts(
                 task_text(issue.body).strip() or task_text(issue.title), (existing or {}).get("split_undone")
             ),
             acceptance_checks=checks,
-            goal_id=goal["id"],
             depends_on=open_deps or None,
             paths=issue.paths or None,
             **({"max_usd": max_usd} if max_usd else {}),
             **({"complexity": complexity} if complexity else {}),
         )
-    except TaskApiError as err:
+    except (TaskApiError, Unplanned) as err:
         result.errors.append(f"{issue.ref}: {err}")
         return
     # An operator may have removed the issue, or its repo from the goal, while the task was being made: the
@@ -732,6 +730,30 @@ async def _take_in_one(
     result.joined.append(issue.ref)
 
 
+class Unplanned(errors.Fault):
+    """A task was to be made for an issue its goal's approved plan never decided on, or for a goal that is not
+    active. No such task is made (docs/specs/no-plan-no-start.md)."""
+
+
+async def new_task(tasks: TaskClient, goal: dict, ref: str, **fields: Any) -> dict:
+    """Makes the task for one of the goal's issues: the one way a goal's issue becomes a task. It refuses unless
+    the goal is active, so its plan is approved (store.started), and that plan decided on the issue or on the
+    issue it is a part of (store.plan_covers). `tests/planner/test_starting_work.py` fails code that makes a
+    goal's task another way.
+
+    Raises:
+        Unplanned: The goal is not active, or its plan does not cover the issue.
+        TaskApiError: The Task API refused the task or did not answer.
+    """
+    if goal.get("status") != "active" or store.started(goal) != "active":
+        raise Unplanned(f"{ref}: goal {goal['id']} has no approved plan, so no task starts. Plan it first")
+    if not await asyncio.to_thread(_plan_covers, goal["id"], ref):
+        raise Unplanned(f"{ref}: goal {goal['id']}'s approved plan does not cover it. Plan the goal again")
+    return await asyncio.to_thread(
+        tasks.create, external_ref=ref, goal_id=goal["id"], priority=goal["priority"], **fields
+    )
+
+
 async def _retake(
     task_id: str, goal: dict, issue: Issue, tasks: TaskClient, result: SweepResult, done: list[dict] | None = None
 ) -> None:
@@ -757,19 +779,18 @@ async def _retake(
             return
         repo = issue.repo or task["repo"]
         registered = repos.settings(repo)
-        await asyncio.to_thread(
-            tasks.create,
-            external_ref=issue.ref,
+        await new_task(
+            tasks,
+            goal,
+            issue.ref,
             repo=repo,
             task_type=task_type_for(issue),
-            priority=goal["priority"],
             title=task_text(issue.title)[:300],
             description=splits.with_done_parts(task_text(issue.body).strip() or task_text(issue.title), done),
             acceptance_checks=issue.checks or registered.default_checks,
-            goal_id=goal["id"],
             paths=issue.paths or None,
         )
-    except TaskApiError as err:
+    except (TaskApiError, Unplanned) as err:
         result.errors.append(f"{issue.ref}: its canceled task {task_id} could not be sent back to work: {err}")
         return
     result.retaken.append(task_id)
@@ -783,13 +804,11 @@ async def _size(
     events: Events,
     title: str,
     labels: list[str],
-    result: SweepResult,
 ) -> tuple[str | None, dict | None] | None:
     """The issue's size and its sizing record: the one its link holds, or a new one from the sizer for an issue
-    not sized yet, or held and edited since it was sized. None when the issue is not to be taken in this sweep:
-    the sizer failed on an issue never sized, which waits, unsized and with no task, for the next sweep to size
-    it again (the failure is the sweep's error); or another goal, or an operator's removal, took the link while
-    the sizer ran. A sizer that fails on an issue sized before leaves it with the size it had."""
+    not sized yet, or held and edited since it was sized. None when another goal, or an operator's removal, took
+    the link while the sizer ran. A sizer that fails leaves the issue with the size it had, or none: its goal's
+    approved plan already judged what one task can do."""
     size = (existing or {}).get("size")
     recorded = (existing or {}).get("sizing")
     edited = bool(
@@ -806,11 +825,8 @@ async def _size(
         log.warning("could not size %s: %s", issue.ref, err, extra={"problem": "outside"})
         if size:
             return size, recorded
-        if goal.get("planned"):
-            # Its plan, which an operator approved, already judged what one task can do: the issue runs unsized.
-            return None, None
-        result.errors.append(f"{issue.ref}: could not size it, so it waits for the next sweep: {err}")
-        return None
+        # Its approved plan already judged what one task can do: the issue runs unsized.
+        return None, None
     if sized is None:
         return size, recorded
     record = {
@@ -1108,6 +1124,11 @@ def _edited_since(recorded: dict, issue: Issue) -> bool:
 def _split_part(goal_id: str, ref: str) -> bool:
     with db.session(autocommit=True) as conn:
         return store.split_part(conn, goal_id, ref)
+
+
+def _plan_covers(goal_id: str, ref: str) -> bool:
+    with db.session(autocommit=True) as conn:
+        return store.plan_covers(conn, goal_id, ref)
 
 
 def _strongest(ref: str) -> bool:

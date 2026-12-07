@@ -482,14 +482,11 @@ async def test_a_goal_saved_without_starting_takes_in_nothing_until_it_starts(ap
     started = api.post(f"/v1/goals/{goal['id']}/resume", headers=OPERATOR).json()
     assert started["status"] == "active"
     assert started["started_at"] is not None
+    # Planned first, as every goal is: here its plan is approved as it is (conftest.plans_approved_as_is).
     [changed] = [p for t, p in events.events if t == "goal_changed"]
-    assert changed["changes"]["status"] == {"from": "paused", "to": "active"}
-    assert "started_at" in changed["changes"]
-    # The first start sweeps at once, as creating an active goal does.
-    for _ in range(50):
-        if tasks.tasks:
-            break
-        await asyncio.sleep(0.05)
+    assert changed["changes"]["status"] == {"from": "paused", "to": "planning"}
+    # Approving its plan sweeps it (activate); here the plan was approved as it is, so the test sweeps.
+    assert api.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR).status_code == 200
     assert len(tasks.tasks) == 1
 
     api.post(f"/v1/goals/{goal['id']}/pause", headers=OPERATOR)

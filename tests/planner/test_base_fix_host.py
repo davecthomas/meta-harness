@@ -57,7 +57,7 @@ def clean(migrated, monkeypatch):  # noqa: F811
 def _goal(client, autonomy: str = "full") -> dict:
     made = _feature(client, repos=[REPO], autonomy=autonomy)
     with db.connect(autocommit=True) as conn:
-        conn.execute("UPDATE planner.goal SET status = 'active' WHERE id = %s", (made["id"],))
+        conn.execute("UPDATE planner.goal SET status = 'active', plan_approved_at = now() WHERE id = %s", (made["id"],))
         return goal_store.get(conn, made["id"])
 
 

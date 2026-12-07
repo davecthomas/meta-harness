@@ -12,6 +12,7 @@ from meta_harness.planner import service as planner_service
 from meta_harness.planner.service import create_app
 from .test_planner import REPO, Events, FakeTasks, FakeTracker, _label, _no_title, migrated, registry  # noqa: F401
 from meta_harness import work
+import goal_rows
 
 pytestmark = pytest.mark.db
 OPERATOR = {"Authorization": "Bearer op-key"}
@@ -141,10 +142,15 @@ def test_the_migration_gives_every_earlier_goal_an_owner_and_changes_nothing_whe
             (creator, admin),
         )
         for goal_id, made_by in ((by_user, creator.upper()), (service_made, "planner")):
-            conn.execute(
-                "INSERT INTO planner.goal (id, created_by, statement, repos, label, modality, modality_source, "
-                "status) VALUES (%s, %s, 'Old work.', %s, %s, 'fix', 'operator', 'paused')",
-                (goal_id, made_by, [REPO], _label()),
+            goal_rows.insert(
+                conn,
+                made_by,
+                goal_id=goal_id,
+                status="paused",
+                statement="Old work.",
+                repos=[REPO],
+                label=_label(),
+                owner=None,
             )
         before = conn.execute("SELECT count(*) FROM planner.goal").fetchone()[0]
 

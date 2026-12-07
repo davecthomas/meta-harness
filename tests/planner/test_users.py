@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from meta_harness import db
 from meta_harness.planner.service import create_app
+import goal_rows
 
 from .test_planner import OPERATOR, Events, FakeTasks, FakeTracker, _no_title, migrated, registry  # noqa: F401
 
@@ -194,11 +195,7 @@ def test_ending_a_users_access_pauses_their_goals_and_removes_their_keys_and_git
         for owner, status in ((pat, "active"), (pat, "planning"), (pat, "met"), (sam, "active")):
             goal_id = "g-" + uuid.uuid4().hex[:12]
             goals[(owner, status)] = goal_id
-            conn.execute(
-                "INSERT INTO planner.goal (id, created_by, owner, statement, repos, label, modality, "
-                "modality_source, status) VALUES (%s, %s, %s, 'Work.', %s, %s, 'fix', 'operator', %s)",
-                (goal_id, owner, owner, ["o/r"], f"mh:t-{uuid.uuid4().hex[:6]}", status),
-            )
+            goal_rows.insert(conn, owner, goal_id=goal_id, status=status, repos=["o/r"])
         for email in (pat, sam):
             ref = user_keys.store(email, "openai", "sk-" + "a1" * 20)
             conn.execute(

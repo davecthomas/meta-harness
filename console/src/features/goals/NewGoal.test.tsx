@@ -106,7 +106,7 @@ test("a described goal gets a written title as the page's title, and is saved to
   });
 });
 
-test("a goal on issues that exist has its description and title written from them, and runs them as they are", async () => {
+test("a goal on issues that exist has its description and title written from them, and is planned first", async () => {
   const created: Record<string, unknown>[] = [];
   const asked: string[] = [];
   stub(created, asked);
@@ -121,7 +121,7 @@ test("a goal on issues that exist has its description and title written from the
   // The system writes the description: the operator typed none.
   expect(await screen.findByRole("heading", { name: "Fix the save bugs" })).toBeTruthy();
   expect(asked).toContain("POST /v1/goals/draft");
-  fireEvent.click(await screen.findByRole("button", { name: "Save and start" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Save and plan" }));
 
   expect(await screen.findByText("Goal page")).toBeTruthy();
   expect(created[0]).toMatchObject({ statement: "Fix the two save bugs users hit.", label: "bug", modality: "fix", title: "Fix the save bugs" });
@@ -660,7 +660,7 @@ test("keys pasted into a goal on issues that exist join its picked issues", asyn
   paste("Fix the two save bugs users hit. VL-4");
 
   await waitFor(() => expect(description().value).toBe("Fix the two save bugs users hit."));
-  fireEvent.click(await screen.findByRole("button", { name: "Save and start" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Save and plan" }));
   expect(await screen.findByText("Goal page")).toBeTruthy();
   expect(created[0]).toMatchObject({ label: "bug", refs: ["jira:VL-4"] });
 });

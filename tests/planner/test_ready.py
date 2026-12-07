@@ -18,8 +18,19 @@ READY = "Ready for Development"
 
 @pytest.fixture
 def make(planned) -> Callable:  # noqa: F811
-    """Makes a goal over an issue for each title. One whose title starts with Draft is in Draft, and waits."""
-    client, _, github, _, _ = planned
+    """Makes a goal over an issue for each title, planned as Muxxy plans it. One whose title starts with Draft is
+    in Draft, and waits."""
+    return _making(planned)
+
+
+@pytest.fixture
+def make_running(untracked) -> Callable:  # noqa: F811
+    """make, for a goal whose plan was approved as it is (conftest.plans_approved_as_is)."""
+    return _making(untracked)
+
+
+def _making(made) -> Callable:
+    client, _, github, _, _ = made
     listing, reading = github.list_open, github.read
 
     def marked(issue):
@@ -140,12 +151,9 @@ def test_a_yolo_goal_is_planned_at_once_without_the_issues_that_are_not_ready_an
     assert (listed["ref"], listed["tracker_status"], listed["awaits_status"]) == (waiting, "Draft", READY)
 
 
-def test_a_sweep_starts_only_the_ready_issues_and_an_included_one_at_the_next(planned, make, monkeypatch):  # noqa: F811
-    from meta_harness.planner import planning
-
-    monkeypatch.setattr(planning, "plans_every_goal", lambda: False)
-    client, _, _, tasks, _ = planned
-    goal, (first, waiting) = make(["One", "Draft two"])
+def test_a_sweep_starts_only_the_ready_issues_and_an_included_one_at_the_next(untracked, make_running):  # noqa: F811
+    client, _, _, tasks, _ = untracked
+    goal, (first, waiting) = make_running(["One", "Draft two"])
     assert goal["status"] == "active"
 
     def started() -> set[str]:

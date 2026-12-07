@@ -30,10 +30,19 @@ GOAL_MOVES = {
     "paused": {"active", "planning", "met", "canceled"},
     "stalled": {"active", "met", "canceled", "planning"},
     "budget_exhausted": {"active", "canceled"},
-    # An operator reopens a met or canceled goal, and the planner takes in its label's open issues again.
-    "met": {"active"},
-    "canceled": {"active"},
+    # An operator reopens a met or canceled goal, and the planner takes in its label's open issues again. One
+    # with no approved plan is planned first (started).
+    "met": {"active", "planning"},
+    "canceled": {"active", "planning"},
 }
+
+
+def started(goal: dict[str, Any]) -> str:
+    """The status a goal starts in: active once its plan is approved, planning until then. Every start, resume
+    and reopen asks this, so no goal works without an approved plan."""
+    return "active" if goal.get("plan_approved_at") else "planning"
+
+
 GOAL_COLUMNS = (
     "id, created_by, statement, repos, label, modality, modality_source, latitude, auto_merge, max_usd, priority, "
     "status, created_at, updated_at, started_at, closed_at, title, max_parallel, plan_task_id, plan_approved_at, "
@@ -79,6 +88,10 @@ class GoalError(errors.NotNow, ValueError):
     """A request the planner refuses as the goal stands. The message says why."""
 
 
+class NoPlan(GoalError):
+    """A goal was to start work with no approved plan. No goal does (docs/specs/no-plan-no-start.md)."""
+
+
 class Invalid(GoalError):
     """A goal that cannot be created as it was sent: the sender changes it."""
 
@@ -119,9 +132,6 @@ class NewGoal:
     tracker: str | None = None
     # What the goal tells that tracker besides its repos, such as its Jira project. None: nothing.
     tracker_settings: dict | None = None
-    # True: a planning task plans the goal, and nothing runs until an operator approves its plan. A goal that
-    # plans its issues from its description always is.
-    planned: bool = False
     # Whether its runs' new files take a provenance header. None: config/provenance.json decides.
     provenance: bool | None = None
     # Whether its plan makes an epic for its tasks (epics.py). None: only for a goal with a specification.
@@ -169,7 +179,7 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
     if goal.audience not in (None, owners.SYSADMIN):
         raise Invalid(f"audience {goal.audience!r} is not {owners.SYSADMIN!r}; leave it out for a person's goal")
     check_budget(goal.budget_mode, goal.budget_overage_percent, goal.max_usd)
-    planned = goal.planned or goal.modality in PLANNED_MODALITIES
+    # Every goal is planned before any of its work: a started one begins in planning (docs/specs/no-plan-no-start.md).
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             f"INSERT INTO planner.goal (id, created_by, statement, repos, label, modality, modality_source, "
@@ -188,8 +198,8 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
                 goal.auto_merge,
                 goal.max_usd,
                 goal.priority,
-                ("planning" if planned else "active") if goal.start else "paused",
-                goal.start and not planned,
+                "planning" if goal.start else "paused",
+                False,
                 goal.title,
                 goal.max_parallel,
                 goal.budget_mode,
@@ -197,7 +207,7 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
                 goal.strict_issues,
                 goal.tracker,
                 Jsonb(goal.tracker_settings) if goal.tracker_settings else None,
-                planned,
+                True,
                 goal.provenance,
                 # The goal's owner is who created it: only they see it (owners.py).
                 created_by.strip().lower(),
@@ -336,6 +346,8 @@ def update(
         if "status" in fields and fields["status"] != row["status"]:
             if fields["status"] not in GOAL_MOVES.get(row["status"], set()):
                 raise GoalError(f"a {row['status']} goal cannot become {fields['status']}")
+            if fields["status"] == "active" and not row["plan_approved_at"]:
+                raise NoPlan(f"goal {goal_id} has no approved plan, so it cannot start work. Start it to plan it first")
         changed = {k: row[k] for k, v in fields.items() if row[k] != v}
         if owners.for_sysadmin(row) and (locked := sorted(set(changed) & SYSADMIN_SET)):
             raise GoalError(
@@ -369,8 +381,11 @@ def update(
             changed["started_at"] = None
         if fields.get("status") in {"met", "canceled"}:
             sets.append("closed_at = now()")
-        elif fields.get("status") == "active":
+        elif fields.get("status") in ("active", "planning"):
             sets.append("closed_at = NULL")
+        if fields.get("status") == "planning":
+            # A goal reopened or started from before every goal was planned is planned now.
+            sets.append("planned = true")
         cur.execute(
             f"UPDATE planner.goal SET {', '.join(sets)} WHERE id = %s RETURNING {GOAL_COLUMNS}",
             [*values, goal_id],
@@ -814,6 +829,16 @@ def second_base_fix(conn: psycopg.Connection, ref: str) -> bool:
     return found is not None
 
 
+def plan_covers(conn: psycopg.Connection, goal_id: str, ref: str) -> bool:
+    """Whether the goal's approved plan decided on the issue, or on the issue it is a part of. Only then does it
+    become a task (docs/specs/no-plan-no-start.md)."""
+    found = conn.execute(
+        "SELECT 1 FROM planner.issue_link WHERE ref = %s AND goal_id = %s AND planned_at IS NOT NULL",
+        (ref, goal_id),
+    ).fetchone()
+    return found is not None or split_part(conn, goal_id, ref)
+
+
 def split_part(conn: psycopg.Connection, goal_id: str, ref: str) -> bool:
     """Whether the issue is a part one of the goal's issues was split into."""
     found = conn.execute(
@@ -853,6 +878,9 @@ def run_anyway(conn: psycopg.Connection, goal_id: str, ref: str) -> dict:
                 f"{ref} was split into {parts}, which run in its place: running it too would do the same work "
                 "twice. It closes by itself once they are all done, so nothing is needed here"
             )
+        if not plan_covers(conn, goal_id, ref):
+            # No plan, no start: an issue its goal's approved plan never decided on is planned before it runs.
+            raise GoalError(f"{ref} is not in the goal's approved plan. Press Plan again to plan it")
         # What the issue says now is what the operator let run: the next sweep records it (approved_hash).
         cur.execute(
             "UPDATE planner.issue_link SET held_reason = NULL, held_kind = NULL, held_system = NULL, run_anyway = true, approved_hash = NULL "

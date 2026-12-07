@@ -72,6 +72,8 @@ from meta_harness import code_hosts
 from meta_harness.run_service.provenance import COMMENT, Provenance, payload
 from meta_harness import environment
 from meta_harness.planner import (
+    aside,
+    goals,
     outside_api,
     restart_checks_api,
     acts_as_api,
@@ -465,6 +467,14 @@ def create_app(
                     err,
                     extra={"problem": "defect"},
                 )
+            # No plan, no start: an issue that joined after the plan was approved waits for a plan. A goal that
+            # asks nobody plans again now, as the planner presses Plan again for a yolo goal (yolo.py); any
+            # other asks its owner.
+            if result.unplanned and aside.asks_nobody(goal) and goal["status"] == "active":
+                try:
+                    await app.state.press_plan(goal["id"], "replan", plan_review.PLANNER)
+                except (errors.NotNow, planning.PlanError, TrackerError) as err:
+                    result.errors.append(f"the goal could not be planned again for its new issues: {err}")
             return result
 
     name = titler or drafting.title_goal
@@ -1002,12 +1012,16 @@ def create_app(
         return goal
 
     def move_with(goal_id: str, who: str, status: str, origins: set[str]) -> tuple[dict, dict]:
-        """move, returning the fields that changed with their old values, as change_with does."""
-        current = load(goal_id)["status"]
+        """move, returning the fields that changed with their old values, as change_with does. A move to active
+        is a start: a goal with no approved plan goes to planning instead (store.started)."""
+        goal = load(goal_id)
+        current = goal["status"]
         if current not in origins:
             raise errors.NotNow(
                 f"the goal is {current}, so it cannot become {status}. Reload the page to see what it can do now"
             )
+        if status == "active":
+            status = store.started(goal)
         return change_with(goal_id, who, status=status)
 
     drafting.check_settings()
@@ -1904,8 +1918,9 @@ def create_app(
             raise errors.NotNow(
                 f"add a model key first: your keys pay for the goal's model calls. {user_keys_api.ADD_A_KEY}"
             )
-        # A goal with a specification is planned from it, whatever else it takes in.
-        planned = body.modality in store.PLANNED_MODALITIES or body.spec is not None
+        # A goal with a specification is planned from it, whatever else it takes in. Every goal is planned before
+        # its work starts (goals.make); this one plans its issues from its own words.
+        from_text = body.modality in store.PLANNED_MODALITIES or body.spec is not None
         # A goal that plans its own issues needs neither: its plan's issues get a label of the goal's own. Nor
         # does one that takes the issues assigned to the meta-harness in its tracker.
         chosen_tracker = body.tracker or tracker_registry.default()
@@ -1918,12 +1933,12 @@ def create_app(
             )
             body.tracker_settings = {**defaults, **body.tracker_settings}
         assigned = bool(spec and spec.takes_assigned(body.tracker_settings))
-        if chosen_tracker == tracker_registry.OWN.scheme and not planned:
+        if chosen_tracker == tracker_registry.OWN.scheme and not from_text:
             raise errors.YoursToFix(
                 "a goal with no issue tracker has no issues to start from, so it has to be planned from its "
                 "description. Choose to plan it from the description, or choose a tracker for the goal"
             )
-        if not body.label and not body.refs and not planned and not assigned:
+        if not body.label and not body.refs and not from_text and not assigned:
             raise errors.YoursToFix(
                 "a goal needs issues to work on: give it a label, or pick the issues yourself. Where its "
                 "tracker supports it, the goal can also take the issues assigned to Muxxy"
@@ -1942,25 +1957,20 @@ def create_app(
             "auto_merge": body.auto_merge if body.autonomy is None else body.autonomy in store.MERGES_ITSELF,
             "tracker": scheme,
             "tracker_settings": body.tracker_settings or None,
-            # Planned before any task runs: a goal that plans its issues from its description always, and one
-            # that takes existing issues when the planning configuration says every goal is.
-            "planned": planned or planning.plans_every_goal(),
             "source": goal_source(body, assigned),
+            "plan_only": bool(body.plan_only),
         }
-        # Only a goal that is planned can stop at its plan: one that takes its issues as they are has none.
-        fields["plan_only"] = bool(body.plan_only and fields["planned"])
         # One transaction: the goal, its level, its issues and its spec are saved together or not at all, so a
         # save refused for any of them leaves no goal behind (the pool's connections commit each statement).
         with app.state.pool.connection() as conn, conn.transaction():
-            goal = store.create(conn, who, store.NewGoal(**{**fields, "repos": names}))
-            if body.autonomy in ("ask", "yolo"):
-                goal, _ = store.update(conn, goal["id"], autonomy=body.autonomy)
             # An issue an open goal holds is left out, so the rest of the goal is saved; said says so.
             said: list[str] = []
-            held = store.add_refs(conn, goal["id"], pairs, said)
+            goal, held = goals.make(
+                conn, who, store.NewGoal(**{**fields, "repos": names}), pairs, autonomy=body.autonomy, said=said
+            )
             if loaded is not None:
                 specs.save(conn, goal["id"], loaded[0], loaded[1], who)
-            if planned and not goal["label"]:
+            if from_text and not goal["label"]:
                 goal, _ = store.update(conn, goal["id"], label=planning.goal_label(goal))
         # A goal acts as the operator who created it, once they have connected GitHub: its work on GitHub then
         # uses their access. With no connection it uses the GitHub App, as before.
@@ -1970,30 +1980,10 @@ def create_app(
         reviewed = body.adversarial_review
         if reviewed is None:
             reviewed = plan_review.default_for(body.autonomy)
-        if reviewed and goal.get("planned"):
+        if reviewed:
             await asyncio.to_thread(plan_review.set_enabled, goal["id"], True)
             goal["adversarial_review"] = True
-        events.emit(
-            "goal_created",
-            {
-                "goal_id": goal["id"],
-                "title": goal["title"],
-                "statement": goal["statement"],
-                "repos": names,
-                "label": goal["label"],
-                "modality": goal["modality"],
-                "auto_merge": goal["auto_merge"],
-                "strict_issues": goal["strict_issues"],
-                "tracker": goal["tracker"],
-                "tracker_settings": goal["tracker_settings"],
-                "start": body.start,
-            },
-            actor=who,
-        )
-        for ref in held:
-            events.emit("issue_added", {"ref": ref, "goal_id": goal["id"]}, actor=who, tags={"goal_id": goal["id"]})
-        if goal["status"] == "active":
-            passes.once("sweep of one goal", sweep_one(goal))
+        goals.announce(events, goal, held, who)
         if goal["status"] == "planning":
             # Before the answer goes back, so the goal it shows already names its planning task.
             await plan_one(goal, who)
@@ -2455,8 +2445,9 @@ def create_app(
         return {
             "max_parallel": system_max_parallel(),
             "max_sandboxes": ceiling,
-            # Whether a goal that takes existing issues is planned before its tasks run, for the New goal form.
-            "plans_every_goal": planning.plans_every_goal(),
+            # Every goal is planned before its work starts. Kept for a console from before that rule, for one
+            # release (docs/specs/no-plan-no-start.md).
+            "plans_every_goal": True,
             # Where a plan's new tasks go unless the operator says otherwise at approval.
             "track_new_tasks": planning.tracks_new_tasks(),
             # Whether a new goal's plans are reviewed unless its creator says otherwise, by autonomy level.
@@ -2507,11 +2498,7 @@ def create_app(
         saved without starting, sweeps it at once. A goal that plans its own issues, with no approved plan
         yet, goes to planning instead, and its planning task starts."""
         current = load(goal_id)
-        if (
-            (current.get("planned") or current["modality"] in store.PLANNED_MODALITIES)
-            and current["status"] == "paused"
-            and not current["plan_approved_at"]
-        ):
+        if current["status"] == "paused" and store.started(current) == "planning":
             goal, _ = await asyncio.to_thread(move_with, goal_id, who, "planning", {"paused"})
             if not await plan_one(goal, who):
                 where = (
@@ -2587,6 +2574,10 @@ def create_app(
     async def reopen(goal_id: str, who: str = Depends(operator)) -> dict:
         """Make a met or canceled goal active again, and take in its label's open issues at once."""
         goal = await asyncio.to_thread(move, goal_id, who, "active", {"met", "canceled", "active"})
+        if goal["status"] == "planning":
+            # A goal from before every goal was planned is planned first (store.started).
+            await plan_one(goal, who)
+            return await asyncio.to_thread(load, goal_id)
         passes.once("sweep of one goal", sweep_one(goal))
         return goal
 

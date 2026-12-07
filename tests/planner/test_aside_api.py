@@ -56,7 +56,9 @@ def _aside(goal: dict, tasks: Tasks, status: str = "failed", held: str = "") -> 
     with db.connect(autocommit=True) as conn:
         store.save_link(conn, ref, goal["id"], goal["repos"][0], "open", [], task_id or None)
         conn.execute(
-            "UPDATE planner.issue_link SET set_aside = 'why', held_reason = %s WHERE ref = %s", (held or None, ref)
+            # In the goal's approved plan, as an issue becomes a task only when it is.
+            "UPDATE planner.issue_link SET set_aside = 'why', held_reason = %s, planned_at = now() WHERE ref = %s",
+            (held or None, ref),
         )
         if task_id:
             standing.save(conn, task_id, Decision("planner", SET_ASIDE, "every try failed"))
@@ -71,7 +73,9 @@ def _link(ref: str) -> dict:
 def _status(goal: dict, status: str = "") -> str:
     with db.connect(autocommit=True) as conn:
         if status:
-            conn.execute("UPDATE planner.goal SET status = %s WHERE id = %s", (status, goal["id"]))
+            conn.execute(
+                "UPDATE planner.goal SET status = %s, plan_approved_at = now() WHERE id = %s", (status, goal["id"])
+            )
         return store.get(conn, goal["id"])["status"]
 
 

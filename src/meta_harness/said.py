@@ -1115,7 +1115,7 @@ HELD: dict[str, Kind] = {
     "copy": Kind("This issue is the same work as another issue in its goal.", "Remove the copy, or press Run it too."),
     "after_plan": Kind(
         "This issue joined the goal after its plan was approved.",
-        "Press Add to plan, or plan the goal again.",
+        "Press Plan again to take it into the plan.",
     ),
     "split": Kind("This issue was split into smaller issues.", "Its parts do its work, so nothing is needed here."),
     "by_plan": Kind("The plan split this issue into tasks.", "Its parts do its work, so nothing is needed here."),
