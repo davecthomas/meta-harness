@@ -19,7 +19,7 @@ export const GOAL_TABS: GoalTab[] = [
     id: "work",
     label: "Work",
     component: WorkTab,
-    needs: ["merge", "review", "settle_review", "retry", "open_task", "split_or_run", "edit_issue", "read_then_run", "remove_or_run", "plan_or_run", "open_issue", "choose_issues", "fix_base"],
+    needs: ["merge", "review", "settle_review", "retry", "open_task", "split_or_run", "edit_issue", "read_then_run", "remove_or_run", "plan_or_run", "do_step", "open_issue", "choose_issues", "fix_base"],
     needAt: "goal-issues",
   },
   { id: "spend", label: "Spend", component: SpendTab, needs: ["raise_budget"], needAt: "goal-budget" },

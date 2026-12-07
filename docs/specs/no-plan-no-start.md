@@ -109,16 +109,23 @@ status `active`, or makes a task for a goal.
 ### Work only a person can do
 
 - **The planner's decision.** `leave_out` gains a reason: no change to the repository can do the work. The
-  reason starts "Needs a person:" and says the step, as "Already done:" does now.
-- **What the person gets.** The issue gets a comment with the step, through `outbound.prepare`. The Plan page
-  lists it under **Yours to do**. Needs you gets one item for it, with the step and the buttons **Open the
-  issue** and **Done**. It is a new action in `planner/actions.py`.
+  reason starts "Needs a person:" and says the step, as "Already done:" does now. The decision may name where
+  the step is done: a settings page (`config:<kind>`) or the GitHub App (`github_app`). Any other place is
+  dropped: a plan's words can come from an issue anyone wrote, so an address is never taken from one. A plan
+  that names no step cannot be approved.
+- **The issue stays the goal's, held.** It is held with the kind `person`, never run, split or decided on again
+  by Plan again, so the goal shows it until it is done. Removed and added back, it is planned again from
+  nothing. The issue gets a comment with the step once, through `outbound.prepare`.
+- **One click.** Needs you gets one item for it (`do_step` in `planner/actions.py`). Its first button opens the
+  place the step is done, when the plan named one, else the issue. Its second, **Done**, closes the issue as
+  done. An issue closed in its tracker clears the item too, at the next sweep.
 - **A plan with nothing to build.** A plan whose every issue needs a person is valid. Approving it ends the
-  goal as canceled, with that reason shown.
-- **System health.** When the plan of a System health goal leaves its issue out for a person, System health
-  sets the problem's kind to `setup`, the way a sysadmin's choice of kind is kept (`kind_chosen`). The card
-  shows the planner's step. The issue closes with the step as its comment. No goal starts on the problem
-  again.
+  goal as met once those issues close, and at YOLO Muxxy approves it as it approves any plan: only a safety or
+  budget decision waits for a person.
+- **System health.** When the plan of the goal started on a System health problem leaves its issue for a
+  person, the problem's kind becomes `setup`, kept as a sysadmin's choice is (`kind_chosen`, by `planner`), and
+  it takes the plan's fix place when it names none. Its card's first button opens that place, and no goal starts
+  on it again. A kind a sysadmin chose stands, and a sysadmin may choose again.
 - **The coding run.** The task prompt gains a rule: when no change to the repository can do the task, change
   no file and say the step a person takes. The check of a run that changed nothing gains a verdict for it.
   The task then closes with no pull request, as an already-done task does, and its issue is handled as one

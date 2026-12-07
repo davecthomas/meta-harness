@@ -15,7 +15,8 @@ from datetime import datetime, timedelta
 
 from meta_harness import github_user, outside
 from meta_harness import said as plain_words
-from meta_harness.planner import aside, plans, ready, splits, yolo
+from meta_harness.health import destination
+from meta_harness.planner import aside, person_steps, plans, ready, splits, yolo
 from meta_harness import code_hosts
 from meta_harness.supervisor import failures, moves
 from meta_harness.supervisor.goals import COUNTS_AS
@@ -35,6 +36,7 @@ STATE_ACTIONS = (
     "read_then_run",
     "remove_or_run",
     "plan_or_run",
+    "do_step",
 )
 # What lifts each kind of hold (failures.HOLDS): the action a need about an issue it holds offers. Empty for a hold
 # no person's answer lifts, which asks nothing: one that waits on a system outside Muxxy, and one whose parts do
@@ -57,6 +59,8 @@ LIFTS = {
     "after_plan": "plan_or_run",
     "split": "",
     "by_plan": "",
+    # Work only a person can do: the place it is done in, else the issue.
+    "person": "do_step",
 }
 # The lifts one need answers for every issue the hold holds, asked once and naming them (for_scopes), and what
 # an issue asks of its own when no such need names it: a refusal the connection's scopes do not explain is lifted by
@@ -72,6 +76,8 @@ LIFT_BUTTONS = {
     "remove_or_run": ("remove_issue", "run_anyway"),
     # No plan, no start: an issue the approved plan does not cover runs only once a plan takes it in.
     "plan_or_run": ("replan",),
+    # The place the step is done in first, when the plan named one: one click does it (person_steps.py).
+    "do_step": ("open_fix", "step_done", "open_issue"),
     "grant_github": (),
     "open_issue": ("open_issue",),
     "": (),
@@ -137,6 +143,8 @@ def held_view(link: dict) -> dict:
         # What its run_anyway button says (RUN_LABELS).
         "run_label": run_label(kind) if held else None,
         "held_said": plain_words.held_served(link.get("held_reason"), kind) if held else None,
+        # Where a person's step is done, as System health's setup card draws it (health/destination.py).
+        "held_fix": destination.button(link.get("held_fix_at")) if kind == person_steps.HOLD else None,
     }
 
 
@@ -1174,6 +1182,7 @@ ASKS = {
     "read_then_run": "Read the issue, then run it",
     "remove_or_run": "Remove the copy or run it",
     "plan_or_run": "Plan the goal again to take it in",
+    "do_step": "Do a step only a person can do",
     "raise_budget": "Raise the budget",
     "review": "Review the changes",
     "open_issue": "Open the issue",
@@ -1323,6 +1332,9 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         after = f" after opening {pr}" if pr else ""
         why = _plain((task or {}).get("status_reason"))
         return f"{name} failed{after}{': ' + why if why else ''}. Retry runs it again."
+    if action == "do_step":
+        step = str((link or {}).get("held_reason") or "").removeprefix(person_steps.PREFIX).strip()
+        return f"{name} needs a step only a person can take{': ' + step if step else '.'}"
     held_open = action == UNKNOWN_LIFT and not (link or {}).get("refused_reason") and (link or {}).get("held_reason")
     if action in ("split_or_run", "edit_issue", "read_then_run", "remove_or_run", "plan_or_run") or held_open:
         why = _held_said((link or {}).get("held_reason"))
@@ -1362,7 +1374,15 @@ _ANSWERS = {
     "review": ("merge", "settle_review", "review"),
     "open_task": ("retry", "settle_review", "merge", "open_task"),
     "raise_budget": ("raise_budget",),
-    "open_issue": ("split_or_run", "edit_issue", "read_then_run", "remove_or_run", "plan_or_run", "open_issue"),
+    "open_issue": (
+        "split_or_run",
+        "edit_issue",
+        "read_then_run",
+        "remove_or_run",
+        "plan_or_run",
+        "do_step",
+        "open_issue",
+    ),  # fmt: skip
 }
 MAX_SUGGESTED = 2
 

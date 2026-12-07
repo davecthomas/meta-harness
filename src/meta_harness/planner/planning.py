@@ -23,7 +23,8 @@ from meta_harness import outbound
 from meta_harness import db, overrides
 from meta_harness.config import kinds as config_kinds
 from meta_harness.config import store as config_store
-from meta_harness.planner import voice
+from meta_harness.health import store as health_store
+from meta_harness.planner import person_steps, voice
 from meta_harness.trackers.base import TrackerError
 from meta_harness.planner import (
     assignees,
@@ -199,6 +200,11 @@ def prompt(
         "  files or the commit that hold it.",
         "- For work the goal or its specification asks for, write no task, and add a gap that starts",
         "  'Already done:' and says what is there and where.",
+        "- For an issue whose work no change to the repository can do (granting a permission, changing a",
+        "  setting, a decision only a person can make), decide leave_out, with a reason that starts",
+        f"  '{person_steps.PREFIX}' and says the step in one sentence. When the step is done in one place, end the",
+        "  reason with 'Where: ' and the place: github_app (the GitHub App's permissions) or config:<kind> (a",
+        "  Muxxy settings page). Plan no task for it.",
         "- Two issues that ask for the same change are one piece of work: keep one and leave the other out, with",
         "  a reason that starts 'Same work as' and names the one kept.",
         "Work that is partly there is planned for the part that is missing, and the task says what exists.",
@@ -946,7 +952,14 @@ async def approve(
             plans.set_tracked(conn, goal["id"], plan["version"], tracked)
             for item in plan.get("items") or []:
                 ref, repo = item["ref"], repo_of.get(item["ref"]) or goal["repos"][0]
-                if item["decision"] == plans.LEAVE_OUT:
+                if item["decision"] == plans.LEAVE_OUT and person_steps.wanted(item["reason"]):
+                    step, fix_at = person_steps.step(item["reason"])
+                    held = f"{person_steps.PREFIX} {step}"
+                    # Its readers are told the step as any held issue's are told why (tracker_replies.py).
+                    if store.plan_for_person(conn, goal["id"], ref, repo, held, fix_at):
+                        # The goal's own System health problem is setup from now on: no fix starts on it.
+                        health_store.left_for_person(conn, ref, goal["id"], fix_at)
+                elif item["decision"] == plans.LEAVE_OUT:
                     store.plan_leave_out(conn, goal["id"], ref, repo)
                 elif item["decision"] == plans.SPLIT:
                     into = [created[d] for d in item["replaced_by"] if d in created]

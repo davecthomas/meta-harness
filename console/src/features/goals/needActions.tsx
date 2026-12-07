@@ -202,7 +202,7 @@ export type NeedAction =
   | "approve_plan" | "accept_fix" | "merge" | "review" | "open_task" | "raise_budget" | "open_issue" | "fix_setting" | "fix_problem" | "check_events" | "check_health" | "file_health_issue" | "start_health_goal" | "fix_task_policy"
   | "settle_review" | "retry" | "split_or_run" | "fix_plan" | "answer_plan" | "fix_base" | "choose_issues" | "grant_github"
   // What lifts each other kind of hold on an issue (planner/actions.py LIFTS).
-  | "edit_issue" | "read_then_run" | "remove_or_run" | "plan_or_run";
+  | "edit_issue" | "read_then_run" | "remove_or_run" | "plan_or_run" | "do_step";
 // changes: for accept_fix, what the planner's fix changes in the plan, a line each.
 // changes: a fix's changes as a count for each kind. fixes: why the fix was drafted, each gap with what settles it.
 // rerun, link: for fix_base, whether its failed checks can be run again, and the page of the first one.
@@ -321,7 +321,8 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
     case "edit_issue":
     case "read_then_run":
     case "remove_or_run":
-    case "plan_or_run": {
+    case "plan_or_run":
+    case "do_step": {
       const issues = <Button size="xs" variant="default" onClick={send(SHOW_ISSUES)}>Show the goal's issues</Button>;
       return need.ref ? <HeldIssueAction goalId={goalId} issueRef={need.ref} action={action} label={label} fallback={issues} onDone={onDone} /> : issues;
     }

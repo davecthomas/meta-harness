@@ -88,6 +88,7 @@ from meta_harness.config import store as config_store
 from meta_harness.events.client import stable_event_id
 from meta_harness.trackers.base import TrackerError
 from meta_harness.planner import (
+    person_steps,
     aside,
     budget_api,
     copies,
@@ -489,6 +490,10 @@ async def _take_in_one(
         if not await asyncio.to_thread(_release_from_ended_goal, issue.ref):
             return
         existing = None
+    if existing and existing.get("held_kind") == person_steps.HOLD and not existing["task_id"]:
+        # The plan left it for a person: it stays held with their step until they close it.
+        result.held.append(issue.ref)
+        return
     # An outsider's issue an operator let run is run as they read it. Its author can edit it afterwards: then
     # it waits to be read again, and no task is made, made over or split from the new text.
     if existing and not await still_as_read(issue, existing):

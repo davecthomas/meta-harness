@@ -72,6 +72,7 @@ from meta_harness import code_hosts
 from meta_harness.run_service.provenance import COMMENT, Provenance, payload
 from meta_harness import environment
 from meta_harness.planner import (
+    person_steps,
     aside,
     goals,
     outside_api,
@@ -550,6 +551,8 @@ def create_app(
         # its issues.
         tasked = {link["ref"] for link in links if link["task_id"]} if goal.get("plan_approved_at") else set()
         under_way = removed | tasked | {link["ref"] for link in links if link.get("split_into") is not None}
+        # Nor one an earlier plan left for a person: its step stands until a person does it or removes the issue.
+        under_way |= {link["ref"] for link in links if link.get("held_kind") == person_steps.HOLD}
         # An outsider's issue an operator has read: picked by ref, or run anyway.
         approved = {link["ref"]: link for link in links if link.get("picked") or link.get("run_anyway")}
         # And it still says what it said then: one its author changed since waits to be read again.

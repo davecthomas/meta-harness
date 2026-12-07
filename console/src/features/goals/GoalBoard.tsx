@@ -75,7 +75,7 @@ export function layout(issues: IssueProgress[]): { column: Map<string, Column>; 
 
 
 // The needs about an issue's hold that the card's own actions answer (planner/actions.py LIFTS).
-const HOLD_ACTIONS = new Set<string>(["split_or_run", "edit_issue", "read_then_run", "remove_or_run", "plan_or_run", "open_issue"]);
+const HOLD_ACTIONS = new Set<string>(["split_or_run", "edit_issue", "read_then_run", "remove_or_run", "plan_or_run", "do_step", "open_issue"]);
 
 // events: the steps the issue's task has recorded, for what it is doing now.
 // fix: Fix with AI on a card the sizing marks, for the goal named; onFixed gets the sizing an accept recorded.

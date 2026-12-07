@@ -250,6 +250,20 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
   const buttons = offers && !(sizing && muxxy?.splitting);
   const url = issueUrl(props.issue.ref);
 
+  // A step only a person can take, done: its issue closes as done, and the goal goes on.
+  async function stepDone() {
+    setRunning(true);
+    try {
+      await api.closeRemovedIssue(props.goalId, props.issue.ref);
+      setError(null);
+      props.onChanged();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setRunning(false);
+    }
+  }
+
   async function runAnyway() {
     setRunning(true);
     try {
@@ -271,6 +285,21 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
       {buttons && sizing && muxxy && <Text size="xs" c="dimmed" data-testid="muxxy-split-late">{muxxy.says}</Text>}
       {buttons && allowed.size > 0 && (
         <Group gap={6}>
+          {allowed.has("open_fix") && props.issue.held_fix?.to && (
+            <Button size="compact-xs" variant="filled" color="teal" component={Link} to={props.issue.held_fix.to}>
+              {props.issue.held_fix.label}
+            </Button>
+          )}
+          {allowed.has("open_fix") && props.issue.held_fix?.href && (
+            <Button size="compact-xs" variant="filled" color="teal" component="a" href={props.issue.held_fix.href} target="_blank" rel="noreferrer">
+              {props.issue.held_fix.label}
+            </Button>
+          )}
+          {allowed.has("step_done") && (
+            <Button size="compact-xs" variant="default" loading={running} onClick={() => void stepDone()}>
+              Done
+            </Button>
+          )}
           {allowed.has("open_issue") && url && (
             <Button size="compact-xs" variant="default" component="a" href={url} target="_blank" rel="noreferrer">
               Open the issue

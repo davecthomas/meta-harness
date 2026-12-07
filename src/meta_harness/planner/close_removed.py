@@ -7,24 +7,35 @@ who removed it from which goal.
 
     POST /v1/goals/{id}/issues/{ref}/close    close an issue the goal held and let go; 409 for one it still holds
 
-Only an issue the goal removed can be closed here: one it still holds is its work, and is removed first.
+Only an issue the goal removed can be closed here: one it still holds is its work, and is removed first. The
+exception is an issue the plan left for a person (person_steps.py): its Done button closes it here as done, and
+the goal goes on to met once nothing else is left.
 """
 
 from meta_harness import errors
 import asyncio
+import logging
 from typing import Any, Callable
 
 from fastapi import Depends, FastAPI
 
 from meta_harness import db, outbound
-from meta_harness.planner import store
+from meta_harness.planner import person_steps, store
+from meta_harness.trackers.base import DONE
 from meta_harness.run_service.provenance import COMMENT, Provenance
 from meta_harness.trackers.base import TrackerError
+
+log = logging.getLogger(__name__)
 
 
 def reason(who: str, goal: dict) -> str:
     """Why the issue closed, in its closing comment."""
     return f"Closed as won't do: {who} removed this issue from the goal {goal.get('title') or goal['id']}."
+
+
+def done(who: str) -> str:
+    """Why an issue left for a person closed, in its closing comment."""
+    return f"Closed as done: {who} took the step only a person can take."
 
 
 def _link(ref: str) -> dict | None:
@@ -35,6 +46,31 @@ def _link(ref: str) -> dict | None:
 def _closed(ref: str) -> None:
     with db.session(autocommit=True) as conn:
         store.set_link_state(conn, ref, "closed")
+
+
+async def _step_done(found: Any, ref: str, goal_id: str, who: str) -> dict:
+    """Close an issue left for a person as done, then say who took the step. Closed first, so a tracker that
+    cannot close it leaves no comment saying it did."""
+    try:
+        closed = await found.set_status(ref, DONE)
+    except (TrackerError, ValueError) as err:
+        raise errors.OutsideError(f"{ref} is still open: {err}. Close it in its tracker") from err
+    if not closed:
+        raise errors.OutsideError(f"{ref} could not be closed as done here. Close it in its tracker")
+    await asyncio.to_thread(_closed, ref)
+    try:
+        text = await outbound.for_tracker(
+            done(who), ref, outbound.COMMENT, outbound.FIXED, provenance=Provenance(COMMENT, goal=goal_id)
+        )
+        post = getattr(found, "post", None)
+        if post is None:
+            await found.comment(ref, text)
+        else:
+            await post(ref, text, progress=False)
+    # Closed either way: the comment only says who took the step.
+    except (TrackerError, ValueError) as err:
+        log.warning("closed %s as done but could not say who took the step: %s", ref, err, extra={"problem": "outside"})
+    return {"ref": ref, "closed": True}
 
 
 def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], dict], tracker: Any) -> None:
@@ -52,12 +88,21 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
             raise errors.NotThere(
                 f"{ref} was never one of this goal's issues. Reload the page to see the issues it has"
             )
-        if not link.get("dropped"):
+        stepped = link.get("held_kind") == person_steps.HOLD and not link.get("dropped")
+        if not link.get("dropped") and not stepped:
             raise errors.NotNow(f"{ref} is still one of this goal's issues. Remove it from the goal, then close it")
         found = goal_tracker(tracker, goal)
+        if stepped and link["state"] != "open":
+            return {"ref": ref, "closed": False}
+        if stepped:
+            return await _step_done(found, ref, goal_id, who)
         try:
             text = await outbound.for_tracker(
-                reason(who, goal), ref, outbound.COMMENT, outbound.FIXED, provenance=Provenance(COMMENT, goal=goal_id)
+                reason(who, goal),
+                ref,
+                outbound.COMMENT,
+                outbound.FIXED,
+                provenance=Provenance(COMMENT, goal=goal_id),
             )
             post = getattr(found, "post", None)
             if post is None:

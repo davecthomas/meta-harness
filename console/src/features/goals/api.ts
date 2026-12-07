@@ -265,6 +265,8 @@ export interface IssueProgress {
   lifted_by?: string | null;
   held_buttons?: HeldButton[];
   held_said?: Served | null;
+  // Where a step only a person can take is done, as System health's setup card draws it: a console path or a page.
+  held_fix?: { label: string; to?: string; href?: string } | null;
   // What its run_anyway button says, named by the planner from its hold (planner/actions.py, RUN_LABELS).
   run_label?: string | null;
   // The status it is in, the one its project needs, what the goal's owner chose for it, and whether it stays
@@ -310,7 +312,8 @@ export interface IssueProgress {
 }
 
 // A button a held issue's card may draw: the planner lists the ones its hold allows (actions.LIFT_BUTTONS).
-export type HeldButton = "split" | "run_anyway" | "open_issue" | "remove_issue" | "replan";
+// open_fix: the place a step only a person can take is done in (held_fix). step_done: closes that issue as done.
+export type HeldButton = "split" | "run_anyway" | "open_issue" | "remove_issue" | "replan" | "open_fix" | "step_done";
 
 export type BoardColumn = "queued" | "running" | "review" | "done" | "attention" | "stopped";
 
