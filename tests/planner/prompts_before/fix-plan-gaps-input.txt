@@ -1,0 +1,15 @@
+--- plan ---
+{
+ "summary": "Two tasks.",
+ "gaps": [
+  "Who owns $ costs?"
+ ],
+ "new_tasks": [
+  {
+   "id": "d1",
+   "title": "A",
+   "waits_on": []
+  }
+ ]
+}
+--- end of plan ---

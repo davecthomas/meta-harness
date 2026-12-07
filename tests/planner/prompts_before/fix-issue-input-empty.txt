@@ -1,0 +1,14 @@
+Draft these parts of the issue:
+
+--- issue ---
+# Empty
+(none)
+--- end of issue ---
+
+--- repo ---
+{
+ "repo": "o/api",
+ "paths_known_in_repo": [],
+ "repo_default_checks": []
+}
+--- end of repo ---

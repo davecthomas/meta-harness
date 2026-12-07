@@ -1,0 +1,21 @@
+Draft these parts of the issue:
+- acceptance_checks: missing
+- paths: doubted: it names no file
+
+--- issue ---
+# Export button
+Add a butt [cut]
+--- end of issue ---
+
+--- repo ---
+{
+ "repo": "o/web",
+ "paths_known_in_repo": [
+  "src/app.py",
+  "tests/"
+ ],
+ "repo_default_checks": [
+  "uv run pytest -q"
+ ]
+}
+--- end of repo ---

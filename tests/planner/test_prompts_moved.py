@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from meta_harness import prompts
-from meta_harness.planner import drafting, sizing, spec_draft, specs
+from meta_harness.planner import drafting, enrich, fix_issue, planning, sizing, spec_draft, specs, splits, voice
 from meta_harness.tasks import store as task_store
 
 from . import prompt_cases as c
@@ -31,6 +31,16 @@ CASES: dict[str, Callable[[], prompts.Prompt]] = {
     "draft-goal-from-spec": lambda: prompts.render("draft-goal-from-spec"),
     "draft-goal-from-spec-input": lambda: spec_draft.prompt("exports.md", c.SPEC_TEXT),
     "draft-goal-from-spec-input-cut": lambda: spec_draft.prompt("big.md", "y" * 200),
+    "split-issue": splits.draft_prompt,
+    "split-issue-input": lambda: prompts.render("split-issue-input", issue=json.dumps(c.SPLIT_SHOWN, indent=1)),
+    "fix-plan-gaps": lambda: prompts.render("fix-plan-gaps", voice=voice.instructions(planning.settings(), "update")),
+    "fix-plan-gaps-input": lambda: prompts.render("fix-plan-gaps-input", plan=json.dumps(c.PLAN, indent=1)),
+    "improve-goal": lambda: prompts.render("improve-goal"),
+    "improve-goal-input": lambda: enrich.prompt(c.KNOWN, 1),
+    "improve-goal-input-empty": lambda: enrich.prompt(enrich.Known(statement=""), 5),
+    "fix-issue": lambda: prompts.render("fix-issue"),
+    "fix-issue-input": lambda: fix_issue.fix_prompt(c.ISSUE, c.PARTS, c.PATHS, c.CHECKS, 10),
+    "fix-issue-input-empty": lambda: fix_issue.fix_prompt(c.EMPTY, {}, [], [], 4000),
 }
 
 

@@ -1,0 +1,11 @@
+--- issue ---
+{
+ "ref": "o/web#7",
+ "title": "Export",
+ "body": "Costs $5.",
+ "suggested_titles": [
+  "A",
+  "B"
+ ]
+}
+--- end of issue ---
