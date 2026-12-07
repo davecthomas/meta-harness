@@ -32,7 +32,7 @@ from typing import Any
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import db, outbound, prompts, said
+from meta_harness import db, goal_repos, outbound, prompts, said
 from meta_harness.config import skills as shipped_skills
 from meta_harness.config import store as config_store
 from meta_harness.planner import planning, plans, specs
@@ -183,7 +183,7 @@ def prompt(goal: dict, plan: dict, spec: dict | None, earlier: list[dict[str, An
         skill=skill_text(),
         title=goal.get("title") or "",
         statement=goal["statement"],
-        repo=goal["repos"][0],
+        repo=goal_repos.run_repos(goal["repos"])[0],
         repos=", ".join(goal["repos"]),
         spec=_block(shown),
         version=str(plan["version"]),
@@ -514,7 +514,7 @@ async def maybe_start(
             # follows a review of this version that did not finish is a task of its own, named for that one.
             external_ref=f"plan-review{'-asked' if person else ''}:{goal['id']}:{plan['version']}"
             + (f":after-{row['task_id']}" if row and row.get("task_id") else ""),
-            repo=goal["repos"][0],
+            repo=goal_repos.run_repos(goal["repos"])[0],
             task_type="plan",
             priority=goal["priority"],
             title=f"Review the plan: {goal.get('title') or goal['statement']}"[:300],

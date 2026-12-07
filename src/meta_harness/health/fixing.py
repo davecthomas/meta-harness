@@ -17,7 +17,7 @@ from typing import Any, Callable
 import psycopg
 from psycopg.rows import dict_row
 
-from meta_harness import db, outside, owners
+from meta_harness import db, goal_repos, outside, owners
 from meta_harness.health import filing, goals, rules, store, verifying
 from meta_harness.health import settings as health_settings
 from meta_harness.planner import store as planner_store
@@ -156,14 +156,14 @@ def close_out(now: datetime | None = None, events: Any = None) -> list[str]:
             "AND (g.id IS NULL OR NOT g.status = ANY(%s)) ORDER BY h.signature",
             (rules.FIXING, list(planner_store.OPEN_GOAL_STATUSES)),
         ).fetchall()
-    for signature, goal_id, status, goal_repos in ended:
+    for signature, goal_id, status, repos in ended:
         signature, goal_id = str(signature), str(goal_id or "")
         if status == "met":
             if events is None:
                 continue
             try:
                 # The merge in the repo the goal fixes: its first, the System health setting's.
-                merge = verifying.merge_of(events, goal_id, str((goal_repos or [""])[0]))
+                merge = verifying.merge_of(events, goal_id, goal_repos.item_repo(repos or []))
             except Exception as err:  # noqa: BLE001 - the next pass reads the goal's merges again
                 # The event service's reads retry, and one still failing is its outage, named for the outage
                 # rules (outside.py), which no issue on the tracker could fix.

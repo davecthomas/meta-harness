@@ -21,7 +21,7 @@ import re
 from typing import Any, Protocol
 
 from meta_harness import outbound
-from meta_harness import db, overrides, prompts
+from meta_harness import db, goal_repos, overrides, prompts
 from meta_harness.config import kinds as config_kinds
 from meta_harness.config import store as config_store
 from meta_harness.health import store as health_store
@@ -222,7 +222,7 @@ def filled(
         title=goal.get("title") or "",
         statement=goal["statement"],
         repos=", ".join(goal["repos"]),
-        first_repo=goal["repos"][0],
+        first_repo=goal_repos.run_repos(goal["repos"])[0],
         spec=specs.prompt_block(spec, int(config.get("spec_chars", specs.PROMPT_CHARS))) if spec else "",
         stuck=stuck_causes.block(stuck or []),
         issues=_issues(issues or [], bool(spec), config) + "\n\n",
@@ -391,7 +391,7 @@ async def start(
             tasks.create,
             # One planning task per plan asked for: a retry of this call finds the same task.
             external_ref=external_ref or f"plan:{goal['id']}:{number}:{len(note or '')}",
-            repo=goal["repos"][0],
+            repo=goal_repos.run_repos(goal["repos"])[0],
             task_type="plan",
             priority=goal["priority"],
             title=f"Plan: {goal.get('title') or goal['statement']}"[:300],
@@ -963,7 +963,7 @@ async def approve(
         with db.session(autocommit=True) as conn:
             plans.set_tracked(conn, goal["id"], plan["version"], tracked)
             for item in plan.get("items") or []:
-                ref, repo = item["ref"], repo_of.get(item["ref"]) or goal["repos"][0]
+                ref, repo = item["ref"], goal_repos.item_repo(goal["repos"], repo_of.get(item["ref"]))
                 if item["decision"] == plans.LEAVE_OUT and person_steps.wanted(item["reason"]):
                     step, fix_at = person_steps.step(item["reason"])
                     held = f"{person_steps.PREFIX} {step}"

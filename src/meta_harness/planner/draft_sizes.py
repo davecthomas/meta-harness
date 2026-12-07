@@ -14,6 +14,7 @@ import logging
 import re
 from typing import Any
 
+from meta_harness import goal_repos
 from meta_harness.events.client import stable_event_id
 from meta_harness.planner import copies, sizing
 from meta_harness.planner.tracker import Issue, acceptance_checks, issue_paths
@@ -75,7 +76,7 @@ async def findings(goal: dict, drafts: list[dict[str, Any]], sizer: sizing.Sizer
         body = draft.get("body") or ""
         issue = Issue(
             ref=f"draft:{goal['id']}:{draft['draft_id']}",
-            repo=draft.get("repo") or goal["repos"][0],
+            repo=goal_repos.item_repo(goal["repos"], draft.get("repo")),
             number=0,
             title=draft.get("title") or draft["draft_id"],
             body=body,

@@ -45,7 +45,7 @@ from typing import Any
 
 import httpx
 
-from meta_harness import passes
+from meta_harness import goal_repos, passes
 from meta_harness import outbound
 from meta_harness import remote
 from meta_harness.issue_text import acceptance_checks, issue_paths
@@ -230,7 +230,7 @@ def repo_for(repos: tuple[str, ...], body: str, labels: list[str]) -> str:
     """Which of the goal's repos the issue's work is done in: the one repo of a goal that has one; else the one
     its `Repo:` line or `repo:` label names, by owner/name or by name alone. "" when it names none of them."""
     if len(repos) == 1:
-        return repos[0]
+        return goal_repos.item_repo(repos)
     named = REPO_LINE.findall(body or "") + [m[1] for label in labels if (m := REPO_LABEL.match(label))]
     for name in named:
         found = [r for r in repos if name.lower() in (r.lower(), r.lower().split("/")[-1])]
@@ -375,7 +375,7 @@ class JiraTracker:
             raise ValueError(str(err)) from err
         if key.rsplit("-", 1)[0] != project:
             raise ValueError(f"{key} is not in {project}, the goal's Jira project")
-        return self.source.repos[0]
+        return goal_repos.item_repo(self.source.repos)
 
     async def _call(self, method: str, path: str, **kwargs: Any) -> Any:
         site = self._site()
@@ -559,7 +559,9 @@ class JiraTracker:
         return self._for_repo(self._assigned, repo)
 
     def _for_repo(self, issues: list[Issue], repo: str) -> list[Issue]:
-        first = bool(self.source and self.source.repos and self.source.repos[0].lower() == repo.lower())
+        first = bool(
+            self.source and self.source.repos and goal_repos.item_repo(self.source.repos).lower() == repo.lower()
+        )
         return [i for i in issues if i.repo.lower() == repo.lower() or (first and not i.repo)]
 
     async def _search(self, also: str) -> list[Issue]:

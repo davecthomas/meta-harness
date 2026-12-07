@@ -37,7 +37,7 @@ import httpx
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
-from meta_harness import charter, db, outbound
+from meta_harness import charter, db, goal_repos, outbound
 from meta_harness import prompts
 from meta_harness.costs import model_source
 from meta_harness.costs import store as costs_store
@@ -270,7 +270,7 @@ def costs_of(proposal: Proposal, goal: dict | None, repos: list[str], who: str) 
         item=PLANNING,
         usd=_usd(proposal.usd_cost),
         goal_id=goal.get("id") or "",
-        repo=(goal.get("repos") or repos or [""])[0],
+        repo=goal_repos.item_repo(goal.get("repos") or repos or []),
         model=model,
         engine=engine,
         operator=goal.get("created_by") or who,
