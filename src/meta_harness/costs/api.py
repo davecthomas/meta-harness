@@ -53,20 +53,24 @@ OUTCOMES = ("merged", "closed", "open", "none")
 # A cloud read that fails the same way again is warned of at most this often; store.failed records every one.
 # While the billing export has no table yet, each harvest fails the same way, so this is how often it is said.
 REPEAT_WARNING_SECONDS = 3600.0
+# A billing export with no table yet is a setup step for the sysadmin, not a fault: said once a day.
+SETUP_WARNING_SECONDS = 86400.0
 _clock = time.monotonic
 # A source's last warned error and when, by the clock, for harvests that are given no record of their own.
 _warned: dict[str, tuple[str, float]] = {}
 _warned_lock = threading.Lock()
 
 
-def _warn_now(source: str, error: str, warned: dict[str, tuple[str, float]], now: float) -> bool:
+def _warn_now(
+    source: str, error: str, warned: dict[str, tuple[str, float]], now: float, repeat: float | None = None
+) -> bool:
     """Whether a cloud harvest failure is logged as a warning: the first time, and then at most once an hour
-    while the same error repeats. Every other source's failure is always warned of."""
+    (or every repeat seconds, when given) while the same error repeats. Every other source's failure is always warned of."""
     if source != cloud_source.SOURCE:
         return True
     with _warned_lock:
         last = warned.get(source)
-        if last and last[0] == error and now - last[1] < REPEAT_WARNING_SECONDS:
+        if last and last[0] == error and now - last[1] < (REPEAT_WARNING_SECONDS if repeat is None else repeat):
             return False
         warned[source] = (error, now)
         return True
@@ -123,8 +127,9 @@ def harvest_all(
                 with _warned_lock:
                     warned.pop(source, None)
             except Exception as err:  # noqa: BLE001 - one source's failure is its own
-                warn = _warn_now(source, str(err), warned, clock())
-                if warn and isinstance(err, cloud_source.NoExportTable):
+                setup = isinstance(err, cloud_source.NoExportTable)
+                warn = _warn_now(source, str(err), warned, clock(), SETUP_WARNING_SECONDS if setup else None)
+                if warn and setup:
                     # A billing export with no table yet is the sysadmin's to set up (docs/technical-design.md).
                     # Its own words, so it is its own problem: one line for both marks let a later failure of
                     # another kind unmark it.
