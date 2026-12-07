@@ -643,8 +643,8 @@ async def write(goal: dict, tasks: Any, events: Any, writer: Writer | None = Non
     passed = await _checked(written)
     saved = await asyncio.to_thread(_save, goal["id"], state, written, (plan or {}).get("version"))
     payload = {"goal_id": goal["id"], "number": saved["number"], "model": written.model, "usd_cost": written.usd_cost}
-    # Only a pass that found something is recorded: a clean update's event stays as it was.
-    if passed and (passed["findings"] or passed["reasons"]):
+    # Only a pass that did something is recorded: a clean update's event stays as it was.
+    if writing.worth_recording(passed):
         payload["writing"] = passed
     events.emit(
         "goal_update_written",

@@ -145,6 +145,13 @@ def record(kind: str, outcomes: list[Outcome | None], **extra: Any) -> dict[str,
     }
 
 
+def worth_recording(record: dict[str, Any] | None) -> bool:
+    """Whether a pass's record (`record`) goes on the event of what it cleaned: it found something, rewrote
+    something or failed. The plain-language skill runs no scanner, so its findings are always 0: a pass is
+    judged by what it did, never by the scanner alone."""
+    return bool(record and (record["findings"] or record["rewritten"] or record["reasons"]))
+
+
 @cache
 def _filed() -> dict[str, Any]:
     return json.loads(CONFIG_PATH.read_text(encoding="utf-8"))["writing_pass"]
