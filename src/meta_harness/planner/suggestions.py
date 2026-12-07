@@ -29,6 +29,7 @@ from psycopg.types.json import Jsonb
 
 from meta_harness import db
 from meta_harness import charter
+from meta_harness import outbound
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import planning, plans, split_rule, updates, voice
 from meta_harness import errors
@@ -135,6 +136,9 @@ async def assess(
         for f in data.get("fixes") or []
         if str(f.get("change") or "").strip() and str(f.get("gap") or "").strip() in gaps
     ]
+    # The gap is the plan's own, matched by its words; the change is the model's, and the operator reads it.
+    changes = await outbound.plain([f["change"] for f in fixes])
+    fixes = [{**f, "change": str(c).strip() or f["change"]} for f, c in zip(fixes, changes, strict=True)]
     return fixes, model, str(result.get("usd_cost") or "0")
 
 

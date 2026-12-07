@@ -15,7 +15,7 @@ GH_TOKEN = "ghp_" + "a1B2" * 9
 
 @pytest.fixture(autouse=True)
 def no_pass(monkeypatch):
-    async def check_all(texts, transport=None):
+    async def check_all(texts, transport=None, **how):
         return [None for _ in texts]
 
     monkeypatch.setattr(writing, "check_all", check_all)

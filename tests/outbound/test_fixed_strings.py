@@ -38,6 +38,8 @@ MODEL_FACING: dict[str, set[str]] = {
     "run_service/guidance.py": {"PREAMBLE", "ADD", "write_ask", "_framed"},
     # The lessons model's instructions.
     "planner/lessons.py": {"LEARN_SYSTEM", "KEEP_SYSTEM"},
+    # What the writing pass's model is told around the skill it runs.
+    "run_service/writing.py": {"JOB", "SCANNED", "SHORT", "READER", "KEEP"},
     # The scripted model of the zero-cost end-to-end check.
     "run_service/fake_gateway.py": {"*"},
     # A shell script an image runs.

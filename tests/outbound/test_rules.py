@@ -57,6 +57,10 @@ def test_the_rules_setting_is_checked_at_startup_and_a_bad_one_is_named(monkeypa
             rules.check_settings()
 
 
+# The model calls whose system prompt is one locked skill's own file in place of the rules, by file.
+RUNS_ONE_SKILL = {"writing.py": "system_prompt(reader, short)"}
+
+
 def test_every_model_call_made_here_ends_its_system_prompt_with_the_rules():
     """A control-plane model call goes through ai.ask, and a person reads what each one writes: an update, a
     goal, a split's parts, a name, a reason. A new one that leaves the rules out fails here."""
@@ -68,6 +72,9 @@ def test_every_model_call_made_here_ends_its_system_prompt_with_the_rules():
                 continue
             calls += 1
             system = ast.unparse(node.args[3])
+            if path.name in RUNS_ONE_SKILL and system == RUNS_ONE_SKILL[path.name]:
+                # The writing pass runs one skill's own file on a text: the skill is the rules for that call.
+                continue
             # A caller that passes a request it built says its system prompt where it builds it.
             built = re.findall(r'"system_prompt": (.*),\n', text)
             for value in built if not system.startswith("writing_rules.after(") else [system]:

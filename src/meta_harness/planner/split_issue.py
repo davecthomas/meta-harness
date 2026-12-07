@@ -95,7 +95,9 @@ async def split_issue(
             text = await outbound.for_tracker(
                 splits.with_origin(str(checked), ref), where, outbound.BODY, outbound.FIXED, provenance=signed
             )
-            name = await outbound.for_tracker(title.strip(), where, outbound.TITLE, outbound.GENERATED)
+            # The title had its writing pass when the parts were drafted (splits.draft), and the operator may
+            # have edited it since: it is filed as it stands.
+            name = await outbound.for_tracker(title.strip(), where, outbound.TITLE, outbound.FIXED)
             under = {"parent": parent} if parent else {}
             made = await writer.create_issue(repo, name, text, [label] if label else [], **under)
             created.append(made.ref)
