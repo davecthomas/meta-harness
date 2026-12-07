@@ -511,14 +511,32 @@ async def _checked(written: Written) -> dict | None:
     and each text rewritten where the writing pass found something and its rewrite held. An update is shown
     on the goal's page and posted nowhere, and it is still model-written text for a person. Changes
     `written` in place. Returns the pass's record (writing.record, kind `update`), or None when the pass
-    looked at nothing."""
+    looked at nothing.
+
+    A text the writing pass leaves nothing of keeps the words the model wrote, as `outbound.plain` does for
+    Muxxy's own pages: the update is still saved, so the same state is not written again at the next pass.
+    Any other stage that blocks (redaction) stops the update, so a credential never reaches the page.
+
+    Raises:
+        UpdateError: A stage other than the writing pass blocked a text.
+    """
     where = outbound.for_console()
     texts = [written.headline, written.body, written.next, *(str(need.get("what") or "") for need in written.needs_you)]
+
+    async def one(text: str) -> outbound.Checked | str:
+        try:
+            return await outbound.prepare(text, where)
+        except outbound.Blocked as err:
+            if err.stage != "deslop":
+                raise
+            log.warning("an update's text is shown as the model wrote it: %s", err, extra={"problem": "work"})
+            return text
+
     try:
-        checked = list(await asyncio.gather(*(outbound.prepare(text, where) for text in texts)))
+        checked = list(await asyncio.gather(*(one(text) for text in texts)))
     except outbound.Blocked as err:
         log.warning("an update was left out: %s", err, extra={"problem": "work"})
-        raise UpdateError("the update did not come out in plain words, so it was left out") from err
+        raise UpdateError(f"the update was left out: {err}") from err
     written.headline, written.body, written.next = (str(text) for text in checked[:3])
     for need, text in zip(written.needs_you, checked[3:], strict=True):
         need["what"] = str(text)

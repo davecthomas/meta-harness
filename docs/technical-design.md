@@ -899,7 +899,10 @@ that removes another. A listed case that is gone fails until the change deletes 
 
 The writing pass ends with `said.checked` (`run_service/writing.py`), whatever came before it: a sentence that still
 breaks the rule is left out. A console text with nothing left serves `said.not_plain`, which says so, with the text as
-written under Details. A post to a tracker or a code host with nothing left is withheld, and `post_withheld` records
+written under Details. A goal update's text with nothing left keeps the words the model wrote, and its other texts
+keep their rewrites (`planner/updates.py`, `_checked`). The update is saved with its digest, so the same state is not
+written again at the next pass. A block by any other stage, such as a failed credential redaction, still stops the
+update: `outbound.Blocked` names the stage that blocked in its `stage` field. A post to a tracker or a code host with nothing left is withheld, and `post_withheld` records
 the text as written for admins (`outbound/stages.py`). Every service's app installs `said.install_scrubber`: it logs
 an `HTTPException`'s detail as raised and answers with the internals taken out, keeping the last sentence, the remedy,
 whole. In tests, a fixture in `tests/conftest.py` fails a test whose error answer breaks the rule.
