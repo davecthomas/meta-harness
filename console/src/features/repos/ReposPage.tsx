@@ -6,7 +6,7 @@ import { IconPlus } from "@tabler/icons-react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, type ConfigSummary, type RepoHealth } from "../../api";
 import { errorText } from "../../components/ReadFailed";
-import { ErrorAlert, PageHeader, StatusBadge, when } from "../../components/ui";
+import { ErrorAlert, PageHeader, StatusBadge, when, usePageTitle } from "../../components/ui";
 import { KindPanel } from "../config/ConfigPage";
 import { span } from "../tasks/path";
 import { Activity } from "./Activity";
@@ -191,6 +191,7 @@ function Settings() {
 }
 
 export function ReposPage() {
+  usePageTitle("Repos");
   const navigate = useNavigate();
   const admin = useAdmin();
   const { tabs, tab: { value: tab } } = useRepoTabs();

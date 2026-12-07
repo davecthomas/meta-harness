@@ -28,7 +28,7 @@ def check_settings() -> None:
     """Raises RuntimeError naming what is wrong with writing_pass.rules, with the file it names, or with
     the lock on the writing skill."""
     writing.check_settings()
-    shipped_skills.check_locked([writing.settings()["skill"]])
+    shipped_skills.check_locked([writing.settings()["skill"], writing.settings()["plain_skill"]])
     scanner = shipped_skills.skills_dir() / writing.settings()["skill"] / writing.settings()["scanner"]
     if not scanner.is_file():
         raise RuntimeError(

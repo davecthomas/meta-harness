@@ -468,7 +468,7 @@ def test_an_approved_drafts_body_goes_through_the_writing_pass_before_it_becomes
     plain = "The export writes one file per day.\n\n## Acceptance checks\n\n- make test"
     _planned(client, events, tasks, goal, [draft("store", body=sloppy), draft("api", ("store",))])
 
-    async def check_all(texts, transport=None):
+    async def check_all(texts, transport=None, **how):
         return [
             writing.Outcome(text=plain, findings=2, rewritten=True, kept=True, before=text, usd_cost="0.002")
             if text == sloppy
@@ -486,12 +486,58 @@ def test_an_approved_drafts_body_goes_through_the_writing_pass_before_it_becomes
         store_issue.body.startswith(f"{plain}\n\nProvenance: meta-harness ") and "rich tapestry" not in store_issue.body
     )
     assert f"\n\nDepends on: #{store_issue.number}\n" in api_issue.body
-    checked = [p for t, p in events.events if t == "writing_checked"]
+    # The filing's own records, each naming its draft: the plan's words had their pass when it was saved.
+    checked = [p for t, p in events.events if t == "writing_checked" and "draft_id" in p]
     assert [(p["kind"], p["draft_id"], p["kept"], p["goal_id"]) for p in checked] == [
         ("issue", "store", 1, goal["id"]),
         ("issue", "api", 0, goal["id"]),
     ]
     assert checked[0]["changes"] == [{"before": sloppy, "after": plain}]
+
+
+def test_the_plan_tab_shows_the_planning_runs_words_after_the_writing_pass(world, monkeypatch):
+    from meta_harness.run_service import writing
+
+    client, events, _, tasks = world
+    goal = _feature(client)
+
+    async def check_all(texts, transport=None, **how):
+        return [
+            writing.Outcome(text=t.replace("robust ", ""), before=t, findings=1, rewritten=True, kept=True)
+            if "robust" in t
+            else writing.Outcome(text=t)
+            for t in texts
+        ]
+
+    monkeypatch.setattr(writing, "check_all", check_all)
+    body = "Build a robust store.\n\n## Acceptance checks\n\n- make test"
+    shown = _planned(client, events, tasks, goal, [draft("store", title="Build a robust store", body=body)])
+
+    [made] = shown["plan"]["drafts"]
+    assert made["title"] == "Build a store" and made["body"].startswith("Build a store.\n\n## Acceptance checks")
+    [record] = [p for t, p in events.events if t == "writing_checked"]
+    assert record["kind"] == "issue" and record["kept"] == 2 and record["goal_id"] == goal["id"]
+
+
+def test_a_rewritten_gap_keeps_its_choices_and_a_guard_question_and_a_path_gap_keep_their_words(monkeypatch):
+    from meta_harness.planner import planning, plans
+    from meta_harness.run_service import writing
+
+    async def check_all(texts, transport=None, **how):
+        return [writing.Outcome(text=t.replace("robust ", ""), before=t, kept="robust" in t) for t in texts]
+
+    monkeypatch.setattr(writing, "check_all", check_all)
+    drafts = [draft("store", title="Build a robust store", body="Build it.\n\nPaths: src")]
+    guard = f"{plans.GUARD_GAP} the robust store skips a check"
+    broad = plans.broad_path_gaps(drafts)
+    gaps = ["Which robust format?", guard, *broad]
+    choices = {"Which robust format?": ["CSV", "JSON"], guard: ["Keep the check"]}
+
+    made, _, said, chose = asyncio.run(planning.plain_plan("g-1", drafts, "", gaps, choices, Events()))
+
+    assert made[0]["title"] == "Build a store"
+    assert said == ["Which format?", guard, *plans.broad_path_gaps(made)] and "Build a store names" in said[2]
+    assert chose == {"Which format?": ["CSV", "JSON"], guard: ["Keep the check"]}
 
 
 # --- A goal that uses no issue tracker ------------------------------------------------------------------

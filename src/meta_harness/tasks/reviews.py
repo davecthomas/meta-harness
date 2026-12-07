@@ -23,6 +23,8 @@ REVIEW_EVENT_TYPES = (
     "finding_dismissed",
     "finding_resolved",
 )
+# What the Reviews tab reads: the rounds, and what the writing pass changed in each round's words.
+SHOWN_EVENT_TYPES = (*REVIEW_EVENT_TYPES, "writing_checked")
 
 
 def outcome(dismissed: dict, judged: dict, round_no: int, n: int) -> str | None:
@@ -66,9 +68,18 @@ def rounds(task: dict[str, Any], events: list[dict[str, Any]]) -> list[dict[str,
         if event["event_type"] == "finding_resolved":
             payload = event["payload"] or {}
             judged[(payload.get("round"), payload.get("finding"))] = payload.get("outcome")
+    # Each round's words as its pull request shows them: the writing pass's rewrite of each text it changed.
+    plain: dict[Any, dict[str, str]] = {}
+    for event in ordered:
+        payload = event["payload"] or {}
+        if event["event_type"] == "writing_checked" and payload.get("kind") == "review":
+            plain.setdefault(payload.get("round"), {}).update(
+                {c["before"]: c["after"] for c in payload.get("changes") or [] if c.get("before")}
+            )
     shown = []
     for index, (review, own) in enumerate(zip(posted, submissions(posted, submitted))):
         body = (own or {}).get("payload") or {}
+        said = plain.get(review["payload"]["round"], {})
         run_id = (own or {}).get("run_id")
         # What a round led to is what happened before the next round, not anything later in the task.
         until = posted[index + 1]["position"] if index + 1 < len(posted) else None
@@ -79,13 +90,13 @@ def rounds(task: dict[str, Any], events: list[dict[str, Any]]) -> list[dict[str,
                 "verdict": review["payload"]["verdict"],
                 "reviewer": review["payload"].get("reviewer"),
                 "head_sha": review["payload"].get("head_sha"),
-                "summary": body.get("summary") or "",
+                "summary": said.get(body.get("summary") or "", body.get("summary") or ""),
                 "findings": [
                     {
                         "n": n,
                         "path": f.get("path"),
                         "line": f.get("line"),
-                        "body": f.get("body", ""),
+                        "body": said.get(str(f.get("body") or ""), f.get("body", "")),
                         "dismissed": dismissed.get((review["payload"]["round"], n)),
                         "id": f"{review['payload']['round']}.{n}",
                         "outcome": outcome(dismissed, judged, review["payload"]["round"], n),

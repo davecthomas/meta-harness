@@ -4,7 +4,7 @@ import { Badge, Button, Group, Modal, NativeSelect, Paper, Stack, Table, Tabs, T
 import { useSearchParams } from "react-router-dom";
 import { IconUserPlus } from "@tabler/icons-react";
 import { api, type ConsoleUser } from "../../api";
-import { DataTable, Empty, ErrorAlert, PageHeader, when, NameCell } from "../../components/ui";
+import { DataTable, Empty, ErrorAlert, PageHeader, when, NameCell, usePageTitle } from "../../components/ui";
 import { errorText } from "../../components/ReadFailed";
 import { RowCards } from "../../components/RowCards";
 
@@ -16,6 +16,7 @@ const STATUS_COLOR: Record<string, string> = { active: "teal", invited: "blue", 
 const STATUS_NAME: Record<string, string> = { active: "Active", invited: "Invited", deprovisioned: "Access ended" };
 
 export function UsersPage() {
+  usePageTitle("Users");
   const [users, setUsers] = useState<ConsoleUser[] | null>(null);
   const [me, setMe] = useState("");
   const [error, setError] = useState<string | null>(null);

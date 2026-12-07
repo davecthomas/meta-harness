@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Loader, Paper, Stack, Text } from "@mantine/core";
+import { Alert, Loader, Paper, Stack, Text, Title, VisuallyHidden } from "@mantine/core";
 import { Splash } from "../../brand/Splash";
 import { Footer } from "../../components/Footer";
-import { ErrorAlert } from "../../components/ui";
+import { ErrorAlert, usePageTitle } from "../../components/ui";
 import { api, ApiError } from "../../api";
 
 // Google Identity Services: Google's sign-in button, which hands this page an ID token for the console's
@@ -35,6 +35,7 @@ function loadGoogle(): Promise<GoogleId> {
 
 // expired: the session ended while the console was open (sessions last 36 hours), so the screen says why.
 export function SignIn({ onSignedIn, expired = false }: { onSignedIn: (identity: string) => void; expired?: boolean }) {
+  usePageTitle("Sign in");
   const button = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<Error | null>(null);
   const [ready, setReady] = useState(false);
@@ -72,6 +73,7 @@ export function SignIn({ onSignedIn, expired = false }: { onSignedIn: (identity:
     <>
     <Stack align="center" justify="center" gap="md" mih="70vh" py="lg">
       <Splash where="sign-in" />
+      <VisuallyHidden><Title order={1}>Sign in to Muxxy</Title></VisuallyHidden>
       <Paper withBorder radius="lg" p="xl" w={380} maw="92vw">
         <Stack align="center" gap="md">
           {expired && (

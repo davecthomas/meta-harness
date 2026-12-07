@@ -292,9 +292,7 @@ async def _one(problem: dict[str, Any], transport: httpx.AsyncBaseTransport | No
         text = filing.scrub(" ".join(str(data.get("summary") or "").split()), named)
         if not text:
             raise filing.FilingError(f"the model left the summary empty. {AGAIN}")
-        checked = await outbound.prepare(
-            text, outbound.Context(outbound.OWN, outbound.COMMENT, outbound.GENERATED, redact=True)
-        )
+        checked = await outbound.prepare(text, outbound.for_console(redact=True))
         await asyncio.to_thread(spend.record, signature, spend.SUMMARY_WRITING, spend.writing([checked]), now)
         kept = cut(str(checked))
         if not kept:

@@ -2,7 +2,7 @@ import { useEffect, type ReactNode } from "react";
 import { Anchor, Code, List, SimpleGrid, Stack, Text, Title } from "@mantine/core";
 import { Link, Navigate, useLocation, useParams } from "react-router-dom";
 import { Splash } from "../../brand/Splash";
-import { PageHeader } from "../../components/ui";
+import { PageHeader, usePageTitle } from "../../components/ui";
 import { MOVED, TOPICS, type Block } from "./topics";
 
 // Help is one page: every topic in reading order, with a link to each at the top. A link to a topic
@@ -35,7 +35,7 @@ function Marked({ text }: { text: string }) {
 }
 
 function Shown({ block }: { block: Block }) {
-  if (block.kind === "heading") return <Title order={4} mt="sm">{block.text}</Title>;
+  if (block.kind === "heading") return <Title order={3} size="h5" mt="sm">{block.text}</Title>;
   if (block.kind === "steps" || block.kind === "list") {
     return (
       <List type={block.kind === "steps" ? "ordered" : "unordered"} spacing="xs" size="md" pr="md">
@@ -59,6 +59,7 @@ function Shown({ block }: { block: Block }) {
 }
 
 export function HelpPage() {
+  usePageTitle("Help");
   const { hash, key } = useLocation();
   const asked = hash.slice(1);
   const moved = MOVED[asked];
@@ -77,7 +78,7 @@ export function HelpPage() {
       </SimpleGrid>
       {TOPICS.map((t) => (
         <Stack key={t.slug} gap="sm" component="section" id={t.slug} style={{ scrollMarginTop: 72 }}>
-          <Title order={3}>{t.title}</Title>
+          <Title order={2} size="h3">{t.title}</Title>
           {t.blocks.map((block, n) => <Shown key={n} block={block} />)}
         </Stack>
       ))}

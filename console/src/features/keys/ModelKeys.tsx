@@ -70,7 +70,7 @@ export function ModelKeysSection({ embedded = false, onChanged }: { embedded?: b
     <Paper p={embedded ? 0 : "md"} withBorder={!embedded} maw={720} mb={embedded ? 0 : "lg"} id={embedded ? undefined : "model-keys"} data-testid="model-keys">
       {!embedded && (
         <>
-          <Title order={4} mb="sm">Model keys</Title>
+          <Title order={2} size="h4" mb="sm">Model keys</Title>
           <Text size="sm" c="dimmed" mb="md">
             {found?.deployment_keys && !ownKey
               ? "Your work uses the deployment's keys. You can add a key of your own, and it will pay for your work instead."

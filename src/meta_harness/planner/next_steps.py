@@ -219,7 +219,7 @@ async def write(
         result = await overview._structured(body, transport, narratives.SPEND)
     except overview.OverviewError as err:
         raise NextStepsError(str(err)) from err
-    where = outbound.Context(outbound.OWN, outbound.COMMENT, outbound.GENERATED)
+    where = outbound.for_console()
     steps = []
     for step in list(result["data"].get("steps") or [])[:MAX_STEPS]:
         texts = [str(step.get(key) or "").strip() for key in ("title", "why", "statement")]

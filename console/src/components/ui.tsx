@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useMediaQuery } from "@mantine/hooks";
 import { Tooltip, ActionIcon, Alert, Anchor, Badge, Button, Code, Collapse, Group, Stack, Table, Text, Title } from "@mantine/core";
@@ -17,13 +17,22 @@ export function usePhone(): boolean {
   return !!useMediaQuery("(max-width: 47.99em)", false, { getInitialValueInEffect: false });
 }
 
+// Sets the browser tab's title for a page: "Tasks · Muxxy" for a list, "<name> · Goal · Muxxy" or
+// "<name> · Task · Muxxy" for one goal or task (kind). A page with no name yet leaves the tab as it was.
+export function usePageTitle(name: string | null | undefined, kind?: "Goal" | "Task"): void {
+  useEffect(() => {
+    if (!name) return;
+    document.title = [name, kind, "Muxxy"].filter(Boolean).join(" \u00b7 ");
+  }, [name, kind]);
+}
+
 // A page's title with its actions beside it, and its description below both, across the page's width.
 export function PageHeader(props: { title: ReactNode; actions?: ReactNode }) {
   const phone = usePhone();
   return (
     <Stack gap={6} mb="lg">
       <Group justify="space-between" align="flex-start" wrap="wrap" gap="md">
-        <Title order={2} size={phone ? "h4" : undefined} style={{ textWrap: "balance", overflowWrap: "anywhere", minWidth: 0, flex: "1 1 320px" }}>{props.title}</Title>
+        <Title order={1} size={phone ? "h4" : "h2"} style={{ textWrap: "balance", overflowWrap: "anywhere", minWidth: 0, flex: "1 1 320px" }}>{props.title}</Title>
         {props.actions && <Group gap="sm">{props.actions}</Group>}
       </Group>
     </Stack>
@@ -33,7 +42,7 @@ export function PageHeader(props: { title: ReactNode; actions?: ReactNode }) {
 export function SectionTitle(props: { children: ReactNode; right?: ReactNode }) {
   return (
     <Group justify="space-between" mt="lg" mb="xs">
-      <Title order={4}>{props.children}</Title>
+      <Title order={2} size="h4">{props.children}</Title>
       {props.right}
     </Group>
   );
@@ -61,7 +70,7 @@ export function ScrollFold({ what, count, children }: { what: string; count: num
 
 // The heading of a part of a section, a step under SectionTitle: what the few lines under it are about.
 export function SubTitle(props: { children: ReactNode; mt?: string | number; mb?: string | number }) {
-  return <Title order={5} mt={props.mt} mb={props.mb ?? 4}>{props.children}</Title>;
+  return <Title order={3} size="h5" mt={props.mt} mb={props.mb ?? 4}>{props.children}</Title>;
 }
 
 // Where a task or goal stands, in the console's words for it, with what that means on hover and for a screen

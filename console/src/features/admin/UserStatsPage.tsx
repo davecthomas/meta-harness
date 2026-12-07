@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Badge, Group, Table, Text } from "@mantine/core";
 import { call } from "../../client";
-import { DataTable, Empty, ErrorAlert, PageHeader, NameCell } from "../../components/ui";
+import { DataTable, Empty, ErrorAlert, PageHeader, NameCell, usePageTitle } from "../../components/ui";
 import { errorText } from "../../components/ReadFailed";
 import { StatGrid, StatTile } from "../../components/StatTile";
 
@@ -41,6 +41,7 @@ const when = (at: string | null) => (at ? new Date(at).toLocaleDateString(undefi
 // The sysadmin console's first page: every user with their sign-in, goals, tasks, spend, keys and GitHub
 // connection. It lists no goal and no task: what a user works on is theirs alone.
 export function UserStatsPage() {
+  usePageTitle("User statistics");
   const [found, setFound] = useState<UserStatsAnswer | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {

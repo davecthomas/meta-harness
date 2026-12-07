@@ -65,7 +65,7 @@ class Gateway:
 def passed(monkeypatch):
     """The writing pass finds nothing, and calls no gateway."""
 
-    async def check_all(texts, transport=None):
+    async def check_all(texts, transport=None, **how):
         return [writing.Outcome(text=t) for t in texts]
 
     monkeypatch.setattr(writing, "check_all", check_all)

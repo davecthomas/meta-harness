@@ -512,7 +512,7 @@ async def _checked(written: Written) -> dict | None:
     on the goal's page and posted nowhere, and it is still model-written text for a person. Changes
     `written` in place. Returns the pass's record (writing.record, kind `update`), or None when the pass
     looked at nothing."""
-    where = outbound.Context(outbound.OWN, outbound.COMMENT, outbound.GENERATED)
+    where = outbound.for_console()
     texts = [written.headline, written.body, written.next, *(str(need.get("what") or "") for need in written.needs_you)]
     try:
         checked = list(await asyncio.gather(*(outbound.prepare(text, where) for text in texts)))

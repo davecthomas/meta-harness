@@ -696,7 +696,7 @@ async def _checked(written: Written) -> dict | None:
     """Sends the report's words through the outbound pipeline before a person reads them, as an update's are
     (updates._checked). Changes `written` in place. Returns the pass's record, or None when it looked at
     nothing."""
-    where = outbound.Context(outbound.OWN, outbound.COMMENT, outbound.GENERATED)
+    where = outbound.for_console()
     slots: list[tuple[Any, str]] = [(written, "headline"), (written, "spend"), (written, "finished")]
     for name, key in (("moving", "what"), ("not_moving", "why"), ("needs_you", "what"), ("needs_you", "why")):
         slots += [(item, key) for item in getattr(written, name)]
@@ -1035,7 +1035,7 @@ class Overview:
                 )
             # An empty answer is no answer from the record. Its call is still counted below.
             text = answered.answer or NOT_IN_RECORD
-            where = outbound.Context(outbound.OWN, outbound.COMMENT, outbound.GENERATED)
+            where = outbound.for_console()
             checked: outbound.Checked | None = None
             blocked: outbound.Blocked | None = None
             try:

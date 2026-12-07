@@ -246,7 +246,22 @@ const NAMES: [RegExp, string][] = [
 
 const named = (text: string) => NAMES.some(([pattern]) => pattern.test(text));
 
+// Whether the page's headings start at h1 and never go down more than one level at a time.
+// Returns the headings as "h2 Name" lines up to the first one that skips a level, or an empty list when in order.
+function skippedLevel(): string[] {
+  let last = 0;
+  const seen: string[] = [];
+  for (const h of Array.from(document.body.querySelectorAll("h1, h2, h3, h4, h5, h6"))) {
+    const level = Number(h.tagName[1]);
+    seen.push(`${h.tagName.toLowerCase()} ${(h.textContent ?? "").trim().slice(0, 40)}`);
+    if (level > last + 1) return seen;
+    last = level;
+  }
+  return [];
+}
+
 afterEach(() => {
+  document.title = "Muxxy";
   cleanup();
   vi.unstubAllGlobals();
 });
@@ -260,6 +275,10 @@ describe.each([...ROUTES, ...VIEWS])("the route %s", (route) => {
       await draw(world, path);
       expect(document.querySelector("main"), `${path} drew no page in the "${world}" world`).not.toBeNull();
       expect(document.querySelector('[data-testid="refused"]'), `${path} was refused in the "${world}" world`).toBeNull();
+      expect(document.querySelectorAll("h1").length, `${path} must draw exactly one h1 in the "${world}" world`).toBe(1);
+      expect(document.title, `${path} must set its own tab title in the "${world}" world`).not.toBe("Muxxy");
+      expect(document.title).toMatch(/ \u00b7 Muxxy$/);
+      expect(skippedLevel(), `${path} skips a heading level in the "${world}" world`).toEqual([]);
       expect(document.querySelector('[data-testid="outside-notice"]'), `${path} shows the notice with nothing down`).toBeNull();
       cleanup();
     }

@@ -20,6 +20,7 @@ from typing import Any
 import httpx
 
 from meta_harness import owners, user_keys
+from meta_harness import outbound
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import updates
 from meta_harness.tasks import store as task_store
@@ -97,6 +98,9 @@ async def write(
     data, result = answer.data, {"usd_cost": answer.usd}
     asked = {t["id"] for t in batch}
     names = {str(n.get("id")): str(n.get("name") or "") for n in data.get("names") or [] if n.get("id") in asked}
+    # A short name is shown wherever the task is: it goes through the writing pass like a title.
+    plain = await outbound.plain(list(names.values()), outbound.TITLE)
+    names = {key: str(made).strip() or name for (key, name), made in zip(names.items(), plain, strict=True)}
     return names, model, str(result.get("usd_cost") or "0")
 
 
