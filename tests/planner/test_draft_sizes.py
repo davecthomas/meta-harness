@@ -206,3 +206,34 @@ def test_a_read_of_the_plan_does_not_wait_out_the_sizing_of_its_tasks(world, mon
             break
         time.sleep(0.02)
     assert shown["plan"]["version"] == 1 and shown["planning_task_id"] is None
+
+
+def test_a_plans_tasks_are_sized_a_few_at_once_and_kept_in_the_drafts_order():
+    """A plan of 22 tasks was sized one after another, about 25 seconds each: the plan reached its page ten
+    minutes after its planning run ended."""
+    goal = {"id": "g-at-once", "repos": ["o/web"]}
+    drafts = [{"draft_id": f"t{n}", "title": f"Task {n}", "body": "Build it."} for n in range(15)]
+    asked: list[str] = []
+    running, most = 0, 0
+
+    async def slow(issue):
+        nonlocal running, most
+        asked.append(issue.title)
+        running += 1
+        most = max(most, running)
+        # The later tasks finish first, so the order kept is the drafts', not the finishing order.
+        await asyncio.sleep(0.2 - 0.01 * int(issue.title.split()[1]))
+        running -= 1
+        return Sized("large" if issue.title in ("Task 3", "Task 11") else "small", model="m")
+
+    events = Events()
+    started = time.monotonic()
+    found = asyncio.run(draft_sizes.findings(goal, drafts, slow, events))
+    took = time.monotonic() - started
+
+    assert sorted(asked) == sorted(d["title"] for d in drafts), "one sizing for each task"
+    assert most == draft_sizes.SIZED_AT_ONCE
+    assert took < 1.5, f"15 sizings of up to 0.2 s each, six at once, took {took:.2f} s"
+    assert [f["draft_id"] for f in found] == ["t3", "t11"]
+    sized = [payload["ref"] for kind, payload in events.events if kind == "issue_sized"]
+    assert sized == [f"draft:g-at-once:t{n}" for n in range(15)]

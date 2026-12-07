@@ -10,6 +10,7 @@ plan. A task that lacks its checks, paths or outcome is sent back only in a goal
 issues, the rule the sweep keeps for an issue. What it could not get right in those rounds stays on the plan as the reason it cannot be approved.
 """
 
+import asyncio
 import logging
 import re
 from typing import Any
@@ -27,6 +28,9 @@ DEFAULT_ROUNDS = 2
 # resize round is not sized again. Kept in the planner's memory, so a restart sizes a plan's tasks once more.
 _sized: dict[str, dict[str, sizing.Sized]] = {}
 MAX_GOALS_REMEMBERED = 200
+# How many of a plan's tasks are sized at once. The sizing pace (sizing.py) still spaces their starts, so a plan
+# of 22 tasks is sized in a minute or two, where one after another it took ten.
+SIZED_AT_ONCE = 6
 # How a planning task that resizes is told apart: the end of its external ref, with its round.
 _ROUND = re.compile(r":resize(\d+)$")
 LACKS = {
@@ -72,7 +76,10 @@ async def findings(goal: dict, drafts: list[dict[str, Any]], sizer: sizing.Sizer
     _sized[goal["id"]] = kept
     while len(_sized) > MAX_GOALS_REMEMBERED:
         del _sized[next(iter(_sized))]
-    for draft in drafts:
+    room = asyncio.Semaphore(SIZED_AT_ONCE)
+
+    async def one(draft: dict[str, Any]) -> tuple[Issue, str, sizing.Sized | None, bool]:
+        """The draft as an issue, its text's hash, its size, and whether it was sized just now."""
         body = draft.get("body") or ""
         issue = Issue(
             ref=f"draft:{goal['id']}:{draft['draft_id']}",
@@ -86,21 +93,25 @@ async def findings(goal: dict, drafts: list[dict[str, Any]], sizer: sizing.Sizer
             paths=issue_paths(body),
         )
         text = copies.text_hash(issue.title, body)
-        sized = known.get(text)
-        fresh = sized is None
-        if fresh:
-            try:
-                sized = await sizer(issue)
-            except Exception as err:  # noqa: BLE001 - a task the sizer fails on is let through, as the sweep does
-                # Most often the sizer's model call failed.
-                log.warning(
-                    "goal %s: the plan's task %s could not be sized: %s",
-                    goal["id"],
-                    draft["draft_id"],
-                    err,
-                    extra={"problem": "outside"},
-                )
-                continue
+        if text in known:
+            return issue, text, known[text], False
+        try:
+            async with room:
+                return issue, text, await sizer(issue), True
+        except Exception as err:  # noqa: BLE001 - a task the sizer fails on is let through, as the sweep does
+            # Most often the sizer's model call failed.
+            log.warning(
+                "goal %s: the plan's task %s could not be sized: %s",
+                goal["id"],
+                draft["draft_id"],
+                err,
+                extra={"problem": "outside"},
+            )
+            return issue, text, None, False
+
+    # Each result in the drafts' order, whichever sizing finished first.
+    sizings = await asyncio.gather(*(one(d) for d in drafts))
+    for draft, (issue, text, sized, fresh) in zip(drafts, sizings, strict=True):
         if sized is None:
             continue
         kept[text] = sized
@@ -119,7 +130,7 @@ async def findings(goal: dict, drafts: list[dict[str, Any]], sizer: sizing.Sizer
                 },
                 actor="planner",
                 tags={"goal_id": goal["id"]},
-                event_id=stable_event_id("issue_sized", issue.ref, goal["id"], str(len(body)), sized.size),
+                event_id=stable_event_id("issue_sized", issue.ref, goal["id"], str(len(issue.body)), sized.size),
             )
         # What a task lacks stops it only in a goal that is strict about its issues, as it does an issue the
         # sweep takes in. Too large stops it in any goal.
