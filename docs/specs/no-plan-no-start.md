@@ -1,6 +1,6 @@
 # No plan, no start
 
-Status: asked for by the owner on 2026-12-07. Not built.
+Status: asked for by the owner on 2026-12-07. Starting work is built; the rest is not.
 
 ## Requirements
 
@@ -78,19 +78,24 @@ person's goals from 2026-11-18 and 2026-11-19.
 
 The rule: a goal's status is `active` only while its `plan_approved_at` is set.
 
-- **Making a goal.** A new `planner/goals.py` holds `make(work, new)`: what the create route does once it has
-  read the request. The route and System health both call it. `NewGoal.planned` goes, and a started goal is
-  always `planning`.
-- **Starting a goal.** `store.start(conn, goal_id)` moves a goal to `active` when its plan is approved, and to
-  `planning` when it has none. Resume, reopen, the set-aside routes, the base fix and the budget check call
-  it. `store.update` refuses `active` for a goal with no approved plan, with what to do: "Plan it first."
+- **Making a goal.** `planner/goals.py` holds `make`, which makes the goal, sets its level and takes in its
+  picked issues, and `announce`, which records it. The route and System health both call them.
+  `NewGoal.planned` goes, and a started goal is always `planning`.
+- **Starting a goal.** `store.started(goal)` says the status a start leads to: `active` when the plan is
+  approved, `planning` when there is none. Resume, reopen and the base fix move the goal there. A set-aside
+  retry on a goal with no approved plan is refused. `store.update` refuses `active` for a goal with no
+  approved plan, with what to do: "Plan it first."
 - **The database.** A check constraint on `planner.goal` refuses the same write from any code. It is added
   `NOT VALID`, so rows from before it stand.
-- **Making a task.** `_take_in_one` and `_retake` make their task through one function. It refuses an issue
-  whose link has no decision from the approved plan (`planned_at`).
-- **An issue that joins later** is planned before it runs, at every level. The planner runs over the new
-  issues alone. At Assertive and YOLO Muxxy approves the addition itself, as it approves a plan (`yolo.py`).
-  **Add to plan** sends the issue to the planner.
+- **Making a task.** `_take_in_one` and `_retake` make their task through `sweep.new_task`. It refuses an
+  issue whose link has no decision from the approved plan (`planned_at`), unless it is a part of one that
+  has (`store.plan_covers`), and a goal that is not `active`. Run anyway refuses the same issue.
+- **An issue that joins later** is planned before it runs, at every level, by Plan again over the issues no
+  task has started on. At Assertive and YOLO the sweep presses Plan again itself. YOLO approves the new
+  plan as it approves any (`yolo.py`), and an Assertive goal's plan waits for its owner, as its first plan
+  did. **Add to plan** goes: the issue's card offers Plan again.
+- **Goals from before the rule.** Migration 0089 moves a goal under way with no approved plan to `planning`.
+  Its first plan decides on every issue, those with a task too, and a canceled task of one is retaken.
 - **The setting.** `planning.goals` goes. A saved value is read and ignored until a later pull request
   removes the key.
 - **The scheduler** already holds every task of a goal that is not active, except a planning goal's own plan

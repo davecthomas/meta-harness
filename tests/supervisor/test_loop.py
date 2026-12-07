@@ -158,7 +158,9 @@ def _goal(status: str) -> str:
         new = goal_store.NewGoal(statement="Fix bugs", repos=[REPO], label=f"mh:test-{uuid.uuid4().hex[:6]}")
         goal = goal_store.create(conn, "dave", new)
         if status != goal["status"]:
-            conn.execute("UPDATE planner.goal SET status = %s WHERE id = %s", (status, goal["id"]))
+            conn.execute(
+                "UPDATE planner.goal SET status = %s, plan_approved_at = now() WHERE id = %s", (status, goal["id"])
+            )
         return goal["id"]
 
 

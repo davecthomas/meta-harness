@@ -10,6 +10,7 @@ from meta_harness import db, owners
 
 from .test_task_service import SERVICE_KEY, _as, _task, api, events, migrated  # noqa: F401
 from meta_harness import work
+import goal_rows
 
 pytestmark = pytest.mark.db
 
@@ -28,10 +29,8 @@ def nobody_asking():
 def _sysadmin_task(api, title: str) -> dict:  # noqa: F811
     goal_id = "g-" + uuid.uuid4().hex[:12]
     with db.connect(autocommit=True) as conn:
-        conn.execute(
-            "INSERT INTO planner.goal (id, created_by, owner, statement, repos, label, modality, modality_source, "
-            "status, audience) VALUES (%s, %s, %s, 'Fix it.', %s, NULL, 'fix', 'operator', 'active', %s)",
-            (goal_id, owners.SYSTEM, owners.SYSTEM, ["davecthomas/meta-harness"], owners.SYSADMIN),
+        goal_rows.insert(
+            conn, owners.SYSTEM, goal_id=goal_id, statement="Fix it.", label=None, audience=owners.SYSADMIN
         )
     made = api.post("/v1/tasks", json=_task(goal_id=goal_id, title=title), headers=_as(SERVICE_KEY))
     assert made.status_code in (200, 201), made.text

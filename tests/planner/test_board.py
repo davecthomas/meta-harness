@@ -346,10 +346,16 @@ def test_each_row_serves_the_one_status_its_card_node_and_table_row_show():
     ("fields", "label"),
     [
         ({"task_id": "t1", "task_status": "failed"}, "Run again"),
-        ({"held_reason": "it joined the goal after its plan was approved", "held_kind": "after_plan"}, "Add to plan"),
         ({"held_reason": "it is a copy of #2", "held_kind": "copy"}, "Run it too"),
     ],
 )
 def test_a_set_aside_issue_s_button_names_what_it_does(fields, label):
     row = _place([_row(set_aside="it was set aside", **fields)])["github:o/r#1"]
     assert row["set_aside_button"] == label
+
+
+def test_an_issue_the_approved_plan_does_not_cover_offers_no_run_button():
+    # No plan, no start (docs/specs/no-plan-no-start.md): its card offers Plan again instead.
+    row = {"set_aside": "why", "held_reason": "it joined the goal after its plan was approved"}
+    assert not board.set_aside_retry(row, "active", None)
+    assert board.set_aside_retry({**row, "held_reason": "it is a copy of #2"}, "active", None)

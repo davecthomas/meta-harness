@@ -9,6 +9,7 @@ from meta_harness import db, owners
 
 from .test_task_service import SERVICE_KEY, _as, _task, api, events, migrated  # noqa: F401
 from meta_harness import work
+import goal_rows
 
 pytestmark = pytest.mark.db
 
@@ -25,11 +26,7 @@ def _for(user: str) -> dict:
 def _goal_of(owner: str) -> str:
     goal_id = "g-" + uuid.uuid4().hex[:12]
     with db.connect(autocommit=True) as conn:
-        conn.execute(
-            "INSERT INTO planner.goal (id, created_by, owner, statement, repos, label, modality, modality_source, "
-            "status) VALUES (%s, %s, %s, 'Work.', %s, %s, 'fix', 'operator', 'active')",
-            (goal_id, owner, owner, ["davecthomas/meta-harness"], f"mh:test-{uuid.uuid4().hex[:6]}"),
-        )
+        goal_rows.insert(conn, owner, goal_id=goal_id)
     return goal_id
 
 

@@ -94,8 +94,8 @@ class IssueWriter(Protocol):
     ) -> Issue: ...
 
 
-# Which goals are planned before their tasks run: every goal, or only one that plans its issues from its
-# description, as before every goal was planned.
+# The values the old `goals` setting took. Every goal is planned now (docs/specs/no-plan-no-start.md): a saved
+# value is still checked and is ignored, until a later change removes the key.
 EVERY_GOAL, FROM_DESCRIPTION = "all", "from_description"
 GOALS = (EVERY_GOAL, FROM_DESCRIPTION)
 # What a planning task is shown of the goal's issues when the configuration does not say: how many, and how
@@ -110,11 +110,6 @@ def settings() -> dict[str, Any]:
     planning section of config/planner.json."""
     # Read for the user the work is for: their own voice and planning limits, where they set any.
     return overrides.planning(config_store.current_document("planning"))
-
-
-def plans_every_goal() -> bool:
-    """Whether a goal that takes existing issues is planned too, before any of its tasks run."""
-    return settings().get("goals", FROM_DESCRIPTION) == EVERY_GOAL
 
 
 def tracks_new_tasks() -> bool:

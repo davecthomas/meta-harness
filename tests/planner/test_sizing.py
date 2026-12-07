@@ -382,34 +382,12 @@ def test_a_planned_goals_issue_the_sizer_cannot_size_runs_unsized(world):
     # Its approved plan already judged what one task can do: a sizer that fails does not hold its work.
     client, events, tracker, tasks, sizer = world
     goal = _goal(client)
-    with db.connect(autocommit=True) as conn:
-        conn.execute("UPDATE planner.goal SET planned = true WHERE id = %s", (goal["id"],))
     sizer.fail = True
     ref = tracker.add(REPO, _number(), body=f"Fix it.\n\n{CHECKS}", labels=[goal["label"]])
 
     swept = _sweep(client, goal)
 
     assert _task(tasks, ref) is not None and swept["errors"] == []
-
-
-def test_an_issue_the_sizer_cannot_size_waits_unsized_for_the_next_sweep(world):
-    client, events, tracker, tasks, sizer = world
-    sizer.fail = True
-    goal = _goal(client, strict_issues=True)
-    ref = tracker.add(REPO, _number(), body=f"Fix it.\n\n{CHECKS}", labels=[goal["label"]])
-    sizer.answers[ref] = {"size": "large", "reasons": [], "missing": [], "split": ["Titles", "Labels"]}
-
-    swept = client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR).json()
-
-    assert _task(tasks, ref) is None, "an issue the sizer failed on makes no task"
-    assert [e for e in swept["errors"] if e.startswith(ref)] and "could not size" in swept["errors"][0]
-    assert swept["held"] == [] and swept["refused"] == []
-    assert _payloads(events, "issue_sized") == []
-
-    # The gateway is back: the next sweep sizes it, and holds it, large, before any task is made.
-    sizer.fail = False
-    assert _sweep(client, goal)["held"] == [ref]
-    assert sizer.calls == [ref, ref] and _task(tasks, ref) is None
 
 
 def test_an_issue_is_run_unsized_when_sizing_is_off(world):

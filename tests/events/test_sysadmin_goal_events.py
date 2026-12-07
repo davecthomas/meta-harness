@@ -11,6 +11,7 @@ from meta_harness.events.service import create_app
 
 from .test_event_service import AUTH, KEYS, _service_key, migrated  # noqa: F401
 from meta_harness import work
+import goal_rows
 
 pytestmark = pytest.mark.db
 
@@ -29,11 +30,7 @@ def nobody_asking():
 def test_a_sysadmin_goals_events_reach_a_sysadmin_and_no_other_user():
     run, goal, task = f"run-{uuid.uuid4().hex[:8]}", f"g-{uuid.uuid4().hex[:12]}", f"t-{uuid.uuid4().hex[:12]}"
     with db.connect(autocommit=True) as conn:
-        conn.execute(
-            "INSERT INTO planner.goal (id, created_by, owner, statement, repos, label, modality, modality_source, "
-            "status, audience) VALUES (%s, %s, %s, 'Fix it.', %s, NULL, 'fix', 'operator', 'active', %s)",
-            (goal, owners.SYSTEM, owners.SYSTEM, ["davecthomas/meta-harness"], owners.SYSADMIN),
-        )
+        goal_rows.insert(conn, owners.SYSTEM, goal_id=goal, statement="Fix it.", label=None, audience=owners.SYSADMIN)
         conn.execute(
             "INSERT INTO tasks.task (id, caller, external_ref, repo, task_type, goal_id, priority, title, "
             "description, acceptance_checks, status) VALUES (%s, 'planner', %s, 'davecthomas/meta-harness', 'bug', "

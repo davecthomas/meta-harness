@@ -93,7 +93,8 @@ async def check(goal: dict, tasks: Any, events: Any) -> None:
     blocked = line is not None and spent >= line
     if blocked == (goal["status"] == "budget_exhausted"):
         return
-    origin, status = ("active", "budget_exhausted") if blocked else ("budget_exhausted", "active")
+    # A goal its budget let go goes back to work under its plan, or is planned first when it has none (started).
+    origin, status = ("active", "budget_exhausted") if blocked else ("budget_exhausted", store.started(goal))
     moved, changed = await asyncio.to_thread(_move, goal["id"], origin, status)
     if not changed:
         return
@@ -191,7 +192,7 @@ def register(
             )
         fields: dict[str, Any] = {"max_usd": new}
         if goal["status"] == "budget_exhausted":
-            fields["status"] = "active"
+            fields["status"] = store.started(goal)
         await asyncio.to_thread(lambda: change_with(goal_id, who, {"resumed": True}, **fields))
         await asyncio.to_thread(_save, goal_id, spent, None)
         told = await wake_held(found["tasks"], tasks, who)

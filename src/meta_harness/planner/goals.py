@@ -1,0 +1,56 @@
+"""Making a goal: the one way a goal comes to exist (docs/specs/no-plan-no-start.md).
+
+A person's goal (the create route in service.py) and a sysadmin goal (health/goals.py) are both made here, so
+both start the same way: in planning when started, paused when not. No goal is active before its plan is
+approved (store.started), whoever made it. `tests/planner/test_starting_work.py` fails code that makes a goal
+another way.
+"""
+
+from typing import Any
+
+import psycopg
+
+from meta_harness.planner import store
+
+
+def make(
+    conn: psycopg.Connection,
+    who: str,
+    new: store.NewGoal,
+    refs: list[tuple[str, str]],
+    autonomy: str | None = None,
+    said: list[str] | None = None,
+) -> tuple[dict[str, Any], list[str]]:
+    """Makes the goal, sets its level and takes in the issues picked by ref, in the caller's transaction. Returns
+    the goal and the refs it took. autonomy: the goal's level, when not the one its auto_merge says. said: what
+    happened to an issue another open goal holds, for the caller to tell."""
+    goal = store.create(conn, who, new)
+    if autonomy is not None and autonomy != store.autonomy_of(goal):
+        goal, _ = store.update(conn, goal["id"], autonomy=autonomy)
+    held = store.add_refs(conn, goal["id"], refs, said) if refs else []
+    return goal, held
+
+
+def announce(events: Any, goal: dict[str, Any], held: list[str], actor: str) -> None:
+    """Records a goal's making: goal_created, and issue_added for each issue it took. A caller that made the goal
+    inside a transaction of its own records it once that commits."""
+    events.emit(
+        "goal_created",
+        {
+            "goal_id": goal["id"],
+            "title": goal["title"],
+            "statement": goal["statement"],
+            "repos": goal["repos"],
+            "label": goal["label"],
+            "modality": goal["modality"],
+            "auto_merge": goal["auto_merge"],
+            "strict_issues": goal["strict_issues"],
+            "tracker": goal["tracker"],
+            "tracker_settings": goal["tracker_settings"],
+            # A goal made not started is paused (store.create).
+            "start": goal["status"] != "paused",
+        },
+        actor=actor,
+    )
+    for ref in held:
+        events.emit("issue_added", {"ref": ref, "goal_id": goal["id"]}, actor=actor, tags={"goal_id": goal["id"]})

@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from meta_harness import db, migrations
 from meta_harness.tasks.service import create_app
+import goal_rows
 
 pytestmark = pytest.mark.db
 
@@ -1221,11 +1222,8 @@ def test_a_task_the_kill_switch_stopped_stays_stopped_until_a_person_retries_it(
 
     # A person's retry: the edge names them and their role. A service acting for itself has /drive.
     with db.connect(autocommit=True) as conn:
-        conn.execute(
-            "INSERT INTO planner.goal (id, created_by, owner, statement, repos, label, modality, modality_source, "
-            "status) VALUES ('g-switch', 'op@example.com', 'op@example.com', 'Work.', %s, 'mh:switch', 'fix', "
-            "'operator', 'active') ON CONFLICT DO NOTHING",
-            ([made["repo"]],),
+        goal_rows.insert(
+            conn, "op@example.com", goal_id="g-switch", repos=[made["repo"]], label="mh:switch", on_conflict=True
         )
     person = {**_as(SERVICE_KEY), "X-MH-Actor": "op@example.com", "X-MH-Role": "user"}
     assert api.post(f"/v1/tasks/{task['id']}/retry", headers=_as(SERVICE_KEY)).status_code == 403
@@ -1329,11 +1327,7 @@ def test_a_task_shows_its_goals_pause_on_the_next_read_and_the_resume_too(api):
     """VL-15248: the Task API serves one status for every page, read with the goal's status each time."""
     goal_id = f"g-{uuid.uuid4().hex[:8]}"
     with db.connect(autocommit=True) as conn:
-        conn.execute(
-            "INSERT INTO planner.goal (id, created_by, owner, statement, repos, label, modality, modality_source, "
-            "status) VALUES (%s, 'op@example.com', 'op@example.com', 'Work.', %s, %s, 'fix', 'operator', 'active')",
-            (goal_id, ["davecthomas/meta-harness"], f"mh:{goal_id}"),
-        )
+        goal_rows.insert(conn, "op@example.com", goal_id=goal_id, label=f"mh:{goal_id}")
     task = api.post("/v1/tasks", json={**_task(), "goal_id": goal_id}, headers=_as(SERVICE_KEY)).json()
 
     def shown() -> tuple[str, str, str]:
@@ -1349,7 +1343,7 @@ def test_a_task_shows_its_goals_pause_on_the_next_read_and_the_resume_too(api):
     api.post(f"/v1/tasks/{task['id']}/status", json={"status": "running"}, headers=_as(SERVICE_KEY))
     assert shown() == ("pausing",) * 3
     with db.connect(autocommit=True) as conn:
-        conn.execute("UPDATE planner.goal SET status = 'active' WHERE id = %s", (goal_id,))
+        conn.execute("UPDATE planner.goal SET status = 'active', plan_approved_at = now() WHERE id = %s", (goal_id,))
     assert shown() == ("running",) * 3
 
 
@@ -1370,11 +1364,14 @@ def test_a_task_of_an_assertive_goal_reads_one_sentence_with_the_full_ones_for_d
     the sentences every other level reads are served for Details. A Standard goal's task reads as before."""
     with db.connect(autocommit=True) as conn:
         for goal_id, level in (("g-brief", "full"), ("g-plain", "standard")):
-            conn.execute(
-                "INSERT INTO planner.goal (id, created_by, owner, statement, repos, label, modality, modality_source, "
-                "status, autonomy) VALUES (%s, 'op@example.com', 'op@example.com', 'Work.', %s, %s, 'fix', "
-                "'operator', 'active', %s) ON CONFLICT DO NOTHING",
-                (goal_id, [_task()["repo"]], f"mh:{goal_id}", level),
+            goal_rows.insert(
+                conn,
+                "op@example.com",
+                goal_id=goal_id,
+                repos=[_task()["repo"]],
+                label=f"mh:{goal_id}",
+                autonomy=level,
+                on_conflict=True,
             )
     reason = "its checks failed twice. The fix run did not pass them. A person can retry it."
     reads = {}

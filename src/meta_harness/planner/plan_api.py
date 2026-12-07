@@ -131,13 +131,14 @@ def register(
     tasks: Any,
     activate: Callable[[str, str], Any],
     issues_of: Callable[[dict], Any],
-    plan_again: Callable[[str, str], Any],
+    plan_again: Callable[..., Any],
     sizer: Any = None,
     complete_of: Any = None,
 ) -> None:
     """Adds the plan routes. activate(goal_id, who) makes a planning goal active and sweeps it. issues_of(goal)
     reads the issues the goal has that no task has started on, for its planning task to plan over.
-    plan_again(goal_id, who) sends a planned goal that is under way back to planning. complete_of(goal) says whether its new issues must
+    plan_again(goal_id, who) sends a planned goal that is under way back to planning, and with back=True puts
+    it back to work. complete_of(goal) says whether its new issues must
     be complete (ready.py)."""
     enrich.register(app, operator, load, events)
     # The collectings a read started and did not wait out, kept so they are not dropped half done.
@@ -300,11 +301,15 @@ def register(
         go on, the issues no task has started on are planned again, and nothing new starts until the new plan
         is approved."""
         goal = load(goal_id)
-        if goal["status"] in ("active", "stalled") and goal.get("planned"):
+        # A goal under way goes back to planning first. If its run then does not start, it goes back to work under
+        # the plan it has: a goal in planning whose old plan stands gets no run of its own (plan_pass).
+        moved = goal["status"] in ("active", "stalled") and bool(goal.get("plan_approved_at"))
+        if goal["status"] in ("active", "stalled"):
             goal = await plan_again(goal_id, who)
         elif goal["status"] != "planning":
-            why = "it was never planned" if goal["status"] in ("active", "stalled") else f"it is {goal['status']}"
-            raise errors.NotNow(f"this goal cannot be planned again: {why}. Reload the page to see what it can do now")
+            raise errors.NotNow(
+                f"this goal cannot be planned again: it is {goal['status']}. Reload the page to see what it can do now"
+            )
         if goal.get("plan_task_id"):
             raise errors.NotNow("a planning task is already drafting this goal's plan: wait for it, then look again")
         note = (body.note.strip() if body else "") or None
@@ -321,12 +326,17 @@ def register(
                     if note and note.startswith(f"About {gap}:"):
                         plans.dismiss_gap(conn, goal_id, latest["version"], gap, who)
 
-        await asyncio.to_thread(answered)
-        # A person pressed Plan again, or Muxxy did for a yolo goal: its own run, held to what planning may
-        # spend on the goal without asking.
-        await planning.start(
-            goal, tasks, events, who, note=note, issues=await issues_of(goal), unasked=who == plan_review.PLANNER
-        )
+        try:
+            await asyncio.to_thread(answered)
+            # A person pressed Plan again, or Muxxy did for a goal that asks nobody: its own run, held to what
+            # planning may spend on the goal without asking.
+            await planning.start(
+                goal, tasks, events, who, note=note, issues=await issues_of(goal), unasked=who == plan_review.PLANNER
+            )
+        except Exception:
+            if moved and not load(goal_id).get("plan_task_id"):
+                await plan_again(goal_id, who, back=True)
+            raise
         return await asyncio.to_thread(shown, load(goal_id))
 
     @app.post("/v1/goals/{goal_id}/suggestion/accept")

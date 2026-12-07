@@ -81,6 +81,9 @@ def register(
             raise errors.NotNow(f"{body.ref} is not set aside in this goal. Reload the page to see its issues")
         if goal["status"] not in ("active", "met"):
             raise errors.NotNow(f"The goal is {goal['status']}. Resume or reopen it, then try this again")
+        if store.started(goal) != "active":
+            # No plan, no start (docs/specs/no-plan-no-start.md): its work waits for an approved plan.
+            raise errors.NotNow("The goal has no approved plan. Reopen it to plan it, then try this again")
         if link["state"] != "open":
             raise errors.NotNow(f"{body.ref} is {link['state']}. Reopen it in its tracker first")
         was_met = goal["status"] == "met"

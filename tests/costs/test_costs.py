@@ -19,6 +19,7 @@ from meta_harness import db, migrations
 from meta_harness.costs import api as costs_api
 from meta_harness.costs import cloud_source, model_source, series, store
 from meta_harness.planner.service import create_app
+import goal_rows
 
 OPERATOR = {"Authorization": "Bearer op-key"}
 # The deployment's own project, whose rows of a shared billing account's bill are its costs.
@@ -571,10 +572,14 @@ def goals_there():
     goal (row_rules.py)."""
     with db.connect(autocommit=True) as conn:
         for goal in GOALS.values():
-            conn.execute(
-                "INSERT INTO planner.goal (id, created_by, owner, statement, repos, label, modality, modality_source, "
-                "status) VALUES (%s, %s, %s, %s, %s, %s, 'fix', 'operator', 'active') ON CONFLICT (id) DO NOTHING",
-                (goal["id"], goal["created_by"], goal["created_by"], goal["statement"], goal["repos"], goal["id"]),
+            goal_rows.insert(
+                conn,
+                goal["created_by"],
+                goal_id=goal["id"],
+                statement=goal["statement"],
+                repos=goal["repos"],
+                label=goal["id"],
+                on_conflict=True,
             )
     yield
     with db.connect(autocommit=True) as conn:

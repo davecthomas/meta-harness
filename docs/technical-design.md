@@ -912,7 +912,7 @@ link, the record of which goal has it, says why.
 `GoalIn` in `planner/service.py` lists the settings. `store.GOAL_MOVES` lists the allowed status changes:
 
 - `planning`: the plan is being written or awaits approval. Only planning tasks can start.
-- `active`: sweeps take in issues, and tasks can start.
+- `active`: its plan is approved. Sweeps take in issues, and tasks can start.
 - `paused`: no task starts. A coding or fix run in progress stops after its current turn. Its work is kept as a
   commit that is never pushed, and the task holds as `paused_with_goal`. On resume the next run goes on from that
   work (`from_run`), told it was paused. Reviews, checks and merges go on. The workflow takes this path behind
@@ -921,7 +921,16 @@ link, the record of which goal has it, says why.
 - `budget_exhausted`: the goal reached its [blocking line](#budgets). No task starts, but sweeps go on.
 - `met` and `canceled`: the goal has ended, but can be reopened.
 
-As shipped, every goal needs a plan. A goal saved with `start: false` stays `paused` until its first resume.
+Every goal is planned before its work starts (`docs/specs/no-plan-no-start.md`). `planner/goals.make` makes every
+goal, a person's and System health's, and a started goal begins in `planning`. `store.update` refuses `active`
+for a goal with no `plan_approved_at`, and the check constraint `goal_active_has_plan` refuses it in the database.
+Resume, reopen and a raised budget move a goal with no approved plan to `planning` (`store.started`). A goal saved
+with `start: false` stays `paused` until its first resume. Migration 0089 moved each goal under way with no plan to
+`planning`, and that goal's first plan decides on all its issues, those with a task too. An issue is covered when
+the plan decided on it and kept it, or on the issue it was split from (`store.plan_covers`): an issue added back
+after its plan left it out is planned again, and an issue that joined after the plan is never split or set aside.
+A goal with such an issue is not met. A Plan again whose run does not start puts the goal back to work under the
+plan it has.
 
 Each goal records its source once, when it's created (`planner.goal.source`), and the API returns it. The source is a
 list. It can name a label, a specification or its epic, `prompt`, `picked issues` and `assigned issues`. A
@@ -938,10 +947,10 @@ pressed, and leaving with answers given asks first.
    with its `goal_defaults`. Issues need a real tracker. A spec or a description may use the built-in one, which keeps
    the planned tasks in Muxxy.
 3. What the goal is made of: a label with its open issues listed, issues picked by hand, or the tracker's assigned
-   issues; a spec from a repo file, a tracker issue or an upload (`SpecField.tsx`); or the description. A planned goal
-   can be set to plan only. A tracker with parents offers to create an epic for the planned issues.
-4. How it runs: the autonomy level (the user's last choice), adversarial plan review for a planned goal and the
-   budget (the user's planner default). More holds priority, parallel tasks, allowed overage (10%, once there is a
+   issues; a spec from a repo file, a tracker issue or an upload (`SpecField.tsx`); or the description. A goal can be
+   set to plan only. A tracker with parents offers to create an epic for the planned issues.
+4. How it runs: the autonomy level (the user's last choice), adversarial plan review and the budget
+   (the user's planner default). More holds priority, parallel tasks, allowed overage (10%, once there is a
    budget) and, for a spec or a description, the label for the issues it creates.
 
 The title is never asked for. Muxxy writes the title and description from the issues or the spec as soon as they are
@@ -1092,7 +1101,7 @@ approval instead: `activate` moves it from `planning` to `paused`. Its issues ex
 open, since `epics.close` waits for `met`. No sweep takes a paused goal's issues in, so nothing is built. The console
 shows it as Planned, and its one move is **Build this plan** (`goal_moves.planned_only`). That resumes it: the goal
 becomes `active`, `plan_only` is cleared, and its first sweep builds the issues as they are in the tracker, with no
-new plan. `plan_only` is kept only on a goal that is planned.
+new plan.
 
 - Approval refuses an invalid plan. No plan can be approved or edited while a planning run is drafting the goal's
   plan. An operator can approve with review findings open.
@@ -1155,12 +1164,16 @@ Before making a task, a sweep holds an issue if:
 - It changes a workflow file, and the goal's access can't push it or can't be read.
 - It's an outsider's issue.
 - It's the same work as an earlier issue in the goal (`planner/copies.py`).
-- It joined after the plan was approved, at Chill and Standard. At Assertive and YOLO it joins the work: the label was
-  the person's decision. Issues an operator chose and parts of a split issue are exempt.
+- Its goal's approved plan never decided on it: it joined after the plan was approved, by its label, by assignment
+  or picked by ref. A part of a split issue the plan covered is exempt (`store.plan_covers`). Plan again takes it
+  in. At Assertive and YOLO the sweep presses Plan again itself; YOLO approves the new plan as it approves any,
+  and an Assertive goal's plan waits for its owner.
 - It's large, or has gaps and the goal sets `strict_issues`. Kept plan issues and split parts are exempt.
 
-Run anyway (`POST /v1/goals/{id}/issues/run-anyway`) lets the next sweep make the task, but can't lift the first two holds. Its button
-is named by the hold (`actions.RUN_LABELS`): Add to plan, Run as one task, Run it too, or Run as written. At `full` and `yolo`, issues with
+Run anyway (`POST /v1/goals/{id}/issues/run-anyway`) lets the next sweep make the task, but can't lift the first two holds or one the plan
+doesn't cover. Its button is named by the hold (`actions.RUN_LABELS`): Run as one task, Run it too, or Run as
+written. A sweep makes a goal's task only through `sweep.new_task`, which refuses an issue the plan doesn't cover
+and a goal that isn't `active`; `tests/planner/test_starting_work.py` fails code that makes one another way. At `full` and `yolo`, issues with
 gaps run, and so do large ones after their automatic split tries.
 
 **Outsiders' issues.** Anyone may open an issue, and its text becomes an agent's instructions. An outsider's issue is
@@ -2419,8 +2432,8 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   Open logs is a link with the technical details.
   Fix it (`health/fixing.py`, `POST /v1/sysadmin/health/{signature}/fix`) on a filed problem whose issue is open
   starts a sysadmin goal on that issue in the repo Muxxy runs from (`settings.own_repo`), at System health's `level`,
-  with the task policy's `max_goal_usd` as its budget in mode `block`. The planner sweeps it at once, as a
-  goal a person creates. In one transaction that holds the problem's row, it makes the goal and moves the problem to
+  with the task policy's `max_goal_usd` as its budget in mode `block`. `planner/goals.make` makes it, as it
+  makes a goal a person creates, so it starts in `planning` and the planner plans it on its next pass. In one transaction that holds the problem's row, it makes the goal and moves the problem to
   fixing with `goal_id`, `goal_started_at` and `goal_started_by` on the row; then `health_goal_started` records it
   (`by`: the sysadmin, or `auto_start`); a record that fails is logged and the start stands. It is refused, with
   why, while suggestions or System health are off, while the task policy keeps no slot for System health, while as many sysadmin goals are open as

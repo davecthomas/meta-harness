@@ -70,7 +70,8 @@ LIFT_BUTTONS = {
     "edit_issue": ("open_issue",),
     "read_then_run": ("open_issue", "run_anyway"),
     "remove_or_run": ("remove_issue", "run_anyway"),
-    "plan_or_run": ("run_anyway", "replan"),
+    # No plan, no start: an issue the approved plan does not cover runs only once a plan takes it in.
+    "plan_or_run": ("replan",),
     "grant_github": (),
     "open_issue": ("open_issue",),
     "": (),
@@ -104,8 +105,9 @@ def own_lift(link: dict, shared: Collection[str] | None = None) -> str:
 # What a set-aside issue's button says, by what set it aside: what pressing it does, never "Try again", since most
 # of them never ran. A task that ran and stopped runs again; any other hold runs the issue on its text as it is.
 # What the button that runs a held issue as it is says, by why it is held: one name wherever it is drawn (the
-# Board's card, the Set aside box, the hold's sentence in said.HELD).
-RUN_LABELS = {"after_plan": "Add to plan", "size": "Run as one task", "copy": "Run it too"}
+# Board's card, the Set aside box, the hold's sentence in said.HELD). An issue its goal's approved plan does not
+# cover has no such button: Plan again takes it in.
+RUN_LABELS = {"size": "Run as one task", "copy": "Run it too"}
 RUN_AS_WRITTEN = "Run as written"
 SET_ASIDE_RAN = "Run again"
 
@@ -1171,7 +1173,7 @@ ASKS = {
     "edit_issue": "Edit the issue",
     "read_then_run": "Read the issue, then run it",
     "remove_or_run": "Remove the copy or run it",
-    "plan_or_run": "Add it to the plan",
+    "plan_or_run": "Plan the goal again to take it in",
     "raise_budget": "Raise the budget",
     "review": "Review the changes",
     "open_issue": "Open the issue",

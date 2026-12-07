@@ -478,14 +478,16 @@ def register(app: FastAPI, operator: Any, load: Any, tracker: Any, events: Any) 
         if goal["status"] == "met":
             # Its report offers this. Reopened only now that it has the open issue, so no sweep meets it again
             # before the work starts.
-            def reopen() -> dict:
+            # A goal with no approved plan is planned first (store.started).
+            def reopen() -> tuple[dict, dict]:
                 with db.session(autocommit=True) as conn:
-                    return store.update(conn, goal_id, only_if="met", status="active")[1]
+                    return store.update(conn, goal_id, only_if="met", status=store.started(goal))
 
-            if await asyncio.to_thread(reopen):
+            reopened, changed = await asyncio.to_thread(reopen)
+            if changed:
                 events.emit(
                     "goal_changed",
-                    {"goal_id": goal_id, "changes": {"status": {"from": "met", "to": "active"}}},
+                    {"goal_id": goal_id, "changes": {"status": {"from": "met", "to": reopened["status"]}}},
                     actor=who,
                     tags={"goal_id": goal_id},
                 )

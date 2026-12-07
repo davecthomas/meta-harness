@@ -28,6 +28,7 @@ from meta_harness.health.settings import LEVEL_NAMES, LEVELS, Settings, off_sayi
 # SOURCE: the first entry of a sysadmin goal's source; the second is the problem's signature.
 from meta_harness.health.store import SOURCE, WEEK
 from meta_harness.planner import budget, store
+from meta_harness.planner import goals as making
 from meta_harness.trackers.base import ASSIGNEE
 
 
@@ -93,39 +94,16 @@ def create(
         audience=owners.SYSADMIN,
     )
     with conn.transaction():
-        goal = store.create(conn, owners.SYSTEM, new)
-        goal, _ = store.update(conn, goal["id"], autonomy=settings.level)
-        held = store.add_refs(conn, goal["id"], [(ref, settings.repo)])
+        # Made as a person's goal is, so it is planned before any work starts (planner/goals.py).
+        goal, held = making.make(conn, owners.SYSTEM, new, [(ref, settings.repo)], autonomy=settings.level)
     if events is not None:
         announce(events, goal, held)
     return goal
 
 
 def announce(events: Any, goal: dict[str, Any], held: list[str]) -> None:
-    """Records a sysadmin goal's making, as for a goal a person makes: goal_created, and issue_added for each issue
-    it took. A caller that makes the goal inside a transaction of its own records it once that commits."""
-    events.emit(
-        "goal_created",
-        {
-            "goal_id": goal["id"],
-            "title": goal["title"],
-            "statement": goal["statement"],
-            "repos": goal["repos"],
-            "label": goal["label"],
-            "modality": goal["modality"],
-            "auto_merge": goal["auto_merge"],
-            "strict_issues": goal["strict_issues"],
-            "tracker": goal["tracker"],
-            "tracker_settings": goal["tracker_settings"],
-            # A goal made not started is paused (store.create).
-            "start": goal["status"] != "paused",
-        },
-        actor=owners.SYSTEM,
-    )
-    for added in held:
-        events.emit(
-            "issue_added", {"ref": added, "goal_id": goal["id"]}, actor=owners.SYSTEM, tags={"goal_id": goal["id"]}
-        )
+    """Records a sysadmin goal's making, as for a goal a person makes (planner/goals.py), as the system's."""
+    making.announce(events, goal, held, owners.SYSTEM)
 
 
 def problem_for(conn: psycopg.Connection, goal: dict[str, Any], now: datetime | None = None) -> dict[str, Any] | None:
