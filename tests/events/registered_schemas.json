@@ -3617,7 +3617,13 @@
           "ended"
         ]
       },
+      "deploy_id": {
+        "type": "string"
+      },
       "commit": {
+        "type": "string"
+      },
+      "since": {
         "type": "string"
       },
       "outcome": {
@@ -3626,6 +3632,7 @@
     },
     "required": [
       "state",
+      "deploy_id",
       "commit"
     ],
     "additionalProperties": true

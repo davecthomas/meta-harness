@@ -22,13 +22,27 @@ def test_the_vm_tells_system_health_an_update_started_and_how_it_ended(monkeypat
     monkeypatch.setattr(clients, "events", lambda source="unknown": written)
     runner = CliRunner()
 
-    started = runner.invoke(cli.main, ["deploy", "window", "started", "--commit", "abc123"])
-    ended = runner.invoke(cli.main, ["deploy", "window", "ended", "--commit", "abc123", "--outcome", "rolled_back"])
+    started = runner.invoke(
+        cli.main,
+        ["deploy", "window", "started", "--id", "d-1", "--commit", "abc123", "--since", "2026-12-07T10:00:00Z"],
+    )
+    ended = runner.invoke(
+        cli.main, ["deploy", "window", "ended", "--id", "d-1", "--commit", "abc123", "--outcome", "rolled_back"]
+    )
 
     assert (started.exit_code, ended.exit_code) == (0, 0), started.output + ended.output
     assert [(e["event_type"], e["payload"]) for e in written.events] == [
-        (deploys.EVENT, {"state": "started", "commit": "abc123", "outcome": ""}),
-        (deploys.EVENT, {"state": "ended", "commit": "abc123", "outcome": "rolled_back"}),
+        (
+            deploys.EVENT,
+            {
+                "state": "started",
+                "deploy_id": "d-1",
+                "commit": "abc123",
+                "outcome": "",
+                "since": "2026-12-07T10:00:00Z",
+            },
+        ),
+        (deploys.EVENT, {"state": "ended", "deploy_id": "d-1", "commit": "abc123", "outcome": "rolled_back"}),
     ]
 
 
@@ -41,6 +55,6 @@ def test_a_window_that_cannot_be_sent_fails_the_command(monkeypatch):
 
     monkeypatch.setattr(clients, "events", lambda source="unknown": Down())
 
-    result = CliRunner().invoke(cli.main, ["deploy", "window", "started", "--commit", "abc123"])
+    result = CliRunner().invoke(cli.main, ["deploy", "window", "started", "--id", "d-1", "--commit", "abc123"])
 
     assert result.exit_code != 0

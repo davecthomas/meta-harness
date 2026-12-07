@@ -913,7 +913,8 @@ def for_health(
     slot for those goals, one `fix_task_policy` action says so instead, and its button opens the task policy."""
     own, high, to_file, to_fix = [], 0, [], []
     for problem in found:
-        if problem.get("state") == "dismissed" or _said_by_another(problem, found):
+        if problem.get("state") == "dismissed" or problem.get("kind") == "deploy" or _said_by_another(problem, found):
+            # A deploy's restarts caused it, and it ended with them (health/deploys.py).
             continue
         system = outside.classify(str(problem.get("message") or ""))
         if system is not None and system.ours and int((problem.get("counts") or {}).get("day") or 0):

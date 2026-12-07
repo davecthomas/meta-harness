@@ -61,6 +61,8 @@ class Sighting:
     level: str
     count: int
     named: tuple[str, ...] = ()
+    # For records the reporter held, when it sent them: they happened between `at` and then (store._sighted).
+    until: datetime | None = None
 
 
 def kind(

@@ -441,14 +441,28 @@ update_services() {
   deploy_window ended updated
 }
 
-# deploy_window STATE [OUTCOME]: tells System health the update started or ended (health/deploys.py), so a problem
-# its restarts cause is the deploy's and never a defect. Runs the mh of the release REL names. Telling it never
-# fails the update: a window with no end counts for the longest an update runs.
+# The id an update's start and its end share (health/deploys.py), once its start was sent. An end goes only with it.
+DEPLOY_ID=
+# deploy_window STATE [OUTCOME] [SINCE]: tells System health the update started or ended (health/deploys.py), so a
+# problem its restarts cause is the deploy's and never a defect. SINCE: when a start began, if before now (a boot).
+# Runs the mh of the release REL names. Telling it never fails the update: a window with no end counts for the
+# longest an update runs.
 deploy_window() {
-  local commit
+  local commit id
   commit=$(git -C "$MH" rev-parse HEAD)
-  sudo -u mh -H bash -c "set -a; . /etc/meta-harness/env; set +a; cd $REL && .venv/bin/mh deploy window $1 --commit $commit --outcome '${2:-}'" \
-    || log "System health was not told the update $1: a problem it caused may show as a defect, which a sysadmin may dismiss"
+  if [ "$1" = started ]; then
+    id="$(date -u +%Y%m%dT%H%M%SZ)-${commit:0:12}"
+  elif [ -n "$DEPLOY_ID" ]; then
+    id=$DEPLOY_ID
+    DEPLOY_ID=
+  else
+    return 0
+  fi
+  if sudo -u mh -H bash -c "set -a; . /etc/meta-harness/env; set +a; cd $REL && .venv/bin/mh deploy window $1 --id $id --commit $commit --outcome '${2:-}' --since '${3:-}'"; then
+    if [ "$1" = started ]; then DEPLOY_ID=$id; fi
+  else
+    log "System health was not told the update $1: a problem it caused may show as a defect, which a sysadmin may dismiss"
+  fi
 }
 
 # The ERR trap of an in-place update: puts the meta-harness back at the commit the update replaced, reinstalls

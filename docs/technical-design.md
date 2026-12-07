@@ -2433,10 +2433,15 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   out each problem's kind (outage, setup, work, defect, deploy) and a defect's priority (`health/rules.py`).
   A problem seen only while a deploy restarted the services is `deploy` (`health/deploys.py`). The VM's update sends
   a `deploy_window` event as it starts and as it ends (`mh deploy window`, `deploy_window` in `services.sh`), which
-  the sweep reads into `planner.health_deploy` before the problems. A window runs from the start to 5 minutes after
-  the end, or 30 minutes when no end came. A `deploy` problem is never a defect, never filed and needs no one. The
-  sweep judges a problem also seen outside every window by those sightings alone. A sysadmin's chosen kind wins, and
-  the kinds a sysadmin picks from leave out `deploy`.
+  the sweep reads into `planner.health_deploy` before the problems. A boot sends both once its services start, with
+  the start set to when the boot began. The start and the end carry one id, and an end closes only its own start.
+  A window runs from the start to 5 minutes after the end, and lasts 30 minutes at most, or when no end came. A
+  `deploy` problem is never a defect, never filed and needs no one, unless its filing or fix failed. A filed problem,
+  or one with a fix under way, keeps its kind. The sweep judges a problem also seen outside every window by those
+  sightings: the ones inside count nothing, but keep their time, so a problem that goes on for hours still goes on
+  across a deploy (`deploys.bridged`). A held record counts outside a window when the reporter sent it after the window ended.
+  A fix's 24 quiet hours and a closed issue's follow-up leave the windows out too (`store.seen_after`). A sysadmin's
+  chosen kind wins, and the kinds a sysadmin picks from leave out `deploy`.
   The cause decides the kind. Every warning and error log call says what it means (`problems.MARKS`,
   `tests/health/test_marks.py`): `defect` (Muxxy's own code is wrong), `outside` (another system, a sibling service
   included, failed or did not answer), `setup` (a sysadmin fixes a setting), `work` (a task's or goal's own failure)
@@ -2755,8 +2760,8 @@ logs it and goes on.
 A normal deploy updates the VM by running `boot.sh` over SSH. Postgres, Temporal and running sandboxes stay up:
 
 1. Tell System health the update started (`deploy_window started`), so a problem its restarts cause is the
-   deploy's. It ends with `deploy_window ended`, saying `updated`, `rolled_back` or `failed`. The update logs a
-   failure to tell it and goes on.
+   deploy's. It ends with `deploy_window ended`, saying `updated`, `rolled_back` or `failed`, and only when its
+   start was sent. The update logs a failure to tell it and goes on.
 2. Run `mh migrate` beside the services. Never restart the `mh-migrate` unit, because that stops the API services.
    A statement waits 5 seconds at most for a lock a running service holds, so the queries queued behind it never
    wait longer, and the migrate tries that migration again, up to 12 times (`migrations.locked`). Every try failing

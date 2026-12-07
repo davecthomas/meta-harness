@@ -1,7 +1,7 @@
 -- The deploys System health knows of (health/deploys.py): a problem seen only while one restarted the services is
--- the deploy's. One row for each deploy_window event that started one, keyed by its position; its end, once sent.
+-- the deploy's. One row for each deploy, by the id its deploy_window events share; its end, once sent.
 CREATE TABLE IF NOT EXISTS health_deploy (
-    position bigint PRIMARY KEY,
+    deploy_id text PRIMARY KEY,
     commit text NOT NULL,
     started_at timestamptz NOT NULL,
     ended_at timestamptz,

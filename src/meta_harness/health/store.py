@@ -353,15 +353,25 @@ def _position(event: dict[str, Any]) -> int:
 
 
 def _sightings(conn: psycopg.Connection, since: datetime, only: str | None = None) -> dict[str, list[rules.Sighting]]:
+    """The sightings since a time, by problem. Records the reporter held (a negative position, _sighted) carry when
+    it sent them: the row of the event that sent them."""
     found: dict[str, list[rules.Sighting]] = {}
     rows = conn.execute(
-        "SELECT signature, at, service, level, count, named FROM planner.health_sighting WHERE at >= %s "
-        "AND (%s::text IS NULL OR signature = %s)",
+        "SELECT s.signature, s.at, s.service, s.level, s.count, s.named, sent.at FROM planner.health_sighting s "
+        "LEFT JOIN planner.health_sighting sent ON s.position < 0 AND sent.signature = s.signature "
+        "AND sent.position = -s.position WHERE s.at >= %s AND (%s::text IS NULL OR s.signature = %s)",
         (since, only, only),
     ).fetchall()
-    for signature, at, service, level, count, named in rows:
-        found.setdefault(signature, []).append(rules.Sighting(at, service, level, count, tuple(named or ())))
+    for signature, at, service, level, count, named, until in rows:
+        found.setdefault(signature, []).append(rules.Sighting(at, service, level, count, tuple(named or ()), until))
     return found
+
+
+def seen_after(conn: psycopg.Connection, signature: str, after: datetime) -> list[rules.Sighting]:
+    """The problem's sightings after a time that no deploy may have caused (health/deploys.py): what a fix's check
+    and an issue's follow-up count, so a deploy's restarts never undo a fix or open a closed issue again."""
+    seen = [s for s in _sightings(conn, after, signature).get(signature, []) if s.at > after]
+    return deploys.outside(seen, deploys.windows(conn, after))
 
 
 def _worked(
@@ -378,15 +388,18 @@ def _worked(
     """Works out one problem's kind, priority and state again, keeps what changed, and updates the row in place.
     A kind a sysadmin chose wins over the rules'. may_rise: whether a rise to high may end a timed dismissal. Only
     a sweep's new sightings may: a kind changed by hand never lifts a dismissal. windows: the deploys of the week.
-    A problem seen only inside them is the deploy's, and one seen outside them too is judged by those sightings."""
+    A problem seen only inside them is the deploy's, unless it is filed or a fix is under way for it, which keep
+    their kind. One seen outside them too is judged by those sightings: the ones inside count nothing, but a
+    problem that goes on across a deploy still goes on (deploys.bridged)."""
     was = rules.Priority(problem["priority"], problem["high_by"], problem["quiet_since"])
-    kept = deploys.outside(seen, windows or [])
-    by_deploy = bool(seen) and not kept
-    seen = kept
+    found = windows or []
+    kept = deploys.outside(seen, found)
+    by_deploy = bool(seen) and not kept and problem["state"] not in (rules.FILED, rules.FIXING, *rules.KEPT)
     of_kind = problem.get("kind_chosen") or (
-        rules.DEPLOY if by_deploy else rules.kind(problem["mark"], seen, behind, lines, now, was)
+        rules.DEPLOY if by_deploy else rules.kind(problem["mark"], kept, behind, lines, now, was)
     )
-    now_is = rules.priority(of_kind, seen, lines, now, was, problem["mark"])
+    now_is = rules.priority(of_kind, deploys.bridged(seen, found), lines, now, was, problem["mark"])
+    seen = kept
     dismissal = rules.Dismissal(problem.get("dismissed_until")) if problem["state"] == rules.DISMISSED else None
     rose = may_rise and now_is.priority == rules.HIGH and was.priority != rules.HIGH
     state = rules.state(
@@ -445,6 +458,7 @@ def refresh(
             (now - WEEK, list(rules.KEPT), rules.VERIFIED, now - WEEK),
         )
         conn.execute("DELETE FROM planner.health_sighting WHERE at < %s", (now - WEEK,))
+        deploys.forget(conn, now - WEEK)
         with conn.cursor(row_factory=dict_row) as cur:
             found = cur.execute("SELECT * FROM planner.health_problem ORDER BY signature FOR UPDATE").fetchall()
         found.sort(key=lambda p: p["last_seen"], reverse=True)
@@ -701,12 +715,12 @@ def attention(problem: dict[str, Any]) -> bool:
     and automatic start it offers now."""
     from meta_harness import outside
 
-    if problem["state"] == rules.DISMISSED or problem["kind"] == rules.DEPLOY:
-        # A deploy's restarts caused it, and it ended with them.
+    if problem["state"] == rules.DISMISSED:
         return False
     failed = bool(problem.get("filing_error") or problem.get("fix_error"))
     failed = failed or (problem.get("auto_start") or {}).get("state") == "held"
-    if problem["state"] in UNDER_WAY:
+    if problem["state"] in UNDER_WAY or problem["kind"] == rules.DEPLOY:
+        # A deploy's restarts caused it, and it ended with them.
         return failed
     system = outside.classify(str(problem.get("message") or ""))
     ours = system is not None and system.ours
@@ -996,6 +1010,8 @@ def preview(conn: psycopg.Connection, lines: rules.Lines, now: datetime | None =
             (now - WEEK, list(rules.KEPT), rules.VERIFIED, now - WEEK, rules.DEFECT, rules.DISMISSED),
         ).fetchall()
     week = _sightings(conn, now - WEEK)
+    # As the sweep judges them (_worked): what a deploy's restarts logged counts nothing.
+    found_windows = deploys.windows(conn, now - WEEK)
     high = [
         {
             "signature": p["signature"],
@@ -1005,7 +1021,10 @@ def preview(conn: psycopg.Connection, lines: rules.Lines, now: datetime | None =
             "high_now": p["priority"] == rules.HIGH,
         }
         for p in found
-        if rules.priority(rules.DEFECT, week.get(p["signature"], []), lines, now).priority == rules.HIGH
+        if rules.priority(
+            rules.DEFECT, deploys.bridged(week.get(p["signature"], []), found_windows), lines, now
+        ).priority
+        == rules.HIGH
     ]
     made = {p["signature"] for p in high}
     # The defects the Health page shows as high that these lines alone would not make high: one stays high for a

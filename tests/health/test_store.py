@@ -471,12 +471,14 @@ def test_a_setup_problem_logged_with_a_destination_is_served_with_it_and_one_wit
     )
 
 
-def window(position: int, hours_ago: float, state: str, commit: str = "c1", outcome: str = "") -> dict:
-    """A deploy_window event the VM's update sent."""
+def window(
+    position: int, hours_ago: float, state: str, commit: str = "c1", outcome: str = "", deploy_id: str = ""
+) -> dict:
+    """A deploy_window event the VM's update sent: its start and end share the id, by default one from the commit."""
     return {
         "position": position,
         "time_utc": (NOW - timedelta(hours=hours_ago)).isoformat(),
-        "payload": {"state": state, "commit": commit, "outcome": outcome},
+        "payload": {"state": state, "deploy_id": deploy_id or f"d-{commit}", "commit": commit, "outcome": outcome},
     }
 
 
@@ -522,7 +524,7 @@ def test_a_deploy_whose_end_never_came_counts_for_the_longest_an_update_runs(con
     assert only.end - only.start == deploys.LONGEST
 
 
-def test_an_end_closes_the_newest_deploy_started_before_it_and_a_window_reaches_a_little_past_it(conn):
+def test_an_end_closes_its_own_deploy_and_a_window_reaches_a_little_past_it(conn):
     deploys.ingest(
         conn,
         Events(
@@ -543,3 +545,96 @@ def test_an_end_closes_the_newest_deploy_started_before_it_and_a_window_reaches_
         (NOW - timedelta(hours=3), NOW - timedelta(hours=2.8) + deploys.AFTER),
     ]
     assert conn.execute("SELECT outcome FROM planner.health_deploy WHERE commit = 'c2'").fetchone() == ("rolled_back",)
+
+
+def test_an_end_whose_start_never_came_closes_no_other_deploy(conn):
+    """Review of VL-15388: an older deploy's lost end once let a later rollback's end stretch its window over hours of
+    real defects."""
+    events = Events(
+        [problem(1, 5, "sig-real", level="ERROR", count=30, mark="defect", named=[], logger="l", path="p", line=1)],
+        [window(1, 10, deploys.STARTED, "c1"), window(2, 1, deploys.ENDED, "c2", "rolled_back")],
+    )
+    deploys.ingest(conn, events)
+    store.ingest(conn, events)
+
+    (only,) = deploys.windows(conn, NOW - timedelta(days=7))
+    found = {p["signature"]: p for p in store.refresh(conn, now=NOW)}
+
+    assert only.end - only.start == deploys.LONGEST
+    assert (found["sig-real"]["kind"], found["sig-real"]["priority"]) == (rules.DEFECT, rules.HIGH)
+
+
+def test_a_window_lasts_no_longer_than_an_update_runs_whenever_its_end_came(conn):
+    deploys.ingest(conn, Events([], [window(1, 10, deploys.STARTED), window(2, 1, deploys.ENDED)]))
+
+    (only,) = deploys.windows(conn, NOW - timedelta(days=7))
+
+    assert only.end - only.start == deploys.LONGEST + deploys.AFTER
+
+
+def test_a_problem_that_goes_on_for_hours_still_goes_on_across_a_deploy():
+    """Review of VL-15388: dropping a deploy's sightings broke a streak, and a defect fell from high to normal."""
+    seen = [rules.Sighting(NOW - timedelta(minutes=80 * n), "planner", "ERROR", 1) for n in range(8)]
+    found = [deploys.Window(NOW - timedelta(minutes=165), NOW - timedelta(minutes=150))]
+
+    assert deploys.outside(seen, found) != seen
+    assert rules.hours_on_end(deploys.bridged(seen, found), NOW) == rules.hours_on_end(seen, NOW)
+    assert sum(s.count for s in deploys.bridged(seen, found)) == len(seen) - 1
+
+
+def test_held_records_sent_after_a_window_count_outside_it():
+    found = [deploys.Window(NOW - timedelta(hours=3), NOW - timedelta(hours=2.5))]
+    held = rules.Sighting(NOW - timedelta(hours=2.9), "planner", "ERROR", 9, until=NOW - timedelta(hours=1.9))
+
+    assert deploys.outside([held], found) == [held]
+    assert deploys.outside([rules.Sighting(held.at, "planner", "ERROR", 1)], found) == []
+
+
+def test_a_held_record_keeps_when_it_was_sent(conn):
+    burst = problem(1, 1, "sig-held", level="ERROR", count=5, mark="defect")
+    burst["payload"]["held_since"] = (NOW - timedelta(hours=2)).isoformat()
+    store.ingest(conn, Events([burst]))
+
+    seen = store.seen_after(conn, "sig-held", NOW - timedelta(hours=3))
+
+    assert sorted((s.at, s.until, s.count) for s in seen) == [
+        (NOW - timedelta(hours=2), NOW - timedelta(hours=1), 4),
+        (NOW - timedelta(hours=1), None, 1),
+    ]
+
+
+def test_what_a_deploy_logged_never_counts_after_a_fix_or_a_closed_issue(conn):
+    """Review of VL-15388: a sighting inside a later deploy's window marked a fix regressed and reopened issues."""
+    events = Events(
+        [
+            problem(1, 2.95, "sig-fixed", level="ERROR", mark="defect", named=[], logger="l", path="p", line=1),
+            problem(2, 1, "sig-back", level="ERROR", mark="defect", named=[], logger="l", path="p", line=1),
+        ],
+        [window(1, 3, deploys.STARTED), window(2, 2.9, deploys.ENDED)],
+    )
+    deploys.ingest(conn, events)
+    store.ingest(conn, events)
+
+    assert store.seen_after(conn, "sig-fixed", NOW - timedelta(hours=4)) == []
+    assert [s.at for s in store.seen_after(conn, "sig-back", NOW - timedelta(hours=4))] == [NOW - timedelta(hours=1)]
+
+
+def test_a_filed_problem_keeps_its_kind_while_only_deploys_log_it(conn):
+    events = Events(
+        [problem(1, 2.95, "sig-filed", level="ERROR", count=40, mark="defect", named=[], logger="l", path="p", line=1)],
+        [window(1, 3, deploys.STARTED), window(2, 2.9, deploys.ENDED)],
+    )
+    deploys.ingest(conn, events)
+    store.ingest(conn, events)
+    conn.execute("UPDATE planner.health_problem SET state = %s, kind = %s", (rules.FILED, rules.DEFECT))
+
+    found = {p["signature"]: p for p in store.refresh(conn, now=NOW)}
+
+    assert (found["sig-filed"]["kind"], found["sig-filed"]["state"]) == (rules.DEFECT, rules.FILED)
+
+
+def test_a_deploys_problem_whose_step_failed_still_needs_a_sysadmin():
+    cut = {"state": rules.SEEN, "kind": rules.DEPLOY, "message": "x", "buttons": [], "priority": rules.NORMAL}
+
+    assert not store.attention(cut)
+    assert store.attention({**cut, "filing_error": "the tracker refused it"})

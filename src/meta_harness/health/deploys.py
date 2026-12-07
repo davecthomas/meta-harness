@@ -2,13 +2,14 @@
 
 A deploy restarts the services one at a time, and a service that calls another while it restarts may log a
 problem: a refused connection, a cut request. The VM sends a deploy_window event as an update starts and as it ends
-(`mh deploy window`, from deploy/vm/services.sh). The sweep reads them into planner.health_deploy, and a problem
-whose sightings of the week all fall inside a window belongs to the deploy: its kind is rules.DEPLOY, which is never
-a defect, never filed and never asks the sysadmin. A sighting outside every window counts as before, so a problem a
-deploy started and that goes on after it is judged by what came after.
+(`mh deploy window`, from deploy/vm/services.sh), both carrying the update's id. The sweep reads them into
+planner.health_deploy, and a problem whose sightings of the week all fall inside a window belongs to the deploy:
+its kind is rules.DEPLOY, which is never a defect, never filed and never asks the sysadmin. A sighting outside every
+window counts as before, so a problem a deploy started and that goes on after it is judged by what came after. A
+fix's check and a closed issue's follow-up leave the windows out too (store.seen_after).
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -20,8 +21,8 @@ EVENT = "deploy_window"
 STARTED, ENDED = "started", "ended"
 # How long after a deploy ends its restarts still echo: a held record, a sweep that started on the old code.
 AFTER = timedelta(minutes=5)
-# How long a deploy whose end was never sent counts for: the update's own limit (deploy.yml, timeout 1500 seconds),
-# with a margin.
+# How long a deploy whose end was never sent counts for, and the longest any window lasts: the update's own limit
+# (deploy.yml, timeout 1500 seconds), with a margin.
 LONGEST = timedelta(minutes=30)
 # How many events one read takes, and how many reads a sweep makes at most.
 PAGE = 200
@@ -45,9 +46,9 @@ def _at(event: dict[str, Any]) -> datetime | None:
 
 
 def ingest(conn: psycopg.Connection, events: Any) -> int:
-    """Reads the deploy_window events after the last one read, each once, and records each deploy's start and end.
-    An end belongs to the newest deploy started before it that has none. Returns how many it read. A read that
-    fails raises, and the next sweep goes on from where this one stopped."""
+    """Reads the deploy_window events after the last one read, each once, and records each deploy's start and end,
+    paired by the deploy's id. Returns how many it read. A read that fails raises, and the next sweep goes on from
+    where this one stopped."""
     read = 0
     for _ in range(PAGES):
         row = conn.execute("SELECT deploy_position FROM planner.health_cursor WHERE id = 1").fetchone()
@@ -69,47 +70,64 @@ def ingest(conn: psycopg.Connection, events: Any) -> int:
 def _record(conn: psycopg.Connection, event: dict[str, Any]) -> None:
     payload = event.get("payload") or {}
     at = _at(event)
-    if at is None:
+    deploy_id = str(payload.get("deploy_id") or "")
+    if at is None or not deploy_id:
         return
     commit, outcome = str(payload.get("commit") or ""), str(payload.get("outcome") or "")
     if payload.get("state") == STARTED:
+        # A boot sends its start once the services answer, saying when it began.
+        since = _at({"time_utc": payload.get("since")}) if payload.get("since") else None
         conn.execute(
-            "INSERT INTO planner.health_deploy (position, commit, started_at) VALUES (%s, %s, %s) "
+            "INSERT INTO planner.health_deploy (deploy_id, commit, started_at) VALUES (%s, %s, %s) "
             "ON CONFLICT DO NOTHING",
-            (int(event["position"]), commit, at),
+            (deploy_id, commit, min(since, at) if since else at),
         )
     elif payload.get("state") == ENDED:
+        # Only the deploy that sent it: an end whose start never arrived closes nothing.
         conn.execute(
-            "UPDATE planner.health_deploy SET ended_at = %s, outcome = %s WHERE position = (SELECT position FROM "
-            "planner.health_deploy WHERE ended_at IS NULL AND started_at <= %s ORDER BY started_at DESC LIMIT 1)",
-            (at, outcome, at),
+            "UPDATE planner.health_deploy SET ended_at = %s, outcome = %s WHERE deploy_id = %s AND ended_at IS NULL",
+            (at, outcome, deploy_id),
         )
+
+
+def forget(conn: psycopg.Connection, before: datetime) -> None:
+    """Forgets the deploys that can no longer have caused a sighting kept since then."""
+    conn.execute("DELETE FROM planner.health_deploy WHERE started_at < %s", (before - LONGEST,))
 
 
 def windows(conn: psycopg.Connection, since: datetime) -> list[Window]:
-    """The windows of the deploys that may have caused a problem seen since then. Forgets the deploys older than
-    that, as the sweep forgets sightings."""
-    conn.execute("DELETE FROM planner.health_deploy WHERE started_at < %s", (since - LONGEST,))
+    """The windows of the deploys that may have caused a problem seen since then. A window lasts no longer than
+    an update may run, whenever its end came."""
     rows = conn.execute(
-        "SELECT started_at, ended_at FROM planner.health_deploy WHERE COALESCE(ended_at, started_at + %s) >= %s",
-        (LONGEST, since - AFTER),
+        "SELECT started_at, ended_at FROM planner.health_deploy WHERE started_at + %s >= %s",
+        (LONGEST + AFTER, since),
     ).fetchall()
-    return [Window(start, (end + AFTER) if end else start + LONGEST) for start, end in rows]
+    return [Window(start, min(end + AFTER, start + LONGEST + AFTER) if end else start + LONGEST) for start, end in rows]
 
 
-def inside(at: datetime, found: list[Window]) -> bool:
-    """Whether a sighting at that time falls inside a deploy's window."""
-    return any(w.start <= at <= w.end for w in found)
+def inside(sighting: rules.Sighting, found: list[Window]) -> bool:
+    """Whether a deploy may have caused the sighting: all of it falls inside one window. Records the reporter held
+    count from when it began holding them until it sent them."""
+    last = sighting.until or sighting.at
+    return any(w.start <= sighting.at and last <= w.end for w in found)
 
 
 def outside(sightings: list[rules.Sighting], found: list[Window]) -> list[rules.Sighting]:
     """The sightings no deploy may have caused."""
-    return [s for s in sightings if not inside(s.at, found)]
+    return [s for s in sightings if not inside(s, found)]
 
 
-def send(events: Any, state: str, commit: str, outcome: str = "") -> None:
+def bridged(sightings: list[rules.Sighting], found: list[Window]) -> list[rules.Sighting]:
+    """The sightings a problem's priority is judged on: those inside a window count nothing and name nothing, but
+    keep their time, so a problem that goes on for hours across a deploy still goes on (rules.hours_on_end)."""
+    return [replace(s, count=0, named=()) if inside(s, found) else s for s in sightings]
+
+
+def send(events: Any, state: str, deploy_id: str, commit: str, outcome: str = "", since: str = "") -> None:
     """Sends one deploy_window event, as the VM's update starts (STARTED) or ends (ENDED, with how it ended), and
-    returns once the event service holds it. Raises what its write raises, after its retries."""
+    returns once the event service holds it. A boot's start says when the boot began (since). Raises what its
+    write raises, after its retries."""
     from meta_harness.events.client import new_event
 
-    events.append([new_event(EVENT, "deploy", {"state": state, "commit": commit, "outcome": outcome})])
+    payload = {"state": state, "deploy_id": deploy_id, "commit": commit, "outcome": outcome}
+    events.append([new_event(EVENT, "deploy", {**payload, **({"since": since} if since else {})})])
