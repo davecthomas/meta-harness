@@ -35,7 +35,7 @@ def _first_of_repos(tree: ast.AST) -> list[int]:
         first = isinstance(index, ast.Constant) and index.value == 0
         head = (
             isinstance(index, ast.Slice)
-            and index.lower is None
+            and (index.lower is None or (isinstance(index.lower, ast.Constant) and index.lower.value == 0))
             and isinstance(index.upper, ast.Constant)
             and index.upper.value == 1
         )
@@ -57,9 +57,10 @@ def test_no_module_but_goal_repos_picks_one_of_a_goals_repos():
 def test_the_rule_finds_each_way_of_taking_the_first_repo():
     code = (
         'a = goal["repos"][0]\nb = (repos or [""])[0]\nc = self.source.repos[:1]\nd = goal.get("repos")[0]\n'
-        "e = drafts[0]\nf = repos[1]\ng = goal_repos.run_repos(repos)[0]\nh = local_repos.smoke()[0]"
+        "e = drafts[0]\nf = repos[1]\ng = goal_repos.run_repos(repos)[0]\nh = local_repos.smoke()[0]\n"
+        "i = repos[0:1]"
     )
-    assert _first_of_repos(ast.parse(code)) == [1, 2, 3, 4]
+    assert _first_of_repos(ast.parse(code)) == [1, 2, 3, 4, 9]
 
 
 def test_an_item_uses_the_repo_it_names_else_the_goals_first():

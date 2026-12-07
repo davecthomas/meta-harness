@@ -936,7 +936,8 @@ planner makes a task from each ready issue. It follows the work until the goal e
 
 `goal_repos.py` decides which of a goal's repos a piece of work uses. An issue, a draft or a cost uses the repo it
 names, else the goal's first (`item_repo`). A planning or plan review run works in the goal's first repo
-(`run_repos`). `tests/test_goal_repos.py` fails code elsewhere that indexes a goal's repos.
+(`run_repos`). `tests/test_goal_repos.py` fails Python code elsewhere that takes a goal's first repo by
+index.
 
 An **operator** is a signed-in user, or a caller with an operator key. A goal's **owner** is the user who created it.
 A **sweep** is the planner's regular pass over a goal (`planner/sweep.py`). A **held** issue gets no task. Its issue
