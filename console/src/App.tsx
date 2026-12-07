@@ -42,6 +42,7 @@ import { NavResizeHandle, useNavWidth } from "./components/NavResize";
 import { TreeItem } from "./components/NavTree";
 import { NewVersion } from "./components/NewVersion";
 import { switchView, ViewAsBanner, VIEW_BANNER_HEIGHT, type View } from "./components/ViewAs";
+import { Announcer } from "./components/Announcer";
 import { Footer } from "./components/Footer";
 import lockup from "./brand/muxxy-lockup.svg";
 import symbol from "./brand/muxxy-symbol.svg";
@@ -310,6 +311,7 @@ export function App() {
           </AdminProvider>
         )}
         </Box>
+        {who !== null && <Announcer />}
         <Footer version={who !== null} />
       </AppShell.Main>
     </AppShell>
