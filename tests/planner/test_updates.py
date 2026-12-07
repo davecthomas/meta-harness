@@ -173,6 +173,37 @@ def test_an_updates_words_go_through_the_writing_pass_before_a_person_reads_them
     assert passed["changes"] == [{"before": "The plan is being drafted.", "after": "The plan is ready."}]
 
 
+def test_a_plain_language_rewrite_is_recorded_though_no_scanner_ran(world, at_once, monkeypatch):
+    from meta_harness.run_service import writing
+
+    client, events, tasks, writer = world
+    goal = _feature(client)
+
+    async def check_all(texts, transport=None, **how):
+        return [
+            writing.Outcome(
+                text="We're drafting the plan.",
+                before=t,
+                rewritten=True,
+                kept=True,
+                model="claude:w",
+                usd_cost="0.001",
+                skill="speak-simply",
+            )
+            if t == "The plan is being drafted."
+            else writing.Outcome(text=t)
+            for t in texts
+        ]
+
+    monkeypatch.setattr(writing, "check_all", check_all)
+    saved = _write(goal, tasks, events, writer)
+
+    assert saved["body"] == "We're drafting the plan."
+    [event] = [e for e in events.events if e[0] == "goal_update_written"]
+    passed = event[1]["writing"]
+    assert (passed["findings"], passed["rewritten"], passed["skills"]) == (0, 1, ["speak-simply"])
+
+
 def test_two_updates_keep_their_distance_and_a_goal_has_only_its_share(world, monkeypatch):
     client, events, tasks, writer = world
     goal = _feature(client)

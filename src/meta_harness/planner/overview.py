@@ -987,8 +987,8 @@ class Overview:
             "usd_cost": written.usd_cost,
             "written_at": datetime.now(UTC).isoformat(),
         }
-        # Only a pass that found something is recorded, as on an update's event.
-        if passed and (passed["findings"] or passed["reasons"]):
+        # Only a pass that did something is recorded, as on an update's event.
+        if writing.worth_recording(passed):
             report["writing"] = passed
         if self.owner:
             report["owner"] = self.owner
@@ -1055,7 +1055,7 @@ class Overview:
                 "usd_cost": answered.usd_cost,
                 "answered_at": datetime.now(UTC).isoformat(),
             }
-            if passed and (passed["findings"] or passed["reasons"]):
+            if writing.worth_recording(passed):
                 answer["writing"] = passed
             if self.owner:
                 answer["owner"] = self.owner

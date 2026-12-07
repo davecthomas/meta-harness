@@ -486,3 +486,13 @@ def test_a_text_says_who_reads_it_and_the_console_is_an_operators():
     assert outbound.Context(outbound.GITHUB).reader == outbound.ENGINEER
     with pytest.raises(ValueError, match="reader"):
         outbound.Context(outbound.GITHUB, reader="robot")
+
+
+def test_a_pass_is_recorded_when_it_found_rewrote_or_failed_and_never_when_it_did_nothing():
+    clean = writing.record("update", [writing.Outcome(text=PLAIN)])
+    plain = writing.record(
+        "update", [writing.Outcome(text="b", before="a", rewritten=True, kept=True, skill="speak-simply")]
+    )
+    failed = writing.record("update", [writing.Outcome(text="a", before="a", rewritten=True, reason="answered 503")])
+    assert not writing.worth_recording(None) and not writing.worth_recording(clean)
+    assert writing.worth_recording(plain) and writing.worth_recording(failed)
