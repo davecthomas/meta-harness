@@ -655,6 +655,12 @@ def _record(
         )
 
 
+def _back_since(signature: str, closed: datetime) -> bool:
+    """Whether the problem was logged since its issue closed, outside a deploy's restarts (store.seen_after)."""
+    with db.session(autocommit=True) as conn:
+        return bool(store.seen_after(conn, signature, closed))
+
+
 def _set(signature: str, **values: Any) -> None:
     columns = sql.SQL(", ").join(sql.SQL("{} = %s").format(sql.Identifier(name)) for name in values)
     with db.session(autocommit=True) as conn:
@@ -1022,7 +1028,7 @@ async def follow(tracker: Any, now: datetime | None = None) -> int:
             untold = summary if summary and summary != told and fresh else ""
             closed = row.get("issue_closed_at")
             if closed is not None:
-                if problem["row"]["last_seen"] <= closed:
+                if problem["row"]["last_seen"] <= closed or not await asyncio.to_thread(_back_since, signature, closed):
                     continue
                 # It came back after its issue closed: the issue opens again and says so.
                 await writer.set_status(ref, TODO)

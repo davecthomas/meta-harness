@@ -258,13 +258,13 @@ async def deploy(problem: dict[str, Any], events: Any, host: code_hosts.CodeHost
 
 
 def _sightings_after(conn: psycopg.Connection, signature: str, after: datetime) -> tuple[int, Any, Any]:
-    """How many times the problem was logged after a time, and when first and last. Each sighting is at the time its
-    records were logged: a reporter's held records count at the time it began holding them (store._sighted)."""
-    row = conn.execute(
-        "SELECT COALESCE(sum(count), 0), min(at), max(at) FROM planner.health_sighting WHERE signature = %s AND at > %s",
-        (signature, after),
-    ).fetchone()
-    return (int(row[0]), row[1], row[2]) if row else (0, None, None)
+    """How many times the problem was logged after a time, and when first and last, leaving out what a deploy's
+    restarts logged (store.seen_after): a later deploy never undoes a fix. Each sighting is at the time its records
+    were logged: a reporter's held records count at the time it began holding them (store._sighted)."""
+    seen = health_store.seen_after(conn, signature, after)
+    if not seen:
+        return 0, None, None
+    return sum(s.count for s in seen), min(s.at for s in seen), max(s.at for s in seen)
 
 
 def _when(at: datetime | None) -> str:

@@ -7,6 +7,7 @@ fails only while the new commit is checked out, as a service whose new code cann
 """
 
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -85,6 +86,10 @@ docker() {
 egress_expected() { cat "$EXPECTED"; }
 # The gateway keeps its release unless a test says it changed: the swap has tests of its own, below.
 gateway_changed() { [ -n "${GATEWAY_CHANGES:-}" ]; }
+# What the update tells System health: the real one has a test of its own, below.
+deploy_window() { echo "window $*" >>"$CALLS"; }
+# The worker polls at once: worker_polls has tests of its own, below.
+worker_polls() { :; }
 curl() {
   local port=${2#http://127.0.0.1:}
   port=${port%%/*}
@@ -148,6 +153,7 @@ def test_a_healthy_update_restarts_each_service_once_on_the_new_commit(tmp_path)
     assert restarts == [
         f"restart {u} {new}" for u in ("mh-events", "mh-tasks", "mh-planner", "mh-scheduler", "mh-worker")
     ], "and never mh-migrate: restarting it stops every service that requires it, all at once"
+    assert calls[0] == "window started" and calls[-1] == "window ended updated", "System health knows the deploy"
 
 
 def test_an_update_applies_migrations_beside_the_running_services_and_a_stop_never_waits_long():
@@ -159,6 +165,17 @@ def test_an_update_applies_migrations_beside_the_running_services_and_a_stop_nev
         assert "TimeoutStopSec=15" in text, f"mh-{unit} could hold a deploy for systemd's 90 seconds"
     cli = (ROOT / "src" / "meta_harness" / "cli.py").read_text()
     assert cli.count("uvicorn.run(") == cli.count("**SERVE") == 5
+
+
+def test_every_return_in_the_update_says_its_status():
+    """The rollback runs as the ERR trap. In bash 5, a bare return in a function it calls gives back the status from
+    before the trap, so a healthy service reads as down. The bash 3.2 on a Mac does not, so its tests pass."""
+    bare = [
+        n
+        for n, line in enumerate(SERVICES.read_text().splitlines(), 1)
+        if re.search(r"(^|[;&|{ ])return\s*($|;|\})", line.split("#")[0])
+    ]
+    assert not bare, f"deploy/vm/services.sh lines {bare}: write return $? or return 0"
 
 
 def test_a_service_that_fails_its_health_check_rolls_the_update_back(tmp_path):
@@ -173,6 +190,7 @@ def test_a_service_that_fails_its_health_check_rolls_the_update_back(tmp_path):
     assert restarts[3:] == [f"restart {u} {previous}" for u in ("mh-events", "mh-tasks", "mh-planner")]
     assert f"deps {previous}" in calls
     assert not any("mh-scheduler" in c or "mh-worker" in c for c in calls)
+    assert calls[0] == "window started" and calls[-1] == "window ended rolled_back"
 
 
 def test_a_rollback_to_a_kept_release_moves_the_link_back_and_installs_nothing(tmp_path):
@@ -330,6 +348,7 @@ def test_a_rollback_that_cannot_make_the_service_healthy_says_so(tmp_path):
 
     assert code == 4, "4 tells the startup script a service is still down"
     assert head == previous
+    assert _calls[-1] == "window ended failed"
 
 
 def test_an_update_with_no_previous_commit_does_not_roll_back(tmp_path):
@@ -470,7 +489,9 @@ def test_a_proxy_replacement_waits_for_no_task_and_retires_the_old_proxy_after_t
     code, calls, out = _egress_update(tmp_path, "samples/temporal-run-task/Makefile")
 
     assert code == 0, out
-    steps = [c.rsplit(" ", 1)[0] if c.startswith("restart") else c for c in calls if not c.startswith("deps")]
+    steps = [
+        c.rsplit(" ", 1)[0] if c.startswith("restart") else c for c in calls if not c.startswith(("deps", "window"))
+    ]
     assert steps[-3:] == ["restart mh-worker", "restart mh-egress", "retire egress"]
     assert "drain" not in (ROOT / "deploy" / "vm" / "services.sh").read_text()
 
@@ -479,7 +500,7 @@ def test_an_update_that_replaces_no_proxy_still_retires_one_an_earlier_update_le
     code, calls, out = _egress_update(tmp_path, "")
 
     assert code == 0, out
-    assert calls[-1] == "retire egress"
+    assert calls[-2:] == ["retire egress", "window ended updated"]
 
 
 def test_a_retire_that_fails_leaves_the_update_healthy(tmp_path):
@@ -688,3 +709,97 @@ def test_pruning_keeps_the_release_of_each_slot(tmp_path):
 
     assert run.returncode == 0, run.stdout + run.stderr
     assert sorted(path.name for path in releases.iterdir()) == ["a", "b"]
+
+
+def _polls(tmp_path: Path, pollers: str) -> subprocess.CompletedProcess:
+    """Runs worker_polls with a worker whose MainPID is 4242 and a Temporal that lists POLLERS."""
+    script = f"""
+set -eEuo pipefail
+HEALTH_TRIES=2
+source {SERVICES}
+log() {{ echo "[boot] $*"; }}
+sleep() {{ :; }}
+systemctl() {{ echo 4242; }}
+temporal() {{ echo '{pollers}'; }}
+worker_polls && echo polls
+"""
+    return subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+
+
+def test_the_worker_is_healthy_once_temporal_lists_its_process_among_the_pollers(tmp_path):
+    run = _polls(tmp_path, '{"pollers": [{"identity": "4242@mh-vm", "taskQueueType": "workflow"}]}')
+
+    assert "polls" in run.stdout, run.stdout + run.stderr
+
+
+def test_a_worker_that_never_polls_fails_its_health_check(tmp_path):
+    """One that crash-loops is active between its crashes; the old worker's identity is still listed a while."""
+    run = _polls(tmp_path, '{"pollers": [{"identity": "1717@mh-vm"}]}')
+
+    assert run.returncode != 0 and "did not poll its task queue run-task" in run.stdout
+
+
+def test_the_worker_check_names_the_queue_the_worker_polls():
+    from meta_harness.run_service.shared import TASK_QUEUE
+
+    assert f"WORKER_QUEUE={TASK_QUEUE}\n" in SERVICES.read_text()
+
+
+def _window(tmp_path: Path, body: str, fails: str = "") -> tuple[subprocess.CompletedProcess, list[str]]:
+    """Runs BODY with the real deploy_window and an mh that refuses the states FAILS names. Returns the run and
+    each command it gave mh."""
+    script = f"""
+set -eEuo pipefail
+trap 'echo trapped' ERR
+MH={ROOT} REL={tmp_path}
+source {SERVICES}
+log() {{ echo "[boot] $*"; }}
+sudo() {{ echo "$*" >>{tmp_path / "said"}; case "$*" in *"window {fails or "none"} "*) return 1 ;; esac; }}
+eval "$(sed -n '/^DEPLOY_ID=$/p; /^deploy_window() {{/,/^}}/p' {SERVICES})"
+{body}
+echo "went on"
+"""
+    run = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    said = tmp_path / "said"
+    return run, said.read_text().splitlines() if said.exists() else []
+
+
+def _id(line: str) -> str:
+    return line.split(" --id ")[1].split()[0]
+
+
+def test_an_updates_start_and_end_carry_one_id(tmp_path):
+    run, said = _window(tmp_path, "deploy_window started\ndeploy_window ended rolled_back")
+
+    assert "went on" in run.stdout and "trapped" not in run.stdout, run.stdout + run.stderr
+    assert len(said) == 2 and _id(said[0]) == _id(said[1])
+    assert f"cd {tmp_path} && .venv/bin/mh deploy window started --id " in said[0]
+    assert "--outcome 'rolled_back'" in said[1]
+
+
+def test_telling_system_health_of_the_update_never_fails_it(tmp_path):
+    """The event service may be down, or the release from before this one has no `mh deploy window`. An end whose
+    start was never sent is not sent: it would close nothing."""
+    run, said = _window(tmp_path, "deploy_window started\ndeploy_window ended rolled_back", fails="started")
+
+    assert "went on" in run.stdout and "trapped" not in run.stdout, run.stdout + run.stderr
+    assert "System health was not told the update started" in run.stdout
+    assert len(said) == 1
+
+
+def test_an_end_with_no_start_sends_nothing(tmp_path):
+    """A rollback from before its update started, or after its end, closes no window."""
+    run, said = _window(tmp_path, "deploy_window ended rolled_back\ndeploy_window started\ndeploy_window ended updated\n"
+                        "deploy_window ended failed")  # fmt: skip
+
+    assert "went on" in run.stdout, run.stdout + run.stderr
+    assert [line.split(" --id ")[0].rsplit(" ", 1)[-1] for line in said] == ["started", "ended"]
+
+
+def test_a_boot_tells_system_health_its_window(tmp_path):
+    """Every service starts at once at a boot, so its window starts when the boot began."""
+    boot = (ROOT / "deploy" / "vm" / "boot.sh").read_text()
+
+    started = boot.index('deploy_window started "" "$STARTED_AT"')
+    assert boot.index("STARTED_AT=$(date") < boot.index("MODE=${MH_DEPLOY_MODE:-boot}")
+    assert boot.index("systemctl restart mh-events mh-tasks") < started < boot.index("deploy_window ended booted")

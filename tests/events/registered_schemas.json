@@ -3606,5 +3606,35 @@
       "named"
     ],
     "additionalProperties": true
+  },
+  "deploy_window v1": {
+    "type": "object",
+    "properties": {
+      "state": {
+        "type": "string",
+        "enum": [
+          "started",
+          "ended"
+        ]
+      },
+      "deploy_id": {
+        "type": "string"
+      },
+      "commit": {
+        "type": "string"
+      },
+      "since": {
+        "type": "string"
+      },
+      "outcome": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "state",
+      "deploy_id",
+      "commit"
+    ],
+    "additionalProperties": true
   }
 }
