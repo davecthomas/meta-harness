@@ -37,6 +37,11 @@ class Prompt:
     text: str
     digest: str
 
+    @property
+    def used(self) -> str:
+        """Which prompt and which text of it a call used, as its cost record keeps it: name@digest."""
+        return f"{self.name}@{self.digest}"
+
 
 def path(name: str) -> Path:
     """Where the prompt's file is."""

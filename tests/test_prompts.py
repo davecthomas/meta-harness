@@ -9,6 +9,7 @@ import pytest
 
 import meta_harness
 from meta_harness import prompts
+from meta_harness.planner import planning
 from meta_harness.run_service import activities, security_review
 from meta_harness.run_service.prompt_activities import LOOP_TEMPLATES
 from meta_harness.run_service.shared import DEFAULT_TEMPLATE
@@ -29,7 +30,6 @@ NOT_MOVED = {
     "planner/next_steps.py",
     "planner/overview.py",
     "planner/plan_review.py",
-    "planner/planning.py",
     "planner/sizing.py",
     "planner/spec_draft.py",
     "planner/specs.py",
@@ -99,6 +99,7 @@ def test_every_prompt_in_the_folder_is_one_the_code_uses():
         security_review.TEMPLATE,
         DEFAULT_TEMPLATE,
         *LOOP_TEMPLATES.values(),
+        *planning.PROMPTS,
     }
 
     assert set(prompts.names()) == used, "a prompt no code reads is deleted: git keeps its history"

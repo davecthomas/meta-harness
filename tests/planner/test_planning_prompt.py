@@ -41,7 +41,7 @@ def _cases() -> dict[str, dict]:
         "issues": {"issues": ISSUES},
         "spec-and-issues": {"spec": SPEC, "issues": ISSUES},
         "replan": {"issues": ISSUES, "note": "Split the route in two.", "previous": PREVIOUS, "stuck": STUCK},
-        "continue": {"note": planning.CONTINUE_NOTE, "previous": PREVIOUS},
+        "continue": {"note": planning.continue_note(), "previous": PREVIOUS},
         "track": {"policy": "track"},
     }
 
