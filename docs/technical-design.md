@@ -921,8 +921,8 @@ deleted: git keeps its history. The run service's prompts are there. Copies of t
 prompt is `plan-goal.txt`, with a file for each block it holds only sometimes (`planning.PROMPTS`). Decision names
 and fixed strings, such as `plans.GUARD_GAP`, come in as values. `ai.ask` takes a rendered prompt as its system text
 or its prompt, and the call's row in `planner.model_spend` keeps each one's `name@digest` in `prompts`.
-`tests/test_prompts.py` lists the modules that still hold prompt text, and fails one outside the list that asks a
-model with text `prompts.render` did not return.
+Every planner, System health, writing pass and supervisor prompt is there. `tests/test_prompts.py` fails a module
+that asks a model with text `prompts.render` did not return.
 
 ## Goals and planning
 
