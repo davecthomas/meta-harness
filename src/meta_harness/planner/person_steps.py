@@ -8,16 +8,9 @@ issue stays the goal's, held with the kind `person`: it never runs, and Needs yo
 button (docs/specs/no-plan-no-start.md).
 """
 
-import logging
 import re
-from typing import Any
 
-from meta_harness import outbound, problems
-from meta_harness.planner import splits
-from meta_harness.run_service.provenance import COMMENT, Provenance
-from meta_harness.trackers.base import TrackerError
-
-log = logging.getLogger(__name__)
+from meta_harness import problems
 
 PREFIX = "Needs a person:"
 # The hold's kind on the issue's link (supervisor/failures.py HOLDS).
@@ -43,22 +36,7 @@ def step(reason: str) -> tuple[str, str | None]:
     return text, place if problems.FIX_AT.match(place) and not place.startswith("https://") else None
 
 
-async def tell(tracker: Any, ref: str, said: str, goal_id: str = "", by: str = "") -> None:
-    """Tell the issue's readers the step only a person can take, with the goal and who approved the plan as its
-    provenance. A comment that cannot be written is logged: the goal's Needs you still shows the step."""
-    try:
-        body = await outbound.for_tracker(
-            f"No code change can do this. {said}",
-            ref,
-            outbound.COMMENT,
-            outbound.GENERATED,
-            provenance=Provenance(COMMENT, goal=goal_id, by=by),
-        )
-        await splits.send(tracker, ref, body)
-    except (TrackerError, ValueError, AttributeError) as err:
-        log.warning(
-            "could not tell %s the step a person takes: %s. The goal's Needs you shows it",
-            ref,
-            err,
-            extra={"problem": "outside"},
-        )
+def told(reason: str) -> str:
+    """What the issue's readers are told of a step only a person can take: the step, from the held reason."""
+    said = step(reason)[0]
+    return f"No code change can do this. {said[:1].upper()}{said[1:]}"

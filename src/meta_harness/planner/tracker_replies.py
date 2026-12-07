@@ -16,7 +16,7 @@ import logging
 
 from meta_harness import outbound
 from meta_harness import db
-from meta_harness.planner import store
+from meta_harness.planner import person_steps, store
 from meta_harness.run_service.provenance import COMMENT, Provenance
 from meta_harness.trackers.base import Tracker, TrackerError
 
@@ -75,9 +75,12 @@ async def write(goal: dict, tracker: Tracker, errors: list[str]) -> list[str]:
             continue
         try:
             signed = Provenance(COMMENT, goal=goal["id"])
-            body = await outbound.for_tracker(
-                reply_for(reason), link["ref"], outbound.COMMENT, outbound.FIXED, provenance=signed
+            # A step only a person can take is a model's words (the plan's): the writing pass reads it.
+            stepped = link.get("held_kind") == person_steps.HOLD
+            text, source = (
+                (person_steps.told(reason), outbound.GENERATED) if stepped else (reply_for(reason), outbound.FIXED)
             )
+            body = await outbound.for_tracker(text, link["ref"], outbound.COMMENT, source, provenance=signed)
             sent = await _send(tracker, link["ref"], body)
         except TrackerError as err:
             errors.append(f"{link['ref']}: could not tell its tracker why it is not started: {err}")

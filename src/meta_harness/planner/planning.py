@@ -947,9 +947,6 @@ async def approve(
         raise PlanError(f"{REFUSED}{made}: {err}. Approve again to carry on") from err
     repo_of = {issue["ref"]: issue["repo"] for issue in plan.get("issues") or []}
 
-    # The issues newly left for a person, with the step: their readers are told it once.
-    for_person: list[tuple[str, str]] = []
-
     def settle() -> None:
         with db.session(autocommit=True) as conn:
             plans.set_tracked(conn, goal["id"], plan["version"], tracked)
@@ -958,8 +955,8 @@ async def approve(
                 if item["decision"] == plans.LEAVE_OUT and person_steps.wanted(item["reason"]):
                     step, fix_at = person_steps.step(item["reason"])
                     held = f"{person_steps.PREFIX} {step}"
+                    # Its readers are told the step as any held issue's are told why (tracker_replies.py).
                     if store.plan_for_person(conn, goal["id"], ref, repo, held, fix_at):
-                        for_person.append((ref, step))
                         # The goal's own System health problem is setup from now on: no fix starts on it.
                         health_store.left_for_person(conn, ref, goal["id"], fix_at)
                 elif item["decision"] == plans.LEAVE_OUT:
@@ -978,9 +975,6 @@ async def approve(
         raise PlanError(
             f"the plan cannot be applied: {err}. Remove that issue from the plan, then approve again"
         ) from err
-    # Each issue newly left for a person tells its readers the step.
-    for ref, step in for_person:
-        await person_steps.tell(originals or writer, ref, step, goal["id"], who)
     # Each split issue's readers learn where its work went.
     for item in plan.get("items") or []:
         if item["decision"] == plans.SPLIT and (into := [created[d] for d in item["replaced_by"] if d in created]):

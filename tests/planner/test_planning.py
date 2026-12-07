@@ -884,7 +884,8 @@ def test_an_issue_only_a_person_can_do_is_held_for_them_with_a_one_click_fix_and
     assert kept == ("setup", "planner", "github_app"), "no fix starts on it again, and its card opens the place"
     assert left == (None,), "another goal's problem is that goal's"
     # Its readers are told the step once, and nothing runs it: not Run anyway either.
-    assert [r for r, body in github.comments if r == grant and "No code change can do this" in body] == [grant]
+    told = [body for r, body in github.comments if r == grant and "Code scanning alerts" in body]
+    assert len(told) == 1 and told[0].startswith("No code change can do this. Grant the GitHub App"), told
     refused = client.post(f"/v1/goals/{goal['id']}/issues/run-anyway", json={"ref": grant}, headers=OPERATOR)
     assert refused.status_code == 409 and "only a person can take" in refused.text, refused.text
     needs = client.get("/v1/needs", headers=OPERATOR).json()
@@ -919,11 +920,15 @@ def test_a_persons_step_stands_through_plan_again_and_goes_when_the_issue_is_rem
         ],
     )
     assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
+    # An issue that joins after the plan has no task, so the new plan always decides on it.
+    late = github.add(
+        REPO, 1_000_000 + uuid.uuid4().int % 10**12, labels=[goal["label"]], body=f"Do it.\n\n{CHECKS}", title="Late"
+    )
 
     replanned = client.post(f"/v1/goals/{goal['id']}/replan", headers=OPERATOR)
     assert replanned.status_code == 202, replanned.text
     prompt = tasks.tasks[replanned.json()["planning_task_id"]]["description"]
-    assert f"## {other} " in prompt and f"## {grant} " not in prompt, "the person's step is not the new plan's"
+    assert f"## {late} " in prompt and f"## {grant} " not in prompt, "the person's step is not the new plan's"
 
     from meta_harness.planner import store
 
