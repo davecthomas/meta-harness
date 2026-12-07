@@ -2,12 +2,14 @@
 
 import asyncio
 import uuid
+from dataclasses import replace
 
 import pytest
 
 from meta_harness import outbound
 from meta_harness.planner import filings
 from meta_harness.run_service import provenance
+from meta_harness.trackers import TrackerError
 
 from .test_planner import migrated  # noqa: F401
 from .test_planning import WritingTracker
@@ -92,6 +94,32 @@ def test_a_filing_whose_issue_was_closed_since_is_filed_again(key):
     first = _file(key, tracker, _text(key))
     tracker.issues[first.ref].state = "closed"
 
+    again = _file(key, tracker, _text(key))
+
+    assert again.ref != first.ref and len(tracker.created) == 2
+
+
+def test_an_issue_found_by_its_mark_is_returned_under_the_parent_asked_for(key):
+    """GitHub reads no parent back: the caller would report a parent refused that was set."""
+    tracker = WritingTracker()
+    filings._start(key, REPO, "g-1")
+    asyncio.run(tracker.create_issue(REPO, "Fix the build", _text(key), ["muxxy"], parent="github:o/filings#1"))
+    tracker.issues = {ref: replace(issue, parent=None) for ref, issue in tracker.issues.items()}
+    create = lambda: tracker.create_issue(REPO, "Fix the build", _text(key), ["muxxy"])  # noqa: E731
+
+    found = asyncio.run(filings.once(key, tracker, REPO, _text(key), create, parent="github:o/filings#1"))
+
+    assert found.parent == "github:o/filings#1" and len(tracker.created) == 1
+
+
+def test_a_filing_whose_issue_is_gone_from_the_tracker_is_filed_again(key, monkeypatch):
+    tracker = WritingTracker()
+    first = _file(key, tracker, _text(key))
+
+    async def gone(ref):
+        raise TrackerError(f"{ref} was not found", retryable=False, status=404)
+
+    monkeypatch.setattr(tracker, "read", gone)
     again = _file(key, tracker, _text(key))
 
     assert again.ref != first.ref and len(tracker.created) == 2

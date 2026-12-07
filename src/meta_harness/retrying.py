@@ -48,6 +48,9 @@ def _stamp(request: httpx.Request) -> None:
 log = logging.getLogger("meta_harness.retrying")
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "PUT", "DELETE"})
+# Marks a service's answer to a request its stop cut short (inbound.answered_at_stop): the edge sends a request
+# that is safe to repeat again once the service is back.
+RESTARTING = "X-MH-Restarting"
 # Never reached the service, so sending it again cannot do anything twice.
 NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
 TURNED_AWAY = frozenset({429, 503})

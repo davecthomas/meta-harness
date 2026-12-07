@@ -11,7 +11,9 @@ for the few refusals that are about the request itself, such as an unknown key.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Coroutine
+import asyncio
+import json
+from collections.abc import Awaitable, Callable, Coroutine, MutableMapping
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -19,7 +21,7 @@ from typing import Any
 
 from fastapi import Depends, Header, HTTPException
 
-from meta_harness import auth, errors, owners
+from meta_harness import auth, errors, owners, retrying
 from meta_harness.work import Work
 
 
@@ -161,3 +163,42 @@ def reading(what: str, do: str) -> Iterator[None]:
         raise
     except Exception as err:
         raise errors.OutsideError(f"could not read {what}: {err}.", do) from err
+
+
+Asgi = Callable[
+    [MutableMapping[str, Any], Callable[[], Awaitable[Any]], Callable[[Any], Awaitable[None]]], Awaitable[None]
+]
+# What a request its service's stop cut short is told (answered_at_stop).
+STOPPED = "Muxxy is restarting this service, as a deploy does. Reload the page to see whether the change was saved"
+
+
+def answered_at_stop(app: Asgi) -> Asgi:
+    """The service's app, answering a request its stop cut short with a 503 marked `retrying.RESTARTING`, where
+    uvicorn would answer 500: a deploy restarts each service and gives open requests 5 seconds. The edge sends a
+    request that is safe to repeat again once the service is back; any other is told it may have been saved."""
+
+    async def served(scope: MutableMapping[str, Any], receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await app(scope, receive, send)
+            return
+        started = False
+
+        async def sending(message: Any) -> None:
+            nonlocal started
+            started = started or message["type"] == "http.response.start"
+            await send(message)
+
+        try:
+            await app(scope, receive, sending)
+        except asyncio.CancelledError:
+            if started:
+                raise
+            headers = [
+                (b"content-type", b"application/json"),
+                (b"retry-after", b"5"),
+                (retrying.RESTARTING.lower().encode(), b"1"),
+            ]
+            await send({"type": "http.response.start", "status": 503, "headers": headers})
+            await send({"type": "http.response.body", "body": json.dumps({"detail": STOPPED}).encode()})
+
+    return served

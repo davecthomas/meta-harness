@@ -4,6 +4,8 @@
 -- with the tracker they chose.
 ALTER TABLE goal ADD COLUMN IF NOT EXISTS approving_by text;
 ALTER TABLE goal ADD COLUMN IF NOT EXISTS approving_track boolean;
+-- The plan version approved: a planner carries on only that one, never one made since.
+ALTER TABLE goal ADD COLUMN IF NOT EXISTS approving_version integer;
 
 -- Each issue Muxxy files, by a key that names what it files, recorded before the tracker is asked
 -- (planner/filings.py). A try cut between the tracker's answer and the record looks for the key's mark among the

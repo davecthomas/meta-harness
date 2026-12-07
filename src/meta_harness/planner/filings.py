@@ -12,11 +12,13 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import replace
 from typing import Any
 
 from meta_harness import db, errors
 from meta_harness.run_service import provenance
+from meta_harness.trackers.base import Issue, TrackerError
 
 
 class Unmarked(errors.Fault):
@@ -49,10 +51,16 @@ async def once(
     create: Callable[[], Awaitable[Any]],
     goal_id: str = "",
     label: str | None = None,
+    parent: str = "",
+    look_in: Sequence[str] = (),
 ) -> Any:
     """Files the issue KEY names, once: CREATE asks the tracker for it, with TEXT as its body. Returns the issue,
-    or the open one an earlier try filed. One an earlier try filed that is closed now (a split undone, say) is
-    filed again. LABEL narrows the search of the repo's open issues to the label the issue carries.
+    or the open one an earlier try filed. One an earlier try filed that is closed or gone now (a split undone, say)
+    is filed again. LABEL narrows the search of the open issues to the label the issue carries; the search is of
+    REPO's and of each in LOOK_IN (a tracker that files an epic under no repo of its own lists it under another).
+
+    PARENT: the issue CREATE files it under. One an earlier try filed is returned as under it: a tracker reads
+    no parent back on every issue (GitHub), and the caller would report a parent refused that was not.
 
     Raises:
         Unmarked: TEXT was prepared with a provenance that lacks the key's mark.
@@ -64,20 +72,40 @@ async def once(
             f"the issue for {key} has no filing mark in its provenance line, so a second try could not find it"
         )
     row = await asyncio.to_thread(_row, key)
+    found = None
     if row is None:
         await asyncio.to_thread(_start, key, repo, goal_id)
     elif row["ref"]:
-        filed = await writer.read(row["ref"])
-        if filed.state == "open":
-            return filed
+        found = await _still_open(writer, row["ref"])
     else:
-        for issue in await writer.list_open(repo, label):
-            if _marked(getattr(issue, "body", "") or "", key):
-                await asyncio.to_thread(_filed, key, issue.ref)
-                return issue
+        found = await _marked_among(writer, [repo, *look_in], label, key)
+        if found is not None:
+            await asyncio.to_thread(_filed, key, found.ref)
+    if found is not None:
+        return replace(found, parent=parent) if parent and isinstance(found, Issue) else found
     made = await create()
     await asyncio.to_thread(_filed, key, made.ref)
     return made
+
+
+async def _still_open(writer: Any, ref: str) -> Any:
+    """The issue at REF while it is open; None once it is closed, or gone from the tracker."""
+    try:
+        filed = await writer.read(ref)
+    except TrackerError as err:
+        if err.status in (404, 410):
+            return None
+        raise
+    return filed if filed.state == "open" else None
+
+
+async def _marked_among(writer: Any, repos: list[str], label: str | None, key: str) -> Any:
+    """The open issue that carries the key's mark, in any of the repos; None when none does."""
+    for repo in dict.fromkeys(repos):
+        for issue in await writer.list_open(repo, label):
+            if _marked(getattr(issue, "body", "") or "", key):
+                return issue
+    return None
 
 
 def _row(key: str) -> dict[str, Any] | None:

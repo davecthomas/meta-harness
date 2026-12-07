@@ -738,7 +738,7 @@ def create_app(
             return JSONResponse({"detail": f"no service owns {request.url.path}"}, status_code=404)
         headers = {k: v for k, v in request.headers.items() if k.lower() in PASSED_HEADERS}
         # The ticket is the edge's; the event service never sees it.
-        params = [(k, v) for k, v in request.query_params.multi_items() if k != "ticket"]
+        params = httpx.QueryParams([(k, v) for k, v in request.query_params.multi_items() if k != "ticket"])
         headers["Authorization"] = f"Bearer {key}"
         headers["X-MH-Actor"] = who
         # The role too, for a service that answers an admin and a regular user differently (costs).
@@ -751,6 +751,21 @@ def create_app(
             )
             try:
                 response = await client.send(upstream, stream=True)
+                # A request the service's stop cut short (inbound.answered_at_stop): one safe to repeat goes again
+                # once the service is back. Any other is passed on, and the console says it may have been saved.
+                harmless = request.method in retrying.SAFE_METHODS or request.headers.get(REPEATABLE) == "1"
+                if response.headers.get(retrying.RESTARTING) == "1" and harmless and waited < restart_wait_seconds:
+                    await response.aclose()
+                    log.warning(
+                        "%s %s: the service stopped while answering; sending it again",
+                        request.method,
+                        request.url.path,
+                        extra={"problem": "outside"},
+                    )
+                    await asyncio.sleep(pause)
+                    waited += pause
+                    pause = min(pause * 2, 2.0)
+                    continue
                 break
             except httpx.TransportError as err:
                 # A request that never arrived can always go again; one that may have, only if that is harmless.

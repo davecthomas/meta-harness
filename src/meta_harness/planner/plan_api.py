@@ -481,7 +481,8 @@ def register(
             with db.session(autocommit=True) as conn:
                 return plans.latest(conn, goal_id)
 
-        if open_guard := plans.guard_gaps(await asyncio.to_thread(latest)):
+        approving = await asyncio.to_thread(latest)
+        if open_guard := plans.guard_gaps(approving):
             # A task that loosens a check, a limit or a guard runs only once a person has answered for it.
             raise errors.NotNow(
                 "a planned task would remove or loosen a check, a limit or a review. Answer the plan's question "
@@ -498,7 +499,7 @@ def register(
 
         def claim() -> bool:
             with db.session(autocommit=True) as conn:
-                return plans.claim_approval(conn, goal_id, who, track)
+                return plans.claim_approval(conn, goal_id, who, track, approving["version"] if approving else None)
 
         # One approval at a time. It writes each new task to the tracker, which outlasts a browser's wait, and
         # an operator who saw no answer pressed again: each press created every issue once more.
@@ -515,11 +516,13 @@ def register(
         return await asyncio.shield(started_approval(goal_id, who, track, passes.awaited))
 
     # The approvals running now. A planner that stops cancels them before it lets go of its database, so each
-    # keeps its claim, and the planner that starts next carries it on (resume_approvals).
+    # keeps its claim, and the planner that starts next carries it on (resume_approvals). Only then: an approval
+    # cancelled while the planner runs on lets its claim go.
     running_approvals: set[asyncio.Task] = set()
+    planner_stopping: list[bool] = []
 
     def started_approval(goal_id: str, who: str, track: bool, start: Callable[..., asyncio.Task]) -> asyncio.Task:
-        task = start(f"approval of goal {goal_id}", carry_out(goal_id, who, track))
+        task = start("plan approval", carry_out(goal_id, who, track))
         running_approvals.add(task)
         task.add_done_callback(running_approvals.discard)
         return task
@@ -603,7 +606,15 @@ def register(
             raise kind(str(err)) from err
         except asyncio.CancelledError:
             # The planner is stopping (a deploy): the claim stays, and the planner that starts next carries the
-            # approval on from the tasks already created.
+            # approval on from the tasks already created. Any other cancel ends it, as any other stop does.
+            if not planner_stopping:
+                await asyncio.shield(
+                    asyncio.to_thread(
+                        end,
+                        "the approval was stopped before it finished. Approve again to finish: the tasks already "
+                        "created are kept",
+                    )
+                )
             raise
         except BaseException as err:
             # Whatever else stopped it, the claim is let go and the reason kept: the operator reads it on the
@@ -625,15 +636,31 @@ def register(
             with db.session(autocommit=True) as conn:
                 return plans.resumable_approvals(conn)
 
-        resumed = await asyncio.to_thread(left)
-        for goal_id, who, track in resumed:
-            goal = await asyncio.to_thread(load, goal_id)
+        def end(goal_id: str, why: str) -> None:
+            with db.session(autocommit=True) as conn:
+                plans.end_approval(conn, goal_id, why)
+
+        resumed: list[str] = []
+        for goal_id, who, track in await asyncio.to_thread(left):
+            # Each on its own: one goal that cannot be read holds no other goal's claim.
+            try:
+                goal = await asyncio.to_thread(load, goal_id)
+            except Exception as err:  # noqa: BLE001 - its claim is let go, with why, and the rest carry on
+                log.error(
+                    "goal %s: its approval could not be carried on: %s", goal_id, err, extra={"problem": "outside"}
+                )
+                await asyncio.to_thread(
+                    end, goal_id, f"the planner restarted, and could not carry the approval on: {err}. Approve again"
+                )
+                continue
             with Work.for_goal(goal).run():
                 started_approval(goal_id, who, track, passes.once)
-        return [goal_id for goal_id, _, _ in resumed]
+            resumed.append(goal_id)
+        return resumed
 
     def stop_approvals() -> None:
         """Cancels the approvals running now, leaving their claims for the planner that starts next."""
+        planner_stopping.append(True)
         passes.stop(*running_approvals)
 
     def sound_part(goal_id: str, plan: dict) -> sound.Sound | None:

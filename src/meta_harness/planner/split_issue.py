@@ -85,10 +85,10 @@ async def split_issue(
         where = getattr(writer, "scheme", "") or ref
         # Each part goes where the original is in the tracker's hierarchy: under its parent, if it has one.
         parent = getattr(await writer.read(ref), "parent", None)
-        for title, body in parts:
+        for index, (title, body) in enumerate(parts):
             # Each part says it came from the goal, and who split it: an operator, or the planner itself. A
             # split cut short and asked again with the same part finds the issue it filed (filings.py).
-            key = f"split:{goal_id}:{ref}:{title.strip()}"
+            key = f"split:{goal_id}:{ref}:{index}:{title.strip()}"
             signed = provenance.Provenance(provenance.ISSUE, goal=goal_id, by=who, filing=filings.mark(key))
             # The part's own words go through the writing pass; its Split from line and provenance are added
             # after, and the whole goes out as composed.
@@ -110,6 +110,7 @@ async def split_issue(
                 functools.partial(writer.create_issue, repo, name, text, [label] if label else [], **under),
                 goal_id,
                 label or None,
+                parent=parent or "",
             )
             created.append(made.ref)
             if parent and made.parent != parent:
@@ -126,8 +127,10 @@ async def split_issue(
         audit(created, await asyncio.to_thread(record, created))
         done = f"; created before it refused: {', '.join(created)}" if created else ""
         raise SplitRefused(502, f"the tracker refused an issue: {err}{done}") from err
-    except Exception:
-        audit(created, await asyncio.to_thread(record, created))
+    except BaseException:
+        # Any other stop, a planner's restart too: what was created is the split, and its claim is let go. Left
+        # claimed, the issue could never be split again.
+        audit(created, await asyncio.shield(asyncio.to_thread(record, created)))
         raise
     audit(created, await asyncio.to_thread(record, created))
     await splits.announce(writer, ref, created, goal_id=goal_id, by=who)

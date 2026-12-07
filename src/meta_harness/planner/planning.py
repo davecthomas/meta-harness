@@ -831,7 +831,10 @@ async def _epic(goal: dict, plan: dict, writer: Any, who: str, spec: dict[str, A
     )
     repo = sorted({d["repo"] for d in plan["drafts"]})[0]
     await writer.ensure_label(repo, label)
-    epic = await filings.once(key, writer, repo, body, lambda: create(repo, title, body, [label]), goal["id"], label)
+    # Searched under each of the goal's repos too: a Jira epic names no repo, and is listed under the first.
+    epic = await filings.once(
+        key, writer, repo, body, lambda: create(repo, title, body, [label]), goal["id"], label, look_in=goal["repos"]
+    )
     ref = epic.ref or ref_for(epic.repo, epic.number)
     await asyncio.to_thread(epics.keep, goal["id"], ref)
     return ref
@@ -932,6 +935,7 @@ async def approve(
                 functools.partial(writer.create_issue, draft["repo"], title, text, labels, **under),
                 goal["id"],
                 label,
+                parent=parent,
             )
             ref = issue.ref or ref_for(draft["repo"], issue.number)
             created[draft["draft_id"]] = ref

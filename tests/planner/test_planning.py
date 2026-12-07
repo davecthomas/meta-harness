@@ -341,7 +341,7 @@ def test_an_approval_a_deploy_cut_short_is_carried_on_by_the_next_planner_and_fi
     _planned(client, events, tasks, goal, [draft("store"), draft("api", ("store",))])
     with db.connect(autocommit=True) as conn:
         version = plans.latest(conn, goal["id"])["version"]
-        assert plans.claim_approval(conn, goal["id"], "dave", True), "the stopped planner's approval"
+        assert plans.claim_approval(conn, goal["id"], "dave", True, version), "the stopped planner's approval"
     key = f"plan:{goal['id']}:{version}:store"
     filings._start(key, REPO, goal["id"])
     signed = provenance.Provenance(provenance.ISSUE, goal=goal["id"], filing=filings.mark(key))
@@ -365,6 +365,30 @@ def test_an_approval_a_deploy_cut_short_is_carried_on_by_the_next_planner_and_fi
     assert [i.title for i in tracker.created] == ["Build store", "Build api"], "each exactly once"
     shown = client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR).json()
     assert shown["plan"]["created"]["store"] == cut.ref and shown["approve_error"] is None
+
+
+def test_an_approval_of_a_plan_version_since_replaced_is_let_go_and_never_carried_on(world):
+    """A plan the person never approved is never approved for them: a newer version came after their claim."""
+    from meta_harness.planner import plans
+
+    client, events, tracker, tasks = world
+    goal = _feature(client)
+    _planned(client, events, tasks, goal, [draft("store")])
+    with db.connect(autocommit=True) as conn:
+        version = plans.latest(conn, goal["id"])["version"]
+        assert plans.claim_approval(conn, goal["id"], "dave", True, version - 1)
+
+    restarted = create_app(
+        events, tracker, FakeTasks(), operator_keys={"op-key": "dave"}, service_keys={}, sweep_seconds=0,
+        titler=_no_title,
+    )  # fmt: skip
+    with TestClient(restarted):
+        pass
+
+    with db.connect(autocommit=True) as conn:
+        left = plans.approval(conn, goal["id"])
+    assert left["approving"] is False and "restarted while approving" in left["approve_error"]
+    assert tracker.created == []
 
 
 def test_a_second_approval_while_one_runs_is_refused_and_creates_nothing_more(world):
