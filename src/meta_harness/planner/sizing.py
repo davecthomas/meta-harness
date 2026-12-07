@@ -194,8 +194,8 @@ def check_settings() -> None:
 
 
 class _Pace:
-    """Starts sizing calls no closer together than the pace allows, across every goal: a plan's tasks sized
-    one after another, with each sweep's issues, stay under the gateway's request limit."""
+    """Starts sizing calls no closer together than the pace allows, across every goal: a plan's tasks, sized a
+    few at once, and each sweep's issues stay under the gateway's request limit."""
 
     def __init__(self) -> None:
         self.next_at = 0.0

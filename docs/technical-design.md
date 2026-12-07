@@ -1069,8 +1069,8 @@ first repo. It changes no file and opens no pull request. Its prompt treats spec
 result or edit is a new plan version. A plan has drafts of new issues, decisions to keep, leave out or split existing
 ones, and gaps it doesn't cover.
 
-`plans.validate` checks the plan, and `planner/draft_sizes.py` sizes its drafts. A plan with any reason in `invalid`
-can't be approved. Those reasons go back to the planning model, so they name its draft ids. People read
+`plans.validate` checks the plan, and `planner/draft_sizes.py` sizes its drafts, six at a time, with their starts
+spaced by the sizing pace. A plan with any reason in `invalid` can't be approved. Those reasons go back to the planning model, so they name its draft ids. People read
 `plans.said` instead, served as `invalid_said`: tasks by title, issues by key. The Plan page, the decision bar and
 Needs you show only that. While a new version is being written, the last version's reasons are hidden. The planner gets at most `resize_rounds` runs (two by default) to fix sizing problems. Asking for a
 new plan returns an `active` goal to `planning`, so no coding task starts until it's approved.
