@@ -513,8 +513,8 @@ async def _checked(written: Written) -> dict | None:
     `written` in place. Returns the pass's record (writing.record, kind `update`), or None when the pass
     looked at nothing.
 
-    A text the writing pass leaves nothing of keeps the words the model wrote, as `outbound.plain` does for
-    Muxxy's own pages: the update is still saved, so the same state is not written again at the next pass.
+    A text the writing pass leaves nothing of keeps the words the model wrote, with any credential redaction
+    took out left out, as `outbound.plain` does for Muxxy's own pages: the update is still saved, so the same state is not written again at the next pass.
     Any other stage that blocks (redaction) stops the update, so a credential never reaches the page.
 
     Raises:
@@ -530,7 +530,8 @@ async def _checked(written: Written) -> dict | None:
             if err.stage != "deslop":
                 raise
             log.warning("an update's text is shown as the model wrote it: %s", err, extra={"problem": "work"})
-            return text
+            # The text as it reached the writing pass: a credential redaction took out stays out.
+            return err.text
 
     try:
         checked = list(await asyncio.gather(*(one(text) for text in texts)))
