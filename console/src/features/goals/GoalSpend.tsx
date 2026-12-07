@@ -48,7 +48,7 @@ export function GoalSpend({ goalId, goalName, opened, onClose }: { goalId: strin
               return (
                 <Stack key={kind} gap={2} w={180}>
                   <Text size="xs" c="dimmed">{name}: ${usd.toFixed(2)}{total ? ` (${Math.round((100 * usd) / total)}%)` : ""}</Text>
-                  <Progress value={total ? (100 * usd) / total : 0} color={kind === "review" ? "grape" : kind === "fix" ? "orange" : "blue"} />
+                  <Progress aria-label={`${name} share of spend`} value={total ? (100 * usd) / total : 0} color={kind === "review" ? "grape" : kind === "fix" ? "orange" : "blue"} />
                 </Stack>
               );
             })}

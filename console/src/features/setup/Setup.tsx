@@ -148,7 +148,7 @@ function StepList({ steps, open, onOpen }: { steps: SetupStep[]; open: StepKey; 
       {steps.map((step, i) => (
         <UnstyledButton key={step.key} onClick={() => onOpen(step.key)} aria-current={step.key === open ? "step" : undefined} data-testid={`setup-step-${step.key}`} data-done={step.done}>
           <Group gap="sm" wrap="nowrap">
-            <ThemeIcon radius="xl" size={28} color={step.done ? "teal" : step.key === open ? "indigo" : "gray"} variant={step.done || step.key === open ? "filled" : "light"} aria-label={step.done ? "Done" : `Step ${i + 1}`}>
+            <ThemeIcon radius="xl" role="img" size={28} color={step.done ? "teal" : step.key === open ? "indigo" : "gray"} variant={step.done || step.key === open ? "filled" : "light"} aria-label={step.done ? "Done" : `Step ${i + 1}`}>
               {step.done ? <IconCheck size={16} /> : <Text size="sm" fw={700}>{i + 1}</Text>}
             </ThemeIcon>
             <Text fw={step.key === open ? 700 : undefined}>{step.title}</Text>
