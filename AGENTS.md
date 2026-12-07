@@ -94,6 +94,13 @@ is. Its Classes section lists the main classes.
   Each is named, runs as the deployment's own work or the request's, and a failure is recorded and logged under
   its name. No service writes its own loop or calls `asyncio.create_task`; `tests/test_passes.py` lists the files
   still to move, and the list only shrinks.
+- A route returns data or raises an error of the family; `inbound.found(row, what)` raises the one for a row that
+  is not there (`src/meta_harness/inbound.py`). New code builds no `HTTPException`; `tests/test_inbound.py` holds
+  how many each file still builds, and a count only goes down.
+- A list of files still to move (`NOT_MOVED` in the tests named above) never grows, and no count in one rises.
+  New code uses the interface the list waits on. When the interface lacks what the code needs, the same pull
+  request adds it to the interface. Every coding run and review loads the `architectural-coherence` skill
+  (`config/skills/architectural-coherence/`), whose scan reports an entry a change added, and a review blocks on it.
 - `db.connect` reuses the connections given back to it, and leaving its `with` block gives one back. Code opens
   no connection another way: a block that opened its own ran the host out of ports.
 - New code that reads users' rows opens its connection with `db.session(work)`, which tells the database who is

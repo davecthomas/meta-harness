@@ -1,5 +1,5 @@
 """A fix run is told what the pull request's earlier rounds asked for and what their fix runs changed
-(run_service/earlier_rounds.py, prompts/fix-v3.txt)."""
+(run_service/earlier_rounds.py, prompts/fix-v4.txt)."""
 
 from meta_harness.run_service import earlier_rounds
 

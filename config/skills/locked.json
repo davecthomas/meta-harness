@@ -2,6 +2,7 @@
   "locked": [
     "no-ai-slop2",
     "adversarial-plan-review",
-    "speak-simply"
+    "speak-simply",
+    "architectural-coherence"
   ]
 }

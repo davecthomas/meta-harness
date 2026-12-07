@@ -1658,15 +1658,15 @@ request makes the fix, in a new clone.
 - **Required checks:** the base branch's required checks come from its protection and rulesets
   (`code_host.required_checks`). A required check with no run on the head isn't a pass: `checks_state` says
   `missing`. `wait_checks` waits up to 15 minutes for one to start.
-- **Fix prompts:** a fix run's prompt (`fix-v3`) lists the pull request's earlier rounds: what each asked for and
+- **Fix prompts:** a fix run's prompt (`fix-v4`) lists the pull request's earlier rounds: what each asked for and
   what its fix run said it changed (`run_service/earlier_rounds.py`). It keeps those changes. A start over's first
-  run (`repo-task-v4`) is told what ended the last try: the last review's findings, and the files a security review
+  run (`repo-task-v5`) is told what ended the last try: the last review's findings, and the files a security review
   refused, which it leaves unchanged unless the task needs them. Both blocks are data between random markers.
 - **Check logs:** for a failed check that a GitHub Actions job ran, a fix run's prompt holds that job's log up to
   its last error line, cut to 4,000 characters, for at most five checks (`code_host.failed_job_log`,
   `activities._failed_checks`). The log is data between markers. A check with no log keeps its summary.
 - **Tests in a run:** a task's run tests the files it changed and each acceptance check. The repo's own checks run
-  the whole suite on the pull request (`repo-task-v4`).
+  the whole suite on the pull request (`repo-task-v5`).
 - **Status:** the task's status says each step as it starts: waiting for checks, review N running, or fixing what
   failed or what a review found.
 - **Reviewers:** they're tried in order, leaving out any missing profile and the model of every run that committed
@@ -1852,13 +1852,30 @@ A **skill** is a `SKILL.md` file and its supporting text files (`config/skills.p
 - A run loads only its profile's skills, and their scripts run in the sandbox.
 - Deploys never add back a skill someone removed.
 
-**Locked skills** give the control plane scripts or prompt text. A change could run code with its credentials, so
-only a pull request can make one. `config/skills/locked.json` lists them.
+**Locked skills** give the control plane scripts or prompt text, or decide what a review blocks on. A change could
+run code with its credentials or weaken a review, so only a pull request can make one. `config/skills/locked.json`
+lists them.
 
 - Saves, rollbacks and imports can't change or remove a locked skill, or lock another. Deploys replace changed
   stored copies.
 - The control plane uses only shipped files. Scripts get none of its environment.
 - Services that need them stop at startup if the list can't be read, lacks one they need, or names a missing one.
+
+### Architectural coherence
+
+The `architectural-coherence` skill keeps a change on the shared interfaces its repo has chosen. The coding, fix and
+review profiles load it; the planning profile does not.
+
+- It applies the repo's own rules, read from its guidance: each rule that gives a job one way, such as "a service
+  calls a model through `ai.ask` and nothing else".
+- Its script, `coherence-scan.py`, compares each list of exceptions a change touches with the base branch. An entry
+  added to a list of files still to move (`NOT_MOVED`) is decided. An entry added to a list of allowed exceptions is
+  the reader's to confirm against the reason the list states.
+- The model reads the change for what the script can't see: a second way to do a shared job, a copy of a shared
+  rule, logic in a central list file.
+- A coding run (`repo-task-v5`, `fix-v4`) is told to use the interfaces and add no file to such a list.
+- A review (`review-v8`) blocks on each confirmed break, and ends its summary with the skill's receipt line, so a
+  review that skipped the scan shows.
 
 ### Repository guidance
 
@@ -1875,7 +1892,8 @@ Every run on a repo but the security review gets the repo's `AGENTS.md` files in
   limits, commits, pull requests, credentials, the code host and the whole test suite.
 - `run_guidance` records each run's files, with their blob ids. A clone that can't be read leaves the run without
   guidance, with a warning.
-- `review-v7` reports a change that breaks one of the repo's rules, quoting it. It blocks only by the charter's test.
+- `review-v8` reports a change that breaks one of the repo's rules, quoting it. It blocks by the charter's test,
+  and a break the architectural-coherence skill confirms always blocks.
 - Muxxy asks a coding run in a repo with no `AGENTS.md` or `CLAUDE.md` at its root to add a short `AGENTS.md` and
   name it in its summary. It asks one task per repo: the first claims the repo in `guidance_writer`, and its later
   runs keep the claim while it is open. Once that task ends, merged or not, the next task to ask takes it over.

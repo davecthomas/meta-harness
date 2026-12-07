@@ -659,8 +659,9 @@ def test_a_skill_a_shipped_profile_starts_to_name_reaches_the_deployments_profil
         assert (saved["kind"], saved["origin"], saved["edited_by"]) == ("profiles", "shipped", "meta-harness")
         assert "pi-review skills: no-ai-slop2" in saved["note"] and "pi-review bash_allow: python3" in saved["note"]
         now = store.active(conn, "profiles")["document"]["profiles"]
-        assert now["pi-review"]["skills"] == ["no-ai-slop2"] and "python3" in now["pi-review"]["bash_allow"]
-        assert now["pi-lean"]["skills"] == ["no-ai-slop2"]
+        both = ["no-ai-slop2", "architectural-coherence"]
+        assert now["pi-review"]["skills"] == both and "python3" in now["pi-review"]["bash_allow"]
+        assert now["pi-lean"]["skills"] == both and now["pi-plan"]["skills"] == ["no-ai-slop2"]
         assert store.add_shipped_to_profiles(conn) == [], "a second start adds nothing"
 
         # An operator who takes the skill off a profile keeps it off.

@@ -1,5 +1,5 @@
 """What a fix run is told of the task's earlier rounds since its pull request was opened: what each round asked
-for and what its fix run said it changed (prompts/fix-v3.txt).
+for and what its fix run said it changed (prompts/fix-v4.txt).
 
 On 2026-12-05 one task's fix runs undid each other's work round after round, each knowing only the newest
 findings. The text is a reviewer's and a fix run's, so it is data: it sits between markers made at random for
