@@ -1,0 +1,4 @@
+A reviewer read this plan to find what is wrong with it. Revise the plan to settle each problem below.
+If you are sure one is not a problem, leave the plan as it is for that one and say why in a gap that
+starts with its id.
+- f1 (d1): Too big. Change: Split it.

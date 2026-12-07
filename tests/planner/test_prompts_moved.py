@@ -15,9 +15,11 @@ from meta_harness.planner import (
     drafting,
     enrich,
     fix_issue,
+    lessons,
     narratives,
     next_steps,
     overview,
+    plan_review,
     planning,
     sizing,
     spec_draft,
@@ -30,6 +32,7 @@ from meta_harness.tasks import store as task_store
 from . import prompt_cases as c
 
 BEFORE = Path(__file__).with_name("prompts_before")
+EARLIER = [{"id": "f1", "says": "Too big.", "change": ""}, {"id": "f2", "says": "Vague.", "change": "Say more."}]
 
 
 def _for_reader(name: str) -> prompts.Prompt:
@@ -47,7 +50,8 @@ def _since(name: str, last: dict | None) -> prompts.Prompt:
     )
 
 
-CASES: dict[str, Callable[[], prompts.Prompt]] = {
+# A prompt a model call sends, or text a task's description or the planner's note carries.
+CASES: dict[str, Callable[[], prompts.Prompt | str]] = {
     "name-tasks": lambda: prompts.render("name-tasks", name_chars=str(task_store.NAME_CHARS)),
     "name-tasks-list": lambda: prompts.render("name-tasks-list", tasks=json.dumps(c.SHOWN, indent=1)),
     "size-issue": sizing.system_prompt,
@@ -97,6 +101,18 @@ CASES: dict[str, Callable[[], prompts.Prompt]] = {
         "narrative-overview-input", narratives=json.dumps(c.TOLD, indent=1)
     ),
     "next-steps-with-voice": next_steps.system,
+    "learn-rules": lambda: prompts.render("learn-rules"),
+    "learn-rules-input": lambda: lessons._learn_prompt(c.GUIDANCE, c.RULES, c.ITEMS, 12),
+    "learn-rules-input-empty": lambda: lessons._learn_prompt("  ", [], [], 100),
+    "keep-rules": lambda: prompts.render("keep-rules"),
+    "keep-rules-input": lambda: lessons._keep_prompt(c.GUIDANCE, c.RULES[:1]),
+    "keep-rules-input-empty": lambda: lessons._keep_prompt("", []),
+    "review-plan": lambda: plan_review.prompt(c.REVIEW_GOAL, c.REVIEW_PLAN, c.REVIEW_SPEC, EARLIER),
+    "review-plan-first": lambda: plan_review.prompt(
+        {"statement": "Fix it.", "repos": ["o/web"]}, {"version": 1, "drafts": []}, None, []
+    ),
+    "revise-plan": lambda: plan_review.revision_note(c.FINDINGS),
+    "revise-plan-blocking-only": lambda: plan_review.revision_note(c.FINDINGS[:1]),
 }
 
 
@@ -106,7 +122,10 @@ def test_a_moved_prompt_says_what_the_code_said_before(case, monkeypatch):
         # A short limit, so the baseline stays small.
         monkeypatch.setattr(specs, "PROMPT_CHARS", 20)
 
-    assert CASES[case]().text == (BEFORE / f"{case}.txt").read_text(encoding="utf-8")
+    made = CASES[case]()
+    assert (made.text if isinstance(made, prompts.Prompt) else made) == (BEFORE / f"{case}.txt").read_text(
+        encoding="utf-8"
+    )
 
 
 def test_every_baseline_has_its_case():

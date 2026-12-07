@@ -1,0 +1,1 @@
+You read a repository's AGENTS.md and a list of rules. For each rule, say whether the file still says it, in any words. A rule the file says in other words is still said. A rule the file leaves out is not.

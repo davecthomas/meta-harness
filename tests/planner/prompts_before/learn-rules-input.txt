@@ -1,0 +1,25 @@
+--- the repository's AGENTS.md ---
+# Guide
+
+Run $ tests.
+--- end ---
+Kept candidates and rules:
+[
+ {
+  "id": "r1",
+  "rule": "Run ruff."
+ }
+]
+Removed by a person, never to say again:
+[
+ "Use tabs."
+]
+Evidence:
+[
+ {
+  "item": 1,
+  "task": "t-1",
+  "kind": "finding_resolved",
+  "text": "Format the c"
+ }
+]

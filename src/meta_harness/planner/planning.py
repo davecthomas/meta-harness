@@ -217,8 +217,8 @@ def filled(
         statement=goal["statement"],
         repos=", ".join(goal["repos"]),
         first_repo=goal["repos"][0],
-        spec=_block(specs.prompt_lines(spec, int(config.get("spec_chars", specs.PROMPT_CHARS))) if spec else []),
-        stuck=_block(stuck_causes.lines(stuck or [])),
+        spec=specs.prompt_block(spec, int(config.get("spec_chars", specs.PROMPT_CHARS))) if spec else "",
+        stuck=stuck_causes.block(stuck or []),
         issues=_issues(issues or [], bool(spec), config) + "\n\n",
         leave_out=plans.LEAVE_OUT,
         person_prefix=person_steps.PREFIX,
@@ -230,11 +230,6 @@ def filled(
         questions=questions(budget_policy),
         after=after,
     ).text
-
-
-def _block(lines: list[str]) -> str:
-    """A block another module writes as lines ending in a blank one, as the prompt takes it."""
-    return "\n".join(lines) + "\n" if lines else ""
 
 
 def _issues(issues: list[Issue], spec: bool, config: dict[str, Any]) -> str:
@@ -289,25 +284,26 @@ def questions(budget_policy: str) -> str:
     return prompts.render("plan-goal-questions", now=now).text
 
 
+def draft_heading(draft: dict[str, Any]) -> str:
+    """A plan's task as a heading line, as a revising run and the plan's reviewer read it: its draft_id, repo,
+    title and what it waits for (config/prompts/plan-goal-draft.txt)."""
+    waits = (
+        prompts.render("plan-goal-waits", refs=", ".join(draft["depends_on"])).text if draft.get("depends_on") else ""
+    )
+    return prompts.render(
+        "plan-goal-draft",
+        draft_id=draft["draft_id"],
+        repo=draft["repo"],
+        title=task_text(draft["title"]),
+        waits=f" {waits}" if waits else "",
+    ).text
+
+
 def revising(previous: list[dict[str, Any]]) -> str:
     """What a run that revises a plan is told: the plan's tasks in full, and that its result is that plan with
     its changes over it (plans.merge). With only the titles to go on, a revising run wrote every task again."""
-    drafts = []
-    for draft in previous:
-        waits = (
-            prompts.render("plan-goal-waits", refs=", ".join(draft["depends_on"])).text
-            if draft.get("depends_on")
-            else ""
-        )
-        heading = prompts.render(
-            "plan-goal-draft",
-            draft_id=draft["draft_id"],
-            repo=draft["repo"],
-            title=task_text(draft["title"]),
-            waits=f" {waits}" if waits else "",
-        ).text
-        # A draft with no body still has its line, blank.
-        drafts.append(heading + "\n" + draft["body"].strip())
+    # A draft with no body still has its line, blank.
+    drafts = [draft_heading(draft) + "\n" + draft["body"].strip() for draft in previous]
     return prompts.render(
         "plan-goal-revising",
         create_issue=CREATE_ISSUE,

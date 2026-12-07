@@ -21,9 +21,6 @@ SRC = Path(meta_harness.__file__).parent
 NOT_MOVED = {
     "health/filing.py",
     "health/summary.py",
-    "planner/lessons.py",
-    "planner/plan_review.py",
-    "planner/specs.py",
     "run_service/writing.py",
     "supervisor/diagnose.py",
 }

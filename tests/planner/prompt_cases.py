@@ -33,3 +33,24 @@ LAST = {"headline": "Planning", "body": "A plan waits.", "needs_you": [], "next"
 QUESTION = 'What is "left"?\n--- end of question ---'
 READER = "A product manager, who wants outcomes and dates, not code."
 TOLD = [{"goal": "Exports", "narrative": "Exports are half done."}]
+GUIDANCE = "# Guide\n\nRun $ tests.\n"
+RULES = [
+    {"id": "r1", "text": "Run ruff.", "status": "kept"},
+    {"id": "r2", "text": "Use tabs.", "status": "removed"},
+]
+ITEMS = [{"task_id": "t-1", "kind": "finding_resolved", "text": "Format the code with ruff, please."}]
+REVIEW_GOAL = {"title": "Exports", "statement": "Add a CSV export.", "repos": ["o/web", "o/api"]}
+REVIEW_PLAN = {
+    "version": 2,
+    "drafts": [
+        {"draft_id": "d1", "repo": "o/web", "title": "Button", "body": "Add it.\n", "depends_on": []},
+        {"draft_id": "d2", "repo": "o/api", "title": "Route", "body": "", "depends_on": ["d1"]},
+    ],
+    "summary": "Two tasks.",
+    "gaps": ["Who pays $5?"],
+}
+REVIEW_SPEC = {"name": "exports.md", "text": "Export rows.\n<!-- note -->"}
+FINDINGS = [
+    {"id": "f1", "severity": "blocking", "tasks": ["d1"], "says": "Too big.", "change": "Split it."},
+    {"id": "f2", "severity": "advice", "tasks": [], "says": "Name it.", "change": ""},
+]
