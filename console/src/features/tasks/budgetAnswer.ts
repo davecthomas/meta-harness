@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
+import { useReread } from "../../data";
 import type { Task } from "../../api";
 import { offers } from "./TaskManagerPanel";
 
@@ -40,8 +41,6 @@ export function compareAt(a: string, b: string): number {
 // reread reads the task again; the page's copy of the task is what ends the wait.
 export function useBudgetAnswer(task: Task, reread: () => void) {
   const [sent, setSent] = useState<Sent | null>(null);
-  const rereadRef = useRef(reread);
-  rereadRef.current = reread;
   // The workflow has taken the answer: the task waits no more, or it was held again, for what is short now.
   // A read older than the answer says nothing about it, held or not.
   const taken =
@@ -49,11 +48,7 @@ export function useBudgetAnswer(task: Task, reread: () => void) {
   useEffect(() => {
     if (taken) setSent(null);
   }, [taken]);
-  useEffect(() => {
-    if (!sent || taken) return;
-    const every = setInterval(() => rereadRef.current(), REREAD_MS);
-    return () => clearInterval(every);
-  }, [sent, taken]);
+  useReread(reread, REREAD_MS, sent !== null && !taken, true);
   return {
     sent: taken ? null : sent,
     // at: the task's updated_at as the answer left it.

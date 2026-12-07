@@ -2,6 +2,7 @@ import { planningElapsed, setPlanningStart, useClock } from "./planClock";
 import { speaking } from "../speech/SpeakButton";
 import { spanWords } from "../tasks/path";
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
+import { useReread } from "../../data";
 import { Alert, Anchor, Badge, Button, Card, Code, Collapse, Group, List, Loader, Modal, Paper, Select, Stack, Switch, TagsInput, Text, TextInput, Textarea, UnstyledButton } from "@mantine/core";
 import { IconCheck, IconChevronDown, IconChevronRight, IconEdit, IconPlus, IconRefresh, IconTrash } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
@@ -336,21 +337,13 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
   useEffect(() => {
     setPlanningStart(goal.id, askedAt);
   }, [goal.id, askedAt]);
-  useEffect(() => {
-    if (!drafting && !waiting) return;
-    const timer = setInterval(() => !document.hidden && void load(), REFRESH_MS);
-    return () => clearInterval(timer);
-  }, [drafting, waiting, load]);
+  useReread(() => void load(), REFRESH_MS, drafting || waiting);
 
   // An approval writes each new task to the tracker, which can outlast the browser's wait for an answer. So
   // the page does not wait on the answer: it reads the plan again every two seconds, shows how many tasks
   // exist so far, and ends when the goal has started or the approval says why it stopped.
   const approving = watching || !!shown?.approving;
-  useEffect(() => {
-    if (!approving) return;
-    const timer = setInterval(() => void load(), APPROVING_MS);
-    return () => clearInterval(timer);
-  }, [approving, load]);
+  useReread(() => void load(), APPROVING_MS, approving, true);
   useEffect(() => {
     if (!watching || !shown) return;
     // The plan's decision says when it is no longer being decided: the goal started.

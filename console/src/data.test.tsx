@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { changed, forget, useData } from "./data";
+import { changed, forget, useData, useReread } from "./data";
 
 afterEach(() => {
   forget();
@@ -80,24 +80,50 @@ test("a key read every so often is read again while a page shows it, and not aft
   expect(load).toHaveBeenCalledTimes(3);
 });
 
-// Files that still read on a timer of their own. The list only shrinks: read with useData, then take the
-// file out. A timer that only draws a clock stays, and is listed in CLOCKS.
-const NOT_MOVED = new Set([
-  "components/Inbox.tsx",
-  "components/NewVersion.tsx",
-  "features/admin/LogsPage.tsx",
-  "features/goals/GoalPage.tsx",
-  "features/goals/GoalPlan.tsx",
-  "features/goals/PlannerUpdates.tsx",
-  "features/goals/tabs/WorkTab.tsx",
-  "features/overview/WorkReport.tsx",
-  "features/overview/needsYou.ts",
-  "features/tasks/Checks.tsx",
-  "features/tasks/TaskPath.tsx",
-  "features/tasks/budgetAnswer.ts",
-  "features/tasks/reviewing.tsx",
-]);
-const CLOCKS = new Set(["features/goals/RunningTimer.tsx", "features/goals/planClock.ts"]);
+test("a null key reads nothing, and a page may change its pace", async () => {
+  vi.useFakeTimers();
+  const load = vi.fn(async () => "x");
+  function Shows({ on, every }: { on: boolean; every: number }) {
+    return <p>{useData(on ? "paced" : null, load, every).data}</p>;
+  }
+  const page = render(<Shows on={false} every={1000} />);
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  expect(load).not.toHaveBeenCalled();
+  page.rerender(<Shows on every={1000} />);
+  await act(() => vi.advanceTimersByTimeAsync(2500));
+  expect(load).toHaveBeenCalledTimes(3);
+  page.rerender(<Shows on every={10_000} />);
+  await act(() => vi.advanceTimersByTimeAsync(9000));
+  expect(load).toHaveBeenCalledTimes(3);
+  page.unmount();
+});
+
+test("useReread runs a page's own read on a pace while it is going, and leaves a tab out of view alone", async () => {
+  vi.useFakeTimers();
+  const reread = vi.fn();
+  function Keeps({ going, always = false }: { going: boolean; always?: boolean }) {
+    useReread(reread, 1000, going, always);
+    return null;
+  }
+  const page = render(<Keeps going />);
+  await act(() => vi.advanceTimersByTimeAsync(2500));
+  expect(reread).toHaveBeenCalledTimes(2);
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(reread).toHaveBeenCalledTimes(2);
+  page.rerender(<Keeps going always />);
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  expect(reread).toHaveBeenCalledTimes(3);
+  hidden.mockRestore();
+  page.rerender(<Keeps going={false} />);
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  expect(reread).toHaveBeenCalledTimes(3);
+  page.unmount();
+});
+
+// A timer that only draws a clock is no read: clock.ts is the hook for one, and these two keep a clock of
+// their own. Every read is in data.ts.
+const CLOCKS = new Set(["clock.ts", "features/goals/RunningTimer.tsx", "features/goals/planClock.ts"]);
 
 const sources = import.meta.glob("/src/**/*.{ts,tsx}", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 
@@ -108,6 +134,5 @@ test("only data.ts reads on a timer", () => {
       .map(([path]) => path.replace("/src/", ""))
       .filter((path) => path !== "data.ts" && !CLOCKS.has(path)),
   );
-  expect([...found].filter((path) => !NOT_MOVED.has(path)), "read it with useData (data.ts)").toEqual([]);
-  expect([...NOT_MOVED].filter((path) => !found.has(path)), "take what has moved out of NOT_MOVED").toEqual([]);
+  expect([...found], "read it with useData, or reread it with useReread (data.ts)").toEqual([]);
 });

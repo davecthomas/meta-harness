@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useReread } from "../data";
 import { Link, useNavigate } from "react-router-dom";
 import { ActionIcon, Anchor, Button, Divider, Group, Indicator, Popover, Stack, Text, Tooltip } from "@mantine/core";
 import { IconInbox } from "@tabler/icons-react";
@@ -46,6 +47,7 @@ export function Inbox() {
 
   const openRef = useRef(open);
   openRef.current = open;
+  const readRef = useRef<() => Promise<void>>(async () => undefined);
 
   useEffect(() => {
     api.settings().then((s) => (notify.current = s.notifications), () => (notify.current = false));
@@ -70,10 +72,11 @@ export function Inbox() {
         // No notice: the goal is out of reach.
       }
     };
+    readRef.current = read;
     void read();
-    const timer = setInterval(() => void read(), NEEDS_YOU_POLL_MS);
-    return () => clearInterval(timer);
   }, []);
+  // In view or not: a goal that was met notifies the person.
+  useReread(() => void readRef.current(), NEEDS_YOU_POLL_MS, true, true);
 
   // A browser notification for each new item, when the operator turned them on and the browser allows them:
   // only for what needs them, never for a review an agent started.

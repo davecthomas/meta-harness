@@ -24,7 +24,7 @@ import uuid
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable
-from meta_harness import environment
+from meta_harness import clients, environment
 
 PROMPT = "Create a file named smoke.txt containing exactly one line: ok. Then stop."
 # Enough for a few turns on the cheapest model, and no more.
@@ -130,11 +130,10 @@ def main(say: Callable[[str], None] = print) -> int:
     from meta_harness import local_repos
     from meta_harness.config import store
     from meta_harness.scheduler.admission import kill_switch_state
-    from meta_harness.tasks.client import TaskClient
 
     engaged, draining = kill_switch_state()
     held = "the kill switch is on" if engaged else "the scheduler is draining" if draining else ""
     commit = environment.MH_DEPLOYED_COMMIT() or "unknown"
     repo_path = local_repos.smoke_repo()
-    tasks = TaskClient(api_key=environment.MH_SERVICE_KEY())
+    tasks = clients.tasks()
     return run(tasks, store.current_document("tiers"), repo_path, commit, say, held)

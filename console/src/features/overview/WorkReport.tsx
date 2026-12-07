@@ -1,6 +1,7 @@
 // Created by Muxxy in run t-33d72d7e8075:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useReread } from "../../data";
 import { Anchor, Button, Group, Paper, Stack, Text, TextInput, Title } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
@@ -131,9 +132,9 @@ export function WorkReport() {
   useEffect(() => {
     live.current = true;
     void read();
-    const timer = window.setInterval(() => void read(), POLL_MS);
-    return () => { live.current = false; window.clearInterval(timer); };
+    return () => { live.current = false; };
   }, [read]);
+  useReread(() => void read(), POLL_MS);
   // Read again the moment anything in the work changes, with the rest of the page (goals/goalSync.ts).
   useWorkChanged(() => void read());
 

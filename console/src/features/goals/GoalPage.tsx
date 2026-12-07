@@ -1,5 +1,6 @@
 import { errorText } from "../../components/ReadFailed";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useReread } from "../../data";
 import { useParams, useSearchParams } from "react-router-dom";
 import { ActionIcon, Button, Center, Group, Loader, Menu, Stack, Tabs, Text } from "@mantine/core";
 import { IconArrowBackUp, IconDownload, IconDots, IconListCheck, IconPlayerPause, IconPlayerPlay, IconX } from "@tabler/icons-react";
@@ -227,20 +228,14 @@ export function GoalPage() {
     void load(true);
     void loadProgress();
   });
-  useEffect(() => {
-    if (closed) return;
-    const refresh = () => {
-      if (document.hidden) return;
+  useReread(
+    () => {
       void loadProgress();
       void load(true);
-    };
-    const timer = setInterval(refresh, REFRESH_MS);
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, [closed, load, loadProgress]);
+    },
+    REFRESH_MS,
+    !closed,
+  );
 
   useEffect(() => {
     void loadProgress();

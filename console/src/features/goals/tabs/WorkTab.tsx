@@ -2,7 +2,7 @@
 
 import { statusOf, useNeededTasks } from "../../tasks/shownStatus";
 import { withTasks } from "../issueTasks";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Alert, Anchor, Badge, Button, Group, SegmentedControl, Stack, Table, Text } from "@mantine/core";
 import { reloadNeeds, useNeedsYou } from "../../overview/needsYou";
@@ -22,17 +22,14 @@ import { originals } from "../splits";
 import { issueUrl, trackerTitle } from "../../../api";
 import { DataTable, Empty, IssueLink, PrLink, ScrollFold, SectionTitle, StatusBadge, when } from "../../../components/ui";
 import { useInfinite } from "../../../hooks";
+import { useNow } from "../../../clock";
 import type { GoalTabProps } from "./types";
 
 // When the board last refreshed, counted up each second, or why its latest refresh failed.
 function Refreshed({ at, error }: { at: number | null; error: string | null }) {
-  const [now, setNow] = useState(Date.now());
+  const now = useNow();
   // While an outside system is down a failed refresh is no alarm: the board keeps what it shows.
   const down = useOutside();
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
   if (error) return <Text size="xs" c={down.length ? "dimmed" : "red"} data-testid="refreshed">not refreshed: {error}</Text>;
   if (at === null) return null;
   const seconds = Math.max(0, Math.round((now - at) / 1000));

@@ -73,6 +73,10 @@ is. Its Classes section lists the main classes.
   of the answer comes from `answered`, and a streamed answer from `lines`. Code builds no `httpx` client and
   reads no status code: `tests/test_remote.py` fails one that does, and names the two clients that keep a loop
   of their own (the edge's streaming proxy and the sandbox's readiness check).
+- One Muxxy service calls another through the client `src/meta_harness/clients.py` gives it: `clients.tasks()`,
+  `clients.planner()`, `clients.events(source)`, and `clients.operator_tasks()` or `clients.operator_planner()`
+  for the person at the command line. No other code builds a client, reads the service key or names a sibling
+  service's address, except the edge, which forwards requests; `tests/test_clients.py` fails code that does.
 - The environment is read in one module, `src/meta_harness/environment.py`, where each setting is declared once
   with its default. Code calls the declaration (`environment.GATEWAY_URL()`). `tests/test_environment.py` fails
   another module that reads `os.environ`.
@@ -186,8 +190,9 @@ from colliding:
   choices (for a tracker, the adapter's `choices`).
 - A page loads what it shows with `useData(key, load, every)` (`console/src/data.ts`): every page showing a key
   shares one copy and one read, a failed read keeps what was shown and gives the reason, and `changed(key)` reads
-  it again for all of them after anything that can change it. No page writes its own timer for this;
-  `console/src/data.test.tsx` lists the files still to move, and the list only shrinks.
+  it again for all of them after anything that can change it. A page whose read is bound up with what the person
+  is doing on it keeps its own copy and repeats the read with `useReread`, and a line that counts time uses
+  `useNow` (`console/src/clock.ts`). No page calls `setInterval`: `console/src/data.test.tsx` fails one that does.
 - What needs the operator is decided in one place, `src/meta_harness/planner/needs.py`
   (through `planner/actions.py`), and served as `GET /v1/needs`. Every page that
   lists it, counts it or offers a button for it reads that list through
