@@ -348,7 +348,7 @@ Every migration only adds.
 
 - `docs/specs/adversarial-plan-review.md` supplies reasons with `source: review`, a revision that merges through
   the function above, and the "Improving" state while it runs. It adds no screen.
-- `docs/specs/repos-across-an-account.md` supplies the plan's repo lists and the by-repo grouping.
+- `docs/specs/repos-across-an-account.md` supplies each task's repo and the planner's reason for it.
 - Both build on this page, so this spec goes first.
 
 ## Tests
