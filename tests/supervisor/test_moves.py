@@ -171,6 +171,16 @@ def test_the_standings_step_owner_is_the_owner_of_every_situation_the_rules_retu
         assert served["step"]["name"], decision.situation
 
 
+def test_a_merge_muxxy_holds_for_off_hours_offers_a_person_the_merge_and_recommends_nothing():
+    """VL-15336: the held merge offered only Cancel."""
+    held = {"owner": "supervisor", "situation": "merge_off_hours", "moves": ["merge"], "since": "", "attempts": 0}
+    served = moves.served(held, {"id": "t-1", "status": "ready"})
+    assert served["moves"] == ["merge", "cancel"] and served["recommended"] is None
+    # Any other step Muxxy has offers no move of its own.
+    waiting = moves.served({**held, "situation": "merge_waiting"}, {"id": "t-1", "status": "ready"})
+    assert waiting["moves"] == ["cancel"]
+
+
 def test_a_served_standing_carries_the_panel_within_its_budget():
     from meta_harness import said
 

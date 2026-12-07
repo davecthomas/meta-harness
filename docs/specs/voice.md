@@ -1,21 +1,21 @@
-# Accessibility, and running Muxxy by voice
+# Running Muxxy by voice
 
-Status: asked for by the owner on 2026-12-06 (VL-15293). Not built.
+Status: asked for by the owner on 2026-12-06 (VL-15293). Not built. Muxxy builds it after the accessibility spec
+(`docs/specs/accessibility.md`), which gives every page an `h1`, a title and a skip link, and the app shell its live
+region.
 
 ## Requirements
 
-1. Every page meets WCAG 2.2 level AA in both themes, the sysadmin pages included.
-2. By voice, a person can open every page, hear what it shows and what needs them, and press every button that
+1. By voice, a person can open every page, hear what it shows and what needs them, and press every button that
    acts on a goal, a plan, a task or a Needs you item. Settings, Configuration and the sysadmin pages open by
    voice, and the person sets their fields by hand.
-3. Each answer is heard once. A spoken command's answer is spoken by the browser. A pressed or typed command's
+2. Each answer is heard once. A spoken command's answer is spoken by the browser. A pressed or typed command's
    answer goes to a live region, which a screen reader reads.
-4. A command does exactly what one press of its button does. A button that asks first asks the same question aloud.
-5. A phrase that matches a command runs at once, with no model call. Any other phrase goes to a small model, which
+3. A command does exactly what one press of its button does. A button that asks first asks the same question aloud.
+4. A phrase that matches a command runs at once, with no model call. Any other phrase goes to a small model, which
    picks from the commands the person can run on the open page.
-6. Voice, the command palette and the keyboard shortcuts read one list of commands.
-7. CI fails a page that breaks a WCAG A or AA rule `axe` checks, or has no command, summary or `h1`. A VoiceOver
-   test runs the main flows.
+5. Voice, the command palette and the keyboard shortcuts read one list of commands.
+6. CI fails a page that has no command or summary. A VoiceOver test runs the main flows.
 
 ## What voice covers
 
@@ -23,7 +23,7 @@ Status: asked for by the owner on 2026-12-06 (VL-15293). Not built.
 |---|---|
 | Opening every page, goal, plan and task | Settings and Configuration fields |
 | Hearing a page's summary, a list, and what needs you | Text fields: they take dictation with their microphones, as they do now |
-| Every button on a goal, a plan, a task and each Needs you item | Sysadmin page actions: Logs filters, Health decisions, Users (build step 5) |
+| Every button on a goal, a plan, a task and each Needs you item | Sysadmin page actions: Logs filters, Health decisions, Users (build step 4) |
 | "Fix a setting" from Needs you, which opens the setting | Changing the setting itself |
 | Yes, no, a number, stop, repeat | Dragging and resizing |
 
@@ -113,40 +113,14 @@ A blind person using a screen reader can read Muxxy today, but only control by c
 needs them, say "approve the plan", and hear what happened. The same commands help anyone away from the keyboard or
 on a phone.
 
-Voice needs what a screen reader needs: every page and action named, a clear structure, and a spoken answer. So
-the two are one piece of work.
+Voice needs what a screen reader needs: every page and action named, a clear structure, and a spoken answer. The
+accessibility spec builds that structure first.
 
 ## Today
 
-Measured on production on 2026-12-06, on Overview, a goal's page, Tasks and Performance:
-
-- **Names.** Every button, link and field has a name a screen reader can say.
-- **Landmarks.** Each page has `main` and `nav`.
-- **Charts** carry a label. Nothing needs dragging with a mouse.
-- **Contrast.** Dark theme passes everywhere checked. In light theme, the primary blue on links and filled buttons
-  is 4.32:1 against white, short of 4.5:1, on 19 elements of Performance alone.
-- **Headings.** No page has an `h1`, and levels skip from `h2` to `h4`.
-- **Titles.** Every tab says only "Muxxy", except a goal's page.
-- **Moving between pages.** There is no skip link. Opening a page leaves focus where it was and announces nothing.
-- **Changes.** Overview and Tasks have no live region, so a new need or a finished task is silent.
 - **Speech.** Muxxy turns speech into text in a goal's fields and the task steer box, and never speaks.
-- **Checks.** No test or CI step checks accessibility.
-
-## Accessibility on every page
-
-- **One `h1` per page**, naming the page or the goal or task it shows, with heading levels in order under it.
-- **A title per page**: "Speed up the build · Goal · Muxxy", "Tasks · Muxxy".
-- **A skip link** to the main content, first in the tab order.
-- **On moving to another page** inside the console, focus moves to its `h1`, and the screen reader reads it. The
-  summary waits until the person asks ("Where am I?"), so the two never speak at once. On a page's first load,
-  focus stays at the top, so the skip link comes first.
-- **One live region in the app shell** says each change in the planner's words: a new need, a task that ended, a
-  goal that was met. It reads the change signal every page already follows (`useData`, `changed`).
-- **Contrast of 4.5:1** for text in both themes. The light theme's primary blue changes in `theme.ts`, for every use
-  at once.
-- **Every chart has its numbers in words**: its label says what it shows and the latest value, and "Show as a table"
-  opens the numbers as a table. A Health card's trend graph says its course in words.
-- **Every state is said in words**, as state labels do today. A test keeps it that way.
+- **Commands.** The command palette (`console/src/components/CommandPalette.tsx`) holds a short fixed list.
+- **Summaries.** No page serves a summary of what it shows.
 
 ## Voice in detail
 
@@ -164,7 +138,8 @@ becomes one registry that the palette, the shortcuts and voice read.
 
 **Page summaries.** The server writes each page's summary of a sentence or two from recorded facts, with the rest
 of the text it serves (`docs/specs/what-muxxy-says.md`), never through a model. The console reads it and writes no
-summary of its own. A goal's page says its title, state, task counts and what waits. Tasks says how many run and how
+summary of its own. On opening a page, the screen reader reads its `h1`, and the summary waits until the person asks
+("Where am I?"), so the two never speak at once. A goal's page says its title, state, task counts and what waits. Tasks says how many run and how
 many wait. A list page says its count.
 
 **The check on a model's pick.** The planner calls the model through `ai.ask` with `Work.from_request`, so the
@@ -192,15 +167,7 @@ drives Muxxy, such as a chat client or another agent.
 
 ## Keeping it
 
-- **Automated checks.** The console's page tests run `axe-core` (through `vitest-axe`) on each page, in both themes,
-  and fail on any WCAG A or AA rule it checks, target size (2.5.8) among them. A lint rule
-  (`eslint-plugin-jsx-a11y`) fails an icon button with no label, an image with no text, and a clickable element that
-  is not a button or link.
-- **What `axe` leaves out.** A Playwright test tabs through each page and fails when the focused element is hidden
-  under the header, a menu or a dialog (focus not obscured, 2.4.11). Build step 1 adds a section to
-  `docs/technical-design.md` listing the WCAG 2.2 AA criteria neither test covers, and a person checks each one
-  before a build step ships.
-- **The registry test** fails a page with no command, summary or `h1`, a command with no example phrase, and two
+- **The registry test** fails a page with no command or summary, a command with no example phrase, and two
   commands with the same phrase.
 - **Commands in CI.** On the Ubuntu runners every check uses today, a Playwright test sends each command's phrase
   into the command path, against the console with a fake planner. It checks the command chosen, the call made, the
@@ -218,19 +185,15 @@ is free and stays on the device.
 
 ## Build order
 
-1. **Accessibility on every page**: headings, titles, skip link, focus on opening a page, the shell's live region,
-   the light-theme blue, chart tables, and the `axe` and lint checks.
-2. **The command registry**: each feature's commands and page summaries, read by the palette and the shortcuts.
-3. **The header microphone** with exact matching, spoken answers, and "yes" for a button that asks.
-4. **The `navigate` job**, `POST /v1/me/navigate`, and its skill.
-5. **Voice on the sysadmin pages.**
+1. **The command registry**: each feature's commands and page summaries, read by the palette and the shortcuts.
+2. **The header microphone** with exact matching, spoken answers, and "yes" for a button that asks.
+3. **The `navigate` job**, `POST /v1/me/navigate`, and its skill.
+4. **Voice on the sysadmin pages.**
 
 ## Done when
 
-- No page breaks a WCAG A or AA rule that `axe` checks, in either theme, and the focus test
-  passes.
 - The VoiceOver test signs in, hears what needs the person, approves a plan, and opens and decides a stopped task,
   with each command typed into the command path, since a runner has no microphone.
 - Every command in the tables above runs by voice and answers in words.
 - A phrase that names a command exactly runs with no model call.
-- A pull request that adds a page without a command, summary or `h1` fails its checks.
+- A pull request that adds a page without a command or summary fails its checks.

@@ -368,3 +368,16 @@ test("a task's open wait says what the task read says now, and a step that ended
   expect(withWait(running, { title: "Paused", detail: "" })).toEqual(running);
   expect(withWait(blocked, null)).toEqual(blocked);
 });
+
+test("a task parked at its pull request says its standing's sentence, and keeps its own once it has ended", () => {
+  // VL-15336: the card said "press Merge" for 2 hours 40 minutes while Muxxy held the merge for off hours and
+  // the pull request conflicted with main.
+  const pull = "https://github.com/acme/app/pull/1153";
+  const parked = steps([...START(), ev("pull_request_opened", { pr_url: pull, files: ["a"] }, 5), ev("task_status_changed", { from: "running", to: "ready", reason: "Its goal leaves merging to you, so press Merge on the task's page." })]);
+  expect([parked.at(-1)?.kind, parked.at(-1)?.title]).toEqual(["parked", "Ready to merge pull request #1153"]);
+  const waits = { title: "Ready", detail: "", parked: "Muxxy merges pull request #1153 at 7 PM Chicago time." };
+  const now = withWait(parked, waits);
+  expect([now.at(-1)?.title, now.at(-1)?.detail]).toEqual(["Ready to merge pull request #1153", waits.parked]);
+  // With no standing to say, the card keeps the words its run ended with.
+  expect(withWait(parked, { title: "Ready", detail: "" })).toEqual(parked);
+});

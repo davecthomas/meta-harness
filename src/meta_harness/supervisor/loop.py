@@ -336,8 +336,12 @@ class Supervisor:
         # A merge that was asked for and waits for the base keeps the ask: `resume` says what was asked last.
         merge_asked = status == "ready" and task.get("resume") == "merge" and failures.waits_for_base(task)
         may_merge = status == "ready" and ((auto_merge and goal["status"] in SWEPT) or merge_asked)
-        if pull_state == "open" and (may_merge or status == "review_unresolved"):
+        # A ready task's pull request is read whoever merges it: a person asked to merge reads how it stands now,
+        # a conflict or failed checks included, as the supervisor does for a merge of its own.
+        if pull_state == "open" and status in ("ready", "review_unresolved"):
             how = await self._how_mergeable(task, pull)
+        # A merge a person asked for is theirs at any hour: only Muxxy's own waits for off hours.
+        by_person = merge_asked and task.get("resume_by") == "operator"
         if how == "clean" and await asyncio.to_thread(_checks_never_ran, task, pull.head_sha if pull else ""):
             # GitHub says it can merge and refuses each merge for a required check that has not run: the checks
             # never started, whatever the pull request's state says.
@@ -365,7 +369,7 @@ class Supervisor:
             waits_on = waits_on or "model_gateway"
         # A merge that waits on checks waits on GitHub Actions while it is down, and one the code host will not
         # describe waits on the code host while that is: neither is a wait a person can end.
-        if pull_state == "open" and how in ("checks_pending", "checks_missing"):
+        if pull_state == "open" and (may_merge or stopped) and how in ("checks_pending", "checks_missing"):
             waits_on = waits_on or ("github_actions" if self._health.is_down("github_actions") else "")
         if "unknown" in (pull_state, how if pull_state == "open" and (may_merge or stopped) else ""):
             hosts = self._health.first_down(("github_api", "github_pulls"))
@@ -390,7 +394,7 @@ class Supervisor:
                 # A planning task is taken up with Plan again, from its goal.
                 stopped_by_switch=bool(task.get("stopped_by_switch")) and task.get("task_type") != "plan",
                 head=pull.head_sha if pull is not None else "",
-                merge_opens=await asyncio.to_thread(health_schedule.merge_opens, goal),
+                merge_opens="" if by_person else await asyncio.to_thread(health_schedule.merge_opens, goal),
                 merge_refused_at_head=how == "clean"
                 and await asyncio.to_thread(_merge_refused_at, task, pull.head_sha if pull is not None else ""),
                 admitted=admitted,

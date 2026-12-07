@@ -76,6 +76,9 @@ ASKS_NOBODY = ("full", "yolo")
 # The moves a person is offered whoever has the task that are a step Muxxy takes itself at those levels: a running
 # review is the agent's to finish, so none is taken over there.
 MUXXYS_AT_ASKS_NOBODY = ("take_over_review",)
+# The situations Muxxy has, with a step it takes later that a person may take now: their moves are offered, and
+# none is recommended, since nothing is asked.
+OPEN_TO_A_PERSON = ("merge_off_hours",)
 # The move that takes a person to what only they can give, by the situation that asks for it.
 PERMISSION_MOVES = {
     "needs_github_connection": "reconnect_github",
@@ -105,7 +108,11 @@ def ranked(situation: str, facts: "Facts") -> tuple[str, ...]:
             return ("retry_stronger", "retry", "merge_as_is", "start_over", "cancel")
         return ("retry", "merge_as_is", "start_over", "cancel")
     if situation == "ready":
-        return ("merge",)
+        if conflict:
+            return ("resolve_and_merge", "open_pull_request")
+        return ("merge", "open_pull_request") if facts.mergeable == "checks_failed" else ("merge",)
+    if situation == "merge_off_hours":
+        return ("resolve_and_merge",) if conflict else ("merge",)
     if situation in ("merge_blocked", "merge_unreviewed"):
         # What GitHub wants, an approval, or a review a person gives, is given on the pull request.
         return ("open_pull_request", "merge")
@@ -246,7 +253,7 @@ def _served(standing: dict | None, task: dict, autonomy: str | None = None) -> d
     # task is queued again, and its old Retry would be refused. Its ranked moves wait for the next pass; what a
     # person may always do is still offered below.
     asked = asked and not behind(standing, task)
-    offered = [str(move) for move in standing.get("moves") or []] if asked else []
+    offered = [str(move) for move in standing.get("moves") or []] if asked or situation in OPEN_TO_A_PERSON else []
     waits = str(task.get("waiting_on") or "")
     offered = [
         move
