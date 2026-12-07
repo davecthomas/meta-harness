@@ -1,5 +1,5 @@
 import { speaking } from "../speech/SpeakButton";
-import { IssueLink } from "../../components/ui";
+import { IssueLink, usePageTitle } from "../../components/ui";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
@@ -21,6 +21,7 @@ import {
   Textarea,
   TextInput,
   Title,
+  VisuallyHidden,
   UnstyledButton,
 } from "@mantine/core";
 import {
@@ -123,6 +124,7 @@ function Panel(props: { n: number; question: string; answer: string; open: boole
 }
 
 export function NewGoal() {
+  usePageTitle("New goal");
   const navigate = useNavigate();
   // Which panel is open, and the source chosen, live in the address: Back steps back one panel.
   const [params, setParams] = useSearchParams();
@@ -696,6 +698,8 @@ export function NewGoal() {
       {/* The goal's title is the page's title: "New goal" until one is written from what the goal is. */}
       <Group gap="xs" mb="lg" wrap="nowrap" data-testid="goal-title">
         {editingTitle ? (
+          <>
+          <VisuallyHidden><Title order={1}>New goal</Title></VisuallyHidden>
           <TextInput
             autoFocus
             size="lg"
@@ -710,8 +714,9 @@ export function NewGoal() {
             onKeyDown={(e) => e.key === "Enter" && setEditingTitle(false)}
             style={{ flex: 1, maxWidth: 720 }}
           />
+          </>
         ) : (
-          <Title order={2}>{title.trim() || "New goal"}</Title>
+          <Title order={1} size="h2">{title.trim() || "New goal"}</Title>
         )}
         {titling && <Loader size="xs" aria-label="Writing a title" />}
         {!editingTitle && (title.trim() || reached > 3) && (

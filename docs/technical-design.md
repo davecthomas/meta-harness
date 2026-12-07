@@ -2432,6 +2432,11 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
 
 - **Needs:** use only `GET /v1/needs`, through `needsYou.ts` and `NeedButton`. Define needs in `planner/actions.py`.
   Call `reloadNeeds()` after an action that can change needs.
+- **Headings and titles:** every page draws one `h1`, with `PageHeader`, and its sections use `h2` and their parts
+  `h3`, with no level skipped. A page without `PageHeader` still draws its own `h1`. Each page sets its tab title with
+  `usePageTitle` (`components/ui.tsx`): "Tasks · Muxxy" for a list, "<name> · Goal · Muxxy" or "<name> · Task · Muxxy"
+  for one goal or task. `console/src/everyRoute.test.tsx` fails a route in the route table with no `h1`, two, a skipped
+  level, or the title "Muxxy" alone.
 - **Choices:** if a service can list valid values, offer that list and refuse unknown names. Mark saved values that no
   longer match. If the list can't be read, say why and allow typing.
 - **Updates:** use the shared signals, so every part that shows the work changes together (`goals/goalSync.ts`).

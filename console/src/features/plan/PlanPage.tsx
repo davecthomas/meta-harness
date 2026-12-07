@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Alert, Anchor, Badge, Button, Collapse, Group, List, Loader, Paper, Stack, Switch, Text, TextInput, Timeline, UnstyledButton } from "@mantine/core";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, type Goal, type GoalPlan as Plan, type PlanAsk, type PlanFinding, type PlanGlance, type PlanVersion } from "../../api";
-import { ErrorAlert, PageHeader, SectionTitle, when } from "../../components/ui";
+import { ErrorAlert, PageHeader, SectionTitle, when, usePageTitle } from "../../components/ui";
 import { errorText } from "../../components/ReadFailed";
 import { ApprovedPlan, GoalPlan } from "../goals/GoalPlan";
 import { APPROVE_PLAN, FixFacts, PLAN_CHANGED, REPLAN } from "../goals/PlannerUpdates";
@@ -694,6 +694,7 @@ export function PlanPage() {
   const navigate = useNavigate();
   const [goal, setGoal] = useState<Goal | null>(null);
   const [plan, setPlan] = useState<Plan | null>(null);
+  usePageTitle(goal ? `${goal.title || goal.statement} \u00b7 Plan` : "Plan");
   // The plan's page follows the goal as the goal's page does (goalSync.ts).
   useGoalStream(goalId || undefined);
   const [versions, setVersions] = useState<PlanVersion[]>([]);
@@ -717,7 +718,7 @@ export function PlanPage() {
     api.planVersions(goalId).then((found) => setVersions(found.versions), () => setVersions([]));
   }, [goalId, version]);
 
-  if (!goal) return error ? <ErrorAlert error={error} /> : <Loader />;
+  if (!goal) return error ? <><PageHeader title="Plan" /><ErrorAlert error={error} /></> : <Loader />;
   const decision = plan?.decision;
   return (
     <Stack gap="lg" data-testid="plan-page">

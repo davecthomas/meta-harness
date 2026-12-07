@@ -4,7 +4,7 @@ import { Button, Center, Grid, Group, Loader, Paper, Stack, Text, ThemeIcon, Tit
 import { IconArrowLeft, IconArrowRight, IconCheck } from "@tabler/icons-react";
 import { api, type UserSettings } from "../../api";
 import { errorText, ReadFailed } from "../../components/ReadFailed";
-import { ErrorAlert } from "../../components/ui";
+import { ErrorAlert, usePageTitle } from "../../components/ui";
 import { ConnectButton } from "../github/GitHubConnect";
 import { RepoPick } from "../goals/RepoPick";
 import { ModelKeysSection } from "../keys/ModelKeys";
@@ -163,6 +163,7 @@ function StepList({ steps, open, onOpen }: { steps: SetupStep[]; open: StepKey; 
 // done, or at the one its address names (?step=1 for the first), so it can be looked at again at any time.
 // Opening a step changes nothing: only what is saved in it does.
 export function SetupPage() {
+  usePageTitle("Set up Muxxy");
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const { setup, error, reload } = useSetup();

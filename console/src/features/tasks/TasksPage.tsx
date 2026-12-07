@@ -12,7 +12,7 @@ import { VerdictBadge } from "./words";
 import { waitReason } from "./WaitingToStart";
 import { WaitLine } from "./WaitLine";
 import { useRowKeys } from "../../components/CommandPalette";
-import { DataTable, Empty, ErrorAlert, IssueLink, PageHeader, PrLink, StatusBadge, TitleLink, when, NameCell } from "../../components/ui";
+import { DataTable, Empty, ErrorAlert, IssueLink, PageHeader, PrLink, StatusBadge, TitleLink, when, NameCell, usePageTitle } from "../../components/ui";
 import { statusOf, useNeededTasks } from "./shownStatus";
 import { RowCards } from "../../components/RowCards";
 import { ConfirmButton } from "../../components/ConfirmButton";
@@ -51,6 +51,7 @@ const NONE: Record<string, ReactNode> = {
 };
 
 export function TasksPage() {
+  usePageTitle("Tasks");
   const needed = useNeededTasks();
   const [params, setParams] = useSearchParams();
   // Tiles need room: below the sm breakpoint the page shows the list, and the address stays as it is.
