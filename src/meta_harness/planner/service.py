@@ -473,7 +473,7 @@ def create_app(
             if result.unplanned and aside.asks_nobody(goal) and goal["status"] == "active":
                 try:
                     await app.state.press_plan(goal["id"], "replan", plan_review.PLANNER)
-                except (errors.NotNow, planning.PlanError, TrackerError) as err:
+                except (errors.NotNow, planning.PlanError, TrackerError, TaskApiError) as err:
                     result.errors.append(f"the goal could not be planned again for its new issues: {err}")
             return result
 
@@ -546,7 +546,10 @@ def create_app(
                 found[link["ref"]] = await source.read(link["ref"])
         # One whose task is already under way is not the plan's to decide: a goal planned again plans the rest.
         # Nor is one removed from the goal, by an operator or by a plan before this one.
-        under_way = removed | {link["ref"] for link in links if link["task_id"] or link.get("split_into") is not None}
+        # A goal from before every goal was planned has tasks no plan decided on: its first plan decides on all
+        # its issues.
+        tasked = {link["ref"] for link in links if link["task_id"]} if goal.get("plan_approved_at") else set()
+        under_way = removed | tasked | {link["ref"] for link in links if link.get("split_into") is not None}
         # An outsider's issue an operator has read: picked by ref, or run anyway.
         approved = {link["ref"]: link for link in links if link.get("picked") or link.get("run_anyway")}
         # And it still says what it said then: one its author changed since waits to be read again.
@@ -2604,10 +2607,14 @@ def create_app(
 
         passes.once("start of a goal", start())
 
-    async def plan_again(goal_id: str, who: str) -> dict:
+    async def plan_again(goal_id: str, who: str, back: bool = False) -> dict:
         """A planned goal that is under way goes back to planning: its running tasks go on, and the scheduler
-        starts none of its others until the new plan is approved."""
-        goal, _ = await asyncio.to_thread(move_with, goal_id, who, "planning", {"active", "stalled"})
+        starts none of its others until the new plan is approved. back: its new planning run did not start, so
+        it goes back to work under the plan it has."""
+        if back:
+            goal, _ = await asyncio.to_thread(move_with, goal_id, who, "active", {"planning"})
+        else:
+            goal, _ = await asyncio.to_thread(move_with, goal_id, who, "planning", {"active", "stalled"})
         return goal
 
     plan_api.register(

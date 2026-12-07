@@ -94,6 +94,8 @@ The rule: a goal's status is `active` only while its `plan_approved_at` is set.
   task has started on. At Assertive and YOLO the sweep presses Plan again itself. YOLO approves the new
   plan as it approves any (`yolo.py`), and an Assertive goal's plan waits for its owner, as its first plan
   did. **Add to plan** goes: the issue's card offers Plan again.
+- **Goals from before the rule.** Migration 0089 moves a goal under way with no approved plan to `planning`.
+  Its first plan decides on every issue, those with a task too, and a canceled task of one is retaken.
 - **The setting.** `planning.goals` goes. A saved value is read and ignored until a later pull request
   removes the key.
 - **The scheduler** already holds every task of a goal that is not active, except a planning goal's own plan

@@ -35,6 +35,7 @@ from pydantic import BaseModel, Field
 from meta_harness import passes
 from meta_harness import db
 from meta_harness.planner import fix_issue, sizing, splits, store, undo_split
+from meta_harness.supervisor import failures
 from meta_harness.planner.split_issue import split_issue
 from meta_harness.planner.sweep import goal_tracker
 
@@ -89,6 +90,9 @@ def register(
             raise errors.NotNow(
                 f"{ref} is not waiting for your decision: it has a task already, or nothing keeps it from starting. Reload the page"
             )
+        if failures.hold_of(link) == "after_plan":
+            # No plan, no start: the plan decides on it first, and splitting it would run its parts unplanned.
+            raise errors.NotNow(f"{ref} joined after the plan was approved. Press Plan again to take it into the plan")
         return goal, link
 
     async def still_open(ref: str) -> None:

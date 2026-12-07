@@ -122,6 +122,25 @@ def test_an_issue_its_goals_plan_never_decided_on_is_not_covered(conn, real_plan
     assert store.plan_covers(conn, goal_id, ref)
 
 
+@pytest.mark.db
+def test_a_left_out_issue_and_the_parts_of_an_unplanned_one_are_not_covered(conn, real_plans) -> None:
+    """A plan's decision to leave an issue out covers no run of it, nor does adding it back, and an issue split
+    before any plan decided on it runs no part (the reviews of PR #1180)."""
+    goal_id = goal_rows.insert(conn, "ana")
+    left, whole, part = (f"github:o/r#{uuid.uuid4().int % 10**9}" for _ in range(3))
+    for ref in (left, whole, part):
+        store.save_link(conn, ref, goal_id, "o/r", "open", [], None)
+    conn.execute("UPDATE planner.issue_link SET dropped = true, planned_at = now() WHERE ref = %s", (left,))
+    assert not store.plan_covers(conn, goal_id, left)
+    store.add_refs(conn, goal_id, [(left, "o/r")])
+    assert not store.plan_covers(conn, goal_id, left)
+
+    conn.execute("UPDATE planner.issue_link SET split_into = %s WHERE ref = %s", ([part], whole))
+    assert not store.plan_covers(conn, goal_id, part)
+    conn.execute("UPDATE planner.issue_link SET planned_at = now() WHERE ref = %s", (whole,))
+    assert store.plan_covers(conn, goal_id, part)
+
+
 @pytest.fixture
 def conn():
     """The planner's database, migrated; the test skips without Postgres, as the code tests above never do."""

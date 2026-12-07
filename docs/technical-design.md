@@ -924,8 +924,13 @@ link, the record of which goal has it, says why.
 Every goal is planned before its work starts (`docs/specs/no-plan-no-start.md`). `planner/goals.make` makes every
 goal, a person's and System health's, and a started goal begins in `planning`. `store.update` refuses `active`
 for a goal with no `plan_approved_at`, and the check constraint `goal_active_has_plan` refuses it in the database.
-Resume and reopen move a goal with no approved plan to `planning` (`store.started`). A goal saved with
-`start: false` stays `paused` until its first resume.
+Resume, reopen and a raised budget move a goal with no approved plan to `planning` (`store.started`). A goal saved
+with `start: false` stays `paused` until its first resume. Migration 0089 moved each goal under way with no plan to
+`planning`, and that goal's first plan decides on all its issues, those with a task too. An issue is covered when
+the plan decided on it and kept it, or on the issue it was split from (`store.plan_covers`): an issue added back
+after its plan left it out is planned again, and an issue that joined after the plan is never split or set aside.
+A goal with such an issue is not met. A Plan again whose run does not start puts the goal back to work under the
+plan it has.
 
 Each goal records its source once, when it's created (`planner.goal.source`), and the API returns it. The source is a
 list. It can name a label, a specification or its epic, `prompt`, `picked issues` and `assigned issues`. A

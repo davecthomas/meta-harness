@@ -958,7 +958,9 @@ def test_an_issue_that_joins_after_approval_waits_for_a_plan_and_plan_again_take
 
     # No plan, no start: it runs only once a plan takes it in.
     refused = client.post(f"/v1/goals/{goal['id']}/issues/run-anyway", json={"ref": late}, headers=OPERATOR)
-    assert refused.status_code == 409 and "not in the goal's approved plan" in refused.json()["detail"]
+    assert refused.status_code == 409 and "Press Plan again" in refused.json()["detail"]
+    split = client.post(f"/v1/goals/{goal['id']}/issues/split-drafts", json={"ref": late}, headers=OPERATOR)
+    assert split.status_code == 409 and "Press Plan again" in split.json()["detail"]
     again = client.post(f"/v1/goals/{goal['id']}/replan", headers=OPERATOR)
     assert again.status_code == 202, again.text
     assert again.json()["status"] == "planning"
@@ -983,6 +985,27 @@ def test_at_assertive_an_issue_labeled_after_approval_is_planned_again_without_a
     shown = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
     assert shown["status"] == "planning" and shown["plan_task_id"]
     assert late not in {t["external_ref"] for t in tasks.tasks.values() if t.get("goal_id") == goal["id"]}
+
+
+def test_a_plan_again_whose_run_cannot_start_puts_the_goal_back_to_work(planned, monkeypatch):
+    """A goal sent back to planning whose run then never starts would wait there forever: its old plan stands, so
+    the planner starts no run of its own (PR #1180)."""
+    from meta_harness.planner import planning
+
+    client, events, github, tasks, _ = planned
+    goal, _, _ = _decided(client, events, tasks, github)
+    client.patch(f"/v1/goals/{goal['id']}", json={"autonomy": "full"}, headers=OPERATOR)
+    client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
+
+    async def refused(*args, **kwargs):
+        raise planning.PlanError("planning has spent what it may on this goal without asking")
+
+    monkeypatch.setattr(planning, "start", refused)
+    late = github.add(REPO, 1_000_000 + uuid.uuid4().int % 10**12, labels=[goal["label"]], body=f"Later.\n\n{CHECKS}")
+    swept = client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR).json()
+
+    assert swept["unplanned"] == [late] and any("could not be planned again" in e for e in swept["errors"])
+    assert client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["status"] == "active"
 
 
 def test_a_goal_that_takes_existing_issues_is_planned_before_its_work_starts(untracked, real_plans):

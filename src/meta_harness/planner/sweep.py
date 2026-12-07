@@ -216,7 +216,8 @@ async def sweep_goal(
         # later: a goal whose last task just merged is met in this sweep.
         await _record_closed(goal, seen - set(result.told) - set(replaced), tracker, events, result)
     await _note_set_aside(goal, tasks, events, result)
-    if not result.errors:
+    # A goal with an issue its plan has not decided on yet is not met: the plan decides on it first.
+    if not result.errors and not result.unplanned:
         await _complete_if_met(goal, tracker, tasks, events, result)
     try:
         await budget_api.check(goal, tasks, events)
@@ -684,6 +685,9 @@ async def _take_in_one(
     if await asyncio.to_thread(_strongest, issue.ref):
         # A second fix for a base runs on the strongest tier (base_fix.py).
         complexity = "high"
+    optional: dict[str, Any] = {
+        name: value for name, value in (("max_usd", max_usd), ("complexity", complexity)) if value
+    }
     try:
         task = await new_task(
             tasks,
@@ -699,8 +703,7 @@ async def _take_in_one(
             acceptance_checks=checks,
             depends_on=open_deps or None,
             paths=issue.paths or None,
-            **({"max_usd": max_usd} if max_usd else {}),
-            **({"complexity": complexity} if complexity else {}),
+            **optional,
         )
     except (TaskApiError, Unplanned) as err:
         result.errors.append(f"{issue.ref}: {err}")
@@ -735,19 +738,20 @@ class Unplanned(errors.Fault):
     active. No such task is made (docs/specs/no-plan-no-start.md)."""
 
 
-async def new_task(tasks: TaskClient, goal: dict, ref: str, **fields: Any) -> dict:
+async def new_task(tasks: TaskClient, goal: dict, ref: str, ran_before: bool = False, **fields: Any) -> dict:
     """Makes the task for one of the goal's issues: the one way a goal's issue becomes a task. It refuses unless
-    the goal is active, so its plan is approved (store.started), and that plan decided on the issue or on the
-    issue it is a part of (store.plan_covers). `tests/planner/test_starting_work.py` fails code that makes a
-    goal's task another way.
+    the goal is under way (active, or held for its budget) with an approved plan (store.started), and that plan
+    decided on the issue or on the issue it is a part of (store.plan_covers). ran_before: the issue had a task,
+    canceled since, so it was decided on already; a plan never decides on an issue with a task.
+    `tests/planner/test_starting_work.py` fails code that makes a goal's task another way.
 
     Raises:
-        Unplanned: The goal is not active, or its plan does not cover the issue.
+        Unplanned: The goal is not under way, or its plan does not cover the issue.
         TaskApiError: The Task API refused the task or did not answer.
     """
-    if goal.get("status") != "active" or store.started(goal) != "active":
+    if goal.get("status") not in ("active", "budget_exhausted") or store.started(goal) != "active":
         raise Unplanned(f"{ref}: goal {goal['id']} has no approved plan, so no task starts. Plan it first")
-    if not await asyncio.to_thread(_plan_covers, goal["id"], ref):
+    if not ran_before and not await asyncio.to_thread(_plan_covers, goal["id"], ref):
         raise Unplanned(f"{ref}: goal {goal['id']}'s approved plan does not cover it. Plan the goal again")
     return await asyncio.to_thread(
         tasks.create, external_ref=ref, goal_id=goal["id"], priority=goal["priority"], **fields
@@ -783,6 +787,7 @@ async def _retake(
             tasks,
             goal,
             issue.ref,
+            ran_before=True,
             repo=repo,
             task_type=task_type_for(issue),
             title=task_text(issue.title)[:300],

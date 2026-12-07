@@ -29,7 +29,8 @@ GOAL_MOVES = {
     "active": {"paused", "met", "stalled", "budget_exhausted", "canceled", "planning"},
     "paused": {"active", "planning", "met", "canceled"},
     "stalled": {"active", "met", "canceled", "planning"},
-    "budget_exhausted": {"active", "canceled"},
+    # One with no approved plan is planned first when its budget is raised (started).
+    "budget_exhausted": {"active", "canceled", "planning"},
     # An operator reopens a met or canceled goal, and the planner takes in its label's open issues again. One
     # with no approved plan is planned first (started).
     "met": {"active", "planning"},
@@ -557,7 +558,8 @@ def add_refs(
             if row and row[2]:
                 # This goal removed it, and the operator has added it back: it is held again, with no task.
                 conn.execute(
-                    "UPDATE planner.issue_link SET dropped = false, picked = true, task_id = NULL, "
+                    # The plan's decision to leave it out no longer stands: it is planned again before it runs.
+                    "UPDATE planner.issue_link SET dropped = false, picked = true, task_id = NULL, planned_at = NULL, "
                     "refused_reason = NULL, state = 'open' WHERE ref = %s",
                     (ref,),
                 )
@@ -829,14 +831,20 @@ def second_base_fix(conn: psycopg.Connection, ref: str) -> bool:
     return found is not None
 
 
-def plan_covers(conn: psycopg.Connection, goal_id: str, ref: str) -> bool:
-    """Whether the goal's approved plan decided on the issue, or on the issue it is a part of. Only then does it
-    become a task (docs/specs/no-plan-no-start.md)."""
+def plan_covers(conn: psycopg.Connection, goal_id: str, ref: str, seen: frozenset[str] = frozenset()) -> bool:
+    """Whether the goal's approved plan decided on the issue, and kept it, or on the issue it is a part of. Only
+    then does it become a task (docs/specs/no-plan-no-start.md)."""
     found = conn.execute(
-        "SELECT 1 FROM planner.issue_link WHERE ref = %s AND goal_id = %s AND planned_at IS NOT NULL",
+        "SELECT 1 FROM planner.issue_link WHERE ref = %s AND goal_id = %s AND planned_at IS NOT NULL AND NOT dropped",
         (ref, goal_id),
     ).fetchone()
-    return found is not None or split_part(conn, goal_id, ref)
+    if found is not None:
+        return True
+    # A part is covered when the issue it was split from is: a split of an issue no plan decided on runs nothing.
+    parents = conn.execute(
+        "SELECT ref FROM planner.issue_link WHERE goal_id = %s AND %s = ANY(split_into)", (goal_id, ref)
+    ).fetchall()
+    return any(parent not in seen and plan_covers(conn, goal_id, parent, seen | {ref}) for (parent,) in parents)
 
 
 def split_part(conn: psycopg.Connection, goal_id: str, ref: str) -> bool:
