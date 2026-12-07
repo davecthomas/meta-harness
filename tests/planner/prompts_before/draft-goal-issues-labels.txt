@@ -1,0 +1,9 @@
+The labels are bug,ui. Their open issues are between the markers.
+
+--- issues ---
+## o/web#7: Export button
+Add a button.
+--- end of issue ---
+more
+
+--- end of issues ---

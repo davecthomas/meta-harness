@@ -61,7 +61,7 @@ def test_the_shipped_planning_configuration_names_the_limit_and_passes_its_check
 
 def test_the_planner_and_the_sizer_are_told_the_same_rule_and_no_longer_to_prefer_small_tasks():
     prompt = planning.prompt({"id": "g-1", "title": "g", "statement": "d", "repos": ["o/r"]}, None, None)
-    sizer = sizing.system_prompt()
+    sizer = sizing.system_prompt().text
 
     for told in (prompt, sizer):
         assert "The same edit repeated across many files is one change" in told

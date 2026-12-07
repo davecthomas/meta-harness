@@ -21,17 +21,13 @@ SRC = Path(meta_harness.__file__).parent
 NOT_MOVED = {
     "health/filing.py",
     "health/summary.py",
-    "planner/drafting.py",
     "planner/enrich.py",
     "planner/fix_issue.py",
     "planner/lessons.py",
-    "planner/naming.py",
     "planner/narratives.py",
     "planner/next_steps.py",
     "planner/overview.py",
     "planner/plan_review.py",
-    "planner/sizing.py",
-    "planner/spec_draft.py",
     "planner/specs.py",
     "planner/splits.py",
     "planner/suggestions.py",
@@ -91,6 +87,16 @@ def test_every_prompt_in_the_folder_can_be_used():
     prompts.check_settings()
 
 
+def _named_in_code() -> set[str]:
+    """The prompts the code renders by a name written in the call: prompts.render("name", ...)."""
+    return {
+        node.args[0].value
+        for path in SRC.rglob("*.py")
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if _is_render(node) and node.args and isinstance(node.args[0], ast.Constant)  # type: ignore[attr-defined]
+    }
+
+
 def test_every_prompt_in_the_folder_is_one_the_code_uses():
     used = {
         activities.REPO_TEMPLATE,
@@ -100,6 +106,7 @@ def test_every_prompt_in_the_folder_is_one_the_code_uses():
         DEFAULT_TEMPLATE,
         *LOOP_TEMPLATES.values(),
         *planning.PROMPTS,
+        *_named_in_code(),
     }
 
     assert set(prompts.names()) == used, "a prompt no code reads is deleted: git keeps its history"
@@ -154,11 +161,25 @@ def _asks(tree: ast.Module) -> list[ast.Call]:
     ]
 
 
+def _is_prompt_type(node: ast.AST | None) -> bool:
+    return (
+        isinstance(node, ast.Attribute)
+        and node.attr == "Prompt"
+        and isinstance(node.value, ast.Name)
+        and (node.value.id == "prompts")
+    )
+
+
 def _rendered(tree: ast.Module) -> set[str]:
-    """The names a module assigns only from prompts.render: one assigned anything else as well is not one."""
+    """The names a module assigns only from prompts.render, and the parameters typed prompts.Prompt, which the type
+    check holds to one: a name assigned anything else as well is not one."""
     rendered: set[str] = set()
     other: set[str] = set()
     for node in ast.walk(tree):
+        if isinstance(node, ast.arg) and _is_prompt_type(node.annotation):
+            rendered.add(node.arg)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and _is_prompt_type(node.returns):
+            rendered.add(node.name)
         if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             names = {t.id for t in targets if isinstance(t, ast.Name)}
@@ -167,14 +188,25 @@ def _rendered(tree: ast.Module) -> set[str]:
     return rendered - other
 
 
-def _is_render(node: ast.AST) -> bool:
-    return (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "render"
-        and isinstance(node.func.value, ast.Name)
-        and node.func.value.id == "prompts"
-    )
+# What a module may put after a rendered prompt and still pass a rendered prompt (prompts.then): the charter and
+# the writing rules, as each module imports them.
+FOLLOWED_BY = {"charter", "writing_rules", "rules"}
+
+
+def _is_render(node: ast.AST, rendered: set[str] = frozenset()) -> bool:
+    """Whether the node is what prompts.render returned: the call, a name assigned only from one, or one with the
+    charter or the writing rules after it."""
+    if isinstance(node, ast.Name):
+        return node.id in rendered
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+        # A function of the module that returns a prompts.Prompt, which the type check holds it to.
+        return node.func.id in rendered
+    if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+        return False
+    owner = node.func.value.id if isinstance(node.func.value, ast.Name) else ""
+    if node.func.attr == "render" and owner == "prompts":
+        return True
+    return node.func.attr == "after" and owner in FOLLOWED_BY and bool(node.args) and _is_render(node.args[0], rendered)
 
 
 def _prompt_args(call: ast.Call) -> list[ast.AST]:
@@ -190,10 +222,7 @@ def _breaks(rel: str) -> list[str]:
     tree = ast.parse((SRC / rel).read_text(encoding="utf-8"))
     rendered = _rendered(tree)
     found = [
-        f"{rel}:{call.lineno}"
-        for call in _asks(tree)
-        for arg in _prompt_args(call)
-        if not (_is_render(arg) or (isinstance(arg, ast.Name) and arg.id in rendered))
+        f"{rel}:{call.lineno}" for call in _asks(tree) for arg in _prompt_args(call) if not _is_render(arg, rendered)
     ]
     if not any(_is_render(node) for node in ast.walk(tree)):
         found.append(f"{rel}: renders no prompt")
@@ -231,9 +260,21 @@ def test_a_module_that_moved_its_prompts_leaves_the_list():
         ("p = prompts.render('a')\np = f'x {y}'\nai.ask(w, 'j', m, p, p, S)", True),
         ("p = prompts.render('a')\nai.ask(w, 'j', m, p, p, S, **extra)", True),
         ("p = prompts.render('a')\nai.ask(w, 'j', *args)", True),
+        (
+            "p = prompts.render('a')\nai.ask(w, 'j', m, writing_rules.after(charter.after(p)), prompts.render('b'), S)",
+            False,
+        ),
+        ("ai.ask(w, 'j', m, charter.after(prompts.render('a')), prompts.render('b'), S)", False),
+        ("ai.ask(w, 'j', m, charter.after('s'), prompts.render('b'), S)", True),
+        ("ai.ask(w, 'j', m, other.after(prompts.render('a')), prompts.render('b'), S)", True),
+        ("def f(s: prompts.Prompt, p: prompts.Prompt):\n    ai.ask(w, 'j', m, charter.after(s), p, S)", False),
+        ("def f(s: prompts.Prompt, p: str):\n    ai.ask(w, 'j', m, s, p, S)", True),
+        ("def s() -> prompts.Prompt: ...\nai.ask(w, 'j', m, charter.after(s()), prompts.render('b'), S)", False),
+        ("def s() -> str: ...\nai.ask(w, 'j', m, s(), prompts.render('b'), S)", True),
     ],
 )
 def test_the_rule_reads_every_way_a_module_can_ask_a_model(tmp_path, monkeypatch, code, breaks):
+    """The charter and the writing rules may follow a rendered prompt (prompts.then); nothing else may change it."""
     monkeypatch.setattr(sys.modules[__name__], "SRC", tmp_path)
     (tmp_path / "m.py").write_text(code, encoding="utf-8")
 
@@ -255,3 +296,11 @@ async def test_a_run_named_by_its_prompt_runs_only_one_that_needs_no_values(temp
     with pytest.raises(ApplicationError) as refused:
         await ActivityEnvironment().run(activities.prepare, request)
     assert refused.value.type == "UnknownTemplate" and refused.value.non_retryable
+
+
+def test_the_charter_or_the_rules_after_a_rendered_prompt_keep_its_name_and_digest():
+    rendered = prompts.Prompt("a", "Say hello.", "d1")
+
+    assert prompts.then(rendered, "Rules.") == prompts.Prompt("a", "Say hello.\n\nRules.", "d1")
+    assert prompts.then(rendered, "") is rendered
+    assert prompts.then("Say hello.", "Rules.") == "Say hello.\n\nRules."

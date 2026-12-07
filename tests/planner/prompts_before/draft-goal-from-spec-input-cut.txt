@@ -1,0 +1,6 @@
+The specification is big.md.
+
+--- specification ---
+yyyyyyyyyyyyyyyyyyyy
+[cut]
+--- end of specification ---

@@ -14,9 +14,10 @@ file stops the service with its name.
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from string import Template
+from typing import TypeVar
 
 from meta_harness import errors
 
@@ -41,6 +42,20 @@ class Prompt:
     def used(self) -> str:
         """Which prompt and which text of it a call used, as its cost record keeps it: name@digest."""
         return f"{self.name}@{self.digest}"
+
+
+# A prompt as text, or as prompts.render returned it.
+Text = TypeVar("Text", str, Prompt)
+
+
+def then(prompt: Text, more: str) -> Text:
+    """The prompt with a block after it, a blank line between, or as it is when the block is empty. A rendered
+    prompt keeps its name and digest: the block is the charter or the writing rules, each a file of its own."""
+    if not more:
+        return prompt
+    if isinstance(prompt, Prompt):
+        return replace(prompt, text=f"{prompt.text}\n\n{more}")
+    return f"{prompt}\n\n{more}"
 
 
 def path(name: str) -> Path:

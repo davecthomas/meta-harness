@@ -1,0 +1,4 @@
+The label is 'bug'. Its open issues are between the markers.
+
+--- issues ---
+--- end of issues ---
