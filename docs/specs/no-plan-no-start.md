@@ -67,6 +67,9 @@ person's goals from 2026-11-18 and 2026-11-19.
   raises one error class for an outage and for a missing grant.
 - `health/rules.py` calls an outside failure that goes on a defect. System health files a high defect, and
   with `auto_start` at `high` starts a goal on it.
+- With the grant made, the same read found a high alert and could not file its issue: the tracker is Jira,
+  and the alerts read names no project. Its log call marks that `outside` (`planner/security_alerts.py`), so
+  System health shows a missing setting as an outage.
 
 ## Design
 
@@ -128,6 +131,9 @@ status `active`, or makes a task for a goal.
   no longer overrides the mark its log call gave. A code mistake, by its type, still decides first.
 - **The other 22 calls.** Each is read once. Where the error it catches can be a missing setting, the code
   that raises the error raises a `SettingError`.
+- **A tracker with no project.** The Jira adapter's "no Jira project is named" is raised as a `SettingError`,
+  so every caller's log line is a setup problem. Which project the alerts read files in is a missing setting,
+  and its own issue.
 - **A problem with a place to fix it is a setup problem.** `rules.kind` returns `setup` for a row that has
   `fix_at`.
 
