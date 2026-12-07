@@ -83,7 +83,8 @@ def test_a_retired_proxy_refuses_new_egress_and_finishes_what_it_has_open(proxy,
     for _ in range(50):
         try:
             _connect(egress).close()
-        except ConnectionRefusedError:
+        except ConnectionError:
+            # Refused; a connect the listener's queue held as it closed is reset instead.
             break
         time.sleep(0.05)
     else:

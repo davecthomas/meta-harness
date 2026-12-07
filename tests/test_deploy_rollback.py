@@ -50,7 +50,10 @@ log() { echo "[boot] $*"; }
 sleep() { :; }
 sudo() {
   case "$*" in
-    *egress-retire*) echo "retire egress" >>"$CALLS"; [ -z "${RETIRE_FAILS:-}" ] ;;
+    *egress-retire*)
+      # The update passes when the worker started, so a proxy retired after it stays.
+      [ "${8:-0}" -gt 1000000000 ] || echo "retire without the worker's start" >>"$CALLS"
+      echo "retire egress" >>"$CALLS"; [ -z "${RETIRE_FAILS:-}" ] ;;
     *) echo "deps $(git -C "$MH" rev-parse HEAD)" >>"$CALLS" ;;
   esac
 }
@@ -66,6 +69,7 @@ systemctl() {
 # The proxy the update leaves running: its image and environment come from files a test writes.
 docker() {
   case "$*" in
+    *"{{.State.Running}}"*) echo "${PROXY_RUNNING:-true}" ;;
     *"{{.Image}}"*) cat "$RUNNING_IMAGE" ;;
     *) cat "$RUNNING_ENV" ;;
   esac
@@ -179,7 +183,9 @@ EXPECTED = "image=sha256:new\nEGRESS_ALLOW=github.com:443\nCONTROL_ALLOW=mh-sand
 PROXY_ENV = "PATH=/bin\nEGRESS_ALLOW=github.com:443\nCONTROL_ALLOW=mh-sandbox-*:8090\n"
 
 
-def _egress_update(tmp_path: Path, touched: str, image: str = "sha256:new", env: str = PROXY_ENV):
+def _egress_update(
+    tmp_path: Path, touched: str, image: str = "sha256:new", env: str = PROXY_ENV, proxy_running: str = "true"
+):
     """Runs update_services for a commit that changes TOUCHED; returns the exit code, the calls and the log."""
     mh, gw = tmp_path / "mh", tmp_path / "gw"
     previous, new = _repo(mh, 2, touched)
@@ -193,6 +199,7 @@ def _egress_update(tmp_path: Path, touched: str, image: str = "sha256:new", env:
 set -eEuo pipefail
 MH={mh} GW={gw} PREVIOUS={previous} NEW={new} CALLS={calls} BROKEN_PORT=none BROKEN_ALWAYS=
 EXPECTED={tmp_path / "expected"} RUNNING_IMAGE={tmp_path / "image"} RUNNING_ENV={tmp_path / "env"}
+PROXY_RUNNING={proxy_running}
 GW_PREVIOUS=$(git -C "$GW" rev-parse HEAD)
 HEALTH_TRIES=2
 source {SERVICES}
@@ -241,6 +248,25 @@ def test_a_proxy_running_another_allowlist_fails_the_update_and_names_it(tmp_pat
     assert "retire egress" not in calls, "the update stopped at the proxy"
 
 
+def test_a_rollback_leaves_a_running_proxy_as_the_update_left_it(tmp_path):
+    """The previous commit's start_egress would remove a proxy that differs, under every running sandbox."""
+    old = PROXY_ENV.replace("github.com:443", "github.com:443,pypi.org:443")
+    code, calls, out = _egress_update(tmp_path, "samples/temporal-run-task/Makefile", env=old)
+
+    assert code == 3
+    assert len([c for c in calls if c.startswith("restart mh-egress ")]) == 1, "only the update restarted it"
+    assert "the egress proxy stays as the update left it" in out
+
+
+def test_a_rollback_starts_the_proxy_when_none_runs(tmp_path):
+    old = PROXY_ENV.replace("github.com:443", "github.com:443,pypi.org:443")
+    code, calls, out = _egress_update(tmp_path, "samples/temporal-run-task/Makefile", env=old, proxy_running="false")
+
+    assert code == 3, out
+    assert len([c for c in calls if c.startswith("restart mh-egress ")]) == 2
+    assert "stays as the update left it" not in out
+
+
 def test_a_proxy_running_another_image_fails_the_update_and_names_it(tmp_path):
     code, _calls, out = _egress_update(tmp_path, "", image="sha256:old")
 
@@ -277,7 +303,7 @@ MH={mh} GW={gw} CALLS={calls} RETIRE_FAILS=yes
 source {SERVICES}
 {STUBS}
 trap 'echo trapped; exit 9' ERR
-retire_egress
+retire_egress 1800000000
 echo done
 """
     run = subprocess.run(["bash", "-c", script], capture_output=True, text=True)

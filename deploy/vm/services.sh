@@ -8,9 +8,8 @@
 # The units an update restarted, in order, so a rollback restarts the same ones.
 RESTARTED=()
 HEALTH_TRIES=${HEALTH_TRIES:-60}
-# How long an update waits, once the worker has restarted, for a replaced egress proxy's connections to end
-# (stack.sh egress-retire). One still busy then is removed by the next update.
-RETIRE_WAIT=${RETIRE_WAIT:-300}
+# How long an update waits for a replaced egress proxy's sandbox connections to end (stack.sh egress-retire).
+RETIRE_WAIT=${RETIRE_WAIT:-60}
 
 # The port whose /health a unit answers, or nothing for a unit with no HTTP server.
 port_of() {
@@ -101,11 +100,17 @@ verify_egress() {
   log "the egress proxy runs the expected image and allowlists"
 }
 
-# retire_egress: removes the egress proxies a replacement retired, once their open connections end, waiting
-# up to RETIRE_WAIT seconds. It runs after the worker restarted, so no worker reads through an old one. A
-# failure leaves them for the next update and does not fail this one.
+# egress_runs: true when a container runs under the egress proxy's name.
+egress_runs() {
+  [ "$(docker inspect --format '{{.State.Running}}' mh-egress-proxy 2>/dev/null)" = true ]
+}
+
+# retire_egress WORKER_STARTED: removes the egress proxies retired before the worker last started, once their
+# open connections end, waiting up to RETIRE_WAIT seconds. The worker reads the proxy's control address when it
+# takes a run back, so one retired after it started may still serve that worker: a later update removes it. A
+# failure leaves them for a later update and does not fail this one.
 retire_egress() {
-  sudo -u mh -H bash "$MH/samples/temporal-run-task/stack.sh" egress-retire "$RETIRE_WAIT" \
+  sudo -u mh -H bash "$MH/samples/temporal-run-task/stack.sh" egress-retire "$RETIRE_WAIT" "$1" \
     || log "could not remove the replaced egress proxies: the next update tries again"
 }
 
@@ -126,10 +131,11 @@ update_services() {
   if [ "$(git -C "$GW" rev-parse HEAD)" != "$GW_PREVIOUS" ] || changed deploy/vm/units/mh-gateway.service; then
     restart mh-gateway
   fi
-  local unit
+  local unit worker_started
   for unit in mh-events mh-tasks mh-planner mh-scheduler mh-worker; do
     restart "$unit"
   done
+  worker_started=$(date +%s)
   # After the worker, so the worker that sees the replacement knows to ask again over its moment and to take
   # every proxy off a finished run's network. start_egress starts a new proxy beside one whose image or allowlist
   # differs. A proxy that differs with no change to its sources (an image rebuilt from a cleaned cache) is
@@ -139,7 +145,7 @@ update_services() {
     restart mh-egress
   fi
   verify_egress
-  retire_egress
+  retire_egress "$worker_started"
 }
 
 # The ERR trap of an in-place update: puts both checkouts back at the commits the update replaced,
@@ -166,6 +172,12 @@ rollback() {
   install_units
   local unit healthy_all=true
   for unit in ${RESTARTED[@]+"${RESTARTED[@]}"}; do
+    # A running proxy stays as the update left it: an older start_egress removes a proxy that differs, under
+    # every running sandbox. The next update puts the expected one beside it. With none running, it starts one.
+    if [ "$unit" = mh-egress ] && egress_runs; then
+      log "the egress proxy stays as the update left it; the next update replaces it"
+      continue
+    fi
     systemctl restart "$unit"
     healthy "$unit" "$(port_of "$unit")" || healthy_all=false
   done

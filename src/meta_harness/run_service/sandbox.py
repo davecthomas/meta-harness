@@ -332,10 +332,11 @@ async def ensure(
         # A worker that restarted between starting the sandbox and handing its server the token does that now.
         await _wait_ready(existing, run_id, ref)
         return existing
-    proxy = await control_proxy()
     name = container_name(run_id)
     network = network_name(run_id)
     await _ensure_network(network, run_id, ref)
+    # After the network has its proxy: during a replacement the name can move between the two.
+    proxy = await control_proxy()
     workspace = workspace_for(ref, run_id)
     workspace.mkdir(parents=True, exist_ok=True)
     token = secrets.token_urlsafe(32)
@@ -431,9 +432,8 @@ async def lost_service(run_id: str, services: tuple[str, ...] | list[str]) -> st
             )
         if running != "true":
             return f"its database ({name}) stopped"
-    # Any running proxy: while a new one replaces the old, both serve the run's network under its name.
-    code, out, _ = await _docker("ps", "--quiet", "--filter", f"label={EGRESS_ROLE}", "--filter", "status=running")
-    if code != 0 or not out.strip():
+    code, out, _ = await _at_proxy("inspect", "--format", "{{.State.Running}}", EGRESS_PROXY)
+    if code != 0 or out.strip() != "true":
         return (
             f"the egress proxy ({EGRESS_PROXY}) is not running, so the run can reach neither the model nor a "
             "package registry"
@@ -533,11 +533,29 @@ async def _ensure_network(network: str, run_id: str, ref: str) -> None:
 
 async def _remove_network(network: str) -> None:
     """Removes the run's network, after taking every egress proxy off it: one a replacement retired may still
-    be on it."""
-    code, out, _ = await _docker("ps", "--all", "--quiet", "--filter", f"label={EGRESS_ROLE}")
-    for proxy in out.split() if code == 0 and out.strip() else [EGRESS_PROXY]:
-        await _docker("network", "disconnect", "--force", network, proxy)
-    await _docker("network", "rm", network)
+    be on it, and a new one may join it meanwhile, so a refusal is asked again."""
+    err = ""
+    for attempt in range(1, PROXY_TRIES + 1):
+        code, out, _ = await _docker("ps", "--all", "--quiet", "--filter", f"label={EGRESS_ROLE}")
+        for proxy in out.split() if code == 0 and out.strip() else [EGRESS_PROXY]:
+            await _docker("network", "disconnect", "--force", network, proxy)
+        code, _, err = await _docker("network", "rm", network)
+        if code == 0 or "not found" in err.lower() or "no such network" in err.lower():
+            return
+        if attempt < PROXY_TRIES:
+            log.warning(
+                "docker network rm %s: %s; try %d of %d failed, trying again",
+                network,
+                err.strip(),
+                attempt,
+                PROXY_TRIES,
+                extra={"problem": "outside"},
+            )
+            await asyncio.sleep(PROXY_PAUSE_SECONDS + random.uniform(0, PROXY_PAUSE_SECONDS / 2))
+    log.error(
+        "could not remove the network %s after %d tries: %s", network, PROXY_TRIES, err.strip(),
+        extra={"problem": "outside"},
+    )  # fmt: skip
 
 
 async def _at_proxy(*args: str, done: str = "") -> tuple[int, str, str]:
@@ -545,9 +563,23 @@ async def _at_proxy(*args: str, done: str = "") -> tuple[int, str, str]:
     with the proxy's name for a moment. An error that says DONE ends the asking."""
     for attempt in range(1, PROXY_TRIES + 1):
         code, out, err = await _docker(*args)
-        if code == 0 or (done and done in err) or attempt == PROXY_TRIES:
+        if code == 0 or (done and done in err):
             return code, out, err
-        await asyncio.sleep(PROXY_PAUSE_SECONDS)
+        if attempt == PROXY_TRIES:
+            log.error(
+                "docker %s failed after %d tries: %s", args[0], PROXY_TRIES, err.strip(), extra={"problem": "outside"}
+            )
+            return code, out, err
+        log.warning(
+            "docker %s %s: %s; try %d of %d failed, trying again",
+            args[0],
+            EGRESS_PROXY,
+            err.strip(),
+            attempt,
+            PROXY_TRIES,
+            extra={"problem": "outside"},
+        )
+        await asyncio.sleep(PROXY_PAUSE_SECONDS + random.uniform(0, PROXY_PAUSE_SECONDS / 2))
     raise AssertionError("unreachable")
 
 

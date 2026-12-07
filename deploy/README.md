@@ -164,8 +164,8 @@ changes none of them leaves it running. `start_egress` keeps a proxy whose image
 the expected settings. A difference fails the deploy, names the setting and rolls back. The proxy is replaced
 after the worker restarts. The new proxy starts beside the old one and takes its name on every run's network, so
 no run waits or loses a connection. The old one takes no new connection and keeps its open ones until they end.
-`stack.sh egress-retire` then removes it once it has none, waiting up to five minutes. A proxy still busy then is
-removed by the next deploy.
+The next deploy's `stack.sh egress-retire` removes it, once it has none or six hours have passed: the worker
+this deploy restarted may still read through it. A rollback leaves a running proxy as the update left it.
 
 ## The HTTP Gateway's commit
 

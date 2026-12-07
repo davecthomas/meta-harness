@@ -35,6 +35,8 @@ EGRESS_NEXT=$EGRESS_PROXY-next
 EGRESS_NET=mh-egress-net
 # egress-retire removes a retired proxy this long after its replacement, whatever it still has open.
 RETIRE_MAX_SECONDS=${RETIRE_MAX_SECONDS:-21600}
+# How long egress-retire waits between its two looks at an idle retired proxy.
+RETIRE_RECHECK_SECONDS=${RETIRE_RECHECK_SECONDS:-5}
 # The control listener lets the worker reach only the per-run sandboxes' harness server port.
 CONTROL_ALLOW='mh-sandbox-*:8090'
 
@@ -136,13 +138,15 @@ run_networks() { docker network ls --quiet --filter label=meta-harness.sample=1 
 join_run_networks() {
   local net said
   for net in $(run_networks); do
-    said=$(docker network connect --alias "$EGRESS_PROXY" "$net" "$1" 2>&1) && continue
-    case "$said" in
-      *"already exists"*) ;;
-      # A run that ended took its network away meanwhile.
-      *) docker network inspect "$net" >/dev/null 2>&1 && log "could not attach $1 to $net: $said" ;;
-    esac
+    if ! said=$(docker network connect --alias "$EGRESS_PROXY" "$net" "$1" 2>&1); then
+      case "$said" in
+        *"already exists"*) ;;
+        # A run that ended took its network away meanwhile.
+        *) if docker network inspect "$net" >/dev/null 2>&1; then log "could not attach $1 to $net: $said"; fi ;;
+      esac
+    fi
   done
+  return 0
 }
 
 # start_egress: keeps the egress proxy already running when its image and allowlists are the ones it would
@@ -153,6 +157,18 @@ join_run_networks() {
 start_egress() {
   local digest
   digest=$(egress_digest)
+  # One left by a start that failed may already serve sandboxes on the networks it joined: it takes the name when
+  # no proxy has it (the start failed between the renames), and is retired when one does.
+  if docker inspect "$EGRESS_NEXT" >/dev/null 2>&1; then
+    if docker inspect "$EGRESS_PROXY" >/dev/null 2>&1; then
+      local stale
+      stale=$(retired_name)
+      docker rename "$EGRESS_NEXT" "$stale"
+      retire_proxy "$stale"
+    else
+      docker rename "$EGRESS_NEXT" "$EGRESS_PROXY"
+    fi
+  fi
   if egress_up; then
     if [ "$(docker inspect --format '{{index .Config.Labels "meta-harness.egress-settings"}}' "$EGRESS_PROXY" 2>/dev/null)" = "$digest" ]; then
       log "using the egress proxy already running ($EGRESS_PROXY)"
@@ -162,8 +178,6 @@ start_egress() {
   else
     docker rm --force "$EGRESS_PROXY" >/dev/null 2>&1 || true
   fi
-  # One left by a start that failed.
-  docker rm --force "$EGRESS_NEXT" >/dev/null 2>&1 || true
   docker network inspect "$EGRESS_NET" >/dev/null 2>&1 \
     || docker network create --label meta-harness.sample=1 "$EGRESS_NET" >/dev/null
   log "starting the egress proxy. Per-run sandboxes may reach only: $EGRESS_ALLOW"
@@ -188,7 +202,8 @@ start_egress() {
   fi
   join_run_networks "$EGRESS_NEXT"
   if egress_up; then
-    local retired="$EGRESS_PROXY-retired-$(date +%s)"
+    local retired
+    retired=$(retired_name)
     docker rename "$EGRESS_PROXY" "$retired"
     docker rename "$EGRESS_NEXT" "$EGRESS_PROXY"
     retire_proxy "$retired"
@@ -199,6 +214,10 @@ start_egress() {
   join_run_networks "$EGRESS_PROXY"
   log "egress proxy control listener on $(docker port "$EGRESS_PROXY" 8091/tcp | head -n 1)"
 }
+
+# retired_name: a name for a proxy a replacement retires: when it retired, and a number that keeps two retired
+# in one second apart.
+retired_name() { echo "$EGRESS_PROXY-retired-$(date +%s)-$RANDOM"; }
 
 # retire_proxy NAME: the replaced proxy NAME takes no new egress connection and serves the ones it has open. The
 # rename took its old name from Docker's DNS. One this script started also answers to that name as an alias on
@@ -212,26 +231,50 @@ retire_proxy() {
   log "the egress proxy it replaces is now $1: it keeps its open connections until egress-retire removes it"
 }
 
-# open_connections CONTAINER: how many TCP connections CONTAINER has open, read from its own /proc; nothing when
-# it cannot be read.
+# open_connections CONTAINER: how many TCP connections CONTAINER has open, read from its own /proc: every one but a
+# listener (0A), one in TIME_WAIT (06) and one closed (07), so a half-closed tunnel still counts. Nothing when it
+# cannot be read. A kernel with IPv6 off has no tcp6 table.
 open_connections() {
   local tables
-  tables=$(docker exec "$1" cat /proc/net/tcp /proc/net/tcp6 2>/dev/null) || return 0
-  awk '$4 == "01"' <<<"$tables" | wc -l | tr -d ' '
+  tables=$(docker exec "$1" cat /proc/net/tcp 2>/dev/null) || return 0
+  tables+=$'\n'$(docker exec "$1" cat /proc/net/tcp6 2>/dev/null || true)
+  awk '$4 ~ /^[0-9A-F][0-9A-F]$/ && $4 != "0A" && $4 != "06" && $4 != "07"' <<<"$tables" | wc -l | tr -d ' '
 }
 
-# egress_retire [SECONDS]: removes each egress proxy a replacement retired once it has no open connection,
+# idle CONTAINER: true when CONTAINER has no open connection, at two looks RETIRE_RECHECK_SECONDS apart: a
+# worker's call can close one connection a moment before it opens the next.
+idle() {
+  [ "$(open_connections "$1")" = 0 ] || return 1
+  sleep "$RETIRE_RECHECK_SECONDS"
+  [ "$(open_connections "$1")" = 0 ]
+}
+
+# egress_retire [SECONDS] [BEFORE]: removes each egress proxy a replacement retired once it is stopped or idle,
 # looking again every 5 seconds for up to SECONDS (default 0). One retired more than RETIRE_MAX_SECONDS ago is
-# removed whatever it holds. One still busy stays for the next call.
+# removed whatever it holds. Given BEFORE (seconds since the epoch), a running one retired at or after it stays:
+# a worker started before then may still read through it. One that stays waits for a later call.
 egress_retire() {
-  local deadline name since open busy
+  local deadline name since open busy before=${2:-}
   deadline=$(( $(date +%s) + ${1:-0} ))
   while :; do
     busy=0
     for name in $(docker ps --all --format '{{.Names}}' --filter "name=^${EGRESS_PROXY}-retired-" 2>/dev/null); do
       since=${name##*-retired-}
-      open=$(open_connections "$name")
-      if [ "$open" = 0 ] || [ $(( $(date +%s) - since )) -gt "$RETIRE_MAX_SECONDS" ]; then
+      since=${since%%-*}
+      if [ "$(docker inspect --format '{{.State.Running}}' "$name" 2>/dev/null)" != true ]; then
+        open=stopped
+      elif [ -n "$before" ] && [ "$since" -ge "$before" ]; then
+        open=newer
+      elif idle "$name"; then
+        open=0
+      else
+        open=$(open_connections "$name")
+      fi
+      if [ "$open" = newer ]; then
+        log "kept the retired egress proxy $name: the worker started before it retired"
+        continue
+      fi
+      if [ "$open" = stopped ] || [ "$open" = 0 ] || [ $(( $(date +%s) - since )) -gt "$RETIRE_MAX_SECONDS" ]; then
         docker rm --force "$name" >/dev/null 2>&1 || true
         log "removed the retired egress proxy $name (open connections: ${open:-unknown})"
       else
@@ -241,15 +284,18 @@ egress_retire() {
     [ "$busy" -gt 0 ] && [ "$(date +%s)" -lt "$deadline" ] || break
     sleep 5
   done
-  [ "$busy" -eq 0 ] || log "$busy retired egress proxies still have open connections: the next call removes them"
+  [ "$busy" -eq 0 ] || log "$busy retired egress proxies still have open connections: a later call removes them"
 }
 
 # stop_egress LOG: saves the egress proxy's log, then removes it, any it replaced, and its network. Removing
 # the containers ends their restart policy, so a stopped local stack stays stopped.
 stop_egress() {
-  docker inspect "$EGRESS_PROXY" >/dev/null 2>&1 || return 0
+  local proxies
+  proxies=$(egress_proxies)
+  [ -n "$proxies" ] || return 0
   docker logs "$EGRESS_PROXY" >"$1" 2>&1 || true
-  docker rm --force "$EGRESS_PROXY" $(egress_proxies) >/dev/null 2>&1 || true
+  # shellcheck disable=SC2086
+  docker rm --force $proxies >/dev/null 2>&1 || true
   docker network rm "$EGRESS_NET" >/dev/null 2>&1 || true
   log "egress proxy stopped, log: $PWD/$1"
 }
@@ -839,6 +885,6 @@ case "${1:-}" in
   egress-check) cmd_egress_check ;;
   images) cmd_images ;;
   egress) cmd_egress ;;
-  egress-retire) egress_retire "${2:-0}" ;;
+  egress-retire) egress_retire "${2:-0}" "${3:-}" ;;
   *) echo "usage: stack.sh run|up|down|task|egress-check|images|egress|egress-retire|egress-settings" >&2; exit 2 ;;
 esac

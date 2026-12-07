@@ -232,8 +232,8 @@ async def test_a_network_docker_refuses_for_a_moment_is_asked_for_again(monkeypa
 # --- A run's services, watched while it runs -----------------------------------------------------------
 
 
-# What docker says when an egress proxy runs: the check asks for any running container with the proxy's label.
-PROXY_UP = {"status=running": (0, "abc123\n")}
+# What docker says when the egress proxy runs.
+PROXY_UP = {sandbox.EGRESS_PROXY: (0, "true\n")}
 
 
 def _docker_saying(states: dict[str, tuple[int, str]]):
@@ -270,7 +270,7 @@ async def test_a_database_killed_for_memory_is_lost_even_once_it_has_started_aga
 
 
 async def test_a_stopped_egress_proxy_is_lost(monkeypatch):
-    monkeypatch.setattr(sandbox, "_docker", _docker_saying({"status=running": (0, "")}))
+    monkeypatch.setattr(sandbox, "_docker", _docker_saying({sandbox.EGRESS_PROXY: (0, "false\n")}))
     assert "the egress proxy" in await sandbox.lost_service("task:run-1", ())
 
 
@@ -279,17 +279,15 @@ async def test_a_stopped_egress_proxy_is_lost(monkeypatch):
 
 async def test_a_run_has_lost_no_proxy_while_a_new_one_takes_the_old_ones_name(monkeypatch):
     """For a moment no container has the proxy's name; the new one already serves the run's network under it."""
-    calls = []
+    answers = [(1, "", f"Error: No such container: {sandbox.EGRESS_PROXY}")] * 2 + [(0, "true\n", "")]
 
     async def docker(*args: str, env=None):
-        calls.append(args)
-        if "status=running" in args:
-            return 0, "def456\n", ""
-        return 1, "", f"Error: No such container: {sandbox.EGRESS_PROXY}"
+        return answers.pop(0)
 
     monkeypatch.setattr(sandbox, "_docker", docker)
+    monkeypatch.setattr(sandbox, "PROXY_PAUSE_SECONDS", 0)
     assert await sandbox.lost_service("task:run-1", ()) == ""
-    assert all(sandbox.EGRESS_PROXY not in call for call in calls), "it asks for any proxy, not the name"
+    assert answers == []
 
 
 async def test_the_proxy_is_asked_for_again_over_the_moment_of_its_rename(monkeypatch):
@@ -347,6 +345,48 @@ async def test_a_finished_runs_network_is_left_by_every_proxy_the_retired_one_to
         ("network", "disconnect", "--force", "mh-run-x", "abc123"),
         ("network", "disconnect", "--force", "mh-run-x", "def456"),
         ("network", "rm", "mh-run-x"),
+    ]
+
+
+async def test_a_new_sandbox_reads_the_proxy_once_its_network_has_it(monkeypatch):
+    """During a replacement the name moves between proxies: the one read after the network has its proxy is the
+    one on the run's network."""
+    order = []
+
+    async def ensure_network(*args, **kwargs):
+        order.append("network")
+
+    async def control_proxy():
+        order.append("proxy")
+        raise sandbox.SandboxError("stop here")
+
+    monkeypatch.setattr(sandbox, "_ensure_network", ensure_network)
+    monkeypatch.setattr(sandbox, "control_proxy", control_proxy)
+    with pytest.raises(sandbox.SandboxError):
+        await sandbox.ensure("run-1", "ref")
+    assert order == ["network", "proxy"]
+
+
+async def test_a_proxy_that_joins_a_finished_runs_network_meanwhile_is_taken_off_it_too(monkeypatch):
+    """A replacement can attach the new proxy between the worker's disconnect and its rm: the network would stay."""
+    removals = [(1, "", "error while removing network: network mh-run-x has active endpoints"), (0, "", "")]
+    calls = []
+
+    async def docker(*args: str, env=None):
+        calls.append(args)
+        if args[0] == "ps":
+            return 0, f"proxy{len(calls)}\n", ""
+        if args[:2] == ("network", "rm"):
+            return removals.pop(0)
+        return 0, "", ""
+
+    monkeypatch.setattr(sandbox, "_docker", docker)
+    monkeypatch.setattr(sandbox, "PROXY_PAUSE_SECONDS", 0)
+    await sandbox._remove_network("mh-run-x")
+    assert removals == []
+    assert [c for c in calls if c[1:2] == ("disconnect",)] == [
+        ("network", "disconnect", "--force", "mh-run-x", "proxy1"),
+        ("network", "disconnect", "--force", "mh-run-x", "proxy4"),
     ]
 
 
