@@ -139,7 +139,9 @@ call's own kind applies only to a line with no error in it.
 - **Where a setting error is fixed.** `SettingError` gains `fix_at`. `problems.fix_at` reads it from the
   error in a log line, then from the log call.
 - **The other 22 calls.** Each is read once. Where the error it catches can be a missing setting, the code
-  that raises the error raises a `SettingError`.
+  that raises the error raises a `SettingError`. Besides the tracker's, that is a billing export with no table
+  yet (`costs.cloud_source.NoExportTable`). The rest catch a setting error already, a person's error, or any
+  error, whose own kind decides.
 - **A tracker setting.** The Jira adapter raises "no Jira project is named", a pick-up status the workflow
   cannot reach and an assignee Jira cannot assign as `trackers.TrackerSettingError`, a `SettingError` that
   is a `TrackerError` too. Every handler that catches `TrackerError` goes on past it as it does now:

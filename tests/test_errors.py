@@ -157,6 +157,10 @@ def test_a_missing_setting_is_setup_with_its_place_and_still_caught_where_its_sy
     project = TrackerSettingError("no Jira project is named", fix_at="config:trackers")
     assert isinstance(project, TrackerError) and grant.kind == project.kind == errors.SETTING
     assert problems.fix_at(_record(project)) == "config:trackers"
+    from meta_harness.costs.cloud_source import CloudCostError, NoExportTable
+
+    export = NoExportTable("no billing export table yet")
+    assert isinstance(export, CloudCostError) and problems.mark(_record(export)) == "setup"
     # The error decides, so a catch-all that names setup still shows an outage and a code mistake as they are.
     assert problems.mark(_record(errors.OutsideError("No answer."), extra={"problem": "setup"})) == "outside"
     assert problems.mark(_record(KeyError("plan"), extra={"problem": "setup"})) == "defect"
