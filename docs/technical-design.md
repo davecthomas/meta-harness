@@ -2736,18 +2736,27 @@ A normal deploy updates the VM by running `boot.sh` over SSH. Postgres, Temporal
 3. Restart the event service, task service, planner, scheduler and worker, one at a time. Each must be healthy within
    60 seconds.
 
-**When a deploy replaces the egress proxy.** `update_services` restarts `mh-egress` when the proxy code
-(`samples/temporal-run-task/egress-proxy`), its unit or `samples/temporal-run-task/Makefile` (which holds
-`EGRESS_ALLOW` and the image name) changed. `start_egress` in `stack.sh` then compares the running proxy with what
-it would start: the image ID behind `$EGRESS_IMAGE`, `EGRESS_ALLOW` and `CONTROL_ALLOW`. A digest of them is a
-label on the container. When they match, the proxy stays; when any differs, `start_egress` removes the container
-and starts a new one. An update that changes none of those files leaves the proxy running. After the update, the
-deploy reads the running proxy's image ID and settings and compares them with the expected ones. A difference
-fails the update, the log names each setting that differs, and the rollback runs. Replacing the proxy cuts
-the connections of the runs using it, so the update first turns the drain on (`drain.sh on`) and waits, up to 30
-minutes, until `drain.sh running` lists nothing. On a timeout it logs the tasks still running and replaces the
-proxy anyway, as the VM-replacing deploy does. It then turns the drain off; the rollback does too. An update that
-leaves the proxy alone does not drain. Restarting a stopped proxy is not part of the update.
+**When a deploy replaces the egress proxy.** Once the worker has restarted, `update_services` restarts `mh-egress`
+when the proxy code (`samples/temporal-run-task/egress-proxy`), its unit or `samples/temporal-run-task/Makefile`
+(which holds `EGRESS_ALLOW` and the image name) changed. `start_egress` in `stack.sh` then compares the running proxy
+with what it would start: the image ID behind `$EGRESS_IMAGE`, `EGRESS_ALLOW` and `CONTROL_ALLOW`. A digest of them is
+a label on the container. When they match, the proxy stays. When any differs, `start_egress` starts a new proxy beside
+the old one, as `mh-egress-proxy-next`, and attaches it to every run's network under the name `mh-egress-proxy`. Once
+it serves, the old proxy is renamed `mh-egress-proxy-retired-<time>` and the new one takes its name. Docker's DNS
+follows the name. An old proxy that also answers to it as an alias is sent `SIGUSR1`, which closes its egress
+listener, so a sandbox that tries it is refused and goes on to the new address. Either way a running sandbox's next
+connection goes to the new proxy, and the old one keeps the connections it has open and its control listener. No task
+waits for the replacement. The update then runs `stack.sh egress-retire` for the proxies retired before the worker
+last started. It removes one as soon as it is stopped or has no open connection at two looks five seconds apart,
+waiting up to a minute (`RETIRE_WAIT`). The worker reads the proxy's control address when it takes a run back, and it
+restarted before this replacement, so the proxy this update retired stays for the next update. One still busy then
+also stays, until an update finds it idle or six hours have passed since it retired. A rollback leaves a running proxy
+as the update left it: an older `start_egress` would remove a proxy that differs, under every running sandbox. With
+none running, the rollback starts one. The worker asks again over the moment of the rename, and takes every proxy off
+a finished run's network. An update that changes none of those files leaves the proxy running. After the update, the
+deploy reads the running proxy's image ID and settings and compares them with the expected ones. A difference fails
+the update, the log names each setting that differs, and the rollback runs. Restarting a stopped proxy is not part of
+the update.
 
 **Rollback:** once `boot.sh` sets its rollback trap, a failed step restores the earlier Muxxy and gateway commits,
 dependencies and units. It then restarts what the update restarted (`deploy/vm/services.sh`).

@@ -36,8 +36,8 @@ ALLOWED_PARTS: list[tuple[str, re.Pattern[str]]] = [
         re.compile(r"\bai:meta-harness\b|\bmeta-harness:[\w{}-]+"),
     ),
     (
-        "a container label key the sandbox finds its containers and networks by",
-        re.compile(r"\bmeta-harness\.(?:run_id|ref|sample)\b"),
+        "a container label key the sandbox finds its containers, networks and egress proxies by",
+        re.compile(r"\bmeta-harness\.(?:run_id|ref|sample|role)\b"),
     ),
     (
         "a git identity the control plane or the smoke check commits as",

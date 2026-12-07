@@ -1,6 +1,6 @@
 # Deploys disrupt no work
 
-Status: asked for by the owner on 2026-12-07, as a first principle. Not built.
+Status: asked for by the owner on 2026-12-07, as a first principle. Steps 1 and 2 are built.
 
 ## Requirements
 

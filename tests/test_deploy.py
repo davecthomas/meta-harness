@@ -950,27 +950,91 @@ def test_only_the_job_that_deploys_is_named_for_it():
     assert repos.found_deploy_check(names) == "deploy to Google Cloud"
 
 
-# A stand-in for docker that keeps one egress proxy container in a directory, and logs each rm and run.
-_DOCKER = r"""#!/usr/bin/env bash
-S=$DOCKER_STATE
-case "$1" in
-  info) ;;
-  image) cat "$S/image_id" ;;
-  ps) [ ! -f "$S/label" ] || echo abc123 ;;
-  inspect) [ -f "$S/label" ] || exit 1; cat "$S/label" ;;
-  rm) echo rm >>"$S/calls"; rm -f "$S/label" ;;
-  network) ;;
-  logs) echo "control listener" ;;
-  port) echo 127.0.0.1:49153 ;;
-  run)
-    echo run >>"$S/calls"; echo "$@" >"$S/run_args"
-    for a in "$@"; do case "$a" in meta-harness.egress-settings=*) echo "${a#*=}" >"$S/label" ;; esac; done ;;
-esac
+# A stand-in for docker that keeps the egress proxy containers and the per-run networks in a JSON file, and
+# logs each run, rename, rm and network connect. A container's open connections come from its "open" field.
+_DOCKER = r"""#!/usr/bin/env python3
+import json, os, re, sys
+
+path = os.path.join(os.environ["DOCKER_STATE"], "state.json")
+state = json.load(open(path)) if os.path.exists(path) else {"containers": {}, "networks": [], "calls": []}
+containers = state["containers"]
+args = sys.argv[1:]
+
+
+def flag(name):
+    return [args[i + 1] for i, a in enumerate(args) if a == name]
+
+
+def matches(name, c):
+    for f in flag("--filter"):
+        key, _, value = f.partition("=")
+        if key == "name" and not re.search(value, name):
+            return False
+        if key == "label" and value not in c["labels"]:
+            return False
+    return "--all" in args or c["running"]
+
+
+out, code = "", 0
+if args[0] == "image":
+    out = open(os.path.join(os.environ["DOCKER_STATE"], "image_id")).read()
+elif args[0] == "ps":
+    found = [n for n, c in containers.items() if matches(n, c)]
+    out = "".join((n if "--format" in args else containers[n]["id"]) + "\n" for n in found)
+elif args[0] == "inspect":
+    name = args[-1]
+    label = re.search(r'"(meta-harness[^"]+)"', " ".join(args))
+    if name not in containers:
+        code = 1
+    elif "{{.State.Running}}" in args:
+        out = str(containers[name]["running"]).lower() + "\n"
+    else:
+        out = containers[name]["labels"].get(label.group(1) if label else "", "") + "\n"
+elif args[0] == "rm":
+    for name in [a for a in args[1:] if not a.startswith("-")]:
+        for n, c in list(containers.items()):
+            if name in (n, c["id"]):
+                del containers[n]
+                state["calls"].append(f"rm {n}")
+elif args[0] == "run":
+    name = flag("--name")[0]
+    labels = dict(l.partition("=")[::2] for l in flag("--label"))
+    containers[name] = {"id": f"id{len(state['calls'])}", "labels": labels, "running": True, "open": 0}
+    state["calls"].append(f"run {name}")
+elif args[0] == "rename":
+    containers[args[2]] = containers.pop(args[1])
+    state["calls"].append(f"rename {args[1]} {args[2]}")
+elif args[0] == "network":
+    if args[1] == "ls":
+        out = "".join(n + "\n" for n in state["networks"])
+    elif args[1] == "connect" and args[-2] in state.get("gone", []):
+        sys.stderr.write(f"Error response from daemon: network {args[-2]} not found\n")
+        code = 1
+    elif args[1] == "connect":
+        state["calls"].append(f"connect {args[-2]} {args[-1]} as {flag('--alias')[0]}")
+    elif args[1] == "inspect" and args[2] in state.get("gone", []):
+        code = 1
+elif args[0] in ("kill", "update"):
+    state["calls"].append(f"{args[0]} {' '.join(args[1:])}")
+elif args[0] == "logs":
+    out = "control listener\n"
+elif args[0] == "port":
+    out = "127.0.0.1:49153\n"
+elif args[0] == "exec":
+    # The IPv4 table holds the connections, in several states; the IPv6 table holds only a listener.
+    states = ["01", "08", "04"]
+    count = containers[args[1]]["open"] if args[-1] == "/proc/net/tcp" else 0
+    rows = "".join(f"   {i}: 0100007F:0C38 0100007F:D431 {states[i % 3]} 0\n" for i in range(count))
+    rows += "   9: 00000000:1F90 00000000:0000 0A 0\n   10: 0100007F:0C38 0100007F:D432 06 0\n"
+    out = "  sl  local_address rem_address   st tx_queue\n" + rows
+json.dump(state, open(path, "w"))
+sys.stdout.write(out)
+sys.exit(code)
 """
 
 
-def _egress(tmp_path: Path, image_id: str, allow: str) -> list[str]:
-    """Runs `stack.sh egress` against the stand-in docker; returns the docker rm/run calls so far."""
+def _stack(tmp_path: Path, *command: str, image_id: str = "sha256:a", allow: str = "github.com:443") -> str:
+    """Runs stack.sh COMMAND against the stand-in docker; returns what it logged."""
     state = tmp_path / "state"
     bindir = tmp_path / "bin"
     if not bindir.exists():
@@ -986,39 +1050,192 @@ def _egress(tmp_path: Path, image_id: str, allow: str) -> list[str]:
         "EGRESS_IMAGE": "mh-egress-proxy:dev",
         "EGRESS_ALLOW": allow,
         "WAIT_SECONDS": "2",
+        "RETIRE_RECHECK_SECONDS": "0",
     }
     run = subprocess.run(
-        ["bash", str(ROOT / "samples" / "temporal-run-task" / "stack.sh"), "egress"],
+        ["bash", str(ROOT / "samples" / "temporal-run-task" / "stack.sh"), *command],
         env=env,
         capture_output=True,
         text=True,
     )
     assert run.returncode == 0, run.stdout + run.stderr
-    calls = state / "calls"
-    return calls.read_text().split() if calls.exists() else []
+    return run.stdout
+
+
+def _docker_state(tmp_path: Path) -> dict:
+    return json.loads((tmp_path / "state" / "state.json").read_text())
+
+
+def _set_docker_state(tmp_path: Path, change) -> None:
+    state = _docker_state(tmp_path)
+    change(state)
+    (tmp_path / "state" / "state.json").write_text(json.dumps(state))
 
 
 def test_start_egress_keeps_a_proxy_with_the_same_image_and_allowlist(tmp_path):
-    assert _egress(tmp_path, "sha256:a", "github.com:443") == ["rm", "run"]
-    assert _egress(tmp_path, "sha256:a", "github.com:443") == ["rm", "run"], "nothing replaced it"
+    _stack(tmp_path, "egress")
+    _stack(tmp_path, "egress")
+    assert _docker_state(tmp_path)["calls"] == [
+        "run mh-egress-proxy-next",
+        "rename mh-egress-proxy-next mh-egress-proxy",
+    ], "nothing replaced it"
 
 
-def test_start_egress_replaces_a_proxy_whose_allowlist_or_image_changed(tmp_path):
-    _egress(tmp_path, "sha256:a", "github.com:443,pypi.org:443")
-    assert _egress(tmp_path, "sha256:a", "github.com:443") == ["rm", "run", "rm", "run"]
-    assert _egress(tmp_path, "sha256:b", "github.com:443") == ["rm", "run", "rm", "run", "rm", "run"]
+def test_a_new_proxy_starts_beside_the_old_one_and_takes_its_name_on_every_run_network(tmp_path):
+    """Running sandboxes keep reaching the proxy at the name they were given, and the old proxy keeps its open
+    connections, so a replacement cuts no run."""
+    _stack(tmp_path, "egress", allow="github.com:443,pypi.org:443")
+    _set_docker_state(tmp_path, lambda s: s.update(networks=["mh-run-a", "mh-run-b"], calls=[]))
+    _stack(tmp_path, "egress")
+
+    calls = _docker_state(tmp_path)["calls"]
+    retired = next(c.split()[2] for c in calls if c.startswith("rename mh-egress-proxy "))
+    assert retired.startswith("mh-egress-proxy-retired-")
+    assert calls == [
+        "run mh-egress-proxy-next",
+        "connect mh-run-a mh-egress-proxy-next as mh-egress-proxy",
+        "connect mh-run-b mh-egress-proxy-next as mh-egress-proxy",
+        f"rename mh-egress-proxy {retired}",
+        "rename mh-egress-proxy-next mh-egress-proxy",
+        f"update --restart no {retired}",
+        f"kill --signal USR1 {retired}",
+        "connect mh-run-a mh-egress-proxy as mh-egress-proxy",
+        "connect mh-run-b mh-egress-proxy as mh-egress-proxy",
+    ], "nothing is removed: the old proxy runs on beside the new one, taking no new connection"
+    _stack(tmp_path, "egress", image_id="sha256:b")
+    assert (
+        sum(c.startswith("rename mh-egress-proxy mh-egress-proxy-retired-") for c in _docker_state(tmp_path)["calls"])
+        == 2
+    )
 
 
-def test_a_stopped_egress_proxy_starts_again_by_its_restart_policy(tmp_path):
-    _egress(tmp_path, "sha256:a", "github.com:443")
-    args = (tmp_path / "state" / "run_args").read_text().split()
-    assert args[args.index("--restart") + 1] == "unless-stopped"
+def test_a_proxy_from_before_retires_has_its_name_taken_and_is_sent_no_signal(tmp_path):
+    """The proxy running when this shipped had no alias and does not know SIGUSR1, whose default ends it."""
+    _stack(tmp_path, "egress", allow="pypi.org:443")
+    _set_docker_state(
+        tmp_path, lambda s: s["containers"]["mh-egress-proxy"]["labels"].pop("meta-harness.egress-retire")
+    )
+    _stack(tmp_path, "egress")
+
+    calls = _docker_state(tmp_path)["calls"]
+    assert any(c.startswith("update --restart no mh-egress-proxy-retired-") for c in calls)
+    assert not any(c.startswith("kill") for c in calls)
 
 
-def test_stop_egress_removes_the_proxy_so_a_stopped_local_stack_stays_stopped():
+def test_a_run_network_gone_during_the_replacement_does_not_stop_it(tmp_path):
+    """A run that ends takes its network away between the list and the connect."""
+    _stack(tmp_path, "egress", allow="pypi.org:443")
+    _set_docker_state(tmp_path, lambda s: s.update(networks=["mh-run-gone", "mh-run-a"], gone=["mh-run-gone"]))
+    _stack(tmp_path, "egress")
+
+    calls = _docker_state(tmp_path)["calls"]
+    assert "rename mh-egress-proxy-next mh-egress-proxy" in calls
+    assert "connect mh-run-a mh-egress-proxy as mh-egress-proxy" in calls
+
+
+def test_a_new_proxy_a_failed_start_left_is_retired_and_not_cut(tmp_path):
+    """It may already serve sandboxes on the networks it joined."""
+    _stack(tmp_path, "egress", allow="pypi.org:443")
+    _set_docker_state(
+        tmp_path,
+        lambda s: s["containers"].update(
+            {
+                "mh-egress-proxy-next": {
+                    "id": "stale",
+                    "labels": {"meta-harness.egress-retire": "usr1"},
+                    "running": True,
+                    "open": 1,
+                }
+            }
+        ),
+    )
+    _stack(tmp_path, "egress")
+
+    calls = _docker_state(tmp_path)["calls"]
+    assert "rm mh-egress-proxy-next" not in calls
+    stale = next(c.split()[2] for c in calls if c.startswith("rename mh-egress-proxy-next mh-egress-proxy-retired-"))
+    assert f"kill --signal USR1 {stale}" in calls
+
+
+def test_a_new_proxy_a_start_left_between_the_renames_takes_the_name(tmp_path):
+    """The start failed after it renamed the old proxy away: the new one is the only one serving sandboxes."""
+    _stack(tmp_path, "egress", allow="pypi.org:443")
+
+    def left_between(s):
+        s["containers"]["mh-egress-proxy-next"] = s["containers"].pop("mh-egress-proxy")
+
+    _set_docker_state(tmp_path, left_between)
+    _stack(tmp_path, "egress", allow="pypi.org:443")
+
+    calls = _docker_state(tmp_path)["calls"]
+    assert "rename mh-egress-proxy-next mh-egress-proxy" in calls
+    assert not any(c.startswith("kill") for c in calls), "no signal to the one serving"
+    assert "using the egress proxy already running" in _stack(tmp_path, "egress", allow="pypi.org:443")
+
+
+def test_a_proxy_retired_after_the_worker_started_stays_while_that_worker_runs(tmp_path):
+    """The worker reads the proxy's control address when it takes a run back: one retired after the worker
+    started may still be the one it reads through."""
+    _stack(tmp_path, "egress", allow="pypi.org:443")
+    _stack(tmp_path, "egress")
+    retired = next(n for n in _docker_state(tmp_path)["containers"] if "-retired-" in n)
+    since = int(retired.split("-retired-")[1].split("-")[0])
+
+    out = _stack(tmp_path, "egress-retire", "0", str(since))
+    assert f"kept the retired egress proxy {retired}" in out
+    assert retired in _docker_state(tmp_path)["containers"]
+
+    out = _stack(tmp_path, "egress-retire", "0", str(since + 1))
+    assert f"removed the retired egress proxy {retired}" in out
+
+
+def test_a_stopped_retired_proxy_is_removed_at_once(tmp_path):
+    """After a reboot a retired proxy stays stopped (its restart policy is off) and holds nothing."""
+    _stack(tmp_path, "egress", allow="pypi.org:443")
+    _stack(tmp_path, "egress")
+    retired = next(n for n in _docker_state(tmp_path)["containers"] if "-retired-" in n)
+    _set_docker_state(tmp_path, lambda s: s["containers"][retired].update(running=False, open=0))
+
+    assert f"removed the retired egress proxy {retired} (open connections: stopped)" in _stack(
+        tmp_path, "egress-retire"
+    )
+
+
+def test_a_retired_proxy_is_removed_once_its_connections_end(tmp_path):
+    _stack(tmp_path, "egress", allow="pypi.org:443")
+    _stack(tmp_path, "egress")
+    retired = next(n for n in _docker_state(tmp_path)["containers"] if "-retired-" in n)
+    _set_docker_state(tmp_path, lambda s: s["containers"][retired].update(open=2))
+
+    assert "1 retired egress proxies still have open connections" in _stack(tmp_path, "egress-retire")
+    assert retired in _docker_state(tmp_path)["containers"]
+
+    _set_docker_state(tmp_path, lambda s: s["containers"][retired].update(open=0))
+    assert f"removed the retired egress proxy {retired} (open connections: 0)" in _stack(tmp_path, "egress-retire")
+    assert list(_docker_state(tmp_path)["containers"]) == ["mh-egress-proxy"]
+
+
+def test_a_retired_proxy_still_busy_hours_later_is_removed_anyway(tmp_path):
+    _stack(tmp_path, "egress", allow="pypi.org:443")
+    _stack(tmp_path, "egress")
+    retired = next(n for n in _docker_state(tmp_path)["containers"] if "-retired-" in n)
+    since = int(retired.split("-retired-")[1].split("-")[0])
+    old = f"mh-egress-proxy-retired-{since - 21601}-7"
+    _set_docker_state(tmp_path, lambda s: s["containers"].update({old: {**s["containers"].pop(retired), "open": 3}}))
+
+    assert f"removed the retired egress proxy {old} (open connections: 3)" in _stack(tmp_path, "egress-retire")
+
+
+def test_a_stopped_egress_proxy_starts_again_by_its_restart_policy():
+    stack = (ROOT / "samples" / "temporal-run-task" / "stack.sh").read_text()
+    body = stack[stack.index("start_egress() {") :].split("\n}\n")[0]
+    assert "--restart unless-stopped" in body
+
+
+def test_stop_egress_removes_every_proxy_so_a_stopped_local_stack_stays_stopped():
     stack = (ROOT / "samples" / "temporal-run-task" / "stack.sh").read_text()
     body = stack[stack.index("stop_egress() {") :].split("\n}\n")[0]
-    assert 'docker rm --force "$EGRESS_PROXY"' in body
+    assert "proxies=$(egress_proxies)" in body and "docker rm --force $proxies" in body
 
 
 def test_the_gateway_restart_waits_for_running_calls_and_systemd_waits_longer():
