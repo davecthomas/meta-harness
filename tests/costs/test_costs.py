@@ -454,7 +454,7 @@ def test_a_named_export_without_the_deployments_project_stops_the_service_naming
     costs_api.check_settings()
 
 
-def test_a_missing_export_table_is_warned_of_once_an_hour_and_again_at_once_after_a_read(clean, monkeypatch, caplog):
+def test_a_missing_export_table_is_warned_of_once_a_day_and_again_at_once_after_a_read(clean, monkeypatch, caplog):
     asked: list[str] = []
     tables: list[str] = []
     real = cloud_source.harvest
@@ -478,14 +478,18 @@ def test_a_missing_export_table_is_warned_of_once_an_hour_and_again_at_once_afte
     for minutes in (0, 5, 10, 59):
         clock[0] = 1000.0 + minutes * 60
         assert harvest()["cloud"].startswith("failed: ")
-    assert warnings() == 1, "one warning within the hour"
+    assert warnings() == 1, "one warning within the day"
     with db.connect(autocommit=True) as conn:
         cloud = costs_api.sources(conn)["cloud"]
     assert "has no billing export table yet" in cloud["error"], "the panel still shows the last failed read and why"
 
     clock[0] = 1000.0 + 60 * 60
     harvest()
-    assert warnings() == 2, "a second once an hour has passed"
+    assert warnings() == 1, "an hour on, a setup step is still not repeated"
+
+    clock[0] = 1000.0 + costs_api.SETUP_WARNING_SECONDS
+    harvest()
+    assert warnings() == 2, "a day on, it is said again"
 
     tables[:] = ["gcp_billing_export_v1_ABC"]
     assert harvest()["cloud"] == 1
