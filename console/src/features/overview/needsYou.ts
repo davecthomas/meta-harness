@@ -1,7 +1,7 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect } from "react";
 import { api, type Goal, type Task } from "../../api";
 import { call } from "../../client";
-import { errorText } from "../../components/ReadFailed";
+import { forget, put, readNow, shown, useData } from "../../data";
 import { needLink, type Need } from "../goals/needActions";
 
 // What needs the operator, as one list with one count, decided in one place: the planner's GET /v1/needs
@@ -112,55 +112,28 @@ export function needsYouNote(items: NeedsYouItem[] | null): string {
   return `${[...counts].map(([action, n]) => `${n} to ${action.charAt(0).toLowerCase()}${action.slice(1)}`).join(", ")}.`;
 }
 
-// The one copy of the list every page shares: read once, kept here, and told to whoever is showing it.
+// The one copy of the list every page shares (data.ts): read once, and told to whoever is showing it.
 // items: what needs the operator. waiting: what would, were an outside system not holding it.
 // informs: what Muxxy did on its own, for a sysadmin, which asks nothing.
-type Held = { items: NeedsYouItem[] | null; waiting: NeedsYouItem[]; informs: InformItem[]; error: string | null };
-let held: Held = { items: null, waiting: [], informs: [], error: null };
-const watching = new Set<() => void>();
-let timer: ReturnType<typeof setInterval> | undefined;
-let reading: Promise<void> | null = null;
+type Held = { items: NeedsYouItem[]; waiting: NeedsYouItem[]; informs: InformItem[] };
+const NEEDS = "needs";
 
-async function read(): Promise<void> {
-  try {
-    // The planner serves what needs the operator and, apart, what an outside system holds (needs.py): the
-    // console sorts nothing itself.
-    const [found, tasks, goals] = await Promise.all([
-      call<{ needs: ServerNeed[]; waiting?: ServerNeed[]; informs?: InformItem[] }>("/v1/needs"),
-      // Only for what a row draws: a failed read of either leaves the rows plainer, not missing.
-      api.tasks({ hasIt: "operator" }, 0, MOST).then((page) => page.items, () => [] as Task[]),
-      api.goals(NEEDS_YOU_GOALS, 0, MOST).then((page) => page.items, () => [] as Goal[]),
-    ]);
-    held = { items: needsYouItems(found.needs, tasks ?? [], goals), waiting: needsYouItems(found.waiting ?? [], tasks ?? [], goals), informs: unread(found.informs ?? []), error: null };
-  } catch (err) {
-    // The list it had stays, with why it could not be read: an empty list must mean nothing needs the operator.
-    held = { ...held, error: errorText(err) };
-  }
-  for (const tell of watching) tell();
+async function read(): Promise<Held> {
+  // The planner serves what needs the operator and, apart, what an outside system holds (needs.py): the
+  // console sorts nothing itself.
+  const [found, tasks, goals] = await Promise.all([
+    call<{ needs: ServerNeed[]; waiting?: ServerNeed[]; informs?: InformItem[] }>("/v1/needs"),
+    // Only for what a row draws: a failed read of either leaves the rows plainer, not missing.
+    api.tasks({ hasIt: "operator" }, 0, MOST).then((page) => page.items, () => [] as Task[]),
+    api.goals(NEEDS_YOU_GOALS, 0, MOST).then((page) => page.items, () => [] as Goal[]),
+  ]);
+  return { items: needsYouItems(found.needs, tasks ?? [], goals), waiting: needsYouItems(found.waiting ?? [], tasks ?? [], goals), informs: unread(found.informs ?? []) };
 }
 
 // Reads the list again now, for every page showing it. Called after anything the operator does that can
 // change what needs them, so each place that shows it changes at once and together.
 export function reloadNeeds(): Promise<void> {
-  reading ??= read().finally(() => {
-    reading = null;
-  });
-  return reading;
-}
-
-function watch(tell: () => void): () => void {
-  watching.add(tell);
-  if (watching.size === 1) {
-    void reloadNeeds();
-    timer = setInterval(() => void reloadNeeds(), NEEDS_YOU_POLL_MS);
-  }
-  return () => {
-    watching.delete(tell);
-    if (!watching.size) {
-      clearInterval(timer);
-      timer = undefined;
-    }
-  };
+  return readNow(NEEDS, read);
 }
 
 // Marks informing items read, so they leave the Inbox: at once here, and for good once the planner keeps it.
@@ -178,8 +151,8 @@ function unread(served: InformItem[]): InformItem[] {
 export async function readInforms(keys: string[]): Promise<void> {
   if (!keys.length) return;
   for (const key of keys) readHere.add(key);
-  held = { ...held, informs: held.informs.filter((i) => !readHere.has(i.key)) };
-  for (const tell of watching) tell();
+  const held = shown<Held>(NEEDS);
+  if (held) put(NEEDS, { ...held, informs: held.informs.filter((i) => !readHere.has(i.key)) });
   try {
     await call("/v1/sysadmin/informs/read", { method: "POST", body: JSON.stringify({ keys }) });
   } catch {
@@ -187,24 +160,24 @@ export async function readInforms(keys: string[]): Promise<void> {
     for (const key of keys) readHere.delete(key);
   }
   // A read begun before the write would list them again: the one that counts starts after it.
-  if (reading) await reading;
+  await reloadNeeds();
   await reloadNeeds();
 }
 
 // Forgets the list: for tests, so one test's list is not the next one's.
 export function forgetNeeds(): void {
-  held = { items: null, waiting: [], informs: [], error: null };
+  forget();
   readHere.clear();
 }
 
-// The list as it is now: the one shared copy, read again every NEEDS_YOU_POLL_MS and whenever `refresh`
-// changes. A read that fails keeps the list it had and says why.
+// The list as it is now: the one shared copy, read again every NEEDS_YOU_POLL_MS, in view or not, since a new
+// item notifies the person, and whenever `refresh` changes. A read that fails keeps the list it had and says why.
 export function useNeedsYou(refresh = 0): { items: NeedsYouItem[] | null; waiting: NeedsYouItem[]; informs: InformItem[]; error: string | null; reload: () => void } {
-  const now = useSyncExternalStore(watch, () => held);
+  const now = useData(NEEDS, read, NEEDS_YOU_POLL_MS, true);
   useEffect(() => {
     if (refresh) void reloadNeeds();
   }, [refresh]);
-  return { items: now.items, waiting: now.waiting, informs: now.informs, error: now.error, reload: () => void reloadNeeds() };
+  return { items: now.data?.items ?? null, waiting: now.data?.waiting ?? [], informs: now.data?.informs ?? [], error: now.error, reload: () => void reloadNeeds() };
 }
 
 // The outside system that holds what a need is about, for a page that got the need another way (a goal's own

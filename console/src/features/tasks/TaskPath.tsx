@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useMediaQuery } from "@mantine/hooks";
 import { Anchor, Badge, Box, Button, Group, Paper, SegmentedControl, Stack, Text, Tooltip, UnstyledButton } from "@mantine/core";
 import { StepList, summary } from "./StepList";
 import { IconArrowBackUp, IconNote } from "@tabler/icons-react";
 import { boxKind, KIND_COLORS, KIND_ICONS } from "./kinds";
+import { useNow } from "../../clock";
 import type { MhEvent, PullChecks, TaskStanding } from "../../api";
 import { Said } from "../../components/Said";
 import { usd } from "../../money";
@@ -151,12 +152,7 @@ export function waitsForChecks(step: Step | undefined): boolean {
 export function NowLine({ events, checks, compact }: { events: MhEvent[]; checks?: PullChecks | null; compact?: boolean }) {
   const step = useMemo(() => steps(events).at(-1), [events]);
   const going = !!step && !step.end;
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!going) return;
-    const timer = setInterval(() => setNow(Date.now()), TICK_MS);
-    return () => clearInterval(timer);
-  }, [going]);
+  const now = useNow(going, TICK_MS);
   if (!step || !going) return null;
   const progress = waitsForChecks(step) && checks ? checksLine(checks, now) : "";
   if (compact) {
@@ -215,13 +211,8 @@ export function TaskPath(props: { waits?: { title: string; detail: string; parke
   };
   // Steps still going show their time so far, counted by the second, so the page is seen to be alive while a
   // run or a wait goes on. Nothing is read from the service for it.
-  const [now, setNow] = useState(() => Date.now());
   const going = path.some((s) => !s.end);
-  useEffect(() => {
-    if (!going) return;
-    const timer = setInterval(() => setNow(Date.now()), TICK_MS);
-    return () => clearInterval(timer);
-  }, [going]);
+  const now = useNow(going, TICK_MS);
   if (!path.length) return <Text size="sm" c="dimmed">Nothing yet: the task hasn't started. Each step shows here as it happens.</Text>;
   const sum = totals(path, now);
   // Each figure is cut to the unit span() shows for the total (seconds, minutes from an hour, hours from a day),

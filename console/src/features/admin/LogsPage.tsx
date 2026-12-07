@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useReread } from "../../data";
 import { useSearchParams } from "react-router-dom";
 import { Badge, Box, Button, Code, Group, Modal, ScrollArea, Select, Switch, Table, Text, TextInput } from "@mantine/core";
 import { api, type LogEntry } from "../../api";
@@ -149,11 +150,7 @@ export function LogsPage() {
     return () => clearTimeout(wait);
   }, [first]);
 
-  useEffect(() => {
-    if (!follow) return;
-    const timer = setInterval(() => void newest(), FOLLOW_MS);
-    return () => clearInterval(timer);
-  }, [follow, newest]);
+  useReread(() => void newest(), FOLLOW_MS, follow, true);
 
   const entries = shown?.entries ?? [];
   const height = list.current?.clientHeight || VIEW;

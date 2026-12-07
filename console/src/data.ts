@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useId, useRef, useSyncExternalStore } from "react";
 import { errorText } from "./components/ReadFailed";
 
 // How a page loads what it shows (docs/specs/service-classes/12-console-loading.md).
@@ -26,6 +26,10 @@ interface Kept {
   reading: Promise<void> | null;
   timer: ReturnType<typeof setInterval> | undefined;
   every: number;
+  // The pace each page showing this asked for. The fastest is the one kept.
+  paces: Map<string, number>;
+  // Whether it is read while the tab is out of view too: for what the person is notified of.
+  always: boolean;
   subscribe?: (tell: () => void) => () => void;
 }
 
@@ -35,7 +39,7 @@ const NOTHING: Data<unknown> = { data: null, error: null, loading: true, readAt:
 function entry(key: string, load: () => Promise<unknown>): Kept {
   let found = kept.get(key);
   if (!found) {
-    found = { shown: NOTHING, load, watching: new Set(), reading: null, timer: undefined, every: 0 };
+    found = { shown: NOTHING, load, watching: new Set(), reading: null, timer: undefined, every: 0, paces: new Map(), always: false };
     kept.set(key, found);
   }
   found.load = load;
@@ -67,6 +71,12 @@ export function changed(key: string): Promise<void> {
   return Promise.all(reads).then(() => undefined);
 }
 
+// Reads `key` now with `load`, whether or not a page shows it yet: for a list a change must refresh before the
+// page that shows it is drawn. Two calls at once make one read.
+export function readNow<T>(key: string, load: () => Promise<T>): Promise<void> {
+  return read(entry(key, load));
+}
+
 // Shows `data` as what `key` holds, for every page showing it: a change's own answer is the newest reading,
 // so no second read is needed after it.
 export function put<T>(key: string, data: T): void {
@@ -83,8 +93,7 @@ function subscribe(found: Kept): (tell: () => void) => () => void {
     found.watching.add(tell);
     if (found.watching.size === 1) {
       void read(found);
-      // A tab out of view is not kept current: it reads again the moment it is looked at (below).
-      if (found.every > 0) found.timer = setInterval(() => void (document.hidden || read(found)), found.every);
+      retime(found);
     }
     return () => {
       found.watching.delete(tell);
@@ -97,13 +106,62 @@ function subscribe(found: Kept): (tell: () => void) => () => void {
   return found.subscribe;
 }
 
+// Reads on the fastest pace any page showing the data asks for now, and on none when none asks for one.
+function retime(found: Kept): void {
+  const every = Math.min(...[...found.paces.values()].filter((pace) => pace > 0), Infinity);
+  const next = Number.isFinite(every) ? every : 0;
+  if (next === found.every && (found.timer !== undefined || !next)) return;
+  found.every = next;
+  if (found.timer !== undefined) clearInterval(found.timer);
+  found.timer = undefined;
+  // A tab out of view is not kept current: it reads again the moment it is looked at (below).
+  if (next > 0 && found.watching.size) found.timer = setInterval(() => void ((document.hidden && !found.always) || read(found)), next);
+}
+
+const NOT_ASKED: Data<unknown> = { data: null, error: null, loading: false, readAt: null };
+const idle = (): (() => void) => () => undefined;
+
 // The data named `key`, read with `load` when the first page shows it, and again every `every` milliseconds
 // while any page does (0: only when `changed` says so). Pages asking for one key at different paces get the
-// fastest.
-export function useData<T>(key: string, load: () => Promise<T>, every = 0): Data<T> {
-  const found = entry(key, load);
-  if (every > 0 && (!found.every || every < found.every)) found.every = every;
-  return useSyncExternalStore(subscribe(found), () => found.shown) as Data<T>;
+// fastest, and a page may change its pace as what it shows changes. A null key reads nothing: for data a page
+// shows only some of the time. always: read while the tab is out of view too, for what the person is notified of.
+export function useData<T>(key: string | null, load: () => Promise<T>, every = 0, always = false): Data<T> {
+  const id = useId();
+  const found = key === null ? null : entry(key, load);
+  if (found && always) found.always = true;
+  useEffect(() => {
+    if (!found) return;
+    found.paces.set(id, every);
+    retime(found);
+    return () => {
+      found.paces.delete(id);
+      retime(found);
+    };
+  }, [found, id, every]);
+  return useSyncExternalStore(found ? subscribe(found) : idle, () => (found ? found.shown : NOT_ASKED)) as Data<T>;
+}
+
+// What `key` holds now, or null before its first read: for a change that shows its own result at once (`put`).
+export function shown<T>(key: string): T | null {
+  return (kept.get(key)?.shown.data as T | undefined) ?? null;
+}
+
+// Runs `reread` every `every` milliseconds while `going`, and when the tab comes back into view: for a page
+// whose read is bound up with what the person is doing on it (a page of a list, an approval under way), which
+// keeps its own copy. A tab out of view is left alone unless `always`. Everything else reads with useData.
+export function useReread(reread: () => void, every: number, going = true, always = false): void {
+  const latest = useRef(reread);
+  latest.current = reread;
+  useEffect(() => {
+    if (!going || every <= 0) return;
+    const again = () => void ((document.hidden && !always) || latest.current());
+    const timer = setInterval(again, every);
+    document.addEventListener("visibilitychange", again);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", again);
+    };
+  }, [going, every, always]);
 }
 
 // Everything shown reads again the moment anything in the work changes (goals/goalSync.ts), so every page moves

@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { Anchor, Badge, Group, Stack, Table, Text } from "@mantine/core";
 import { api, type PullCheck, type PullChecks } from "../../api";
-import { ReadFailed, errorText } from "../../components/ReadFailed";
+import { ReadFailed } from "../../components/ReadFailed";
+import { changed, useData } from "../../data";
+import { useNow } from "../../clock";
 import { DataTable, Empty } from "../../components/ui";
 import { span } from "./path";
 import { WaitsOnOutside } from "../../components/Outside";
@@ -45,35 +47,14 @@ export function checksLine(checks: PullChecks | null, now: number): string {
 // nothing is read (the task has no pull request, or nobody is looking). again: read once more when it changes,
 // such as when the task records a step.
 export function useChecks(taskId: string, active: boolean, again?: unknown): { checks: PullChecks | null; error: string | null } {
-  const [checks, setChecks] = useState<PullChecks | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const key = active ? `checks:${taskId}` : null;
+  const [pace, setPace] = useState(GOING_MS);
+  const { data: checks, error } = useData(key, () => api.pullChecks(taskId), pace);
   const going = !checks || checks.state === "pending" || checks.state === "none";
+  useEffect(() => setPace(going ? GOING_MS : ENDED_MS), [going]);
   useEffect(() => {
-    if (!active) return;
-    let stale = false;
-    // A hidden page is not kept current, but it is read once, and again the moment it is looked at: a tab
-    // opened in the background shows its checks when it is first seen.
-    const read = (first = false) => {
-      if (document.hidden && !first) return;
-      api.pullChecks(taskId).then(
-        (found) => {
-          if (stale) return;
-          setChecks(found);
-          setError(null);
-        },
-        (err) => !stale && setError(errorText(err)),
-      );
-    };
-    read(true);
-    const timer = setInterval(read, going ? GOING_MS : ENDED_MS);
-    const seen = () => read();
-    document.addEventListener("visibilitychange", seen);
-    return () => {
-      stale = true;
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", seen);
-    };
-  }, [taskId, active, going, again]);
+    if (key) void changed(key);
+  }, [key, again]);
   return { checks, error };
 }
 
@@ -89,13 +70,8 @@ function StateBadge({ check, held }: { check: PullCheck; held: boolean }) {
 // A task's Checks tab: each of the code host's checks on the commit the task waits on, as it runs.
 // system: the outside system that holds the task, when one does.
 export function Checks({ checks, error, system = null }: { checks: PullChecks | null; error: string | null; system?: string | null }) {
-  const [now, setNow] = useState(() => Date.now());
   const going = !!checks && checks.checks.some((c) => !ended(c));
-  useEffect(() => {
-    if (!going) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [going]);
+  const now = useNow(going);
   if (!checks) return error ? <ReadFailed what="this task's checks" error={error} retries="It is read again every few seconds." /> : <Empty>Reading the checks…</Empty>;
   const where = checks.of === "merge" ? "the merge commit" : `pull request #${checks.number}'s newest commit`;
   return (

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useData } from "../../data";
 import { Alert, Button, Group, Paper, Stack, Text } from "@mantine/core";
 import { IconEye } from "@tabler/icons-react";
 import { Link, useNavigate } from "react-router-dom";
@@ -46,31 +46,20 @@ export const reviewLink = (taskId: string) => `/tasks/${taskId}?tab=changes`;
 
 // The reviews running now across every task, each with its task, reread every few seconds.
 export function useReviewsInProgress(): { review: ReviewRun; task: Task }[] {
-  const [found, setFound] = useState<{ review: ReviewRun; task: Task }[]>([]);
-  useEffect(() => {
-    let live = true;
-    const load = async () => {
-      try {
-        const [events, running] = await Promise.all([
-          api.recentEvents(["run_prompt", "attempt_finished"], RECENT_EVENTS),
-          api.tasks({ statuses: ["running"] }, 0, 200),
-        ]);
-        const tasks = new Map(running.items.map((t) => [t.id, t]));
-        // Only a task still running: one canceled in the middle of its review recorded no end.
-        const reviews = reviewsInProgress(events).flatMap((review) => (tasks.has(review.task_id) ? [{ review, task: tasks.get(review.task_id)! }] : []));
-        if (live) setFound(reviews);
-      } catch {
-        // The panel is a convenience: each task's page says the same.
-      }
-    };
-    void load();
-    const timer = setInterval(() => void load(), POLL_MS);
-    return () => {
-      live = false;
-      clearInterval(timer);
-    };
-  }, []);
-  return found;
+  // A failed read keeps what was shown. The panel is a convenience: each task's page says the same.
+  return useData("reviews-in-progress", readReviews, POLL_MS).data ?? NO_REVIEWS;
+}
+
+const NO_REVIEWS: { review: ReviewRun; task: Task }[] = [];
+
+async function readReviews(): Promise<{ review: ReviewRun; task: Task }[]> {
+  const [events, running] = await Promise.all([
+    api.recentEvents(["run_prompt", "attempt_finished"], RECENT_EVENTS),
+    api.tasks({ statuses: ["running"] }, 0, 200),
+  ]);
+  const tasks = new Map(running.items.map((t) => [t.id, t]));
+  // Only a task still running: one canceled in the middle of its review recorded no end.
+  return reviewsInProgress(events).flatMap((review) => (tasks.has(review.task_id) ? [{ review, task: tasks.get(review.task_id)! }] : []));
 }
 
 // On the Overview, above everything that waits: each pull request an agent is reviewing now.

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useReread } from "../data";
 import { Text } from "@mantine/core";
 import { useLocation } from "react-router-dom";
 import { api } from "../api";
@@ -71,8 +72,8 @@ export function NewVersion() {
     return () => clearTimeout(timer);
   }, []);
 
-  useEffect(() => {
-    const look = () =>
+  const look = useCallback(
+    () =>
       api.version().then(
         (running) => {
           if (!running.commit) return;
@@ -80,35 +81,21 @@ export function NewVersion() {
           else if (running.commit !== loaded.current) setNewer(running.version ?? "");
         },
         () => undefined,
-      );
-    void look();
-    const timer = setInterval(() => void look(), EVERY_MS);
-    const shown = () => {
-      if (!document.hidden) void look();
-    };
-    document.addEventListener("visibilitychange", shown);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", shown);
-    };
-  }, []);
+      ),
+    [],
+  );
+  useEffect(() => void look(), [look]);
+  // In view or not, as before: a tab left open learns of the new version and loads it when it is next seen.
+  useReread(() => void look(), EVERY_MS, true, true);
 
   // The new console loads by itself, with nothing to press, as soon as loading it would cost the operator
   // nothing: no unsaved edit, no field being typed in, no dialog open. Until then it looks again every few
   // seconds, and when the tab is shown again or the operator moves to another page.
-  useEffect(() => {
-    if (newer === null) return;
-    const go = () => {
-      if (!document.hidden && !busy()) reloadBySelf(newer);
-    };
-    go();
-    const timer = setInterval(go, RETRY_MS);
-    document.addEventListener("visibilitychange", go);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", go);
-    };
-  }, [newer, where.key]);
+  const go = useCallback(() => {
+    if (newer !== null && !document.hidden && !busy()) reloadBySelf(newer);
+  }, [newer]);
+  useEffect(go, [go, where.key]);
+  useReread(go, RETRY_MS, newer !== null);
 
   if (!updated) return null;
   return (

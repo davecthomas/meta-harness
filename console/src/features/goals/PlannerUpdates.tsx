@@ -1,6 +1,7 @@
 import { Details, Said } from "../../components/Said";
 import { errorText } from "../../components/ReadFailed";
 import { useCallback, useEffect, useState } from "react";
+import { useReread } from "../../data";
 import { Link } from "react-router-dom";
 import type { Served } from "../../said";
 import { Alert, Anchor, Badge, Button, Collapse, Group, Loader, Paper, Stack, Text, Timeline } from "@mantine/core";
@@ -134,22 +135,16 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
   // Read again the moment the goal changes, with the rest of its page (goalSync.ts).
   useGoalChanged(goalId, () => void load());
 
-  useEffect(() => {
-    void load();
-    if (!open) return;
-    const refresh = () => {
-      if (document.hidden) return;
+  useEffect(() => void load(), [load, open]);
+  // A tab that was out of view reads the latest as soon as it is looked at again.
+  useReread(
+    () => {
       void load();
       setNow(Date.now());
-    };
-    const timer = setInterval(refresh, REFRESH_MS);
-    // A tab that was out of view reads the latest as soon as it is looked at again.
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, [load, open]);
+    },
+    REFRESH_MS,
+    open,
+  );
 
   async function ask() {
     setAsking(true);

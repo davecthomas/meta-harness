@@ -190,8 +190,9 @@ from colliding:
   choices (for a tracker, the adapter's `choices`).
 - A page loads what it shows with `useData(key, load, every)` (`console/src/data.ts`): every page showing a key
   shares one copy and one read, a failed read keeps what was shown and gives the reason, and `changed(key)` reads
-  it again for all of them after anything that can change it. No page writes its own timer for this;
-  `console/src/data.test.tsx` lists the files still to move, and the list only shrinks.
+  it again for all of them after anything that can change it. A page whose read is bound up with what the person
+  is doing on it keeps its own copy and repeats the read with `useReread`, and a line that counts time uses
+  `useNow` (`console/src/clock.ts`). No page calls `setInterval`: `console/src/data.test.tsx` fails one that does.
 - What needs the operator is decided in one place, `src/meta_harness/planner/needs.py`
   (through `planner/actions.py`), and served as `GET /v1/needs`. Every page that
   lists it, counts it or offers a button for it reads that list through
