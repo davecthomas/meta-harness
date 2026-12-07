@@ -44,13 +44,15 @@ test("a card shows its size once Muxxy sizes the task, and the plan's link once 
   expect(screen.queryByRole("link", { name: "Open the plan" })).toBeNull();
 });
 
-test("once the plan is saved, a card takes the words the writing pass gave its task, and the board links to the plan", async () => {
+test("once the plan is saved, a card takes the words and size it was saved with, and the board links to the plan", async () => {
   vi.stubGlobal("fetch", () =>
-    Promise.resolve(new Response(JSON.stringify({ goal_id: "g-1", status: "planning", planning_task_id: null, plan: { version: 1, drafts: [{ draft_id: "store", title: "Store each export" }] } }), { status: 200, headers: { "Content-Type": "application/json" } })),
+    Promise.resolve(new Response(JSON.stringify({ goal_id: "g-1", plan: { version: 1, drafts: [{ draft_id: "store", title: "Store each export", size: "small" }] } }), { status: 200, headers: { "Content-Type": "application/json" } })),
   );
   board([draft("store", "Store the exports"), ev("plan_saved", { goal_id: "g-1", version: 1, drafts: 1, invalid: [] }), ev("plan_summarized", { summary: "One task reaches it.", gaps: ["No UI"] })]);
 
   expect(await screen.findByText("Store each export")).toBeTruthy();
+  // Kept from an earlier version, a task is not sized again: its size is the one the version was saved with.
+  expect(screen.getByTestId("draft-size").textContent).toBe("· small");
   expect(screen.getByRole("link", { name: "Open the plan" }).getAttribute("href")).toBe("/goals/g-1?tab=plan");
   expect(screen.getByTestId("planning-summary").textContent).toContain("No UI");
 });

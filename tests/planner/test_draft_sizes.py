@@ -281,3 +281,17 @@ def test_the_planners_work_after_a_run_names_the_planning_task_so_its_page_shows
     after = [e for e in events.stored.values() if e["event_type"] in ("issue_sized", "writing_checked", "plan_saved")]
     assert {e["event_type"] for e in after} >= {"issue_sized", "plan_saved"}
     assert all(e.get("task_id") == task["id"] for e in after), [(e["event_type"], e.get("task_id")) for e in after]
+
+
+def test_a_saved_version_is_read_whole_with_its_tasks_sizes_and_starts_no_collecting(world):
+    """A planning task's page reads the version its run made: the goal's newest plan may be a later one."""
+    client, events, tasks, sizer = world
+    goal = _feature(client)
+    sizer.large = {"Build api"}
+    _ends(client, events, tasks, goal, [draft("store"), draft("api", ("store",))])
+
+    read = client.get(f"/v1/goals/{goal['id']}/plan/versions/1", headers=OPERATOR)
+    assert read.status_code == 200
+    assert {d["draft_id"]: d.get("size") for d in read.json()["plan"]["drafts"]} == {"store": "small", "api": "large"}
+    missing = client.get(f"/v1/goals/{goal['id']}/plan/versions/9", headers=OPERATOR)
+    assert missing.status_code == 404 and "version 9" in missing.json()["detail"]

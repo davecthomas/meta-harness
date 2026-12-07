@@ -426,3 +426,35 @@ test("a planning task's steps show its run's work and the planner's after it, wi
   expect(after[2].url).toBe("/goals/g-1?tab=plan");
   expect(linkLabel(after[2])).toBe("Open the plan");
 });
+
+test("while a planning run drafts, its run stays open under its own steps, and what happens to it is noted on the run", () => {
+  const R = { run_id: "t:run-2" };
+  const path = steps([
+    ...START(),
+    ev("run_prompt", { kind: "task", run_id: "t:run-2" }, 0, R),
+    ev("issue_drafted", { draft_id: "store", title: "Store the exports", repo: "o/web" }, 20, R),
+    ev("task_cancel_requested", { reason: "wrong goal" }, 5, { actor: "dave" }),
+  ]);
+  const run = path.find((s) => s.runId === "t:run-2")!;
+  expect(run.end).toBeNull();
+  expect(run.notes).toEqual(["Cancel requested by dave: wrong goal"]);
+  expect(path.at(-1)).toMatchObject({ title: "Drafted a task", notes: [] });
+  // The path's clock runs on while the run does.
+  expect(totals(path, clock + 60_000).elapsed).toBeGreaterThan(totals(path, clock).elapsed);
+});
+
+test("a run's sizing counts only the tasks it drafted, each once", () => {
+  const R = { run_id: "t:run-3" };
+  const path = steps([
+    ...START(),
+    ev("run_prompt", { kind: "task", run_id: "t:run-3" }, 0, R),
+    ev("issue_drafted", { draft_id: "api", title: "Serve the exports", repo: "o/web" }, 20, R),
+    ev("issue_drafted", { draft_id: "ui", title: "Show the exports", repo: "o/web" }, 20, R),
+    ev("task_status_changed", { from: "running", to: "closed" }, 1),
+    // A task kept from the version it revised, sized again after a restart: not this run's.
+    ev("issue_sized", { ref: "draft:g-1:store", size: "large", usd_cost: "0.001" }, 5, { actor: "planner" }),
+    ev("issue_sized", { ref: "draft:g-1:api", size: "large", usd_cost: "0.001" }, 5, { actor: "planner" }),
+    ev("issue_sized", { ref: "draft:g-1:api", size: "large", usd_cost: "0.001" }, 5, { actor: "planner" }),
+  ]);
+  expect(path.at(-1)).toMatchObject({ title: "Sizing the tasks", detail: "1 of 2 tasks sized, 1 too large", end: null });
+});

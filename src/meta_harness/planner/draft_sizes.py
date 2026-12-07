@@ -151,7 +151,10 @@ async def findings(
                 actor="planner",
                 task_id=task_id,
                 tags={"goal_id": goal["id"]},
-                event_id=stable_event_id("issue_sized", issue.ref, goal["id"], str(len(issue.body)), sized.size),
+                # Once for each planning task: a later run's sizing of the same task is that run's to show.
+                event_id=stable_event_id(
+                    "issue_sized", issue.ref, goal["id"], str(len(issue.body)), sized.size, task_id or ""
+                ),
             )
         # What a task lacks stops it only in a goal that is strict about its issues, as it does an issue the
         # sweep takes in. Too large stops it in any goal.

@@ -227,7 +227,10 @@ export function steps(events: MhEvent[]): Step[] {
     return made;
   };
   const note = (text: string): void => {
-    out.at(-1)?.notes.push(text);
+    // While a planning run drafts, its own steps follow its run's box: what happens to the run is noted on the run.
+    const last = out.at(-1);
+    const target = last?.kind === "planning" && last.column === 1 ? ([...out].reverse().find((s) => s.runId && !s.end) ?? last) : last;
+    target?.notes.push(text);
   };
   // Each merge commit's checks step, by the merge commit: the release it shipped in is drawn right after it.
   const checked = new Map<string, Step>();
@@ -236,8 +239,8 @@ export function steps(events: MhEvent[]): Step[] {
   const looked = new Map<string, { files: number; searches: number; drafted: boolean }>();
   const draftIds = new Set<string>();
   let sizing = null as Step | null;
-  let sized = 0;
-  let large = 0;
+  // The size each of the run's own tasks was given: a task kept from an earlier version is not the run's.
+  const sizes = new Map<string, string>();
   let sizedAt = "";
   const sizingDone = (time: string) => {
     if (sizing && !sizing.end) sizing.end = sizedAt || time;
@@ -481,14 +484,15 @@ export function steps(events: MhEvent[]): Step[] {
       }
       case "issue_sized": {
         // Muxxy sizing the tasks the run drafted, once the run ended: one step, counting as it goes.
-        if (!sizedDraft(p.ref)) break;
+        const id = sizedDraft(p.ref);
+        if (!id) break;
         if (!sizing) sizing = add({ key: `sizing-${e.position}`, kind: "planning", column: 4, title: "Sizing the tasks", detail: "", tone: "plain", start: lastEnd(time), end: null, usd: 0 });
-        sized += 1;
-        if (p.size === "large") large += 1;
-        sizedAt = time;
         sizing.usd = (sizing.usd ?? 0) + Number(p.usd_cost ?? 0);
-        sizing.detail = sizedWords(sized, draftIds.size, large);
-        if (draftIds.size && sized >= draftIds.size) sizing.end = time;
+        sizedAt = time;
+        if (draftIds.has(id)) sizes.set(id, String(p.size ?? ""));
+        const large = [...sizes.values()].filter((size) => size === "large").length;
+        sizing.detail = sizedWords(sizes.size, draftIds.size, large);
+        if (draftIds.size && sizes.size >= draftIds.size) sizing.end = time;
         break;
       }
       case "plan_saved": {
@@ -541,9 +545,11 @@ export function steps(events: MhEvent[]): Step[] {
         break;
     }
   }
-  // A run nothing ended is still going only when it is the newest thing on the path.
+  // A run nothing ended is still going only when it is the newest thing on the path, or when only its own planning
+  // steps (what it read, each task it drafted, its summary) follow it.
   out.forEach((step, i) => {
-    if (!step.end && i < out.length - 1) step.end = out[i + 1].start;
+    const own = step.runId && out.slice(i + 1).every((s) => s.kind === "planning" && s.column === 1);
+    if (!step.end && i < out.length - 1 && !own) step.end = out[i + 1].start;
   });
   const folded = fold(out);
   out.length = 0;
@@ -619,7 +625,8 @@ const WAITS: StepKind[] = ["wait", "parked", "checks", "merge_checks"];
 export function totals(path: Step[], now = Date.now()): { elapsed: number; waited: number; worked: number; checks: number; usd: number; runs: number; rounds: number } {
   const first = path[0];
   const last = path.at(-1);
-  const until = last ? (!last.end ? now : Date.parse(last.end ?? last.start)) : now;
+  // A step still going, the newest or a planning run under its own steps, counts up to now.
+  const until = last ? (path.some((s) => !s.end) ? now : Date.parse(last.end ?? last.start)) : now;
   const elapsed = first ? until - Date.parse(first.start) : 0;
   const waited = path.filter((s) => WAITS.includes(s.kind)).reduce((sum, s) => sum + took(s, now), 0);
   return {

@@ -11,7 +11,7 @@
 Registered by the planner service's create_app, which hands over what the routes share with the rest.
 """
 
-from meta_harness import errors
+from meta_harness import errors, inbound
 from meta_harness import passes
 import asyncio
 import logging
@@ -266,6 +266,16 @@ def register(
         goal = load(goal_id)
         with db.session(autocommit=True) as conn:
             return {"goal_id": goal["id"], "versions": plan_view.versions(conn, goal["id"])}
+
+    @app.get("/v1/goals/{goal_id}/plan/versions/{version}")
+    def plan_version(goal_id: str, version: int, who: str = Depends(operator)) -> dict:
+        """One version of the plan as Muxxy saved it: each task with the words and the size it was saved with. A
+        planning task's page reads the version its run made, which a later version does not replace, and reading
+        it starts no collecting."""
+        goal = load(goal_id)
+        with db.session(autocommit=True) as conn:
+            plan = plans.at(conn, goal["id"], version)
+        return {"goal_id": goal["id"], "plan": inbound.found(plan, f"version {version} of this goal's plan")}
 
     @app.get("/v1/goals/{goal_id}/plan")
     async def read_plan(goal_id: str, who: str = Depends(operator)) -> dict:

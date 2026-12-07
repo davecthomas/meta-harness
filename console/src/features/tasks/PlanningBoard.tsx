@@ -13,11 +13,10 @@ export function PlanningBoard({ events }: { events: MhEvent[] }) {
   const cards = drafted(events);
   const summary = summarized(events);
   const plan = saved(events);
-  // The words the writing pass gave each task are in the plan Muxxy saved from this run.
-  const words = useData(plan ? `planning-board:${plan.goalId}:${plan.version}` : null, () => api.goalPlan(plan!.goalId)).data;
-  const written = new Map(
-    words?.plan && words.plan.version === plan?.version ? words.plan.drafts.map((d) => [d.draft_id, d.title] as const) : [],
-  );
+  // The words the writing pass gave each task, and every task's size, are in the version Muxxy saved from this run:
+  // a task it kept from an earlier run keeps its size there without being sized again.
+  const version = useData(plan ? `plan-version:${plan.goalId}:${plan.version}` : null, () => api.goalPlanVersion(plan!.goalId, plan!.version)).data;
+  const kept = new Map((version?.plan.drafts ?? []).map((d) => [d.draft_id, d] as const));
   if (!cards.length && !summary) return null;
   return (
     <Stack gap="xs" mb="md" data-testid="planning-board">
@@ -26,9 +25,11 @@ export function PlanningBoard({ events }: { events: MhEvent[] }) {
         {plan && <Anchor component={Link} to={`/goals/${plan.goalId}?tab=plan`} size="sm">Open the plan</Anchor>}
       </Group>
       <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="xs">
-        {cards.map((card) => (
+        {cards.map((given) => {
+          const card = { ...given, size: given.size || kept.get(given.draftId)?.size };
+          return (
           <Paper key={card.draftId} withBorder p="xs" radius="md" data-testid="draft-card">
-            <Text size="sm" fw={600} lh={1.3} style={{ overflowWrap: "anywhere" }}>{written.get(card.draftId) || card.title}</Text>
+            <Text size="sm" fw={600} lh={1.3} style={{ overflowWrap: "anywhere" }}>{kept.get(card.draftId)?.title || card.title}</Text>
             <Group gap={6} mt={2}>
               <Text size="xs" c="dimmed">{card.repo}</Text>
               {card.size && (
@@ -39,7 +40,8 @@ export function PlanningBoard({ events }: { events: MhEvent[] }) {
             </Group>
             {card.waitsOn.length > 0 && <Text size="xs" mt={2}>Waits on {card.waitsOn.join(", ")}</Text>}
           </Paper>
-        ))}
+          );
+        })}
       </SimpleGrid>
       {summary && (
         <Stack gap={4} data-testid="planning-summary">
