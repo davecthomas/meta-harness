@@ -17,6 +17,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from meta_harness import prompts
 from meta_harness.config import skills
 from meta_harness.run_service import writing
 
@@ -174,7 +175,6 @@ def test_the_scan_finds_a_planted_string_and_leaves_model_facing_text_and_names_
 
     scanned = {(file, text) for file, _, text in python_strings()}
     assert not any(file.endswith("planner/voice.py") for file, _ in scanned)
-    from meta_harness.planner import updates
 
-    assert all(updates.SYSTEM_PROMPT[:40] not in text for _, text in scanned)
+    assert all(prompts.source("goal-update")[:40] not in text for _, text in scanned)
     assert any("Try again" in text for _, text in scanned), "an error's remedy is a string for people"

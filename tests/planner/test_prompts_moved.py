@@ -9,12 +9,44 @@ from pathlib import Path
 import pytest
 
 from meta_harness import prompts
-from meta_harness.planner import drafting, enrich, fix_issue, planning, sizing, spec_draft, specs, splits, voice
+from meta_harness.outbound import rules as writing_rules
+from meta_harness.planner import (
+    actions,
+    drafting,
+    enrich,
+    fix_issue,
+    narratives,
+    next_steps,
+    overview,
+    planning,
+    sizing,
+    spec_draft,
+    specs,
+    splits,
+    voice,
+)
 from meta_harness.tasks import store as task_store
 
 from . import prompt_cases as c
 
 BEFORE = Path(__file__).with_name("prompts_before")
+
+
+def _for_reader(name: str) -> prompts.Prompt:
+    """A narrative's system prompt as its model call sends it: the task, the writing rules, then the reader."""
+    reader = prompts.render("narrative-reader", reader=c.READER).text
+    return writing_rules.after(prompts.render(name, voice=narratives.voiced()), reader)
+
+
+def _since(name: str, last: dict | None) -> prompts.Prompt:
+    """An update's or a report's input, as write_update and write_report fill it."""
+    return prompts.render(
+        name,
+        facts=json.dumps(c.FACTS, indent=1, default=str),
+        last=json.dumps(last, indent=1) if last else prompts.render("no-last-update").text,
+    )
+
+
 CASES: dict[str, Callable[[], prompts.Prompt]] = {
     "name-tasks": lambda: prompts.render("name-tasks", name_chars=str(task_store.NAME_CHARS)),
     "name-tasks-list": lambda: prompts.render("name-tasks-list", tasks=json.dumps(c.SHOWN, indent=1)),
@@ -41,6 +73,30 @@ CASES: dict[str, Callable[[], prompts.Prompt]] = {
     "fix-issue": lambda: prompts.render("fix-issue"),
     "fix-issue-input": lambda: fix_issue.fix_prompt(c.ISSUE, c.PARTS, c.PATHS, c.CHECKS, 10),
     "fix-issue-input-empty": lambda: fix_issue.fix_prompt(c.EMPTY, {}, [], [], 4000),
+    "goal-update": lambda: prompts.render(
+        "goal-update",
+        accept_fix="accept_fix",
+        approve_plan="approve_plan",
+        voice=voice.instructions(planning.settings(), "update"),
+    ),
+    "goal-update-input": lambda: _since("goal-update-input", c.LAST),
+    "goal-update-input-first": lambda: _since("goal-update-input", None),
+    "overview-report": lambda: prompts.render("overview-report", voice=overview.voiced("report")),
+    "overview-report-input": lambda: _since("overview-report-input", c.LAST),
+    "overview-report-input-first": lambda: _since("overview-report-input", None),
+    "overview-answer": lambda: prompts.render(
+        "overview-answer", open_plan="open_plan", approve_plan="approve_plan", voice=overview.voiced("answer")
+    ),
+    "overview-answer-input": lambda: prompts.render(
+        "overview-answer-input", facts=json.dumps(c.FACTS, indent=1, default=str), question=json.dumps(c.QUESTION)
+    ),
+    "narrative-goal": lambda: _for_reader("narrative-goal"),
+    "narrative-overview": lambda: _for_reader("narrative-overview"),
+    "narrative-goal-input": lambda: prompts.render("goal-facts", facts=json.dumps(c.FACTS, indent=1, default=str)),
+    "narrative-overview-input": lambda: prompts.render(
+        "narrative-overview-input", narratives=json.dumps(c.TOLD, indent=1)
+    ),
+    "next-steps-with-voice": next_steps.system,
 }
 
 
@@ -55,3 +111,9 @@ def test_a_moved_prompt_says_what_the_code_said_before(case, monkeypatch):
 
 def test_every_baseline_has_its_case():
     assert {p.stem for p in BEFORE.glob("*.txt")} == set(CASES)
+
+
+def test_a_prompt_names_only_actions_the_code_reads():
+    assert prompts.one_of("accept_fix", actions.ACTIONS) == "accept_fix"
+    with pytest.raises(prompts.PromptError, match="does not know"):
+        prompts.one_of("approve_everything", actions.ACTIONS)

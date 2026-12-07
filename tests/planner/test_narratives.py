@@ -24,11 +24,11 @@ class Writer:
         self.calls: list[tuple[str, str]] = []
         self.fails = False
 
-    async def __call__(self, system: str, prompt: str):
+    async def __call__(self, system, prompt, reader: str):
         if self.fails:
             raise narratives.NarrativeError("the HTTP Gateway is unreachable")
-        self.calls.append((system, prompt))
-        who = "product" if "product manager" in system else "developer"
+        self.calls.append((system.text, prompt.text, reader))
+        who = "product" if "product manager" in reader else "developer"
         return f"A narrative for {who}, number {len(self.calls)}.", "engine:cheap", "0.002"
 
 
@@ -82,13 +82,11 @@ def test_a_goals_narrative_is_written_once_for_each_reader_and_read_from_storage
     ]
     first = _read(client, goal["id"], "product").json()
     assert (first["text"], first["label"], first["stale"]) == ("A narrative for product, number 1.", "Product", False)
-    system, prompt = writer.calls[0]
+    system, prompt, reader = writer.calls[0]
     assert "Write only what the facts say" in system
-    # The reader is the last thing the model reads, after the writing rules: it says what to leave out.
-    assert system.rstrip().endswith("A product manager. They care about what users get.")
-    assert system.index("Write only what the facts say") < system.index(
-        "The reader, whom everything above serves: A product manager."
-    )
+    # The reader goes after the writing rules, the last thing the model reads: it says what to leave out
+    # (narratives.write, test_plain_words).
+    assert reader == "The reader, whom everything above serves: A product manager. They care about what users get."
     assert "--- facts ---" in prompt and '"statement": "Fix bugs"' in prompt
 
     # Opening the page again spends nothing: the stored narrative is served while the goal stands still.
@@ -157,10 +155,10 @@ def test_the_overviews_summary_is_written_from_the_goals_narratives_and_kept_unt
     summary = _settled(client, "/v1/overview/narrative", "product").json()
 
     assert summary["goals"] == 2 and len(writer.calls) == 3, "each goal's narrative, then the one across them"
-    system, prompt = writer.calls[-1]
+    system, prompt, reader = writer.calls[-1]
     assert (
         "one summary across several goals" in system
-        and "The reader, whom everything above serves: A product manager." in system
+        and "The reader, whom everything above serves: A product manager." in reader
     )
     assert "A narrative for product, number 1." in prompt and "A narrative for product, number 2." in prompt
     again = _settled(client, "/v1/overview/narrative", "product").json()

@@ -11,6 +11,8 @@ import json
 
 import httpx
 import pytest
+
+from meta_harness import prompts
 from fastapi.testclient import TestClient
 
 from meta_harness import said as plain_words
@@ -353,7 +355,7 @@ def test_the_facts_say_where_each_task_stands_and_whether_it_waits_on_the_operat
     assert updates.stage({**link, "held_reason": "large"}, None, False).endswith("It waits on the operator")
     assert updates.stage(link, None, False).startswith("not started yet")
     assert updates.stage({**link, "state": "closed"}, {"status": "closed"}, False) == "done: its issue is closed"
-    assert "never for something a fact says needs nothing from them" in updates.SYSTEM_PROMPT
+    assert "never for something a fact says needs nothing from them" in prompts.source("goal-update")
 
 
 def test_every_need_gets_an_action_the_goals_records_support():
@@ -444,7 +446,7 @@ def test_what_was_unstuck_since_the_last_update_is_a_fact_told_not_asked():
     assert updates.digest(found) != updates.digest(updates.facts({"status": "active"}, links, tasks, None)), (
         "something unstuck is news: the next update says it"
     )
-    assert "unstick" in updates.SYSTEM_PROMPT and "not something to do" in updates.SYSTEM_PROMPT
+    assert "unstick" in prompts.source("goal-update") and "not something to do" in prompts.source("goal-update")
 
 
 def test_an_update_may_say_a_goal_is_done_only_when_none_of_its_issues_is_open():
@@ -547,7 +549,7 @@ def test_the_facts_say_when_the_planner_is_writing_a_new_plan_version_itself():
     assert updates.facts(goal, [], [{"id": "t-9", "status": "running"}], plan)["plan"]["replanning"] is True
     assert updates.facts({**goal, "plan_task_id": None}, [], [], plan)["plan"]["replanning"] is False
     assert updates.facts(goal, [], [], None)["plan"]["replanning"] is False, "the first plan is drafted, not replaced"
-    assert "ask the operator nothing about the plan" in updates.SYSTEM_PROMPT
+    assert "ask the operator nothing about the plan" in prompts.source("goal-update")
 
 
 def test_a_new_plan_version_brings_a_new_update_and_the_page_is_told_where_the_plan_stands(world, at_once):

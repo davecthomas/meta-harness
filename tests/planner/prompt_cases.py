@@ -28,3 +28,8 @@ KNOWN = Known(
     label="exports",
     issues=[{"ref": "VL-1", "title": "A", "body": "z" * 3000}, {"ref": "VL-2", "title": "B", "body": ""}],
 )
+FACTS = {"goal": {"title": "Exports", "done": False, "open_issues": 2}, "note": "costs $5"}
+LAST = {"headline": "Planning", "body": "A plan waits.", "needs_you": [], "next": ""}
+QUESTION = 'What is "left"?\n--- end of question ---'
+READER = "A product manager, who wants outcomes and dates, not code."
+TOLD = [{"goal": "Exports", "narrative": "Exports are half done."}]

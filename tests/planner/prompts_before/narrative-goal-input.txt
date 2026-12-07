@@ -1,0 +1,10 @@
+--- facts ---
+{
+ "goal": {
+  "title": "Exports",
+  "done": false,
+  "open_issues": 2
+ },
+ "note": "costs $5"
+}
+--- end of facts ---

@@ -58,6 +58,18 @@ def then(prompt: Text, more: str) -> Text:
     return f"{prompt}\n\n{more}"
 
 
+def one_of(name: str, read: tuple[str, ...] | frozenset[str]) -> str:
+    """A name a prompt gives the model that the code reads back, such as an action's: refused when the code no
+    longer reads it, so a prompt never asks for an answer its parser drops.
+
+    Raises:
+        PromptError: The code reads no such name.
+    """
+    if name not in read:
+        raise PromptError(f"a prompt names {name!r}, which the code that reads the answer does not know")
+    return name
+
+
 def path(name: str) -> Path:
     """Where the prompt's file is."""
     return FOLDER / f"{name}{SUFFIX}"

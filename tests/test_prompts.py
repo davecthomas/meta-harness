@@ -9,7 +9,7 @@ import pytest
 
 import meta_harness
 from meta_harness import prompts
-from meta_harness.planner import planning
+from meta_harness.planner import overview, planning
 from meta_harness.run_service import activities, security_review
 from meta_harness.run_service.prompt_activities import LOOP_TEMPLATES
 from meta_harness.run_service.shared import DEFAULT_TEMPLATE
@@ -22,12 +22,8 @@ NOT_MOVED = {
     "health/filing.py",
     "health/summary.py",
     "planner/lessons.py",
-    "planner/narratives.py",
-    "planner/next_steps.py",
-    "planner/overview.py",
     "planner/plan_review.py",
     "planner/specs.py",
-    "planner/updates.py",
     "run_service/writing.py",
     "supervisor/diagnose.py",
 }
@@ -102,6 +98,7 @@ def test_every_prompt_in_the_folder_is_one_the_code_uses():
         DEFAULT_TEMPLATE,
         *LOOP_TEMPLATES.values(),
         *planning.PROMPTS,
+        *overview.PROMPTS,
         *_named_in_code(),
     }
 
