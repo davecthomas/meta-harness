@@ -13,7 +13,7 @@ from meta_harness import outside
 from meta_harness.edge import app as edge
 from meta_harness.planner import activity, needs, restart_checks_api
 from meta_harness.run_service import base_repair
-from meta_harness.run_service.code_host import CodeHostError
+from meta_harness.code_hosts import CodeHostError
 from meta_harness.supervisor import ledger
 from meta_harness.tasks.store import list_tasks
 

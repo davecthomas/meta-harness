@@ -89,7 +89,7 @@ def _problems(signatures: set[str]) -> Callable[[dict[str, Any]], dict[str, Any]
     shared: dict[str, list[dict[str, Any]]] = {}
     if signatures:
         named = sorted(signatures)
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             rows = conn.execute(
                 "SELECT signature, template_signature, split_from, message, issue_url, issue_ref "
                 "FROM planner.health_problem WHERE signature = ANY(%s) OR split_from = ANY(%s) "
@@ -121,7 +121,7 @@ def _read(who: str, keys: list[str]) -> set[str]:
     """Which of the keys this user has read."""
     if not keys:
         return set()
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         rows = conn.execute(
             "SELECT key FROM planner.inbox_read WHERE operator = %s AND key = ANY(%s)", (who, keys)
         ).fetchall()
@@ -185,7 +185,7 @@ def mark_read(who: str, keys: list[str], now: datetime | None = None) -> int:
     """Marks the items read for this user, so they leave their Inbox, and forgets every read older than an item
     is listed, whose item no read serves any more. Returns how many were new."""
     keys = sorted({k for k in keys if k})
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute("DELETE FROM planner.inbox_read WHERE read_at < %s", ((now or datetime.now(UTC)) - KEPT,))
         if not keys:
             return 0

@@ -9,8 +9,9 @@ from temporalio.testing import ActivityEnvironment
 
 import meta_harness
 from meta_harness import versioning
-from meta_harness.run_service import activities, code_host, provenance, security_review
-from meta_harness.run_service.code_host import CodeHostError
+from meta_harness.run_service import activities, provenance, security_review
+from meta_harness import code_hosts
+from meta_harness.code_hosts import CodeHostError
 from meta_harness.run_service.provenance import COMMIT, Provenance
 from meta_harness.run_service.shared import MergeRequest
 
@@ -47,7 +48,7 @@ def diverged(tmp_path: Path) -> Path:
 async def test_a_conflict_fix_run_gets_the_base_merged_in_with_its_markers(diverged: Path, tmp_path: Path):
     workspace, git_dir = tmp_path / "run" / "workspace", tmp_path / "run" / "git"
 
-    await code_host.clone(str(diverged), workspace, git_dir, branch="mh/t-1", merge_base="main")
+    await code_hosts.of().clone(str(diverged), workspace, git_dir, branch="mh/t-1", merge_base="main")
 
     text = (workspace / "app.py").read_text()
     assert "<<<<<<<" in text and "x = 2" in text and "x = 3" in text
@@ -76,7 +77,9 @@ async def test_a_clean_merge_of_the_base_says_where_it_came_from(tmp_path: Path)
     signed = Provenance(COMMIT, task="t-1", run="run-task-t-1:run-2", version="1.2.3")
     message = provenance.commit_message("Merge origin/main", signed)
 
-    await code_host.clone(str(bare), workspace, git_dir, branch="mh/t-1", merge_base="main", merge_message=message)
+    await code_hosts.of().clone(
+        str(bare), workspace, git_dir, branch="mh/t-1", merge_base="main", merge_message=message
+    )
 
     assert not (git_dir / "MERGE_HEAD").is_file(), "the base merged in cleanly"
     logged = _git(f"--git-dir={git_dir}", "log", "-1", "--format=%B", cwd=tmp_path)
@@ -86,12 +89,12 @@ async def test_a_clean_merge_of_the_base_says_where_it_came_from(tmp_path: Path)
 
 async def test_a_local_merge_fast_forwards_the_base_or_reports_a_conflict(diverged: Path):
     branch_head = _git("rev-parse", "mh/t-1", cwd=diverged)
-    state, _, _, detail = await code_host.merge_local(str(diverged), "main", branch_head)
+    state, _, _, detail = await code_hosts.github.merge_local(str(diverged), "main", branch_head)
     assert state == "conflict" and "moved on" in detail
 
     main_head = _git("rev-parse", "main", cwd=diverged)
     _git("update-ref", "refs/heads/mh/t-2", main_head, cwd=diverged)
-    state, sha, _, _ = await code_host.merge_local(str(diverged), "main", main_head)
+    state, sha, _, _ = await code_hosts.github.merge_local(str(diverged), "main", main_head)
     assert state == "merged" and sha == main_head
 
 
@@ -106,14 +109,14 @@ def _github(monkeypatch, merge_status: int | None, pull: dict):
             raise CodeHostError(f"GitHub answered {merge_status}", retryable=False, status=merge_status)
         return pull
 
-    monkeypatch.setattr(code_host, "_github", github)
+    monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(github))
     return calls
 
 
 async def test_a_merge_names_the_reviewed_commit_and_squashes(monkeypatch):
     calls = _github(monkeypatch, None, {})
 
-    state, sha, head, _ = await code_host.merge_pull_request("o/r", 7, "abc")
+    state, sha, head, _ = await code_hosts.of().merge_pull_request("o/r", 7, "abc")
 
     assert (state, sha, head) == ("merged", "m1", "abc")
     assert calls[0] == ("PUT", "/repos/o/r/pulls/7/merge", {"sha": "abc", "merge_method": "squash"})
@@ -122,7 +125,7 @@ async def test_a_merge_names_the_reviewed_commit_and_squashes(monkeypatch):
 async def test_a_merge_says_what_kind_of_change_it_is_in_the_merge_commit(monkeypatch):
     calls = _github(monkeypatch, None, {})
 
-    await code_host.merge_pull_request("o/r", 7, "abc", kind="feature")
+    await code_hosts.of().merge_pull_request("o/r", 7, "abc", kind="feature")
 
     assert calls[0][2] == {"sha": "abc", "merge_method": "squash", "commit_message": "Version: feature"}
 
@@ -131,7 +134,7 @@ async def test_a_merge_commit_carries_its_provenance_as_trailers_after_its_versi
     calls = _github(monkeypatch, None, {})
     signed = Provenance(COMMIT, task="t-1", version="1.2.3")
 
-    await code_host.merge_pull_request("o/r", 7, "abc", kind="fix", provenance=signed)
+    await code_hosts.of().merge_pull_request("o/r", 7, "abc", kind="fix", provenance=signed)
 
     message = calls[0][2]["commit_message"]
     assert message == "Version: fix\nMeta-Harness-Version: 1.2.3\nMeta-Harness-Task: t-1"
@@ -149,7 +152,7 @@ async def test_a_merge_commit_carries_its_provenance_as_trailers_after_its_versi
 async def test_githubs_refusals_become_the_loops_next_step(monkeypatch, status, pull, expected):
     _github(monkeypatch, status, pull)
 
-    state, _, head, _ = await code_host.merge_pull_request("o/r", 7, "abc")
+    state, _, head, _ = await code_hosts.of().merge_pull_request("o/r", 7, "abc")
 
     assert (state, head) == expected
 
@@ -157,7 +160,7 @@ async def test_githubs_refusals_become_the_loops_next_step(monkeypatch, status, 
 async def test_any_other_merge_error_is_raised(monkeypatch):
     _github(monkeypatch, 500, {})
     with pytest.raises(CodeHostError):
-        await code_host.merge_pull_request("o/r", 7, "abc")
+        await code_hosts.of().merge_pull_request("o/r", 7, "abc")
 
 
 async def test_a_merge_records_the_merged_event(monkeypatch):
@@ -261,20 +264,20 @@ def _behind(monkeypatch, behind_by: int, update_status: int | None, heads: list[
             return {"sha": "m1", "merged": True}
         return {"head": {"sha": heads.pop(0) if len(heads) > 1 else heads[0], "ref": "mh/t-1"}}
 
-    monkeypatch.setattr(code_host, "_github", github)
+    monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(github))
     return calls
 
 
 async def test_a_branch_that_holds_the_base_merges_at_once(monkeypatch):
     calls = _behind(monkeypatch, 0, None, ["abc"])
-    state, sha, head, _ = await code_host.merge_pull_request("o/r", 7, "abc", "main")
+    state, sha, head, _ = await code_hosts.of().merge_pull_request("o/r", 7, "abc", "main")
     assert (state, sha, head) == ("merged", "m1", "abc")
     assert calls[0] == ("GET", "/repos/o/r/compare/main...abc", None)
 
 
 async def test_a_branch_behind_its_base_gets_the_base_and_goes_back_to_checks_and_review(monkeypatch):
     calls = _behind(monkeypatch, 2, None, ["abc"])
-    state, sha, head, detail = await code_host.merge_pull_request("o/r", 7, "abc", "main")
+    state, sha, head, detail = await code_hosts.of().merge_pull_request("o/r", 7, "abc", "main")
     assert (state, sha, head) == ("head_changed", "", "with-base")
     assert "brought in 2 new commits from main" in detail
     merge_in = {"base": "mh/t-1", "head": "main", "commit_message": "Merge main into mh/t-1"}
@@ -286,7 +289,7 @@ async def test_the_commit_that_brings_the_base_in_carries_its_provenance_as_trai
     calls = _behind(monkeypatch, 2, None, ["abc"])
     signed = Provenance(COMMIT, task="t-1", version="1.2.3")
 
-    await code_host.merge_pull_request("o/r", 7, "abc", "main", kind="fix", provenance=signed)
+    await code_hosts.of().merge_pull_request("o/r", 7, "abc", "main", kind="fix", provenance=signed)
 
     [message] = [body["commit_message"] for _, path, body in calls if path.endswith("/merges")]
     assert message == "Merge main into mh/t-1\n\nMeta-Harness-Version: 1.2.3\nMeta-Harness-Task: t-1"
@@ -295,20 +298,20 @@ async def test_the_commit_that_brings_the_base_in_carries_its_provenance_as_trai
 
 async def test_a_head_that_moved_before_the_base_is_brought_in_is_a_new_head_and_nothing_is_merged(monkeypatch):
     calls = _behind(monkeypatch, 2, None, ["newer"])
-    state, _, head, _ = await code_host.merge_pull_request("o/r", 7, "abc", "main")
+    state, _, head, _ = await code_hosts.of().merge_pull_request("o/r", 7, "abc", "main")
     assert (state, head) == ("head_changed", "newer")
     assert not any(method != "GET" for method, _, _ in calls)
 
 
 async def test_a_base_already_in_the_branch_when_merged_in_goes_on_to_the_merge(monkeypatch):
     _behind(monkeypatch, 1, None, ["abc"], merged={})
-    state, sha, head, _ = await code_host.merge_pull_request("o/r", 7, "abc", "main")
+    state, sha, head, _ = await code_hosts.of().merge_pull_request("o/r", 7, "abc", "main")
     assert (state, sha, head) == ("merged", "m1", "abc")
 
 
 async def test_a_base_that_does_not_merge_in_cleanly_is_a_conflict_for_a_fix_run(monkeypatch):
     _behind(monkeypatch, 1, 409, ["abc"])
-    state, _, head, _ = await code_host.merge_pull_request("o/r", 7, "abc", "main")
+    state, _, head, _ = await code_hosts.of().merge_pull_request("o/r", 7, "abc", "main")
     assert (state, head) == ("conflict", "abc")
 
 
@@ -330,7 +333,7 @@ async def test_one_merge_at_a_time_per_repo():
 
 
 async def test_a_check_a_later_merge_canceled_is_judged_by_the_same_check_on_the_newer_base(monkeypatch):
-    from meta_harness.run_service.code_host import CheckRun
+    from meta_harness.code_hosts import CheckRun
     from meta_harness.run_service.shared import MergeChecksRequest
 
     runs = {
@@ -344,8 +347,8 @@ async def test_a_check_a_later_merge_canceled_is_judged_by_the_same_check_on_the
     async def newest_containing(repo, base, sha):
         return "m2"
 
-    monkeypatch.setattr(code_host, "check_runs", check_runs)
-    monkeypatch.setattr(code_host, "newest_containing", newest_containing)
+    monkeypatch.setattr(code_hosts.GitHub, "check_runs", staticmethod(check_runs))
+    monkeypatch.setattr(code_hosts.GitHub, "newest_containing", staticmethod(newest_containing))
     monkeypatch.setattr(activities.events, "emit", lambda *a, **k: None)
     request = MergeChecksRequest(repo="o/r", merge_sha="m1", base="main", task_id="t-1")
 
@@ -364,7 +367,7 @@ def _compares(monkeypatch, diffs: dict[str, list[dict] | None]):
         head = path.rsplit("...", 1)[-1]
         return {} if diffs[head] is None else {"files": diffs[head]}
 
-    monkeypatch.setattr(code_host, "_github", github)
+    monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(github))
 
 
 APP = {"filename": "app.py", "status": "modified", "patch": "@@ -1 +1 @@\n-a\n+b"}
@@ -372,23 +375,23 @@ APP = {"filename": "app.py", "status": "modified", "patch": "@@ -1 +1 @@\n-a\n+b
 
 async def test_a_head_that_only_gained_the_base_has_the_same_diff(monkeypatch):
     _compares(monkeypatch, {"old": [APP], "new": [dict(APP)]})
-    assert await code_host.same_diff("o/r", "main", "old", "new")
+    assert await code_hosts.of().same_diff("o/r", "main", "old", "new")
 
 
 async def test_a_change_the_base_only_moved_down_its_file_is_the_same_diff(monkeypatch):
     """PR #1018 was reviewed three times: main changed other lines in its files, which only moved its hunks."""
     moved = {**APP, "patch": "@@ -30,2 +31,2 @@ def run():\n-a\n+b\n c"}
     _compares(monkeypatch, {"old": [{**APP, "patch": "@@ -3,2 +3,2 @@ def run():\n-a\n+b\n c"}], "new": [moved]})
-    assert await code_host.same_diff("o/r", "main", "old", "new")
-    assert await code_host.moved_files("o/r", "main", "old", "new") == []
+    assert await code_hosts.of().same_diff("o/r", "main", "old", "new")
+    assert await code_hosts.of().moved_files("o/r", "main", "old", "new") == []
 
 
 async def test_a_base_that_changed_lines_beside_the_change_names_its_file(monkeypatch):
     other = {"filename": "said.py", "status": "modified", "patch": "@@ -1 +1 @@\n-x\n+y"}
     near = {**other, "patch": "@@ -1,2 +1,2 @@\n-x\n+y\n changed by main"}
     _compares(monkeypatch, {"old": [APP, other], "new": [APP, near]})
-    assert await code_host.moved_files("o/r", "main", "old", "new") == ["said.py"]
-    assert not await code_host.same_diff("o/r", "main", "old", "new")
+    assert await code_hosts.of().moved_files("o/r", "main", "old", "new") == ["said.py"]
+    assert not await code_hosts.of().same_diff("o/r", "main", "old", "new")
 
 
 @pytest.mark.parametrize(
@@ -400,16 +403,16 @@ async def test_a_base_that_changed_lines_beside_the_change_names_its_file(monkey
 )
 async def test_a_head_whose_own_change_differs_is_not_the_same_diff(monkeypatch, new):
     _compares(monkeypatch, {"old": [APP], "new": new})
-    assert not await code_host.same_diff("o/r", "main", "old", "new")
+    assert not await code_hosts.of().same_diff("o/r", "main", "old", "new")
 
 
 @pytest.mark.parametrize(
     "old",
-    [None, [{"filename": "logo.png", "status": "modified"}], [APP] * code_host.COMPARE_FILES],
+    [None, [{"filename": "logo.png", "status": "modified"}], [APP] * code_hosts.github.COMPARE_FILES],
 )
 async def test_a_diff_that_cannot_be_read_whole_is_never_called_the_same(monkeypatch, old):
     _compares(monkeypatch, {"old": old, "new": old})
-    assert not await code_host.same_diff("o/r", "main", "old", "new")
+    assert not await code_hosts.of().same_diff("o/r", "main", "old", "new")
 
 
 async def test_merge_pr_holds_a_change_to_ci_or_deploy_files_for_an_operator(monkeypatch):
@@ -428,8 +431,8 @@ async def test_merge_pr_holds_a_change_to_ci_or_deploy_files_for_an_operator(mon
             {"path": ".github/workflows/deploy.yml", "previous_path": None},
         ]
 
-    monkeypatch.setattr(code_host, "merge_pull_request", merge_pull_request)
-    monkeypatch.setattr(code_host, "pull_request_files", pull_request_files)
+    monkeypatch.setattr(code_hosts.GitHub, "merge_pull_request", staticmethod(merge_pull_request))
+    monkeypatch.setattr(code_hosts.GitHub, "pull_request_files", staticmethod(pull_request_files))
     monkeypatch.setattr(activities.events, "emit", lambda *a, **k: None)
     request = MergeRequest(
         task_id="t-1", repo="o/r", pr_url="https://github.com/o/r/pull/7", branch="mh/t-1", base="main", head_sha="abc"
@@ -466,7 +469,7 @@ def test_the_files_that_define_the_controls_are_held_with_the_controls():
         "deploy/",
         "src/meta_harness/versioning.py",
         "src/meta_harness/run_service/activities.py",
-        "src/meta_harness/run_service/code_host.py",
+        "src/meta_harness/code_hosts/",
         "src/meta_harness/run_service/security_review.py",
         "src/meta_harness/run_service/prompts/security-",
         "src/meta_harness/tasks/workflow_changes.py",
@@ -499,13 +502,13 @@ async def test_a_pull_request_github_may_not_list_whole_is_held(monkeypatch):
     async def pull_request_files(repo, number):
         return [{"path": f"src/f{i}.py", "previous_path": None} for i in range(security_review.MAX_FILES)]
 
-    monkeypatch.setattr(code_host, "pull_request_files", pull_request_files)
+    monkeypatch.setattr(code_hosts.GitHub, "pull_request_files", staticmethod(pull_request_files))
     assert await activities.operator_merge_paths("o/r", 7) == [activities.UNLISTED]
 
     async def fewer(repo, number):
         return (await pull_request_files(repo, number))[:-1]
 
-    monkeypatch.setattr(code_host, "pull_request_files", fewer)
+    monkeypatch.setattr(code_hosts.GitHub, "pull_request_files", staticmethod(fewer))
     assert await activities.operator_merge_paths("o/r", 7) == []
 
 
@@ -524,9 +527,9 @@ async def test_merge_pr_says_when_the_base_came_in_without_changing_the_diff(mon
 
     emitted: list[tuple[str, dict]] = []
     monkeypatch.setattr(activities.events, "emit", lambda kind, payload, **fields: emitted.append((kind, payload)))
-    monkeypatch.setattr(code_host, "merge_pull_request", merge_pull_request)
-    monkeypatch.setattr(code_host, "pull_request_files", pull_request_files)
-    monkeypatch.setattr(code_host, "moved_files", moved_files)
+    monkeypatch.setattr(code_hosts.GitHub, "merge_pull_request", staticmethod(merge_pull_request))
+    monkeypatch.setattr(code_hosts.GitHub, "pull_request_files", staticmethod(pull_request_files))
+    monkeypatch.setattr(code_hosts.GitHub, "moved_files", staticmethod(moved_files))
     request = MergeRequest(
         task_id="t-1", repo="o/r", pr_url="https://github.com/o/r/pull/7", branch="mh/t-1", base="main", head_sha="abc"
     )
@@ -558,14 +561,14 @@ async def _judged(monkeypatch, merge: list, newer: list | None):
     async def newest_containing(repo, base, sha):
         return "m1" if newer is None else "m2"
 
-    monkeypatch.setattr(code_host, "check_runs", check_runs)
-    monkeypatch.setattr(code_host, "newest_containing", newest_containing)
+    monkeypatch.setattr(code_hosts.GitHub, "check_runs", staticmethod(check_runs))
+    monkeypatch.setattr(code_hosts.GitHub, "newest_containing", staticmethod(newest_containing))
     request = MergeChecksRequest(repo="o/r", merge_sha="m1", base="main", task_id="t-1")
     return [(r.name, r.status, r.conclusion) for r in await activities._merge_runs(request)]
 
 
 async def test_a_failed_merge_check_is_judged_by_the_same_check_on_a_newer_commit(monkeypatch):
-    from meta_harness.run_service.code_host import CheckRun
+    from meta_harness.code_hosts import CheckRun
 
     failed = [CheckRun("tests", "completed", "success", ""), CheckRun("deploy", "completed", "failure", "")]
     # No newer commit: the failure stands.
@@ -591,7 +594,7 @@ async def test_a_failed_merge_check_is_judged_by_the_same_check_on_a_newer_commi
 
 
 async def test_the_bases_health_is_its_newest_commits_checks(monkeypatch):
-    from meta_harness.run_service.code_host import CheckRun
+    from meta_harness.code_hosts import CheckRun
     from meta_harness.run_service.shared import BaseHealthRequest
 
     runs: list = []
@@ -602,8 +605,8 @@ async def test_the_bases_health_is_its_newest_commits_checks(monkeypatch):
     async def check_runs(repo, sha):
         return runs
 
-    monkeypatch.setattr(code_host, "branch_head", branch_head)
-    monkeypatch.setattr(code_host, "check_runs", check_runs)
+    monkeypatch.setattr(code_hosts.GitHub, "branch_head", staticmethod(branch_head))
+    monkeypatch.setattr(code_hosts.GitHub, "check_runs", staticmethod(check_runs))
 
     async def health():
         result = await ActivityEnvironment().run(activities.base_health, BaseHealthRequest(repo="o/r", base="main"))
@@ -628,7 +631,7 @@ async def test_a_merge_that_was_refused_because_it_already_merged_says_merged(mo
     405. The task must close as merged, not wait as blocked with its work already on the base."""
     calls = _github(monkeypatch, 405, {"merged": True, "merge_commit_sha": "m9", "head": {"sha": "abc"}})
 
-    assert await code_host.merge_pull_request("o/r", 7, "abc") == ("merged", "m9", "abc", "")
+    assert await code_hosts.of().merge_pull_request("o/r", 7, "abc") == ("merged", "m9", "abc", "")
     assert [c[0] for c in calls] == ["PUT", "GET"]
 
 
@@ -641,11 +644,11 @@ async def test_a_merged_pull_request_gets_no_base_brought_into_its_branch(monkey
             return {"behind_by": 2}
         return {"merged": True, "merge_commit_sha": "m9", "head": {"sha": "abc", "ref": "mh/t-1"}}
 
-    monkeypatch.setattr(code_host, "_github", github)
+    monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(github))
 
-    assert await code_host.merge_pull_request("o/r", 7, "abc", "main") == ("merged", "m9", "abc", "")
+    assert await code_hosts.of().merge_pull_request("o/r", 7, "abc", "main") == ("merged", "m9", "abc", "")
     assert not any(path.endswith("/merges") for _, path in calls), "nothing is merged into a merged branch"
-    assert await code_host.bring_base_in("o/r", 7, "main", "abc") == ("current", "", "abc", "")
+    assert await code_hosts.of().bring_base_in("o/r", 7, "main", "abc") == ("current", "", "abc", "")
 
 
 async def test_pending_suites_counts_only_github_actions_suites_that_have_not_completed(monkeypatch, pending_suites):
@@ -672,6 +675,6 @@ async def test_pending_suites_counts_only_github_actions_suites_that_have_not_co
             ]
         }
 
-    monkeypatch.setattr(code_host, "_github", github)
+    monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(github))
 
     assert await pending_suites("o/r", "abc") == 2

@@ -249,7 +249,8 @@ def test_build_this_plan_starts_the_planned_goal_without_planning_it_again(world
     assert [t["id"] for t in tasks.tasks.values() if t["task_type"] == "plan"] == plans_before
 
 
-def test_plan_only_is_dropped_on_a_goal_that_is_not_planned(world):
+def test_plan_only_holds_on_a_goal_that_takes_existing_issues(world):
+    # Every goal is planned (docs/specs/no-plan-no-start.md), so any goal can stop at its plan.
     client, _, _, _ = world
     created = client.post(
         "/v1/goals",
@@ -257,7 +258,7 @@ def test_plan_only_is_dropped_on_a_goal_that_is_not_planned(world):
         headers=OPERATOR,
     )
     assert created.status_code == 201, created.text
-    assert created.json()["plan_only"] is False
+    assert created.json()["plan_only"] is True
 
 
 # The goal's parent: the issue its plan's issues are created under, such as a Jira epic.
@@ -448,14 +449,15 @@ def test_a_feature_goal_saved_without_starting_plans_when_it_is_first_resumed(wo
     assert [t["task_type"] for t in tasks.tasks.values()] == ["plan"]
 
 
-def test_a_fix_goal_still_needs_a_label_or_issues_and_never_plans(world):
+def test_a_fix_goal_needs_a_label_or_issues_and_waits_with_none_open(world, real_plans):
     client, _, _, tasks = world
     bare = client.post("/v1/goals", json={"statement": "Fix bugs", "repos": [REPO]}, headers=OPERATOR)
     assert bare.status_code == 422
     fix = client.post(
         "/v1/goals", json={"statement": "Fix bugs", "repos": [REPO], "label": "bug-x"}, headers=OPERATOR
     ).json()
-    assert fix["status"] == "active" and not tasks.tasks
+    # No open issue to plan over: no planning run is paid for, and no work starts.
+    assert fix["status"] == "paused" and not tasks.tasks
     assert client.post(f"/v1/goals/{fix['id']}/replan", headers=OPERATOR).status_code == 409
 
 
@@ -683,11 +685,8 @@ CHECKS = "## Acceptance checks\n\n- make test"
 
 
 @pytest.fixture
-def planned(untracked, monkeypatch):
-    """The untracked world, with the planning configuration saying every goal is planned."""
-    from meta_harness.planner import planning
-
-    monkeypatch.setattr(planning, "plans_every_goal", lambda: True)
+def planned(untracked, real_plans):
+    """The untracked world, with goals planned as Muxxy plans them."""
     return untracked
 
 
@@ -935,7 +934,7 @@ def test_a_part_of_a_split_issue_is_the_plans_own_work_and_is_not_held_as_a_late
     assert part in {t["external_ref"] for t in tasks.tasks.values() if t.get("goal_id") == goal["id"]}
 
 
-def test_an_issue_that_joins_after_approval_waits_as_a_proposed_addition(planned):
+def test_an_issue_that_joins_after_approval_waits_for_a_plan_and_plan_again_takes_it_in(planned):
     client, events, github, tasks, _ = planned
     goal, _, _ = _decided(client, events, tasks, github)
     client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
@@ -954,19 +953,20 @@ def test_an_issue_that_joins_after_approval_waits_as_a_proposed_addition(planned
     card = next(
         i for i in client.get(f"/v1/goals/{goal['id']}/issues", headers=OPERATOR).json()["issues"] if i["ref"] == late
     )
-    assert (
-        "joined the goal after its plan was approved" in card["held_reason"]
-        and "Press Add to plan" in card["held_reason"]
-    )
+    assert "joined the goal after its plan was approved" in card["held_reason"]
+    assert "Press Plan again" in card["held_reason"]
 
-    # The operator adds it to the plan as it is.
-    ran = client.post(f"/v1/goals/{goal['id']}/issues/run-anyway", json={"ref": late}, headers=OPERATOR)
-    assert ran.status_code == 200, ran.text
-    client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
-    assert late in {t["external_ref"] for t in tasks.tasks.values() if t.get("goal_id") == goal["id"]}
+    # No plan, no start: it runs only once a plan takes it in.
+    refused = client.post(f"/v1/goals/{goal['id']}/issues/run-anyway", json={"ref": late}, headers=OPERATOR)
+    assert refused.status_code == 409 and "Press Plan again" in refused.json()["detail"]
+    split = client.post(f"/v1/goals/{goal['id']}/issues/split-drafts", json={"ref": late}, headers=OPERATOR)
+    assert split.status_code == 409 and "Press Plan again" in split.json()["detail"]
+    again = client.post(f"/v1/goals/{goal['id']}/replan", headers=OPERATOR)
+    assert again.status_code == 202, again.text
+    assert again.json()["status"] == "planning"
 
 
-def test_at_assertive_an_issue_labeled_after_approval_joins_the_work_without_asking(planned):
+def test_at_assertive_an_issue_labeled_after_approval_is_planned_again_without_asking(planned):
     client, events, github, tasks, _ = planned
     goal, _, _ = _decided(client, events, tasks, github)
     client.patch(f"/v1/goals/{goal['id']}", json={"autonomy": "full"}, headers=OPERATOR)
@@ -979,22 +979,43 @@ def test_at_assertive_an_issue_labeled_after_approval_joins_the_work_without_ask
         body=f"Later.\n\n{CHECKS}",
         title="Labeled later",
     )
+    swept = client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
+    assert swept.status_code == 200 and swept.json()["unplanned"] == [late]
+
+    shown = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
+    assert shown["status"] == "planning" and shown["plan_task_id"]
+    assert late not in {t["external_ref"] for t in tasks.tasks.values() if t.get("goal_id") == goal["id"]}
+
+
+def test_a_plan_again_whose_run_cannot_start_puts_the_goal_back_to_work(planned, monkeypatch):
+    """A goal sent back to planning whose run then never starts would wait there forever: its old plan stands, so
+    the planner starts no run of its own (PR #1180)."""
+    from meta_harness.planner import planning
+
+    client, events, github, tasks, _ = planned
+    goal, _, _ = _decided(client, events, tasks, github)
+    client.patch(f"/v1/goals/{goal['id']}", json={"autonomy": "full"}, headers=OPERATOR)
     client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
 
-    card = next(
-        i for i in client.get(f"/v1/goals/{goal['id']}/issues", headers=OPERATOR).json()["issues"] if i["ref"] == late
-    )
-    assert not card["held_reason"] and not card.get("set_aside")
-    assert late in {t["external_ref"] for t in tasks.tasks.values() if t.get("goal_id") == goal["id"]}
+    async def refused(*args, **kwargs):
+        raise planning.PlanError("planning has spent what it may on this goal without asking")
+
+    monkeypatch.setattr(planning, "start", refused)
+    late = github.add(REPO, 1_000_000 + uuid.uuid4().int % 10**12, labels=[goal["label"]], body=f"Later.\n\n{CHECKS}")
+    swept = client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR).json()
+
+    assert swept["unplanned"] == [late] and any("could not be planned again" in e for e in swept["errors"])
+    assert client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["status"] == "active"
 
 
-def test_only_goals_that_plan_from_their_description_are_planned_when_the_configuration_says_so(untracked):
+def test_a_goal_that_takes_existing_issues_is_planned_before_its_work_starts(untracked, real_plans):
     client, _, github, tasks, _ = untracked
 
     goal, _ = _labeled(client, github, ["Crash on save"])
 
-    assert (goal["status"], goal["planned"]) == ("active", False) and goal["started_at"]
-    assert not [t for t in tasks.tasks.values() if t.get("task_type") == "plan" and t.get("goal_id") == goal["id"]]
+    assert (goal["status"], goal["planned"]) == ("planning", True) and not goal["plan_approved_at"]
+    assert [t for t in tasks.tasks.values() if t.get("task_type") == "plan" and t.get("goal_id") == goal["id"]]
+    assert not [t for t in tasks.tasks.values() if t.get("task_type") != "plan" and t.get("goal_id") == goal["id"]]
 
 
 def test_a_goal_under_way_is_planned_again_over_what_no_task_has_started_and_its_running_tasks_go_on(planned):
@@ -1035,22 +1056,17 @@ def test_a_goal_under_way_is_planned_again_over_what_no_task_has_started_and_its
     assert late in {t["external_ref"] for t in tasks.tasks.values() if t.get("goal_id") == goal["id"]}
 
 
-def test_a_goal_that_was_never_planned_or_has_ended_cannot_be_planned_again(untracked):
+def test_a_goal_that_has_ended_cannot_be_planned_again(untracked):
     client, _, github, _, _ = untracked
     goal, _ = _labeled(client, github, ["Crash on save"])
 
-    refused = client.post(f"/v1/goals/{goal['id']}/replan", headers=OPERATOR)
-    assert refused.status_code == 409 and "cannot be planned again: it was never planned" in refused.json()["detail"]
     client.post(f"/v1/goals/{goal['id']}/cancel", headers=OPERATOR)
     ended = client.post(f"/v1/goals/{goal['id']}/replan", headers=OPERATOR)
     assert ended.status_code == 409 and "it is canceled" in ended.json()["detail"]
 
 
-def test_a_goal_with_no_open_issue_to_plan_over_starts_no_planning_run_and_says_what_to_do(world, monkeypatch):
+def test_a_goal_with_no_open_issue_to_plan_over_starts_no_planning_run_and_says_what_to_do(world, real_plans):
     # Starting a goal whose label no issue had yet ran a planning task over nothing, and spent on it.
-    from meta_harness.planner import planning
-
-    monkeypatch.setattr(planning, "plans_every_goal", lambda: True)
     client, _, _, tasks = world
     body = {"statement": "Tidy the logs", "repos": [REPO], "label": "nothing-has-this", "start": False}
     goal = client.post("/v1/goals", json=body, headers=OPERATOR).json()
@@ -1135,7 +1151,7 @@ class MockJira:
 def jira_split(monkeypatch):
     """split_issue against the mock Jira, with the split's claim and record kept in memory."""
     recorded: list[list[str]] = []
-    monkeypatch.setattr(split_issue.db, "connect", lambda **kw: contextlib.nullcontext(None))
+    monkeypatch.setattr(split_issue.db, "session", lambda *_, **kw: contextlib.nullcontext(None))
     monkeypatch.setattr(split_issue.store, "claim_split", lambda conn, goal_id, ref, failed_task=None: True)
     monkeypatch.setattr(split_issue.store, "record_split", lambda conn, ref, created, reason: recorded.append(created))
 

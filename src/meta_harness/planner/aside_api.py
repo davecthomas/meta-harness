@@ -27,7 +27,7 @@ class RetryIn(BaseModel):
 
 
 def _set(ref: str, goal_id: str, reason: str | None) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             "UPDATE planner.issue_link SET set_aside = %s WHERE ref = %s AND goal_id = %s", (reason, ref, goal_id)
         )
@@ -73,7 +73,7 @@ def register(
         goal = await asyncio.to_thread(load, goal_id)
 
         def link_of() -> dict | None:
-            with db.connect(autocommit=True) as conn:
+            with db.session(autocommit=True) as conn:
                 return store.link(conn, body.ref)
 
         link = await asyncio.to_thread(link_of)
@@ -81,6 +81,9 @@ def register(
             raise errors.NotNow(f"{body.ref} is not set aside in this goal. Reload the page to see its issues")
         if goal["status"] not in ("active", "met"):
             raise errors.NotNow(f"The goal is {goal['status']}. Resume or reopen it, then try this again")
+        if store.started(goal) != "active":
+            # No plan, no start (docs/specs/no-plan-no-start.md): its work waits for an approved plan.
+            raise errors.NotNow("The goal has no approved plan. Reopen it to plan it, then try this again")
         if link["state"] != "open":
             raise errors.NotNow(f"{body.ref} is {link['state']}. Reopen it in its tracker first")
         was_met = goal["status"] == "met"
@@ -94,7 +97,7 @@ def register(
             elif link["held_reason"]:
 
                 def release() -> dict:
-                    with db.connect(autocommit=True) as conn:
+                    with db.session(autocommit=True) as conn:
                         return store.run_anyway(conn, goal_id, body.ref)
 
                 was = await asyncio.to_thread(release)

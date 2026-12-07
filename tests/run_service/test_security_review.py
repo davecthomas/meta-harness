@@ -8,7 +8,8 @@ import pytest
 from temporalio.testing import ActivityEnvironment
 
 from meta_harness import db, migrations
-from meta_harness.run_service import activities, code_host, security_review
+from meta_harness.run_service import activities, security_review
+from meta_harness import code_hosts
 from meta_harness.run_service.security_review import ReviewError
 from meta_harness.run_service.shared import MergeRequest, SecurityRequest, SecurityVerdict
 from meta_harness.tasks import workflow_changes
@@ -94,17 +95,17 @@ async def test_a_fix_run_goes_on_from_the_commit_that_was_not_pushed(origin, run
     _write(workspace, WORKFLOW, "on: push\nrun: echo $SECRET\n")
     _write(workspace, "app.py", "x = 1\n")
     person = Person()
-    with pytest.raises(code_host.ApprovalNeeded) as refused:
+    with pytest.raises(code_hosts.ApprovalNeeded) as refused:
         await _publish(origin, run_dir, person)
     assert (refused.value.branch, refused.value.base) == ("mh/task", "main") and _branches(origin) == ["main"]
 
     fix_dir = run_dir.parent / "fix"
     with monkeypatch.context() as local:
-        local.setattr(code_host, "is_local", lambda repo: True)
-        on = await code_host.clone(str(origin), fix_dir / "workspace", fix_dir / "git", onto=(git_dir, "mh/task"))
+        local.setattr(code_hosts.github, "is_local", lambda repo: True)
+        on = await code_hosts.of().clone(str(origin), fix_dir / "workspace", fix_dir / "git", onto=(git_dir, "mh/task"))
     assert on == "mh/task" and (fix_dir / "workspace" / "app.py").read_text() == "x = 1\n"
     _write(fix_dir / "workspace", WORKFLOW, "on: push\n")
-    with pytest.raises(code_host.ApprovalNeeded):
+    with pytest.raises(code_hosts.ApprovalNeeded):
         await _publish(origin, fix_dir, person)
     assert person.asked[-1].digest != person.asked[0].digest and "SECRET" not in person.asked[-1].diff
 
@@ -131,19 +132,19 @@ async def test_a_fix_of_an_unpushed_merge_is_still_that_merge(origin, run_dir, a
     main = _git("rev-parse", "main", cwd=seed)
     first, fix = run_dir, run_dir.parent / "fix"
     with monkeypatch.context() as local:
-        local.setattr(code_host, "is_local", lambda repo: True)
-        await code_host.clone(str(origin), first / "workspace", first / "git", "mh/task", merge_base="main")
+        local.setattr(code_hosts.github, "is_local", lambda repo: True)
+        await code_hosts.of().clone(str(origin), first / "workspace", first / "git", "mh/task", merge_base="main")
     _write(first / "workspace", "both.txt", "both\n")
     _write(first / "workspace", WORKFLOW, "run: echo $SECRET\n")
     person = Person()
-    with pytest.raises(code_host.ApprovalNeeded):
+    with pytest.raises(code_hosts.ApprovalNeeded):
         await _publish(origin, first, person)
 
     with monkeypatch.context() as local:
-        local.setattr(code_host, "is_local", lambda repo: True)
-        await code_host.clone(str(origin), fix / "workspace", fix / "git", onto=(first / "git", "mh/task"))
+        local.setattr(code_hosts.github, "is_local", lambda repo: True)
+        await code_hosts.of().clone(str(origin), fix / "workspace", fix / "git", onto=(first / "git", "mh/task"))
     _write(fix / "workspace", WORKFLOW, "on: push\n")
-    with pytest.raises(code_host.ApprovalNeeded):
+    with pytest.raises(code_hosts.ApprovalNeeded):
         await _publish(origin, fix, person)
     person.approved.add(person.asked[-1].digest)
     await _publish(origin, fix, person)
@@ -184,16 +185,16 @@ class World:
 
         async def pull(repo, number):
             head = self.heads.pop(0) if len(self.heads) > 1 else self.heads[0]
-            return code_host.PullRequest(repo=repo, number=number, url="u", state="open", head_sha=head, merge_sha="")
+            return code_hosts.PullRequest(repo=repo, number=number, url="u", state="open", head_sha=head, merge_sha="")
 
         async def merge(repo, number, head_sha, base, kind="", provenance=None):
             self.merges.append(head_sha)
             return "merged", "m1", head_sha, ""
 
         monkeypatch.setattr(activities, "leaves_it_to_review", level)
-        monkeypatch.setattr(code_host, "pull_request_files", files)
-        monkeypatch.setattr(code_host, "read_pull_request", pull)
-        monkeypatch.setattr(code_host, "merge_pull_request", merge)
+        monkeypatch.setattr(code_hosts.GitHub, "pull_request_files", staticmethod(files))
+        monkeypatch.setattr(code_hosts.GitHub, "read_pull_request", staticmethod(pull))
+        monkeypatch.setattr(code_hosts.GitHub, "merge_pull_request", staticmethod(merge))
         monkeypatch.setattr(activities.events, "emit", lambda kind, payload, **f: self.said.append((kind, payload)))
 
     async def ask(self, task: str, subject: str = "", head: str = ""):

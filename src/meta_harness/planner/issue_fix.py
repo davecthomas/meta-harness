@@ -21,7 +21,7 @@ def keep(goal_id: str, ref: str, parts: list[dict[str, str]], by: str) -> bool:
     """Keep the operator's parts on the goal's link for ref, replacing any kept before. False when the goal
     does not hold ref."""
     kept = {"parts": parts, "by": by, "kept_at": datetime.now(UTC).isoformat()}
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         updated = conn.execute(
             "UPDATE planner.issue_link SET fix_kept = %s WHERE ref = %s AND goal_id = %s AND NOT dropped",
             (Jsonb(kept), ref, goal_id),
@@ -31,7 +31,7 @@ def keep(goal_id: str, ref: str, parts: list[dict[str, str]], by: str) -> bool:
 
 def kept(goal_id: str, ref: str) -> dict[str, Any] | None:
     """The draft kept for ref under the goal, or None."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return kept_in(conn, goal_id, ref)
 
 
@@ -45,7 +45,7 @@ def kept_in(conn: psycopg.Connection, goal_id: str, ref: str) -> dict[str, Any] 
 
 def clear(goal_id: str, ref: str) -> None:
     """Forget the draft kept for ref: the issue now has what it said."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             "UPDATE planner.issue_link SET fix_kept = NULL WHERE ref = %s AND goal_id = %s AND fix_kept IS NOT NULL",
             (ref, goal_id),

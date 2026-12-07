@@ -220,13 +220,10 @@ export function NewGoal() {
   const [overage, setOverage] = useState<string | number>(10);
   const [parallel, setParallel] = useState<string | number>("");
   const [systemParallel, setSystemParallel] = useState<number | null>(null);
-  // Whether every goal is planned before its tasks run, as the planning configuration says.
-  const [plansEvery, setPlansEvery] = useState(false);
   useEffect(() => {
     api.limits().then(
       (l) => {
         setSystemParallel(l.max_parallel);
-        setPlansEvery(!!l.plans_every_goal);
         setReviewDefaults(l.plan_review_default ?? {});
       },
       () => setSystemParallel(null),
@@ -351,11 +348,11 @@ export function NewGoal() {
       : source === "spec"
         ? spec ? specName(spec) : ""
         : statement.trim().slice(0, 90);
-  const planned = source !== "issues" || plansEvery;
-  // The main button names what pressing it sets going: at a level that approves its own plan, the build too.
-  const builds = planned && approvesItself(autonomy) && !planOnly;
-  const startLabel = !planned ? "Save and start" : builds ? "Save, plan, and build" : "Save and plan";
-  const runsAnswer = `${planned && planOnly ? "Plan only · " : ""}${AUTONOMY[autonomy].label}${planned && reviews ? " · adversarial plan review" : ""} · ${budget === "" ? "no budget" : `budget $${budget}`}`;
+  // Every goal is planned before its work starts. The main button names what pressing it sets going: at a level
+  // that approves its own plan, the build too.
+  const builds = approvesItself(autonomy) && !planOnly;
+  const startLabel = builds ? "Save, plan, and build" : "Save and plan";
+  const runsAnswer = `${planOnly ? "Plan only · " : ""}${AUTONOMY[autonomy].label}${reviews ? " · adversarial plan review" : ""} · ${budget === "" ? "no budget" : `budget $${budget}`}`;
 
   // Issues write the title and description as soon as they are chosen, here in the step that chooses them, and
   // again when the choice changes. What the operator wrote is kept, even when they write it while a draft runs.
@@ -545,12 +542,12 @@ export function NewGoal() {
         max_parallel: parallel === "" ? null : Number(parallel),
         priority: Number(priority) || 0,
         autonomy,
-        ...(planned && reviewed !== null ? { adversarial_review: reviewed } : {}),
+        ...(reviewed !== null ? { adversarial_review: reviewed } : {}),
         start: started,
         ...(asksEpic ? { create_epic: createEpic } : {}),
-        ...(planned && planOnly ? { plan_only: true } : {}),
+        ...(planOnly ? { plan_only: true } : {}),
         ...(source === "spec" && spec ? { spec } : {}),
-        // Where its issues come from: issues that exist run as they are; anything else is planned.
+        // Where its issues come from: issues that exist, which its plan decides on, or its plan's own.
         modality: source === "issues" && !untracked ? "fix" : "feature",
       });
       // What happened to an issue another goal had, said once the goal page opens.
@@ -790,7 +787,7 @@ export function NewGoal() {
                   </Group>
                   {/* What the tracker asks besides where the issues are: who gets them, and which come in by themselves. */}
                   <GoalTrackerFields trackers={trackers} tracker={tracker} onTracker={chooseTracker} settings={trackerSettings} onSettings={chooseSettings} repos={chosen} settingsOnly shows={(s) => !s.required && s.name !== "parent"} />
-                  {plansEvery && <Text size="sm" c="dimmed">A planner reads the issues first. It proposes an order, which issues to split, and anything missing. Planning costs money. You approve the plan before any task runs.</Text>}
+                  <Text size="sm" c="dimmed">A planner reads the issues first. It proposes an order, which issues to split, and anything missing. Planning costs money. You approve the plan before any task runs.</Text>
                 </Stack>
               )}
               {source === "spec" && (
@@ -821,14 +818,12 @@ export function NewGoal() {
                   data-testid="create-epic"
                 />
               )}
-              {planned && (
-                <Checkbox
-                  label="Plan and decompose the work only. Don't build yet."
-                  checked={planOnly}
-                  onChange={(e) => setPlanOnly(e.currentTarget.checked)}
-                  data-testid="plan-only"
-                />
-              )}
+              <Checkbox
+                label="Plan and decompose the work only. Don't build yet."
+                checked={planOnly}
+                onChange={(e) => setPlanOnly(e.currentTarget.checked)}
+                data-testid="plan-only"
+              />
               <Group justify="flex-end">
                 <Button rightSection={<IconArrowRight size={16} />} disabled={!madeReady} onClick={() => answer(3)}>Continue</Button>
               </Group>
@@ -842,22 +837,20 @@ export function NewGoal() {
               {asksEpic && createEpic && (
                 <Text size="sm" data-testid="creates-epic">Approving the plan creates an epic in {(trackerSettings.project ?? "").trim() || trackerTitle}, with the plan's tasks under it.</Text>
               )}
-              {planned && planOnly && (
+              {planOnly && (
                 <Text size="sm" data-testid="plans-only">{approvesItself(autonomy) ? "Muxxy approves the plan and creates the issues, then the goal stops." : "Approving the plan creates the issues, then the goal stops."} Nothing is built until you press Build this plan on the goal's page.</Text>
               )}
               <div>
                 <Text size="sm" fw={500} mb={4}>How much Muxxy does without asking</Text>
                 <AutonomyPicker label="How much Muxxy does without asking" value={autonomy} onChange={setAutonomy} />
               </div>
-              {planned && (
-                <Switch
-                  label="Adversarial plan review"
-                  description="A second model looks for problems in the plan before you approve it, and the planner fixes the serious ones. This can add up to three more paid planning runs."
-                  checked={reviews}
-                  onChange={(event) => setReviewed(event.currentTarget.checked)}
-                  data-testid="new-goal-plan-review"
-                />
-              )}
+              <Switch
+                label="Adversarial plan review"
+                description="A second model looks for problems in the plan before you approve it, and the planner fixes the serious ones. This can add up to three more paid planning runs."
+                checked={reviews}
+                onChange={(event) => setReviewed(event.currentTarget.checked)}
+                data-testid="new-goal-plan-review"
+              />
               <NumberInput
                 label="Budget"
                 description="Leave empty for no budget: each task still stops at its own spend limit."
@@ -924,11 +917,9 @@ export function NewGoal() {
           {reached >= 4 && (
             <Stack gap="xs" maw={960}>
               <Text size="sm" c="dimmed" ta="right" data-testid="plan-note">
-                {planned && approvesItself(autonomy)
+                {approvesItself(autonomy)
                   ? `${startLabel} starts the planner. At ${AUTONOMY[autonomy].label} Muxxy approves the plan itself${untracked ? "" : `, creates its issues in ${trackerTitle}`}${planOnly ? " and stops there" : " and starts the tasks"}. Choose another level to approve the plan yourself.`
-                  : planned
-                  ? `Save and plan starts the planner. The planned tasks then show on the goal's page, where you edit and approve them before any task runs${untracked ? "" : `. Nothing is created in ${trackerTitle} until you approve`}.`
-                  : "Save and start begins work on the goal's issues now. Save stores the goal, and nothing runs until you start it."}
+                  : `Save and plan starts the planner. The planned tasks then show on the goal's page, where you edit and approve them before any task runs${untracked ? "" : `. Nothing is created in ${trackerTitle} until you approve`}.`}
               </Text>
               {permission.map((need) => (
                 <Alert key={need.scope} color="yellow" title="A GitHub permission is missing" data-testid="goal-permission">

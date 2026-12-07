@@ -77,6 +77,10 @@ def apply(conn: psycopg.Connection, package_dir: Path = PACKAGE_DIR) -> list[Mig
                         (migration.version, migration.name),
                     )
                 applied.append(migration)
+        if package_dir == PACKAGE_DIR:
+            from meta_harness import row_rules
+
+            row_rules.apply(conn, list(discover(package_dir)))
     finally:
         conn.execute("SELECT pg_advisory_unlock(%s)", (ADVISORY_LOCK_ID,))
     return applied

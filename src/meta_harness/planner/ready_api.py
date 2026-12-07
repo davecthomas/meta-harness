@@ -55,7 +55,7 @@ def register(
             raise errors.YoursToFix("choose to include or leave out at least one issue")
 
         def save() -> None:
-            with db.connect(autocommit=True) as conn:
+            with db.session(autocommit=True) as conn:
                 store.choose_statuses(conn, goal_id, choices)
 
         await asyncio.to_thread(save)

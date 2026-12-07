@@ -49,7 +49,9 @@ def why(link: dict[str, Any], task: dict[str, Any] | None, goal: dict[str, Any])
         return None
     if not held:
         return None
-    return None if link.get("held_reason") and failures.hold_of(link) in ("access", "size") else held
+    # One that joined after the plan waits for Plan again, which Muxxy presses itself for a goal that asks nobody.
+    kept = ("access", "size", "after_plan")
+    return None if link.get("held_reason") and failures.hold_of(link) in kept else held
 
 
 def hold_kind(size: str | None) -> str:
@@ -81,7 +83,7 @@ def note(goal: dict[str, Any], links: list[dict[str, Any]], tasks: list[dict[str
     for link in links:
         reason = why(link, by_id.get(link.get("task_id") or ""), goal)
         if reason != link.get("set_aside"):
-            with db.connect(autocommit=True) as conn:
+            with db.session(autocommit=True) as conn:
                 wrote = conn.execute(
                     # Only over what was read: a person may have taken the issue back since (aside_api.py).
                     "UPDATE planner.issue_link SET set_aside = %s WHERE ref = %s AND goal_id = %s "

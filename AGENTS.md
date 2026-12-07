@@ -107,10 +107,12 @@ is. Its Classes section lists the main classes.
   New code uses the interface the list waits on. When the interface lacks what the code needs, the same pull
   request adds it to the interface. Every coding run and review loads the `architectural-coherence` skill
   (`config/skills/architectural-coherence/`), whose scan reports an entry a change added, and a review blocks on it.
-- `db.connect` reuses the connections given back to it, and leaving its `with` block gives one back. Code opens
-  no connection another way: a block that opened its own ran the host out of ports.
-- New code that reads users' rows opens its connection with `db.session(work)`, which tells the database who is
-  asking. `tests/test_db_session.py` lists the files still on `db.connect`, and the list only shrinks.
+- A connection comes from `db.session(work)`, or from a service's `db.pool`: both tell the database who is asking
+  and work as the role the row rules hold (`src/meta_harness/row_rules.py`), so a user reads only their own goals
+  and what belongs to them, whatever the query says. `db.session()` with no work uses the work in effect. A page
+  that counts every user's work reads as `Work.for_deployment`. A new table that names a goal or a task goes in
+  `row_rules.py`. Only `mh migrate` works as the tables' owner (`db.as_owner`). Connections are reused, and
+  leaving the `with` block gives one back. `tests/test_db_session.py` fails code that opens one another way.
 - Every text written for people to a tracker or the code host goes through
   `outbound.prepare` (`src/meta_harness/outbound/`): it redacts credentials
   when the task policy turns that on, runs
@@ -119,9 +121,13 @@ is. Its Classes section lists the main classes.
   provenance. The adapters refuse a plain string, so a new write names
   its `Context` (destination, kind, and whether a model, this code or a person
   wrote it) and posts what `prepare` returns.
+- A call to the code host goes through `code_hosts.of(work)` (`src/meta_harness/code_hosts/`): one interface,
+  `CodeHost`, and its GitHub adapter, which reads whose access to use from `Work.acts_as`. A test replaces a
+  method on `code_hosts.GitHub`. No other code calls GitHub's API except the GitHub tracker and the two token
+  modules; `tests/test_code_host_callers.py` fails code that does.
 - Only the control plane writes to a code host. Nothing in a per-run sandbox
   may hold a code-host credential or write where the host will run it. A
-  change to a workflow file is pushed only by `code_host.publish`, and only
+  change to a workflow file is pushed only by `GitHub.publish`, and only
   once exactly that change has passed: a person's approval
   (`src/meta_harness/tasks/workflow_changes.py`), or at Assertive and YOLO a
   security review by a model other than the author

@@ -463,7 +463,7 @@ def sweep(
     for a high defect (the System health settings' `high.*`) and their `suggestions`. Never raises: system
     health is worth no sweep of the planner's, and a failure here is logged and tried again at the next."""
     try:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             try:
                 ingest(conn, events)
             except Exception as err:  # noqa: BLE001 - what is already kept is still worked out below

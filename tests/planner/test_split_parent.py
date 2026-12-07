@@ -65,7 +65,7 @@ def split(monkeypatch):
     """split_issue with the split's claim and record kept in memory."""
     recorded: list[list[str]] = []
     # Only split_issue's own connections: the own tracker keeps its issues in Postgres.
-    monkeypatch.setattr(split_issue, "db", SimpleNamespace(connect=lambda **kw: contextlib.nullcontext(None)))
+    monkeypatch.setattr(split_issue, "db", SimpleNamespace(session=lambda *_, **kw: contextlib.nullcontext(None)))
     monkeypatch.setattr(split_issue.store, "claim_split", lambda conn, goal_id, ref, failed_task=None: True)
     monkeypatch.setattr(split_issue.store, "record_split", lambda conn, ref, created, reason: recorded.append(created))
 

@@ -7,8 +7,9 @@ from temporalio.testing import ActivityEnvironment
 
 import meta_harness
 from meta_harness import versioning
-from meta_harness.run_service import activities, code_host, provenance
-from meta_harness.run_service.code_host import CodeHostError, Published
+from meta_harness.run_service import activities, provenance
+from meta_harness import code_hosts
+from meta_harness.code_hosts import CodeHostError, Published
 from meta_harness.run_service.provenance import COMMENT, COMMIT, PULL_REQUEST, REVIEW, Provenance
 from meta_harness.run_service.shared import PostReviewRequest, PublishRequest
 
@@ -98,7 +99,7 @@ def github(monkeypatch):
             raise CodeHostError("refused", status=refuse.pop())
         return {"html_url": "https://github.com/o/r/pull/7#x"}
 
-    monkeypatch.setattr(code_host, "_github", fake)
+    monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(fake))
     return calls, refuse
 
 
@@ -107,9 +108,9 @@ async def test_a_review_ends_with_its_provenance_even_when_its_comments_move_int
     signed = Provenance(REVIEW, task="t-1", round=1, version="1")
     comments = [{"path": "a.py", "line": 3, "side": "RIGHT", "body": "Off by one."}]
 
-    await code_host.post_review("o/r", 7, "abc", "Two findings.", comments, provenance=signed)
+    await code_hosts.of().post_review("o/r", 7, "abc", "Two findings.", comments, provenance=signed)
     refuse.append(422)
-    await code_host.post_review("o/r", 7, "abc", "Two findings.", comments, provenance=signed)
+    await code_hosts.of().post_review("o/r", 7, "abc", "Two findings.", comments, provenance=signed)
 
     assert calls[0]["body"] == f"Two findings.\n\n{provenance.line(signed)}"
     assert calls[0]["comments"] == [{**comments[0], "body": f"Off by one.\n\n{provenance.line(signed)}"}]
@@ -124,7 +125,7 @@ async def test_a_review_without_provenance_leaves_its_inline_comments_as_they_ar
     calls, _ = github
     comments = [{"path": "a.py", "line": 3, "side": "RIGHT", "body": "Off by one."}]
 
-    await code_host.post_review("o/r", 7, "abc", "Two findings.", comments)
+    await code_hosts.of().post_review("o/r", 7, "abc", "Two findings.", comments)
 
     assert calls[0]["comments"] == comments
 
@@ -133,9 +134,9 @@ async def test_a_comment_and_a_line_comment_end_with_their_provenance(github):
     calls, _ = github
     signed = Provenance(COMMENT, task="t-1", by="dave", version="1")
 
-    await code_host.comment("o/r", 7, "Merged.", provenance=signed)
-    await code_host.comment_on_lines("o/r", 7, "abc", "a.py", 2, "**dave** wrote:\n\nName it.", provenance=signed)
-    await code_host.comment("o/r", 7, "Plain.")
+    await code_hosts.of().comment("o/r", 7, "Merged.", provenance=signed)
+    await code_hosts.of().comment_on_lines("o/r", 7, "abc", "a.py", 2, "**dave** wrote:\n\nName it.", provenance=signed)
+    await code_hosts.of().comment("o/r", 7, "Plain.")
 
     assert [c["body"] for c in calls] == [
         f"Merged.\n\n{provenance.line(signed)}",
@@ -169,7 +170,7 @@ async def test_a_published_pull_request_and_its_commit_say_which_task_run_and_mo
         seen["message"] = kwargs["commit_message"]
         return Published(branch="mh/t-1", base="main", commit="c1", files=["a.py"], pr_url="u", created=True)
 
-    monkeypatch.setattr(code_host, "publish", publish)
+    monkeypatch.setattr(code_hosts.GitHub, "publish", staticmethod(publish))
     request = PublishRequest(
         run_id="run-task-t-1:run-1",
         repo="owner/repo",
@@ -211,8 +212,8 @@ async def test_a_fix_rounds_section_names_its_round(monkeypatch, emitted):
     async def add_to_description(repo, pr_url, heading, text, pr_record):
         added.append((heading, text))
 
-    monkeypatch.setattr(code_host, "publish", publish)
-    monkeypatch.setattr(code_host, "add_to_description", add_to_description)
+    monkeypatch.setattr(code_hosts.GitHub, "publish", staticmethod(publish))
+    monkeypatch.setattr(code_hosts.GitHub, "add_to_description", staticmethod(add_to_description))
     request = PublishRequest(
         run_id="run-task-t-1:run-2",
         repo="owner/repo",

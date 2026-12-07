@@ -67,8 +67,9 @@ class CloudCostError(errors.OutsideError, RuntimeError):
     pass
 
 
-class NoExportTable(CloudCostError):
-    """The dataset holds no billing export table yet."""
+class NoExportTable(errors.SettingError, CloudCostError):
+    """The dataset holds no billing export table yet: a setting the sysadmin makes, so System health shows it as
+    setup. Still a CloudCostError, so every caller that goes on past a failed cost read goes on past it."""
 
 
 class BadSetting(errors.SettingError):

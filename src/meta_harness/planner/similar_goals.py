@@ -106,7 +106,7 @@ def open_goals() -> list[dict]:
     once read every user's, and New goal showed one user the titles of another's goals."""
     mine = owners.goal_clause("g.id")
     where, values = (f" AND {mine[0]}", mine[1]) if mine else ("", [])
-    with db.connect(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
+    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
         query = (
             "SELECT g.id, g.title, g.statement, g.status, g.created_at, g.updated_at, e.model, e.vector, e.text_hash "
             "FROM planner.goal g LEFT JOIN planner.goal_embedding e ON e.goal_id = g.id "
@@ -118,7 +118,7 @@ def open_goals() -> list[dict]:
 
 
 def _keep(goal_id: str, model: str, vector: list[float], text_hash: str) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             "INSERT INTO planner.goal_embedding (goal_id, model, vector, text_hash) VALUES (%s, %s, %s, %s) "
             "ON CONFLICT (goal_id) DO UPDATE SET model = EXCLUDED.model, vector = EXCLUDED.vector, "
@@ -240,7 +240,7 @@ def _titles() -> list[dict]:
     """The title of each goal whoever is asking may see."""
     mine = owners.goal_clause("id")
     where, values = (f" WHERE {mine[0]}", mine[1]) if mine else ("", [])
-    with db.connect(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
+    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(cast("LiteralString", f"SELECT id, title, statement FROM planner.goal{where}"), values)
         return cur.fetchall()
 

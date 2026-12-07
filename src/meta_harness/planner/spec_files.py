@@ -8,24 +8,20 @@ goal page lists the repo's documents for the operator to pick from, reads the on
 the goal's specification (specs.py), as it does a file loaded from disk. So the goal keeps the text it was
 planned from, whatever the file becomes later.
 
-Both calls read the repo's default branch through the owner's GitHub App with `contents: read`, and only a
-repo in the registry. A file is offered by its extension, and one too long to be a specification is refused
+Both calls read the repo's default branch through the code host (code_hosts/), with `contents: read` or the access
+the goal acts as, and only a repo in the registry. A file is offered by its extension, and one too long to be a specification is refused
 with what to do. Folders of other people's code are left out of the list, since a specification is never there.
 """
 
 from meta_harness import errors
 import base64
 from collections.abc import Awaitable, Callable
-from typing import Any
-from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, Query
 
-from meta_harness import acting, local_repos
-from meta_harness.github_app import GitHubAppError
+from meta_harness import code_hosts, local_repos
 from meta_harness.planner import specs
 
-READ_CONTENTS = {"contents": "read"}
 EXTENSIONS = (".md", ".markdown", ".mdx", ".txt")
 # Folders whose documents are someone else's, or built: never a goal's specification.
 SKIPPED = {"node_modules", "vendor", "dist", "build", ".git", ".venv", "site-packages", "third_party"}
@@ -48,10 +44,9 @@ def register(
     app: FastAPI,
     operator: Callable[..., str],
     readable: Callable[[list[str], str], Awaitable[list[str]]],
-    apps: Any,
 ) -> None:
     """Adds the routes. readable(names, who) gives each repo's name if the caller may read it, or answers 404,
-    and names whose access the calls use; apps makes the calls on the GitHub App."""
+    and names whose access the calls use."""
 
     async def repo_of(owner: str, name: str, who: str) -> str:
         [repo] = await readable([f"{owner}/{name}"], who)
@@ -61,7 +56,7 @@ def register(
             )
         return repo
 
-    def failed(repo: str, what: str, err: GitHubAppError) -> errors.MuxxyError:
+    def failed(repo: str, what: str, err: code_hosts.CodeHostError) -> errors.MuxxyError:
         if err.status == 404:
             return errors.NotThere(
                 f"{repo} has no {what} on its default branch: pick another file, or load the specification as a file"
@@ -75,10 +70,8 @@ def register(
         """The repo's Markdown and text files on its default branch, the likeliest specifications first."""
         repo = await repo_of(owner, name, who)
         try:
-            tree = await acting.github(
-                apps, repo, READ_CONTENTS, "GET", f"/repos/{repo}/git/trees/HEAD", params={"recursive": "1"}
-            )
-        except GitHubAppError as err:
+            tree = await code_hosts.of().tree(repo)
+        except code_hosts.CodeHostError as err:
             raise failed(repo, "file list", err) from err
         paths = sorted(
             (
@@ -107,8 +100,8 @@ def register(
                 f"a specification is a Markdown or text file ({', '.join(EXTENSIONS)}), by its path in the repo: {path!r} is not one"
             )
         try:
-            found = await acting.github(apps, repo, READ_CONTENTS, "GET", f"/repos/{repo}/contents/{quote(path)}")
-        except GitHubAppError as err:
+            found = await code_hosts.of().file(repo, path)
+        except code_hosts.CodeHostError as err:
             raise failed(repo, path, err) from err
         if not isinstance(found, dict) or found.get("type") != "file":
             raise errors.YoursToFix(f"{path} in {repo} is a folder, not a file: pick a file in it")

@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from meta_harness.run_service import code_host
+from meta_harness import code_hosts
 
 
 def _git(*args: str, cwd: Path) -> str:
@@ -42,7 +42,7 @@ def run_dir(tmp_path: Path) -> Path:
 
 async def test_clone_keeps_the_git_directory_outside_the_workspace(origin: Path, run_dir: Path):
     workspace, git_dir = run_dir / "workspace", run_dir / "git"
-    branch = await code_host.clone(str(origin), workspace, git_dir)
+    branch = await code_hosts.of().clone(str(origin), workspace, git_dir)
 
     assert branch == "main"
     assert (workspace / "hello.txt").read_text() == "hello\n"
@@ -56,17 +56,17 @@ async def test_a_clone_an_earlier_attempt_never_finished_is_made_again(origin: P
     the default branch when the run is a review of a pull request's: a later attempt must not work in it."""
     _git("branch", "mh/t-1", cwd=origin)
     workspace, git_dir = run_dir / "workspace", run_dir / "git"
-    await code_host.clone(str(origin), workspace, git_dir)
+    await code_hosts.of().clone(str(origin), workspace, git_dir)
     # As the attempt left it: cloned, on main, a file not yet written, and no mark that it finished.
-    (git_dir / code_host.CLONE_DONE).unlink()
+    (git_dir / code_hosts.github.CLONE_DONE).unlink()
     (workspace / "hello.txt").unlink()
     (workspace / "half-written.tmp").write_text("x")
 
-    branch = await code_host.clone(str(origin), workspace, git_dir, branch="mh/t-1")
+    branch = await code_hosts.of().clone(str(origin), workspace, git_dir, branch="mh/t-1")
 
     assert branch == "mh/t-1", "the pull request's branch, not the default one the unfinished clone was on"
     assert (workspace / "hello.txt").read_text() == "hello\n" and not (workspace / "half-written.tmp").exists()
-    assert (git_dir / code_host.CLONE_DONE).is_file()
+    assert (git_dir / code_hosts.github.CLONE_DONE).is_file()
 
 
 async def test_a_local_repo_the_deployment_does_not_list_is_never_cloned_or_pushed_to(
@@ -79,17 +79,17 @@ async def test_a_local_repo_the_deployment_does_not_list_is_never_cloned_or_push
     hook.write_text(f"#!/bin/sh\ntouch {marker}\n")
     hook.chmod(0o755)
     workspace, git_dir = run_dir / "workspace", run_dir / "git"
-    await code_host.clone(str(origin), workspace, git_dir)
+    await code_hosts.of().clone(str(origin), workspace, git_dir)
     (workspace / "hello.txt").write_text("changed\n")
     monkeypatch.setenv("MH_LOCAL_REPO_ROOTS", str(tmp_path / "somewhere-else"))
 
-    with pytest.raises(code_host.CodeHostError, match="MH_LOCAL_REPO_ROOTS") as refused:
-        code_host.check_repo(str(origin))
+    with pytest.raises(code_hosts.CodeHostError, match="MH_LOCAL_REPO_ROOTS") as refused:
+        code_hosts.of().check_repo(str(origin))
     assert not refused.value.retryable
-    with pytest.raises(code_host.CodeHostError, match="MH_LOCAL_REPO_ROOTS"):
-        await code_host.clone(str(origin), tmp_path / "w2", tmp_path / "g2")
-    with pytest.raises(code_host.CodeHostError, match="MH_LOCAL_REPO_ROOTS"):
-        await code_host.publish(
+    with pytest.raises(code_hosts.CodeHostError, match="MH_LOCAL_REPO_ROOTS"):
+        await code_hosts.of().clone(str(origin), tmp_path / "w2", tmp_path / "g2")
+    with pytest.raises(code_hosts.CodeHostError, match="MH_LOCAL_REPO_ROOTS"):
+        await code_hosts.of().publish(
             repo=str(origin),
             workspace=workspace,
             git_dir=git_dir,
@@ -105,17 +105,17 @@ async def test_a_local_repo_the_deployment_does_not_list_is_never_cloned_or_push
 
 async def test_clone_again_finds_the_earlier_clone(origin: Path, run_dir: Path):
     workspace, git_dir = run_dir / "workspace", run_dir / "git"
-    await code_host.clone(str(origin), workspace, git_dir)
+    await code_hosts.of().clone(str(origin), workspace, git_dir)
     (workspace / "hello.txt").write_text("edited by pi\n")
 
-    assert await code_host.clone(str(origin), workspace, git_dir) == "main"
+    assert await code_hosts.of().clone(str(origin), workspace, git_dir) == "main"
     assert (workspace / "hello.txt").read_text() == "edited by pi\n", "a retried attempt keeps pi's work"
 
 
 async def test_publish_never_runs_what_pi_wrote_into_the_workspace(origin: Path, run_dir: Path, tmp_path: Path):
     """pi points the workspace's `.git` file at its own git directory, with a hook that would run on commit."""
     workspace, git_dir = run_dir / "workspace", run_dir / "git"
-    await code_host.clone(str(origin), workspace, git_dir)
+    await code_hosts.of().clone(str(origin), workspace, git_dir)
     marker = tmp_path / "pwned"
     evil = workspace / "evil-git"
     shutil.copytree(git_dir, evil)
@@ -130,7 +130,7 @@ async def test_publish_never_runs_what_pi_wrote_into_the_workspace(origin: Path,
     # Control: a git command that trusts the workspace would now use pi's directory.
     assert Path(_git("rev-parse", "--absolute-git-dir", cwd=workspace)).resolve() == evil.resolve()
 
-    published = await code_host.publish(
+    published = await code_hosts.of().publish(
         repo=str(origin),
         workspace=workspace,
         git_dir=git_dir,
@@ -153,7 +153,7 @@ async def test_publish_refuses_a_workspace_with_a_repository_inside_it(origin: P
     """pi makes a repository inside the workspace whose configuration names a command. git reads a nested
     repository's configuration when status or diff looks at it, so the host would run the command."""
     workspace, git_dir = run_dir / "workspace", run_dir / "git"
-    await code_host.clone(str(origin), workspace, git_dir)
+    await code_hosts.of().clone(str(origin), workspace, git_dir)
     marker = tmp_path / "pwned"
     sub = workspace / "sub"
     sub.mkdir()
@@ -163,8 +163,8 @@ async def test_publish_refuses_a_workspace_with_a_repository_inside_it(origin: P
     )
     _git("config", "core.fsmonitor", f"touch {marker}", cwd=sub)
 
-    with pytest.raises(code_host.CodeHostError, match="git repository inside its workspace, at sub") as refused:
-        await code_host.publish(
+    with pytest.raises(code_hosts.CodeHostError, match="git repository inside its workspace, at sub") as refused:
+        await code_hosts.of().publish(
             repo=str(origin), workspace=workspace, git_dir=git_dir, branch="mh/task", title="t", body="b",
             commit_message="m", pr_record=run_dir / "pull-request.md",
         )  # fmt: skip
@@ -172,23 +172,23 @@ async def test_publish_refuses_a_workspace_with_a_repository_inside_it(origin: P
     assert not marker.exists(), "the host ran the nested repository's file monitor command"
 
     # Should a nested repository get past the check, status and diff still do not look inside it.
-    await code_host._run(
+    await code_hosts.github._run(
         "git", f"--git-dir={git_dir}", f"--work-tree={workspace}", "-c", "core.hooksPath=/dev/null", "add", "--all"
     )  # fmt: skip
-    original, code_host.refuse_nested_repos = code_host.refuse_nested_repos, lambda workspace: None
+    original, code_hosts.github.refuse_nested_repos = code_hosts.github.refuse_nested_repos, lambda workspace: None
     try:
-        await code_host._git(git_dir, workspace, "status", "--porcelain")
-        await code_host._git(git_dir, workspace, "diff", "HEAD")
+        await code_hosts.github.run_git(git_dir, workspace, "status", "--porcelain")
+        await code_hosts.github.run_git(git_dir, workspace, "diff", "HEAD")
     finally:
-        code_host.refuse_nested_repos = original
+        code_hosts.github.refuse_nested_repos = original
     assert not marker.exists(), "status or diff ran the nested repository's file monitor command"
 
 
 async def test_publish_reports_nothing_when_pi_changed_nothing(origin: Path, run_dir: Path):
     workspace, git_dir = run_dir / "workspace", run_dir / "git"
-    await code_host.clone(str(origin), workspace, git_dir)
+    await code_hosts.of().clone(str(origin), workspace, git_dir)
 
-    published = await code_host.publish(
+    published = await code_hosts.of().publish(
         repo=str(origin),
         workspace=workspace,
         git_dir=git_dir,
@@ -204,7 +204,7 @@ async def test_publish_reports_nothing_when_pi_changed_nothing(origin: Path, run
 
 async def test_publish_again_finds_the_branch_and_the_record(origin: Path, run_dir: Path):
     workspace, git_dir = run_dir / "workspace", run_dir / "git"
-    await code_host.clone(str(origin), workspace, git_dir)
+    await code_hosts.of().clone(str(origin), workspace, git_dir)
     (workspace / "hello.txt").write_text("changed\n")
     kwargs = dict(
         repo=str(origin),
@@ -217,8 +217,8 @@ async def test_publish_again_finds_the_branch_and_the_record(origin: Path, run_d
         pr_record=run_dir / "pull-request.md",
     )
 
-    first = await code_host.publish(**kwargs)
-    second = await code_host.publish(**kwargs)
+    first = await code_hosts.of().publish(**kwargs)
+    second = await code_hosts.of().publish(**kwargs)
 
     assert first is not None and first.created
     assert second is not None and not second.created
@@ -229,15 +229,15 @@ async def test_a_merge_fix_on_a_new_branch_opens_a_new_record(origin: Path, run_
     """The task's record holds the merged pull request; the merge-check fix publishes on a new branch, so
     the record becomes the new pull request, with its own body and provenance."""
     workspace, git_dir = run_dir / "workspace", run_dir / "git"
-    await code_host.clone(str(origin), workspace, git_dir)
+    await code_hosts.of().clone(str(origin), workspace, git_dir)
     (workspace / "hello.txt").write_text("changed\n")
     record = run_dir / "pull-request.md"
     common = dict(repo=str(origin), workspace=workspace, git_dir=git_dir, commit_message="m", pr_record=record)
-    first = await code_host.publish(**common, branch="mh/task", title="t", body="first body")
+    first = await code_hosts.of().publish(**common, branch="mh/task", title="t", body="first body")
     assert first is not None and first.created
 
     (workspace / "hello.txt").write_text("fixed after merge\n")
-    fix = await code_host.publish(
+    fix = await code_hosts.of().publish(
         **common, branch="mh/task-fix", title="fix", body="fix body\n\n## Provenance\n\nrun: t-1:run-2"
     )
 
@@ -247,7 +247,7 @@ async def test_a_merge_fix_on_a_new_branch_opens_a_new_record(origin: Path, run_
     assert "fix body" in text and "## Provenance" in text and "run: t-1:run-2" in text
     assert "first body" not in text
 
-    again = await code_host.publish(**common, branch="mh/task-fix", title="fix", body="other body")
+    again = await code_hosts.of().publish(**common, branch="mh/task-fix", title="fix", body="other body")
     assert again is not None and not again.created
     assert "fix body" in record.read_text() and "other body" not in record.read_text()
 
@@ -256,22 +256,22 @@ async def test_a_run_after_a_local_merge_on_the_same_branch_opens_a_new_record(o
     """The record's pull request merged into main; a later task run on the same branch is a new pull request,
     with its own body and provenance."""
     workspace, git_dir = run_dir / "workspace", run_dir / "git"
-    await code_host.clone(str(origin), workspace, git_dir)
+    await code_hosts.of().clone(str(origin), workspace, git_dir)
     (workspace / "hello.txt").write_text("changed\n")
     record = run_dir / "pull-request.md"
-    first = await code_host.publish(
+    first = await code_hosts.of().publish(
         repo=str(origin), workspace=workspace, git_dir=git_dir, branch="mh/task", title="t", body="first body",
         commit_message="m", pr_record=record,
     )  # fmt: skip
     assert first is not None and first.created
-    state, *_ = await code_host.merge_local(str(origin), "main", first.commit)
+    state, *_ = await code_hosts.github.merge_local(str(origin), "main", first.commit)
     assert state == "merged"
 
     later = run_dir.parent / "run-2"
     workspace, git_dir = later / "workspace", later / "git"
-    await code_host.clone(str(origin), workspace, git_dir, branch="mh/task")
+    await code_hosts.of().clone(str(origin), workspace, git_dir, branch="mh/task")
     (workspace / "hello.txt").write_text("changed again\n")
-    second = await code_host.publish(
+    second = await code_hosts.of().publish(
         repo=str(origin), workspace=workspace, git_dir=git_dir, branch="mh/task", title="t2",
         body="second body\n\n## Provenance\n\nrun: t-1:run-2", commit_message="m", pr_record=record,
     )  # fmt: skip
@@ -285,7 +285,7 @@ async def test_a_run_after_a_local_merge_on_the_same_branch_opens_a_new_record(o
 
 async def test_a_description_written_by_a_function_is_given_the_files_the_branch_changes(origin: Path, run_dir: Path):
     workspace, git_dir = run_dir / "workspace", run_dir / "git"
-    await code_host.clone(str(origin), workspace, git_dir)
+    await code_hosts.of().clone(str(origin), workspace, git_dir)
     (workspace / "hello.txt").write_text("changed\n")
     given = []
 
@@ -293,7 +293,7 @@ async def test_a_description_written_by_a_function_is_given_the_files_the_branch
         given.append(files)
         return f"changes {', '.join(files)}"
 
-    published = await code_host.publish(
+    published = await code_hosts.of().publish(
         repo=str(origin),
         workspace=workspace,
         git_dir=git_dir,
@@ -311,7 +311,8 @@ async def test_a_description_written_by_a_function_is_given_the_files_the_branch
 async def test_a_runs_workspace_diff_counts_changed_and_new_files_against_its_clone(tmp_path, monkeypatch):
     import subprocess
 
-    from meta_harness.run_service import code_host, sandbox
+    from meta_harness.run_service import sandbox
+    from meta_harness import code_hosts
 
     monkeypatch.setattr(sandbox, "RUNS_DIR", tmp_path)
     workspace, git_dir = sandbox.workspace_for("t-1", "t-1:run-2"), sandbox.git_dir_for("t-1", "t-1:run-2")
@@ -326,7 +327,7 @@ async def test_a_runs_workspace_diff_counts_changed_and_new_files_against_its_cl
 
     index_before = (git_dir / "index").read_bytes()
 
-    diff = await code_host.workspace_diff("t-1", "t-1:run-2")
+    diff = await code_hosts.github.workspace_diff("t-1", "t-1:run-2")
 
     assert sorted((f["path"], f["additions"], f["deletions"]) for f in diff["files"]) == [
         ("app.py", 2, 1),
@@ -335,7 +336,7 @@ async def test_a_runs_workspace_diff_counts_changed_and_new_files_against_its_cl
     assert "+B" in diff["patch"] and diff["missing"] is False
     # Reading a run's work writes nothing there: the planner's user may read the run's directories only.
     assert (git_dir / "index").read_bytes() == index_before
-    assert (await code_host.workspace_diff("t-1", "t-1:run-9"))["missing"] is True
+    assert (await code_hosts.github.workspace_diff("t-1", "t-1:run-9"))["missing"] is True
 
 
 async def test_a_pull_request_s_description_is_read_from_github_or_from_a_local_record(monkeypatch, tmp_path):
@@ -345,16 +346,16 @@ async def test_a_pull_request_s_description_is_read_from_github_or_from_a_local_
         asked.append((repo, method, path))
         return {"body": "## Summary from the run\r\n\r\nFixed it.\r\n"}
 
-    monkeypatch.setattr(code_host, "_github", github)
+    monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(github))
     record = tmp_path / "pull-request.md"
 
-    assert await code_host.description("o/r", "https://github.com/o/r/pull/7", record) == (
+    assert await code_hosts.of().description("o/r", "https://github.com/o/r/pull/7", record) == (
         "## Summary from the run\n\nFixed it.\n"
     )
     assert asked == [("o/r", "GET", "/repos/o/r/pulls/7")]
-    assert await code_host.description(str(tmp_path), f"file://{record}", record) == ""
+    assert await code_hosts.of().description(str(tmp_path), f"file://{record}", record) == ""
     record.write_text("# Fix\n\nbody\n", encoding="utf-8")
-    assert await code_host.description(str(tmp_path), f"file://{record}", record) == "# Fix\n\nbody\n"
+    assert await code_hosts.of().description(str(tmp_path), f"file://{record}", record) == "# Fix\n\nbody\n"
 
 
 async def test_a_pull_request_is_closed_with_a_comment_and_its_branch_deleted_once(monkeypatch):
@@ -371,12 +372,12 @@ async def test_a_pull_request_is_closed_with_a_comment_and_its_branch_deleted_on
         if method == "GET":
             return dict(state)
         if method == "DELETE" and state.get("gone"):
-            raise code_host.CodeHostError("Reference does not exist", status=422)
+            raise code_hosts.CodeHostError("Reference does not exist", status=422)
         return {"html_url": "https://github.com/o/r/pull/7#c"}
 
-    monkeypatch.setattr(code_host, "_github", github)
+    monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(github))
 
-    did = await code_host.close_pull_request("o/r", 7, said, "mh/t-1")
+    did = await code_hosts.of().close_pull_request("o/r", 7, said, "mh/t-1")
 
     assert did == "closed the pull request, and deleted the branch mh/t-1"
     assert asked == [
@@ -388,10 +389,10 @@ async def test_a_pull_request_is_closed_with_a_comment_and_its_branch_deleted_on
     # A repeat finds it closed and the branch gone: no second comment, and no error.
     state.update(state="closed", gone=True)
     asked.clear()
-    assert "gone already" in await code_host.close_pull_request("o/r", 7, said, "mh/t-1")
+    assert "gone already" in await code_hosts.of().close_pull_request("o/r", 7, said, "mh/t-1")
     assert [m for m, _ in asked] == ["GET", "DELETE"]
     # A merged pull request is left alone.
     state.update(merged=True)
     asked.clear()
-    assert "had merged" in await code_host.close_pull_request("o/r", 7, said, "mh/t-1")
+    assert "had merged" in await code_hosts.of().close_pull_request("o/r", 7, said, "mh/t-1")
     assert [m for m, _ in asked] == ["GET"]

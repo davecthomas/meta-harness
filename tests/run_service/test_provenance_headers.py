@@ -10,7 +10,8 @@ import pytest
 from temporalio.testing import ActivityEnvironment
 
 from meta_harness.planner import client as planner_client
-from meta_harness.run_service import activities, code_host, provenance_headers
+from meta_harness.run_service import activities, provenance_headers
+from meta_harness import code_hosts
 from meta_harness.run_service.shared import PublishRequest
 
 CONTEXT = provenance_headers.Context(
@@ -226,7 +227,7 @@ def origin(tmp_path: Path) -> Path:
 async def test_publish_heads_only_the_files_the_run_created(origin: Path, tmp_path: Path):
     run_dir = tmp_path / "runs" / "task" / "run-1"
     workspace, git_dir = run_dir / "workspace", run_dir / "git"
-    await code_host.clone(str(origin), workspace, git_dir)
+    await code_hosts.of().clone(str(origin), workspace, git_dir)
     (workspace / "old.py").write_text("old = 2\n")
     (workspace / "moved.py").rename(workspace / "renamed.py")
     (workspace / "pkg").mkdir()
@@ -242,7 +243,7 @@ async def test_publish_heads_only_the_files_the_run_created(origin: Path, tmp_pa
         repo=str(origin), workspace=workspace, git_dir=git_dir, branch="mh/task", title="t", body="b",
         commit_message="m", pr_record=run_dir / "pull-request.md", headers=headers,
     )  # fmt: skip
-    published = await code_host.publish(**kwargs)
+    published = await code_hosts.of().publish(**kwargs)
 
     assert given == [["notes.json", "pkg/new.py"]], "a changed or moved file was not created by the run"
     assert published is not None and published.stamped == ["pkg/new.py"]
@@ -250,13 +251,13 @@ async def test_publish_heads_only_the_files_the_run_created(origin: Path, tmp_pa
     assert _git("show", "mh/task:old.py", cwd=origin) == "old = 2"
     assert _git("show", "mh/task:renamed.py", cwd=origin) == "moved = 1"
 
-    again = await code_host.publish(**kwargs)
+    again = await code_hosts.of().publish(**kwargs)
     assert again is not None and again.commit == published.commit
     assert again.stamped == ["pkg/new.py"], "a retry after the commit still reports the headed files"
     assert given[1] == ["notes.json", "pkg/new.py"], "the retry finds them in the commit the first attempt made"
     assert _git("show", "mh/task:pkg/new.py", cwd=origin) == f"{PY}\n\nnew = 1", "and heads nothing twice"
 
-    other = await code_host.publish(**{**kwargs, "commit_message": "another run's"})
+    other = await code_hosts.of().publish(**{**kwargs, "commit_message": "another run's"})
     assert other is not None and other.stamped == [], "a commit this publish did not make is not its own"
 
 
@@ -269,13 +270,13 @@ async def test_files_a_conflicted_merge_brought_are_not_the_run_s(origin: Path, 
     _git("push", "--quiet", "origin", "HEAD:refs/heads/next", cwd=seed)
     run_dir = tmp_path / "runs" / "task" / "run-2"
     workspace, git_dir = run_dir / "workspace", run_dir / "git"
-    await code_host.clone(str(origin), workspace, git_dir)
+    await code_hosts.of().clone(str(origin), workspace, git_dir)
     (git_dir / "MERGE_HEAD").write_text(_git("rev-parse", "next", cwd=origin) + "\n")
     (workspace / "from_base.py").write_text("base = 1\n")
     (workspace / "mine.py").write_text("mine = 1\n")
-    await code_host._git(git_dir, workspace, "add", "--all")
+    await code_hosts.github.run_git(git_dir, workspace, "add", "--all")
 
-    assert await code_host.created_files(git_dir, workspace) == ["mine.py"]
+    assert await code_hosts.github.created_files(git_dir, workspace) == ["mine.py"]
 
 
 # --- The publish activity ---------------------------------------------------------------------------------
@@ -283,13 +284,13 @@ async def test_files_a_conflicted_merge_brought_are_not_the_run_s(origin: Path, 
 
 @pytest.fixture
 def publishing(monkeypatch, tmp_path: Path):
-    """code_host.publish faked to hand the activity's headers function two created files, with the goal the planner
+    """code_hosts.GitHub.publish faked to hand the activity's headers function two created files, with the goal the planner
     returns, the events emitted and what provenance_headers.apply was given recorded."""
     seen: dict = {"goal": {"id": "g-1", "provenance": None}, "emitted": [], "applied": [], "asked": []}
 
     async def publish(*, headers, **kwargs):
         stamped = await headers(["a.py", "b.json"])
-        return code_host.Published(
+        return code_hosts.Published(
             "mh/t-1", "main", "c1", ["a.py", "b.json"], "https://x/pull/1", True, stamped=stamped
         )
 
@@ -308,7 +309,7 @@ def publishing(monkeypatch, tmp_path: Path):
         return files[:1]
 
     monkeypatch.setenv("MH_SERVICE_KEY", "k")
-    monkeypatch.setattr(code_host, "publish", publish)
+    monkeypatch.setattr(code_hosts.GitHub, "publish", staticmethod(publish))
     monkeypatch.setattr(planner_client, "GoalsClient", Goals)
     monkeypatch.setattr(provenance_headers, "apply", apply)
     monkeypatch.setattr(provenance_headers, "settings", lambda: _config(repos={"o/quiet": False}))

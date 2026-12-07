@@ -1,8 +1,8 @@
 """Whose GitHub access a piece of work uses: the goal's operator's own connection, or the GitHub App.
 
-A goal an operator creates after connecting GitHub acts as them (`planner.goal.acts_as`). Whatever works for
-that goal names the operator here before it calls the code host, and the code host then uses the operator's
-token in place of an App installation's. Nothing named: the App, as before.
+A goal an operator creates after connecting GitHub acts as them (`planner.goal.acts_as`). Work for that goal
+says so in its `Work.acts_as`, and the code host (code_hosts/github.py) then uses the operator's token in place of
+an App installation's. Nothing named: the App.
 
 The token is read from the planner's store each time it is needed, never kept here, never logged and never put
 in an event.
@@ -10,7 +10,6 @@ in an event.
 
 from __future__ import annotations
 
-import contextvars
 import time
 from typing import Any
 
@@ -19,7 +18,6 @@ import httpx
 from meta_harness import db, github_app, github_user
 from meta_harness import errors
 
-_acting: contextvars.ContextVar[str] = contextvars.ContextVar("mh_acting_as", default="")
 # How long a goal's operator is remembered, so a loop over many tasks does not ask the database for each.
 HELD_SECONDS = 30.0
 _held: dict[str, tuple[float, str]] = {}
@@ -34,11 +32,6 @@ class ActingError(errors.OutsideError, RuntimeError):
         self.status = status
 
 
-def current() -> str:
-    """The operator the running work acts as; empty for the GitHub App."""
-    return _acting.get()
-
-
 def of_goal(goal_id: str | None) -> str:
     """The operator the goal acts as; empty when it has none, or there is no goal."""
     if not goal_id:
@@ -46,7 +39,7 @@ def of_goal(goal_id: str | None) -> str:
     held = _held.get(goal_id)
     if held and time.monotonic() - held[0] < HELD_SECONDS:
         return held[1]
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute("SELECT acts_as FROM planner.goal WHERE id = %s", (goal_id,)).fetchone()
     who = (row[0] if row else "") or ""
     _held[goal_id] = (time.monotonic(), who)
@@ -57,7 +50,7 @@ def of_task(task_id: str | None) -> str:
     """The operator the task's goal acts as; empty when the task has no goal, or the goal has none."""
     if not task_id:
         return ""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute("SELECT goal_id FROM tasks.task WHERE id = %s", (task_id,)).fetchone()
     return of_goal(row[0] if row else None)
 
@@ -72,7 +65,7 @@ def of_request(request: Any) -> str:
 
 def set_for(goal_id: str, identity: str) -> None:
     """Record the operator a goal acts as."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute("UPDATE planner.goal SET acts_as = %s WHERE id = %s", (identity, goal_id))
     _held.pop(goal_id, None)
 
@@ -146,7 +139,9 @@ async def github(apps: Any, repo: str, permissions: dict[str, str], method: str,
     """A REST call for the repo: as the operator the running work acts as, else on the GitHub App's
     installation token with these permissions. Either way a failure is a GitHubAppError, so a caller handles
     one kind."""
-    if not (who := current()):
+    from meta_harness import work
+
+    if not (who := work.current().acts_as):
         return await apps.call(repo, permissions, method, path, **kwargs)
     try:
         return await call(who, method, path, **kwargs)

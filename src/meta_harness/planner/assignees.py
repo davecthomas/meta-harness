@@ -87,7 +87,7 @@ def account_of(identity: str, scheme: str) -> str:
         return identity if "@" in identity else ""
     if scheme == DEFAULT_TRACKER:
         return str((github_api.row_of(identity) or {}).get("login") or "")
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         saved = settings.read(conn, identity).planner.tracker_settings.get(scheme) or {}
     return str(saved.get(ASSIGNEE) or "").strip()
 
@@ -125,12 +125,19 @@ def _todo(who: Who, refused: bool) -> str:
 
 
 def report(
-    events: Any, goal: dict, ref: str, who: Who, reason: str, refused: bool = True, actor: str = "planner"
+    events: Any,
+    goal: dict,
+    ref: str,
+    who: Who,
+    reason: str | Exception,
+    refused: bool = True,
+    actor: str = "planner",
 ) -> None:
     """Records that the issue was not assigned to who, why, and what to do: once for an issue and person.
-    refused: the tracker refused the person, so asking again changes nothing."""
+    refused: the tracker refused the person, so asking again changes nothing. reason: the tracker's error, which
+    says what the failure means to System health (a setting, for a person it cannot assign), or its words."""
     todo = _todo(who, refused)
-    payload = {"goal_id": goal["id"], "ref": ref, "person": who.person, "reason": reason, "todo": todo}
+    payload = {"goal_id": goal["id"], "ref": ref, "person": who.person, "reason": str(reason), "todo": todo}
     # Most often the tracker refused the goal's person, which the goal's page shows with what to do.
     log.warning(
         "goal %s: %s was not assigned to %s: %s", goal["id"], ref, who.person, reason, extra={"problem": "work"}
@@ -199,7 +206,7 @@ async def _assign(goal: dict, tracker: Any, ref: str, events: Any, actor: str) -
         # A tracker with no assign call assigns no one.
         return False
     except TrackerError as err:
-        report(events, goal, ref, who, str(err), not err.retryable, actor)
+        report(events, goal, ref, who, err, not err.retryable, actor)
         return None if err.retryable else False
     except Exception as err:  # noqa: BLE001 - who is assigned never stops the work
         # A tracker's own failure is a TrackerError, caught above: what reaches here is unexpected.

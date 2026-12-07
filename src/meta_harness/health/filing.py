@@ -219,7 +219,7 @@ def titles(named: list[str], with_names: bool = False) -> dict[str, str]:
     tasks = [n for n in named if n.startswith("t-")]
     found: dict[str, str] = {}
     try:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             if goals:
                 found.update(
                     conn.execute(
@@ -595,7 +595,7 @@ def _claim(signature: str, now: datetime) -> None:
         store.NotFound: No problem has that signature.
         store.Refused: It is not suggested, or a filing of it is under way.
     """
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         # A pattern across tasks is filed only by a sysadmin's press, for a person to fix: no sweep files one.
         held = conn.execute(
             "UPDATE planner.health_problem SET filing_since = %s WHERE signature = %s "
@@ -617,7 +617,7 @@ def _claim(signature: str, now: datetime) -> None:
 
 def _release(signature: str, claimed: datetime, failed: str) -> None:
     """Ends this filing's hold, and records why it failed. A hold another filing took since is left alone."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             "UPDATE planner.health_problem SET filing_since = NULL, filing_tried_at = %s, filing_error = %s "
             "WHERE signature = %s AND filing_since = %s",
@@ -630,7 +630,7 @@ def _record(
 ) -> None:
     """Keeps the issue on the problem, which is filed now, unless a sysadmin dismissed it meanwhile. told: the
     summary the issue was given, if any."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             "UPDATE planner.health_problem SET state = CASE WHEN state = %s THEN %s ELSE state END, issue_ref = %s, "
             "issue_url = %s, filed_at = %s, filed_by = %s, noted = %s, noted_at = %s, issue_read_at = %s, "
@@ -657,7 +657,7 @@ def _record(
 
 def _set(signature: str, **values: Any) -> None:
     columns = sql.SQL(", ").join(sql.SQL("{} = %s").format(sql.Identifier(name)) for name in values)
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             sql.SQL("UPDATE planner.health_problem SET {} WHERE signature = %s").format(columns),
             (*[Jsonb(v) if isinstance(v, dict) else v for v in values.values()], signature),
@@ -665,7 +665,7 @@ def _set(signature: str, **values: Any) -> None:
 
 
 def _drafts_failed(now: datetime) -> int:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute(
             "SELECT count(*) FROM planner.health_problem WHERE draft_failed_at > %s", (now - DRAFT_FAILURE_WAIT,)
         ).fetchone()
@@ -780,7 +780,7 @@ async def _file(
     now: datetime,
 ) -> dict[str, Any]:
     def read() -> dict[str, Any]:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             return store.one(conn, signature, now)
 
     problem = await asyncio.to_thread(read)
@@ -833,7 +833,7 @@ async def _file(
 def _due(now: datetime) -> list[str]:
     """The suggested high defects a sweep files on its own, newest first, past any automatic try that failed
     within the hour, at most MOST_PER_PASS of them."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         rows = conn.execute(
             "SELECT signature FROM planner.health_problem WHERE state = %s AND kind = %s AND priority = %s "
             "AND (filing_tried_at IS NULL OR filing_tried_at < %s) "
@@ -846,7 +846,7 @@ def _due(now: datetime) -> list[str]:
 
 def _left(now: datetime) -> None:
     """Marks each high defect a pass left suggested, so Needs you asks the sysadmin to file it."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             "UPDATE planner.health_problem SET auto_seen_at = %s WHERE state = %s AND kind = %s AND priority = %s "
             "AND auto_seen_at IS NULL AND (shared_work IS NOT TRUE OR kind_chosen IS NOT NULL)",
@@ -897,7 +897,7 @@ async def file_due(
 def _followed() -> list[str]:
     """The problems whose issue is read: each filed or fixing one, and each dismissed because its issue was closed,
     which its reopening brings back."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         rows = conn.execute(
             "SELECT signature FROM planner.health_problem WHERE issue_ref IS NOT NULL AND (state = ANY(%s) OR "
             "(state = %s AND dismissed_reason = %s AND dismissed_until IS NULL))",
@@ -910,12 +910,12 @@ def _held_by_goal(ref: str) -> bool:
     """Whether a goal holds the issue: its close is that goal's work, not a person's choice."""
     from meta_harness.planner import store as planner_store
 
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return planner_store.link(conn, ref) is not None
 
 
 def _dismiss_closed(signature: str, now: datetime) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         try:
             store.dismiss(conn, signature, "good", CLOSED_REASON, "the tracker", now)
         except (store.NotFound, store.Refused):
@@ -924,7 +924,7 @@ def _dismiss_closed(signature: str, now: datetime) -> None:
 
 def _reopened(signature: str) -> None:
     """A problem dismissed because a person closed its issue, which is open again: filed again."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             "UPDATE planner.health_problem SET state = %s, dismissed_for = NULL, dismissed_until = NULL, "
             "dismissed_reason = NULL, dismissed_by = NULL, dismissed_at = NULL, issue_closed_at = NULL, "
@@ -994,7 +994,7 @@ async def follow(tracker: Any, now: datetime | None = None) -> int:
     for signature in await asyncio.to_thread(_followed):
 
         def read(signature: str = signature) -> dict[str, Any]:
-            with db.connect(autocommit=True) as conn:
+            with db.session(autocommit=True) as conn:
                 return store.one(conn, signature, now)
 
         try:

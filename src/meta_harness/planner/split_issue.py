@@ -53,11 +53,11 @@ async def split_issue(
     repo, label = link["repo"], goal["label"]
 
     def claim() -> bool:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             return store.claim_split(conn, goal_id, ref, failed_task)
 
     def record(created: list[str]) -> list[str]:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             # A goal with no label takes the new issues by ref, as an operator's pick.
             added = [] if label or not created else store.add_refs(conn, goal_id, [(r, repo) for r in created])
             store.record_split(conn, ref, created, splits.reason(created) if created else None)

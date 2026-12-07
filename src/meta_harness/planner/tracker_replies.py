@@ -96,10 +96,10 @@ async def write(goal: dict, tracker: Tracker, errors: list[str]) -> list[str]:
 
 
 def _links(goal_id: str) -> list[dict]:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.links(conn, goal_id)
 
 
 def _save(ref: str, reason: str) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         store.set_link_replied(conn, ref, reason)

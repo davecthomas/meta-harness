@@ -58,6 +58,17 @@ class TrackerError(errors.OutsideError, RuntimeError):
         return 502 if self.retryable else 422
 
 
+class TrackerSettingError(errors.SettingError, TrackerError):
+    """The tracker refused a setting the call used, or the setting is missing: a project, a status, an assignee. A
+    setting error, so Muxxy Health shows it as setup; still a TrackerError, so every caller that goes on past a
+    failed tracker call goes on past this one (docs/specs/no-plan-no-start.md)."""
+
+    def __init__(self, message: str, fix_at: str | None = None, status: int | None = None) -> None:
+        super().__init__(message, retryable=False, status=status)
+        if fix_at:
+            self.fix_at = fix_at
+
+
 @dataclass
 class Issue:
     ref: str
@@ -372,11 +383,10 @@ def check_assignee(settings: dict[str, Any], fits: Callable[[str], bool], form: 
 
 
 def unknown_person(ref: str, person: str, where: str) -> TrackerError:
-    """The error for a person the tracker cannot assign: not retryable, since asking again changes nothing."""
-    return TrackerError(
+    """The error for a person the tracker cannot assign: a setting, which asking again never changes."""
+    return TrackerSettingError(
         f"{ref} was not assigned: {person!r} is not one of {where}. Choose one of those for the goal's assignee, "
-        "or add the person to the tracker.",
-        retryable=False,
+        "or add the person to the tracker."
     )
 
 

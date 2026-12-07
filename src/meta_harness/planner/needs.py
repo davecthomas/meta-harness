@@ -59,7 +59,7 @@ def of_goal(goal: dict, tasks: list[dict], most: int = ALL) -> list[dict]:
     """What the goal needs from the operator now, from its records and these tasks of its (actions.for_goal)."""
     from meta_harness.planner import suggestions
 
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         links, plan = store.links(conn, goal["id"]), plans.latest(conn, goal["id"])
     suggestion = suggestions.current(goal["id"]) if goal["status"] == "planning" else None
     if goal["status"] == "planning":
@@ -95,7 +95,7 @@ def without_steps_muxxy_takes(goal: dict, found: list[dict]) -> list[dict]:
 
 def by_id(goal_id: str, tasks: Any, most: int = ALL) -> tuple[dict, list[dict]]:
     """The goal, and what it needs now. tasks: the Task API client."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         goal = store.get(conn, goal_id)
     return goal, of_goal(goal, tasks.list(None, goal_id, None), most)
 
@@ -157,7 +157,7 @@ def waiting_of_goal(goal: dict, tasks: list[dict], links: list[dict] | None = No
 
     found = []
     if links is None:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             links = store.links(conn, goal["id"])
     for task in tasks:
         if task.get("status") in ("closed", "canceled"):
@@ -194,7 +194,7 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
     deciding anything."""
     found: list[dict] = []
     held: list[dict] = []
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         goals = store.list_goals(conn, list(OPEN))
     for goal in goals:
         title = goal.get("title") or (goal.get("statement") or "")[:120]
@@ -245,7 +245,7 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
             from meta_harness.health import settings as health_settings
             from meta_harness.health import store as health_store
 
-            with db.connect(autocommit=True) as conn:
+            with db.session(autocommit=True) as conn:
                 rows = health_store.listed(conn)
             health_now = None
             try:

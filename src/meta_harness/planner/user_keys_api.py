@@ -42,7 +42,7 @@ class ProfileError(errors.OutsideError, RuntimeError):
 
 def held(email: str) -> dict[str, dict[str, Any]]:
     """The keys a user has set, by provider: {hint, set_at, credential_ref}."""
-    with db.connect(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
+    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             "SELECT provider, credential_ref, hint, set_at FROM planner.user_key WHERE email = %s",
             (email.strip().lower(),),
@@ -66,7 +66,7 @@ _standing: dict[str, tuple[float, str]] = {}
 
 
 def _is_admin(email: str) -> bool:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute(
             "SELECT 1 FROM planner.console_user WHERE email = %s AND role = 'admin' AND status <> 'deprovisioned'",
             (email.strip().lower(),),
@@ -107,7 +107,7 @@ def resolve(email: str) -> str | None:
 
 
 def _record(email: str, provider: str, ref: str, hint: str) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             "INSERT INTO planner.user_key (email, provider, credential_ref, hint) VALUES (%s, %s, %s, %s) "
             "ON CONFLICT (email, provider) DO UPDATE SET credential_ref = EXCLUDED.credential_ref, "
@@ -117,7 +117,7 @@ def _record(email: str, provider: str, ref: str, hint: str) -> None:
 
 
 def _forget(email: str, provider: str) -> bool:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         gone = conn.execute(
             "DELETE FROM planner.user_key WHERE email = %s AND provider = %s", (email.strip().lower(), provider)
         )

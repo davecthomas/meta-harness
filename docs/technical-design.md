@@ -912,7 +912,7 @@ link, the record of which goal has it, says why.
 `GoalIn` in `planner/service.py` lists the settings. `store.GOAL_MOVES` lists the allowed status changes:
 
 - `planning`: the plan is being written or awaits approval. Only planning tasks can start.
-- `active`: sweeps take in issues, and tasks can start.
+- `active`: its plan is approved. Sweeps take in issues, and tasks can start.
 - `paused`: no task starts. A coding or fix run in progress stops after its current turn. Its work is kept as a
   commit that is never pushed, and the task holds as `paused_with_goal`. On resume the next run goes on from that
   work (`from_run`), told it was paused. Reviews, checks and merges go on. The workflow takes this path behind
@@ -921,7 +921,16 @@ link, the record of which goal has it, says why.
 - `budget_exhausted`: the goal reached its [blocking line](#budgets). No task starts, but sweeps go on.
 - `met` and `canceled`: the goal has ended, but can be reopened.
 
-As shipped, every goal needs a plan. A goal saved with `start: false` stays `paused` until its first resume.
+Every goal is planned before its work starts (`docs/specs/no-plan-no-start.md`). `planner/goals.make` makes every
+goal, a person's and System health's, and a started goal begins in `planning`. `store.update` refuses `active`
+for a goal with no `plan_approved_at`, and the check constraint `goal_active_has_plan` refuses it in the database.
+Resume, reopen and a raised budget move a goal with no approved plan to `planning` (`store.started`). A goal saved
+with `start: false` stays `paused` until its first resume. Migration 0089 moved each goal under way with no plan to
+`planning`, and that goal's first plan decides on all its issues, those with a task too. An issue is covered when
+the plan decided on it and kept it, or on the issue it was split from (`store.plan_covers`): an issue added back
+after its plan left it out is planned again, and an issue that joined after the plan is never split or set aside.
+A goal with such an issue is not met. A Plan again whose run does not start puts the goal back to work under the
+plan it has.
 
 Each goal records its source once, when it's created (`planner.goal.source`), and the API returns it. The source is a
 list. It can name a label, a specification or its epic, `prompt`, `picked issues` and `assigned issues`. A
@@ -938,10 +947,10 @@ pressed, and leaving with answers given asks first.
    with its `goal_defaults`. Issues need a real tracker. A spec or a description may use the built-in one, which keeps
    the planned tasks in Muxxy.
 3. What the goal is made of: a label with its open issues listed, issues picked by hand, or the tracker's assigned
-   issues; a spec from a repo file, a tracker issue or an upload (`SpecField.tsx`); or the description. A planned goal
-   can be set to plan only. A tracker with parents offers to create an epic for the planned issues.
-4. How it runs: the autonomy level (the user's last choice), adversarial plan review for a planned goal and the
-   budget (the user's planner default). More holds priority, parallel tasks, allowed overage (10%, once there is a
+   issues; a spec from a repo file, a tracker issue or an upload (`SpecField.tsx`); or the description. A goal can be
+   set to plan only. A tracker with parents offers to create an epic for the planned issues.
+4. How it runs: the autonomy level (the user's last choice), adversarial plan review and the budget
+   (the user's planner default). More holds priority, parallel tasks, allowed overage (10%, once there is a
    budget) and, for a spec or a description, the label for the issues it creates.
 
 The title is never asked for. Muxxy writes the title and description from the issues or the spec as soon as they are
@@ -1092,7 +1101,7 @@ approval instead: `activate` moves it from `planning` to `paused`. Its issues ex
 open, since `epics.close` waits for `met`. No sweep takes a paused goal's issues in, so nothing is built. The console
 shows it as Planned, and its one move is **Build this plan** (`goal_moves.planned_only`). That resumes it: the goal
 becomes `active`, `plan_only` is cleared, and its first sweep builds the issues as they are in the tracker, with no
-new plan. `plan_only` is kept only on a goal that is planned.
+new plan.
 
 - Approval refuses an invalid plan. No plan can be approved or edited while a planning run is drafting the goal's
   plan. An operator can approve with review findings open.
@@ -1155,12 +1164,16 @@ Before making a task, a sweep holds an issue if:
 - It changes a workflow file, and the goal's access can't push it or can't be read.
 - It's an outsider's issue.
 - It's the same work as an earlier issue in the goal (`planner/copies.py`).
-- It joined after the plan was approved, at Chill and Standard. At Assertive and YOLO it joins the work: the label was
-  the person's decision. Issues an operator chose and parts of a split issue are exempt.
+- Its goal's approved plan never decided on it: it joined after the plan was approved, by its label, by assignment
+  or picked by ref. A part of a split issue the plan covered is exempt (`store.plan_covers`). Plan again takes it
+  in. At Assertive and YOLO the sweep presses Plan again itself; YOLO approves the new plan as it approves any,
+  and an Assertive goal's plan waits for its owner.
 - It's large, or has gaps and the goal sets `strict_issues`. Kept plan issues and split parts are exempt.
 
-Run anyway (`POST /v1/goals/{id}/issues/run-anyway`) lets the next sweep make the task, but can't lift the first two holds. Its button
-is named by the hold (`actions.RUN_LABELS`): Add to plan, Run as one task, Run it too, or Run as written. At `full` and `yolo`, issues with
+Run anyway (`POST /v1/goals/{id}/issues/run-anyway`) lets the next sweep make the task, but can't lift the first two holds or one the plan
+doesn't cover. Its button is named by the hold (`actions.RUN_LABELS`): Run as one task, Run it too, or Run as
+written. A sweep makes a goal's task only through `sweep.new_task`, which refuses an issue the plan doesn't cover
+and a goal that isn't `active`; `tests/planner/test_starting_work.py` fails code that makes one another way. At `full` and `yolo`, issues with
 gaps run, and so do large ones after their automatic split tries.
 
 **Outsiders' issues.** Anyone may open an issue, and its text becomes an agent's instructions. An outsider's issue is
@@ -1339,7 +1352,8 @@ accept a new key before it replaces an old one.
 - Every model call to the gateway names who pays: a goal's owner (`work.Work.for_goal`), the console user asking,
   or the deployment (`work.Work.for_deployment`, or a service's own request). `user_keys.stamp` refuses a call that names
   nobody (`NoPayer`), so a path that forgets the owner fails instead of billing the deployment.
-- One `Work` (`work.py`) says who a piece of work is for, who pays for it and who it acts as on the code host. Only
+- One `Work` (`work.py`) says who a piece of work is for, who pays for it and who it acts as on the code host. The
+  code host (`code_hosts/`) reads whose access to use from `Work.acts_as` and from nothing else. Only
   `Work.from_request`, `Work.for_goal`, `Work.for_task` (in an activity), `Work.as_user` and
   `Work.for_deployment(reason)` make one. `work.run()` is the only code that sets those values, and
   `tests/test_work.py` fails code that sets them another way. A workflow holds ids, never a `Work`.
@@ -1591,7 +1605,7 @@ or use those secrets after a merge. Renaming one counts as changing it (`OPERATO
 | A held path (`HELD_PATHS`) | Merge | Only an operator's Merge can merge it. | A security review must pass, unless an operator uses Merge. |
 
 **Held paths.** `HELD_PATHS` in `run_service/activities.py` names each path and the control it holds: `.github/`,
-`deploy/`, `versioning.py`, the files that define the gate (`activities.py`, `code_host.py`, `security_review.py` and
+`deploy/`, `versioning.py`, the files that define the gate (`activities.py`, `code_hosts/`, `security_review.py` and
 its prompt, `workflow_changes.py`), the sandbox, `images/`, the egress proxy and its allow list, and `config/`. It
 also names the code that decides merging, approval, autonomy and spending: `run_service/workflows.py`,
 `tasks/service.py`, `owners.py`, `auth.py`, `supervisor/rules.py`, `supervisor/remedies/raise_limit.py` and
@@ -1602,7 +1616,7 @@ An operator's Merge doesn't replace the approval before a push. A Task Manager r
 The push and merge check the approval themselves. For a security review, they also check the current autonomy level.
 
 **Workflow files.** A digest covers the path, mode and contents of every workflow file changed since the branch left
-the base. A new digest needs a new approval. Changes over 100,000 characters are refused. `code_host.workflow_change`
+the base. A new digest needs a new approval. Changes over 100,000 characters are refused. `code_hosts.workflow_change`
 shows every file as text. `tasks/workflow_changes.py` makes hidden characters visible. Local repos run no workflows,
 so they need no approval before a push.
 
@@ -1656,14 +1670,14 @@ request makes the fix, in a new clone.
   five minutes, the review can start (`wait_checks`). While GitHub has workflows it hasn't started, the task's page
   says it waits for GitHub to start the checks, and shows no total.
 - **Required checks:** the base branch's required checks come from its protection and rulesets
-  (`code_host.required_checks`). A required check with no run on the head isn't a pass: `checks_state` says
+  (`GitHub.required_checks`). A required check with no run on the head isn't a pass: `checks_state` says
   `missing`. `wait_checks` waits up to 15 minutes for one to start.
 - **Fix prompts:** a fix run's prompt (`fix-v4`) lists the pull request's earlier rounds: what each asked for and
   what its fix run said it changed (`run_service/earlier_rounds.py`). It keeps those changes. A start over's first
   run (`repo-task-v5`) is told what ended the last try: the last review's findings, and the files a security review
   refused, which it leaves unchanged unless the task needs them. Both blocks are data between random markers.
 - **Check logs:** for a failed check that a GitHub Actions job ran, a fix run's prompt holds that job's log up to
-  its last error line, cut to 4,000 characters, for at most five checks (`code_host.failed_job_log`,
+  its last error line, cut to 4,000 characters, for at most five checks (`GitHub.failed_job_log`,
   `activities._failed_checks`). The log is data between markers. A check with no log keeps its summary.
 - **Tests in a run:** a task's run tests the files it changed and each acceptance check. The repo's own checks run
   the whole suite on the pull request (`repo-task-v5`).
@@ -1729,7 +1743,7 @@ Failures already on the base shouldn't count against a pull request. Muxxy finds
   only on the base's newest commit, because an older deploy could replace newer code. One row per commit prevents
   duplicate reruns (`run_service/base_repair.py`).
 - **Dependabot:** its update jobs never count as checks, on any commit. Muxxy knows them by the event and workflow
-  path in GitHub's record of the run. If it can't read that record, the check counts (`code_host._dependabots`). A
+  path in GitHub's record of the run. If it can't read that record, the check counts (`GitHub._dependabots`). A
   fix must quote the output that shows the cause. A guess blocks its merge (`base_fix.body`).
 - **After a fix:** once no code-host check fails, a comment on its issue says whether the checks it was for passed. A
   check that didn't run leaves the fix unconfirmed (`base_fix.confirmed`).
@@ -1820,6 +1834,13 @@ it closes the task. Closing it without a merge cancels the task.
   goal. Muxxy starts no fix unasked, since a dependency's fix can break a build. The two kinds are read apart: a kind
   the GitHub App lacks the grant for is logged with the grant to give, and the other kind is still filed. A refused
   token request that names no missing grant is an outage, reported and read again the next day.
+  A missing setting is raised as a setting error that is also its system's error:
+  `code_hosts.CodeHostSettingError` (a `CodeHostError`: the GitHub App lacking a permission, `GrantMissing`, or
+  the repo, `RepoNotInstalled`, the App not configured, alerts turned off, a workflow push not allowed) and
+  `trackers.TrackerSettingError` (a `TrackerError`: Jira's site, sign-in, project, statuses, epic type and
+  assignees, a label it cannot take, a tracker Muxxy does not support, and the GitHub tracker's App refusals).
+  Each keeps the system's status and names where it is fixed. System health shows each as setup, and every
+  caller that goes on past a failed call to that system goes on past it.
 
 [Deployment](#deployment) covers versions and Temporal patches.
 
@@ -2283,6 +2304,18 @@ direct writes to another package's tables, or joins between schemas. Existing ex
 
 Migrations describe the columns: `src/meta_harness/<package>/migrations/NNNN_<what>.sql`.
 
+**Connections and row rules.** Every connection comes from `db.session(work)` or a service's `db.pool` (`db.py`).
+Each says who is asking in two session settings, `muxxy.for_user` and `muxxy.admin`, and works as the role
+`muxxy_app`. The tables' owner is a superuser in production, and Postgres applies no row rule to one. `mh migrate`
+works as the owner (`db.as_owner`). After each run it makes the role, grants it every schema's tables and sets the
+row rules (`row_rules.py`). The rules mirror `owners.py`: a user reads their own goals, and an admin also reads the
+sysadmin goals. A table that names a goal or a task shows the rows of the goals and tasks its reader may see. Work
+that names nobody reads every row. An admin page that counts every user's work, such as the sysadmin's counts,
+System health or an admin's costs, reads as `Work.for_deployment`. The rules hold reads only, because a rule on
+writes would refuse an insert that reads back a row its writer may not read. Events have no rule: their store holds
+them to `owners.event_clause`. `tests/test_db_session.py` fails code that opens a connection another way, and checks
+the rules.
+
 ## Observability
 
 Events and logs show what Muxxy did, its spending and what failed. The [event service](#event-service) stores events.
@@ -2328,8 +2361,10 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   a `person` problem, which is never sent. `SettingError` (an admin or the user fixes a setting) answers 409, is never
   retried and marks a `setup` problem. `OutsideError` (another system failed) answers 502 and marks an `outside`
   problem. `Fault` (Muxxy is wrong) answers 500 and marks a defect. `errors.answer` turns one into the API's answer, and `run_service/errors_interceptor.py` turns
-  one into an activity's `ApplicationError`, keeping the type string recorded histories know. `tests/test_errors.py`
-  fails a class outside the family.
+  one into an activity's `ApplicationError`, keeping the type string recorded histories know. A setting error a
+  handler wrapped as an outage or a fault (`raise ... from err`) still decides (`errors.deciding`): the API, the
+  activity and System health read the setting, never "try again". `tests/test_errors.py` fails a class outside the
+  family.
 - **System health** (`health/`): version 2 of `service_problem` also says where the
   problem was logged, what its log call says it means (`extra={"problem": "setup"}`) and the tasks and goals it named.
   Version 5 lets that mark say `outside`.
@@ -2357,8 +2392,10 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   `high.spread` tasks or goals in the last day (3), or went `high.hours` hours with no hour free of it (6), or while
   a line marked `defect` named a task in the last day, which it stopped. One the setting lines made high falls only
   after a day under all of them, so it never flaps.
-  A `setup` call also names where it is fixed, `extra={"problem": "setup", "fix_at": ...}`: `config:<kind>` (a
-  console settings page), `github_app` (the GitHub App's permissions page) or an https address outside Muxxy.
+  A setup problem names where it is fixed: the `SettingError` the line carries says first
+  (`SettingError.fix_at`), then its call, `extra={"problem": "setup", "fix_at": ...}`. The place is
+  `config:<kind>` (a console settings page), `github_app` (the GitHub App's permissions page) or an https
+  address outside Muxxy.
   Version 4 of `service_problem` carries it, the row keeps it in `health_problem.fix_at`, and the card draws one
   button for it, first and recommended (`health/destination.py`). A setup problem that names none keeps its card.
   The sysadmin's settings for it are the `system_health` configuration kind, and its model is the `health_issue` job.
@@ -2406,8 +2443,8 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   Open logs is a link with the technical details.
   Fix it (`health/fixing.py`, `POST /v1/sysadmin/health/{signature}/fix`) on a filed problem whose issue is open
   starts a sysadmin goal on that issue in the repo Muxxy runs from (`settings.own_repo`), at System health's `level`,
-  with the task policy's `max_goal_usd` as its budget in mode `block`. The planner sweeps it at once, as a
-  goal a person creates. In one transaction that holds the problem's row, it makes the goal and moves the problem to
+  with the task policy's `max_goal_usd` as its budget in mode `block`. `planner/goals.make` makes it, as it
+  makes a goal a person creates, so it starts in `planning` and the planner plans it on its next pass. In one transaction that holds the problem's row, it makes the goal and moves the problem to
   fixing with `goal_id`, `goal_started_at` and `goal_started_by` on the row; then `health_goal_started` records it
   (`by`: the sysadmin, or `auto_start`); a record that fails is logged and the start stands. It is refused, with
   why, while suggestions or System health are off, while the task policy keeps no slot for System health, while as many sysadmin goals are open as
@@ -2717,8 +2754,8 @@ checks in a sandbox. If a check fails only there, fix the sandbox or image.
 The diagram shows the central base classes and protocols, and the tables list Muxxy's other classes and the records
 they pass. Both leave out:
 
-- code written as modules of functions: FastAPI services (`create_app`), Temporal activities, the code host
-  (`run_service/code_host.py`) and the database stores;
+- code written as modules of functions: FastAPI services (`create_app`), Temporal activities and the database
+  stores;
 - API request models (`BaseModel`), exceptions and log formatters;
 - protocols that only type an argument, though Parent names the ones a class meets;
 - helpers private to one module, except `_Loop`, and fakes used in tests.
@@ -2727,6 +2764,8 @@ they pass. Both leave out:
 
 ### Base classes
 
+- **`CodeHost`** (`code_hosts/base.py`) is the interface to the code host: repos, branches, pull requests, checks,
+  merges and workflow files. `GitHub` is its one adapter, and `code_hosts.of(work)` gives it for a piece of work.
 - **`Tracker`** is the interface to one issue tracker. Each adapter implements it, and Muxxy picks the adapter by goal
   or issue. `MakesEpics` and `ListsPeople` are optional. `WithOwn` combines a goal's tracker with Muxxy's own and
   forwards other calls, such as `people()`, to the goal's tracker.
@@ -2808,6 +2847,19 @@ name used more than once in the code has its module beside it.
 | `Reporter` | `logging.Handler` | Sends reportable log records as `service_problem` events. |
 | `RetryTransport` | `httpx.BaseTransport` | Retries transient failures of synchronous HTTP clients. |
 | `Settings` | none (dataclass) | Holds the GitHub user connection's client credentials and token key. |
+
+#### `code_hosts`
+
+| Class | Parent | Purpose |
+|---|---|---|
+| `CheckRun` | none (dataclass) | Describes one check run on the code host. |
+| `ChecksState` | none (dataclass) | Summarizes a commit's checks and names those that failed. |
+| `GitHub` | none; meets `CodeHost` | Calls GitHub for one piece of work, with the access its `Work` acts as. |
+| `Published` | none (dataclass) | Returns the branch, commit, files and pull request `publish` made. |
+| `PullRequest` | none (dataclass) | Describes a pull request's state and commits. |
+| `Release` | none (dataclass) | Describes a repo's published release: its tag, page and time. |
+| `Ticket` | none (dataclass) | Holds an issue's text and checks, read for a task. |
+| `WorkflowChange` | none (dataclass) | Identifies an exact change to workflow files by digest. |
 
 #### `config`
 
@@ -2895,10 +2947,8 @@ name used more than once in the code has its module beside it.
 | `BaseRequest` | none (dataclass) | Asks to bring base commits into a pull request's branch. |
 | `BudgetHold` | none (dataclass) | Marks a running task as waiting on an operator, or not. |
 | `Candidate` | none (dataclass) | Pairs a harness profile with a model for a run. |
-| `CheckRun` | none (dataclass) | Describes one check run on the code host. |
 | `ChecksRequest` | none (dataclass) | Asks for the checks on a commit. |
 | `ChecksResult` | none (dataclass) | Reports how a commit's checks ended, or that they're pending. |
-| `ChecksState` | none (dataclass) | Summarizes a commit's checks and names those that failed. |
 | `CleanupResult` | none (dataclass) | Reports a run's grant spend after its cleanup. |
 | `CommentRequest` | none (dataclass) | Asks to comment on a task's pull request. |
 | `DeliverRequest` | none (dataclass) | Carries an operator's message to a run. |
@@ -2916,12 +2966,9 @@ name used more than once in the code has its module beside it.
 | `PostReviewRequest` | none (dataclass) | Asks to post a review on a pull request. |
 | `PreparedRun` | none (dataclass) | Returns a task's prompt and any pinned candidates. |
 | `Provenance` | none (dataclass) | Identifies where an outbound post came from. |
-| `Published` | none (dataclass) | Returns the branch, commit, files and pull request `code_host.publish` made. |
 | `PublishedRecord` | none (dataclass) | Records a task's published branch and pull request. |
 | `PublishRequest` | none (dataclass) | Asks the publish activity to publish a run's work. |
 | `PublishResult` | none (dataclass) | Returns the publish activity's branch and pull request. |
-| `PullRequest` | none (dataclass) | Describes a pull request's state and commits. |
-| `Release` | none (dataclass) | Describes a repo's published release: its tag, page and time. |
 | `Resources` | none (dataclass) | Limits the resources of one per-run sandbox. |
 | `RestartRequest` | none (dataclass) | Names the pull request and branch to close before starting over. |
 | `ResumeState` | none (dataclass) | Gives a requeued task its pull request and earlier runs. |
@@ -2942,9 +2989,7 @@ name used more than once in the code has its module beside it.
 | `TaskOrigin` | none (dataclass) | Identifies a task's goal, issue and parent task. |
 | `TaskSpec` | none (dataclass) | Gives `RunTask` a task from the task service. |
 | `TaskStatusRequest` | none (dataclass) | Asks to set a task's status, reason and pull request. |
-| `Ticket` | none (dataclass) | Holds an issue's text and checks, read for a task. |
 | `Verdict` | none (dataclass) | Holds a kept security review's result, findings and reviewer. |
-| `WorkflowChange` | none (dataclass) | Identifies an exact change to workflow files by digest. |
 
 #### `scheduler`
 

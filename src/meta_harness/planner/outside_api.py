@@ -46,7 +46,7 @@ def held(tasks: Any) -> dict[str, int]:
     except Exception as err:  # noqa: BLE001 - the systems that are down are still the answer
         log.info("the tasks an outage holds could not be counted, and are counted again at the next read: %s", err)
     try:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             goals = store.list_goals(conn, list(OPEN))
             repos = sorted({str(name).lower() for goal in goals for name in goal.get("repos") or []})
             for goal in goals:

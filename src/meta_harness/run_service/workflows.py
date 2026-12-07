@@ -1125,7 +1125,7 @@ class RunTask:
     async def _push(self, request: PublishRequest, fixer: "_Loop | None" = None) -> PublishResult:
         """Publishes a run. When it changed a workflow file, nothing is pushed until that exact change is passed:
         by a person, or, at Assertive and YOLO, by another model's security review (_security). The task then
-        publishes again, and the push itself checks who passed it (code_host.publish), so a word that came
+        publishes again, and the push itself checks who passed it (code_hosts.of().publish), so a word that came
         early, or for another change, only asks again. A change the review does not pass goes to a fix run,
         within the task's fix rounds (fixer carries the task's spend and runs), and the task ends when none is
         left. Where a person is asked, nobody's approval within a day ends the task. Behind patches: a workflow from before

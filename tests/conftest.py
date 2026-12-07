@@ -116,14 +116,53 @@ def outside_systems_up(monkeypatch):
     outside.forget()
 
 
-@pytest.fixture(autouse=True)
-def goals_run_unplanned(monkeypatch):
-    """Tests start from goals that take their issues in as they come: most are about what happens to a goal's
-    issues and tasks, not about planning. The shipped configuration plans every goal first; the planning tests
-    turn that on themselves (tests/planner/test_planning.py's `planned`), and one test reads the shipped file."""
-    from meta_harness.planner import planning
+# What plans_approved_as_is replaces, kept for real_plans to put back, and the goals it approved as they are.
+_REAL_PLANS: dict = {}
+_AS_IS: set[str] = set()
 
-    monkeypatch.setattr(planning, "plans_every_goal", lambda: False)
+
+@pytest.fixture(autouse=True)
+def plans_approved_as_is(monkeypatch):
+    """Tests of a goal's issues and tasks start from a goal whose plan was approved as it is, keeping every issue,
+    as such a goal ran before every goal was planned. Muxxy plans every goal first (docs/specs/no-plan-no-start.md):
+    a started goal is made in planning, and an issue becomes a task only when its approved plan decided on it.
+
+    A goal that plans its issues from its own words (a feature, or one with a specification) is planned for real,
+    as it always was. Any other is approved as it is where its first planning run would start
+    (plan_pass.first_run_missing). The tests of the rule take `real_plans`, which plans every goal for real."""
+    from meta_harness import db
+    from meta_harness.planner import plan_pass, specs, store
+
+    _REAL_PLANS.setdefault("first_run_missing", plan_pass.first_run_missing)
+    _REAL_PLANS.setdefault("plan_covers", store.plan_covers)
+    missing, covers = _REAL_PLANS["first_run_missing"], _REAL_PLANS["plan_covers"]
+    _AS_IS.clear()
+
+    def approved_as_is(goal: dict) -> bool:
+        if not missing(goal) or goal["modality"] in store.PLANNED_MODALITIES or specs.of(goal["id"]):
+            return missing(goal)
+        with db.session(autocommit=True) as conn:
+            conn.execute(
+                "UPDATE planner.goal SET status = 'active', plan_approved_at = now(), "
+                "started_at = COALESCE(started_at, now()) WHERE id = %s AND status = 'planning'",
+                (goal["id"],),
+            )
+        _AS_IS.add(goal["id"])
+        return False
+
+    monkeypatch.setattr(plan_pass, "first_run_missing", approved_as_is)
+    monkeypatch.setattr(
+        store, "plan_covers", lambda conn, goal_id, ref: goal_id in _AS_IS or covers(conn, goal_id, ref)
+    )
+
+
+@pytest.fixture
+def real_plans(monkeypatch):
+    """Goals as Muxxy makes them: started in planning, planned for real, and running only what a plan covers."""
+    from meta_harness.planner import plan_pass, store
+
+    monkeypatch.setattr(plan_pass, "first_run_missing", _REAL_PLANS["first_run_missing"])
+    monkeypatch.setattr(store, "plan_covers", _REAL_PLANS["plan_covers"])
 
 
 def _error_breaks(client, response) -> str:

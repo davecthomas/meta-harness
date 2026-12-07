@@ -97,7 +97,7 @@ def test_a_filed_high_defect_starts_on_its_own_and_records_it_for_the_inbox() ->
     assert [p for p, _ in started] == [{"signature": signature, "goal_id": goal_id, "ref": ref, "by": "auto_start"}]
     assert started[0][1]["actor"] == owners.SYSTEM
     with db.connect(autocommit=True) as conn:
-        assert planner_store.get(conn, goal_id)["status"] == "active"
+        assert planner_store.get(conn, goal_id)["status"] == "planning"
         assert conn.execute(
             "SELECT signature FROM planner.health_auto_start WHERE goal_id = %s", (goal_id,)
         ).fetchone() == (signature,)
@@ -114,7 +114,7 @@ def test_with_auto_start_off_nothing_starts_and_turning_it_off_stops_nothing_run
     [goal_id] = starting.run(Events(), AUTO)
     assert starting.run(Events(), HEALTH) == []
     with db.connect(autocommit=True) as conn:
-        assert planner_store.get(conn, goal_id)["status"] == "active"
+        assert planner_store.get(conn, goal_id)["status"] == "planning"
     assert _row(signature)["state"] == rules.FIXING
 
 
@@ -316,7 +316,7 @@ def test_a_problem_whose_automatic_fix_ended_unmerged_never_starts_on_its_own_ag
     [need] = _needs()
     assert need["signature"] == signature and "ended without a merged change" in need["what"]
     # A sysadmin's Fix it still starts one.
-    assert fixing.start(signature, Events(), "root@example.com", AUTO)["status"] == "active"
+    assert fixing.start(signature, Events(), "root@example.com", AUTO)["status"] == "planning"
 
 
 def test_a_problem_about_the_health_code_never_starts_on_its_own() -> None:

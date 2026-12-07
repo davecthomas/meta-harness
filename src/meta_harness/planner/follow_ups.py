@@ -26,7 +26,7 @@ EVENT_TYPES = "review_submitted,pull_request_reviewed,pull_request_merged"
 
 
 def _unfiled(goal_id: str) -> list[dict]:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         rows = conn.execute(
             "SELECT ref, repo, task_id, title FROM planner.issue_link "
             "WHERE goal_id = %s AND state = 'closed' AND task_id IS NOT NULL AND follow_ups_ref IS NULL",
@@ -36,7 +36,7 @@ def _unfiled(goal_id: str) -> list[dict]:
 
 
 def _remember(ref: str, filed: str) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute("UPDATE planner.issue_link SET follow_ups_ref = %s WHERE ref = %s", (filed, ref))
 
 

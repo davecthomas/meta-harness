@@ -149,7 +149,7 @@ def close_out(now: datetime | None = None, events: Any = None) -> list[str]:
     (auto_failed_at): it never starts on its own again. Returns the problems moved. The sweep calls it at each pass."""
     now = now or datetime.now(UTC)
     moved = verifying.reopened(events)
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         ended = conn.execute(
             "SELECT h.signature, h.goal_id, g.status, g.repos FROM planner.health_problem h "
             "LEFT JOIN planner.goal g ON g.id = h.goal_id WHERE h.state = %s "
@@ -174,7 +174,7 @@ def close_out(now: datetime | None = None, events: Any = None) -> list[str]:
                 )  # fmt: skip
                 continue
             if merge is not None:
-                with db.connect(autocommit=True) as conn:
+                with db.session(autocommit=True) as conn:
                     went = verifying.merged(conn, signature, goal_id, merge, now)
                 if went:
                     moved.append(signature)
@@ -187,7 +187,7 @@ def close_out(now: datetime | None = None, events: Any = None) -> list[str]:
                         goal_id,
                     )
                 continue
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             went = conn.execute(
                 "UPDATE planner.health_problem SET state = %s, goal_ended_id = goal_id, goal_ended_status = %s, "
                 "goal_ended_at = %s, goal_id = NULL, auto_failed_at = CASE WHEN goal_started_by = %s "
@@ -234,7 +234,7 @@ def start(
         raise store.Refused(why)
     # A goal that ended since the last sweep no longer holds the problem at fixing.
     close_out(now, events)
-    with db.connect(autocommit=True) as conn, conn.transaction():
+    with db.session(autocommit=True) as conn, conn.transaction():
         # One start at a time: each counts the open goals, and reads the limits, after the one before it committed.
         conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (START_LOCK,))
         with conn.cursor(row_factory=dict_row) as cur:

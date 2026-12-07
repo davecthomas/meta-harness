@@ -34,7 +34,7 @@ def is_covered(link: dict, by_ref: dict[str, dict]) -> bool:
 
 
 def _replaced(ref: str) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute("UPDATE planner.issue_link SET run_anyway = false WHERE ref = %s", (ref,))
 
 

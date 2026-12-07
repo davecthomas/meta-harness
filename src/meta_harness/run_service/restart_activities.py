@@ -12,7 +12,8 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from meta_harness import outbound
-from meta_harness.run_service import code_host, provenance
+from meta_harness.run_service import provenance
+from meta_harness import code_hosts
 
 SAID = (
     "Closed: an operator started this task over on the current base. A new pull request replaces this one, and "
@@ -33,14 +34,14 @@ async def close_for_restart(request: RestartRequest) -> str:
     """Closes the task's open pull request with a comment, and deletes its branch. Returns what it did. A
     local repo has no pull request on a code host: nothing is done. A pull request already closed, or a branch
     already gone, is left as it is, so a retried activity repeats nothing."""
-    if code_host.is_local(request.repo):
+    if code_hosts.is_local(request.repo):
         return "a local repo has no pull request to close"
     signed = provenance.Provenance(provenance.COMMENT, task=request.task_id)
     try:
-        repo, number = code_host.pr_number(request.pr_url)
+        repo, number = code_hosts.pr_number(request.pr_url)
         body = await outbound.prepare(SAID, outbound.Context(outbound.GITHUB, outbound.COMMENT, outbound.FIXED))
-        closed = await code_host.close_pull_request(repo, number, body, request.branch, provenance=signed)
-    except code_host.CodeHostError as err:
+        closed = await code_hosts.of().close_pull_request(repo, number, body, request.branch, provenance=signed)
+    except code_hosts.CodeHostError as err:
         raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
     activity.logger.info("close_for_restart: %s: %s", request.pr_url, closed)
     return closed

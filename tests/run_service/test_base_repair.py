@@ -8,8 +8,9 @@ import pytest
 from temporalio.testing import ActivityEnvironment
 
 from meta_harness import db, migrations
-from meta_harness.run_service import activities, base_repair, code_host
-from meta_harness.run_service.code_host import CheckRun, CodeHostError
+from meta_harness.run_service import activities, base_repair
+from meta_harness import code_hosts
+from meta_harness.code_hosts import CheckRun, CodeHostError
 from meta_harness.run_service.shared import BaseRepairRequest, MergeChecksRequest
 
 pytestmark = pytest.mark.db
@@ -26,8 +27,8 @@ class Host:
         self.queued = 0
         self.refuses = False
         for name in ("branch_head", "check_runs", "run_attempt", "rerun_failed_jobs", "failed_job_log"):
-            monkeypatch.setattr(code_host, name, getattr(self, name))
-        monkeypatch.setattr(code_host, "pending_suites", self.pending_suites)
+            monkeypatch.setattr(code_hosts.GitHub, name, staticmethod(getattr(self, name)))
+        monkeypatch.setattr(code_hosts.GitHub, "pending_suites", staticmethod(self.pending_suites))
         monkeypatch.setattr(base_repair, "most_reruns", lambda: 1)
 
     async def branch_head(self, repo, branch):
@@ -181,7 +182,7 @@ async def test_a_merge_starts_the_repair_of_a_failing_base_and_does_not_wait_for
     async def down(name, branch):
         raise CodeHostError("GitHub is down")
 
-    monkeypatch.setattr(code_host, "branch_head", down)
+    monkeypatch.setattr(code_hosts.GitHub, "branch_head", staticmethod(down))
     assert (await run(activities.repair_base, BaseRepairRequest(repo, "main"))).state == "healthy"
     wait["minutes"] = 0
     assert (await run(activities.repair_base, BaseRepairRequest(repo, "main"))).state == "healthy"
@@ -215,8 +216,8 @@ async def test_a_check_that_already_failed_before_the_merge_is_not_the_tasks_to_
     async def newest(name, base, sha):
         return host.head
 
-    monkeypatch.setattr(code_host, "parent_of", parent_of)
-    monkeypatch.setattr(code_host, "newest_containing", newest)
+    monkeypatch.setattr(code_hosts.GitHub, "parent_of", staticmethod(parent_of))
+    monkeypatch.setattr(code_hosts.GitHub, "newest_containing", staticmethod(newest))
     monkeypatch.setattr(activities, "_live", lambda name, result, skipped=(): {"deploy_check": "check-0", "live": True})
     host.checks("failure", "success", sha="c0")
     host.checks("failure", "failure")
@@ -246,8 +247,8 @@ async def test_a_failure_judged_on_a_commit_another_task_merged_is_that_tasks_to
     async def parent_of(name, sha):
         return {"c1": "c0", "c2": "c1"}.get(sha, "")
 
-    monkeypatch.setattr(code_host, "parent_of", parent_of)
-    monkeypatch.setattr(code_host, "newest_containing", newest)
+    monkeypatch.setattr(code_hosts.GitHub, "parent_of", staticmethod(parent_of))
+    monkeypatch.setattr(code_hosts.GitHub, "newest_containing", staticmethod(newest))
     request = MergeChecksRequest(repo=repo, merge_sha="c1", base="main", task_id="t-9")
 
     mine = await ActivityEnvironment().run(activities.wait_merge_checks, request)
@@ -273,8 +274,8 @@ async def test_a_check_a_merge_broke_stays_that_tasks_when_another_task_merges_a
     async def parent_of(name, sha):
         return {"c1": "c0", "c2": "c1"}.get(sha, "")
 
-    monkeypatch.setattr(code_host, "parent_of", parent_of)
-    monkeypatch.setattr(code_host, "newest_containing", newest)
+    monkeypatch.setattr(code_hosts.GitHub, "parent_of", staticmethod(parent_of))
+    monkeypatch.setattr(code_hosts.GitHub, "newest_containing", staticmethod(newest))
 
     first = MergeChecksRequest(repo=repo, merge_sha="c1", base="main", task_id="t-first")
     broke = await ActivityEnvironment().run(activities.wait_merge_checks, first)
@@ -307,7 +308,7 @@ async def test_a_tasks_own_merge_reruns_a_failed_job_before_any_fix_run(host, re
     monkeypatch.setattr(activities, "merge_wait_minutes", lambda: 60)
     monkeypatch.setattr(activities, "_live", lambda repo, result, skipped=(): {})
     monkeypatch.setattr(activities.events, "emit", lambda *args, **kwargs: None)
-    monkeypatch.setattr(code_host, "newest_containing", newest)
+    monkeypatch.setattr(code_hosts.GitHub, "newest_containing", staticmethod(newest))
     monkeypatch.setattr(activities.asyncio, "sleep", slept)
 
     result = await ActivityEnvironment().run(
@@ -326,7 +327,7 @@ async def test_a_local_repos_merge_has_no_checks_to_wait_for(monkeypatch):
     async def nobody(task_id):
         return None
 
-    monkeypatch.setattr(code_host, "is_local", lambda repo: True)
+    monkeypatch.setattr(code_hosts.github, "is_local", lambda repo: True)
     monkeypatch.setattr(activities, "_who_pays", nobody)
     monkeypatch.setattr(activities, "_live", lambda repo, result, skipped=(): {"skipped": sorted(skipped)})
     monkeypatch.setattr(activities.events, "emit", lambda kind, body, **kwargs: emitted.append(body))
@@ -355,7 +356,7 @@ async def test_nothing_is_rerun_once_the_base_has_a_newer_commit(host, repo, mon
         host.head = "c2"
         return 1
 
-    monkeypatch.setattr(code_host, "run_attempt", merged_meanwhile)
+    monkeypatch.setattr(code_hosts.GitHub, "run_attempt", staticmethod(merged_meanwhile))
     assert (await base_repair.look(repo, "main")).state == "running" and host.reran == []
 
     host.checks("failure", run=None, sha="c2")

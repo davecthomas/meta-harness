@@ -23,6 +23,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, Query
 from pydantic import BaseModel, Field
 
+from meta_harness.work import Work
 from meta_harness import auth, db, outbound, outside, owners
 from meta_harness.health import destination, filing, fixing, moves, rules, store
 from meta_harness.health import schedule as fix_schedule
@@ -134,12 +135,15 @@ def register(
         picked from."""
         _, suggestions, repo = _settings()
         how, off_because = _filing()
-        with app.state.pool.connection() as conn:
-            found, quiet = store.listed(conn), store.listed(conn, quiet=True)
-            fixes = moves.record(conn)
-        titles = filing.titles(
-            sorted({n for p in (*found, *quiet) for n in (*p["tasks"], *p["goals"])}), with_names=True
-        )
+        # Read as the deployment, past each user's row rules: a problem names whichever user's goal or task it
+        # was logged for, and the sysadmin finds it by their titles.
+        with Work.for_deployment("the problems System health lists").run():
+            with app.state.pool.connection() as conn:
+                found, quiet = store.listed(conn), store.listed(conn, quiet=True)
+                fixes = moves.record(conn)
+            titles = filing.titles(
+                sorted({n for p in (*found, *quiet) for n in (*p["tasks"], *p["goals"])}), with_names=True
+            )
         fixing_off = _fixing()
         auto = _auto_start() if not fixing_off else "off"
         # A fix merges only in the schedule's off hours: outside them, a problem being fixed says when they begin.
@@ -231,7 +235,7 @@ def register(
     async def _filed_first(signature: str, who: str) -> None:
         """Files the problem when Fix it is pressed on one with no open issue, so one press files it and starts
         its goal. A problem already filed with an open issue goes straight to its goal."""
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             problem = store.one(conn, signature)
         if "file_issue" in store.buttons(problem):
             if why := await asyncio.to_thread(fixing.slots_refusal):
@@ -293,7 +297,7 @@ def _summaries_wait() -> dict[str, str]:
 
 def _current(signature: str) -> str:
     """The signature the problem is kept under now, for a page that still holds one from before version 3."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.current(conn, signature)
 
 

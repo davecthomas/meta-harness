@@ -202,7 +202,7 @@ def retry_coming(task: dict, now: datetime | None = None) -> dict:
     failure = found.kind if found.known else ledger.finding(task["id"], "diagnose", capped(reason))
     goal, autonomy = "none", "standard"
     if task.get("goal_id"):
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             try:
                 found = goal_store.get(conn, task["goal_id"])
                 goal, autonomy = found["status"], str(found.get("autonomy") or "standard")
@@ -239,7 +239,7 @@ def _manager_raise(task: dict) -> dict | None:
     try:
         goal = None
         if task.get("goal_id"):
-            with db.connect(autocommit=True) as conn:
+            with db.session(autocommit=True) as conn:
                 goal = goal_store.get(conn, task["goal_id"])
         return raise_limit.for_page(task, goal)
     except Exception:  # noqa: BLE001 - the owner keeps the hold's buttons

@@ -6,7 +6,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness.planner.service import create_app
-from meta_harness.run_service import code_host, provenance
+from meta_harness.run_service import provenance
+from meta_harness import code_hosts
 from meta_harness.trackers import Issue, TrackerError, Trackers
 from meta_harness.trackers import registry as tracker_registry
 
@@ -109,7 +110,7 @@ def world(monkeypatch):
     }  # fmt: skip
     monkeypatch.setattr(tracker_registry, "document", lambda: document)
     # No branch from before the Jira key was put in a branch name exists.
-    monkeypatch.setattr(code_host, "branch_head", _no_branch)
+    monkeypatch.setattr(code_hosts.GitHub, "branch_head", staticmethod(_no_branch))
     github, jira, tasks = FakeGitHub(), FakeJira(), FakeTasks()
     trackers = Trackers([github, jira])
     app = create_app(
@@ -558,7 +559,7 @@ def test_a_jira_task_with_a_branch_from_before_the_key_is_linked_at_that_branch(
     async def had_old(repo: str, branch: str) -> str:
         return "abc" if branch == old["name"] else ""
 
-    monkeypatch.setattr(code_host, "branch_head", had_old)
+    monkeypatch.setattr(code_hosts.GitHub, "branch_head", staticmethod(had_old))
     goal = _goal(client, start=True)
     ref = jira.add_key(f"VL-{1_000_000 + uuid.uuid4().int % 10**12}", [goal["label"]])
     client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)

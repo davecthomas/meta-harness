@@ -100,7 +100,7 @@ class OwnTracker:
     writes_progress = True
 
     def __init__(self, connect: Callable[[], psycopg.Connection] | None = None, source: Source | None = None) -> None:
-        self.connect = connect or (lambda: db.connect(autocommit=True))
+        self.connect = connect or (lambda: db.session(autocommit=True))
         self.source = source
 
     def bound(self, source: Source) -> "OwnTracker":

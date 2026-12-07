@@ -78,7 +78,7 @@ def approve(monkeypatch):
     """planning.approve over a plan of the given drafts, with what it stores kept in memory. Returns the plan it
     approved and the events it recorded."""
     noted: list[tuple[str, str]] = []
-    monkeypatch.setattr(planning.db, "connect", lambda **kw: contextlib.nullcontext(None))
+    monkeypatch.setattr(planning.db, "session", lambda *_, **kw: contextlib.nullcontext(None))
     monkeypatch.setattr(
         plans, "record_created", lambda conn, goal_id, version, draft_id, ref: noted.append((draft_id, ref))
     )

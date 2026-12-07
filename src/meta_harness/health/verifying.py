@@ -34,7 +34,7 @@ import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, Final, LiteralString, Protocol
+from typing import Any, Final, LiteralString
 
 import psycopg
 from psycopg import sql
@@ -43,7 +43,7 @@ from psycopg.rows import dict_row
 from meta_harness import db, outbound, outside
 from meta_harness.health import filing, rules
 from meta_harness.health import store as health_store
-from meta_harness.run_service import code_host
+from meta_harness import code_hosts
 from meta_harness.trackers.base import CLOSED_WONT_DO, DONE, TODO, TrackerError
 
 log = logging.getLogger("meta_harness.health")
@@ -70,15 +70,6 @@ FORGET_FIX: Final[LiteralString] = (
     "verified_commented = false, regressed_at = NULL, regressed_seen = NULL, fix_stale_at = NULL, fix_tries = 0, "
     "fix_error = NULL"
 )
-
-
-class Host(Protocol):
-    """What verification reads of the code host: the newest commit on a branch that holds a commit, and a
-    commit's checks."""
-
-    async def newest_containing(self, repo: str, base: str, sha: str) -> str | None: ...
-
-    async def check_runs(self, repo: str, sha: str) -> list[code_host.CheckRun]: ...
 
 
 @dataclass(frozen=True)
@@ -112,8 +103,8 @@ def merge_of(events: Any, goal_id: str, repo: str = "") -> Merge | None:
             continue
         pr_url = str(payload.get("pr_url") or "")
         try:
-            of = code_host.pr_number(pr_url)[0]
-        except code_host.CodeHostError:
+            of = code_hosts.pr_number(pr_url)[0]
+        except code_hosts.CodeHostError:
             of = ""
         merges.append(Merge(sha, at, pr_url, str(event.get("task_id") or ""), of))
     mine = [m for m in merges if repo and m.repo.lower() == repo.lower()]
@@ -141,7 +132,7 @@ def reopened(events: Any) -> list[str]:
     merge kept, so the goal's next merge replaces it. Returns the problems moved."""
     from meta_harness.planner import store as planner_store
 
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         rows = conn.execute(
             f"UPDATE planner.health_problem p SET {FORGET_FIX}, state = %s, goal_ended_id = NULL, "
             "goal_ended_status = NULL, goal_ended_at = NULL, updated_at = now() FROM planner.goal g "
@@ -209,7 +200,7 @@ def _found_check(names: list[str]) -> str:
     return repos.found_deploy_check(names)
 
 
-def _passed(runs: list[code_host.CheckRun], check: str) -> code_host.CheckRun | None:
+def _passed(runs: list[code_hosts.CheckRun], check: str) -> code_hosts.CheckRun | None:
     """The run of the check that completed in success, if one did."""
     return next((r for r in runs if r.name == check and r.status == "completed" and r.conclusion == DEPLOYED), None)
 
@@ -218,18 +209,18 @@ def _assumed(merged_at: datetime, why: str) -> Deploy:
     return Deploy(merged_at, "", f"{why}, so the 24 hours count from the merge", assumed=True)
 
 
-async def deploy(problem: dict[str, Any], events: Any, host: Host, now: datetime) -> Deploy:
+async def deploy(problem: dict[str, Any], events: Any, host: code_hosts.CodeHost, now: datetime) -> Deploy:
     """Whether the problem's merged fix is deployed, and when. Raises what the event service's read, the registry's
     read or the code host raises: the next pass asks again."""
     sha, repo, merged_at = str(problem["fix_sha"]), str(problem.get("fix_repo") or ""), problem["fix_merged_at"]
     late = now - merged_at >= CHECKS_WAIT
-    if not repo or code_host.is_local(repo):
+    if not repo or code_hosts.is_local(repo):
         if late:
             return _assumed(merged_at, f"Muxxy cannot read the deploys of {repo or 'the repo the fix merged in'}")
         return Deploy(None, "", "waits for the merge's checks")
     said = await asyncio.to_thread(_checks_said, events, str(problem.get("fix_task_id") or ""), sha)
     check = await asyncio.to_thread(_named_check, repo) or str((said or {}).get("deploy_check") or "")
-    runs: list[code_host.CheckRun] | None = None
+    runs: list[code_hosts.CheckRun] | None = None
     if not check:
         runs = await host.check_runs(repo, sha)
         check = _found_check([r.name for r in runs])
@@ -254,7 +245,7 @@ async def deploy(problem: dict[str, Any], events: Any, host: Host, now: datetime
                 return waits
             if newest != sha:
                 run = _passed(await host.check_runs(repo, newest), check)
-    except code_host.CodeHostError:
+    except code_hosts.CodeHostError:
         if said and said.get("deploy_check") == check and said.get("live") is True and said.get("at"):
             # The run service saw the deploy pass; its record's time stands while the code host cannot say when.
             return Deploy(min(said["at"], now), check, "")
@@ -329,7 +320,7 @@ def stale_text(problem: dict[str, Any]) -> str:
 def _due() -> tuple[list[dict[str, Any]], datetime | None]:
     """The problems a fix is waiting on (merged, verified, or come back and not yet filed again), and how far the
     sightings are read."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         through = health_store.read_through(conn)
         with conn.cursor(row_factory=dict_row) as cur:
             due = cur.execute(
@@ -344,13 +335,13 @@ def _update(signature: str, was: str, sets: LiteralString, values: tuple[Any, ..
     assignments, never text from elsewhere."""
     query = sql.SQL("UPDATE planner.health_problem SET {}, updated_at = now() WHERE signature = %s AND state = %s "
                     "RETURNING signature").format(sql.SQL(sets))  # fmt: skip
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute(query, (*values, signature, was)).fetchone()
     return row is not None
 
 
 def _after(signature: str, at: datetime) -> tuple[int, Any, Any]:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return _sightings_after(conn, signature, at)
 
 
@@ -358,7 +349,7 @@ def _holder(ref: str, signature: str) -> str:
     """The goal that holds the issue when it is neither this problem's sysadmin goal nor none; "" otherwise."""
     from meta_harness.health import goals
 
-    with db.connect(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
+    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
         row = cur.execute(
             "SELECT g.id, g.source, g.audience FROM planner.issue_link l JOIN planner.goal g ON g.id = l.goal_id "
             "WHERE l.ref = %s AND NOT l.dropped",
@@ -455,7 +446,7 @@ async def _refile(
     if done.dismissed:
 
         def dismiss() -> bool:
-            with db.connect(autocommit=True) as conn:
+            with db.session(autocommit=True) as conn:
                 try:
                     health_store.dismiss(conn, signature, "good", filing.CLOSED_REASON, "the tracker", now)
                 except (health_store.NotFound, health_store.Refused):
@@ -476,7 +467,9 @@ async def _refile(
         record(events, signature, rules.FILED, state, why, goal)
 
 
-async def _one(problem: dict[str, Any], tracker: Any, events: Any, host: Host, now: datetime, through: Any) -> None:
+async def _one(
+    problem: dict[str, Any], tracker: Any, events: Any, host: code_hosts.CodeHost, now: datetime, through: Any
+) -> None:
     signature, state = str(problem["signature"]), str(problem["state"])
     goal = str(problem.get("goal_id") or problem.get("goal_ended_id") or "") or None
     if state == rules.FIX_MERGED and problem.get("deployed_at") is None:
@@ -485,7 +478,7 @@ async def _one(problem: dict[str, Any], tracker: Any, events: Any, host: Host, n
             return
         try:
             found = await deploy(problem, events, host, now)
-        except (code_host.CodeHostError, TrackerError, ValueError):
+        except (code_hosts.CodeHostError, TrackerError, ValueError):
             if not _gave_up(problem):
                 raise
             found = _assumed(problem["fix_merged_at"], f"the code host would not say ({problem.get('fix_error')})")
@@ -541,7 +534,7 @@ def _refused(signature: str, problem: dict[str, Any], err: Exception) -> None:
     """Keeps a refusal for good on the row and counts it; logs it only when it is new, so a refusal that holds is
     said once, not at every pass."""
     said = str(err) or "the tracker or the code host refused it"
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             "UPDATE planner.health_problem SET fix_tries = fix_tries + 1, fix_error = %s WHERE signature = %s",
             (said, signature),
@@ -554,18 +547,20 @@ def _refused(signature: str, problem: dict[str, Any], err: Exception) -> None:
         )  # fmt: skip
 
 
-async def advance(tracker: Any, events: Any, host: Host | None = None, now: datetime | None = None) -> int:
+async def advance(
+    tracker: Any, events: Any, host: code_hosts.CodeHost | None = None, now: datetime | None = None
+) -> int:
     """Moves each merged fix on: to deployed when its deploy check passed, to verified after a quiet day, or to
     regressed and filed again when the problem came back. Returns how many problems it read. One that fails is
     tried at the next pass."""
     now = now or datetime.now(UTC)
-    found_host: Host = host or code_host
+    found_host: code_hosts.CodeHost = host or code_hosts.of()
     due, through = await asyncio.to_thread(_due)
     for problem in due:
         signature = str(problem["signature"])
         try:
             await _one(problem, tracker, events, found_host, now, through)
-        except (TrackerError, ValueError, outbound.Blocked, code_host.CodeHostError) as err:
+        except (TrackerError, ValueError, outbound.Blocked, code_hosts.CodeHostError) as err:
             system = outside.classify(err)
             if system is None:
                 await asyncio.to_thread(_refused, signature, problem, err)

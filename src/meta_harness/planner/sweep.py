@@ -81,9 +81,9 @@ requests watched as often (follow_up_goalless).
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Any
 
-from meta_harness import db, outside
+from meta_harness import db, errors, outside
 from meta_harness.config import store as config_store
 from meta_harness.events.client import stable_event_id
 from meta_harness.trackers.base import TrackerError
@@ -103,8 +103,8 @@ from meta_harness.planner import (
     tracker_replies,
 )
 from meta_harness.planner.tracker import Issue, Tracker, outside_author, task_text
-from meta_harness.run_service import code_host
-from meta_harness.run_service.code_host import CheckRun, CodeHostError, PullRequest
+from meta_harness import code_hosts
+from meta_harness.code_hosts import CodeHostError, PullRequest
 from meta_harness.tasks.client import TaskApiError, TaskClient
 from meta_harness import work
 from meta_harness.events.client import Events
@@ -117,18 +117,10 @@ PR_WATCHED_STATUSES = ["ready", "review_unresolved"]
 # The goals no sweep covers, which a follow-up looks at instead, and how often.
 FOLLOWED_UP_STATUSES = ["met", "canceled", "paused", "stalled"]
 # Where a repo's workflow files are: GitHub takes a push that changes one only from access that allows it.
-WORKFLOW_FILES = f"{code_host.WORKFLOWS_DIR}/"
+WORKFLOW_FILES = f"{code_hosts.WORKFLOWS_DIR}/"
 FOLLOW_UP_SECONDS = 3600.0
 
 log = logging.getLogger("meta_harness.planner")
-
-
-class CodeHost(Protocol):
-    """The pull request reads a sweep makes. The code_host module is one."""
-
-    async def read_pull_request(self, repo: str, number: int) -> PullRequest: ...
-
-    async def check_runs(self, repo: str, sha: str) -> list[CheckRun]: ...
 
 
 @dataclass
@@ -142,6 +134,8 @@ class SweepResult:
     waiting: list[str] = field(default_factory=list)
     # Held issues the planner split itself after the sweep (auto_split.py).
     split: list[str] = field(default_factory=list)
+    # Issues the goal's approved plan does not cover: each is planned before it runs (no-plan-no-start.md).
+    unplanned: list[str] = field(default_factory=list)
     closed: list[str] = field(default_factory=list)
     unblocked: list[str] = field(default_factory=list)
     # Task ids canceled because their issue was closed with their work not yet published.
@@ -178,7 +172,7 @@ async def sweep_goal(
     tracker: Tracker,
     tasks: TaskClient,
     events: Events,
-    host: CodeHost | None = None,
+    host: code_hosts.CodeHost | None = None,
     sizer: sizing.Sizer | None = None,
 ) -> SweepResult:
     """One sweep of a goal, as the module says. sizer sizes each issue before it becomes a task; None: none is
@@ -204,8 +198,8 @@ async def sweep_goal(
             seen.add(issue.ref)
             await _take_in(goal, issue, tracker, tasks, events, result, sizer)
     await _take_in_added(goal, seen, tracker, tasks, events, result, sizer)
-    await _watch_pull_requests(goal, tasks, events, host or code_host, result)
-    await _watch_canceled_pull_requests(goal, tasks, events, host or code_host, result)
+    await _watch_pull_requests(goal, tasks, events, host or code_hosts.of(), result)
+    await _watch_canceled_pull_requests(goal, tasks, events, host or code_hosts.of(), result)
     await _record_closed(goal, seen, tracker, events, result)
     await _cancel_for_closed_issues(goal, tasks, result)
     await _release_unblocked(goal, tracker, tasks, events, result)
@@ -222,7 +216,8 @@ async def sweep_goal(
         # later: a goal whose last task just merged is met in this sweep.
         await _record_closed(goal, seen - set(result.told) - set(replaced), tracker, events, result)
     await _note_set_aside(goal, tasks, events, result)
-    if not result.errors:
+    # A goal with an issue its plan has not decided on yet is not met: the plan decides on it first.
+    if not result.errors and not result.unplanned:
         await _complete_if_met(goal, tracker, tasks, events, result)
     try:
         await budget_api.check(goal, tasks, events)
@@ -232,7 +227,7 @@ async def sweep_goal(
 
 
 async def follow_up_goal(
-    goal: dict, tracker: Tracker, tasks: TaskClient, events: Events, host: CodeHost | None = None
+    goal: dict, tracker: Tracker, tasks: TaskClient, events: Events, host: code_hosts.CodeHost | None = None
 ) -> SweepResult:
     """For a goal no sweep covers any more: refresh the title and labels of each issue it holds that has a
     task, record each open one that has closed, and record the end of each pull request its canceled tasks
@@ -257,7 +252,7 @@ async def follow_up_goal(
     # records the close once the tracker shows it.
     await splits.close_done(tracker, await asyncio.to_thread(_links, goal["id"]), goal, events)
     result.errors.extend(await refresh_states(goal, tracker, events, result))
-    await _watch_canceled_pull_requests(goal, tasks, events, host or code_host, result)
+    await _watch_canceled_pull_requests(goal, tasks, events, host or code_hosts.of(), result)
     await epics.close(goal, tracker, result.errors)
     return result
 
@@ -566,9 +561,9 @@ async def _take_in_one(
     # sweep. A person still approves the change itself before it is pushed (tasks/workflow_changes.py).
     workflow_files = [p for p in issue.paths if p.strip().removeprefix("./").startswith(WORKFLOW_FILES)]
     try:
-        refused = await code_host.why_no_workflows(issue.repo) if workflow_files else ""
+        refused = await code_hosts.of().why_no_workflows(issue.repo) if workflow_files else ""
         unread = None
-    except code_host.CodeHostError as err:
+    except code_hosts.CodeHostError as err:
         # The code host did not answer: nothing says the access is missing, so no person is asked for it. The
         # issue waits on the system that did not answer, and the next sweep asks again (outside.py).
         unread = outside.classify(err) or outside.BY_ID["github_api"]
@@ -612,20 +607,15 @@ async def _take_in_one(
             await asyncio.to_thread(_hold, issue.ref, reason, "copy")
         result.held.append(issue.ref)
         return
-    # A planned goal runs what its plan covers. An issue that joins after the plan was approved (its label put
-    # on later, or assigned later) waits as a proposed addition, for an operator to add it or plan again. One the
-    # plan settled, one an operator picked by ref, one run anyway, and one its owner included whatever its
-    # status (ready.py) have all been looked at. At Assertive and YOLO it joins the work: putting the goal's label
-    # on it was the person's decision, and the goal asks nobody (aside.asks_nobody).
-    covered = any((existing or {}).get(key) for key in ("planned_at", "picked", "run_anyway"))
-    covered = covered or (existing or {}).get("status_choice") == ready.INCLUDE
-    if not covered and goal.get("planned") and goal.get("plan_approved_at"):
-        # A part of an issue the plan covered, made by splitting it, is that issue's work and no addition.
-        covered = await asyncio.to_thread(_split_part, goal["id"], issue.ref)
-    if goal.get("planned") and goal.get("plan_approved_at") and not covered and not aside.asks_nobody(goal):
+    # No plan, no start: a goal runs only what its approved plan decided on, or a part of such an issue
+    # (docs/specs/no-plan-no-start.md). An issue that joins after the plan was approved (its label put on later,
+    # assigned or picked later) is planned before it runs. A goal that asks nobody plans again itself
+    # (service.sweep_one); any other asks its owner to.
+    if not await asyncio.to_thread(_plan_covers, goal["id"], issue.ref):
         reason = (
-            "it joined the goal after its plan was approved, so the plan does not cover it. Press Add to plan, or "
-            "plan the goal again"
+            "it joined the goal after its plan was approved. The goal is planned again to take it in"
+            if aside.asks_nobody(goal)
+            else "it joined the goal after its plan was approved, so the plan does not cover it. Press Plan again"
         )
         if not existing:
             await asyncio.to_thread(
@@ -634,12 +624,13 @@ async def _take_in_one(
         if reason != (existing or {}).get("held_reason"):
             await asyncio.to_thread(_hold, issue.ref, reason, "after_plan")
         result.held.append(issue.ref)
+        result.unplanned.append(issue.ref)
         return
     # An issue refused before is looked at again each sweep, so one given its acceptance checks since, or
     # whose repo was given default checks, becomes a task without anyone dropping and adding it.
     # The repo's checks as the goal's owner set them, else the registry's (repos.settings).
     checks = issue.checks or repos.settings(issue.repo).default_checks
-    found = await _size(goal, issue, existing, sizer, events, title, labels, result)
+    found = await _size(goal, issue, existing, sizer, events, title, labels)
     if found is None:
         return
     size, sized = found
@@ -694,26 +685,27 @@ async def _take_in_one(
     if await asyncio.to_thread(_strongest, issue.ref):
         # A second fix for a base runs on the strongest tier (base_fix.py).
         complexity = "high"
+    optional: dict[str, Any] = {
+        name: value for name, value in (("max_usd", max_usd), ("complexity", complexity)) if value
+    }
     try:
-        task = await asyncio.to_thread(
-            tasks.create,
-            external_ref=issue.ref,
+        task = await new_task(
+            tasks,
+            goal,
+            issue.ref,
             repo=issue.repo,
             task_type=task_type_for(issue),
-            priority=goal["priority"],
             title=task_text(issue.title)[:300],
             # An issue whose split a person undid names the parts done already, so its task does not redo them.
             description=splits.with_done_parts(
                 task_text(issue.body).strip() or task_text(issue.title), (existing or {}).get("split_undone")
             ),
             acceptance_checks=checks,
-            goal_id=goal["id"],
             depends_on=open_deps or None,
             paths=issue.paths or None,
-            **({"max_usd": max_usd} if max_usd else {}),
-            **({"complexity": complexity} if complexity else {}),
+            **optional,
         )
-    except TaskApiError as err:
+    except (TaskApiError, Unplanned) as err:
         result.errors.append(f"{issue.ref}: {err}")
         return
     # An operator may have removed the issue, or its repo from the goal, while the task was being made: the
@@ -741,6 +733,31 @@ async def _take_in_one(
     result.joined.append(issue.ref)
 
 
+class Unplanned(errors.Fault):
+    """A task was to be made for an issue its goal's approved plan never decided on, or for a goal that is not
+    active. No such task is made (docs/specs/no-plan-no-start.md)."""
+
+
+async def new_task(tasks: TaskClient, goal: dict, ref: str, ran_before: bool = False, **fields: Any) -> dict:
+    """Makes the task for one of the goal's issues: the one way a goal's issue becomes a task. It refuses unless
+    the goal is under way (active, or held for its budget) with an approved plan (store.started), and that plan
+    decided on the issue or on the issue it is a part of (store.plan_covers). ran_before: the issue had a task,
+    canceled since, so it was decided on already; a plan never decides on an issue with a task.
+    `tests/planner/test_starting_work.py` fails code that makes a goal's task another way.
+
+    Raises:
+        Unplanned: The goal is not under way, or its plan does not cover the issue.
+        TaskApiError: The Task API refused the task or did not answer.
+    """
+    if goal.get("status") not in ("active", "budget_exhausted") or store.started(goal) != "active":
+        raise Unplanned(f"{ref}: goal {goal['id']} has no approved plan, so no task starts. Plan it first")
+    if not ran_before and not await asyncio.to_thread(_plan_covers, goal["id"], ref):
+        raise Unplanned(f"{ref}: goal {goal['id']}'s approved plan does not cover it. Plan the goal again")
+    return await asyncio.to_thread(
+        tasks.create, external_ref=ref, goal_id=goal["id"], priority=goal["priority"], **fields
+    )
+
+
 async def _retake(
     task_id: str, goal: dict, issue: Issue, tasks: TaskClient, result: SweepResult, done: list[dict] | None = None
 ) -> None:
@@ -766,19 +783,19 @@ async def _retake(
             return
         repo = issue.repo or task["repo"]
         registered = repos.settings(repo)
-        await asyncio.to_thread(
-            tasks.create,
-            external_ref=issue.ref,
+        await new_task(
+            tasks,
+            goal,
+            issue.ref,
+            ran_before=True,
             repo=repo,
             task_type=task_type_for(issue),
-            priority=goal["priority"],
             title=task_text(issue.title)[:300],
             description=splits.with_done_parts(task_text(issue.body).strip() or task_text(issue.title), done),
             acceptance_checks=issue.checks or registered.default_checks,
-            goal_id=goal["id"],
             paths=issue.paths or None,
         )
-    except TaskApiError as err:
+    except (TaskApiError, Unplanned) as err:
         result.errors.append(f"{issue.ref}: its canceled task {task_id} could not be sent back to work: {err}")
         return
     result.retaken.append(task_id)
@@ -792,13 +809,11 @@ async def _size(
     events: Events,
     title: str,
     labels: list[str],
-    result: SweepResult,
 ) -> tuple[str | None, dict | None] | None:
     """The issue's size and its sizing record: the one its link holds, or a new one from the sizer for an issue
-    not sized yet, or held and edited since it was sized. None when the issue is not to be taken in this sweep:
-    the sizer failed on an issue never sized, which waits, unsized and with no task, for the next sweep to size
-    it again (the failure is the sweep's error); or another goal, or an operator's removal, took the link while
-    the sizer ran. A sizer that fails on an issue sized before leaves it with the size it had."""
+    not sized yet, or held and edited since it was sized. None when another goal, or an operator's removal, took
+    the link while the sizer ran. A sizer that fails leaves the issue with the size it had, or none: its goal's
+    approved plan already judged what one task can do."""
     size = (existing or {}).get("size")
     recorded = (existing or {}).get("sizing")
     edited = bool(
@@ -815,11 +830,8 @@ async def _size(
         log.warning("could not size %s: %s", issue.ref, err, extra={"problem": "outside"})
         if size:
             return size, recorded
-        if goal.get("planned"):
-            # Its plan, which an operator approved, already judged what one task can do: the issue runs unsized.
-            return None, None
-        result.errors.append(f"{issue.ref}: could not size it, so it waits for the next sweep: {err}")
-        return None
+        # Its approved plan already judged what one task can do: the issue runs unsized.
+        return None, None
     if sized is None:
         return size, recorded
     record = {
@@ -952,7 +964,9 @@ async def _release_unblocked(goal: dict, tracker: Tracker, tasks: TaskClient, ev
         result.unblocked.append(link["ref"])
 
 
-async def _watch_pull_requests(goal: dict, tasks: TaskClient, events: Events, host: CodeHost, result: SweepResult):
+async def _watch_pull_requests(
+    goal: dict, tasks: TaskClient, events: Events, host: code_hosts.CodeHost, result: SweepResult
+):
     """Record what became of each open pull request no workflow watches, and report its merge or close."""
     try:
         waiting = await asyncio.to_thread(tasks.list, PR_WATCHED_STATUSES, goal["id"], None)
@@ -963,7 +977,7 @@ async def _watch_pull_requests(goal: dict, tasks: TaskClient, events: Events, ho
         if not task.get("pr_url"):
             continue
         try:
-            repo, number = code_host.pr_number(task["pr_url"])
+            repo, number = code_hosts.pr_number(task["pr_url"])
         except CodeHostError:
             # A local repo's pull request is a file, with no code host to read it from.
             continue
@@ -977,17 +991,17 @@ async def _watch_pull_requests(goal: dict, tasks: TaskClient, events: Events, ho
             result.errors.append(f"{task['id']}: {err}")
 
 
-async def follow_up_goalless(tasks: TaskClient, events: Events, host: CodeHost | None = None) -> SweepResult:
+async def follow_up_goalless(tasks: TaskClient, events: Events, host: code_hosts.CodeHost | None = None) -> SweepResult:
     """Record the end of each pull request a canceled task of no goal left open. A task can be made without a
     goal, and no goal's sweep or follow-up lists it, so this watches those, as often as goals are followed up."""
     work.current().acting("").begin()
     result = SweepResult("")
-    await _watch_canceled_pull_requests(None, tasks, events, host or code_host, result)
+    await _watch_canceled_pull_requests(None, tasks, events, host or code_hosts.of(), result)
     return result
 
 
 async def _watch_canceled_pull_requests(
-    goal: dict | None, tasks: TaskClient, events: Events, host: CodeHost, result: SweepResult
+    goal: dict | None, tasks: TaskClient, events: Events, host: code_hosts.CodeHost, result: SweepResult
 ) -> None:
     """Record the end of each pull request an ended task left open, which no workflow and no other watch
     reads: one merged or closed by hand after its task was canceled or failed. That task stays as it ended.
@@ -1015,7 +1029,7 @@ async def _watch_canceled_pull_requests(
         if task["id"] in ended:
             continue
         try:
-            repo, number = code_host.pr_number(task["pr_url"])
+            repo, number = code_hosts.pr_number(task["pr_url"])
         except CodeHostError:
             continue
         try:
@@ -1036,11 +1050,11 @@ async def _watch_canceled_pull_requests(
         result.ended.append(task["id"])
 
 
-async def _record_checks(goal: dict, task: dict, pull: PullRequest, host: CodeHost, events: Events) -> None:
+async def _record_checks(goal: dict, task: dict, pull: PullRequest, host: code_hosts.CodeHost, events: Events) -> None:
     """Record the head commit's checks once they settle: pending checks are recorded when they end."""
     if not pull.head_sha:
         return
-    checks = code_host.checks_state(await host.check_runs(pull.repo, pull.head_sha))
+    checks = code_hosts.checks_state(await host.check_runs(pull.repo, pull.head_sha))
     if checks.state not in ("passed", "failed"):
         return
     events.emit(
@@ -1113,37 +1127,42 @@ def _edited_since(recorded: dict, issue: Issue) -> bool:
 
 
 def _split_part(goal_id: str, ref: str) -> bool:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.split_part(conn, goal_id, ref)
 
 
+def _plan_covers(goal_id: str, ref: str) -> bool:
+    with db.session(autocommit=True) as conn:
+        return store.plan_covers(conn, goal_id, ref)
+
+
 def _strongest(ref: str) -> bool:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.second_base_fix(conn, ref)
 
 
 def _link(ref: str) -> dict | None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.link(conn, ref)
 
 
 def _links(goal_id: str) -> list[dict]:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.links(conn, goal_id)
 
 
 def _save(ref, goal_id, repo, state, depends_on, task_id, refused_reason, title=None, labels=None) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         store.save_link(conn, ref, goal_id, repo, state, depends_on, task_id, refused_reason, title, labels)
 
 
 def _save_sizing(ref, goal_id, repo, depends_on, size, record, title, labels) -> bool:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.save_sizing(conn, ref, goal_id, repo, depends_on, size, record, title, labels)
 
 
 def _set_content(ref: str, goal_id: str, content: str) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         store.set_link_content(conn, ref, goal_id, content)
 
 
@@ -1161,96 +1180,96 @@ async def still_as_read(issue: Issue, link: dict) -> bool:
 
 
 def _set_approved(ref: str, approved: str) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         store.set_link_approved(conn, ref, approved)
 
 
 def _earlier_copy(goal_id: str, ref: str, content: str) -> str | None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.earlier_copy(conn, goal_id, ref, content)
 
 
 def _set_status(ref: str, goal_id: str, status: str | None, awaits: str | None) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         store.set_link_status(conn, ref, goal_id, status, awaits)
 
 
 def _hold(ref: str, reason: str | None, kind: str | None = None, system: str | None = None) -> None:
     """Hold the issue, saying why and what holds it (failures.HOLDS), or with None let it go on. system: the
     outside system a hold of kind `outside` waits on."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         store.set_link_held(conn, ref, reason, kind, system)
 
 
 def _bind(ref, goal_id, repo, depends_on, task_id, title, labels) -> bool:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.bind_task(conn, ref, goal_id, repo, depends_on, task_id, title, labels)
 
 
 def _release(ref: str, goal_id: str, linked: bool) -> str:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.release_for_task(conn, ref, goal_id, linked)
 
 
 def _release_from_ended_goal(ref: str) -> bool:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.release_from_ended_goal(conn, ref)
 
 
 def _forget_link(ref: str) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         store.forget_link(conn, ref)
 
 
 def _set_title(ref: str, title: str) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         store.set_link_title(conn, ref, title)
 
 
 def _set_labels(ref: str, labels: list[str]) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         store.set_link_labels(conn, ref, labels)
 
 
 def _ended(task_ids: list[str]) -> set[str]:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.ended_pull_requests(conn, task_ids)
 
 
 def _save_end(task_id: str, state: str) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         store.save_pull_request_end(conn, task_id, "merged" if state == "merged" else "closed")
 
 
 def _complete(goal_id: str) -> tuple[dict, dict]:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.update(conn, goal_id, only_if="active", status="met")
 
 
 def _set_state(ref: str, state: str) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         store.set_link_state(conn, ref, state)
 
 
 def active_goals() -> list[dict]:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.list_goals(conn, ["active"])
 
 
 def followed_up_goals() -> list[dict]:
     """The goals a follow-up covers: those no timed sweep does."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.list_goals(conn, FOLLOWED_UP_STATUSES)
 
 
 def swept_goals() -> list[dict]:
     """The goals a timed sweep covers: the active ones, and those stopped by their budget."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return store.list_goals(conn, ["active", "budget_exhausted"])
 
 
 async def sweep_active(
-    tracker: Tracker, tasks: TaskClient, events: Events, host: CodeHost | None = None
+    tracker: Tracker, tasks: TaskClient, events: Events, host: code_hosts.CodeHost | None = None
 ) -> list[SweepResult]:
     goals = await asyncio.to_thread(active_goals)
     return [await sweep_goal(goal, tracker, tasks, events, host) for goal in goals]

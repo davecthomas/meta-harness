@@ -68,10 +68,12 @@ from meta_harness.config import kinds
 from meta_harness.config import store as config_store
 from meta_harness.config.kinds import ConfigError, sandbox_ceiling
 from meta_harness.github_app import GitHubApps
-from meta_harness.run_service import code_host
+from meta_harness import code_hosts
 from meta_harness.run_service.provenance import COMMENT, Provenance, payload
 from meta_harness import environment
 from meta_harness.planner import (
+    aside,
+    goals,
     outside_api,
     restart_checks_api,
     acts_as_api,
@@ -142,7 +144,6 @@ from meta_harness.planner import (
 )
 from meta_harness.planner.sweep import (
     FOLLOW_UP_SECONDS,
-    CodeHost,
     Events,
     SweepResult,
     cancel_goal_tasks,
@@ -395,7 +396,7 @@ def create_app(
     service_keys: dict[str, str] | None = None,
     sweep_seconds: float | None = None,
     drafter=None,
-    host: CodeHost | None = None,
+    host: code_hosts.CodeHost | None = None,
     titler=None,
     workflows: Workflows | None = None,
     apps: GitHubApps | None = None,
@@ -466,6 +467,14 @@ def create_app(
                     err,
                     extra={"problem": "defect"},
                 )
+            # No plan, no start: an issue that joined after the plan was approved waits for a plan. A goal that
+            # asks nobody plans again now, as the planner presses Plan again for a yolo goal (yolo.py); any
+            # other asks its owner.
+            if result.unplanned and aside.asks_nobody(goal) and goal["status"] == "active":
+                try:
+                    await app.state.press_plan(goal["id"], "replan", plan_review.PLANNER)
+                except (errors.NotNow, planning.PlanError, TrackerError, TaskApiError) as err:
+                    result.errors.append(f"the goal could not be planned again for its new issues: {err}")
             return result
 
     name = titler or drafting.title_goal
@@ -537,7 +546,10 @@ def create_app(
                 found[link["ref"]] = await source.read(link["ref"])
         # One whose task is already under way is not the plan's to decide: a goal planned again plans the rest.
         # Nor is one removed from the goal, by an operator or by a plan before this one.
-        under_way = removed | {link["ref"] for link in links if link["task_id"] or link.get("split_into") is not None}
+        # A goal from before every goal was planned has tasks no plan decided on: its first plan decides on all
+        # its issues.
+        tasked = {link["ref"] for link in links if link["task_id"]} if goal.get("plan_approved_at") else set()
+        under_way = removed | tasked | {link["ref"] for link in links if link.get("split_into") is not None}
         # An outsider's issue an operator has read: picked by ref, or run anyway.
         approved = {link["ref"]: link for link in links if link.get("picked") or link.get("run_anyway")}
         # And it still says what it said then: one its author changed since waits to be read again.
@@ -610,7 +622,7 @@ def create_app(
             await suggestions.collect(goal, tasks, events)
 
             def latest() -> dict | None:
-                with db.connect(autocommit=True) as conn:
+                with db.session(autocommit=True) as conn:
                     return plans.latest(conn, goal["id"])
 
             plan = await asyncio.to_thread(latest)
@@ -635,7 +647,7 @@ def create_app(
         A failure is logged when it changes and leaves the plan as it is, still the operator's to approve."""
 
         def latest() -> dict | None:
-            with db.connect(autocommit=True) as conn:
+            with db.session(autocommit=True) as conn:
                 return plans.latest(conn, goal["id"])
 
         fresh, plan = goal, None
@@ -887,10 +899,14 @@ def create_app(
             if supervise_seconds > 0:
                 started.append(passes.every("supervisor", supervise_seconds, supervise_turn))
             started.append(
-                passes.every("shipped version", shipped.EVERY_SECONDS, lambda: shipped.record(events, tasks, code_host))
+                passes.every(
+                    "shipped version", shipped.EVERY_SECONDS, lambda: shipped.record(events, tasks, code_hosts.of())
+                )
             )
             started.append(
-                passes.every("repo lessons", lessons.EVERY_SECONDS, lambda: lessons.turn(events, tasks, code_host))
+                passes.every(
+                    "repo lessons", lessons.EVERY_SECONDS, lambda: lessons.turn(events, tasks, code_hosts.of())
+                )
             )
         # System health's issue type and assignee, checked against the tracker's lists once the planner serves: a
         # name the tracker lacks turns System health off, and Needs you says so (health/settings.py).
@@ -999,12 +1015,16 @@ def create_app(
         return goal
 
     def move_with(goal_id: str, who: str, status: str, origins: set[str]) -> tuple[dict, dict]:
-        """move, returning the fields that changed with their old values, as change_with does."""
-        current = load(goal_id)["status"]
+        """move, returning the fields that changed with their old values, as change_with does. A move to active
+        is a start: a goal with no approved plan goes to planning instead (store.started)."""
+        goal = load(goal_id)
+        current = goal["status"]
         if current not in origins:
             raise errors.NotNow(
                 f"the goal is {current}, so it cannot become {status}. Reload the page to see what it can do now"
             )
+        if status == "active":
+            status = store.started(goal)
         return change_with(goal_id, who, status=status)
 
     drafting.check_settings()
@@ -1280,8 +1300,8 @@ def create_app(
         if not task.get("pr_url"):
             raise restart_checks_api.NoPullRequest()
         try:
-            repo, number = code_host.pr_number(task["pr_url"])
-        except code_host.CodeHostError as err:
+            repo, number = code_hosts.pr_number(task["pr_url"])
+        except code_hosts.CodeHostError as err:
             raise errors.NotThere(str(err)) from err
         # The rest of this request reads and writes the pull request as the goal's operator, when it has one.
         work.current().acting(await asyncio.to_thread(acting.of_goal, task.get("goal_id"))).begin()
@@ -1313,7 +1333,7 @@ def create_app(
             }
             if p.get("decision") == "finished" and event.get("run_id"):
                 try:
-                    entry |= await code_host.workspace_diff(task_id, event["run_id"])
+                    entry |= await code_hosts.workspace_diff(task_id, event["run_id"])
                 except Exception as err:  # noqa: BLE001 - one unreadable workspace says why and shows the rest
                     entry["patch"] = f"could not read the workspace: {err}"
             shown.append(entry)
@@ -1327,8 +1347,8 @@ def create_app(
         """The files the task's pull request changes against its base, with their patches, and its head commit.
         Served here with run service code, as the configuration API is, until the run service has an HTTP API."""
         _, repo, number = await task_pull(task_id)
-        pull = await code_host.read_pull_request(repo, number)
-        files = await code_host.pull_request_files(repo, number)
+        pull = await code_hosts.of().read_pull_request(repo, number)
+        files = await code_hosts.of().pull_request_files(repo, number)
         return {"repo": repo, "number": number, "head_sha": pull.head_sha, "state": pull.state, "files": files}
 
     # How long each of a repo's checks took on its default branch's newest commit, kept a while: what a wait for
@@ -1342,13 +1362,13 @@ def create_app(
         if kept and time.monotonic() - kept[0] < checks_kept_for(kept[2]):
             return kept[1], kept[2], kept[3]
         try:
-            found = await code_host.check_details(repo, "HEAD")
-        except code_host.CodeHostError as err:
+            found = await code_hosts.of().check_details(repo, "HEAD")
+        except code_hosts.CodeHostError as err:
             log.warning("could not read %s's checks on its default branch: %s", repo, err, extra={"problem": "outside"})
             return (kept[1], kept[2], kept[3]) if kept else ({}, [], {})
         # The commit only names the last deploy: the checks stand without it.
         try:
-            commit = await code_host.head_commit(repo)
+            commit = await code_hosts.of().head_commit(repo)
         except Exception as err:  # noqa: BLE001 - the deploy is shown by its log, with no title
             log.warning("could not read %s's newest commit: %s", repo, err, extra={"problem": "outside"})
             commit = {}
@@ -1390,9 +1410,9 @@ def create_app(
         `usual_seconds` how long the wait usually is: the slowest of these checks'. 404 for a task with no pull request,
         502 when the code host cannot be read."""
         _, repo, number = await task_pull(task_id)
-        pull = await code_host.read_pull_request(repo, number)
+        pull = await code_hosts.of().read_pull_request(repo, number)
         sha = pull.merge_sha or pull.head_sha
-        checks = await code_host.check_details(repo, sha) if sha else []
+        checks = await code_hosts.of().check_details(repo, sha) if sha else []
         # A merged task's run that a newer merge canceled or replaced counts by the newer run, as the task's
         # own wait counts it.
         if pull.merge_sha and checks:
@@ -1401,14 +1421,14 @@ def create_app(
         for check in checks:
             check["usual_seconds"] = usual.get(check["name"])
         done = [c for c in checks if c["status"] == "completed"]
-        failed = [c["name"] for c in done if c["conclusion"] not in code_host.PASSING_CONCLUSIONS]
+        failed = [c["name"] for c in done if c["conclusion"] not in code_hosts.PASSING_CONCLUSIONS]
         # Workflows GitHub has queued and not started have no checks yet, so every check listed can have ended
         # while more are to come: on 2026-12-01 a page said "2 of 2 passed" before the main checks had started.
         waiting = False
         if sha and not failed and len(done) == len(checks):
             try:
-                waiting = await code_host.pending_suites(repo, sha) > 0
-            except code_host.CodeHostError as err:
+                waiting = await code_hosts.of().pending_suites(repo, sha) > 0
+            except code_hosts.CodeHostError as err:
                 log.warning(
                     "%s: whether more checks are coming could not be read: %s", repo, err, extra={"problem": "outside"}
                 )
@@ -1442,9 +1462,9 @@ def create_app(
         """A review comment on lines of the pull request, posted as the GitHub App, its text naming the operator."""
         _, repo, number = await task_pull(task_id)
         try:
-            pull = await code_host.read_pull_request(repo, number)
+            pull = await code_hosts.of().read_pull_request(repo, number)
             signed = Provenance(COMMENT, task=task_id, by=who)
-            url = await code_host.comment_on_lines(
+            url = await code_hosts.of().comment_on_lines(
                 repo,
                 number,
                 pull.head_sha,
@@ -1458,7 +1478,7 @@ def create_app(
                 body.start_line,
                 provenance=signed,
             )
-        except code_host.CodeHostError as err:
+        except code_hosts.CodeHostError as err:
             raise (errors.YoursToFix if err.status == 422 else errors.OutsideError)(str(err)) from err
         comment = {"path": body.path, "line": body.line, "start_line": body.start_line, "body": body.body, "url": url}
         events.emit("pull_request_commented", {**comment, "provenance": payload(signed)}, task_id=task_id, actor=who)
@@ -1569,7 +1589,7 @@ def create_app(
         # Only a repo the caller may read: this once answered for any repo the GitHub App is installed on.
         repo = (await readable([f"{owner}/{name}"], who))[0]
         with inbound.reading(f"{repo}'s checks", "Type the check's name instead"):
-            found = await code_host.check_details(repo, "HEAD")
+            found = await code_hosts.of().check_details(repo, "HEAD")
         return {"repo": repo, "checks": sorted({check["name"] for check in found}, key=str.lower)}
 
     @app.get("/v1/repos/available", dependencies=[Depends(auth.admin_only)])
@@ -1901,8 +1921,9 @@ def create_app(
             raise errors.NotNow(
                 f"add a model key first: your keys pay for the goal's model calls. {user_keys_api.ADD_A_KEY}"
             )
-        # A goal with a specification is planned from it, whatever else it takes in.
-        planned = body.modality in store.PLANNED_MODALITIES or body.spec is not None
+        # A goal with a specification is planned from it, whatever else it takes in. Every goal is planned before
+        # its work starts (goals.make); this one plans its issues from its own words.
+        from_text = body.modality in store.PLANNED_MODALITIES or body.spec is not None
         # A goal that plans its own issues needs neither: its plan's issues get a label of the goal's own. Nor
         # does one that takes the issues assigned to the meta-harness in its tracker.
         chosen_tracker = body.tracker or tracker_registry.default()
@@ -1915,12 +1936,12 @@ def create_app(
             )
             body.tracker_settings = {**defaults, **body.tracker_settings}
         assigned = bool(spec and spec.takes_assigned(body.tracker_settings))
-        if chosen_tracker == tracker_registry.OWN.scheme and not planned:
+        if chosen_tracker == tracker_registry.OWN.scheme and not from_text:
             raise errors.YoursToFix(
                 "a goal with no issue tracker has no issues to start from, so it has to be planned from its "
                 "description. Choose to plan it from the description, or choose a tracker for the goal"
             )
-        if not body.label and not body.refs and not planned and not assigned:
+        if not body.label and not body.refs and not from_text and not assigned:
             raise errors.YoursToFix(
                 "a goal needs issues to work on: give it a label, or pick the issues yourself. Where its "
                 "tracker supports it, the goal can also take the issues assigned to Muxxy"
@@ -1939,25 +1960,20 @@ def create_app(
             "auto_merge": body.auto_merge if body.autonomy is None else body.autonomy in store.MERGES_ITSELF,
             "tracker": scheme,
             "tracker_settings": body.tracker_settings or None,
-            # Planned before any task runs: a goal that plans its issues from its description always, and one
-            # that takes existing issues when the planning configuration says every goal is.
-            "planned": planned or planning.plans_every_goal(),
             "source": goal_source(body, assigned),
+            "plan_only": bool(body.plan_only),
         }
-        # Only a goal that is planned can stop at its plan: one that takes its issues as they are has none.
-        fields["plan_only"] = bool(body.plan_only and fields["planned"])
         # One transaction: the goal, its level, its issues and its spec are saved together or not at all, so a
         # save refused for any of them leaves no goal behind (the pool's connections commit each statement).
         with app.state.pool.connection() as conn, conn.transaction():
-            goal = store.create(conn, who, store.NewGoal(**{**fields, "repos": names}))
-            if body.autonomy in ("ask", "yolo"):
-                goal, _ = store.update(conn, goal["id"], autonomy=body.autonomy)
             # An issue an open goal holds is left out, so the rest of the goal is saved; said says so.
             said: list[str] = []
-            held = store.add_refs(conn, goal["id"], pairs, said)
+            goal, held = goals.make(
+                conn, who, store.NewGoal(**{**fields, "repos": names}), pairs, autonomy=body.autonomy, said=said
+            )
             if loaded is not None:
                 specs.save(conn, goal["id"], loaded[0], loaded[1], who)
-            if planned and not goal["label"]:
+            if from_text and not goal["label"]:
                 goal, _ = store.update(conn, goal["id"], label=planning.goal_label(goal))
         # A goal acts as the operator who created it, once they have connected GitHub: its work on GitHub then
         # uses their access. With no connection it uses the GitHub App, as before.
@@ -1967,30 +1983,10 @@ def create_app(
         reviewed = body.adversarial_review
         if reviewed is None:
             reviewed = plan_review.default_for(body.autonomy)
-        if reviewed and goal.get("planned"):
+        if reviewed:
             await asyncio.to_thread(plan_review.set_enabled, goal["id"], True)
             goal["adversarial_review"] = True
-        events.emit(
-            "goal_created",
-            {
-                "goal_id": goal["id"],
-                "title": goal["title"],
-                "statement": goal["statement"],
-                "repos": names,
-                "label": goal["label"],
-                "modality": goal["modality"],
-                "auto_merge": goal["auto_merge"],
-                "strict_issues": goal["strict_issues"],
-                "tracker": goal["tracker"],
-                "tracker_settings": goal["tracker_settings"],
-                "start": body.start,
-            },
-            actor=who,
-        )
-        for ref in held:
-            events.emit("issue_added", {"ref": ref, "goal_id": goal["id"]}, actor=who, tags={"goal_id": goal["id"]})
-        if goal["status"] == "active":
-            passes.once("sweep of one goal", sweep_one(goal))
+        goals.announce(events, goal, held, who)
         if goal["status"] == "planning":
             # Before the answer goes back, so the goal it shows already names its planning task.
             await plan_one(goal, who)
@@ -2452,8 +2448,9 @@ def create_app(
         return {
             "max_parallel": system_max_parallel(),
             "max_sandboxes": ceiling,
-            # Whether a goal that takes existing issues is planned before its tasks run, for the New goal form.
-            "plans_every_goal": planning.plans_every_goal(),
+            # Every goal is planned before its work starts. Kept for a console from before that rule, for one
+            # release (docs/specs/no-plan-no-start.md).
+            "plans_every_goal": True,
             # Where a plan's new tasks go unless the operator says otherwise at approval.
             "track_new_tasks": planning.tracks_new_tasks(),
             # Whether a new goal's plans are reviewed unless its creator says otherwise, by autonomy level.
@@ -2504,11 +2501,7 @@ def create_app(
         saved without starting, sweeps it at once. A goal that plans its own issues, with no approved plan
         yet, goes to planning instead, and its planning task starts."""
         current = load(goal_id)
-        if (
-            (current.get("planned") or current["modality"] in store.PLANNED_MODALITIES)
-            and current["status"] == "paused"
-            and not current["plan_approved_at"]
-        ):
+        if current["status"] == "paused" and store.started(current) == "planning":
             goal, _ = await asyncio.to_thread(move_with, goal_id, who, "planning", {"paused"})
             if not await plan_one(goal, who):
                 where = (
@@ -2584,6 +2577,10 @@ def create_app(
     async def reopen(goal_id: str, who: str = Depends(operator)) -> dict:
         """Make a met or canceled goal active again, and take in its label's open issues at once."""
         goal = await asyncio.to_thread(move, goal_id, who, "active", {"met", "canceled", "active"})
+        if goal["status"] == "planning":
+            # A goal from before every goal was planned is planned first (store.started).
+            await plan_one(goal, who)
+            return await asyncio.to_thread(load, goal_id)
         passes.once("sweep of one goal", sweep_one(goal))
         return goal
 
@@ -2610,10 +2607,14 @@ def create_app(
 
         passes.once("start of a goal", start())
 
-    async def plan_again(goal_id: str, who: str) -> dict:
+    async def plan_again(goal_id: str, who: str, back: bool = False) -> dict:
         """A planned goal that is under way goes back to planning: its running tasks go on, and the scheduler
-        starts none of its others until the new plan is approved."""
-        goal, _ = await asyncio.to_thread(move_with, goal_id, who, "planning", {"active", "stalled"})
+        starts none of its others until the new plan is approved. back: its new planning run did not start, so
+        it goes back to work under the plan it has."""
+        if back:
+            goal, _ = await asyncio.to_thread(move_with, goal_id, who, "active", {"planning"})
+        else:
+            goal, _ = await asyncio.to_thread(move_with, goal_id, who, "planning", {"active", "stalled"})
         return goal
 
     plan_api.register(
@@ -2648,7 +2649,7 @@ def create_app(
     cancel_issues.register(app, operator, load, tracker, tasks)
     close_removed.register(app, operator, load, tracker)
     goal_cleanup.register(app, operator)
-    spec_files.register(app, operator, readable, apps)
+    spec_files.register(app, operator, readable)
     issue_finder.register(app, operator, readable, bound_tracker, goal_settings)
 
     async def spec_issue(

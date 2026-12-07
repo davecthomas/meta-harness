@@ -10,7 +10,8 @@ from psycopg.types.json import Jsonb
 from meta_harness import db
 from meta_harness.planner import base_fix, needs
 from meta_harness.planner import store as goal_store
-from meta_harness.run_service import base_repair, code_host
+from meta_harness.run_service import base_repair
+from meta_harness import code_hosts
 from meta_harness.trackers.base import TrackerError
 
 from .test_planner import OPERATOR, migrated, registry  # noqa: F401
@@ -56,7 +57,7 @@ def clean(migrated, monkeypatch):  # noqa: F811
 def _goal(client, autonomy: str = "full") -> dict:
     made = _feature(client, repos=[REPO], autonomy=autonomy)
     with db.connect(autocommit=True) as conn:
-        conn.execute("UPDATE planner.goal SET status = 'active' WHERE id = %s", (made["id"],))
+        conn.execute("UPDATE planner.goal SET status = 'active', plan_approved_at = now() WHERE id = %s", (made["id"],))
         return goal_store.get(conn, made["id"])
 
 
@@ -188,9 +189,9 @@ def test_a_fix_that_worked_is_forgotten_so_a_later_failure_is_fixed_too(world, m
     assert base_fix.row_of(REPO) is not None, "its checks have not passed yet"
 
     async def unread(repo, sha):
-        raise code_host.CodeHostError("no answer")
+        raise code_hosts.CodeHostError("no answer")
 
-    monkeypatch.setattr(base_fix, "check_runs", unread)
+    monkeypatch.setattr(code_hosts.GitHub, "check_runs", staticmethod(unread))
     _base("c2", state="healthy")
     _, errors = _look(goal, tracker, events, tasks)
     assert base_fix.row_of(REPO) is None
@@ -221,11 +222,11 @@ def test_the_fixs_issue_is_told_once_whether_its_check_passed(world, monkeypatch
         told.append((ref, str(text)))
         return ""
 
-    async def check_runs(repo: str, sha: str) -> list[code_host.CheckRun]:
-        return [code_host.CheckRun(name=n, status="completed", conclusion=c, summary="") for n, c in ran]
+    async def check_runs(repo: str, sha: str) -> list[code_hosts.CheckRun]:
+        return [code_hosts.CheckRun(name=n, status="completed", conclusion=c, summary="") for n, c in ran]
 
     monkeypatch.setattr(tracker, "comment", comment, raising=False)
-    monkeypatch.setattr(base_fix, "check_runs", check_runs)
+    monkeypatch.setattr(code_hosts.GitHub, "check_runs", staticmethod(check_runs))
     _base("c2", state="healthy")
     for _ in range(2):
         assert _look(goal, tracker, events, tasks)[1] == []

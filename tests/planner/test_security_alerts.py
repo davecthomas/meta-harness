@@ -6,7 +6,9 @@ import uuid
 import pytest
 
 from meta_harness.planner import repos, security_alerts
-from meta_harness.run_service import code_host
+from meta_harness import code_hosts, problems
+from meta_harness.code_hosts import github as github_adapter
+from meta_harness.github_app import GitHubAppError
 
 from .test_planner import Events, migrated  # noqa: F401
 from .test_planning import WritingTracker
@@ -37,7 +39,7 @@ def _serve(monkeypatch, alerts: list[dict] | Exception) -> None:
             raise alerts
         return alerts
 
-    monkeypatch.setattr(code_host, "security_alerts", security_alerts_of)
+    monkeypatch.setattr(code_hosts.GitHub, "security_alerts", staticmethod(security_alerts_of))
 
 
 def test_each_new_high_or_critical_alert_is_filed_once_and_a_lower_one_is_left(repo, monkeypatch):
@@ -97,7 +99,7 @@ def test_a_refusal_is_setup_with_its_remedy_and_an_outage_is_not(repo, monkeypat
     )
     for status, said, remedy in cases:
         caplog.clear()
-        _serve_kinds(monkeypatch, code_host.CodeHostError(f"GitHub {said}", retryable=False, status=status), [])
+        _serve_kinds(monkeypatch, code_hosts.CodeHostError(f"GitHub {said}", retryable=False, status=status), [])
         with caplog.at_level("WARNING"):
             asyncio.run(security_alerts.file_all(WritingTracker(), Events()))
         [(message, mark)] = _marks(caplog)
@@ -108,7 +110,7 @@ def test_a_refusal_is_setup_with_its_remedy_and_an_outage_is_not(repo, monkeypat
 async def test_the_code_hosts_alerts_are_read_as_one_list_and_a_kind_turned_off_gives_none(monkeypatch):
     async def github(name, permissions, method, path, **kwargs):
         if path.endswith("/code-scanning/alerts"):
-            raise code_host.CodeHostError("no analysis found", retryable=False, status=404)
+            raise code_hosts.CodeHostError("no analysis found", retryable=False, status=404)
         return [
             {
                 "number": 7,
@@ -119,9 +121,9 @@ async def test_the_code_hosts_alerts_are_read_as_one_list_and_a_kind_turned_off_
             }
         ]
 
-    monkeypatch.setattr(code_host, "_github", github)
+    monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(github))
 
-    assert await code_host.security_alerts("o/r") == [
+    assert await code_hosts.of().security_alerts("o/r") == [
         {
             "kind": "dependency",
             "number": 7,
@@ -154,15 +156,20 @@ def _serve_kinds(monkeypatch, code: list | Exception, dependency: list | Excepti
 
     async def github(name, permissions, method, path, **kwargs):
         answer = code if path.endswith("/code-scanning/alerts") else dependency
+        if isinstance(answer, code_hosts.CodeHostError):
+            # What the adapter makes of the GitHub App's failure, as its _github does (github.app_failed).
+            failed = GitHubAppError(str(answer), retryable=answer.retryable, status=answer.status)
+            raise github_adapter.app_failed(failed, permissions)
         if isinstance(answer, Exception):
             raise answer
         return answer
 
-    monkeypatch.setattr(code_host, "_github", github)
+    monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(github))
 
 
 def _marks(caplog) -> list[tuple[str, str | None]]:
-    return [(r.getMessage(), getattr(r, "problem", None)) for r in caplog.records if r.levelname == "WARNING"]
+    """Each warning, with the kind System health gives it (problems.mark)."""
+    return [(r.getMessage(), problems.mark(r)) for r in caplog.records if r.levelname == "WARNING"]
 
 
 @pytest.mark.parametrize(
@@ -177,7 +184,7 @@ def test_a_kind_without_its_grant_is_setup_and_the_other_kind_is_still_filed(
 ):
     """An installation with Dependabot read access and no code scanning access is refused a code scanning token
     with a 422, and its Dependabot alerts are still filed (VL-15226). The reverse holds too."""
-    refusal = code_host.CodeHostError(NOT_GRANTED_422, retryable=False, status=422)
+    refusal = code_hosts.CodeHostError(NOT_GRANTED_422, retryable=False, status=422)
     answers = {"code": [CODE_ALERT], "dependency": [DEPENDENCY_ALERT], refused: refusal}
     _serve_kinds(monkeypatch, answers["code"], answers["dependency"])
     tracker = WritingTracker()
@@ -192,8 +199,8 @@ def test_a_kind_without_its_grant_is_setup_and_the_other_kind_is_still_filed(
 
 
 def test_a_repo_with_neither_grant_files_nothing_and_names_both_grants(repo, monkeypatch, caplog):
-    refusal = code_host.CodeHostError(NOT_GRANTED_422, retryable=False, status=422)
-    _serve_kinds(monkeypatch, refusal, code_host.CodeHostError("GitHub answered 403", retryable=False, status=403))
+    refusal = code_hosts.CodeHostError(NOT_GRANTED_422, retryable=False, status=422)
+    _serve_kinds(monkeypatch, refusal, code_hosts.CodeHostError("GitHub answered 403", retryable=False, status=403))
 
     with caplog.at_level("WARNING"):
         assert asyncio.run(security_alerts.file_all(WritingTracker(), Events())) == []
@@ -204,7 +211,7 @@ def test_a_repo_with_neither_grant_files_nothing_and_names_both_grants(repo, mon
 
 
 def test_an_outage_on_one_kind_files_the_other_and_is_still_reported(repo, monkeypatch, caplog):
-    _serve_kinds(monkeypatch, code_host.CodeHostError("GitHub answered 502", status=502), [DEPENDENCY_ALERT])
+    _serve_kinds(monkeypatch, code_hosts.CodeHostError("GitHub answered 502", status=502), [DEPENDENCY_ALERT])
     tracker = WritingTracker()
 
     with caplog.at_level("WARNING"):
@@ -217,10 +224,10 @@ def test_an_outage_on_one_kind_files_the_other_and_is_still_reported(repo, monke
 
 
 async def test_an_outage_on_one_kind_raises_with_the_other_kinds_alerts(monkeypatch):
-    _serve_kinds(monkeypatch, [CODE_ALERT], code_host.CodeHostError("GitHub answered 502", status=502))
+    _serve_kinds(monkeypatch, [CODE_ALERT], code_hosts.CodeHostError("GitHub answered 502", status=502))
 
-    with pytest.raises(code_host.AlertsPartlyRead) as raised:
-        await code_host.security_alerts("o/r")
+    with pytest.raises(code_hosts.AlertsPartlyRead) as raised:
+        await code_hosts.of().security_alerts("o/r")
 
     assert raised.value.status == 502 and [a["kind"] for a in raised.value.found] == ["code_scanning"]
 
@@ -228,8 +235,8 @@ async def test_an_outage_on_one_kind_raises_with_the_other_kinds_alerts(monkeypa
 def test_a_kind_turned_off_and_an_outage_on_the_other_is_reported_as_the_outage(repo, monkeypatch, caplog):
     _serve_kinds(
         monkeypatch,
-        code_host.CodeHostError("no analysis found", retryable=False, status=404),
-        code_host.CodeHostError("GitHub answered 502", status=502),
+        code_hosts.CodeHostError("no analysis found", retryable=False, status=404),
+        code_hosts.CodeHostError("GitHub answered 502", status=502),
     )
 
     with caplog.at_level("WARNING"):
@@ -242,12 +249,12 @@ def test_a_kind_turned_off_and_an_outage_on_the_other_is_reported_as_the_outage(
 def test_both_kinds_failing_differently_keep_both_errors(repo, monkeypatch, caplog):
     _serve_kinds(
         monkeypatch,
-        code_host.CodeHostError("GitHub answered 502", status=502),
-        code_host.CodeHostError('GitHub answered 422: {"message":"Validation Failed"}', retryable=False, status=422),
+        code_hosts.CodeHostError("GitHub answered 502", status=502),
+        code_hosts.CodeHostError('GitHub answered 422: {"message":"Validation Failed"}', retryable=False, status=422),
     )
 
-    with pytest.raises(code_host.AlertsPartlyRead) as raised:
-        asyncio.run(code_host.security_alerts("o/r"))
+    with pytest.raises(code_hosts.AlertsPartlyRead) as raised:
+        asyncio.run(code_hosts.of().security_alerts("o/r"))
     assert [(kind, err.status) for kind, err in raised.value.errors] == [("code_scanning", 502), ("dependency", 422)]
     assert "code scanning alerts: GitHub answered 502" in str(raised.value) and "Validation Failed" in str(raised.value)
 
@@ -272,11 +279,11 @@ TOKEN_POST = "GitHub POST /app/installations/9/access_tokens answered"
 async def test_a_refused_token_that_names_no_missing_grant_is_an_outage(monkeypatch, status, text):
     """A token request refused for another reason than a missing grant is never alerts turned off: it is kept as a
     failure, so it is reported and read again."""
-    refusal = code_host.CodeHostError(f"{TOKEN_POST} {status}: {text}", retryable=False, status=status)
+    refusal = code_hosts.CodeHostError(f"{TOKEN_POST} {status}: {text}", retryable=False, status=status)
     _serve_kinds(monkeypatch, refusal, [DEPENDENCY_ALERT])
 
-    with pytest.raises(code_host.AlertsPartlyRead) as raised:
-        await code_host.security_alerts("o/r")
+    with pytest.raises(code_hosts.AlertsPartlyRead) as raised:
+        await code_hosts.of().security_alerts("o/r")
 
     assert [(kind, err.status) for kind, err in raised.value.errors] == [("code_scanning", status)]
     assert [a["kind"] for a in raised.value.found] == ["dependency"]
@@ -285,7 +292,7 @@ async def test_a_refused_token_that_names_no_missing_grant_is_an_outage(monkeypa
 @pytest.mark.parametrize("status", [403, 422])
 def test_a_token_refused_for_a_missing_grant_is_setup_with_its_remedy(repo, monkeypatch, caplog, status):
     said = f'{TOKEN_POST} {status}: {{"message":"The permissions requested are not granted to this installation."}}'
-    _serve_kinds(monkeypatch, code_host.CodeHostError(said, retryable=False, status=status), [])
+    _serve_kinds(monkeypatch, code_hosts.CodeHostError(said, retryable=False, status=status), [])
 
     with caplog.at_level("WARNING"):
         assert asyncio.run(security_alerts.file_all(WritingTracker(), Events())) == []
@@ -295,8 +302,30 @@ def test_a_token_refused_for_a_missing_grant_is_setup_with_its_remedy(repo, monk
 
 
 async def test_alerts_turned_off_are_skipped_without_a_word(monkeypatch, caplog):
-    _serve_kinds(monkeypatch, code_host.CodeHostError("GitHub GET answered 404", status=404), [])
+    _serve_kinds(monkeypatch, code_hosts.CodeHostError("GitHub GET answered 404", status=404), [])
 
     with caplog.at_level("WARNING"):
-        assert await code_host.security_alerts("o/r") == []
+        assert await code_hosts.of().security_alerts("o/r") == []
     assert _marks(caplog) == []
+
+
+def test_a_jira_goal_with_no_project_is_setup_and_the_other_alerts_are_still_filed(repo, monkeypatch, caplog):
+    from meta_harness.trackers import TrackerSettingError
+
+    tracker = WritingTracker()
+    made = tracker.create_issue
+
+    async def create_issue(repo_name, title, body, labels, *args, **kwargs):
+        if title.startswith("Code scanning"):
+            raise TrackerSettingError("no Jira project is named: choose it when creating the goal.")
+        return await made(repo_name, title, body, labels, *args, **kwargs)
+
+    tracker.create_issue = create_issue
+    _serve_kinds(monkeypatch, [CODE_ALERT], [DEPENDENCY_ALERT])
+
+    with caplog.at_level("WARNING"):
+        filed = asyncio.run(security_alerts.file_all(tracker, Events()))
+
+    assert len(filed) == 1 and tracker.created[0].title.startswith("Dependency")
+    [record] = [r for r in caplog.records if "could not be filed" in r.getMessage()]
+    assert problems.mark(record) == "setup" and "no Jira project is named" in record.getMessage()

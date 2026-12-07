@@ -64,7 +64,7 @@ def save(held: dict[str, Hold]) -> list[str]:
     """Save one pass's holds: every task the pass did not start, with why. Any other task loses its row: it
     started, or is queued no longer. Returns the tasks whose reason is new or changed, for task_held."""
     changed: list[str] = []
-    with db.connect(autocommit=True) as conn, conn.transaction():
+    with db.session(autocommit=True) as conn, conn.transaction():
         known = {
             row[0]: row[1]
             for row in conn.execute("SELECT task_id, reason FROM scheduler.task_hold FOR UPDATE").fetchall()

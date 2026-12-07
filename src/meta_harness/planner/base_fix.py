@@ -34,7 +34,8 @@ from meta_harness.planner import aside, store
 from meta_harness.said import capped
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.run_service import base_repair, provenance
-from meta_harness.run_service.code_host import CheckRun, CodeHostError, check_runs
+from meta_harness import code_hosts
+from meta_harness.code_hosts import CheckRun, CodeHostError
 from meta_harness.trackers.base import TrackerError
 from meta_harness import work
 
@@ -137,7 +138,7 @@ async def host_failing(goal: dict, tasks: Any, errors: list[str], fresh: str = "
 
 
 def row_of(repo: str) -> dict | None:
-    with db.connect(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
+    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT * FROM planner.base_fix WHERE repo = %s", (repo.lower(),))
         return cur.fetchone()
 
@@ -145,7 +146,7 @@ def row_of(repo: str) -> dict | None:
 def asked(goal_id: str) -> list[dict]:
     """The failing bases this goal's operator is asked about: found with no fix task started, or not repaired
     by one. One whose failed checks are being rerun, or have passed, is not asked about."""
-    with db.connect(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
+    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             "SELECT * FROM planner.base_fix WHERE goal_id = %s AND (ref IS NULL OR why <> '') ORDER BY found_at",
             (goal_id,),
@@ -161,7 +162,7 @@ def _still_fails(repo: str) -> bool:
 
 def _active(goal_id: str) -> bool:
     """Whether the goal's own sweep still runs, so what it found is left to it."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute("SELECT status FROM planner.goal WHERE id = %s", (goal_id,)).fetchone()
     return bool(row) and row[0] in SWEPT
 
@@ -169,7 +170,7 @@ def _active(goal_id: str) -> bool:
 def _open(ref: str) -> bool:
     """Whether the fix task's issue is still worked on. One its goal set aside is not (aside.py): it would
     otherwise keep every later fix for the repo from starting."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute(
             "SELECT state FROM planner.issue_link WHERE ref = %s AND set_aside IS NULL", (ref,)
         ).fetchone()
@@ -178,7 +179,7 @@ def _open(ref: str) -> bool:
 
 def _note(found: dict) -> None:
     """Keeps the failing base for its goal. Two goals' sweeps that find it together leave it to the first."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             "INSERT INTO planner.base_fix (repo, commit_sha, goal_id, checks) VALUES (%s, %s, %s, %s) "
             "ON CONFLICT (repo) DO UPDATE SET commit_sha = EXCLUDED.commit_sha, goal_id = EXCLUDED.goal_id, "
@@ -189,20 +190,20 @@ def _note(found: dict) -> None:
 
 
 def _forget(repo: str) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute("DELETE FROM planner.base_fix WHERE repo = %s AND ref IS NULL", (repo.lower(),))
 
 
 def _repaired(repo: str) -> bool:
     """No check of the code host's fails now, so the next failure is a new one, and is fixed as one. True for
     the one caller that ends it."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         return conn.execute("DELETE FROM planner.base_fix WHERE repo = %s", (repo.lower(),)).rowcount == 1
 
 
 def _say_why(repo: str, why: str, found: dict | None = None) -> None:
     """Keeps why the base is not repaired, with what fails there now when given."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute("UPDATE planner.base_fix SET why = %s WHERE repo = %s", (capped(why), repo.lower()))
         if found:
             conn.execute(
@@ -213,7 +214,7 @@ def _say_why(repo: str, why: str, found: dict | None = None) -> None:
 
 def _claim_strong(repo: str, goal_id: str) -> bool:
     """Takes the one second try at this failure, for the goal that has it. False when it was taken."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         taken = conn.execute(
             "UPDATE planner.base_fix SET strong = true WHERE repo = %s AND goal_id = %s AND NOT strong",
             (repo.lower(), goal_id),
@@ -222,7 +223,7 @@ def _claim_strong(repo: str, goal_id: str) -> bool:
 
 
 def _give_back_strong(repo: str) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute("UPDATE planner.base_fix SET strong = false WHERE repo = %s", (repo.lower(),))
 
 
@@ -240,7 +241,7 @@ def not_repaired(goal: dict) -> list[dict]:
 
 def _take_over(repo: str, held_by: str, goal_id: str) -> None:
     """Moves a failing base from a goal that ended to one that still runs, once."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             "UPDATE planner.base_fix SET goal_id = %s WHERE repo = %s AND goal_id = %s",
             (goal_id, repo.lower(), held_by),
@@ -316,7 +317,7 @@ async def start(goal: dict, row: dict, tracker: Any, events: Any, who: str) -> s
     made = await writer.create_issue(row["repo"], headed, text, labels)
 
     def keep() -> None:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             store.add_refs(conn, goal["id"], [(made.ref, row["repo"])])
             # Taken in as it is: a fix for the base is not held for its size or for naming no paths.
             store.plan_keep(conn, goal["id"], made.ref, row["repo"], [])
@@ -429,7 +430,7 @@ def confirmed(row: dict, commit: str, runs: list[CheckRun]) -> str:
 async def _say_confirmed(goal: dict, row: dict, commit: str, tracker: Any, errors: list[str]) -> None:
     """Comments on the fix's issue whether its checks have passed since."""
     try:
-        said = confirmed(row, commit, await check_runs(row["repo"], commit))
+        said = confirmed(row, commit, await code_hosts.of().check_runs(row["repo"], commit))
         signed = provenance.Provenance(provenance.COMMENT, goal=goal["id"])
         text = await outbound.for_tracker(said, row["ref"], outbound.COMMENT, outbound.FIXED, provenance=signed)
         await goal_tracker(tracker, goal).comment(row["ref"], text)
@@ -477,14 +478,16 @@ def register(app: FastAPI, operator: Any, load: Any, tracker: Any, events: Any) 
         if goal["status"] == "met":
             # Its report offers this. Reopened only now that it has the open issue, so no sweep meets it again
             # before the work starts.
-            def reopen() -> dict:
-                with db.connect(autocommit=True) as conn:
-                    return store.update(conn, goal_id, only_if="met", status="active")[1]
+            # A goal with no approved plan is planned first (store.started).
+            def reopen() -> tuple[dict, dict]:
+                with db.session(autocommit=True) as conn:
+                    return store.update(conn, goal_id, only_if="met", status=store.started(goal))
 
-            if await asyncio.to_thread(reopen):
+            reopened, changed = await asyncio.to_thread(reopen)
+            if changed:
                 events.emit(
                     "goal_changed",
-                    {"goal_id": goal_id, "changes": {"status": {"from": "met", "to": "active"}}},
+                    {"goal_id": goal_id, "changes": {"status": {"from": "met", "to": reopened["status"]}}},
                     actor=who,
                     tags={"goal_id": goal_id},
                 )

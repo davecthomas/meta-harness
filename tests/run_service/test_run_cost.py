@@ -250,7 +250,7 @@ def no_store(monkeypatch):
     def refused(*args, **kwargs):
         raise OSError("connection refused")
 
-    monkeypatch.setattr(db, "connect", refused)
+    monkeypatch.setattr(db, "session", refused)
 
 
 async def test_with_no_store_a_run_that_never_had_a_grant_records_zero(gateway, no_store):

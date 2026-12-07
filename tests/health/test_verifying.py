@@ -13,7 +13,7 @@ import pytest
 from meta_harness import db
 from meta_harness.health import rules, store, verifying
 from meta_harness.planner import actions, repos
-from meta_harness.run_service.code_host import CheckRun
+from meta_harness.code_hosts import CheckRun
 from meta_harness.trackers.base import CLOSED_DONE, CLOSED_WONT_DO, DONE, TODO, Issue, TrackerError
 
 from .test_store import NOW, conn, migrated  # noqa: F401

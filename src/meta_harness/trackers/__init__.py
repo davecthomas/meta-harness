@@ -11,6 +11,7 @@ from meta_harness.trackers.base import (
     Source,
     Tracker,
     TrackerError,
+    TrackerSettingError,
 )
 from meta_harness.trackers.github import GitHubTracker
 from meta_harness.trackers.jira import JiraTracker
@@ -30,6 +31,7 @@ __all__ = [
     "Source",
     "Tracker",
     "TrackerError",
+    "TrackerSettingError",
     "Trackers",
 ]
 

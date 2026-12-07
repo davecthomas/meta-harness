@@ -35,6 +35,7 @@ from pydantic import BaseModel, Field
 from meta_harness import passes
 from meta_harness import db
 from meta_harness.planner import fix_issue, sizing, splits, store, undo_split
+from meta_harness.supervisor import failures
 from meta_harness.planner.split_issue import split_issue
 from meta_harness.planner.sweep import goal_tracker
 
@@ -76,7 +77,7 @@ def register(
         goal = load(goal_id)
         if goal["status"] in ("met", "canceled"):
             raise errors.NotNow(f"the goal is {goal['status']}: reopen it first")
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             link = store.link(conn, ref)
         # A removed issue is the goal's no longer, whatever its row still says.
         if link is None or link["goal_id"] != goal_id or link.get("dropped"):
@@ -89,6 +90,9 @@ def register(
             raise errors.NotNow(
                 f"{ref} is not waiting for your decision: it has a task already, or nothing keeps it from starting. Reload the page"
             )
+        if failures.hold_of(link) == "after_plan":
+            # No plan, no start: the plan decides on it first, and splitting it would run its parts unplanned.
+            raise errors.NotNow(f"{ref} joined after the plan was approved. Press Plan again to take it into the plan")
         return goal, link
 
     async def still_open(ref: str) -> None:
@@ -99,7 +103,7 @@ def register(
         if issue.state != "open":
 
             def closed() -> None:
-                with db.connect(autocommit=True) as conn:
+                with db.session(autocommit=True) as conn:
                     store.set_link_state(conn, ref, "closed")
 
             await asyncio.to_thread(closed)
@@ -123,7 +127,7 @@ def register(
         goal, _ = await held_open(goal_id, body.ref)
 
         def release() -> dict:
-            with db.connect(autocommit=True) as conn:
+            with db.session(autocommit=True) as conn:
                 return store.run_anyway(conn, goal_id, body.ref)
 
         was = await asyncio.to_thread(release)

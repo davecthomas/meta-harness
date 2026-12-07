@@ -19,6 +19,7 @@ from meta_harness import db, migrations
 from meta_harness.costs import api as costs_api
 from meta_harness.costs import cloud_source, model_source, series, store
 from meta_harness.planner.service import create_app
+import goal_rows
 
 OPERATOR = {"Authorization": "Bearer op-key"}
 # The deployment's own project, whose rows of a shared billing account's bill are its costs.
@@ -565,7 +566,27 @@ def test_an_admin_sees_every_source_as_a_series_with_totals_and_a_trend(api):
     assert api.get("/v1/costs", params={"from": "2026-11-11", "to": "2026-11-09"}, headers=OPERATOR).status_code == 422
 
 
-def test_a_regular_user_sees_only_the_model_cost_of_their_own_work(api):
+@pytest.fixture
+def goals_there():
+    """The goals the costs are for, in the planner's store: a user reads a goal's costs when they may read the
+    goal (row_rules.py)."""
+    with db.connect(autocommit=True) as conn:
+        for goal in GOALS.values():
+            goal_rows.insert(
+                conn,
+                goal["created_by"],
+                goal_id=goal["id"],
+                statement=goal["statement"],
+                repos=goal["repos"],
+                label=goal["id"],
+                on_conflict=True,
+            )
+    yield
+    with db.connect(autocommit=True) as conn:
+        conn.execute("DELETE FROM planner.goal WHERE id = ANY(%s)", (list(GOALS),))
+
+
+def test_a_regular_user_sees_only_the_model_cost_of_their_own_work(api, goals_there):
     as_pat = {**SERVICE, "X-MH-Actor": "pat@example.com", "X-MH-Role": "user"}
     seen = api.get("/v1/costs", params={**SPAN, "source": "cloud,model"}, headers=as_pat).json()
     assert seen["scope"] == "own" and seen["total"] == 1.25, "their planning task, and no cloud cost"
@@ -574,7 +595,11 @@ def test_a_regular_user_sees_only_the_model_cost_of_their_own_work(api):
     assert api.post("/v1/costs/harvest", headers=as_pat).status_code == 403
 
     as_admin = {**SERVICE, "X-MH-Actor": "dave@example.com", "X-MH-Role": "admin"}
-    assert api.get("/v1/costs", params=SPAN, headers=as_admin).json()["scope"] == "all"
+    everything = api.get("/v1/costs", params=SPAN, headers=as_admin).json()
+    assert everything["scope"] == "all"
+    assert "t-2" in [t["task_id"] for t in everything["top_tasks"]], "an admin's costs are every user's goals'"
+    by_goal = api.get("/v1/costs/goals", params=SPAN, headers=as_admin).json()["goals"]
+    assert {g["goal_id"] for g in by_goal} == {"g-a", "g-b"}
 
 
 def test_a_bad_harvest_setting_falls_back_to_the_default_and_says_so(monkeypatch):

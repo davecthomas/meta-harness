@@ -5,7 +5,7 @@ import pytest
 
 from meta_harness import acting
 from meta_harness.planner import github_api
-from meta_harness.run_service import code_host
+from meta_harness import code_hosts
 from meta_harness.run_service.shared import PublishRequest
 
 from .test_github_connection import _connect, configured, reaching  # noqa: F401
@@ -78,7 +78,7 @@ async def test_the_code_host_uses_the_acting_operator_and_the_app_for_everyone_e
 
     class NoApps:
         def app_for(self, repo):
-            raise code_host.GitHubAppError("no GitHub App is set up for acme")
+            raise code_hosts.github.GitHubAppError("no GitHub App is set up for acme")
 
         async def call(self, repo, permissions, method, path, **kwargs):
             calls.append(("the app", method, path))
@@ -89,17 +89,17 @@ async def test_the_code_host_uses_the_acting_operator_and_the_app_for_everyone_e
 
     monkeypatch.setattr(acting, "call", as_operator)
     monkeypatch.setattr(acting, "token", lambda who: f"gho_{who}")
-    monkeypatch.setattr(code_host, "apps", lambda: NoApps())
+    monkeypatch.setattr(code_hosts.github, "apps", lambda: NoApps())
 
-    assert await code_host._github("acme/api", code_host.READ_CODE, "GET", "/x") == {"app": True}
-    assert await code_host._token("acme/api", code_host.READ_CODE) == "ghs_app"
-    with pytest.raises(code_host.CodeHostError):
-        code_host.check_repo("acme/api")
+    assert await code_hosts.of()._github("acme/api", code_hosts.github.READ_CODE, "GET", "/x") == {"app": True}
+    assert await code_hosts.of()._token("acme/api", code_hosts.github.READ_CODE) == "ghs_app"
+    with pytest.raises(code_hosts.CodeHostError):
+        code_hosts.of().check_repo("acme/api")
     with work.current().acting("dave").run():
-        assert await code_host._github("acme/api", code_host.READ_CODE, "GET", "/x") == {"ok": True}
-        assert await code_host._token("acme/api", code_host.WRITE_CODE) == "gho_dave"
-        code_host.check_repo("acme/api")  # the operator's access decides: the repo needs no App
-    assert acting.current() == "" and calls == [("the app", "GET", "/x"), ("dave", "GET", "/x")]
+        assert await code_hosts.of()._github("acme/api", code_hosts.github.READ_CODE, "GET", "/x") == {"ok": True}
+        assert await code_hosts.of()._token("acme/api", code_hosts.github.WRITE_CODE) == "gho_dave"
+        code_hosts.of().check_repo("acme/api")  # the operator's access decides: the repo needs no App
+    assert work.current().acts_as == "" and calls == [("the app", "GET", "/x"), ("dave", "GET", "/x")]
 
 
 @pytest.mark.db
@@ -213,3 +213,19 @@ def test_the_goal_page_says_whose_access_a_goal_uses_and_another_operator_takes_
         assert [e[1] for e in changed] == [{"goal_id": goal["id"], "acts_as": "pat", "was": ""}]
         # To the operator it is not theirs, and their own connection is missing: nothing to take with.
         assert client.get(f"{at}/acts-as", headers=OPERATOR).json()["mine"] is False
+
+
+async def test_a_code_host_made_for_a_piece_of_work_acts_as_that_work_wherever_it_is_called(monkeypatch):
+    calls = []
+
+    async def as_operator(who, method, path, **kwargs):
+        calls.append(who)
+        return {}
+
+    monkeypatch.setattr(acting, "call", as_operator)
+    host = code_hosts.of(work.current().acting("dave"))
+    await host._github("acme/api", code_hosts.github.READ_CODE, "GET", "/x")
+    with work.current().acting("erin").run():
+        await host._github("acme/api", code_hosts.github.READ_CODE, "GET", "/x")
+        assert code_hosts.of().acts_as == "erin", "a code host made with no work follows the work in effect"
+    assert calls == ["dave", "dave"]

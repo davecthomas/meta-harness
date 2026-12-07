@@ -25,14 +25,14 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import db, outside
-from meta_harness.run_service import code_host
+from meta_harness import code_hosts
 from meta_harness import errors
 
 log = logging.getLogger("meta_harness.run_service")
 
 HEALTHY, RUNNING, RERUNNING, FAILED = "healthy", "running", "rerunning", "failed"
 # A check that ended one of these ways is no sign the base is broken: a deploy a later merge replaced is canceled.
-HEALTHY_CONCLUSIONS = (*code_host.PASSING_CONCLUSIONS, "cancelled")
+HEALTHY_CONCLUSIONS = (*code_hosts.PASSING_CONCLUSIONS, "cancelled")
 # How long a rerun's jobs may take to appear before the old failures are taken as its result. Also how long one
 # caller has to ask for a rerun before another may.
 RERUN_SHOWS_SECONDS = 180
@@ -63,7 +63,7 @@ def most_reruns() -> int:
 
 def watch(repo: str, base: str, sha: str, task_id: str, goal_id: str) -> None:
     """Records that this task merged the commit, so what its checks find is this task's to fix."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             "INSERT INTO run_service.base_repair (repo, commit_sha, base, task_id, goal_id) "
             "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (repo, commit_sha) DO UPDATE "
@@ -74,7 +74,7 @@ def watch(repo: str, base: str, sha: str, task_id: str, goal_id: str) -> None:
 
 def merged_by(repo: str, sha: str) -> str:
     """The task that merged the commit, as `watch` recorded it; "" when no task did."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute(
             "SELECT task_id FROM run_service.base_repair WHERE repo = %s AND commit_sha = %s", (repo.lower(), sha)
         ).fetchone()
@@ -83,7 +83,7 @@ def merged_by(repo: str, sha: str) -> str:
 
 def current(repo: str) -> dict[str, Any] | None:
     """The repo's base at its newest commit anyone looked at; None when nobody has."""
-    with db.connect(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
+    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             "SELECT *, coalesce(looked_at < now() - interval '1 minute', true) AS old "
             "FROM run_service.base_repair WHERE repo = %s AND looked_at IS NOT NULL ORDER BY looked_at DESC LIMIT 1",
@@ -95,7 +95,7 @@ def current(repo: str) -> dict[str, Any] | None:
 def _seen(repo: str, base: str, sha: str, state: str, goal_id: str, checks: list[dict] | None = None) -> str:
     """Records how the commit stands, and returns the state kept. While a rerun is under way its running checks
     are the rerun's, so a commit that is rerunning stays so until they end."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute(
             "INSERT INTO run_service.base_repair AS kept (repo, commit_sha, base, state, checks, goal_id, looked_at) "
             "VALUES (%(repo)s, %(sha)s, %(base)s, %(state)s, %(checks)s, %(goal)s, now()) "
@@ -118,7 +118,7 @@ def _seen(repo: str, base: str, sha: str, state: str, goal_id: str, checks: list
 def _claim(repo: str, base: str, sha: str, goal_id: str) -> bool:
     """Takes the next step for a failed commit, for this caller alone. Refused while another caller holds it or
     its rerun has not had time to show, and once its failure stands. A caller that died gives it up in time."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute(
             "INSERT INTO run_service.base_repair AS kept "
             "(repo, commit_sha, base, state, goal_id, rerun_at, looked_at) "
@@ -137,7 +137,7 @@ class _Moved(Exception):
 
 
 async def _rerun(
-    repo: str, base: str, sha: str, failed: list[code_host.CheckRun], most: int | None
+    repo: str, base: str, sha: str, failed: list[code_hosts.CheckRun], most: int | None
 ) -> tuple[list[str], str]:
     """Runs the failed Actions jobs again, each workflow run at most `most` times (None: an operator asked, so
     however often it ran). Returns the checks being run again, and why one could not be.
@@ -152,12 +152,12 @@ async def _rerun(
     why = ""
     for run_id in sorted({r.actions_run for r in failed if r.actions_run}):
         try:
-            if most is not None and await code_host.run_attempt(repo, run_id) > most:
+            if most is not None and await code_hosts.of().run_attempt(repo, run_id) > most:
                 continue
-            if await code_host.branch_head(repo, base) != sha:
+            if await code_hosts.of().branch_head(repo, base) != sha:
                 raise _Moved
-            await code_host.rerun_failed_jobs(repo, run_id)
-        except code_host.CodeHostError as err:
+            await code_hosts.of().rerun_failed_jobs(repo, run_id)
+        except code_hosts.CodeHostError as err:
             why = str(err)
             log.warning(
                 "%s: could not rerun workflow run %s: %s; its failure stands",
@@ -171,15 +171,15 @@ async def _rerun(
     return again, why
 
 
-async def _evidence(repo: str, failed: list[code_host.CheckRun]) -> list[dict]:
+async def _evidence(repo: str, failed: list[code_hosts.CheckRun]) -> list[dict]:
     """What each failed check says: its job's log up to where it failed, else its summary, and its run's page."""
     found = []
     for run in failed:
         output = ""
-        if run.actions_run and len(found) < code_host.JOB_LOGS_MOST:
+        if run.actions_run and len(found) < code_hosts.JOB_LOGS_MOST:
             try:
-                output = await code_host.failed_job_log(repo, run.actions_run, run.name)
-            except code_host.CodeHostError as err:
+                output = await code_hosts.of().failed_job_log(repo, run.actions_run, run.name)
+            except code_hosts.CodeHostError as err:
                 log.warning(
                     "%s: the log of the failed check %s could not be read: %s",
                     repo,
@@ -199,13 +199,13 @@ async def look(repo: str, base: str, goal_id: str = "") -> Base:
     Raises:
         CodeHostError: The code host could not be asked.
     """
-    if code_host.is_local(repo):
+    if code_hosts.is_local(repo):
         return Base(HEALTHY)
-    sha = await code_host.branch_head(repo, base)
-    runs = await code_host.check_runs(repo, sha)
+    sha = await code_hosts.of().branch_head(repo, base)
+    runs = await code_hosts.of().check_runs(repo, sha)
     failed = [r for r in runs if r.status == "completed" and r.conclusion not in HEALTHY_CONCLUSIONS]
     running = sorted({r.name for r in runs if r.status != "completed"})
-    if not runs and await code_host.pending_suites(repo, sha):
+    if not runs and await code_hosts.of().pending_suites(repo, sha):
         # A commit pushed a moment ago: its workflows are queued and none of their jobs is a check yet.
         running = ["checks that have not started"]
     if running:
@@ -254,7 +254,7 @@ HELD_BY = "github_actions"
 
 def _hold(repo: str, sha: str, system: str) -> None:
     """Marks the commit's failed checks as held by an outside system's outage."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             "UPDATE run_service.base_repair SET held_by = %s WHERE repo = %s AND commit_sha = %s",
             (system, repo.lower(), sha),
@@ -263,7 +263,7 @@ def _hold(repo: str, sha: str, system: str) -> None:
 
 def _release(repo: str, sha: str) -> bool:
     """Ends the hold on the commit's failed checks. True for the one caller that ended it."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute(
             "UPDATE run_service.base_repair SET held_by = NULL WHERE repo = %s AND commit_sha = %s "
             "AND held_by IS NOT NULL RETURNING 1",
@@ -273,7 +273,7 @@ def _release(repo: str, sha: str) -> bool:
 
 
 def _rerunning(repo: str, sha: str) -> None:
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         conn.execute(
             "UPDATE run_service.base_repair SET state = 'rerunning', rerun_at = now(), looked_at = now() "
             "WHERE repo = %s AND commit_sha = %s",
@@ -289,7 +289,7 @@ def held_by(repo: str) -> str:
 
 def _touch(repo: str, sha: str) -> str:
     """Marks the commit as looked at, and returns its state."""
-    with db.connect(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn:
         row = conn.execute(
             "UPDATE run_service.base_repair SET looked_at = now() WHERE repo = %s AND commit_sha = %s RETURNING state",
             (repo.lower(), sha),
@@ -311,9 +311,9 @@ async def rerun(repo: str) -> list[str]:
     newer = RepairError(
         "the default branch has a newer commit, whose own checks decide. Muxxy reads them within a few minutes"
     )
-    if await code_host.branch_head(repo, base) != sha:
+    if await code_hosts.of().branch_head(repo, base) != sha:
         raise newer
-    runs = await code_host.check_runs(repo, sha)
+    runs = await code_hosts.of().check_runs(repo, sha)
     failed = [r for r in runs if r.status == "completed" and r.conclusion not in HEALTHY_CONCLUSIONS]
     if not any(r.actions_run for r in failed):
         raise RepairError(
@@ -322,7 +322,7 @@ async def rerun(repo: str) -> list[str]:
         )
 
     def take(state: str, held: str) -> bool:
-        with db.connect(autocommit=True) as conn:
+        with db.session(autocommit=True) as conn:
             done = conn.execute(
                 "UPDATE run_service.base_repair SET state = %s, rerun_at = now() "
                 "WHERE repo = %s AND commit_sha = %s AND state = %s RETURNING 1",

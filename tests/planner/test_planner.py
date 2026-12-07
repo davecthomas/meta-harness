@@ -482,14 +482,11 @@ async def test_a_goal_saved_without_starting_takes_in_nothing_until_it_starts(ap
     started = api.post(f"/v1/goals/{goal['id']}/resume", headers=OPERATOR).json()
     assert started["status"] == "active"
     assert started["started_at"] is not None
+    # Planned first, as every goal is: here its plan is approved as it is (conftest.plans_approved_as_is).
     [changed] = [p for t, p in events.events if t == "goal_changed"]
-    assert changed["changes"]["status"] == {"from": "paused", "to": "active"}
-    assert "started_at" in changed["changes"]
-    # The first start sweeps at once, as creating an active goal does.
-    for _ in range(50):
-        if tasks.tasks:
-            break
-        await asyncio.sleep(0.05)
+    assert changed["changes"]["status"] == {"from": "paused", "to": "planning"}
+    # Approving its plan sweeps it (activate); here the plan was approved as it is, so the test sweeps.
+    assert api.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR).status_code == 200
     assert len(tasks.tasks) == 1
 
     api.post(f"/v1/goals/{goal['id']}/pause", headers=OPERATOR)
@@ -678,7 +675,7 @@ class MergedHost:
     """GitHub, where every pull request has merged."""
 
     async def read_pull_request(self, repo, number):
-        from meta_harness.run_service.code_host import PullRequest
+        from meta_harness.code_hosts import PullRequest
 
         return PullRequest(repo, number, f"https://github.com/{repo}/pull/{number}", "merged", "h1", "m1")
 
@@ -1301,7 +1298,7 @@ class StateHost:
         self.states: dict[int, str] = {}
 
     async def read_pull_request(self, repo, number):
-        from meta_harness.run_service.code_host import PullRequest
+        from meta_harness.code_hosts import PullRequest
 
         state = self.states.get(number, "open")
         url = f"https://github.com/{repo}/pull/{number}"
@@ -1585,8 +1582,8 @@ def test_a_labelless_goal_keeps_a_repo_that_holds_its_only_picked_issues(api, pa
 
 
 def test_a_tasks_checks_are_listed_with_how_they_stand_and_how_long_they_usually_take(api, parts, monkeypatch):
-    from meta_harness.run_service import code_host
-    from meta_harness.run_service.code_host import CodeHostError, PullRequest
+    from meta_harness import code_hosts
+    from meta_harness.code_hosts import CodeHostError, PullRequest
 
     _, _, tasks = parts
     tasks.tasks["t-pr"] = {
@@ -1631,9 +1628,9 @@ def test_a_tasks_checks_are_listed_with_how_they_stand_and_how_long_they_usually
         return newest["sha"] or sha
 
     newest = {"sha": ""}
-    monkeypatch.setattr(code_host, "read_pull_request", read_pull_request)
-    monkeypatch.setattr(code_host, "check_details", check_details)
-    monkeypatch.setattr(code_host, "newest_containing", newest_containing)
+    monkeypatch.setattr(code_hosts.GitHub, "read_pull_request", staticmethod(read_pull_request))
+    monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(check_details))
+    monkeypatch.setattr(code_hosts.GitHub, "newest_containing", staticmethod(newest_containing))
 
     found = api.get("/v1/pulls/t-pr/checks", headers=OPERATOR).json()
     assert (found["of"], found["sha"], found["state"]) == ("pull_request", "abc", "pending")
@@ -1669,8 +1666,8 @@ def test_a_tasks_checks_are_listed_with_how_they_stand_and_how_long_they_usually
             raise CodeHostError("GitHub did not answer")
         return queued["suites"]
 
-    monkeypatch.setattr(code_host, "check_details", passed)
-    monkeypatch.setattr(code_host, "pending_suites", pending_suites)
+    monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(passed))
+    monkeypatch.setattr(code_hosts.GitHub, "pending_suites", staticmethod(pending_suites))
     waiting = api.get("/v1/pulls/t-pr/checks", headers=OPERATOR).json()
     assert (waiting["state"], waiting["waiting_to_start"], waiting["passed"]) == ("pending", True, 1)
     queued["suites"] = 0
@@ -1682,13 +1679,13 @@ def test_a_tasks_checks_are_listed_with_how_they_stand_and_how_long_they_usually
     async def down(repo, ref):
         raise CodeHostError("GitHub did not answer")
 
-    monkeypatch.setattr(code_host, "check_details", down)
+    monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(down))
     assert api.get("/v1/pulls/t-pr/checks", headers=OPERATOR).status_code == 502
 
 
 def test_a_tasks_diff_and_a_line_comment_that_names_the_operator(api, parts, monkeypatch):
-    from meta_harness.run_service import code_host
-    from meta_harness.run_service.code_host import PullRequest
+    from meta_harness import code_hosts
+    from meta_harness.code_hosts import PullRequest
 
     events, _, tasks = parts
     tasks.tasks["t-pr"] = {"id": "t-pr", "status": "ready", "pr_url": "https://github.com/o/r/pull/7", "goal_id": None}
@@ -1708,9 +1705,9 @@ def test_a_tasks_diff_and_a_line_comment_that_names_the_operator(api, parts, mon
         signed.append(provenance)
         return "https://github.com/o/r/pull/7#c1"
 
-    monkeypatch.setattr(code_host, "read_pull_request", read_pull_request)
-    monkeypatch.setattr(code_host, "pull_request_files", pull_request_files)
-    monkeypatch.setattr(code_host, "comment_on_lines", comment_on_lines)
+    monkeypatch.setattr(code_hosts.GitHub, "read_pull_request", staticmethod(read_pull_request))
+    monkeypatch.setattr(code_hosts.GitHub, "pull_request_files", staticmethod(pull_request_files))
+    monkeypatch.setattr(code_hosts.GitHub, "comment_on_lines", staticmethod(comment_on_lines))
 
     diff = api.get("/v1/pulls/t-pr/diff", headers=OPERATOR).json()
     assert (diff["repo"], diff["number"], diff["head_sha"]) == ("o/r", 7, "abc")
@@ -1749,7 +1746,7 @@ def test_search_finds_goals_by_text_and_asks_the_task_api_for_tasks(api, parts):
 
 
 def test_attempts_compare_each_finished_attempts_changes_and_say_when_a_pick_is_awaited(api, parts, monkeypatch):
-    from meta_harness.run_service import code_host
+    from meta_harness import code_hosts
 
     events, _, tasks = parts
     tasks.tasks["t-par"] = {
@@ -1780,7 +1777,7 @@ def test_attempts_compare_each_finished_attempts_changes_and_say_when_a_pick_is_
             "missing": False,
         }
 
-    monkeypatch.setattr(code_host, "workspace_diff", workspace_diff)
+    monkeypatch.setattr(code_hosts.github, "workspace_diff", workspace_diff)
 
     shown = api.get("/v1/pulls/t-par/attempts", headers=OPERATOR).json()
 
@@ -1805,8 +1802,8 @@ def test_a_goal_may_lower_the_systems_parallel_limit_but_not_raise_it(api, monke
 
 
 def test_a_merged_tasks_checks_a_newer_merge_canceled_show_the_run_that_replaced_them(api, parts, monkeypatch):
-    from meta_harness.run_service import code_host
-    from meta_harness.run_service.code_host import PullRequest
+    from meta_harness import code_hosts
+    from meta_harness.code_hosts import PullRequest
 
     _, _, tasks = parts
     tasks.tasks["t-m"] = {"id": "t-m", "status": "running", "pr_url": "https://github.com/o/r/pull/9", "goal_id": None}
@@ -1843,9 +1840,9 @@ def test_a_merged_tasks_checks_a_newer_merge_canceled_show_the_run_that_replaced
     async def newest_containing(repo, base, sha):
         return "m2"
 
-    monkeypatch.setattr(code_host, "read_pull_request", read_pull_request)
-    monkeypatch.setattr(code_host, "check_details", check_details)
-    monkeypatch.setattr(code_host, "newest_containing", newest_containing)
+    monkeypatch.setattr(code_hosts.GitHub, "read_pull_request", staticmethod(read_pull_request))
+    monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(check_details))
+    monkeypatch.setattr(code_hosts.GitHub, "newest_containing", staticmethod(newest_containing))
 
     found = api.get("/v1/pulls/t-m/checks", headers=OPERATOR).json()
 

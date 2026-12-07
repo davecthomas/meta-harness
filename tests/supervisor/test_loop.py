@@ -11,7 +11,7 @@ import pytest
 from meta_harness.run_service.shared import NO_REVIEWER, WAITS_FOR_BASE
 from meta_harness import db, migrations
 from meta_harness.planner import store as goal_store
-from meta_harness.run_service.code_host import CheckRun, PullRequest
+from meta_harness.code_hosts import CheckRun, PullRequest
 from meta_harness.supervisor import standing
 from meta_harness.supervisor.loop import GRACE, Supervisor, spent_so_far
 from meta_harness.tasks.client import TaskApiError
@@ -158,7 +158,9 @@ def _goal(status: str) -> str:
         new = goal_store.NewGoal(statement="Fix bugs", repos=[REPO], label=f"mh:test-{uuid.uuid4().hex[:6]}")
         goal = goal_store.create(conn, "dave", new)
         if status != goal["status"]:
-            conn.execute("UPDATE planner.goal SET status = %s WHERE id = %s", (status, goal["id"]))
+            conn.execute(
+                "UPDATE planner.goal SET status = %s, plan_approved_at = now() WHERE id = %s", (status, goal["id"])
+            )
         return goal["id"]
 
 

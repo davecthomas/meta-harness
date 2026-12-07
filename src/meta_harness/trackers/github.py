@@ -12,6 +12,7 @@ from typing import Any
 from meta_harness import outbound
 from meta_harness import acting
 from meta_harness.github_app import GitHubAppError, GitHubApps
+from meta_harness.code_hosts import CodeHostSettingError, app_failed
 from meta_harness.issue_text import acceptance_checks, issue_paths
 from collections.abc import Callable
 
@@ -26,6 +27,7 @@ from meta_harness.trackers.base import (
     Source,
     Supported,
     TrackerError,
+    TrackerSettingError,
     assignee_setting,
     check_assignee,
     check_section,
@@ -135,6 +137,9 @@ class GitHubTracker:
         try:
             return await acting.github(self.apps, repo, permissions, method, path, **kwargs)
         except GitHubAppError as err:
+            failed = app_failed(err, permissions)
+            if isinstance(failed, CodeHostSettingError):
+                raise TrackerSettingError(str(failed), fix_at=failed.fix_at, status=err.status) from err
             raise TrackerError(str(err), retryable=err.retryable, status=err.status) from err
 
     async def list_open(self, repo: str, label: str | None) -> list[Issue]:

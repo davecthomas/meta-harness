@@ -3,11 +3,11 @@
 import re
 from pathlib import Path
 
-from meta_harness import acting, owners, user_keys, work
+from meta_harness import owners, user_keys, work
 from meta_harness.work import Work
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "meta_harness"
-SETS = re.compile(r"\b_(asking|admin|named|payer|acting)\.(set|reset)\(")
+SETS = re.compile(r"\b_(asking|admin|named|payer|acts_as)\.(set|reset)\(")
 
 
 def _state() -> tuple:
@@ -17,7 +17,7 @@ def _state() -> tuple:
         owners.named(),
         user_keys.payer(),
         user_keys.named(),
-        acting.current(),
+        work.current().acts_as,
     )
 
 
@@ -74,7 +74,7 @@ def test_a_step_changes_one_fact_and_keeps_the_rest():
         with work.current().paid_by(None).run():
             assert (owners.asking(), user_keys.payer(), user_keys.named()) == ("ana@example.com", None, True)
         with work.current().acting("ana-gh").run():
-            assert (owners.asking(), user_keys.payer(), acting.current()) == (
+            assert (owners.asking(), user_keys.payer(), work.current().acts_as) == (
                 "ana@example.com",
                 "ana@example.com",
                 "ana-gh",
@@ -87,8 +87,8 @@ def test_a_step_changes_one_fact_and_keeps_the_rest():
 def test_begin_holds_until_the_work_around_it_ends():
     with Work.for_deployment("a loop").run():
         work.current().acting("bo-gh").begin()
-        assert acting.current() == "bo-gh"
-    assert acting.current() == ""
+        assert work.current().acts_as == "bo-gh"
+    assert work.current().acts_as == ""
 
 
 def test_only_work_sets_the_hidden_values():
