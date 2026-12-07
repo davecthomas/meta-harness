@@ -395,6 +395,26 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
                 else None,
             ),
         )
+    for read in request.reads:
+        # A repo the run reads besides its own, at its default branch, under the same access as the run's own.
+        name = code_hosts.checkout_name(read)
+        if name is None:
+            # The Task API refuses such a name. One that got past it never becomes a path on this machine.
+            raise ApplicationError(
+                f"the task reads {read!r}, which is not a repo. Name it as owner/name, or as the path of a local "
+                "bare repo, and retry the task",
+                type="HarnessConfigError",
+                non_retryable=True,
+            )
+        await _beating(
+            progress,
+            _clone(
+                tag,
+                read,
+                sandbox.reads_dir_for(ref, run_id) / name,
+                sandbox.reads_git_dir_for(ref, run_id) / name,
+            ),
+        )
     told = await _guidance(tag, request, ref) if request.repo and request.guidance else ""
     profile = request.candidate.profile
     box = await _beating(

@@ -46,9 +46,9 @@ Built by hand, outside this goal. The goal starts once all three are on main.
     first repo, else `""`, as today.
   - Every former first-repo fallback calls one of them, and `tests/test_goal_repos.py` fails code elsewhere that
     indexes a goal's repos.
-- **A task's `reads`.** The Task API takes `reads`, a list of repos, on create and returns it. It refuses a repo
-  the goal's user cannot read. A run clones each
-  one read-only at `/repos/<owner>/<name>`, beside its own repo at `/workspace`, with the goal's access. Muxxy publishes
+- **A task's `reads`.** The Task API takes `reads`, a list of repos, on create and returns it, under the rules it
+  applies to the task's repo. A run clones each one read-only at `/repos/<owner>/<name>`, beside its own repo at
+  `/workspace`, with the goal's access, so a repo the goal's user cannot read fails the clone. Muxxy publishes
   nothing from a read repo, and the run's prompt says nothing about them: the task's description does.
 
 ## Task 1: planning and plan review read every repo of the goal

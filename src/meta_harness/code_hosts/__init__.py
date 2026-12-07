@@ -27,7 +27,7 @@ from meta_harness.code_hosts.base import (
     Release,
     CodeHost,
 )
-from meta_harness.code_hosts.github import GitHub
+from meta_harness.code_hosts.github import GitHub, checkout_name
 from meta_harness.work import Work
 
 if TYPE_CHECKING:
@@ -82,6 +82,7 @@ __all__ = [
     "Release",
     "CodeHost",
     "GitHub",
+    "checkout_name",
     "github",
     "of",
 ]

@@ -622,9 +622,11 @@ cmd_run() {
     task-api)
       # A repo task submitted through the Task API, as a caller would: the task service and event
       # service must be up (make serve at the repo root), and the RunTask workflow starts from the task id.
-      local origin="$RUNS_DIR/$REF/origin.git" task_id
+      # It reads a second repo besides its own, which the run clones read-only at /repos/local/reads.
+      local origin="$RUNS_DIR/$REF/origin.git" reads="$RUNS_DIR/$REF/reads.git" task_id
       make_origin "$origin"
-      task_id=$("$PY" -m meta_harness.cli task create --ref "$REF" --repo "$origin" --type feature \
+      make_origin "$reads"
+      task_id=$("$PY" -m meta_harness.cli task create --ref "$REF" --repo "$origin" --type feature --read "$reads" \
         --title "Create hello.txt" --description "Create hello.txt containing one short friendly greeting." \
         --check "test -s hello.txt" | awk '{print $1}')
       [ -n "$task_id" ] || { log "the Task API did not create the task"; exit 1; }
@@ -636,8 +638,12 @@ cmd_run() {
         || { log "expected task $task_id to be ready with its pull request"; exit 1; }
       "$PY" -m meta_harness.cli task get "$task_id" | grep -q 'The review passed' \
         || { log "expected task $task_id to be ready because its review came back clean"; exit 1; }
+      grep -F "cloned $reads (main) into" worker.log | grep -qF "/$task_id/run-1/repos/local/reads" \
+        || { log "expected the run to clone $reads, the repo it reads, under repos/local/reads. See worker.log"; exit 1; }
+      [ -z "$(git --git-dir "$reads" branch --list 'mh/*')" ] \
+        || { log "expected no branch pushed to $reads, a repo the task only reads"; exit 1; }
       check_task_events "$task_id"
-      log "task $task_id is ready, branch mh/$task_id holds hello.txt, and the event service has its events"
+      log "task $task_id is ready, branch mh/$task_id holds hello.txt, it read $reads, and the event service has its events"
       ;;
     admission)
       # Two tasks on one repo area, submitted through the Task API and started by nobody here: the

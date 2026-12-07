@@ -175,6 +175,8 @@ class HarnessRequest:
     guidance: bool = False
     # Whether the run adds an AGENTS.md to a repo that has none: a coding run, when its task holds the claim.
     adds_guidance: bool = False
+    # The repos the run reads besides its own: the Lease step clones each read-only at /repos/<owner>/<name>.
+    reads: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -322,6 +324,8 @@ class TaskSpec:
     # Where the task came from, for each run's provenance: its tracker issue and the task that made it.
     external_ref: str = ""
     parent_task_id: str = ""
+    # The repos its runs read besides their own. A history from before this field reads back with none.
+    reads: list[str] = field(default_factory=list)
 
 
 @dataclass
