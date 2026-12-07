@@ -86,7 +86,8 @@ from typing import Any
 from meta_harness import db, errors, outside
 from meta_harness.config import store as config_store
 from meta_harness.events.client import stable_event_id
-from meta_harness.trackers.base import TrackerError
+from meta_harness.trackers.base import TODO, TrackerError
+from meta_harness.health import store as health_store
 from meta_harness.planner import (
     person_steps,
     aside,
@@ -204,6 +205,8 @@ async def sweep_goal(
     await _record_closed(goal, seen, tracker, events, result)
     await _cancel_for_closed_issues(goal, tasks, result)
     await _release_unblocked(goal, tracker, tasks, events, result)
+    # Before the replies: an issue held for a person is told the step there.
+    await _hold_for_people(goal, tracker, tasks, result)
     result.replied = await tracker_replies.write(goal, tracker, result.errors)
     # Before the goal is looked at for being met: for a tracker that is told, done is what closes an issue.
     # With the events, a started task's issue with no assignee is assigned too.
@@ -761,6 +764,56 @@ async def new_task(tasks: TaskClient, goal: dict, ref: str, ran_before: bool = F
     return await asyncio.to_thread(
         tasks.create, external_ref=ref, goal_id=goal["id"], priority=goal["priority"], **fields
     )
+
+
+async def _hold_for_people(goal: dict, tracker: Tracker, tasks: TaskClient, result: SweepResult) -> None:
+    """Hold for a person each open issue of the goal whose task closed because no change to the repository can do
+    its work (run_service/shared.py NEEDS_PERSON), as a plan that left it for one holds it. Read from the goal's own
+    links, whatever listed the issue: a System health goal has no label. A tracker told the task's progress moves
+    the issue back to to-do, where it waits for the person."""
+    links = [
+        link
+        for link in await asyncio.to_thread(_links, goal["id"])
+        if link["task_id"] and link["state"] == "open" and not link.get("dropped")
+    ]
+    if not links:
+        return
+    try:
+        closed = {task["id"]: task for task in await asyncio.to_thread(tasks.list, ["closed"], goal["id"], None)}
+    except TaskApiError as err:
+        result.errors.append(f"{goal['id']}: its closed tasks could not be read: {err}")
+        return
+    told = goal_tracker(tracker, goal)
+    for link in links:
+        task = closed.get(link["task_id"])
+        if task is None or not person_steps.wanted(task.get("status_reason")):
+            continue
+        step, fix_at = person_steps.step(str(task["status_reason"]))
+        if not await asyncio.to_thread(_ran_for_person, goal["id"], link["ref"], task["id"], step, fix_at):
+            continue
+        result.held.append(link["ref"])
+        if not getattr(told, "writes_progress", False):
+            continue
+        try:
+            await told.set_status(link["ref"], TODO)
+        # The step is told either way; the status is only where the issue sits.
+        except TrackerError as err:
+            log.warning(
+                "%s waits for a person, but its status could not be set back to to-do: %s",
+                link["ref"],
+                err,
+                extra={"problem": "outside"},
+            )
+
+
+def _ran_for_person(goal_id: str, ref: str, task_id: str, step: str, fix_at: str | None) -> bool:
+    """Hold the issue for a person: its task's run found the work is a step no code change takes. The goal's System
+    health problem is setup from then on. False when it was held so already, or its link has another task now."""
+    with db.session(autocommit=True) as conn:
+        held = store.ran_for_person(conn, goal_id, ref, task_id, f"{person_steps.PREFIX} {step}", fix_at)
+        if held:
+            health_store.left_for_person(conn, ref, goal_id, fix_at)
+        return held
 
 
 async def _retake(

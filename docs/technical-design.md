@@ -942,6 +942,12 @@ card's), its second, Done, closes the issue as done (`close_removed.py`), and th
 left. A plan whose every issue is left for a person is valid. The System health problem the goal was started on
 becomes `setup`, chosen by `planner` unless a sysadmin chose its kind, so no fix starts on it again
 (`health/store.left_for_person`).
+A coding run can find the same: its prompt (`repo-task-v6`) tells it to change no file and end with "Needs a
+person:" and the step, and the check of a run that changed nothing (`already-done-v2`) confirms it. The task then
+closes with no pull request (outcome `needs_person`, behind the `needs-a-person` patch). The check says so only
+when every blocking finding is a person's step, so code work beside one is never dropped. Each sweep reads the
+goal's own links, whatever listed the issue, holds such an issue for a person, lets the task go
+(`sweep._hold_for_people`, `store.ran_for_person`) and moves a tracker told the task's progress back to to-do.
 
 Each goal records its source once, when it's created (`planner.goal.source`), and the API returns it. The source is a
 list. It can name a label, a specification or its epic, `prompt`, `picked issues` and `assigned issues`. A
@@ -1685,13 +1691,13 @@ request makes the fix, in a new clone.
   `missing`. `wait_checks` waits up to 15 minutes for one to start.
 - **Fix prompts:** a fix run's prompt (`fix-v4`) lists the pull request's earlier rounds: what each asked for and
   what its fix run said it changed (`run_service/earlier_rounds.py`). It keeps those changes. A start over's first
-  run (`repo-task-v5`) is told what ended the last try: the last review's findings, and the files a security review
+  run (`repo-task-v6`) is told what ended the last try: the last review's findings, and the files a security review
   refused, which it leaves unchanged unless the task needs them. Both blocks are data between random markers.
 - **Check logs:** for a failed check that a GitHub Actions job ran, a fix run's prompt holds that job's log up to
   its last error line, cut to 4,000 characters, for at most five checks (`GitHub.failed_job_log`,
   `activities._failed_checks`). The log is data between markers. A check with no log keeps its summary.
 - **Tests in a run:** a task's run tests the files it changed and each acceptance check. The repo's own checks run
-  the whole suite on the pull request (`repo-task-v5`).
+  the whole suite on the pull request (`repo-task-v6`).
 - **Status:** the task's status says each step as it starts: waiting for checks, review N running, or fixing what
   failed or what a review found.
 - **Reviewers:** they're tried in order, leaving out any missing profile and the model of every run that committed
@@ -1905,7 +1911,7 @@ review profiles load it; the planning profile does not.
   the reader's to confirm against the reason the list states.
 - The model reads the change for what the script can't see: a second way to do a shared job, a copy of a shared
   rule, logic in a central list file.
-- A coding run (`repo-task-v5`, `fix-v4`) is told to use the interfaces and add no file to such a list.
+- A coding run (`repo-task-v6`, `fix-v4`) is told to use the interfaces and add no file to such a list.
 - A review (`review-v8`) blocks on each confirmed break, and ends its summary with the skill's receipt line, so a
   review that skipped the scan shows.
 

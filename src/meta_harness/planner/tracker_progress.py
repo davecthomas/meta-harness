@@ -22,7 +22,7 @@ from meta_harness.planner import assignees, store
 from meta_harness.run_service import run_provenance
 from meta_harness import code_hosts
 from meta_harness.run_service.provenance import COMMENT, Provenance
-from meta_harness.run_service.shared import ALREADY_DONE, ALREADY_DONE_REASON
+from meta_harness.run_service.shared import ALREADY_DONE, ALREADY_DONE_REASON, NEEDS_PERSON_REASON
 from meta_harness.trackers.base import DONE, IN_PROGRESS, IN_REVIEW, Tracker, TrackerError
 from meta_harness.trackers.router import WithOwn
 
@@ -130,6 +130,9 @@ def told_for(task: dict, before: str | None = None) -> Told | None:
         found = why.removeprefix(ALREADY_DONE_REASON).strip().rstrip(".")
         said = f"Already done: {found}. No change was needed, so the task opened no pull request."
         return Told(ALREADY_DONE, DONE, said, generated=True, every_tracker=True)
+    if status == "closed" and why.startswith(NEEDS_PERSON_REASON):
+        # No change can do the work: the issue stays open, held for a person, who is told the step (sweep.py).
+        return None
     if status == "closed":
         return Told("done", DONE, f"Done: the pull request merged.{_where(task)}")
     if status == "failed":

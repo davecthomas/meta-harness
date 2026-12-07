@@ -413,6 +413,16 @@ class ChecksResult:
 # what its reason starts with. The planner reads the reason to tell the issue's people (planner/already_done.py).
 ALREADY_DONE = "already_done"
 ALREADY_DONE_REASON = "the work is already on the base branch: "
+# How a task ends when its run changed nothing because no change to the repository can do the work: a person takes
+# a step. Its reason is the check's, which starts with this; the planner holds the issue for that person
+# (planner/person_steps.py).
+NEEDS_PERSON = "needs_person"
+NEEDS_PERSON_REASON = "Needs a person:"
+
+
+def needs_person(text: str | None) -> bool:
+    """Whether a model's words say a person takes the step (NEEDS_PERSON_REASON), however it cased them."""
+    return (text or "").strip().lower().startswith(NEEDS_PERSON_REASON.lower())
 
 
 @dataclass

@@ -126,10 +126,13 @@ status `active`, or makes a task for a goal.
   person, the problem's kind becomes `setup`, kept as a sysadmin's choice is (`kind_chosen`, by `planner`), and
   it takes the plan's fix place when it names none. Its card's first button opens that place, and no goal starts
   on it again. A kind a sysadmin chose stands, and a sysadmin may choose again.
-- **The coding run.** The task prompt gains a rule: when no change to the repository can do the task, change
-  no file and say the step a person takes. The check of a run that changed nothing gains a verdict for it.
-  The task then closes with no pull request, as an already-done task does, and its issue is handled as one
-  the plan left for a person.
+- **The coding run.** The task prompt (`repo-task-v6`) gains a rule: when no change to the repository can do
+  the task, change no file and end with a line that starts "Needs a person:" and says the step. The check of a
+  run that changed nothing (`already-done-v2`) confirms it with one blocking finding that starts with that line,
+  and the task waits for a person only when every blocking finding is such a step.
+  The task closes with no pull request, as an already-done task does (outcome `needs_person`). The planner holds
+  its issue for a person as it holds one the plan left for them, lets the task go, moves the issue back to
+  to-do, and never tells the tracker it is done.
 - **Review** stays as it is. PR #1165 made the main branch better, and the charter says such a change
   merges. The fault was earlier: the task should never have run.
 

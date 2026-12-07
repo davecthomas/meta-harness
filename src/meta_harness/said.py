@@ -524,6 +524,7 @@ KINDS: dict[str, Kind] = {
     "merged": Kind("{Pr} merged.", "Its checks on the default branch {checks_found}."),
     "merged_before": Kind("{Pr} had already merged.", "The task is done."),
     "already_done": Kind("The default branch already has this work.", "The task is done."),
+    "needs_person": Kind("No change to the code can do this work.", "Its issue waits for a person to take the step."),
     "planned": Kind("The planning run finished.", "The planner reads its drafts into the goal's plan."),
     "smoke_finished": Kind("The smoke run finished.", "The deploy goes on."),
     "run_finished": Kind("The run finished.", "Nothing more is needed."),

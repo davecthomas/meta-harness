@@ -1099,6 +1099,54 @@ async def test_a_run_that_changes_nothing_is_closed_as_already_done_when_another
     assert [a.pr_review for a in result.attempts] == [True, False], "the check is no review of a pull request"
 
 
+STEP = "Needs a person: grant the GitHub App the code scanning alerts permission. Where: github_app"
+# As the review tool takes it: a changes verdict has a blocking finding (images/harness-pi owned-tools.ts).
+PERSON = {
+    "verdict": "changes",
+    "summary": "Only a person can grant it.",
+    "findings": [{"path": None, "line": None, "body": STEP, "blocking": True}],
+}
+
+
+def test_the_coding_run_and_its_check_are_told_how_to_say_only_a_person_can_do_the_work():
+    from meta_harness.run_service import activities
+    from meta_harness.run_service.prompt_activities import loop_template
+    from meta_harness.run_service.shared import NEEDS_PERSON_REASON
+
+    for name in (activities.REPO_TEMPLATE, loop_template("already_done")):
+        text = (activities.PROMPTS_DIR / f"{name}.txt").read_text(encoding="utf-8")
+        assert f'starts "{NEEDS_PERSON_REASON}"' in text, name
+
+
+async def test_a_run_that_changes_nothing_closes_with_the_step_when_only_a_person_can_do_the_work(env):
+    script = Script(run_changes_nothing=True, verdicts=[PERSON])
+
+    result = await _run(env, script)
+
+    assert result.outcome == "needs_person" and result.published is None
+    assert result.outcome_reason == STEP, "the planner holds the issue for a person with this step"
+    assert _kinds(result) == ["standard", "review"], "no stronger model and no second try"
+
+
+async def test_a_clean_check_that_names_a_persons_step_is_never_taken_as_already_done(env):
+    script = Script(run_changes_nothing=True, verdicts=[{"verdict": "clean", "summary": STEP, "findings": []}])
+
+    result = await _run(env, script)
+
+    assert (result.outcome, result.outcome_reason) == ("needs_person", STEP), "the issue is never closed as done"
+
+
+async def test_a_check_that_finds_code_work_beside_a_persons_step_fails_the_task_so_the_code_is_not_dropped(env):
+    code = {"path": "api.py", "line": 3, "body": "Add the route that reads the alerts.", "blocking": True}
+    mixed = {**PERSON, "findings": [*PERSON["findings"], code]}
+    script = Script(run_changes_nothing=True, verdicts=[mixed])
+
+    with pytest.raises(WorkflowFailureError) as failed:
+        await _run(env, script)
+
+    assert "the base branch does not have the work yet" in str(failed.value.cause)
+
+
 async def test_a_run_that_ends_blocked_and_changed_nothing_fails_at_once_with_what_it_needed(env):
     wall = {"what": "the sandbox refused api.example.com with a 403", "needs": "egress to api.example.com"}
     script = Script(run_changes_nothing=True, run_blocked=wall, verdicts=[ALREADY])

@@ -402,6 +402,36 @@ def test_a_task_closed_as_already_done_closes_its_issue_on_any_tracker_saying_wh
     assert client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["status"] == "met"
 
 
+@pytest.mark.parametrize("labeled", [True, False], ids=["by-label", "by-ref"])
+def test_a_task_closed_because_only_a_person_can_do_the_work_holds_its_issue_for_them(world, labeled):
+    """A run found that no change to the repository can do the work: the issue stays open and is held for a person
+    with the step, as a plan's leaving it for one does, and the goal waits for it. A goal with no label, as System
+    health's are, holds it too."""
+    client, github, jira, tasks, _ = world
+    number = 1_000_000 + uuid.uuid4().int % 10**12
+    if labeled:
+        goal = _goal(client, tracker="github", start=True)
+        ref = github.add(REPO, number, labels=[goal["label"]])
+    else:
+        ref = github.add(REPO, number, labels=[])
+        goal = _goal(client, tracker="github", start=True, label=None, refs=[ref])
+    sweep = lambda: client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR).json()  # noqa: E731
+    sweep()
+    [task] = [t for t in tasks.tasks.values() if t["goal_id"] == goal["id"]]
+
+    task.update(status="closed", status_reason="Needs a person: grant the GitHub App the code scanning permission.")
+    sweep()
+    sweep()
+
+    assert getattr(github, "statuses", []) == [] and github.issues[ref].state == "open", "the issue is not done"
+    told = [body for to, body in github.comments if to == ref and "code scanning permission" in body]
+    assert len(told) == 1 and told[0].startswith("No code change can do this. Grant the GitHub App"), told
+    card = next(i for i in client.get(f"/v1/goals/{goal['id']}/issues", headers=OPERATOR).json()["issues"])
+    assert (card["held_kind"], card["lifted_by"], card["task_id"]) == ("person", "do_step", None)
+    assert len([t for t in tasks.tasks.values() if t["goal_id"] == goal["id"]]) == 1, "nothing runs it again"
+    assert client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["status"] == "active"
+
+
 def test_what_a_task_tells_its_issue():
     from meta_harness.planner.tracker_progress import told_for
 

@@ -85,6 +85,6 @@ def test_a_change_that_goes_around_a_shared_interface_blocks_and_the_coding_runs
     assert "an entry the change adds to a list of files still to move" in rule
     assert "End the review's summary with the skill's receipt line" in rule
     assert review.index(rule) < review.index("- Mark each finding blocking or not."), "said before the sorting rule"
-    for name in ("repo-task-v5", "fix-v4"):
+    for name in (activities.REPO_TEMPLATE, "fix-v4"):
         template = (activities.PROMPTS_DIR / f"{name}.txt").read_text(encoding="utf-8")
         assert "add no file to a list of files still to move, and run its scan before you finish" in template
