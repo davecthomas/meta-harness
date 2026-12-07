@@ -3,7 +3,8 @@
 A run is told to apply its writing skill to its own summary, review or drafts
 as it writes them. This pass checks the result once more, after the run, and
 needs no run: a pull request description, a review's summary and findings, a
-comment, an issue a plan drafted.
+comment, an issue a plan drafted, a title, and each text a model writes for
+Muxxy's own pages (outbound.plain).
 
     1. The text goes through the writing skill's scanner, the script the shipped
        skill holds (the skill is locked), run here with no model.

@@ -641,6 +641,8 @@ async def collect(goal: dict, tasks: Any, events: Any, issues_of: Any) -> dict |
             await asyncio.to_thread(_set, goal["id"], row["version"], findings=changed)
     state = "done" if task["status"] == "closed" else "canceled" if task["status"] == "canceled" else "partial"
     summary = str(review.get("summary") or "").strip()
+    # The summary is the reviewer's own words, shown with its findings: through the writing pass like them.
+    [summary] = [str(s).strip() or summary for s in await outbound.plain([summary])] if summary else [summary]
     await asyncio.to_thread(_set, goal["id"], running["version"], state=state, findings=findings, summary=summary)
     blocking = [f for f in findings if f["severity"] == BLOCKING]
     events.emit(

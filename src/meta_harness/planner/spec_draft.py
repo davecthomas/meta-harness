@@ -95,7 +95,7 @@ async def draft(name: str, text: str, transport: httpx.AsyncBaseTransport | None
     # Shown on the console and posted nowhere, and still model-written text for a person to read.
     try:
         checked = await asyncio.gather(
-            outbound.prepare(title, outbound.Context(outbound.OWN, outbound.COMMENT, outbound.GENERATED)),
+            outbound.prepare(title, outbound.Context(outbound.OWN, outbound.TITLE, outbound.GENERATED)),
             outbound.prepare(statement, outbound.Context(outbound.OWN, outbound.BODY, outbound.GENERATED)),
         )
     except outbound.Blocked as err:

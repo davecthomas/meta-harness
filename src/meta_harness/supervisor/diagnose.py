@@ -15,6 +15,7 @@ import httpx
 
 from meta_harness import said
 from meta_harness import charter
+from meta_harness import outbound
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.supervisor.failures import PERMANENT, TRANSIENT
 from meta_harness import errors
@@ -80,4 +81,7 @@ async def diagnose(reason: str, transport: httpx.AsyncBaseTransport | None = Non
         )
     ):
         raise DiagnoseError(f"the model did not finish ({result.get('finish_reason')})")
-    return data["kind"], str(data.get("why") or "").strip(), model, str(result.get("usd_cost") or "0")
+    # The why is shown on the task's page, in what the supervisor did.
+    why = str(data.get("why") or "").strip()
+    [plain] = await outbound.plain([why]) if why else [why]
+    return data["kind"], str(plain).strip() or why, model, str(result.get("usd_cost") or "0")

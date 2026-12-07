@@ -28,6 +28,7 @@ Before any of this, the prompt that asks a model for such a text carries the wri
 deslop stage's rewrite rarely has to run.
 """
 
+import asyncio
 import logging
 from dataclasses import dataclass, field
 from typing import Any
@@ -160,6 +161,28 @@ async def for_tracker(text: str, where: str, kind: str, source: str, provenance:
     """`prepare` for a text going to a tracker. where: the issue's ref, or the tracker's scheme. The kind and
     the source are always named: a default would let a model's text skip the writing pass unnoticed."""
     return await prepare(text, Context(destination_of(where), kind, source, provenance))
+
+
+# How many texts `plain` sends through the writing pass at once.
+PLAIN_AT_ONCE = 6
+
+
+async def plain(texts: list[str], kind: str = COMMENT) -> list[Checked | str]:
+    """Texts a model wrote for Muxxy's own pages, after the writing pass, in order. A text the pass leaves
+    nothing of comes back as the model wrote it: what the page shows is never lost. kind: TITLE for a name
+    or a title, which stays on one line."""
+
+    # A plan's tasks come many at once: a few scans at a time, each its own process.
+    gate = asyncio.Semaphore(PLAIN_AT_ONCE)
+
+    async def one(text: str) -> Checked | str:
+        async with gate:
+            try:
+                return await prepare(text, Context(OWN, kind, GENERATED))
+            except Blocked:
+                return text
+
+    return list(await asyncio.gather(*(one(text) for text in texts)))
 
 
 def require(text: str, what: str, destination: str, title: bool = False) -> None:

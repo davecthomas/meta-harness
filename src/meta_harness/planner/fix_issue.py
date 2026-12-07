@@ -227,6 +227,10 @@ async def draft_fix(
     if result.get("finish_reason") != "complete" or not isinstance(data, dict):
         raise FixError(f"the model did not finish ({result.get('finish_reason')}). Try Fix with AI again")
     drafts = {part: text for part in parts if (text := draft_text(part, data))}
+    # The outcome is prose the operator reads and accepts; the checks and the paths are code and stay exact.
+    if outcome := drafts.get("testable_outcome"):
+        [plain] = await outbound.plain([outcome])
+        drafts["testable_outcome"] = " ".join(str(plain).split()) or outcome
     if not drafts:
         raise FixError("the model drafted none of the parts. Try Fix with AI again, or write them in the tracker")
     if left := [part for part in parts if part not in drafts]:

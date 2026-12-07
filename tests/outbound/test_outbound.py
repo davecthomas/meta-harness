@@ -54,12 +54,53 @@ def test_a_secret_is_redacted_whoever_wrote_the_text_and_before_any_model_sees_i
     assert _prepare("ghp_short and sk-1 are not secrets") == "ghp_short and sk-1 are not secrets"
 
 
-def test_only_model_written_text_goes_through_the_writing_pass_and_never_a_title(no_pass):
+def test_only_model_written_text_goes_through_the_writing_pass_its_titles_included(no_pass):
     _prepare("A model wrote this.", source=outbound.GENERATED)
     _prepare("We wrote this.", source=outbound.FIXED)
     _prepare("An operator wrote this.", source=outbound.PERSON)
     _prepare("A model's title", source=outbound.GENERATED, kind=outbound.TITLE)
-    assert no_pass == ["A model wrote this."]
+    _prepare("An operator's title", source=outbound.PERSON, kind=outbound.TITLE)
+    assert no_pass == ["A model wrote this.", "A model's title"]
+
+
+def _rewrites_to(monkeypatch, written: str) -> None:
+    async def check_all(texts, transport=None):
+        return [writing.Outcome(text=written, before=t, findings=1, rewritten=True, kept=True) for t in texts]
+
+    monkeypatch.setattr(writing, "check_all", check_all)
+
+
+def test_a_titles_rewrite_is_one_line_with_no_full_stop(monkeypatch):
+    _rewrites_to(monkeypatch, "Export  one file\tper day.")
+    made = _prepare("Robust exports that weave a tapestry", source=outbound.GENERATED, kind=outbound.TITLE)
+    assert made == "Export one file per day"
+    [outcome] = outbound.writing_outcomes([made])
+    assert outcome.kept and outcome.text == "Export one file per day"
+
+
+def test_a_title_the_rewrite_breaks_into_lines_or_empties_stays_as_the_model_wrote_it(monkeypatch):
+    for written in ("Export files\n\nOne per day", ""):
+        _rewrites_to(monkeypatch, written)
+        made = _prepare("Robust exports", source=outbound.GENERATED, kind=outbound.TITLE)
+        assert made == "Robust exports"
+        [outcome] = outbound.writing_outcomes([made])
+        assert not outcome.kept and outcome.text == "Robust exports"
+
+
+def test_plain_gives_texts_for_muxxys_pages_and_a_blocked_one_as_written(monkeypatch):
+    async def check_all(texts, transport=None):
+        return [
+            writing.Outcome(text="", before=t, kept=True, emptied=True)
+            if t == "all slop"
+            else writing.Outcome(text=t.upper(), before=t, kept=True)
+            for t in texts
+        ]
+
+    monkeypatch.setattr(writing, "check_all", check_all)
+    made = asyncio.run(outbound.plain(["fine", "all slop"]))
+    assert [str(m) for m in made] == ["FINE", "all slop"]
+    [title] = asyncio.run(outbound.plain(["a name"], outbound.TITLE))
+    assert title == "A NAME" and title.context.kind == outbound.TITLE
 
 
 def test_the_writing_pass_rewrite_is_what_is_posted_and_its_outcome_rides_on_the_text(monkeypatch):

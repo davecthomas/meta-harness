@@ -471,6 +471,45 @@ async def collect(
         _collecting.discard(goal["id"])
 
 
+async def plain_plan(
+    goal_id: str,
+    drafts: list[dict[str, Any]],
+    summary: str,
+    gaps: list[str],
+    choices: dict[str, list[str]],
+    events: Events,
+) -> tuple[list[dict[str, Any]], str, list[str], dict[str, list[str]]]:
+    """What a planning run wrote, after the writing pass: each task's title and body, the plan's summary and
+    the gaps it wrote, with each gap's choices kept under its new words. The Plan tab shows them, and the tasks
+    become issues: the operator approves the words that are filed. A text the pass leaves nothing of stays as
+    the run wrote it, so the plan keeps every task. A question about a guard is matched by its fixed opening
+    and stays as it is; the gaps this code writes about broad paths are written again from the new titles."""
+    broad = set(plans.broad_path_gaps(drafts))
+    own = [g for g in gaps if g not in broad and not g.startswith(plans.GUARD_GAP)]
+    if not drafts and not summary and not own:
+        return drafts, summary, gaps, choices
+    titles, bodies = await asyncio.gather(
+        outbound.plain([d["title"] for d in drafts], outbound.TITLE),
+        outbound.plain([*(d["body"] for d in drafts), summary, *own], outbound.BODY),
+    )
+    made = [*titles, *bodies]
+    # Recorded as an issue's texts: the event's kinds are fixed, and a plan's tasks become issues.
+    looked = outbound.writing_outcomes([m for m in made if isinstance(m, outbound.Checked)])
+    if payload := writing.record("issue", looked, goal_id=goal_id):
+        events.emit("writing_checked", payload, actor="planner", tags={"goal_id": goal_id})
+    said = [str(m).strip() for m in made]
+    n = len(drafts)
+    titled = [{**d, "title": said[i] or d["title"], "body": said[n + i] or d["body"]} for i, d in enumerate(drafts)]
+    renamed = {gap: said[2 * n + 1 + i] or gap for i, gap in enumerate(own)}
+    kept = [renamed.get(g, g) for g in gaps if g not in broad]
+    return (
+        titled,
+        said[2 * n] or summary,
+        [*kept, *plans.broad_path_gaps(titled)],
+        {renamed.get(gap, gap): listed for gap, listed in choices.items()},
+    )
+
+
 async def _collect(
     goal: dict, tasks: TaskClient, events: Events, sizer: Any, issues_of: Any, complete_of: Any = None
 ) -> dict | None:
@@ -523,6 +562,7 @@ async def _collect(
     drafts = draft_sizes.with_sizes(goal, drafts) if sizer is not None else drafts
     invalid = [*invalid, *draft_sizes.reasons(oversized)]
     invalid_facts.update(draft_sizes.facts(oversized))
+    drafts, summary, gaps, gap_choices = await plain_plan(goal["id"], drafts, summary, gaps, gap_choices, events)
 
     def save() -> dict | None:
         with db.connect(autocommit=True) as conn:
@@ -773,7 +813,12 @@ async def _epic(goal: dict, plan: dict, writer: Any, who: str, spec: dict[str, A
     signed = provenance.Provenance(provenance.ISSUE, goal=goal["id"], task=plan.get("task_id") or "", by=who)
     body = await outbound.for_tracker("\n".join(said), where, outbound.BODY, outbound.GENERATED, provenance=signed)
     title = await outbound.for_tracker(
-        goal.get("title") or goal["statement"][:80], where, outbound.TITLE, outbound.GENERATED
+        # The goal's title went through the writing pass when a model wrote it (drafting.cleaned), and one a
+        # person wrote, or the start of their statement, is theirs: neither is rewritten here.
+        goal.get("title") or goal["statement"][:80],
+        where,
+        outbound.TITLE,
+        outbound.FIXED,
     )
     repo = sorted({d["repo"] for d in plan["drafts"]})[0]
     await writer.ensure_label(repo, label)

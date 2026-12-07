@@ -81,19 +81,22 @@ class Redact(Stage):
 
 
 class Deslop(Stage):
-    """The writing pass, for text a model wrote. A title skips it: a rewrite is checked against a text's
-    headings, links and numbers, which a title has too few of to hold it to."""
+    """The writing pass, for text a model wrote, its titles included: a title becomes an issue's name, a pull
+    request's and its commit's subject, and people read it first. A title's rewrite keeps its numbers, code
+    spans and names like any text's, and stays one line."""
 
     name = "deslop"
 
     def applies(self, context: Context) -> bool:
-        return context.source == GENERATED and context.kind != TITLE
+        return context.source == GENERATED
 
     async def run(self, text: str, context: Context) -> Result:
         # check_all keeps the pass's time limit: a text it does not finish in time goes on as it was.
         [outcome] = await writing.check_all([text])
         if outcome is None:
             return Result(text)
+        if context.kind == TITLE:
+            return _titled(text, outcome)
         if outcome.emptied:
             # A post with every sentence left out is not sent. Admins see the text as written.
             as_written = outcome.before or text
@@ -116,6 +119,21 @@ class Deslop(Stage):
             )
         note = "rewritten by the writing pass" if outcome.kept else outcome.reason
         return Result(outcome.text, note=note, detail=outcome)
+
+
+def _titled(text: str, outcome: writing.Outcome) -> Result:
+    """A title after the writing pass: the rewrite on one line, without the full stop a sentence ends with.
+    A rewrite that breaks into lines, or leaves nothing, keeps the title as the model wrote it: an issue or
+    a pull request is never held back for its title."""
+    title = " ".join(outcome.text.split()).rstrip(".")
+    if not outcome.kept or title == text:
+        return Result(text, note=outcome.reason, detail=outcome)
+    if not title or "\n" in outcome.text.strip():
+        outcome.text, outcome.kept, outcome.emptied = text, False, False
+        outcome.reason = "the rewrite of the title was not one line, so the title is as the model wrote it"
+        return Result(text, note=outcome.reason, detail=outcome)
+    outcome.text = title
+    return Result(title, note="rewritten by the writing pass", detail=outcome)
 
 
 # What GitHub acts on in a text. A name after @ notifies its person or team. An issue after one of these words

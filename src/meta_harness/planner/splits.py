@@ -14,6 +14,7 @@ A person may take a split back (undo_split.py). Whether a split issue offers tha
 say, is decided here once (`undo_offer`, `part_stands`), for the Board and the route alike.
 """
 
+import asyncio
 import json
 import logging
 import re
@@ -407,4 +408,13 @@ async def draft(
             drafts.append({"title": title, "body": text})
     if not drafts:
         raise SplitError("the model drafted no parts. Try Split again, or run the issue as one")
+    # The operator reads the parts before they are filed: their words go through the writing pass here.
+    titles, bodies = await asyncio.gather(
+        outbound.plain([d["title"] for d in drafts], outbound.TITLE),
+        outbound.plain([d["body"] for d in drafts], outbound.BODY),
+    )
+    drafts = [
+        {"title": str(t).strip() or d["title"], "body": str(b).strip() or d["body"]}
+        for d, t, b in zip(drafts, titles, bodies, strict=True)
+    ]
     return drafts, model, str(result.get("usd_cost") or "0")
