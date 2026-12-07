@@ -395,6 +395,18 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
                 else None,
             ),
         )
+    for read in request.reads:
+        # A repo the run reads besides its own, at its default branch, under the same access as the run's own.
+        name = sandbox.read_name(read)
+        await _beating(
+            progress,
+            _clone(
+                tag,
+                read,
+                sandbox.reads_dir_for(ref, run_id) / name,
+                sandbox.reads_git_dir_for(ref, run_id) / name,
+            ),
+        )
     told = await _guidance(tag, request, ref) if request.repo and request.guidance else ""
     profile = request.candidate.profile
     box = await _beating(

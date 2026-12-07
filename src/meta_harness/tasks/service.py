@@ -56,6 +56,8 @@ class TaskIn(BaseModel):
     max_tier: str | None = None
     max_usd: Decimal | None = Field(default=None, gt=0)
     pin: str | None = None
+    # The repos its runs read besides their own, cloned read-only at /repos/<owner>/<name>.
+    reads: list[str] = Field(default_factory=list)
 
 
 # A task left with its pull request open and no workflow watching it; an operator clears it.
@@ -355,19 +357,22 @@ def create_app(
     @app.post("/v1/tasks", status_code=201)
     def submit(body: TaskIn, response: Response, who: Caller = Depends(caller)) -> dict:
         within_ceiling(body.max_usd)
-        # The run service clones and pushes to a local repo on its host, so only a vouched-for path is taken.
-        if local_repos.is_local(body.repo) and not local_repos.allowed(body.repo):
-            raise errors.YoursToFix(local_repos.refusal(body.repo))
+        # The run service clones and pushes to a local repo on its host, so only a vouched-for path is taken. A
+        # repo the task reads is cloned the same way, under the same rules.
+        for name in [body.repo, *body.reads]:
+            if local_repos.is_local(name) and not local_repos.allowed(name):
+                raise errors.YoursToFix(local_repos.refusal(name))
         if not who.service:
             # A caller's key is not the planner's. It names a repo only from the registry, the deployment's own
             # list of where it works, and it puts no task into a goal: a goal's budget and limits are its own.
             from meta_harness.planner import repos
 
-            if not local_repos.is_local(body.repo) and repos.get(body.repo) is None:
-                raise errors.YoursToFix(
-                    f"{body.repo} is not in the repo registry. Add it on the console's Repos page, or name "
-                    "one that is there"
-                )
+            for name in [body.repo, *body.reads]:
+                if not local_repos.is_local(name) and repos.get(name) is None:
+                    raise errors.YoursToFix(
+                        f"{name} is not in the repo registry. Add it on the console's Repos page, or name "
+                        "one that is there"
+                    )
             if body.goal_id:
                 raise errors.YoursToFix(
                     "goal_id is the planner's to set. Leave it out; to add work to a goal, give its issue "

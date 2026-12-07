@@ -219,7 +219,10 @@ def _task_call(fn, *args, **kwargs):
 @click.option("--max-usd", default=None)
 @click.option("--pin", default=None)
 @click.option("--path", "paths", multiple=True, help="A path the task changes; tasks on one area run in turn.")
-def task_create(external_ref, repo, title, description, checks, task_type, priority, depends_on, max_usd, pin, paths):
+@click.option("--read", "reads", multiple=True, help="A repo its runs read at /repos/<owner>/<name>; repeat for more.")
+def task_create(
+    external_ref, repo, title, description, checks, task_type, priority, depends_on, max_usd, pin, paths, reads
+):
     """Submit a task. Submitting the same --ref again returns the existing task."""
     body = {
         "external_ref": external_ref,
@@ -233,6 +236,7 @@ def task_create(external_ref, repo, title, description, checks, task_type, prior
         "max_usd": max_usd,
         "pin": pin,
         "paths": list(paths) or None,
+        "reads": list(reads),
     }
     click.echo(_task_line(_task_call(_client().create, **body)))
 

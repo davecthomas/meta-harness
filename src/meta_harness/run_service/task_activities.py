@@ -144,6 +144,7 @@ async def load_task(task_id: str) -> TaskSpec:
         task_type=task.get("task_type") or "",
         external_ref=task.get("external_ref") or "",
         parent_task_id=task.get("parent_task_id") or "",
+        reads=list(task.get("reads") or []),
     )
 
 

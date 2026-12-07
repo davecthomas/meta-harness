@@ -40,7 +40,7 @@ from pathlib import Path
 
 import httpx
 
-from meta_harness import fallback
+from meta_harness import fallback, local_repos
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import errors
 from meta_harness import environment
@@ -128,6 +128,23 @@ def git_dir_for(ref: str, run_id: str) -> Path:
     nothing pi does can change a hook or a setting the host's git would run.
     """
     return RUNS_DIR / ref / run_id.rsplit(":", 1)[-1] / "git"
+
+
+def reads_dir_for(ref: str, run_id: str) -> Path:
+    """Where the repos a run reads besides its own are checked out: runs/<ref>/run-1/repos, which the per-run
+    sandbox mounts read-only at /repos."""
+    return RUNS_DIR / ref / run_id.rsplit(":", 1)[-1] / "repos"
+
+
+def reads_git_dir_for(ref: str, run_id: str) -> Path:
+    """The git directories of the repos a run reads, outside the checkouts: runs/<ref>/run-1/repos-git, mounted
+    read-only at this same path, as the run's own clone's is."""
+    return RUNS_DIR / ref / run_id.rsplit(":", 1)[-1] / "repos-git"
+
+
+def read_name(repo: str) -> str:
+    """Where under /repos a repo the run reads is: owner/name, or local/<name> for a repo on this machine."""
+    return f"local/{Path(repo).stem}" if local_repos.is_local(repo) else repo
 
 
 @dataclass(frozen=True)
@@ -248,6 +265,12 @@ def run_args(
     volumes = ["--volume", f"{workspace}:/workspace"]
     if git_dir.is_dir():
         volumes += ["--volume", f"{git_dir}:{git_dir}:ro"]
+    # The repos the run reads besides its own: read-only, checkouts and git directories alike.
+    reads, reads_git = reads_dir_for(ref, run_id), reads_git_dir_for(ref, run_id)
+    if reads.is_dir():
+        volumes += ["--volume", f"{reads}:/repos:ro"]
+    if reads_git.is_dir():
+        volumes += ["--volume", f"{reads_git}:{reads_git}:ro"]
     return [
         "run", "--detach", "--pull", "never", "--name", name, "--hostname", name,
         "--network", network,

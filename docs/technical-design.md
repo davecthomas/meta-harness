@@ -2017,6 +2017,10 @@ ends.
 - **Git:** the Git directory is outside the workspace and read-only. Host commands name that directory and the
   workspace, and turn hooks off. After the agent starts, they also turn off `core.fsmonitor`. They first refuse any
   `.git` below the workspace's top, because Git would read its settings. The task then fails and can be retried.
+- **Repos a run reads:** a task's `reads` names repos its runs read besides their own. The Task API takes each under
+  the rules it applies to the task's repo. Muxxy clones each before the run, with the access it clones the run's own
+  repo with, and mounts it read-only at `/repos/<owner>/<name>`, its Git directory read-only too. Muxxy commits and
+  pushes only in the run's own repo.
 
 ## Spend
 
