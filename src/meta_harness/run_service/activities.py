@@ -1633,18 +1633,22 @@ async def _required(request: ChecksRequest) -> list[str]:
         return []
 
 
+# How often a wait for checks looks whether its worker is stopping (_poll_pause).
+STOP_LOOK_SECONDS = 1.0
+
+
 async def _poll_pause() -> None:
     """The pause between two reads of a wait for checks. A stopping worker ends the wait at once: the wait has
     heartbeat what it waited, so its next attempt, on the new worker, takes it up there (workflows.RESUMES)."""
-    stopping = asyncio.ensure_future(activity.wait_for_worker_shutdown())
-    pausing = asyncio.ensure_future(asyncio.sleep(CHECKS_POLL_SECONDS))
-    try:
-        await asyncio.wait({stopping, pausing}, return_when=asyncio.FIRST_COMPLETED)
-    finally:
-        for waiting in (stopping, pausing):
-            waiting.cancel()
-    if activity.is_worker_shutdown():
-        raise ApplicationError("Worker is shutting down", type="WorkerShutdown")
+    waited = 0.0
+    while True:
+        if activity.is_worker_shutdown():
+            raise ApplicationError("Worker is shutting down", type="WorkerShutdown")
+        if waited >= CHECKS_POLL_SECONDS:
+            return
+        step = min(STOP_LOOK_SECONDS, CHECKS_POLL_SECONDS - waited)
+        await asyncio.sleep(step)
+        waited += step
 
 
 @activity.defn
