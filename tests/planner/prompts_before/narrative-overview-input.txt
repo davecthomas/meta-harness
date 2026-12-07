@@ -1,0 +1,8 @@
+--- narratives ---
+[
+ {
+  "goal": "Exports",
+  "narrative": "Exports are half done."
+ }
+]
+--- end of narratives ---

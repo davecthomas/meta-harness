@@ -1,0 +1,16 @@
+What is known about the goal is between the first markers, its current statement between the second.
+
+--- facts ---
+{
+ "title": null,
+ "repos": [],
+ "tracker": null,
+ "project": null,
+ "label": null,
+ "issues": []
+}
+--- end of facts ---
+
+--- statement ---
+
+--- end of statement ---

@@ -1,0 +1,4 @@
+$labeled open issues are between the markers.
+
+--- issues ---
+${issues}--- end of issues ---

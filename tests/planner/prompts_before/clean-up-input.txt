@@ -1,0 +1,12 @@
+--- findings ---
+line 1: "robust" (excess vocabulary). Fix: say what it does.
+line 3: "here" (filler).
+--- end of findings ---
+--- candidates ---
+line 1: "short one" (antithesis).
+--- end of candidates ---
+--- text ---
+A short one. This is robust.
+
+Keep $5 here.
+--- end of text ---

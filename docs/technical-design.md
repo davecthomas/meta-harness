@@ -921,8 +921,12 @@ deleted: git keeps its history. The run service's prompts are there. Copies of t
 prompt is `plan-goal.txt`, with a file for each block it holds only sometimes (`planning.PROMPTS`). Decision names
 and fixed strings, such as `plans.GUARD_GAP`, come in as values. `ai.ask` takes a rendered prompt as its system text
 or its prompt, and the call's row in `planner.model_spend` keeps each one's `name@digest` in `prompts`.
-`tests/test_prompts.py` lists the modules that still hold prompt text, and fails one outside the list that asks a
-model with text `prompts.render` did not return.
+Every planner, System health, writing pass and supervisor prompt is there, the planner's voice and the split rule
+included. `tests/test_prompts.py` fails a module that asks a model with text `prompts.render` did not return. Parts
+of a coding run's prompt are still text in code: the review and fix parts in `run_service/activities.py`, the path
+and version rules in `issue_text.py`, and the guidance framing in `run_service/guidance.py`. A prompt's digest covers
+its own file only, and not the smaller prompts put into it as text. The planner and the task service check
+the folder at startup, as the worker does.
 
 ## Goals and planning
 

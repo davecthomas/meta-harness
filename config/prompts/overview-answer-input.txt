@@ -1,0 +1,7 @@
+--- facts ---
+$facts
+--- end of facts ---
+
+--- the operator's question, as a JSON string ---
+$question
+--- end of question ---

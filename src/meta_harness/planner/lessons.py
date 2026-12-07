@@ -27,6 +27,7 @@ from functools import cache
 from typing import Any
 
 from meta_harness import code_hosts
+from meta_harness import prompts
 from meta_harness import acting, ai, db, errors, work
 from meta_harness import outbound
 from meta_harness.outbound import rules as writing_rules
@@ -51,15 +52,6 @@ EVIDENCE_TYPES = "finding_resolved,finding_dismissed,pull_request_checks,operato
 # A task in one of these has ended without its pull request merging: the rules it proposed go back.
 UNMERGED = ("failed", "canceled")
 
-LEARN_SYSTEM = (
-    "You read what reviews and people said about pull requests in one repository, and find the rules the "
-    "repository wants that its AGENTS.md does not say yet. A rule is one short imperative sentence an agent can "
-    "follow on its next change, such as 'Run `ruff format` before finishing'. Say a rule only when two or more "
-    "evidence items from different tasks support it. Say none for one task's quirk, for a rule the AGENTS.md "
-    "already says, for a rule like one listed as removed (a person took those out), and for anything a dismissed "
-    "finding asks for: the repository does not want it. When new evidence supports "
-    "a kept candidate, cite it under that candidate instead of writing it again. Cite evidence by item number."
-)
 LEARN_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
@@ -82,10 +74,6 @@ LEARN_SCHEMA: dict[str, Any] = {
     },
     "required": ["supports", "new"],
 }
-KEEP_SYSTEM = (
-    "You read a repository's AGENTS.md and a list of rules. For each rule, say whether the file still says it, "
-    "in any words. A rule the file says in other words is still said. A rule the file leaves out is not."
-)
 KEEP_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {"said": {"type": "array", "items": {"type": "integer"}}},
@@ -93,7 +81,7 @@ KEEP_SCHEMA: dict[str, Any] = {
 }
 
 # One structured model call: (work, system, prompt, schema) -> the answer's data.
-Ask = Callable[[work.Work, str, str, dict[str, Any]], Awaitable[dict[str, Any]]]
+Ask = Callable[[work.Work, prompts.Prompt, prompts.Prompt, dict[str, Any]], Awaitable[dict[str, Any]]]
 
 
 @cache
@@ -124,7 +112,9 @@ def check_settings() -> None:
             raise RuntimeError(f"{name}: lessons.{key} must be a positive whole number")
 
 
-async def _ask(asking: work.Work, system: str, prompt: str, schema: dict[str, Any]) -> dict[str, Any]:
+async def _ask(
+    asking: work.Work, system: prompts.Prompt, prompt: prompts.Prompt, schema: dict[str, Any]
+) -> dict[str, Any]:
     config = settings()
     answer = await ai.ask(
         asking,
@@ -286,25 +276,31 @@ async def _with_logs(
             item["text"] = f"{name}, whose log ended:\n{log_text.strip()[-chars:]}"
 
 
-def _learn_prompt(guidance: str, rules: list[dict[str, Any]], items: list[dict[str, Any]], chars: int) -> str:
+def _learn_prompt(
+    guidance: str, rules: list[dict[str, Any]], items: list[dict[str, Any]], chars: int
+) -> prompts.Prompt:
+    """What the model reads to learn rules (config/prompts/learn-rules-input.txt): the repository's AGENTS.md,
+    the rules kept and removed so far, and the numbered evidence."""
     kept = [{"id": r["id"], "rule": r["text"]} for r in rules if r["status"] != "removed"]
     removed = [r["text"] for r in rules if r["status"] == "removed"]
     listed = [
         {"item": n, "task": item["task_id"], "kind": item["kind"], "text": item["text"][:chars]}
         for n, item in enumerate(items, start=1)
     ]
-    return "\n".join(
-        [
-            "--- the repository's AGENTS.md ---",
-            guidance.strip() or "(none)",
-            "--- end ---",
-            "Kept candidates and rules:",
-            json.dumps(kept, indent=1),
-            "Removed by a person, never to say again:",
-            json.dumps(removed, indent=1),
-            "Evidence:",
-            json.dumps(listed, indent=1),
-        ]
+    return prompts.render(
+        "learn-rules-input",
+        guidance=guidance.strip() or prompts.render("no-agents-md").text,
+        kept=json.dumps(kept, indent=1),
+        removed=json.dumps(removed, indent=1),
+        evidence=json.dumps(listed, indent=1),
+    )
+
+
+def _keep_prompt(guidance: str, judged: list[dict[str, Any]]) -> prompts.Prompt:
+    """What the model reads to say which rules the AGENTS.md still says (config/prompts/keep-rules-input.txt)."""
+    listed = json.dumps([{"id": r["id"], "rule": r["text"]} for r in judged], indent=1)
+    return prompts.render(
+        "keep-rules-input", guidance=guidance.strip() or prompts.render("no-agents-md").text, rules=listed
     )
 
 
@@ -389,7 +385,9 @@ async def _learn_repo(repo: str, guidance: str, goal_id: str, items: list[dict],
         log.warning("lessons: %s's evidence names no goal to pay for it", repo, extra={"problem": "work"})
         return
     with work.Work.for_goal(goal).run():
-        answer = await ask(work.current(), LEARN_SYSTEM, _learn_prompt(guidance, rules, items, chars), LEARN_SCHEMA)
+        answer = await ask(
+            work.current(), prompts.render("learn-rules"), _learn_prompt(guidance, rules, items, chars), LEARN_SCHEMA
+        )
         # A new rule's words go into the repo's AGENTS.md, where people and agents read them.
         # A rule a person removed is matched by the words the model gave, so that check comes first.
         removed = {r["text"].strip().lower() for r in rules if r["status"] == "removed"}
@@ -447,10 +445,8 @@ async def _check_repo(
     with _session() as conn:
         goal = store.get(conn, goal_id) if goal_id else None
     asking = work.Work.for_goal(goal) if goal else work.Work.for_deployment("checking the rules in a repo's AGENTS.md")
-    listed = json.dumps([{"id": r["id"], "rule": r["text"]} for r in judged], indent=1)
-    prompt = f"--- AGENTS.md ---\n{text.strip() or '(none)'}\n--- end ---\nRules:\n{listed}"
     with asking.run():
-        answer = await ask(work.current(), KEEP_SYSTEM, prompt, KEEP_SCHEMA)
+        answer = await ask(work.current(), prompts.render("keep-rules"), _keep_prompt(text, judged), KEEP_SCHEMA)
     said = {n for n in answer.get("said") or [] if isinstance(n, int)}
     with _session() as conn:
         for rule in judged:

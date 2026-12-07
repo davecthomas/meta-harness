@@ -1,0 +1,3 @@
+Work is too large for one task only when one coding run cannot finish it, or one review cannot check it. The same edit repeated across many files is one change, whatever the file count.
+Split one issue into at most 8 tasks. Fewer is better: each task is a pull request with its own checks and review. A task of a line or two joins the task beside it.
+Where an issue says how its work is divided, such as how many tasks or grouped by what, divide it that way.

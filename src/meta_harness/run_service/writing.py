@@ -41,6 +41,7 @@ from typing import Any
 import httpx
 
 from meta_harness import passes
+from meta_harness import prompts
 from meta_harness import said
 from meta_harness.config import store as config_store
 from meta_harness.run_service.paths import REPO_ROOT
@@ -64,25 +65,6 @@ SECOND_TRY_BY = 30
 # Who reads a text, which decides the skill that cleans it.
 ENGINEER, OPERATOR = "engineer", "operator"
 
-# What the model is told around the skill it runs. The rules for the words are the skill's own file.
-JOB = (
-    "You clean up one text that Muxxy, a software service, is about to show or post for people to read. Run the "
-    "skill below on the text. Skip the skill's report: return only the text as the skill leaves it, whole."
-)
-SCANNED = (
-    "The skill's scan has run, and its report comes before the text. A decided hit is a finding: fix it. "
-    "A candidate is yours to confirm by the skill's own test, then fix or leave. A finding that counts "
-    "a sentence's words quotes the sentence: make it two sentences, or cut a clause, so that no sentence you "
-    "leave has more than 25 words."
-)
-SHORT = "The text is a title or a name: return one line, no longer than it was, with no full stop at its end."
-READER = "The reader runs their work in Muxxy and may be no engineer. Tone: {tone}."
-KEEP = (
-    "Keep the meaning and every fact. Keep every heading, link, code span, code block, number, file path and "
-    "name exactly as it is, and keep the Markdown structure. Keep each line that starts with Paths, Depends on, "
-    "Closes, Fixes or Resolves, and each line under an Acceptance checks heading, exactly as it is. Add "
-    "nothing: no preface and no closing remark."
-)
 REWRITE_SCHEMA = {
     "type": "object",
     "properties": {"text": {"type": "string"}},
@@ -237,12 +219,22 @@ def tone() -> str:
         return voice.DEFAULT["tone"]
 
 
-def system_prompt(reader: str = ENGINEER, short: bool = False) -> str:
-    """What the model that cleans a text is told: its job, what the text must keep, and the skill to run."""
+def system_prompt(reader: str = ENGINEER, short: bool = False) -> prompts.Prompt:
+    """What the model that cleans a text is told (config/prompts/clean-up.txt): its job, what the text must keep,
+    and the skill to run. The rules for the words are the skill's own file."""
     skill = skill_for(reader, short)
-    scanned = skill == settings()["skill"]
-    said = [JOB, *([SCANNED] if scanned else [READER.format(tone=tone())]), *([SHORT] if short else []), KEEP]
-    return f'{" ".join(said)}\n\n<skill name="{skill}">\n{skill_text(skill)}\n</skill>'
+    how = (
+        prompts.render("clean-up-scanned")
+        if skill == settings()["skill"]
+        else prompts.render("clean-up-reader", tone=tone())
+    )
+    return prompts.render(
+        "clean-up",
+        how=how.text,
+        short=" " + prompts.render("clean-up-short").text if short else "",
+        skill=skill,
+        skill_text=skill_text(skill),
+    )
 
 
 def scanner_source() -> str:
@@ -426,22 +418,30 @@ def long_sentences(text: str, hits: list[dict[str, Any]]) -> dict[int, str]:
     return found
 
 
-def _prompt(text: str, hits: list[dict[str, Any]], maybe: list[dict[str, Any]] | None = None) -> str:
-    """What the model is given beside the skill: the scan's report when the skill has one, then the text."""
+def _finding(hit: dict[str, Any], fix: str = "", sentence: str = "") -> str:
+    """One line of the scan's report (config/prompts/clean-up-finding.txt)."""
+    return prompts.render(
+        "clean-up-finding",
+        line=str(hit.get("line")),
+        match=str(hit.get("match")),
+        category=str(hit.get("category_name")),
+        fix=" " + prompts.render("clean-up-finding-fix", fix=fix).text if fix else "",
+        sentence=" " + prompts.render("clean-up-finding-sentence", sentence=sentence).text if sentence else "",
+    ).text
+
+
+def _prompt(text: str, hits: list[dict[str, Any]], maybe: list[dict[str, Any]] | None = None) -> prompts.Prompt:
+    """What the model is given beside the skill (config/prompts/clean-up-input.txt): the scan's report when the
+    skill has one, then the text."""
     sentences = long_sentences(text, hits)
-    lines = []
-    if hits:
-        lines.append("--- findings ---")
-        for place, hit in enumerate(hits):
-            fix = f" Fix: {hit['fix']}." if hit.get("fix") else ""
-            which = f' The sentence: "{sentences[place]}"' if place in sentences else ""
-            lines.append(f'line {hit.get("line")}: "{hit.get("match")}" ({hit.get("category_name")}).{fix}{which}')
-        lines.append("--- end of findings ---")
-    if maybe:
-        lines.append("--- candidates ---")
-        lines += [f'line {hit.get("line")}: "{hit.get("match")}" ({hit.get("category_name")}).' for hit in maybe]
-        lines.append("--- end of candidates ---")
-    return "\n".join([*lines, "--- text ---", text, "--- end of text ---"])
+    found = "\n".join(_finding(hit, hit.get("fix") or "", sentences.get(place, "")) for place, hit in enumerate(hits))
+    doubted = "\n".join(_finding(hit) for hit in maybe or [])
+    return prompts.render(
+        "clean-up-input",
+        findings=prompts.render("clean-up-findings", findings=found).text + "\n" if hits else "",
+        candidates=prompts.render("clean-up-candidates", candidates=doubted).text + "\n" if maybe else "",
+        text=text,
+    )
 
 
 async def rewrite(

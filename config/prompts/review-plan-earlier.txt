@@ -1,0 +1,3 @@
+This is a later round. Your earlier findings are below, each with its id. The plan above was revised
+for them. Say of each in `previous` whether the revision fixed it.
+$findings

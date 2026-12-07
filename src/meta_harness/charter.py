@@ -11,6 +11,8 @@ and the run it reviews are held to the same bar. What it says is decided by a pu
 import logging
 from pathlib import Path
 
+from meta_harness import prompts
+
 log = logging.getLogger(__name__)
 
 CHARTER_PATH = Path(__file__).resolve().parents[2] / "config" / "charter.txt"
@@ -43,7 +45,7 @@ def block() -> str:
         return ""
 
 
-def after(prompt: str) -> str:
-    """A prompt with the charter after it, for a run or a model call that decides something."""
-    charter = block()
-    return f"{prompt}\n\n{charter}" if charter else prompt
+def after(prompt: prompts.Text) -> prompts.Text:
+    """A prompt with the charter after it, for a run or a model call that decides something. A rendered prompt
+    stays one (prompts.then)."""
+    return prompts.then(prompt, block())

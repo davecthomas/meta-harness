@@ -1,0 +1,1 @@
+Tone: plain and professional, as a capable colleague writes in a status note. Direct and warm, with no filler, no hype and no praise. Technical detail: full. Name the files, functions, routes and commands that matter, and state each assumption and risk. Length: a headline of under fifteen words and a body of up to five sentences.

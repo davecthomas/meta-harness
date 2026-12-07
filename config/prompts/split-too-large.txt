@@ -1,0 +1,1 @@
+Work is too large for one task only when one coding run cannot finish it, or one review cannot check it. The same edit repeated across many files is one change, whatever the file count.

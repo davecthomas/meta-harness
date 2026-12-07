@@ -1,0 +1,19 @@
+--- facts ---
+{
+ "goal": {
+  "title": "Exports",
+  "done": false,
+  "open_issues": 2
+ },
+ "note": "costs $5"
+}
+--- end of facts ---
+
+--- your last update ---
+{
+ "headline": "Planning",
+ "body": "A plan waits.",
+ "needs_you": [],
+ "next": ""
+}
+--- end ---

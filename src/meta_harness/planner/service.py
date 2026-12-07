@@ -57,7 +57,7 @@ from meta_harness import inbound
 from meta_harness import passes
 from meta_harness import said
 from meta_harness import fallback, outbound
-from meta_harness import charter
+from meta_harness import charter, prompts
 from meta_harness import said as plain_words
 from meta_harness.outbound import rules as writing_rules
 from meta_harness import acting, auth, db, github_user, outside, overrides, owners, retrying, user_keys
@@ -1065,6 +1065,7 @@ def create_app(
     similar_goals.check_settings()
     writing_rules.check_settings()
     charter.check_settings()
+    prompts.check_settings()
     health_settings.check_settings()
     draft = drafter or drafting.draft_goal
 

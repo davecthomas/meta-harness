@@ -1,0 +1,9 @@
+What is known about the goal is between the first markers, its current statement between the second.
+
+--- facts ---
+$facts
+--- end of facts ---
+
+--- statement ---
+$statement
+--- end of statement ---

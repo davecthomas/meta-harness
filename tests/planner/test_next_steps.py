@@ -2,13 +2,14 @@
 
 import json
 import time
+from dataclasses import replace
 from decimal import Decimal
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import db
+from meta_harness import db, prompts
 from meta_harness.planner import next_steps, planning
 
 from .test_planner import OPERATOR, Events, FakeTasks, _no_title, migrated, registry  # noqa: F401
@@ -40,7 +41,7 @@ class Writer:
     async def __call__(self, system: str, prompt: str):
         if self.fails:
             raise next_steps.NextStepsError("the HTTP Gateway is unreachable")
-        self.calls.append((system, prompt))
+        self.calls.append((system, prompt.text))
         return [dict(step) for step in self.steps], "engine:cheap", "0.003"
 
 
@@ -93,7 +94,7 @@ def test_next_steps_are_written_once_from_the_goals_facts_and_read_from_storage_
     assert all(s["id"] == next_steps.step_id(s["statement"]) and s["why"] for s in shown["steps"])
     assert (shown["budget_usd"], shown["started"], shown["continues"]) == ("40.00", [], None)
     system, prompt = writer.calls[0]
-    assert "what you would do next if you were carrying" in system and "Add exports" in prompt
+    assert "what you would do next if you were carrying" in system.text and "Add exports" in prompt
     assert '"started": []' in prompt
     written = [e[1] for e in events.events if e[0] == "next_steps_written"]
     assert written == [
@@ -197,7 +198,8 @@ async def test_the_model_is_asked_with_a_schema_its_provider_takes_and_no_more_s
 
     monkeypatch.setattr(next_steps.outbound, "prepare", as_written)
 
-    steps, model, cost = await next_steps.write(next_steps.PROMPT, "--- facts ---", httpx.MockTransport(gateway))
+    facts = prompts.render("goal-facts", facts="{}")
+    steps, model, cost = await next_steps.write(next_steps.system(), facts, httpx.MockTransport(gateway))
 
     assert [s["title"] for s in steps] == ["Step 0", "Step 1", "Step 2"] and cost == "0.002"
     assert (
@@ -211,17 +213,20 @@ def test_what_a_goal_left_for_later_is_where_next_steps_come_from_and_a_new_prom
 ):
     """The rebrand goal met its specification, which left the old name on GitHub and Jira and the new web
     addresses for later. The first prompt read "out of scope" as nothing to suggest, and wrote none."""
-    assert "Those are next steps, not reasons to suggest nothing" in next_steps.PROMPT
-    assert "each of the plan's gaps" in next_steps.PROMPT and "out of scope" in next_steps.PROMPT
+    told = next_steps.system().text
+    assert "Those are next steps, not reasons to suggest nothing" in told
+    assert "each of the plan's gaps" in told and "out of scope" in told
     client, events, tasks, writer = world
     goal = _feature(client)
     _read(client, goal["id"])
     assert len(writer.calls) == 1
 
-    monkeypatch.setattr(next_steps, "PROMPT", next_steps.PROMPT + " A change.")
+    first = next_steps.system()
+    monkeypatch.setattr(next_steps, "system", lambda: replace(first, text=first.text + " A change.", digest="changed"))
+    monkeypatch.setattr(next_steps, "_prompt_key", lambda: "changed")
     client.get(f"/v1/goals/{goal['id']}/next-steps", headers=OPERATOR)
     _read(client, goal["id"])
 
     # Once for each prompt, however the reads fall: a read that gathered its facts while the writing ended
     # used to start the same writing again, and pay for it.
-    assert len(writer.calls) == 2 and writer.calls[1][0].endswith("A change.")
+    assert len(writer.calls) == 2 and writer.calls[1][0].text.endswith("A change.")

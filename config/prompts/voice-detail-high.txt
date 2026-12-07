@@ -1,0 +1,1 @@
+Technical detail: full. Name the files, functions, routes and commands that matter, and state each assumption and risk.

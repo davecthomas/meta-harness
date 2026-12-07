@@ -1,0 +1,6 @@
+The issue is between the markers.
+
+--- issue ---
+# CSV route
+xxxxxxxxxx [cut]
+--- end of issue ---

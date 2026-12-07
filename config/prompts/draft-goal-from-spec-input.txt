@@ -1,0 +1,5 @@
+The specification is $name.
+
+--- specification ---
+$specification
+--- end of specification ---
