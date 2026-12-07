@@ -520,9 +520,14 @@ function backBecause(left: Step, first: Step): string {
 // The path with its open wait saying what the task read says now. The path is drawn from the task's events, and a
 // wait's event says why it began: a blocked task whose goal was paused since, or whose blocker closed, would go on
 // saying it is blocked. waits: the status every page shows for the task, and its hold's sentence, as served.
-export function withWait(path: Step[], waits?: { title: string; detail: string } | null): Step[] {
+// A task parked at its pull request keeps its title and says its standing's sentence (waits.parked): its event
+// says how the run ended, and a pull request that conflicts since, or a merge that waits for a time, is said
+// only by the standing.
+export function withWait(path: Step[], waits?: { title: string; detail: string; parked?: string } | null): Step[] {
   const last = path.at(-1);
-  if (!waits?.title || !last || last.end || last.column !== 0) return path;
+  if (!waits || !last || last.end) return path;
+  if (last.kind === "parked" && waits.parked) return [...path.slice(0, -1), { ...last, detail: waits.parked, raw: undefined }];
+  if (!waits.title || last.column !== 0) return path;
   return [...path.slice(0, -1), { ...last, title: waits.title, detail: waits.detail, raw: undefined }];
 }
 

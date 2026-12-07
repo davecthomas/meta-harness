@@ -2050,7 +2050,8 @@ answers 409 when the task has no open pull request, and while GitHub Actions is 
 - a pull request no model could review, at every level
 - unless set aside, a merge refused at its current commit or held for files with authority. For those files, if the
   goal merges by itself, the supervisor first requests a merge once per commit, with a security review.
-- merging with unfixed findings, or when the goal doesn't merge by itself
+- merging with unfixed findings, or when the goal doesn't merge by itself. The ask reads how the pull request
+  stands now: a conflict asks for Resolve and merge, and failed checks say so beside Merge.
 - a canceled task's open pull request. If its goal was canceled too, no one is asked.
 
 ### Limits on tries
@@ -2395,8 +2396,10 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   level, tracker, project and assignee from the System health settings, and is refused while they are off. Its level
   is the setting `level` (`ask`, `standard`, `full` or `yolo`), and it merges by itself at the levels any goal does
   (`store.MERGES_ITSELF`). At `full` and `yolo` a workflow-file change goes to another model's security review, as for
-  any goal. `store.update` refuses its budget and repo (`SYSADMIN_SET`). A fix's pull request merges only in the
-  schedule's off-hours window (`schedule.merge_opens`), whoever asks, and the task API and the run say when it opens.
+  any goal. `store.update` refuses its budget and repo (`SYSADMIN_SET`). Muxxy merges a fix's pull request only in
+  the schedule's off-hours window (`schedule.merge_opens`): its run ends ready and says when (`goal_merge_opens`),
+  and the Task Manager waits (`merge_off_hours`). A conflict is said during the wait and resolved when the merge is
+  due. The wait offers Merge, or Resolve and merge: a person's merge is theirs at any hour, so the task API takes it.
   No API key and no caller may be
   named `system`. A list that names the goal holding an issue names a sysadmin goal as `system` to anyone but a
   sysadmin, and the console says "a System health goal" there.

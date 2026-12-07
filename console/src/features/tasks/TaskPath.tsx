@@ -197,7 +197,7 @@ function readView(): "list" | "diagram" {
 // waits: what the task's open wait says now, as the task read serves it (path.ts withWait).
 // system: the outside system that holds the task, when one does. Its steps then raise no alarm (a step that
 // failed there is drawn as any other) and the summary says what it waits on.
-export function TaskPath(props: { waits?: { title: string; detail: string } | null; system?: string | null; standing?: TaskStanding | null; events: MhEvent[]; checks?: PullChecks | null; usd?: number; pick?: string | null; planner?: boolean; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void; onPickRun?: (runId: string) => void; onOpenTab?: (tab: "checks" | "changes") => void }) {
+export function TaskPath(props: { waits?: { title: string; detail: string; parked?: string } | null; system?: string | null; standing?: TaskStanding | null; events: MhEvent[]; checks?: PullChecks | null; usd?: number; pick?: string | null; planner?: boolean; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void; onPickRun?: (runId: string) => void; onOpenTab?: (tab: "checks" | "changes") => void }) {
   const drawn = withWait(steps(props.events), props.waits);
   const path = props.system ? drawn.map((s) => (s.tone === "bad" ? { ...s, tone: "plain" as const } : s)) : drawn;
   // A link that names a run opens on that run's step.

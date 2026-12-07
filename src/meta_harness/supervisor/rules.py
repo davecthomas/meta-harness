@@ -433,14 +433,24 @@ def decide(facts: Facts) -> Decision:
         # A stop a down system caused waits for that system, at every level of autonomy: no person is asked, the
         # task is not set aside, no move is offered and nothing is retried into the outage.
         return waiting_on(waits, saw=moves.account(facts))
-    if facts.merge_opens and (decision.action == "merge" or decision.kind == "ready"):
-        # A System health fix merges only in off hours, at every level and whoever asks: a merge deploys itself.
+    if facts.merge_opens and decision.owner == "supervisor" and decision.action == "merge":
+        # Muxxy merges a System health fix only in off hours, at every level: a merge deploys itself. Only its
+        # own merge waits. A person's Merge is theirs at any hour, so the wait offers it (moves.OPEN_TO_A_PERSON),
+        # and a goal that leaves merging to a person asks for it as any goal does. A conflict is said while it
+        # waits, and resolved when the merge is due: resolved sooner, the default branch moves under it again.
+        conflict = decision.kind in ("merge_conflict", "review_clean_conflict_resolve")
         return Decision(
             "supervisor",
             "merge_off_hours",
-            f"its review passed, and a System health fix merges only in off hours, which begin at {facts.merge_opens}",
+            (
+                "its pull request conflicts with the default branch, and a System health fix is resolved and merged "
+                if conflict
+                else "its review passed, and a System health fix merges "
+            )
+            + f"only in off hours, which begin at {facts.merge_opens}",
             action="wait",
-            kind="merge_off_hours",
+            kind="merge_off_hours_conflict" if conflict else "merge_off_hours",
+            moves=moves.ranked("merge_off_hours", facts),
             facts={"opens": facts.merge_opens, **_named(facts)},
             saw=moves.account(facts),
         )
@@ -1106,6 +1116,26 @@ def _parked(facts: Facts) -> Decision:
         )
     if (facts.auto_merge and facts.goal in SWEPT) or (facts.merge_asked and facts.goal in RUNNABLE):
         return _to_merge(facts)
+    # Whoever merges it reads how its pull request stands now: a Merge pressed on a conflict is a fix run first.
+    if facts.mergeable == "conflict":
+        return Decision(
+            "operator",
+            "ready",
+            "its review passed, and its pull request conflicts with the default branch now",
+            ask=f"Resolve the conflict in {_pr(facts)} and merge: a fix run resolves it, and it merges once a review "
+            "passes.",
+            kind="ready_conflict",
+            facts=_named(facts),
+        )
+    if facts.mergeable == "checks_failed":
+        return Decision(
+            "operator",
+            "ready",
+            "its review passed, and its pull request's checks have failed since",
+            ask=f"Press Merge to try the merge of {_pr(facts)}. If GitHub refuses it, it says why on the task's page.",
+            kind="ready_checks_failed",
+            facts=_named(facts),
+        )
     return Decision(
         "operator",
         "ready",
@@ -1362,10 +1392,13 @@ RULES: dict[str, Rule] = {
     "security_refused": Rule(("security_refused",), _OP),
     "merge_unreviewed": Rule(("merge_unreviewed",), _OP),
     "ready": Rule(("ready",), _OP),
+    "ready_conflict": Rule(("ready",), _OP),
+    "ready_checks_failed": Rule(("ready",), _OP),
     "merge_blocked": Rule(("merge_blocked",), _OP),
     "merge_wait_stale": Rule(("merge_wait_stale",), _OP),
     "merge_waiting": Rule(("merge_waiting",), _SUP),
     "merge_off_hours": Rule(("merge_off_hours",), _SUP),
+    "merge_off_hours_conflict": Rule(("merge_off_hours",), _SUP),
     "merge_refused": Rule(("merge_refused",), _OP),
     "merge_due": Rule(("merge_due",), _SUP, "merge", "merge_refused_at_head"),
     "merge_tries_used": Rule(("merge_tries_used",), _OP),

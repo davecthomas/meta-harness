@@ -46,11 +46,13 @@ export function offers(task: Pick<Task, "standing">, move: string): boolean {
 
 function movesFor(task: Task): Record<string, Move> {
   const limit = usd(retryLimit(task, false));
+  // A System health fix Muxxy would merge in off hours: a person's merge is theirs at any hour, and deploys then.
+  const deploys = task.standing?.situation === "merge_off_hours" ? " The merge deploys Muxxy when it lands, in work hours." : "";
   return {
     merge: {
       label: "Merge",
       icon: <IconGitMerge size={14} />,
-      asks: { title: "Merge the pull request?", says: "The review passed. The pull request merges once its checks pass on the latest code of the branch it merges into." },
+      asks: { title: "Merge the pull request?", says: `The review passed. The pull request merges once its checks pass on the latest code of the branch it merges into.${deploys}` },
       run: (t) => api.mergeTask(t.id),
     },
     resolve_and_merge: {
@@ -58,7 +60,7 @@ function movesFor(task: Task): Record<string, Move> {
       icon: <IconGitMerge size={14} />,
       asks: {
         title: "Resolve the conflict and merge?",
-        says: `Muxxy first runs a fix to resolve the conflict with the branch the pull request merges into. Then it runs the checks and a new review, and the pull request merges once that review is clean. The task can spend up to ${limit}.`,
+        says: `Muxxy first runs a fix to resolve the conflict with the branch the pull request merges into. Then it runs the checks and a new review, and the pull request merges once that review is clean. The task can spend up to ${limit}.${deploys}`,
       },
       run: (t) => api.mergeTask(t.id),
     },

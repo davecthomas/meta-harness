@@ -2574,6 +2574,25 @@ async def goal_auto_merge(goal_id: str) -> bool:
     return bool(goal.get("auto_merge"))
 
 
+@activity.defn
+async def goal_merge_opens(goal_id: str) -> str:
+    """When Muxxy merges this goal's clean pull request, as a sentence says it (7 PM Chicago time), for a goal that
+    merges by itself and waits for off hours; "" for every other goal. A run that ends ready says which of the
+    two it is: a merge that waits for off hours is Muxxy's, and nothing is asked of a person."""
+    planner = clients.planner(strict=True)
+    try:
+        goal = await asyncio.to_thread(lambda: planner.get(goal_id))
+    except Exception as err:  # noqa: BLE001 - an unreachable planner is retried by the activity's policy
+        raise ApplicationError(
+            f"could not read goal {goal_id} from the planner: {err}", type="PlannerUnavailable"
+        ) from err
+    from meta_harness.health import schedule as health_schedule
+
+    if not goal.get("auto_merge"):
+        return ""
+    return await asyncio.to_thread(health_schedule.merge_opens, goal)
+
+
 # Paths whose changes run with the control plane's own authority once merged: CI workflows run with the repo's
 # secrets, and a deploy applies its Terraform as the project's owner and its scripts as root on the VM. A pull
 # request that changes one is never merged on its review alone. At Chill and Standard an operator asks for the
