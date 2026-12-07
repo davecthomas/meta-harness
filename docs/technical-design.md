@@ -733,6 +733,11 @@ it goes on without a person, and which known problems it must prevent.
     sentence, is never set aside, and none of its tries or clocks run until the system is back. Then it is tried
     once more, which is none of its tries. What only a person can give is the opposite case: a GitHub connection,
     a model key or the GitHub App's access is asked of that person at every level, with a button to the fix.
+13. **A deploy disrupts no work.** Muxxy deploys itself on every merge while people's goals run. No task, run,
+    review, plan, sweep, model call or request fails, restarts or loses progress because of a deploy. Old and new
+    code run side by side while the services restart, so a change removes nothing the old code still reads until a
+    later pull request. A problem a deploy causes is never a defect and asks nobody
+    ([Deploys disrupt no work](specs/deploys-disrupt-no-work.md)).
 
 `tests/test_principles.py` holds principles 1, 4, 5, 6, 9, 10 and 12 over every situation, read from the code. It
 walks every combination of a task's facts, then changes each fact from each distinct decision until no change
