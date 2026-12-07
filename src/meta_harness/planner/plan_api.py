@@ -12,6 +12,7 @@ Registered by the planner service's create_app, which hands over what the routes
 """
 
 from meta_harness import errors
+from meta_harness import passes
 import asyncio
 import logging
 from decimal import Decimal
@@ -270,8 +271,9 @@ def register(
         for it and then says the planner is still working: the collecting goes on, and the page asks again."""
         goal = load(goal_id)
         if goal["status"] == "planning" and goal.get("plan_task_id"):
-            collecting = asyncio.create_task(
-                planning.collect(goal, tasks, events, sizer=sizer, issues_of=issues_of, complete_of=complete_of)
+            collecting = passes.awaited(
+                "plan collecting",
+                planning.collect(goal, tasks, events, sizer=sizer, issues_of=issues_of, complete_of=complete_of),
             )
             pending.add(collecting)
             collecting.add_done_callback(_collected)
@@ -519,7 +521,7 @@ def register(
                 "this plan is being approved already: its tasks are being created now, and the goal's page "
                 "shows each as it appears. Nothing more is needed"
             )
-        renewing = asyncio.create_task(alive())
+        renewing = passes.once("plan approval claim", alive())
         # Recorded, so every page showing the goal reads it again now: an approval runs for minutes, and a
         # page told nothing kept offering Approve all that time.
         events.emit("plan_approval_started", {"goal_id": goal_id}, actor=who, tags={"goal_id": goal_id})

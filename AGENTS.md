@@ -89,11 +89,11 @@ is. Its Classes section lists the main classes.
 - Who a piece of work is for, who pays for it and who it acts as on the code host are said with a `Work`
   (`src/meta_harness/work.py`): `Work.from_request`, `Work.for_goal`, `Work.for_task`, `Work.as_user` or
   `Work.for_deployment`, then `run()`. Nothing else sets those values; `tests/test_work.py` fails code that does.
-- Background work is started with `passes.every` (a service's repeating work) or `passes.once` (work behind a
-  request), and a part of a turn that must not stop the rest runs in `passes.part` (`src/meta_harness/passes.py`).
-  Each is named, runs as the deployment's own work or the request's, and a failure is recorded and logged under
-  its name. No service writes its own loop or calls `asyncio.create_task`; `tests/test_passes.py` lists the files
-  still to move, and the list only shrinks.
+- Background work is started with `passes.every` (a service's repeating work), `passes.once` (work behind a
+  request) or `passes.awaited` (work whose answer the caller waits for), and a part of a turn that must not stop
+  the rest runs in `passes.part` (`src/meta_harness/passes.py`). Each is named, runs as the deployment's own work
+  or the request's, and a failure is recorded under its name. No service writes its own loop or calls
+  `asyncio.create_task`: `tests/test_passes.py` fails one that does.
 - A route returns data or raises an error of the family; `inbound.found(row, what)` raises the one for a row that
   is not there (`src/meta_harness/inbound.py`). New code builds no `HTTPException`; `tests/test_inbound.py` holds
   how many each file still builds, and a count only goes down.

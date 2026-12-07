@@ -51,6 +51,7 @@ from meta_harness.run_service.shared import (
     workflow_id_for,
 )
 from meta_harness.run_service.workflows import RunTask
+from meta_harness import passes
 from meta_harness import environment
 
 UI_URL = environment.TEMPORAL_UI_URL()
@@ -96,7 +97,7 @@ async def main(args: argparse.Namespace) -> int:
 
     follow: asyncio.Task | None = None
     if args.follow:
-        follow = asyncio.create_task(harness_client.follow_task(handle, f"[{args.ref}]"))
+        follow = passes.once("task follow", harness_client.follow_task(handle, f"[{args.ref}]"))
 
     try:
         result: RunTaskResult = await handle.result()

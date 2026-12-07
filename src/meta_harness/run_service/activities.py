@@ -80,6 +80,7 @@ from meta_harness.run_service import (
 from meta_harness.run_service.prompt_activities import loop_template
 from meta_harness.planner.tracker import task_text
 from meta_harness.tasks import workflow_changes
+from meta_harness import passes
 from meta_harness import work
 from meta_harness import clients
 from meta_harness import issue_text
@@ -345,7 +346,7 @@ async def _beating(progress: dict[str, Any], work: Awaitable[Any]) -> Any:
             await asyncio.sleep(SETUP_HEARTBEAT_SECONDS)
             activity.heartbeat(progress)
 
-    beating = asyncio.create_task(beat())
+    beating = passes.once("activity heartbeat", beat())
     try:
         return await work
     finally:
@@ -408,7 +409,9 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
             heartbeats = 1
             # Watches the services the run was given. When one stops, the run is stopped: its agent is not
             # told its database is gone, and went on paying for turns against nothing (2026-11-29).
-            watching = asyncio.create_task(_watch_services(client, tag, run_id, sandbox.services_for(profile)))
+            watching = passes.awaited(
+                "service watch", _watch_services(client, tag, run_id, sandbox.services_for(profile))
+            )
             try:
                 async for event in harness_client.events_after(client, progress["last_event_id"]):
                     progress["last_event_id"] = event["id"]

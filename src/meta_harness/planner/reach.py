@@ -20,7 +20,7 @@ from typing import Any
 import httpx
 from fastapi import Depends, FastAPI, Query
 
-from meta_harness import fallback, github_user
+from meta_harness import fallback, github_user, passes
 from meta_harness.planner import github_api
 
 SETTING = "MH_REACHABLE_REPOS_SECONDS"
@@ -135,14 +135,11 @@ async def accounts(identity: str, transport: httpx.AsyncBaseTransport | None = N
         return {**await reachable(identity, False, transport), "repos": []}
     if identity not in _reading:
         _reading.add(identity)
-        task = asyncio.create_task(_read_behind(identity, transport))
-        _tasks.add(task)
-        task.add_done_callback(_tasks.discard)
+        passes.once("reachable repos", _read_behind(identity, transport))
     chosen = await asyncio.to_thread(github_api.owners_of, identity)
     return {"repos": [], "owners": kept, "chosen": chosen, "age_seconds": None, "stale": False, "why": None}
 
 
-_tasks: set[asyncio.Task] = set()
 # How old a held list may be and still be answered from while it is read again: past this, the read is waited for.
 OFFER_STALE_SECONDS = 24 * 3600.0
 
@@ -166,9 +163,7 @@ async def offered(identity: str, transport: httpx.AsyncBaseTransport | None = No
         return await reachable(identity, False, transport)
     if age >= hold_seconds() and identity not in _reading:
         _reading.add(identity)
-        task = asyncio.create_task(_read_behind(identity, transport))
-        _tasks.add(task)
-        task.add_done_callback(_tasks.discard)
+        passes.once("reachable repos", _read_behind(identity, transport))
     return _answer(identity, held, False, None)
 
 

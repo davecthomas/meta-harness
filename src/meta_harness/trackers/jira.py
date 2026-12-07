@@ -44,6 +44,7 @@ from typing import Any
 
 import httpx
 
+from meta_harness import passes
 from meta_harness import outbound
 from meta_harness import retrying
 from meta_harness.issue_text import acceptance_checks, issue_paths
@@ -459,7 +460,7 @@ class JiraTracker:
         search = self._open.get(label)
         if search is None:
             also = "" if label is None else f" AND labels = {_quoted(label)}"
-            search = self._open[label] = asyncio.ensure_future(self._search(also))
+            search = self._open[label] = passes.awaited("Jira open issues", self._search(also))
         try:
             return self._for_repo(await search, repo)
         except BaseException:
@@ -507,7 +508,7 @@ class JiraTracker:
                     finally:
                         under_way.pop(key, None)
 
-                under_way[key] = asyncio.ensure_future(refresh())
+                under_way[key] = passes.once("Jira listing refresh", refresh())
         return Listing(kept, max(0.0, time.monotonic() - at), shared.failed.get(key, ""))
 
     def _keep(self, key: tuple[str, str, str], found: tuple[Listed, ...]) -> None:

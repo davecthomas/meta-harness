@@ -14,6 +14,7 @@ before it. Only issues the caller may pick are read: a GitHub issue of a repo th
 the goal's project (the tracker's repo_of).
 """
 
+from meta_harness import passes
 from meta_harness import errors
 import asyncio
 import logging
@@ -165,7 +166,7 @@ def register(
 
         if (before := searching.get(who)) and not before.done():
             before.cancel()
-        task = searching[who] = asyncio.ensure_future(run())
+        task = searching[who] = passes.awaited("issue search", run())
         try:
             done, _ = await asyncio.wait({task}, timeout=SEARCH_SECONDS)
         finally:
