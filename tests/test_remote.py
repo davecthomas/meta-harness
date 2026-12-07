@@ -20,7 +20,6 @@ NOT_MOVED = {
     "github_user.py",
     "run_service/code_host.py",
     "run_service/sandbox.py",
-    "trackers/jira.py",
 }
 
 

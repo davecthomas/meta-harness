@@ -34,6 +34,7 @@ why. A check that cannot reach Jira says nothing and is tried again at the next 
 """
 
 import asyncio
+import json
 import logging
 import re
 import time
@@ -46,7 +47,7 @@ import httpx
 
 from meta_harness import passes
 from meta_harness import outbound
-from meta_harness import retrying
+from meta_harness import remote
 from meta_harness.issue_text import acceptance_checks, issue_paths
 from meta_harness.trackers.base import (
     CLOSED_DONE,
@@ -94,12 +95,6 @@ SEARCH_WORDS = 8
 PAGES_AT_ONCE = 4
 # The goal setting that names the issue a plan's issues are created under: one of `choices("parent")`, by ref.
 PARENT = "parent"
-TIMEOUT_SECONDS = 30.0
-CONNECT_SECONDS = 10.0
-# Reused for every call. All of Jira is one address, and the VM reaches it through Cloud NAT, which has a limited
-# number of ports for one destination and holds each for a while after its connection closes: a connection per
-# call, and a labels read is one call per hundred issues, runs them out, and new connections then time out.
-CONNECTIONS = httpx.Limits(max_connections=10, max_keepalive_connections=5, keepalive_expiry=60.0)
 # "Depends on: PROJ-12, PROJ-13" lines in a description, beside the issue's own "is blocked by" links.
 DEPENDS_LINE = re.compile(r"^\s*depends on:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
 DEPENDS_KEY = re.compile(r"\b[A-Z][A-Z0-9_]+-\d+\b")
@@ -178,18 +173,14 @@ class Connections:
         self.refreshing: weakref.WeakKeyDictionary[
             asyncio.AbstractEventLoop, dict[tuple[str, str, str], asyncio.Task]
         ] = weakref.WeakKeyDictionary()
-        self.clients: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = (
-            weakref.WeakKeyDictionary()
-        )
+        self.clients: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, remote.Remote] = weakref.WeakKeyDictionary()
 
-    def client(self, transport: httpx.AsyncBaseTransport | None) -> httpx.AsyncClient:
+    def client(self, transport: httpx.AsyncBaseTransport | None) -> remote.Remote:
+        """Jira, on connections reused for every call of this event loop: a connection per call, and a labels
+        read is one call per hundred issues, runs the VM out of ports to Jira's one address."""
         loop = asyncio.get_running_loop()
         if loop not in self.clients:
-            self.clients[loop] = httpx.AsyncClient(
-                timeout=httpx.Timeout(TIMEOUT_SECONDS, connect=CONNECT_SECONDS),
-                limits=CONNECTIONS,
-                transport=retrying.async_transport(transport, safe=_only_reads),
-            )
+            self.clients[loop] = remote.connect("jira", transport=transport, repeat=_only_reads)
         return self.clients[loop]
 
 
@@ -395,35 +386,35 @@ class JiraTracker:
                 retryable=False,
             )
         try:
-            response = await self.connections.client(self.transport).request(
+            data = await self.connections.client(self.transport).call(
                 method, f"{site.site}/rest/api/2{path}", auth=(self.email, self.token), **kwargs
             )
-        except httpx.HTTPError as err:
+        except remote.Unreachable as err:
+            cause = err.__cause__
             log.warning(
                 "Jira did not answer %s %s (%s: %s)",
                 method,
                 path,
-                type(err).__name__,
-                err or "no reply",
+                type(cause).__name__,
+                cause or "no reply",
                 extra={"problem": "outside"},
             )
             raise TrackerError(
                 "Jira did not answer after several tries, so the request may or may not have gone through. "
                 "Check in Jira before you try again; Admin, Logs shows each attempt.",
             ) from err
-        if response.status_code >= 400:
+        except remote.Refused as err:
             hint = {
                 401: " Check MH_JIRA_EMAIL and MH_JIRA_TOKEN: the token may have expired or been revoked.",
                 403: " The Jira account needs that permission in the project.",
                 404: " The issue or project may not exist, or the Jira account may not see it.",
-            }.get(response.status_code, "")
-            retryable = response.status_code >= 500 or response.status_code == 429
+            }.get(err.status, "")
             raise TrackerError(
-                f"Jira refused the request ({response.status_code}): {_why(response)}.{hint}",
-                retryable=retryable,
-                status=response.status_code,
-            )
-        return response.json() if response.content else {}
+                f"Jira refused the request ({err.status}): {_why(err.body)}.{hint}",
+                retryable=err.status >= 500 or err.status == 429,
+                status=err.status,
+            ) from err
+        return {} if data is None else data
 
     def _issue(self, data: dict[str, Any]) -> Issue:
         fields = data["fields"]
@@ -1060,12 +1051,14 @@ def _quoted(text: str) -> str:
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def _why(response: httpx.Response) -> str:
+def _why(text: str) -> str:
     """What Jira said was wrong, from its error body."""
     try:
-        body = response.json()
+        body = json.loads(text)
     except ValueError:
-        return capped(response.text or "no reason given")
+        body = None
+    if not isinstance(body, dict):
+        return capped(text or "no reason given")
     said = list(body.get("errorMessages") or []) + [f"{k}: {v}" for k, v in (body.get("errors") or {}).items()]
     return capped("; ".join(said) or body.get("message") or "no reason given")
 

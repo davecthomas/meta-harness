@@ -32,13 +32,32 @@ class System:
     says: str
     timeout: float = 30.0
     policy: retrying.Policy = retrying.DEFAULT
+    # How long connecting may take, when that is shorter than a call, and how many connections are kept.
+    connect: float | None = None
+    limits: httpx.Limits | None = None
+
+    def client_options(self, timeout: float | None) -> dict[str, Any]:
+        """The timeout and connection limits of a client for this system."""
+        options: dict[str, Any] = {"timeout": httpx.Timeout(timeout or self.timeout, connect=self.connect)}
+        if self.connect is None:
+            options["timeout"] = timeout or self.timeout
+        if self.limits is not None:
+            options["limits"] = self.limits
+        return options
 
 
 SYSTEMS: dict[str, System] = {
     "gateway": System("the HTTP Gateway", 60.0),
     "github": System("GitHub", 30.0),
     "github status": System("GitHub's status page", 10.0, retrying.QUICK),
-    "jira": System("Jira", 30.0),
+    # All of Jira is one address, and the VM reaches it through Cloud NAT, which has a limited number of ports
+    # for one destination and holds each for a while after its connection closes: connections are kept and few.
+    "jira": System(
+        "Jira",
+        30.0,
+        connect=10.0,
+        limits=httpx.Limits(max_connections=10, max_keepalive_connections=5, keepalive_expiry=60.0),
+    ),
     "google cloud": System("Google Cloud", 30.0),
     "model provider": System("the model provider", 15.0),
     "tasks": System("Muxxy's task service", 30.0, retrying.THROUGH_RESTART),
@@ -58,12 +77,13 @@ class Unreachable(errors.OutsideError):
 
 
 class Refused(errors.OutsideError):
-    """The system answered with a failure. `status` and `detail` are its answer, for a caller that reads them."""
+    """The system answered with a failure. `status` and `detail` are its answer, for a caller that reads them,
+    and `body` is the whole answer as text, for a system that says why in a form of its own."""
 
     retried = False
 
-    def __init__(self, system: str, where: str, status: int, detail: str) -> None:
-        self.system, self.where, self.status, self.detail = system, where, status, detail
+    def __init__(self, system: str, where: str, status: int, detail: str, body: str = "") -> None:
+        self.system, self.where, self.status, self.detail, self.body = system, where, status, detail, body
         told = f": {said.capped(detail)}" if detail else ""
         super().__init__(f"{SYSTEMS[system].says} answered {status}{told}")
 
@@ -96,7 +116,7 @@ def _quiet(timeout: httpx.Timeout, quiet: float) -> httpx.Timeout:
 def _data(system: str, response: httpx.Response) -> Any:
     where = f"{response.request.method} {response.request.url.path}"
     if response.status_code >= 400:
-        raise Refused(system, where, response.status_code, _detail(response))
+        raise Refused(system, where, response.status_code, _detail(response), response.text)
     if response.status_code == 204 or not response.content:
         return None
     try:
@@ -264,7 +284,7 @@ def connect(
         transport=retrying.async_transport(transport, policy or row.policy, repeat or retrying.never),
         base_url=base_url.rstrip("/"),
         headers=auth or {},
-        timeout=timeout or row.timeout,
+        **row.client_options(timeout),
     )
     return Remote(system, http)
 
@@ -285,6 +305,6 @@ def connect_sync(
         transport=retrying.transport(transport, policy or row.policy, repeat or retrying.never),
         base_url=base_url.rstrip("/"),
         headers=auth or {},
-        timeout=timeout or row.timeout,
+        **row.client_options(timeout),
     )
     return SyncRemote(system, http)
