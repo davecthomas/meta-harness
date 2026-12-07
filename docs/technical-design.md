@@ -564,6 +564,12 @@ settings. It is built with React and TypeScript, and the edge serves it.
 **What it adds.** One list, `GET /v1/needs`, says what needs the operator, and each item has an action. Live events keep
 pages up to date. The console uses the REST API that other callers use.
 
+**Live region.** The app shell draws one polite live region (`console/src/components/Announcer.tsx`, `role="status"`).
+It compares each reading of the needs list (`features/overview/needsYou.ts`), the tasks and the goals (`useData`, read
+again on the work stream's change signal) with the last. It says a new need by its `what`, a task that ended by its status
+label (`components/status.ts`) and a goal that was met. The first reading after sign-in says nothing. It decides nothing
+about needs and has no timer.
+
 **Connections.** Every request goes through the edge. The browser never connects to Temporal, Postgres, a tracker or a
 sandbox, and holds no service key.
 
