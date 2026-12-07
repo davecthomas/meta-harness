@@ -1339,7 +1339,8 @@ accept a new key before it replaces an old one.
 - Every model call to the gateway names who pays: a goal's owner (`work.Work.for_goal`), the console user asking,
   or the deployment (`work.Work.for_deployment`, or a service's own request). `user_keys.stamp` refuses a call that names
   nobody (`NoPayer`), so a path that forgets the owner fails instead of billing the deployment.
-- One `Work` (`work.py`) says who a piece of work is for, who pays for it and who it acts as on the code host. Only
+- One `Work` (`work.py`) says who a piece of work is for, who pays for it and who it acts as on the code host. The
+  code host (`code_hosts/`) reads whose access to use from `Work.acts_as` and from nothing else. Only
   `Work.from_request`, `Work.for_goal`, `Work.for_task` (in an activity), `Work.as_user` and
   `Work.for_deployment(reason)` make one. `work.run()` is the only code that sets those values, and
   `tests/test_work.py` fails code that sets them another way. A workflow holds ids, never a `Work`.
@@ -1591,7 +1592,7 @@ or use those secrets after a merge. Renaming one counts as changing it (`OPERATO
 | A held path (`HELD_PATHS`) | Merge | Only an operator's Merge can merge it. | A security review must pass, unless an operator uses Merge. |
 
 **Held paths.** `HELD_PATHS` in `run_service/activities.py` names each path and the control it holds: `.github/`,
-`deploy/`, `versioning.py`, the files that define the gate (`activities.py`, `code_host.py`, `security_review.py` and
+`deploy/`, `versioning.py`, the files that define the gate (`activities.py`, `code_hosts/`, `security_review.py` and
 its prompt, `workflow_changes.py`), the sandbox, `images/`, the egress proxy and its allow list, and `config/`. It
 also names the code that decides merging, approval, autonomy and spending: `run_service/workflows.py`,
 `tasks/service.py`, `owners.py`, `auth.py`, `supervisor/rules.py`, `supervisor/remedies/raise_limit.py` and
@@ -1602,7 +1603,7 @@ An operator's Merge doesn't replace the approval before a push. A Task Manager r
 The push and merge check the approval themselves. For a security review, they also check the current autonomy level.
 
 **Workflow files.** A digest covers the path, mode and contents of every workflow file changed since the branch left
-the base. A new digest needs a new approval. Changes over 100,000 characters are refused. `code_host.workflow_change`
+the base. A new digest needs a new approval. Changes over 100,000 characters are refused. `code_hosts.workflow_change`
 shows every file as text. `tasks/workflow_changes.py` makes hidden characters visible. Local repos run no workflows,
 so they need no approval before a push.
 
@@ -1656,14 +1657,14 @@ request makes the fix, in a new clone.
   five minutes, the review can start (`wait_checks`). While GitHub has workflows it hasn't started, the task's page
   says it waits for GitHub to start the checks, and shows no total.
 - **Required checks:** the base branch's required checks come from its protection and rulesets
-  (`code_host.required_checks`). A required check with no run on the head isn't a pass: `checks_state` says
+  (`GitHub.required_checks`). A required check with no run on the head isn't a pass: `checks_state` says
   `missing`. `wait_checks` waits up to 15 minutes for one to start.
 - **Fix prompts:** a fix run's prompt (`fix-v4`) lists the pull request's earlier rounds: what each asked for and
   what its fix run said it changed (`run_service/earlier_rounds.py`). It keeps those changes. A start over's first
   run (`repo-task-v5`) is told what ended the last try: the last review's findings, and the files a security review
   refused, which it leaves unchanged unless the task needs them. Both blocks are data between random markers.
 - **Check logs:** for a failed check that a GitHub Actions job ran, a fix run's prompt holds that job's log up to
-  its last error line, cut to 4,000 characters, for at most five checks (`code_host.failed_job_log`,
+  its last error line, cut to 4,000 characters, for at most five checks (`GitHub.failed_job_log`,
   `activities._failed_checks`). The log is data between markers. A check with no log keeps its summary.
 - **Tests in a run:** a task's run tests the files it changed and each acceptance check. The repo's own checks run
   the whole suite on the pull request (`repo-task-v5`).
@@ -1729,7 +1730,7 @@ Failures already on the base shouldn't count against a pull request. Muxxy finds
   only on the base's newest commit, because an older deploy could replace newer code. One row per commit prevents
   duplicate reruns (`run_service/base_repair.py`).
 - **Dependabot:** its update jobs never count as checks, on any commit. Muxxy knows them by the event and workflow
-  path in GitHub's record of the run. If it can't read that record, the check counts (`code_host._dependabots`). A
+  path in GitHub's record of the run. If it can't read that record, the check counts (`GitHub._dependabots`). A
   fix must quote the output that shows the cause. A guess blocks its merge (`base_fix.body`).
 - **After a fix:** once no code-host check fails, a comment on its issue says whether the checks it was for passed. A
   check that didn't run leaves the fix unconfirmed (`base_fix.confirmed`).
@@ -2717,8 +2718,8 @@ checks in a sandbox. If a check fails only there, fix the sandbox or image.
 The diagram shows the central base classes and protocols, and the tables list Muxxy's other classes and the records
 they pass. Both leave out:
 
-- code written as modules of functions: FastAPI services (`create_app`), Temporal activities, the code host
-  (`run_service/code_host.py`) and the database stores;
+- code written as modules of functions: FastAPI services (`create_app`), Temporal activities and the database
+  stores;
 - API request models (`BaseModel`), exceptions and log formatters;
 - protocols that only type an argument, though Parent names the ones a class meets;
 - helpers private to one module, except `_Loop`, and fakes used in tests.
@@ -2727,6 +2728,8 @@ they pass. Both leave out:
 
 ### Base classes
 
+- **`CodeHost`** (`code_hosts/base.py`) is the interface to the code host: repos, branches, pull requests, checks,
+  merges and workflow files. `GitHub` is its one adapter, and `code_hosts.of(work)` gives it for a piece of work.
 - **`Tracker`** is the interface to one issue tracker. Each adapter implements it, and Muxxy picks the adapter by goal
   or issue. `MakesEpics` and `ListsPeople` are optional. `WithOwn` combines a goal's tracker with Muxxy's own and
   forwards other calls, such as `people()`, to the goal's tracker.
@@ -2808,6 +2811,19 @@ name used more than once in the code has its module beside it.
 | `Reporter` | `logging.Handler` | Sends reportable log records as `service_problem` events. |
 | `RetryTransport` | `httpx.BaseTransport` | Retries transient failures of synchronous HTTP clients. |
 | `Settings` | none (dataclass) | Holds the GitHub user connection's client credentials and token key. |
+
+#### `code_hosts`
+
+| Class | Parent | Purpose |
+|---|---|---|
+| `CheckRun` | none (dataclass) | Describes one check run on the code host. |
+| `ChecksState` | none (dataclass) | Summarizes a commit's checks and names those that failed. |
+| `GitHub` | none; meets `CodeHost` | Calls GitHub for one piece of work, with the access its `Work` acts as. |
+| `Published` | none (dataclass) | Returns the branch, commit, files and pull request `publish` made. |
+| `PullRequest` | none (dataclass) | Describes a pull request's state and commits. |
+| `Release` | none (dataclass) | Describes a repo's published release: its tag, page and time. |
+| `Ticket` | none (dataclass) | Holds an issue's text and checks, read for a task. |
+| `WorkflowChange` | none (dataclass) | Identifies an exact change to workflow files by digest. |
 
 #### `config`
 
@@ -2895,10 +2911,8 @@ name used more than once in the code has its module beside it.
 | `BaseRequest` | none (dataclass) | Asks to bring base commits into a pull request's branch. |
 | `BudgetHold` | none (dataclass) | Marks a running task as waiting on an operator, or not. |
 | `Candidate` | none (dataclass) | Pairs a harness profile with a model for a run. |
-| `CheckRun` | none (dataclass) | Describes one check run on the code host. |
 | `ChecksRequest` | none (dataclass) | Asks for the checks on a commit. |
 | `ChecksResult` | none (dataclass) | Reports how a commit's checks ended, or that they're pending. |
-| `ChecksState` | none (dataclass) | Summarizes a commit's checks and names those that failed. |
 | `CleanupResult` | none (dataclass) | Reports a run's grant spend after its cleanup. |
 | `CommentRequest` | none (dataclass) | Asks to comment on a task's pull request. |
 | `DeliverRequest` | none (dataclass) | Carries an operator's message to a run. |
@@ -2916,12 +2930,9 @@ name used more than once in the code has its module beside it.
 | `PostReviewRequest` | none (dataclass) | Asks to post a review on a pull request. |
 | `PreparedRun` | none (dataclass) | Returns a task's prompt and any pinned candidates. |
 | `Provenance` | none (dataclass) | Identifies where an outbound post came from. |
-| `Published` | none (dataclass) | Returns the branch, commit, files and pull request `code_host.publish` made. |
 | `PublishedRecord` | none (dataclass) | Records a task's published branch and pull request. |
 | `PublishRequest` | none (dataclass) | Asks the publish activity to publish a run's work. |
 | `PublishResult` | none (dataclass) | Returns the publish activity's branch and pull request. |
-| `PullRequest` | none (dataclass) | Describes a pull request's state and commits. |
-| `Release` | none (dataclass) | Describes a repo's published release: its tag, page and time. |
 | `Resources` | none (dataclass) | Limits the resources of one per-run sandbox. |
 | `RestartRequest` | none (dataclass) | Names the pull request and branch to close before starting over. |
 | `ResumeState` | none (dataclass) | Gives a requeued task its pull request and earlier runs. |
@@ -2942,9 +2953,7 @@ name used more than once in the code has its module beside it.
 | `TaskOrigin` | none (dataclass) | Identifies a task's goal, issue and parent task. |
 | `TaskSpec` | none (dataclass) | Gives `RunTask` a task from the task service. |
 | `TaskStatusRequest` | none (dataclass) | Asks to set a task's status, reason and pull request. |
-| `Ticket` | none (dataclass) | Holds an issue's text and checks, read for a task. |
 | `Verdict` | none (dataclass) | Holds a kept security review's result, findings and reviewer. |
-| `WorkflowChange` | none (dataclass) | Identifies an exact change to workflow files by digest. |
 
 #### `scheduler`
 

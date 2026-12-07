@@ -5,6 +5,7 @@ import base64
 import pytest
 from fastapi.testclient import TestClient
 
+from meta_harness import code_hosts
 from meta_harness.github_app import GitHubAppError
 
 from .test_planner import OPERATOR, REPO, Events, FakeTasks, FakeTracker, _no_title, migrated, registry  # noqa: F401
@@ -48,10 +49,11 @@ class Apps:
 
 
 @pytest.fixture
-def world():
+def world(monkeypatch):
     from meta_harness.planner.service import create_app
 
     apps = Apps()
+    monkeypatch.setattr(code_hosts.github, "apps", lambda: apps)
     app = create_app(
         Events(), FakeTracker(), FakeTasks(), operator_keys={"op-key": "dave"}, service_keys={}, sweep_seconds=0,
         titler=_no_title, apps=apps,

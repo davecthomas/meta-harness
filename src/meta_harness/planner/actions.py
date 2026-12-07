@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 from meta_harness import github_user, outside
 from meta_harness import said as plain_words
 from meta_harness.planner import aside, plans, ready, splits, yolo
-from meta_harness.run_service import code_host
+from meta_harness import code_hosts
 from meta_harness.supervisor import failures, moves
 from meta_harness.supervisor.goals import COUNTS_AS
 
@@ -719,7 +719,7 @@ def for_new_goal(paths: dict[str, list[str]], missing: list[str], who: str) -> l
     starts, as `for_scopes` does for a saved goal: one need, naming those issues. None when the scope is there."""
     if github_user.WORKFLOW_SCOPE not in missing:
         return []
-    prefix = f"{code_host.WORKFLOWS_DIR}/"
+    prefix = f"{code_hosts.WORKFLOWS_DIR}/"
     held = [ref for ref, found in paths.items() if any(p.strip().removeprefix("./").startswith(prefix) for p in found)]
     if not held:
         return []

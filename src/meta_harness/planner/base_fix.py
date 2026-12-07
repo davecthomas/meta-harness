@@ -34,7 +34,8 @@ from meta_harness.planner import aside, store
 from meta_harness.said import capped
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.run_service import base_repair, provenance
-from meta_harness.run_service.code_host import CheckRun, CodeHostError, check_runs
+from meta_harness import code_hosts
+from meta_harness.code_hosts import CheckRun, CodeHostError
 from meta_harness.trackers.base import TrackerError
 from meta_harness import work
 
@@ -429,7 +430,7 @@ def confirmed(row: dict, commit: str, runs: list[CheckRun]) -> str:
 async def _say_confirmed(goal: dict, row: dict, commit: str, tracker: Any, errors: list[str]) -> None:
     """Comments on the fix's issue whether its checks have passed since."""
     try:
-        said = confirmed(row, commit, await check_runs(row["repo"], commit))
+        said = confirmed(row, commit, await code_hosts.of().check_runs(row["repo"], commit))
         signed = provenance.Provenance(provenance.COMMENT, goal=goal["id"])
         text = await outbound.for_tracker(said, row["ref"], outbound.COMMENT, outbound.FIXED, provenance=signed)
         await goal_tracker(tracker, goal).comment(row["ref"], text)

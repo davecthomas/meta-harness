@@ -25,14 +25,14 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import db, outside
-from meta_harness.run_service import code_host
+from meta_harness import code_hosts
 from meta_harness import errors
 
 log = logging.getLogger("meta_harness.run_service")
 
 HEALTHY, RUNNING, RERUNNING, FAILED = "healthy", "running", "rerunning", "failed"
 # A check that ended one of these ways is no sign the base is broken: a deploy a later merge replaced is canceled.
-HEALTHY_CONCLUSIONS = (*code_host.PASSING_CONCLUSIONS, "cancelled")
+HEALTHY_CONCLUSIONS = (*code_hosts.PASSING_CONCLUSIONS, "cancelled")
 # How long a rerun's jobs may take to appear before the old failures are taken as its result. Also how long one
 # caller has to ask for a rerun before another may.
 RERUN_SHOWS_SECONDS = 180
@@ -137,7 +137,7 @@ class _Moved(Exception):
 
 
 async def _rerun(
-    repo: str, base: str, sha: str, failed: list[code_host.CheckRun], most: int | None
+    repo: str, base: str, sha: str, failed: list[code_hosts.CheckRun], most: int | None
 ) -> tuple[list[str], str]:
     """Runs the failed Actions jobs again, each workflow run at most `most` times (None: an operator asked, so
     however often it ran). Returns the checks being run again, and why one could not be.
@@ -152,12 +152,12 @@ async def _rerun(
     why = ""
     for run_id in sorted({r.actions_run for r in failed if r.actions_run}):
         try:
-            if most is not None and await code_host.run_attempt(repo, run_id) > most:
+            if most is not None and await code_hosts.of().run_attempt(repo, run_id) > most:
                 continue
-            if await code_host.branch_head(repo, base) != sha:
+            if await code_hosts.of().branch_head(repo, base) != sha:
                 raise _Moved
-            await code_host.rerun_failed_jobs(repo, run_id)
-        except code_host.CodeHostError as err:
+            await code_hosts.of().rerun_failed_jobs(repo, run_id)
+        except code_hosts.CodeHostError as err:
             why = str(err)
             log.warning(
                 "%s: could not rerun workflow run %s: %s; its failure stands",
@@ -171,15 +171,15 @@ async def _rerun(
     return again, why
 
 
-async def _evidence(repo: str, failed: list[code_host.CheckRun]) -> list[dict]:
+async def _evidence(repo: str, failed: list[code_hosts.CheckRun]) -> list[dict]:
     """What each failed check says: its job's log up to where it failed, else its summary, and its run's page."""
     found = []
     for run in failed:
         output = ""
-        if run.actions_run and len(found) < code_host.JOB_LOGS_MOST:
+        if run.actions_run and len(found) < code_hosts.JOB_LOGS_MOST:
             try:
-                output = await code_host.failed_job_log(repo, run.actions_run, run.name)
-            except code_host.CodeHostError as err:
+                output = await code_hosts.of().failed_job_log(repo, run.actions_run, run.name)
+            except code_hosts.CodeHostError as err:
                 log.warning(
                     "%s: the log of the failed check %s could not be read: %s",
                     repo,
@@ -199,13 +199,13 @@ async def look(repo: str, base: str, goal_id: str = "") -> Base:
     Raises:
         CodeHostError: The code host could not be asked.
     """
-    if code_host.is_local(repo):
+    if code_hosts.is_local(repo):
         return Base(HEALTHY)
-    sha = await code_host.branch_head(repo, base)
-    runs = await code_host.check_runs(repo, sha)
+    sha = await code_hosts.of().branch_head(repo, base)
+    runs = await code_hosts.of().check_runs(repo, sha)
     failed = [r for r in runs if r.status == "completed" and r.conclusion not in HEALTHY_CONCLUSIONS]
     running = sorted({r.name for r in runs if r.status != "completed"})
-    if not runs and await code_host.pending_suites(repo, sha):
+    if not runs and await code_hosts.of().pending_suites(repo, sha):
         # A commit pushed a moment ago: its workflows are queued and none of their jobs is a check yet.
         running = ["checks that have not started"]
     if running:
@@ -311,9 +311,9 @@ async def rerun(repo: str) -> list[str]:
     newer = RepairError(
         "the default branch has a newer commit, whose own checks decide. Muxxy reads them within a few minutes"
     )
-    if await code_host.branch_head(repo, base) != sha:
+    if await code_hosts.of().branch_head(repo, base) != sha:
         raise newer
-    runs = await code_host.check_runs(repo, sha)
+    runs = await code_hosts.of().check_runs(repo, sha)
     failed = [r for r in runs if r.status == "completed" and r.conclusion not in HEALTHY_CONCLUSIONS]
     if not any(r.actions_run for r in failed):
         raise RepairError(

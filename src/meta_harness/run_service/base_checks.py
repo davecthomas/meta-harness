@@ -25,7 +25,8 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from meta_harness import db, fallback
-from meta_harness.run_service import code_host, events, sandbox
+from meta_harness.run_service import events, sandbox
+from meta_harness import code_hosts
 from meta_harness.run_service.shared import ref_for
 from meta_harness import work
 
@@ -213,8 +214,8 @@ async def known_base_checks(request: BaseChecksRequest) -> BaseChecksResult:
     if not commands:
         return BaseChecksResult()
     try:
-        commit = await code_host.base_head(request.repo)
-    except code_host.CodeHostError as err:
+        commit = await code_hosts.of().base_head(request.repo)
+    except code_hosts.CodeHostError as err:
         raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
     if not commit:
         return BaseChecksResult()
@@ -231,7 +232,7 @@ async def _repair(request: BaseChecksRequest) -> None:
     its merge looks again."""
     from meta_harness.run_service import activities
 
-    if code_host.is_local(request.repo):
+    if code_hosts.is_local(request.repo):
         return
     try:
         if await asyncio.to_thread(activities.merge_wait_minutes) > 0:
@@ -251,13 +252,13 @@ async def host_passed(repo: str, commit: str) -> bool:
     """Whether the code host's own checks all passed on that commit: at least one ran, none is still running
     or queued, and none failed. Its word is taken for a passing base only: a failing one is run in the
     sandbox, which can differ and whose output the fix task needs. A host that cannot be asked says nothing."""
-    if code_host.is_local(repo):
+    if code_hosts.is_local(repo):
         return False
     try:
-        runs = await code_host.check_runs(repo, commit)
-        if not runs or await code_host.pending_suites(repo, commit):
+        runs = await code_hosts.of().check_runs(repo, commit)
+        if not runs or await code_hosts.of().pending_suites(repo, commit):
             return False
-    except code_host.CodeHostError as err:
+    except code_hosts.CodeHostError as err:
         activity.logger.warning(
             "base checks: %s's checks at %s could not be read: %s", repo, commit[:12], err, extra={"problem": "outside"}
         )
@@ -354,6 +355,6 @@ async def _clone_at(tag: str, repo: str, commit: str, ref: str, run_id: str) -> 
     workspace, git_dir = sandbox.workspace_for(ref, run_id), sandbox.git_dir_for(ref, run_id)
     await activities._clone(tag, repo, workspace, git_dir)
     try:
-        await code_host.checkout(git_dir, workspace, commit)
-    except code_host.CodeHostError as err:
+        await code_hosts.checkout(git_dir, workspace, commit)
+    except code_hosts.CodeHostError as err:
         raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err

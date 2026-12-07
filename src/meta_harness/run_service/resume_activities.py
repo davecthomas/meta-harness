@@ -15,7 +15,8 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from meta_harness import db
-from meta_harness.run_service import code_host, events, routing
+from meta_harness.run_service import events, routing
+from meta_harness import code_hosts
 from meta_harness.run_service.shared import Attempt, Candidate, PublishResult
 from meta_harness.run_service.task_activities import _task_api_error, _tasks
 from meta_harness.tasks.client import TaskApiError
@@ -100,12 +101,12 @@ async def resume_state(task_id: str) -> ResumeState:
         raise _task_api_error(err) from err
     attempts = await asyncio.to_thread(_earlier_runs, task_id)
     pr_url = task.get("pr_url") or ""
-    if not pr_url or code_host.is_local(task["repo"]):
+    if not pr_url or code_hosts.is_local(task["repo"]):
         return ResumeState(attempts=attempts)
     try:
-        repo, number = code_host.pr_number(pr_url)
-        pull = await code_host.pull_request(repo, number)
-    except code_host.CodeHostError as err:
+        repo, number = code_hosts.pr_number(pr_url)
+        pull = await code_hosts.of().pull_request(repo, number)
+    except code_hosts.CodeHostError as err:
         raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
     state = "merged" if pull.get("merged") else str(pull.get("state") or "")
     published = PublishResult(

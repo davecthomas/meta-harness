@@ -12,7 +12,7 @@ MERGEABLE_STATES = ("clean", "unstable", "has_hooks", "behind")
 
 def mergeable(pull: dict[str, Any], checks: str) -> str:
     """One of MERGEABLE for an open pull request. checks is its head commit's checks against what its base
-    requires: passed, failed, pending, missing or none (code_host.checks_state).
+    requires: passed, failed, pending, missing or none (code_hosts.checks_state).
 
     A conflict comes first, since nothing else matters until it is resolved, then the checks. A required check
     that never started is no rule a person must meet: GitHub has not run it, which the Task Manager waits out

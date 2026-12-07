@@ -68,7 +68,7 @@ from meta_harness.config import kinds
 from meta_harness.config import store as config_store
 from meta_harness.config.kinds import ConfigError, sandbox_ceiling
 from meta_harness.github_app import GitHubApps
-from meta_harness.run_service import code_host
+from meta_harness import code_hosts
 from meta_harness.run_service.provenance import COMMENT, Provenance, payload
 from meta_harness import environment
 from meta_harness.planner import (
@@ -142,7 +142,6 @@ from meta_harness.planner import (
 )
 from meta_harness.planner.sweep import (
     FOLLOW_UP_SECONDS,
-    CodeHost,
     Events,
     SweepResult,
     cancel_goal_tasks,
@@ -395,7 +394,7 @@ def create_app(
     service_keys: dict[str, str] | None = None,
     sweep_seconds: float | None = None,
     drafter=None,
-    host: CodeHost | None = None,
+    host: code_hosts.CodeHost | None = None,
     titler=None,
     workflows: Workflows | None = None,
     apps: GitHubApps | None = None,
@@ -887,10 +886,14 @@ def create_app(
             if supervise_seconds > 0:
                 started.append(passes.every("supervisor", supervise_seconds, supervise_turn))
             started.append(
-                passes.every("shipped version", shipped.EVERY_SECONDS, lambda: shipped.record(events, tasks, code_host))
+                passes.every(
+                    "shipped version", shipped.EVERY_SECONDS, lambda: shipped.record(events, tasks, code_hosts.of())
+                )
             )
             started.append(
-                passes.every("repo lessons", lessons.EVERY_SECONDS, lambda: lessons.turn(events, tasks, code_host))
+                passes.every(
+                    "repo lessons", lessons.EVERY_SECONDS, lambda: lessons.turn(events, tasks, code_hosts.of())
+                )
             )
         # System health's issue type and assignee, checked against the tracker's lists once the planner serves: a
         # name the tracker lacks turns System health off, and Needs you says so (health/settings.py).
@@ -1280,8 +1283,8 @@ def create_app(
         if not task.get("pr_url"):
             raise restart_checks_api.NoPullRequest()
         try:
-            repo, number = code_host.pr_number(task["pr_url"])
-        except code_host.CodeHostError as err:
+            repo, number = code_hosts.pr_number(task["pr_url"])
+        except code_hosts.CodeHostError as err:
             raise errors.NotThere(str(err)) from err
         # The rest of this request reads and writes the pull request as the goal's operator, when it has one.
         work.current().acting(await asyncio.to_thread(acting.of_goal, task.get("goal_id"))).begin()
@@ -1313,7 +1316,7 @@ def create_app(
             }
             if p.get("decision") == "finished" and event.get("run_id"):
                 try:
-                    entry |= await code_host.workspace_diff(task_id, event["run_id"])
+                    entry |= await code_hosts.workspace_diff(task_id, event["run_id"])
                 except Exception as err:  # noqa: BLE001 - one unreadable workspace says why and shows the rest
                     entry["patch"] = f"could not read the workspace: {err}"
             shown.append(entry)
@@ -1327,8 +1330,8 @@ def create_app(
         """The files the task's pull request changes against its base, with their patches, and its head commit.
         Served here with run service code, as the configuration API is, until the run service has an HTTP API."""
         _, repo, number = await task_pull(task_id)
-        pull = await code_host.read_pull_request(repo, number)
-        files = await code_host.pull_request_files(repo, number)
+        pull = await code_hosts.of().read_pull_request(repo, number)
+        files = await code_hosts.of().pull_request_files(repo, number)
         return {"repo": repo, "number": number, "head_sha": pull.head_sha, "state": pull.state, "files": files}
 
     # How long each of a repo's checks took on its default branch's newest commit, kept a while: what a wait for
@@ -1342,13 +1345,13 @@ def create_app(
         if kept and time.monotonic() - kept[0] < checks_kept_for(kept[2]):
             return kept[1], kept[2], kept[3]
         try:
-            found = await code_host.check_details(repo, "HEAD")
-        except code_host.CodeHostError as err:
+            found = await code_hosts.of().check_details(repo, "HEAD")
+        except code_hosts.CodeHostError as err:
             log.warning("could not read %s's checks on its default branch: %s", repo, err, extra={"problem": "outside"})
             return (kept[1], kept[2], kept[3]) if kept else ({}, [], {})
         # The commit only names the last deploy: the checks stand without it.
         try:
-            commit = await code_host.head_commit(repo)
+            commit = await code_hosts.of().head_commit(repo)
         except Exception as err:  # noqa: BLE001 - the deploy is shown by its log, with no title
             log.warning("could not read %s's newest commit: %s", repo, err, extra={"problem": "outside"})
             commit = {}
@@ -1390,9 +1393,9 @@ def create_app(
         `usual_seconds` how long the wait usually is: the slowest of these checks'. 404 for a task with no pull request,
         502 when the code host cannot be read."""
         _, repo, number = await task_pull(task_id)
-        pull = await code_host.read_pull_request(repo, number)
+        pull = await code_hosts.of().read_pull_request(repo, number)
         sha = pull.merge_sha or pull.head_sha
-        checks = await code_host.check_details(repo, sha) if sha else []
+        checks = await code_hosts.of().check_details(repo, sha) if sha else []
         # A merged task's run that a newer merge canceled or replaced counts by the newer run, as the task's
         # own wait counts it.
         if pull.merge_sha and checks:
@@ -1401,14 +1404,14 @@ def create_app(
         for check in checks:
             check["usual_seconds"] = usual.get(check["name"])
         done = [c for c in checks if c["status"] == "completed"]
-        failed = [c["name"] for c in done if c["conclusion"] not in code_host.PASSING_CONCLUSIONS]
+        failed = [c["name"] for c in done if c["conclusion"] not in code_hosts.PASSING_CONCLUSIONS]
         # Workflows GitHub has queued and not started have no checks yet, so every check listed can have ended
         # while more are to come: on 2026-12-01 a page said "2 of 2 passed" before the main checks had started.
         waiting = False
         if sha and not failed and len(done) == len(checks):
             try:
-                waiting = await code_host.pending_suites(repo, sha) > 0
-            except code_host.CodeHostError as err:
+                waiting = await code_hosts.of().pending_suites(repo, sha) > 0
+            except code_hosts.CodeHostError as err:
                 log.warning(
                     "%s: whether more checks are coming could not be read: %s", repo, err, extra={"problem": "outside"}
                 )
@@ -1442,9 +1445,9 @@ def create_app(
         """A review comment on lines of the pull request, posted as the GitHub App, its text naming the operator."""
         _, repo, number = await task_pull(task_id)
         try:
-            pull = await code_host.read_pull_request(repo, number)
+            pull = await code_hosts.of().read_pull_request(repo, number)
             signed = Provenance(COMMENT, task=task_id, by=who)
-            url = await code_host.comment_on_lines(
+            url = await code_hosts.of().comment_on_lines(
                 repo,
                 number,
                 pull.head_sha,
@@ -1458,7 +1461,7 @@ def create_app(
                 body.start_line,
                 provenance=signed,
             )
-        except code_host.CodeHostError as err:
+        except code_hosts.CodeHostError as err:
             raise (errors.YoursToFix if err.status == 422 else errors.OutsideError)(str(err)) from err
         comment = {"path": body.path, "line": body.line, "start_line": body.start_line, "body": body.body, "url": url}
         events.emit("pull_request_commented", {**comment, "provenance": payload(signed)}, task_id=task_id, actor=who)
@@ -1569,7 +1572,7 @@ def create_app(
         # Only a repo the caller may read: this once answered for any repo the GitHub App is installed on.
         repo = (await readable([f"{owner}/{name}"], who))[0]
         with inbound.reading(f"{repo}'s checks", "Type the check's name instead"):
-            found = await code_host.check_details(repo, "HEAD")
+            found = await code_hosts.of().check_details(repo, "HEAD")
         return {"repo": repo, "checks": sorted({check["name"] for check in found}, key=str.lower)}
 
     @app.get("/v1/repos/available", dependencies=[Depends(auth.admin_only)])
@@ -2648,7 +2651,7 @@ def create_app(
     cancel_issues.register(app, operator, load, tracker, tasks)
     close_removed.register(app, operator, load, tracker)
     goal_cleanup.register(app, operator)
-    spec_files.register(app, operator, readable, apps)
+    spec_files.register(app, operator, readable)
     issue_finder.register(app, operator, readable, bound_tracker, goal_settings)
 
     async def spec_issue(

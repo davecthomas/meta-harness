@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from meta_harness.run_service import activities, code_host, run_provenance
+from meta_harness.run_service import activities, run_provenance
+from meta_harness import code_hosts
 from meta_harness.run_service.shared import PublishRequest
 
 JIRA = {"issue": "jira:VL-15005"}
@@ -47,7 +48,7 @@ async def test_new_task_gets_the_key_branch(monkeypatch: pytest.MonkeyPatch, tmp
     async def none(repo, branch):
         return ""
 
-    monkeypatch.setattr(activities.code_host, "branch_head", none)
+    monkeypatch.setattr(code_hosts.GitHub, "branch_head", staticmethod(none))
     monkeypatch.setattr(activities.sandbox, "task_dir_for", lambda ref: tmp_path)
     assert await activities._task_branch(_request(JIRA), "t-1") == "mh/VL-15005-t-1"
     assert await activities._task_branch(_request(GITHUB), "t-1") == "mh/t-1"
@@ -57,14 +58,14 @@ async def test_retried_task_keeps_its_old_remote_branch(monkeypatch: pytest.Monk
     async def has(repo, branch):
         return "abc" if branch == "mh/t-1" else ""
 
-    monkeypatch.setattr(activities.code_host, "branch_head", has)
+    monkeypatch.setattr(code_hosts.GitHub, "branch_head", staticmethod(has))
     monkeypatch.setattr(activities.sandbox, "task_dir_for", lambda ref: tmp_path)
     assert await activities._task_branch(_request(JIRA), "t-1") == "mh/t-1"
 
 
 async def test_retried_local_task_keeps_its_recorded_branch(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(activities.sandbox, "task_dir_for", lambda ref: tmp_path)
-    monkeypatch.setattr(code_host, "is_local", lambda repo: True)
+    monkeypatch.setattr(code_hosts.github, "is_local", lambda repo: True)
     request = _request(JIRA, repo=str(tmp_path / "repo.git"))
     assert await activities._task_branch(request, "t-1") == "mh/VL-15005-t-1"
     (tmp_path / "pull-request.md").write_text("# t\n\nbase: main\nhead: mh/t-1 at abc\n\nb\n", encoding="utf-8")

@@ -7,7 +7,7 @@ import pytest
 
 from meta_harness import db
 from meta_harness.planner import repo_health, repos
-from meta_harness.run_service import code_host
+from meta_harness import code_hosts
 
 from .test_planner import OPERATOR, migrated  # noqa: F401
 from .test_planning import _feature
@@ -27,7 +27,7 @@ def named(monkeypatch):
     async def check_details(repo, ref):
         return [{"name": "tests", "seconds": 300}, {"name": "lint", "seconds": 20}] if repo == green else []
 
-    monkeypatch.setattr(code_host, "check_details", check_details)
+    monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(check_details))
     yield red, green
     with db.connect(autocommit=True) as conn:
         conn.execute("DELETE FROM planner.base_fix WHERE repo = ANY(%s)", ([red.lower(), green.lower()],))
@@ -167,7 +167,7 @@ def test_a_repo_that_names_no_deploy_job_shows_the_one_its_github_checks_name_as
             return [{"name": "tests", "seconds": 300}, {"name": "deploy to Google Cloud", "seconds": 240}]
         return [{"name": "tests", "seconds": 300}]
 
-    monkeypatch.setattr(code_host, "check_details", check_details)
+    monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(check_details))
     _feature(client, repos=[red], statement="Add CSV export")
 
     found = _health(client, red, green)
@@ -189,8 +189,8 @@ def test_a_skipped_deploy_is_no_failed_one(world, named, monkeypatch):  # noqa: 
     async def head_commit(repo):
         return {"sha": "8eab9b4c0ffee", "title": "docs: a spec"}
 
-    monkeypatch.setattr(code_host, "check_details", check_details)
-    monkeypatch.setattr(code_host, "head_commit", head_commit)
+    monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(check_details))
+    monkeypatch.setattr(code_hosts.GitHub, "head_commit", staticmethod(head_commit))
     _feature(client, repos=[red], statement="Add CSV export")
 
     assert _health(client, red, green)[red]["deployed"] is None
@@ -213,8 +213,8 @@ def test_the_last_deploy_is_read_from_the_default_branchs_checks_whoever_merged(
     async def head_commit(repo):
         return {"sha": "8eab9b4c0ffee", "title": "fix/plain-text: every screen says what it shows (#773)"}
 
-    monkeypatch.setattr(code_host, "check_details", check_details)
-    monkeypatch.setattr(code_host, "head_commit", head_commit)
+    monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(check_details))
+    monkeypatch.setattr(code_hosts.GitHub, "head_commit", staticmethod(head_commit))
     _feature(client, repos=[red], statement="Add CSV export")
 
     found = _health(client, red, green)
@@ -247,8 +247,8 @@ def test_a_running_deploy_is_found_by_name_and_shown_running(world, named, monke
     async def head_commit(repo):
         return {"sha": "abc123", "title": "a change"}
 
-    monkeypatch.setattr(code_host, "check_details", check_details)
-    monkeypatch.setattr(code_host, "head_commit", head_commit)
+    monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(check_details))
+    monkeypatch.setattr(code_hosts.GitHub, "head_commit", staticmethod(head_commit))
     _feature(client, repos=[red], statement="Add CSV export")
 
     found = _health(client, red, green)

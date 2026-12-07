@@ -15,7 +15,7 @@ import pytest
 
 from meta_harness import db, outside, said
 from meta_harness.planner import actions, aside, yolo
-from meta_harness.run_service.code_host import CodeHostError
+from meta_harness.code_hosts import CodeHostError
 from meta_harness.supervisor import failures, goals, moves, rules, standing
 from meta_harness.supervisor.loop import MERGE_ASKS_PER_HEAD, RETRY_WINDOW, Supervisor
 from meta_harness.supervisor.remedies.drive import UNCOUNTED_SITUATIONS
@@ -648,7 +648,7 @@ async def test_a_merge_waiting_on_checks_does_not_go_stale_through_an_actions_ou
     task = tasks.add("ready", pr_url=f"https://github.com/{REPO}/pull/41", goal_id=goal_id)
     host.pulls = {41: "open"}
     host.raw = {41: {"mergeable": True, "mergeable_state": "blocked", "base": {"ref": "main"}}}
-    from meta_harness.run_service.code_host import CheckRun
+    from meta_harness.code_hosts import CheckRun
 
     host.checks = {41: [CheckRun("console", "in_progress", None, "")]}
     start = datetime.now(UTC)

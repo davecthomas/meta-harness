@@ -19,8 +19,9 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, Protocol
+from typing import Any
 
+from meta_harness import code_hosts
 from meta_harness import acting, errors, local_repos, work
 from meta_harness.events.client import Events, stable_event_id
 from meta_harness.tasks.client import TaskApiError, TaskClient
@@ -36,17 +37,6 @@ LOOK_FOR = timedelta(hours=24)
 CHECKS_AFTER_MERGE = timedelta(hours=3)
 # How many events one read returns; the reads go on until one returns fewer.
 READ_PAGE = 1000
-
-
-class Host(Protocol):
-    """The code host reads this needs. The service passes the code_host module, so this module holds no import of
-    it (tests/test_code_host_callers.py); a test passes its own. `releases` gives code_host.Release values."""
-
-    async def releases(self, repo: str) -> list[Any]: ...
-
-    async def tag_commit(self, repo: str, tag: str) -> str: ...
-
-    async def contains(self, repo: str, commit: str, sha: str) -> bool: ...
 
 
 @dataclass(frozen=True)
@@ -106,7 +96,7 @@ def waiting(events: Events, now: datetime) -> list[Merge]:
 class _Reads:
     """What one pass has read of the code host, so two merges in a repo ask once."""
 
-    def __init__(self, host: Host) -> None:
+    def __init__(self, host: code_hosts.CodeHost) -> None:
         self.host = host
         self.listed: dict[str, list[Any]] = {}
         self.tags: dict[tuple[str, str], str] = {}
@@ -140,7 +130,7 @@ async def shipped_in(reads: _Reads, repo: str, merge: Merge) -> tuple[Any, str] 
 async def record(
     events: Events,
     tasks: TaskClient,
-    host: Host,
+    host: code_hosts.CodeHost,
     now: datetime | None = None,
     acts_as_of: Callable[[str | None], str] = acting.of_goal,
 ) -> list[str]:

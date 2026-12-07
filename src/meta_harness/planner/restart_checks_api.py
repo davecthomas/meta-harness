@@ -8,7 +8,7 @@ a day, it offers the same step to a person as the move `restart_checks` (supervi
 that button does, in full: nobody is sent to GitHub to do it.
 
 Only the control plane writes to the code host, so it is the planner, which holds the code host's access, that
-closes and reopens the pull request (code_host.restart_checks). The edge sends this one task path here
+closes and reopens the pull request (code_hosts.of().restart_checks). The edge sends this one task path here
 (edge/app.py, target_for). Who may press it is who may see the task: the Task API refuses a task of another
 user's goal with 404. While GitHub Actions is down the button does nothing useful, so it is refused with the
 sentence about the outage, and the task goes on waiting for Actions.
@@ -23,7 +23,7 @@ from typing import Any
 from fastapi import Depends, FastAPI
 
 from meta_harness import outside
-from meta_harness.run_service import code_host
+from meta_harness import code_hosts
 from meta_harness.supervisor import ledger
 
 log = logging.getLogger("meta_harness.planner")
@@ -43,11 +43,11 @@ def register(
     operator: Callable[..., Any],
     task_pull: Callable[[str], Awaitable[tuple[dict, str, int]]],
     events: Any,
-    host: Any = None,
+    host: code_hosts.CodeHost | None = None,
 ) -> None:
     """Adds the route. task_pull(task_id): the task the caller may see, with its pull request's repo and
     number, raising 404 for a task they may not see or one with no pull request. host: the code host (a test's)."""
-    host = host or code_host
+    host = host or code_hosts.of()
 
     @app.post("/v1/tasks/{task_id}/restart-checks", status_code=202)
     async def restart_checks(task_id: str, who: str = Depends(operator)) -> dict:
@@ -71,7 +71,7 @@ def register(
                     "task's page to see where it stands"
                 )
             await host.restart_checks(repo, number)
-        except code_host.CodeHostError as err:
+        except code_hosts.CodeHostError as err:
             down = outside.classify(err)
             detail = outside.says(down) if down is not None else f"GitHub would not restart the checks: {err}"
             raise errors.OutsideError(detail) from err

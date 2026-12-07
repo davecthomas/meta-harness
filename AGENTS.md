@@ -119,9 +119,13 @@ is. Its Classes section lists the main classes.
   provenance. The adapters refuse a plain string, so a new write names
   its `Context` (destination, kind, and whether a model, this code or a person
   wrote it) and posts what `prepare` returns.
+- A call to the code host goes through `code_hosts.of(work)` (`src/meta_harness/code_hosts/`): one interface,
+  `CodeHost`, and its GitHub adapter, which reads whose access to use from `Work.acts_as`. A test replaces a
+  method on `code_hosts.GitHub`. No other code calls GitHub's API except the GitHub tracker and the two token
+  modules; `tests/test_code_host_callers.py` fails code that does.
 - Only the control plane writes to a code host. Nothing in a per-run sandbox
   may hold a code-host credential or write where the host will run it. A
-  change to a workflow file is pushed only by `code_host.publish`, and only
+  change to a workflow file is pushed only by `GitHub.publish`, and only
   once exactly that change has passed: a person's approval
   (`src/meta_harness/tasks/workflow_changes.py`), or at Assertive and YOLO a
   security review by a model other than the author

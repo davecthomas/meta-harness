@@ -356,7 +356,7 @@ def test_three_issues_held_for_the_missing_permission_point_to_one_need():
 def test_issues_held_for_the_missing_permission_are_tried_again_at_the_next_sweep_after_approval(world, monkeypatch):
     from meta_harness import db
     from meta_harness.planner import store
-    from meta_harness.run_service import code_host
+    from meta_harness import code_hosts
 
     client, events, tracker, tasks, sizer = world
     access = {"why": "dave's GitHub connection was made without that permission. Press Reconnect GitHub in Settings"}
@@ -364,7 +364,7 @@ def test_issues_held_for_the_missing_permission_are_tried_again_at_the_next_swee
     async def why(repo):
         return access["why"]
 
-    monkeypatch.setattr(code_host, "why_no_workflows", why)
+    monkeypatch.setattr(code_hosts.GitHub, "why_no_workflows", staticmethod(why))
     goal = _goal(client)
     refs = []
     for n in range(3):

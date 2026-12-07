@@ -9,7 +9,8 @@ from temporalio.testing import ActivityEnvironment
 from meta_harness import said
 from meta_harness.config import skills
 from meta_harness.config import store as config_store
-from meta_harness.run_service import activities, code_host, writing
+from meta_harness.run_service import activities, writing
+from meta_harness import code_hosts
 from meta_harness.run_service.provenance import parse, stamp
 from meta_harness.run_service.shared import CommentRequest, PostReviewRequest
 
@@ -256,7 +257,7 @@ async def test_a_posted_review_carries_the_checked_summary_and_findings_and_reco
         posted.append(kwargs["json"])
         return {"html_url": "https://github.com/owner/repo/pull/7#pullrequestreview-1"}
 
-    monkeypatch.setattr(code_host, "_github", github)
+    monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(github))
     review = {
         "verdict": "changes",
         "summary": SLOPPY,
@@ -293,7 +294,7 @@ async def test_a_review_whose_summary_is_withheld_is_still_posted_and_says_so(mo
         posted.append(kwargs["json"])
         return {"html_url": "https://github.com/owner/repo/pull/7#pullrequestreview-1"}
 
-    monkeypatch.setattr(code_host, "_github", github)
+    monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(github))
     withheld = "Muxxy retries it shortly. It will merge soon."
     assert said.checked(withheld).strip() == ""
     request = PostReviewRequest(
@@ -324,7 +325,7 @@ async def test_a_comment_goes_through_the_pass_before_it_is_posted(monkeypatch, 
         posted.append(stamp(body, provenance))
         return "https://github.com/owner/repo/pull/7#issuecomment-1"
 
-    monkeypatch.setattr(code_host, "comment", comment)
+    monkeypatch.setattr(code_hosts.GitHub, "comment", staticmethod(comment))
     request = CommentRequest(
         repo="owner/repo", pr_url="https://github.com/owner/repo/pull/7", body=SLOPPY, task_id="t-1"
     )

@@ -8,7 +8,8 @@ import pytest
 
 from meta_harness import outbound
 from meta_harness.outbound import credentials, stages
-from meta_harness.run_service import code_host, provenance, writing
+from meta_harness.run_service import provenance, writing
+from meta_harness import code_hosts
 from meta_harness.trackers import GitHubTracker, OwnTracker
 from meta_harness.trackers.jira import JiraTracker
 
@@ -173,11 +174,11 @@ def test_every_adapter_that_writes_to_the_outside_refuses_text_that_skipped_the_
         JiraTracker().comment("jira:VL-1", "body"),
         OwnTracker().create_issue("o/r", ok, "body", []),
         OwnTracker().comment("mh:i-000000000000", "body"),
-        code_host.comment("o/r", 1, "body"),
-        code_host.comment_on_lines("o/r", 1, "sha", "a.py", 1, "body"),
-        code_host.post_review("o/r", 1, "sha", "body", []),
-        code_host.post_review("o/r", 1, "sha", ok, [{"path": "a.py", "line": 1, "body": "inline"}]),
-        code_host.add_to_description("o/r", "https://github.com/o/r/pull/1", "Fix round 1", "text", Path("x")),
+        code_hosts.of().comment("o/r", 1, "body"),
+        code_hosts.of().comment_on_lines("o/r", 1, "sha", "a.py", 1, "body"),
+        code_hosts.of().post_review("o/r", 1, "sha", "body", []),
+        code_hosts.of().post_review("o/r", 1, "sha", ok, [{"path": "a.py", "line": 1, "body": "inline"}]),
+        code_hosts.of().add_to_description("o/r", "https://github.com/o/r/pull/1", "Fix round 1", "text", Path("x")),
     ]
     for call in calls:
         with pytest.raises(TypeError, match=said):

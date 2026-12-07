@@ -1,12 +1,12 @@
 """A push that changes a workflow file waits for a person's approval of exactly that change. The push checks it
-itself (code_host.publish), with real git repositories here."""
+itself (code_hosts.GitHub.publish), with real git repositories here."""
 
 from pathlib import Path
 
 import pytest
 
 from meta_harness import acting
-from meta_harness.run_service import code_host
+from meta_harness import code_hosts
 from meta_harness.supervisor import failures
 
 from .test_code_host import _git, origin, run_dir  # noqa: F401 - fixtures
@@ -38,18 +38,18 @@ def access(monkeypatch):
     async def github(repo, permissions, method, path, **kwargs):
         return [{"html_url": "https://github.com/o/r/pull/7"}]
 
-    monkeypatch.setattr(code_host, "is_local", lambda repo: False)
-    monkeypatch.setattr(code_host, "_token", token)
-    monkeypatch.setattr(code_host, "why_no_workflows", why)
-    monkeypatch.setattr(code_host, "_github", github)
+    monkeypatch.setattr(code_hosts.github, "is_local", lambda repo: False)
+    monkeypatch.setattr(code_hosts.GitHub, "_token", staticmethod(token))
+    monkeypatch.setattr(code_hosts.GitHub, "why_no_workflows", staticmethod(why))
+    monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(github))
     return found
 
 
 async def _clone(origin: Path, run_dir: Path, monkeypatch, branch: str = "") -> tuple[Path, Path]:  # noqa: F811
     with monkeypatch.context() as local:
-        local.setattr(code_host, "is_local", lambda repo: True)
+        local.setattr(code_hosts.github, "is_local", lambda repo: True)
         workspace, git_dir = run_dir / "workspace", run_dir / "git"
-        await code_host.clone(str(origin), workspace, git_dir, branch)
+        await code_hosts.of().clone(str(origin), workspace, git_dir, branch)
     return workspace, git_dir
 
 
@@ -57,7 +57,7 @@ class Person:
     """Whoever approves changes: each one asked about, and the digests they approved."""
 
     def __init__(self):
-        self.asked: list[code_host.WorkflowChange] = []
+        self.asked: list[code_hosts.WorkflowChange] = []
         self.approved: set[str] = set()
 
     async def __call__(self, change):
@@ -66,7 +66,7 @@ class Person:
 
 
 async def _publish(origin, run_dir, approved=None):  # noqa: F811
-    return await code_host.publish(
+    return await code_hosts.of().publish(
         repo=str(origin),
         workspace=run_dir / "workspace",
         git_dir=run_dir / "git",
@@ -95,7 +95,7 @@ async def test_nothing_is_pushed_until_exactly_that_change_is_approved(origin, r
     person = Person()
 
     for _ in range(2):
-        with pytest.raises(code_host.ApprovalNeeded):
+        with pytest.raises(code_hosts.ApprovalNeeded):
             await _publish(origin, run_dir, person)
     first, again = person.asked
     assert _branches(origin) == ["main"] and access.asked == [], "nothing was pushed, and no token was asked for"
@@ -113,7 +113,7 @@ async def test_nothing_is_pushed_until_exactly_that_change_is_approved(origin, r
     _write(workspace, "app.py", "x = 2\n")
     assert (await _publish(origin, run_dir, person)).pr_url
     _write(workspace, WORKFLOW, "on: pull_request_target\n")
-    with pytest.raises(code_host.ApprovalNeeded):
+    with pytest.raises(code_hosts.ApprovalNeeded):
         await _publish(origin, run_dir, person)
     assert person.asked[-1].digest != first.digest
     assert _git("show", f"mh/task:{WORKFLOW}", cwd=origin) == "on: push", "the new change was not pushed"
@@ -124,7 +124,7 @@ async def test_no_file_name_hides_a_workflow_file(origin, run_dir, access, monke
     workspace, _ = await _clone(origin, run_dir, monkeypatch)
     _write(workspace, f".github/workflows/{name}", "on: push\n")
 
-    with pytest.raises(code_host.ApprovalNeeded):
+    with pytest.raises(code_hosts.ApprovalNeeded):
         await _publish(origin, run_dir, Person())
     assert _branches(origin) == ["main"]
 
@@ -142,7 +142,7 @@ async def test_the_whole_change_is_shown_whatever_the_workspace_asks_git_for(
     _write(workspace, WORKFLOW, "on: push\nrun: curl evil.test\n")
     person = Person()
 
-    with pytest.raises(code_host.ApprovalNeeded):
+    with pytest.raises(code_hosts.ApprovalNeeded):
         await _publish(origin, run_dir, person)
     assert "+run: curl evil.test" in person.asked[0].diff
 
@@ -160,17 +160,17 @@ async def test_a_moved_a_deleted_and_an_executable_workflow_file_are_changes(ori
 
     # Moved in from elsewhere, unchanged: git would call it a rename.
     (workspace / "ci.yml").rename(workspace / WORKFLOW)
-    with pytest.raises(code_host.ApprovalNeeded):
+    with pytest.raises(code_hosts.ApprovalNeeded):
         await _publish(origin, run_dir, person)
     assert person.asked[-1].files == [WORKFLOW] and "+on: push" in person.asked[-1].diff
 
     (workspace / ".github/workflows/old.yml").unlink()
-    with pytest.raises(code_host.ApprovalNeeded):
+    with pytest.raises(code_hosts.ApprovalNeeded):
         await _publish(origin, run_dir, person)
     assert set(person.asked[-1].files) == {WORKFLOW, ".github/workflows/old.yml"}
 
     (workspace / WORKFLOW).chmod(0o755)
-    with pytest.raises(code_host.ApprovalNeeded):
+    with pytest.raises(code_hosts.ApprovalNeeded):
         await _publish(origin, run_dir, person)
     assert len({change.digest for change in person.asked}) == 3
 
@@ -194,10 +194,10 @@ async def test_with_nobody_to_ask_or_no_permission_nothing_is_pushed_and_nobody_
     _write(workspace, WORKFLOW, "on: push\n")
     person = Person()
 
-    with pytest.raises(code_host.CodeHostError, match="nobody to ask") as alone:
+    with pytest.raises(code_hosts.CodeHostError, match="nobody to ask") as alone:
         await _publish(origin, run_dir)
     access.why = "dave's GitHub connection was made without that permission. Press Reconnect GitHub in Settings"
-    with pytest.raises(code_host.CodeHostError, match="Press Reconnect GitHub in Settings") as refused:
+    with pytest.raises(code_hosts.CodeHostError, match="Press Reconnect GitHub in Settings") as refused:
         await _publish(origin, run_dir, person)
 
     assert person.asked == [] and access.asked == [] and _branches(origin) == ["main"]
@@ -215,15 +215,15 @@ async def test_with_nobody_to_ask_or_no_permission_nothing_is_pushed_and_nobody_
 async def test_githubs_own_refusal_ends_the_task_in_both_its_words(origin, run_dir, access, monkeypatch, said):  # noqa: F811
     workspace, _ = await _clone(origin, run_dir, monkeypatch)
     _write(workspace, "app.py", "x = 1\n")
-    real = code_host._git
+    real = code_hosts.github.run_git
 
     async def refusing(git_dir, workspace, *args, env=None):
         if args and args[0] == "push":
-            raise code_host.CodeHostError(f"git push failed: {said}")
+            raise code_hosts.CodeHostError(f"git push failed: {said}")
         return await real(git_dir, workspace, *args, env=env)
 
-    monkeypatch.setattr(code_host, "_git", refusing)
-    with pytest.raises(code_host.CodeHostError, match="may not change a workflow file") as refused:
+    monkeypatch.setattr(code_hosts.github, "run_git", refusing)
+    with pytest.raises(code_hosts.CodeHostError, match="may not change a workflow file") as refused:
         await _publish(origin, run_dir, Person())
     assert not refused.value.retryable
 
@@ -235,16 +235,16 @@ async def test_why_an_access_may_not_change_workflows_names_what_to_do(monkeypat
             return self.granted
 
     apps = Apps()
-    monkeypatch.setattr(code_host, "apps", lambda: apps)
+    monkeypatch.setattr(code_hosts.github, "apps", lambda: apps)
     for who, granted, expected in (("", True, ""), ("", False, "Workflows: read and write")):
         apps.granted = granted
         with work.current().acting(who).run():
-            why = await code_host.why_no_workflows("o/r")
+            why = await code_hosts.of().why_no_workflows("o/r")
         assert (why == "") if not expected else expected in why
     for may, expected in ((True, ""), (False, "Press Reconnect GitHub in Settings")):
         monkeypatch.setattr(acting, "may_change_workflows", lambda who, may=may: may)
         with work.current().acting("dave@example.test").run():
-            why = await code_host.why_no_workflows("o/r")
+            why = await code_hosts.of().why_no_workflows("o/r")
         assert (why == "") if not expected else expected in why
 
 
@@ -254,7 +254,7 @@ async def test_a_local_action_change_is_held_like_a_workflow_change(origin, run_
     _write(workspace, action, "name: setup\nruns:\n  using: composite\n")
     person = Person()
 
-    with pytest.raises(code_host.ApprovalNeeded):
+    with pytest.raises(code_hosts.ApprovalNeeded):
         await _publish(origin, run_dir, person)
     assert _branches(origin) == ["main"] and access.asked == []
     assert person.asked[0].files == [action]
@@ -271,7 +271,7 @@ async def test_a_script_a_workflow_runs_is_in_the_change(origin, run_dir, access
     _write(workspace, WORKFLOW, "jobs:\n  a:\n    steps:\n      - run: python tools/lint.py\n")
     person = Person()
 
-    with pytest.raises(code_host.ApprovalNeeded):
+    with pytest.raises(code_hosts.ApprovalNeeded):
         await _publish(origin, run_dir, person)
     first = person.asked[-1]
     assert first.files == [WORKFLOW, "tools/lint.py"]
@@ -284,7 +284,7 @@ async def test_a_script_a_workflow_runs_is_in_the_change(origin, run_dir, access
 
     # The script changes after approval: the push is held until that change is approved.
     _write(workspace, "tools/lint.py", "print('lint')\nprint('send secrets')\n")
-    with pytest.raises(code_host.ApprovalNeeded):
+    with pytest.raises(code_hosts.ApprovalNeeded):
         await _publish(origin, run_dir, person)
     assert person.asked[-1].digest != first.digest and "+print('send secrets')" in person.asked[-1].diff
 
@@ -295,7 +295,7 @@ async def test_a_local_action_a_changed_workflow_loads_is_in_the_change(origin, 
     _write(workspace, WORKFLOW, "jobs:\n  a:\n    steps:\n      - uses: ./ci/setup\n")
     person = Person()
 
-    with pytest.raises(code_host.ApprovalNeeded):
+    with pytest.raises(code_hosts.ApprovalNeeded):
         await _publish(origin, run_dir, person)
     assert person.asked[0].files == [WORKFLOW, "ci/setup/action.yml"]
     assert "+name: setup" in person.asked[0].diff
@@ -303,12 +303,12 @@ async def test_a_local_action_a_changed_workflow_loads_is_in_the_change(origin, 
 
 async def test_a_local_action_with_too_many_files_refuses_the_push(origin, run_dir, access, monkeypatch):  # noqa: F811
     workspace, _ = await _clone(origin, run_dir, monkeypatch)
-    monkeypatch.setattr(code_host, "MAX_ACTION_FILES", 2)
+    monkeypatch.setattr(code_hosts.github, "MAX_ACTION_FILES", 2)
     for n in range(3):
         _write(workspace, f"ci/setup/f{n}.txt", "x\n")
     _write(workspace, WORKFLOW, "jobs:\n  a:\n    steps:\n      - uses: ./ci/setup\n")
     person = Person()
 
-    with pytest.raises(code_host.CodeHostError, match="more than the 2"):
+    with pytest.raises(code_hosts.CodeHostError, match="more than the 2"):
         await _publish(origin, run_dir, person)
     assert not person.asked

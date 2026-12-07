@@ -5,8 +5,9 @@ import pytest
 from meta_harness.events.client import stable_event_id
 from meta_harness.events.types import by_key
 from meta_harness.planner import progress, sweep
-from meta_harness.run_service import code_host, events as run_events
-from meta_harness.run_service.code_host import CheckRun, CodeHostError, PullRequest
+from meta_harness.run_service import events as run_events
+from meta_harness import code_hosts
+from meta_harness.code_hosts import CheckRun, CodeHostError, PullRequest
 from meta_harness.tasks.client import TaskApiError
 
 GOAL = "g-prs"
@@ -284,8 +285,8 @@ async def test_read_pull_request_reads_its_state_and_head(monkeypatch, pull, sta
         calls.append((permissions, method, path))
         return {**pull, "head": {"sha": "h1"}, "html_url": f"https://github.com/{repo}/pull/5"}
 
-    monkeypatch.setattr(code_host, "_github", github)
-    found = await code_host.read_pull_request(REPO, 5)
+    monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(github))
+    found = await code_hosts.of().read_pull_request(REPO, 5)
 
     assert found.state == state and found.head_sha == "h1"
     assert found.merge_sha == ("m9" if state == "merged" else "")
@@ -293,10 +294,10 @@ async def test_read_pull_request_reads_its_state_and_head(monkeypatch, pull, sta
 
 
 def test_checks_state_says_pending_until_every_check_completes():
-    assert code_host.checks_state([]).state == "none"
-    assert code_host.checks_state([_run("a"), _run("b", "queued", None)]).state == "pending"
-    assert code_host.checks_state([_run("a"), _run("b", conclusion="skipped")]).state == "passed"
-    failed = code_host.checks_state([_run("a", conclusion="failure"), _run("b", conclusion="timed_out")])
+    assert code_hosts.github.checks_state([]).state == "none"
+    assert code_hosts.github.checks_state([_run("a"), _run("b", "queued", None)]).state == "pending"
+    assert code_hosts.github.checks_state([_run("a"), _run("b", conclusion="skipped")]).state == "passed"
+    failed = code_hosts.github.checks_state([_run("a", conclusion="failure"), _run("b", conclusion="timed_out")])
     assert (failed.state, failed.failed) == ("failed", ["a", "b"])
 
 
@@ -385,7 +386,7 @@ def test_pull_request_events_are_read_for_the_tasks_page_by_page(monkeypatch):
 
 
 async def test_check_details_lists_each_check_with_its_times_and_log(monkeypatch):
-    from meta_harness.run_service import code_host
+    from meta_harness import code_hosts
 
     async def github(repo, permissions, method, path, **kwargs):
         if path.endswith("/check-runs"):
@@ -404,9 +405,9 @@ async def test_check_details_lists_each_check_with_its_times_and_log(monkeypatch
             }
         return {"statuses": [{"context": "scan", "state": "success", "target_url": "https://x/s"}]}
 
-    monkeypatch.setattr(code_host, "_github", github)
+    monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(github))
 
-    found = await code_host.check_details("o/r", "abc")
+    found = await code_hosts.of().check_details("o/r", "abc")
 
     assert [c["name"] for c in found] == ["Sandbox", "scan", "tests"]
     assert (found[2]["seconds"], found[2]["url"]) == (107, "https://x/1")

@@ -1,16 +1,18 @@
 """What every run service test starts from."""
 
+import functools
+
 import pytest
 
-from meta_harness.run_service import code_host
+from meta_harness import code_hosts
 
 # The code host's own read, kept for the test of it: the fixture below replaces it everywhere else.
-_PENDING_SUITES = code_host.pending_suites
+_PENDING_SUITES = code_hosts.GitHub.pending_suites
 
 
 @pytest.fixture
 def pending_suites():
-    return _PENDING_SUITES
+    return functools.partial(_PENDING_SUITES, code_hosts.of())
 
 
 @pytest.fixture(autouse=True)
@@ -21,7 +23,7 @@ def no_queued_workflows(monkeypatch):
     async def none(repo: str, sha: str) -> int:
         return 0
 
-    monkeypatch.setattr(code_host, "pending_suites", none)
+    monkeypatch.setattr(code_hosts.GitHub, "pending_suites", staticmethod(none))
 
 
 @pytest.fixture(autouse=True)

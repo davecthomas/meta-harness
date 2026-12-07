@@ -10,7 +10,8 @@ and resolved, before any review is spent on a commit that could not merge.
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from meta_harness.run_service import code_host, provenance
+from meta_harness.run_service import provenance
+from meta_harness import code_hosts
 from meta_harness.said import capped
 from meta_harness.run_service.shared import BaseRequest, MergeResult
 
@@ -20,18 +21,18 @@ async def bring_base(request: BaseRequest) -> MergeResult:
     """Brings the base into the pull request's branch. state is current (the branch holds the base's newest
     commit), head_changed (the base came in, and head_sha is the new head) or conflict (it does not merge in
     cleanly, and a fix run must resolve it). A local repo has no pull request to bring a base into: current."""
-    if code_host.is_local(request.repo):
+    if code_hosts.is_local(request.repo):
         return MergeResult(state="current", head_sha=request.head_sha)
     brought_by = provenance.Provenance(provenance.COMMIT, task=request.task_id)
     same = False
     try:
-        repo, number = code_host.pr_number(request.pr_url)
-        state, _, head, detail = await code_host.bring_base_in(
+        repo, number = code_hosts.pr_number(request.pr_url)
+        state, _, head, detail = await code_hosts.of().bring_base_in(
             repo, number, request.base, request.head_sha, provenance=brought_by
         )
         if state == "head_changed" and head:
-            same = await code_host.same_diff(repo, request.base, request.head_sha, head)
-    except code_host.CodeHostError as err:
+            same = await code_hosts.of().same_diff(repo, request.base, request.head_sha, head)
+    except code_hosts.CodeHostError as err:
         raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
     activity.logger.info("bring_base: %s at %s: %s %s", request.pr_url, request.head_sha[:12], state, detail)
     return MergeResult(state=state, head_sha=head, detail=capped(detail), same_diff=same)

@@ -7,7 +7,8 @@ from temporalio.activity import _Definition
 from temporalio.testing import ActivityEnvironment
 from temporalio.worker import Worker
 
-from meta_harness.run_service import activities, code_host
+from meta_harness.run_service import activities
+from meta_harness import code_hosts
 from meta_harness.run_service.shared import RunTaskInput, TaskStatusRequest
 from meta_harness.run_service.workflows import RunTask
 
@@ -37,7 +38,7 @@ async def test_a_planning_task_closes_after_its_run_with_no_publish_and_no_revie
 
 
 async def test_a_planning_tasks_prompt_wraps_the_planners_request_and_names_no_checks(monkeypatch):
-    monkeypatch.setattr(code_host, "check_repo", lambda repo: None)
+    monkeypatch.setattr(code_hosts.GitHub, "check_repo", staticmethod(lambda repo: None))
     request = RunTaskInput(
         task="Plan this goal as issues.\n\n--- goal ---\nAdd exports\n--- end of goal ---",
         title="Plan: Add exports",
@@ -61,7 +62,7 @@ async def test_a_plans_review_is_told_to_review_and_not_to_draft_issues(monkeypa
     from meta_harness.run_service import routing
     from meta_harness.run_service.shared import Candidate
 
-    monkeypatch.setattr(code_host, "check_repo", lambda repo: None)
+    monkeypatch.setattr(code_hosts.GitHub, "check_repo", staticmethod(lambda repo: None))
     reviewer = Candidate(
         "harness:pi-review/openai-responses:m",
         "pi-review",
@@ -96,7 +97,7 @@ async def test_a_pin_of_several_pairs_runs_the_first_and_keeps_the_rest_in_order
     from meta_harness.run_service import routing
     from meta_harness.run_service.shared import Candidate
 
-    monkeypatch.setattr(code_host, "check_repo", lambda repo: None)
+    monkeypatch.setattr(code_hosts.GitHub, "check_repo", staticmethod(lambda repo: None))
     made = {
         label: Candidate(label, "pi-plan", label.split("/")[1].split(":")[0], "m", {"tools": ["read", "create_issue"]})
         for label in ("harness:pi-plan/claude:m", "harness:pi-plan/openai-responses:m")

@@ -6,7 +6,7 @@ checks have no run at all, and GitHub refuses the merge while it expects them. N
 to give, so the Task Manager restarts them itself, once per head commit (rules._checks_missing). The head is
 kept in the ledger row's finding, which is how the next pass knows it was done at this commit.
 
-Only the control plane writes to the code host: this goes through code_host.restart_checks.
+Only the control plane writes to the code host: this goes through code_hosts.of().restart_checks.
 """
 
 from meta_harness.config.kinds import remedy_tries

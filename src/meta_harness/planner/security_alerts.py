@@ -18,7 +18,8 @@ from typing import Any
 
 from meta_harness import db, fallback, outbound
 from meta_harness.planner import repos
-from meta_harness.run_service import code_host, provenance
+from meta_harness.run_service import provenance
+from meta_harness import code_hosts
 from meta_harness.trackers.base import TrackerError
 
 log = logging.getLogger("meta_harness.planner")
@@ -80,12 +81,12 @@ async def file_for(repo: str, tracker: Any, events: Any) -> list[str]:
     raises.
 
     Raises:
-        code_host.CodeHostError: The alerts could not be read.
+        code_hosts.CodeHostError: The alerts could not be read.
     """
-    failed: code_host.AlertsPartlyRead | None = None
+    failed: code_hosts.AlertsPartlyRead | None = None
     try:
-        found = await code_host.security_alerts(repo)
-    except code_host.AlertsPartlyRead as err:
+        found = await code_hosts.of().security_alerts(repo)
+    except code_hosts.AlertsPartlyRead as err:
         found, failed = err.found, err
     known = await asyncio.to_thread(_known, repo)
     new = [a for a in found if a["severity"] in FILED and (a["kind"], a["number"]) not in known]
@@ -139,15 +140,15 @@ async def file_all(tracker: Any, events: Any) -> list[str]:
         log.error("security alerts: the repo registry could not be read: %s", err, extra={"problem": "outside"})
         return filed
     for repo in names:
-        if code_host.is_local(repo):
+        if code_hosts.is_local(repo):
             continue
         try:
             filed += await file_for(repo, tracker, events)
-        except code_host.CodeHostError as err:
-            # A kind refused for the setup was logged as setup where it was read (code_host.security_alerts). What
+        except code_hosts.CodeHostError as err:
+            # A kind refused for the setup was logged as setup where it was read (code_hosts.of().security_alerts). What
             # is left is an outage or a bug, each kind logged with its own error.
-            errors = err.errors if isinstance(err, code_host.AlertsPartlyRead) else [("", err)]
-            filed += err.filed if isinstance(err, code_host.AlertsPartlyRead) else []
+            errors = err.errors if isinstance(err, code_hosts.AlertsPartlyRead) else [("", err)]
+            filed += err.filed if isinstance(err, code_hosts.AlertsPartlyRead) else []
             for kind, failed in errors:
                 said = f"{kind.replace('_', ' ')} alerts: {failed}" if kind else str(failed)
                 # A refusal for the setup is logged where it was read: what is left is most often an outage.

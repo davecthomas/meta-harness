@@ -6,8 +6,8 @@ from typing import Any
 
 from meta_harness import work
 from meta_harness.planner import shipped
-from meta_harness.run_service import code_host
-from meta_harness.run_service.code_host import CodeHostError, Release
+from meta_harness import code_hosts
+from meta_harness.code_hosts import CodeHostError, Release
 from meta_harness.tasks.client import TaskApiError
 
 MERGED_AT = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
@@ -237,15 +237,15 @@ async def test_the_code_host_lists_published_releases_and_finds_what_a_commit_ho
             return {"sha": "f" * 40}
         return {"status": "ahead"}
 
-    monkeypatch.setattr(code_host, "_github", github)
+    monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(github))
 
-    assert await code_host.releases("o/r") == [
+    assert await code_hosts.of().releases("o/r") == [
         Release("v2", "u2", datetime(2026, 12, 1, 13, 0, tzinfo=UTC)),
         Release("v1", "u1", None),
     ]
     assert asked[0] == ("GET", "/repos/o/r/releases", {"per_page": 100})
-    assert await code_host.tag_commit("o/r", "v1.20.5") == "f" * 40
+    assert await code_hosts.of().tag_commit("o/r", "v1.20.5") == "f" * 40
     assert asked[-1][1] == "/repos/o/r/commits/v1.20.5"
-    assert await code_host.contains("o/r", "f" * 40, "f" * 40) is True
-    assert await code_host.contains("o/r", "e" * 40, "f" * 40) is True
+    assert await code_hosts.of().contains("o/r", "f" * 40, "f" * 40) is True
+    assert await code_hosts.of().contains("o/r", "e" * 40, "f" * 40) is True
     assert asked[-1][1] == f"/repos/o/r/compare/{'f' * 40}...{'e' * 40}"

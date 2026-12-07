@@ -10,8 +10,9 @@ import pytest
 from temporalio.testing import ActivityEnvironment
 
 from meta_harness import github_status
-from meta_harness.run_service import activities, code_host
-from meta_harness.run_service.code_host import CheckRun, CodeHostError
+from meta_harness.run_service import activities
+from meta_harness import code_hosts
+from meta_harness.code_hosts import CheckRun, CodeHostError
 from meta_harness.run_service.shared import MergeRequest
 
 REQUIRED = ["control-plane", "console", "e2e", "image-checks", "harness-pi"]
@@ -19,21 +20,21 @@ GITGUARDIAN = CheckRun("GitGuardian Security Checks", "completed", "success", ""
 
 
 def test_a_branch_that_requires_checks_with_no_run_is_missing_them_not_passed():
-    state = code_host.checks_state([GITGUARDIAN], REQUIRED)
+    state = code_hosts.github.checks_state([GITGUARDIAN], REQUIRED)
 
     assert state.state == "missing" and state.missing == sorted(REQUIRED)
-    assert code_host.checks_state([GITGUARDIAN]).state == "passed", "with nothing required, as before"
-    assert code_host.checks_state([], REQUIRED).state == "missing"
-    assert code_host.checks_state([], []).state == "none"
+    assert code_hosts.github.checks_state([GITGUARDIAN]).state == "passed", "with nothing required, as before"
+    assert code_hosts.github.checks_state([], REQUIRED).state == "missing"
+    assert code_hosts.github.checks_state([], []).state == "none"
 
 
 def test_a_running_or_failed_check_says_more_than_a_missing_one():
     running = CheckRun("e2e", "in_progress", None, "")
-    assert code_host.checks_state([GITGUARDIAN, running], REQUIRED).state == "pending"
+    assert code_hosts.github.checks_state([GITGUARDIAN, running], REQUIRED).state == "pending"
     failed = CheckRun("e2e", "completed", "failure", "")
-    assert code_host.checks_state([GITGUARDIAN, failed], REQUIRED).state == "failed"
+    assert code_hosts.github.checks_state([GITGUARDIAN, failed], REQUIRED).state == "failed"
     every = [CheckRun(name, "completed", "success", "") for name in REQUIRED]
-    assert code_host.checks_state([GITGUARDIAN, *every], REQUIRED).state == "passed"
+    assert code_hosts.github.checks_state([GITGUARDIAN, *every], REQUIRED).state == "passed"
 
 
 def _github(monkeypatch, answers: dict[str, object]) -> list[tuple[str, str, object]]:
@@ -50,7 +51,7 @@ def _github(monkeypatch, answers: dict[str, object]) -> list[tuple[str, str, obj
             raise answer
         return answer
 
-    monkeypatch.setattr(code_host, "_github", call)
+    monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(call))
     return calls
 
 
@@ -76,18 +77,18 @@ async def test_the_required_checks_are_read_from_branch_protection_and_rulesets(
         },
     )
 
-    assert await code_host.required_checks("o/r", "main") == ["console", "control-plane", "e2e", "harness-pi"]
+    assert await code_hosts.of().required_checks("o/r", "main") == ["console", "control-plane", "e2e", "harness-pi"]
 
 
 async def test_a_branch_whose_rules_cannot_be_read_requires_nothing_here(monkeypatch):
     _github(monkeypatch, {"/repos/o/r/branches/main": CodeHostError("403", retryable=False, status=403)})
 
-    assert await code_host.required_checks("o/r", "main") == []
-    assert await code_host.required_checks("o/r", "") == []
+    assert await code_hosts.of().required_checks("o/r", "main") == []
+    assert await code_hosts.of().required_checks("o/r", "") == []
 
 
 async def test_restarting_the_checks_closes_and_reopens_the_pull_request_and_retries_the_reopen(monkeypatch):
-    monkeypatch.setattr(code_host, "REOPEN_WAIT_SECONDS", 0.0)
+    monkeypatch.setattr(code_hosts.github, "REOPEN_WAIT_SECONDS", 0.0)
     path = "/repos/o/r/pulls/903"
     calls = _github(
         monkeypatch,
@@ -97,7 +98,7 @@ async def test_restarting_the_checks_closes_and_reopens_the_pull_request_and_ret
         },
     )
 
-    await code_host.restart_checks("o/r", 903)
+    await code_hosts.of().restart_checks("o/r", 903)
 
     assert [(m, j) for m, p, j in calls] == [
         ("GET", None),
@@ -110,7 +111,7 @@ async def test_restarting_the_checks_closes_and_reopens_the_pull_request_and_ret
 async def test_a_pull_request_that_is_not_open_is_not_restarted(monkeypatch):
     calls = _github(monkeypatch, {"GET /repos/o/r/pulls/9": {"state": "closed"}})
 
-    await code_host.restart_checks("o/r", 9)
+    await code_hosts.of().restart_checks("o/r", 9)
 
     assert [m for m, _, _ in calls] == ["GET"]
 
@@ -128,10 +129,10 @@ async def test_merge_pr_says_a_refusal_for_missing_required_checks_apart(monkeyp
     async def required_checks(repo, branch):
         return REQUIRED if branch == "main" else []
 
-    monkeypatch.setattr(code_host, "merge_pull_request", merge_pull_request)
-    monkeypatch.setattr(code_host, "pull_request_files", pull_request_files)
-    monkeypatch.setattr(code_host, "check_runs", check_runs)
-    monkeypatch.setattr(code_host, "required_checks", required_checks)
+    monkeypatch.setattr(code_hosts.GitHub, "merge_pull_request", staticmethod(merge_pull_request))
+    monkeypatch.setattr(code_hosts.GitHub, "pull_request_files", staticmethod(pull_request_files))
+    monkeypatch.setattr(code_hosts.GitHub, "check_runs", staticmethod(check_runs))
+    monkeypatch.setattr(code_hosts.GitHub, "required_checks", staticmethod(required_checks))
     request = MergeRequest(
         task_id="", repo="o/r", pr_url="https://github.com/o/r/pull/903", branch="mh/t-1", base="main", head_sha="abc"
     )

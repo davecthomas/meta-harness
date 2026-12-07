@@ -213,7 +213,7 @@ New actions in `planner/actions.py`, each with its sentence and its button, serv
 |---|---|---|
 | GitHub as an operator | new `github_user.py` | The sign-in exchange, the stored connection, and REST and git credentials for an operator. Built on `retrying.async_transport()` |
 | Reachable repos | new `planner/reach.py` | The operator's repos with push or pull access, held for a short time and reread on request |
-| Choosing the credential | `run_service/code_host.py` | Each call that takes a token (clone, push, open pull request, checks, merge, comments) uses the goal operator's connection. A goal with none uses the App. Local bare repos keep working as they do |
+| Choosing the credential | `code_hosts/github.py` | Each call that takes a token (clone, push, open pull request, checks, merge, comments) uses the goal operator's connection. A goal with none uses the App. Local bare repos keep working as they do |
 | Goal create and edit | `planner/service.py`, `planner/store.py` | `repos` optional. The service checks a named repo against the operator's reach in place of the registry. `acts_as` set from the caller |
 | Task create | `tasks/service.py` | The registry check becomes: the goal's operator can push to the repo. A task with no goal keeps today's check |
 | Sign-in return | `edge/app.py` | A route GitHub returns the operator to after consent. It ties the connection to the signed-in session and refuses a return that does not match the request it started |
