@@ -540,7 +540,8 @@ async def _checked(written: Written) -> dict | None:
     written.headline, written.body, written.next = (str(text) for text in checked[:3])
     for need, text in zip(written.needs_you, checked[3:], strict=True):
         need["what"] = str(text)
-    return writing.record("update", outbound.writing_outcomes(checked))
+    passed = [text for text in checked if isinstance(text, outbound.Checked)]
+    return writing.record("update", outbound.writing_outcomes(passed))
 
 
 async def _now(goal: dict, tasks: Any, events: Any) -> tuple:
