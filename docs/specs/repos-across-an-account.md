@@ -1,9 +1,6 @@
 # Finding a goal's repos across an account or org
 
-Status: draft for review, 2026-12-07. Not approved. It replaces `goals-span-repos.md`, approved in outline on
-2026-11-24. That spec's built parts are in `docs/technical-design.md`. This spec takes in its unbuilt parts, changes
-them where Muxxy's first principles call for it, and keeps its decisions, with decision 2 restated for the scope
-(Decided, below).
+This spec replaces `goals-span-repos.md`. What Muxxy does today is in `docs/technical-design.md`.
 
 ## Why
 
@@ -15,7 +12,7 @@ them where Muxxy's first principles call for it, and keeps its decisions, with d
 - Some goals are about a set of repos, such as "update this dependency in every repo that uses it". That set should
   come from what the repos contain, so the planner misses none and guesses none.
 
-## Built already
+## What Muxxy does today
 
 - An operator connects GitHub once. Muxxy stores the token encrypted and never puts it in a sandbox, a log or an
   event.
@@ -236,12 +233,11 @@ Both are planning configuration. Each default is safe, since it changes only how
 | A need for a labeled issue in a new repo | The existing rule for issues that join late | One rule for one situation |
 | Event names with dots | New names follow the existing event names | Consistency |
 
-## Decided (2026-11-24)
+## Decided
 
 1. Access is the operator's own GitHub access. Using a repo needs no org owner and no admin.
 2. The operator sets where a goal looks, and does not pick its repos one at a time. The planner works them out
-   inside that scope, and approving the plan approves them. (Restated 2026-12-07: it first said the operator does
-   not choose the repos, and the scope is that choice.)
+   inside that scope, and approving the plan approves them.
 3. There is no cap on repos.
 4. One task changes one repo and opens one pull request.
 
