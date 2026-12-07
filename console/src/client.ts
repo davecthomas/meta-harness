@@ -42,6 +42,10 @@ export function afterFailedChange(err: unknown): string {
 // The app answers it with the sign-in screen, and the page the operator was on is where they come back to.
 export const SIGNED_OUT = "mh:signed-out";
 
+// Sent with a change that saves nothing, such as a draft: the edge sends it again when a service's restart cuts it
+// short (edge/app.py, REPEATABLE).
+export const SAVES_NOTHING = { "X-MH-Repeatable": "1" };
+
 // How the console tries again. A test sets baseMs to 0.
 export const retries = { attempts: 4, baseMs: 400, capMs: 4000 };
 // The edge and its host answer these when a service could not: a restart, a timeout, a dropped connection.

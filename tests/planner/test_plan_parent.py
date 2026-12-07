@@ -79,6 +79,8 @@ def approve(monkeypatch):
     approved and the events it recorded."""
     noted: list[tuple[str, str]] = []
     monkeypatch.setattr(planning.db, "session", lambda *_, **kw: contextlib.nullcontext(None))
+    # No database here: each filing is made at once (test_filings.py covers filing once).
+    monkeypatch.setattr(planning.filings, "once", lambda key, writer, repo, text, create, *a, **k: create())
     monkeypatch.setattr(
         plans, "record_created", lambda conn, goal_id, version, draft_id, ref: noted.append((draft_id, ref))
     )

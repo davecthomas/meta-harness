@@ -66,6 +66,8 @@ def split(monkeypatch):
     recorded: list[list[str]] = []
     # Only split_issue's own connections: the own tracker keeps its issues in Postgres.
     monkeypatch.setattr(split_issue, "db", SimpleNamespace(session=lambda *_, **kw: contextlib.nullcontext(None)))
+    # No database here: each filing is made at once (test_filings.py covers filing once).
+    monkeypatch.setattr(split_issue.filings, "once", lambda key, writer, repo, text, create, *a, **k: create())
     monkeypatch.setattr(split_issue.store, "claim_split", lambda conn, goal_id, ref, failed_task=None: True)
     monkeypatch.setattr(split_issue.store, "record_split", lambda conn, ref, created, reason: recorded.append(created))
 

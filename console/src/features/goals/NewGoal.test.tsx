@@ -20,6 +20,8 @@ const TRACKERS = { default: "github", trackers: [{ ...BASE, scheme: "github", ti
 function stub(created: Record<string, unknown>[], asked: string[] = [], extra: (url: string, init?: RequestInit) => Promise<Response> | null = () => null) {
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     asked.push(`${init?.method ?? "GET"} ${url}`);
+    // A draft saves nothing, so the edge may send it again when a restart cuts it short.
+    if (url === "/v1/goals/draft") expect(new Headers(init?.headers).get("X-MH-Repeatable")).toBe("1");
     const answer = extra(url, init);
     if (answer) return answer;
     if (url === "/v1/repos" || url === "/v1/repos?pushable=1") return respond({ repos: [{ name: "o/a" }] });

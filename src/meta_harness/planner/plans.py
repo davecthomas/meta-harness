@@ -798,16 +798,44 @@ def plan_issues(conn: psycopg.Connection, goal_id: str) -> list[dict[str, Any]]:
 APPROVAL_CLAIM_MINUTES = 15
 
 
-def claim_approval(conn: psycopg.Connection, goal_id: str) -> bool:
+def claim_approval(
+    conn: psycopg.Connection, goal_id: str, by: str | None = None, track: bool = True, version: int | None = None
+) -> bool:
     """Claim the goal's plan for one approval, so two never both create its issues. False while another
-    approval holds the claim."""
+    approval holds the claim. The claim keeps who approved, whether into the goal's tracker (track) and the plan
+    version they approved, so a planner that restarts under the approval carries it on as they asked
+    (resumable_approvals)."""
     with conn.transaction():
         claimed = conn.execute(
-            "UPDATE planner.goal SET approving_at = now(), approve_error = NULL WHERE id = %s AND status = 'planning' "
+            "UPDATE planner.goal SET approving_at = now(), approve_error = NULL, approving_by = %s, "
+            "approving_track = %s, approving_version = %s WHERE id = %s AND status = 'planning' "
             "AND (approving_at IS NULL OR approving_at < now() - make_interval(mins => %s))",
-            (goal_id, APPROVAL_CLAIM_MINUTES),
+            (by, track, version, goal_id, APPROVAL_CLAIM_MINUTES),
         )
         return claimed.rowcount == 1
+
+
+# A claim a planner carries on after a restart: it names who approved, its goal is still planning, it is fresh, and
+# the plan version it approved is still the newest. Any other claim a stopped planner left is let go.
+_RESUMABLE = (
+    "SELECT g.id FROM planner.goal g WHERE g.approving_by IS NOT NULL AND g.status = 'planning' "
+    "AND g.approving_at >= now() - make_interval(mins => %s) "
+    "AND g.approving_version = (SELECT max(p.version) FROM planner.plan p WHERE p.goal_id = g.id)"
+)
+
+
+def resumable_approvals(conn: psycopg.Connection) -> list[tuple[str, str, bool]]:
+    """The approvals a stopped planner left that name who approved: the goal, the person and whether into the
+    goal's tracker. Each claim is renewed, so it holds while the planner starting now carries it on."""
+    with conn.transaction():
+        rows = conn.execute(
+            "UPDATE planner.goal SET approving_at = now() WHERE approving_at IS NOT NULL AND id IN ("
+            + _RESUMABLE
+            + ") "
+            "RETURNING id, approving_by, COALESCE(approving_track, true)",
+            (APPROVAL_CLAIM_MINUTES,),
+        ).fetchall()
+    return [(row[0], row[1], bool(row[2])) for row in rows]
 
 
 # How often a running approval says it is still alive, well inside APPROVAL_CLAIM_MINUTES: an approval of a large
@@ -816,17 +844,19 @@ APPROVAL_REFRESH_SECONDS = 60.0
 
 
 def end_orphaned_approvals(conn: psycopg.Connection) -> list[str]:
-    """Lets go of every approval claim a planner left when it stopped: one planner runs, so a claim found as it
-    starts is held by nothing. Without this a plan could not be approved, by its owner or by YOLO, until the
-    claim aged out (APPROVAL_CLAIM_MINUTES). What the stopped approval created is on the plan, so approving
-    again carries on from it. Returns the goals whose claim was let go."""
+    """Lets go of every approval claim a planner left when it stopped that the planner starting now does not carry
+    on (_RESUMABLE): one planner runs, so a claim found as it starts is held by nothing.
+    Without this a plan could not be approved, by its owner or by YOLO, until the claim aged out
+    (APPROVAL_CLAIM_MINUTES). What the stopped approval created is on the plan, so approving again carries on
+    from it. Returns the goals whose claim was let go."""
     with conn.transaction():
         rows = conn.execute(
             "UPDATE planner.goal SET approving_at = NULL, approve_error = %s WHERE approving_at IS NOT NULL "
-            "RETURNING id",
+            "AND id NOT IN (" + _RESUMABLE + ") RETURNING id",
             (
                 "the planner restarted while approving this plan. Approve it again to finish: the tasks already "
                 "created are kept",
+                APPROVAL_CLAIM_MINUTES,
             ),
         ).fetchall()
     return [row[0] for row in rows]
@@ -843,7 +873,11 @@ def keep_approval(conn: psycopg.Connection, goal_id: str) -> None:
 def end_approval(conn: psycopg.Connection, goal_id: str, error: str | None = None) -> None:
     """Let the approval's claim go, keeping why it stopped when it did not finish."""
     with conn.transaction():
-        conn.execute("UPDATE planner.goal SET approving_at = NULL, approve_error = %s WHERE id = %s", (error, goal_id))
+        conn.execute(
+            "UPDATE planner.goal SET approving_at = NULL, approve_error = %s, approving_by = NULL, "
+            "approving_track = NULL, approving_version = NULL WHERE id = %s",
+            (error, goal_id),
+        )
 
 
 def approval(conn: psycopg.Connection, goal_id: str) -> dict:

@@ -41,6 +41,7 @@ from meta_harness.planner import (
 )
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.trackers.own import SCHEME as OWN
+from meta_harness.work import Work
 
 log = logging.getLogger("meta_harness.planner")
 # How long a read of the plan waits for an ended planning task's plan to be collected before it answers with
@@ -480,7 +481,8 @@ def register(
             with db.session(autocommit=True) as conn:
                 return plans.latest(conn, goal_id)
 
-        if open_guard := plans.guard_gaps(await asyncio.to_thread(latest)):
+        approving = await asyncio.to_thread(latest)
+        if open_guard := plans.guard_gaps(approving):
             # A task that loosens a check, a limit or a guard runs only once a person has answered for it.
             raise errors.NotNow(
                 "a planned task would remove or loosen a check, a limit or a review. Answer the plan's question "
@@ -494,16 +496,55 @@ def register(
 
             await asyncio.to_thread(label)
             goal = load(goal_id)
+
+        def claim() -> bool:
+            with db.session(autocommit=True) as conn:
+                return plans.claim_approval(conn, goal_id, who, track, approving["version"] if approving else None)
+
+        # One approval at a time. It writes each new task to the tracker, which outlasts a browser's wait, and
+        # an operator who saw no answer pressed again: each press created every issue once more.
+        if not await asyncio.to_thread(claim):
+            raise errors.NotNow(
+                "this plan is being approved already: its tasks are being created now, and the goal's page "
+                "shows each as it appears. Nothing more is needed"
+            )
+        # Recorded, so every page showing the goal reads it again now: an approval runs for minutes, and a
+        # page told nothing kept offering Approve all that time.
+        events.emit("plan_approval_started", {"goal_id": goal_id}, actor=who, tags={"goal_id": goal_id})
+        # The approval runs as a task of its own, which a request cut short (a browser gone, a planner stopping
+        # its requests) does not stop: its answer is this request's when it is still waiting.
+        return await asyncio.shield(started_approval(goal_id, who, track, passes.awaited))
+
+    # The approvals running now. A planner that stops cancels them before it lets go of its database, so each
+    # keeps its claim, and the planner that starts next carries it on (resume_approvals). Only then: an approval
+    # cancelled while the planner runs on lets its claim go.
+    running_approvals: set[asyncio.Task] = set()
+    planner_stopping: list[bool] = []
+
+    def started_approval(goal_id: str, who: str, track: bool, start: Callable[..., asyncio.Task]) -> asyncio.Task:
+        task = start("plan approval", carry_out(goal_id, who, track))
+        running_approvals.add(task)
+        task.add_done_callback(running_approvals.discard)
+        return task
+
+    async def carry_out(goal_id: str, who: str, track: bool) -> dict:
+        """Runs the approval its claim holds to the end, as `who`, into the goal's tracker when `track` asks (and
+        when the goal's tracker is the only one there is). Returns the goal's plan as shown.
+
+        A stop of the planner leaves the claim as it is, for the next planner to carry the approval on. Any
+        other end lets the claim go and keeps why it stopped.
+
+        Raises:
+            OutsideError: The tracker refused, after creating the tasks it says.
+            NotNow: The plan cannot be approved as it stands, with why.
+        """
+        goal = load(goal_id)
         writer = goal_tracker(tracker, goal)
         # Kept in the meta-harness: the new tasks go to its own tracker, which a tracked goal's tracker carries
         # beside its own. A goal with no tracker has only that one.
         kept = getattr(writer, "own", None)
         # In the tracker when asked, or when the goal's tracker is the only one there is to write to.
         tracked = getattr(writer, "scheme", "") != OWN and (track or kept is None)
-
-        def claim() -> bool:
-            with db.session(autocommit=True) as conn:
-                return plans.claim_approval(conn, goal_id)
 
         def end(error: str | None = None) -> None:
             with db.session(autocommit=True) as conn:
@@ -524,17 +565,7 @@ def register(
                         "could not renew the approval claim on goal %s: %s", goal_id, err, extra={"problem": "outside"}
                     )
 
-        # One approval at a time. It writes each new task to the tracker, which outlasts a browser's wait, and
-        # an operator who saw no answer pressed again: each press created every issue once more.
-        if not await asyncio.to_thread(claim):
-            raise errors.NotNow(
-                "this plan is being approved already: its tasks are being created now, and the goal's page "
-                "shows each as it appears. Nothing more is needed"
-            )
         renewing = passes.once("plan approval claim", alive())
-        # Recorded, so every page showing the goal reads it again now: an approval runs for minutes, and a
-        # page told nothing kept offering Approve all that time.
-        events.emit("plan_approval_started", {"goal_id": goal_id}, actor=who, tags={"goal_id": goal_id})
         try:
 
             def approvable() -> bool:
@@ -573,9 +604,21 @@ def register(
             )
             kind = errors.OutsideError if str(err).startswith(planning.REFUSED) else errors.NotNow
             raise kind(str(err)) from err
+        except asyncio.CancelledError:
+            # The planner is stopping (a deploy): the claim stays, and the planner that starts next carries the
+            # approval on from the tasks already created. Any other cancel ends it, as any other stop does.
+            if not planner_stopping:
+                await asyncio.shield(
+                    asyncio.to_thread(
+                        end,
+                        "the approval was stopped before it finished. Approve again to finish: the tasks already "
+                        "created are kept",
+                    )
+                )
+            raise
         except BaseException as err:
-            # Whatever stopped it, the claim is let go and the reason kept: the operator whose request timed
-            # out reads it on the goal's page, and approving again carries on from the tasks already created.
+            # Whatever else stopped it, the claim is let go and the reason kept: the operator reads it on the
+            # goal's page, and approving again carries on from the tasks already created.
             await asyncio.shield(
                 asyncio.to_thread(end, f"the approval stopped before it finished: {err or 'no reason was given'}")
             )
@@ -584,6 +627,41 @@ def register(
             renewing.cancel()
         await asyncio.to_thread(end)
         return await asyncio.to_thread(shown, load(goal_id))
+
+    async def resume_approvals() -> list[str]:
+        """Carries on each approval a stopped planner left, as the person who approved it: a deploy restarts the
+        planner while plans are approved, and the person was told nothing more was needed. Returns the goals."""
+
+        def left() -> list[tuple[str, str, bool]]:
+            with db.session(autocommit=True) as conn:
+                return plans.resumable_approvals(conn)
+
+        def end(goal_id: str, why: str) -> None:
+            with db.session(autocommit=True) as conn:
+                plans.end_approval(conn, goal_id, why)
+
+        resumed: list[str] = []
+        for goal_id, who, track in await asyncio.to_thread(left):
+            # Each on its own: one goal that cannot be read holds no other goal's claim.
+            try:
+                goal = await asyncio.to_thread(load, goal_id)
+            except Exception as err:  # noqa: BLE001 - its claim is let go, with why, and the rest carry on
+                log.error(
+                    "goal %s: its approval could not be carried on: %s", goal_id, err, extra={"problem": "outside"}
+                )
+                await asyncio.to_thread(
+                    end, goal_id, f"the planner restarted, and could not carry the approval on: {err}. Approve again"
+                )
+                continue
+            with Work.for_goal(goal).run():
+                started_approval(goal_id, who, track, passes.once)
+            resumed.append(goal_id)
+        return resumed
+
+    def stop_approvals() -> None:
+        """Cancels the approvals running now, leaving their claims for the planner that starts next."""
+        planner_stopping.append(True)
+        passes.stop(*running_approvals)
 
     def sound_part(goal_id: str, plan: dict) -> sound.Sound | None:
         problems = [(f["tasks"], f["says"]) for f in plan_review.open_blocking(goal_id)]
@@ -631,6 +709,8 @@ def register(
         return {"goal_id": goal_id, "plan": plan, "bases": actions.for_bases(base_fix.not_repaired(goal))}
 
     app.state.press_plan = press
+    app.state.resume_approvals = resume_approvals
+    app.state.stop_approvals = stop_approvals
     app.state.plan_has_sound = lambda goal_id, plan: sound_part(goal_id, plan) is not None
     app.state.plan_shown = shown
     yolo.show_with(shown)

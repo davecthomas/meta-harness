@@ -33,6 +33,7 @@ TASK = "tasks.task"
 BY_GOAL = (
     "costs.daily_cost",
     "planner.base_fix",
+    "planner.filing",
     "planner.goal_embedding",
     "planner.goal_next_steps",
     "planner.goal_spec",

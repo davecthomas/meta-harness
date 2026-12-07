@@ -3,6 +3,7 @@
 import json
 import logging
 import time
+from typing import Any
 
 import click
 
@@ -12,6 +13,13 @@ from meta_harness import __version__, clients, db, migrations
 # without it a restart waits on any connection a client keeps open, such as the console's live event stream,
 # until systemd kills the service, and a deploy's restart of the event service took 90 seconds.
 SERVE = {"timeout_graceful_shutdown": 5}
+
+
+def _served(app: Any) -> Any:
+    """A service's app as it is served: a request its stop cuts short is answered as one (inbound.answered_at_stop)."""
+    from meta_harness import inbound
+
+    return inbound.answered_at_stop(app)
 
 
 def _serve_logs(tag: str) -> None:
@@ -68,7 +76,7 @@ def events_serve(host: str, port: int) -> None:
     from meta_harness.events.service import create_app
 
     _serve_logs("events")
-    uvicorn.run(create_app(), host=host, port=port, log_level="warning", log_config=None, **SERVE)
+    uvicorn.run(_served(create_app()), host=host, port=port, log_level="warning", log_config=None, **SERVE)
 
 
 @events.command("emit")
@@ -142,7 +150,9 @@ def tasks_serve(host: str, port: int) -> None:
     from meta_harness.tasks.service import create_app
 
     _serve_logs("tasks")
-    uvicorn.run(create_app(clients.events("task")), host=host, port=port, log_level="warning", log_config=None, **SERVE)
+    uvicorn.run(
+        _served(create_app(clients.events("task"))), host=host, port=port, log_level="warning", log_config=None, **SERVE
+    )
 
 
 @main.group()
@@ -282,7 +292,7 @@ def planner_serve(host: str, port: int) -> None:
     app = create_app(events_client, tracker, tasks_client)
     _report_settings(events_client, "planner")
     uvicorn.run(
-        app,
+        _served(app),
         host=host,
         port=port,
         log_level="warning",
@@ -490,7 +500,7 @@ def edge_serve(host: str, port: int) -> None:
     from meta_harness.edge.app import create_app
 
     _serve_logs("console")
-    uvicorn.run(create_app(), host=host, port=port, log_level="warning", log_config=None, **SERVE)
+    uvicorn.run(_served(create_app()), host=host, port=port, log_level="warning", log_config=None, **SERVE)
 
 
 @main.group()
@@ -539,7 +549,7 @@ def scheduler_serve(host: str, port: int) -> None:
     _serve_logs("scheduler")
     app = create_app(_admission())
     _report_settings(clients.events("scheduler"), "scheduler")
-    uvicorn.run(app, host=host, port=port, log_level="warning", log_config=None, **SERVE)
+    uvicorn.run(_served(app), host=host, port=port, log_level="warning", log_config=None, **SERVE)
 
 
 @scheduler.command("drain")

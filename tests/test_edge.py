@@ -4,7 +4,7 @@ from pathlib import Path
 import httpx
 from fastapi.testclient import TestClient
 
-from meta_harness import __version__
+from meta_harness import __version__, inbound, retrying
 from meta_harness.edge.directory import Directory
 from meta_harness.edge.app import create_app
 
@@ -414,6 +414,74 @@ def test_a_request_to_a_restarting_service_waits_for_it_and_arrives_once(tmp_pat
 
     assert response.status_code == 200 and response.json() == {"ok": True}
     assert len(seen) == 4, "three refused connections, then the one that arrived"
+
+
+def _cutting_edge(tmp_path, first):
+    """A local edge whose upstream answers the first request with FIRST: an error it raises, as a service killed
+    under the request, or the 503 a service's stop answers with (inbound.answered_at_stop)."""
+    seen: list[httpx.Request] = []
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if len(seen) == 1:
+            if isinstance(first, httpx.Response):
+                return first
+            raise first("server disconnected", request=request)
+        return httpx.Response(200, json={"title": "Exports"})
+
+    (tmp_path / "index.html").write_text("<div id=root></div>")
+    app = create_app(
+        dist=tmp_path,
+        operators={"dave@example.com"},
+        identity="dave@example.com",
+        service_key="svc-key",
+        transport=httpx.MockTransport(upstream),
+        restart_wait_seconds=5,
+    )
+    return TestClient(app), seen
+
+
+def _stopped() -> httpx.Response:
+    return httpx.Response(503, json={"detail": inbound.STOPPED}, headers={retrying.RESTARTING: "1"})
+
+
+def test_a_draft_a_restart_cut_short_is_sent_again_once_the_service_is_back(tmp_path):
+    for first in (_stopped(), httpx.RemoteProtocolError):
+        client, seen = _cutting_edge(tmp_path, first)
+
+        response = client.post("/v1/goals/draft", json={"label": "x"}, headers={"X-MH-Repeatable": "1"})
+
+        assert response.status_code == 200 and response.json() == {"title": "Exports"}
+        assert len(seen) == 2
+
+
+def test_a_read_a_restart_cut_short_is_sent_again(tmp_path):
+    client, seen = _cutting_edge(tmp_path, _stopped())
+
+    assert client.get("/v1/goals").status_code == 200 and len(seen) == 2
+
+
+def test_a_change_a_restart_cut_short_is_passed_on_unless_it_is_marked_harmless(tmp_path):
+    client, seen = _cutting_edge(tmp_path, _stopped())
+
+    response = client.post("/v1/goals", json={"statement": "x"})
+
+    assert response.status_code == 503 and "saved" in response.json()["detail"] and len(seen) == 1
+    client, seen = _cutting_edge(tmp_path, httpx.RemoteProtocolError)
+
+    response = client.post("/v1/goals", json={"statement": "x"})
+
+    assert response.status_code == 502 and "may or may not" in response.json()["detail"]
+    assert len(seen) == 1
+
+
+def test_a_harmless_change_that_timed_out_is_not_sent_again(tmp_path):
+    """A draft that ran out of time ran its model call: another try pays for another."""
+    client, seen = _cutting_edge(tmp_path, httpx.ReadTimeout)
+
+    response = client.post("/v1/goals/draft", json={"label": "x"}, headers={"X-MH-Repeatable": "1"})
+
+    assert response.status_code == 502 and len(seen) == 1
 
 
 def test_a_service_that_stays_down_is_a_503_saying_the_meta_harness_is_updating(tmp_path):

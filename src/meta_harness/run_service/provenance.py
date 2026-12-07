@@ -39,6 +39,7 @@ FIELDS = {
     "model": "Meta-Harness-Model",
     "round": "Meta-Harness-Round",
     "by": "Meta-Harness-By",
+    "filing": "Meta-Harness-Filing",
 }
 VERSION_TRAILER = "Meta-Harness-Version"
 LINE = re.compile(r"^Provenance:[ \t]*meta-harness[ \t]+(\S+)(.*)$", re.MULTILINE)
@@ -57,6 +58,8 @@ class Provenance:
     round: int | None = None
     # The operator a post speaks for, such as the author of a line comment from the console.
     by: str = ""
+    # The mark of the filing an issue is (planner/filings.py): a second try of the work that files it finds it.
+    filing: str = ""
     version: str = ""
 
     def __post_init__(self) -> None:

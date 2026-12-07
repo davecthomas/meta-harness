@@ -49,7 +49,7 @@ ALLOWED_PARTS: list[tuple[str, re.Pattern[str]]] = [
 # Commit trailer keys the code writes and reads back from main's history, cut out only in the files that
 # write them. Any other "Meta-Harness-..." string, or one in another file, still fails.
 TRAILER_FILES = {"src/meta_harness/run_service/provenance.py", "src/meta_harness/run_service/run_provenance.py"}
-TRAILER_KEY = re.compile(r"\bMeta-Harness-(?:Goal|Task|Run|Model|Round|By|Version|Issue)\b")
+TRAILER_KEY = re.compile(r"\bMeta-Harness-(?:Goal|Task|Run|Model|Round|By|Version|Issue|Filing)\b")
 
 # Strings allowed by file and the string's opening words, each with its reason.
 ALLOWED_STRINGS: list[tuple[str, str, str]] = [
