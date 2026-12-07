@@ -16,7 +16,7 @@ from typing import Any, Callable
 
 import psycopg
 
-from meta_harness import local_repos
+from meta_harness import goal_repos, local_repos
 from meta_harness.costs import store
 from meta_harness.costs.store import Cost
 
@@ -152,7 +152,7 @@ def _harvest(
                     item=item,
                     usd=usd,
                     goal_id=about,
-                    repo=(owner.get("repos") or [""])[0],
+                    repo=goal_repos.item_repo(owner.get("repos") or []),
                     model=model,
                     engine=engine,
                     operator=owner.get("created_by") or event.get("actor") or "",

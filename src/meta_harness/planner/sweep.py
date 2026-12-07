@@ -83,7 +83,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
-from meta_harness import db, errors, outside
+from meta_harness import db, errors, goal_repos, outside
 from meta_harness.config import store as config_store
 from meta_harness.events.client import stable_event_id
 from meta_harness.trackers.base import TODO, TrackerError
@@ -524,7 +524,16 @@ async def _take_in_one(
         )
         if not existing:
             await asyncio.to_thread(
-                _save, issue.ref, goal["id"], goal["repos"][0], "open", issue.depends_on, None, None, title, labels
+                _save,
+                issue.ref,
+                goal["id"],
+                goal_repos.item_repo(goal["repos"]),
+                "open",
+                issue.depends_on,
+                None,
+                None,
+                title,
+                labels,
             )
         if reason != (existing or {}).get("held_reason"):
             await asyncio.to_thread(_hold, issue.ref, reason, "no_repo")

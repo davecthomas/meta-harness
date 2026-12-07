@@ -934,6 +934,11 @@ A goal describes one outcome and names the repos that may change. The planner, o
 services](#muxxys-services), chooses its issues and usually has a model plan the work. Once the plan is approved, the
 planner makes a task from each ready issue. It follows the work until the goal ends.
 
+`goal_repos.py` decides which of a goal's repos a piece of work uses. An issue, a draft or a cost uses the repo it
+names, else the goal's first (`item_repo`). A planning or plan review run works in the goal's first repo
+(`run_repos`). `tests/test_goal_repos.py` fails Python code elsewhere that takes a goal's first repo by
+index.
+
 An **operator** is a signed-in user, or a caller with an operator key. A goal's **owner** is the user who created it.
 A **sweep** is the planner's regular pass over a goal (`planner/sweep.py`). A **held** issue gets no task. Its issue
 link, the record of which goal has it, says why.
