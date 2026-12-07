@@ -521,6 +521,8 @@ systemctl() {
     enable | disable) echo "$1 $unit" >>"$CALLS" ;;
   esac
 }
+install() { case "$1" in -d) mkdir -p "${@: -1}" ;; *) echo "install ${@: -1}" >>"$CALLS" ;; esac; }
+curl() { echo "health ${2#http://127.0.0.1:}" >>"$CALLS"; }
 ss() {
   local unit
   for unit in mh-gateway mh-gateway@1 mh-gateway@2; do
@@ -549,6 +551,7 @@ def _gateway(tmp_path: Path, body: str, active: dict[str, str] | None = None, sl
 set -eEuo pipefail
 MH={tmp_path} GW={tmp_path} CALLS={calls} BROKEN_PORT=none BROKEN_ALWAYS= NEW=
 UNITS_STATE={units} GATEWAY_SLOTS={slot_dir} GATEWAY_RELEASES={tmp_path / "gw-releases"} HEALTH_TRIES=2
+REL={tmp_path / "rel"}
 source {SERVICES}
 {STUBS}
 {GATEWAY_STUBS}
@@ -571,6 +574,17 @@ def test_a_gateway_swap_starts_the_idle_slot_and_stops_the_serving_one_without_w
     assert "enable mh-gateway@2" in calls and "disable mh-gateway@1" in calls
     assert states == {"mh-gateway@1": "inactive", "mh-gateway@2": "active"}
     assert "replaced=/r/old" in run.stdout
+    assert "install /r/new/.mh-gateway-serve.py" in calls, "the slot runs the launcher in its own release"
+    assert "health 8082/health" in calls, "the health check reads the new slot on its own port"
+
+
+def test_a_swap_stops_a_slot_that_was_restarting_so_only_the_new_one_stays_enabled(tmp_path):
+    """A slot between its crashes is not serving: the next update would wait on it and fail."""
+    run, calls, states = _gateway(tmp_path, "swap_gateway /r/new", {"mh-gateway@2": "activating"}, {2: "/r/old"})
+
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "disable mh-gateway@2" in calls and "stop --no-block mh-gateway@2" in calls
+    assert states == {"mh-gateway@1": "active", "mh-gateway@2": "inactive"}
 
 
 def test_the_first_swap_stops_the_gateway_from_before_slots_and_starts_once_the_port_is_free(tmp_path):
@@ -621,6 +635,33 @@ def test_a_rollback_of_the_first_swap_starts_the_gateway_from_before_slots_again
     assert "back" in run.stdout, run.stdout + run.stderr
     assert calls.index("stop --no-block mh-gateway@1") < calls.index("start mh-gateway")
     assert states["mh-gateway"] == "active" and states["mh-gateway@1"] == "inactive"
+
+
+def test_a_rollback_of_the_first_swap_runs_the_old_gateway_at_the_commit_it_ran(tmp_path):
+    """The clone moved to the new gateway commit for the release; the old unit runs from the clone."""
+    gw = tmp_path / "gw"
+    gw.mkdir()
+    git = ["git", "-C", str(gw), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*git[:3], "init", "-q"], check=True)
+    for message in ("before", "after"):
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", message], check=True)
+    before = subprocess.run([*git[:3], "rev-parse", "HEAD~1"], capture_output=True, text=True).stdout.strip()
+
+    run, calls, _states = _gateway(
+        tmp_path,
+        f"GW={gw} GW_BEFORE={before}\nswap_gateway /r/new\nrollback_gateway && echo back",
+        {"mh-gateway": "active"},
+    )
+
+    assert "back" in run.stdout, run.stdout + run.stderr
+    assert calls.index(f"gateway deps {before}") < calls.index("start mh-gateway")
+
+
+def test_a_rollback_puts_the_gateway_back_after_the_other_services():
+    """Putting it back can wait minutes for its running calls, and the other services need none of it."""
+    body = SERVICES.read_text().split("\nrollback() {", 1)[1].split("\n}\n", 1)[0]
+
+    assert body.index('for unit in ${RESTARTED[@]+"${RESTARTED[@]}"}') < body.index("rollback_gateway")
 
 
 @pytest.mark.parametrize(

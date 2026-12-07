@@ -46,10 +46,10 @@ def _free_port() -> int:
         return sock.getsockname()[1]
 
 
-def _gateway(tmp_path: Path, port: int) -> subprocess.Popen:
+def _gateway(tmp_path: Path, port: int, *own: str) -> subprocess.Popen:
     """A gateway serving the test's app on PORT, started as the unit starts one, once it has started."""
     process = subprocess.Popen(
-        [sys.executable, "-P", str(LAUNCHER), str(port), "10", "app:create_app"],
+        [sys.executable, "-P", str(LAUNCHER), str(port), "10", "--app", "app:create_app", *own],
         cwd=tmp_path,
         env={**os.environ, "PYTHONPATH": str(tmp_path)},
         stderr=subprocess.PIPE,
@@ -87,5 +87,22 @@ def test_the_old_gateway_finishes_its_call_and_the_new_one_takes_the_next(tmp_pa
         assert old.wait(10) in (0, -signal.SIGTERM)
     finally:
         for process in (old, new):
+            if process and process.poll() is None:
+                process.kill()
+
+
+def test_each_gateway_answers_on_its_own_port_where_an_update_reads_its_health(tmp_path):
+    """On the shared port the kernel may hand a call to either one."""
+    (tmp_path / "app.py").write_text(APP)
+    port, first_own, second_own = _free_port(), _free_port(), _free_port()
+    first = _gateway(tmp_path, port, "--own", str(first_own))
+    second = None
+    try:
+        second = _gateway(tmp_path, port, "--own", str(second_own))
+
+        assert httpx.get(f"http://127.0.0.1:{first_own}/who", timeout=5).json() == {"pid": first.pid}
+        assert httpx.get(f"http://127.0.0.1:{second_own}/who", timeout=5).json() == {"pid": second.pid}
+    finally:
+        for process in (first, second):
             if process and process.poll() is None:
                 process.kill()

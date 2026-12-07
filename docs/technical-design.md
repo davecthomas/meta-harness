@@ -2767,12 +2767,17 @@ remote. An update keeps the running release and the one it replaced, and removes
 environment is no longer updated.
 
 **Gateway releases.** The gateway runs from a release too, `/opt/ai-api-unified-http-releases/<commit>`: a worktree
-of its clone with its own environment. It runs in one of two slots, `mh-gateway@1` and `mh-gateway@2`, and each
-slot's file (`/etc/meta-harness/gateway-<slot>.env`) names its release. `swap_gateway` in `services.sh` starts the
-idle slot, waits until its process listens and answers `/health`, enables it, and stops the serving slot without
-waiting. A slot still finishing an earlier swap's calls starts again once they end. The unit from before slots holds
-the port alone, so the first swap stops it first and starts slot 1 once the port is free. A rollback puts back the
-replaced release the same way. An update keeps the releases the two slots name and removes the rest.
+of its clone with its own environment and a copy of the launcher, so a slot never reads the meta-harness release
+it started beside. It runs in one of two slots, `mh-gateway@1` and `mh-gateway@2`, and each slot's file
+(`/etc/meta-harness/gateway-<slot>.env`) names its release. Each slot also listens on loopback on a port of its own,
+8081 or 8082. `swap_gateway` in `services.sh` starts the idle slot and waits until its process listens on 8080 and
+answers `/health` on its own port: on 8080 the kernel may hand the check to the old slot. It then enables the new
+slot, and disables and stops the other one without waiting, whether it served or was restarting after a crash. A
+slot still finishing an earlier swap's calls starts again once they end. The unit from before slots holds the port
+alone, so the first swap stops it first and starts slot 1 once the port is free. A rollback puts the gateway back
+after the other services, since it can wait minutes for running calls. It puts back the replaced release the same
+way. A rollback of the first swap waits for the old unit to finish its calls while the slot serves, then checks
+the clone out at the commit the old unit ran, stops the slots and starts the old unit once the port is free. An update keeps the releases the two slots name and removes the rest.
 
 **When a deploy replaces the egress proxy.** Once the worker has restarted, `update_services` restarts `mh-egress`
 when the proxy code (`samples/temporal-run-task/egress-proxy`), its unit or `samples/temporal-run-task/Makefile`

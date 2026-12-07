@@ -1258,9 +1258,9 @@ def test_stop_egress_removes_every_proxy_so_a_stopped_local_stack_stays_stopped(
 def test_the_gateway_restart_waits_for_running_calls_and_systemd_waits_longer():
     """uvicorn waits 600 seconds for running model calls; systemd must not kill it before that."""
     unit = (UNITS / "mh-gateway@.service").read_text()
-    assert "gateway_serve.py 8080 600'" in unit
+    assert "8080 600 --own 808%i'" in unit
     assert "TimeoutStopSec=660" in unit
-    graceful = int(re.search(r"gateway_serve.py 8080 (\d+)", unit).group(1))
+    graceful = int(re.search(r"gateway-serve.py\" 8080 (\d+)", unit).group(1))
     stop = int(re.search(r"^TimeoutStopSec=(\d+)$", unit, re.M).group(1))
     assert stop > graceful, "systemd waits longer than uvicorn does"
 

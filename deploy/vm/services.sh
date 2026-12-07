@@ -3,7 +3,8 @@
 # tests/test_deploy_rollback.py, with stand-ins for systemctl and curl.
 #
 # The caller sets MH and GW (the two clones), REL (the release of the commit MH has checked out), GW_REL (the
-# gateway release of the commit GW has checked out), PREVIOUS (the commit an update replaces) and defines log.
+# gateway release of the commit GW has checked out), PREVIOUS (the commit an update replaces), GW_BEFORE (the
+# commit the gateway's clone held before the update) and defines log.
 
 # Each commit the VM runs has a release of its own: a worktree of the clone at MH, with its own virtual
 # environment. The units run from CURRENT, a link to the running release. A process keeps the tree it started
@@ -26,6 +27,8 @@ RETIRE_WAIT=${RETIRE_WAIT:-60}
 GATEWAY_RELEASES=${GATEWAY_RELEASES:-/opt/ai-api-unified-http-releases}
 GATEWAY_SLOTS=${GATEWAY_SLOTS:-/etc/meta-harness}
 GATEWAY_PORT=8080
+# The launcher's name in a gateway release (deploy/vm/gateway_serve.py, copied there by swap_gateway).
+LAUNCHER=.mh-gateway-serve.py
 # How long a swap waits for a slot to finish the calls of an earlier swap: its unit's TimeoutStopSec.
 GATEWAY_STOP_WAIT=${GATEWAY_STOP_WAIT:-660}
 # The release the serving gateway ran before this update swapped it, for a rollback: legacy when it was the
@@ -38,7 +41,9 @@ GATEWAY_NEW_SLOT=
 # The port whose /health a unit answers, or nothing for a unit with no HTTP server.
 port_of() {
   case "$1" in
-    mh-gateway | mh-gateway@*) echo 8080 ;;
+    mh-gateway) echo 8080 ;;
+    # A slot's own port, on loopback: the shared one may answer from the other slot.
+    mh-gateway@*) echo "808${1#mh-gateway@}" ;;
     mh-events) echo 8301 ;;
     mh-tasks) echo 8302 ;;
     mh-planner) echo 8303 ;;
@@ -257,7 +262,8 @@ stopped() {
 }
 
 # swap_gateway RELEASE: starts RELEASE in the slot that is not serving, beside the serving one, then stops the
-# serving one without waiting: it closes its socket at once and finishes its running calls. The unit from before
+# serving one without waiting: it closes its socket at once and finishes its running calls. The new slot is healthy
+# once it listens on the shared port and answers /health on its own. The unit from before
 # slots holds the port alone, so it stops first, and the new slot starts once the port is free. Records what
 # it replaced in GATEWAY_REPLACED, for a rollback. Fails, with or without errexit, when the new slot does not
 # serve, and the serving one then keeps serving.
@@ -267,9 +273,15 @@ swap_gateway() {
   old=$(serving_gateway)
   new=$([ "$old" = 1 ] && echo 2 || echo 1)
   GATEWAY_OLD_SLOT=$old GATEWAY_NEW_SLOT=$new
-  # A slot still finishing the calls of an earlier swap starts again once they end.
+  # The idle slot may be restarting after a crash: it stops. One still finishing the calls of an earlier swap
+  # starts again once they end.
+  case "$(systemctl show -p ActiveState --value "mh-gateway@$new")" in
+    active | activating | reloading) systemctl stop --no-block "mh-gateway@$new" ;;
+  esac
   stopped "mh-gateway@$new" || return 1
   echo "GATEWAY_RELEASE=$release" >"$GATEWAY_SLOTS/gateway-$new.env" || return 1
+  # In the release, so the slot never reads the meta-harness release it started beside, which a rollback can move.
+  install -o mh -g mh -m 644 "$REL/deploy/vm/gateway_serve.py" "$release/$LAUNCHER" || return 1
   if systemctl is-active -q mh-gateway; then
     log "the gateway moves to slots: the old one stops first"
     systemctl disable -q mh-gateway || true
@@ -279,12 +291,15 @@ swap_gateway() {
   RESTARTED+=("mh-gateway@$new")
   systemctl start "mh-gateway@$new" || return 1
   gateway_listens "mh-gateway@$new" || return 1
-  healthy "mh-gateway@$new" "$GATEWAY_PORT" || return 1
+  healthy "mh-gateway@$new" "$(port_of "mh-gateway@$new")" || return 1
   systemctl enable -q "mh-gateway@$new"
-  if [ -n "$old" ]; then
-    systemctl disable -q "mh-gateway@$old" || true
-    systemctl stop --no-block "mh-gateway@$old"
-  fi
+  # The other slot stops, whether it served or was restarting after a crash, and starts at no boot.
+  local other
+  other=$([ "$new" = 1 ] && echo 2 || echo 1)
+  systemctl disable -q "mh-gateway@$other" || true
+  case "$(systemctl show -p ActiveState --value "mh-gateway@$other")" in
+    active | activating | reloading) systemctl stop --no-block "mh-gateway@$other" ;;
+  esac
   log "the gateway serves $release from slot $new"
 }
 
@@ -440,9 +455,9 @@ rollback() {
   fi
   install_units "$back"
   local unit healthy_all=true
-  rollback_gateway || healthy_all=false
   for unit in ${RESTARTED[@]+"${RESTARTED[@]}"}; do
-    # The gateway went back above.
+    # The gateway goes back after the others (rollback_gateway): it can wait minutes for running calls, and the
+    # others need none of it.
     case "$unit" in mh-gateway@*) continue ;; esac
     # A running proxy stays as the update left it: an older start_egress removes a proxy that differs, under
     # every running sandbox. The next update puts the expected one beside it. With none running, it starts one.
@@ -453,6 +468,7 @@ rollback() {
     systemctl restart "$unit"
     healthy "$unit" "$(port_of "$unit")" || healthy_all=false
   done
+  rollback_gateway || healthy_all=false
   if [ "$healthy_all" = true ]; then
     log "rolled back to $PREVIOUS"
     exit 3
@@ -462,12 +478,19 @@ rollback() {
 }
 
 # rollback_gateway: puts back the gateway an update swapped, when it swapped one. A release goes back beside the new
-# one, as an update swaps it. The unit from before slots ran from the clone, which still holds its environment: the
-# slots stop first, then it starts.
+# one, as an update swaps it. The unit from before slots ran from the clone at GW_BEFORE, with its environment. It
+# holds the port alone, and systemd starts it again only once it has finished its calls: the slot serves until then,
+# then stops, and the old unit starts once the port is free.
 rollback_gateway() {
   [ -n "$GATEWAY_REPLACED" ] || return 0
   if [ "$GATEWAY_REPLACED" = legacy ]; then
     log "the gateway goes back to the unit from before slots"
+    stopped mh-gateway || return 1
+    if [ -n "${GW_BEFORE:-}" ] && [ "$(git -C "$GW" rev-parse HEAD)" != "$GW_BEFORE" ]; then
+      git -C "$GW" checkout -q -f "$GW_BEFORE" || return 1
+      chown -R mh:mh "$GW"
+      sudo -u mh -H bash -c "cd $GW && /usr/local/bin/poetry config virtualenvs.in-project true && /usr/local/bin/poetry install --only main -q" || return 1
+    fi
     local slot
     for slot in 1 2; do
       systemctl disable -q "mh-gateway@$slot" || true

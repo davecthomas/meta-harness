@@ -124,6 +124,8 @@ fi
 
 MODE=${MH_DEPLOY_MODE:-boot}
 PREVIOUS=${MH_PREVIOUS_COMMIT:-}
+# What the gateway's clone held, which the unit from before slots ran: a rollback to it checks it out again.
+GW_BEFORE=$(git -C "$GW" rev-parse HEAD 2>/dev/null || true)
 # shellcheck source=deploy/vm/services.sh
 source "$(dirname "${BASH_SOURCE[0]}")/services.sh"
 # The commit the units run, once they run from releases: the clone's can be one that never ran.

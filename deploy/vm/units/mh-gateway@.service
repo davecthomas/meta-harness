@@ -17,10 +17,12 @@ Environment=HTTP_ARTIFACT_DIR=/var/lib/meta-harness/gateway/artifacts
 # get the worker's AI_MODELS_CONFIG: that file's router names `harness` candidates, and the gateway's completions
 # factory refuses them ("Unsupported COMPLETIONS engine: 'harness'") on the first model call.
 # On all interfaces so the egress proxy container reaches it through the Docker bridge. No firewall rule
-# admits port 8080 from outside the VM. Both slots listen on 8080 (deploy/vm/gateway_serve.py).
+# admits port 8080 from outside the VM. Both slots listen on 8080 (deploy/vm/gateway_serve.py), and each on a port of
+# its own on loopback, 8081 or 8082, where an update reads its /health. The launcher is in the release
+# (services.sh copies it there), so a slot never reads the meta-harness release it started beside.
 # A stop waits for running model calls. The harness sets no limit on a model turn, so 600 seconds is the
 # bound: uvicorn stops waiting then. TimeoutStopSec is 60 seconds longer, so systemd waits past uvicorn.
-ExecStart=/bin/sh -c 'cd "${GATEWAY_RELEASE}" && exec "${GATEWAY_RELEASE}/.venv/bin/python" -P /opt/meta-harness-current/deploy/vm/gateway_serve.py 8080 600'
+ExecStart=/bin/sh -c 'cd "${GATEWAY_RELEASE}" && exec "${GATEWAY_RELEASE}/.venv/bin/python" -P "${GATEWAY_RELEASE}/.mh-gateway-serve.py" 8080 600 --own 808%i'
 TimeoutStopSec=660
 Restart=always
 RestartSec=3
