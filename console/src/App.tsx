@@ -44,6 +44,8 @@ import { NewVersion } from "./components/NewVersion";
 import { switchView, ViewAsBanner, VIEW_BANNER_HEIGHT, type View } from "./components/ViewAs";
 import { Announcer } from "./components/Announcer";
 import { Footer } from "./components/Footer";
+import { SkipLink, MAIN_ID } from "./components/SkipLink";
+import { RouteFocus } from "./components/RouteFocus";
 import lockup from "./brand/muxxy-lockup.svg";
 import symbol from "./brand/muxxy-symbol.svg";
 import { LOGO_HEIGHT } from "./brand/sizes";
@@ -205,6 +207,8 @@ export function App() {
 
   return (
     <AppShell header={{ height: HEADER_HEIGHT + (view === "user" ? VIEW_BANNER_HEIGHT : 0) }} navbar={{ width: navWidth, breakpoint: "sm", collapsed: { mobile: !opened, desktop: hidden } }} padding="lg">
+      <SkipLink />
+      <RouteFocus />
       <AppShell.Header>
         {view === "user" && <ViewAsBanner />}
         <Group h={HEADER_HEIGHT} px="md" justify="space-between" wrap="nowrap">
@@ -279,7 +283,7 @@ export function App() {
       </AppShell.Navbar>
 
       {/* A column, so the footer sits at the foot of a short page and after the content of a long one. */}
-      <AppShell.Main style={{ display: "flex", flexDirection: "column" }}>
+      <AppShell.Main id={MAIN_ID} tabIndex={-1} style={{ display: "flex", flexDirection: "column", outline: "none" }}>
         <Box style={{ flex: 1 }}>
         {refused ? (
           <Alert color="red" title={notAllowed ? "This account may not open the console" : "The console could not be reached"} maw={640} data-testid="refused">
