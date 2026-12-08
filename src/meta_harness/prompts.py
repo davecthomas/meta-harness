@@ -55,6 +55,10 @@ class Prompt:
         """The prompts in this text, each as name@digest: the prompt itself, or for joined text, each in it."""
         return (self.used,) if self.name else self.parts
 
+    def __str__(self) -> str:
+        """Its words, as code that puts it into an f-string or a join of text reads it."""
+        return self.text
+
     def __add__(self, other: str | Prompt) -> Prompt:
         """The text with more after it. Text code adds keeps the prompt as it is; another prompt joins it."""
         if isinstance(other, Prompt):

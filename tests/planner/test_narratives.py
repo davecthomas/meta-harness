@@ -24,11 +24,11 @@ class Writer:
         self.calls: list[tuple[str, str]] = []
         self.fails = False
 
-    async def __call__(self, system, prompt, reader: str):
+    async def __call__(self, system, prompt, reader):
         if self.fails:
             raise narratives.NarrativeError("the HTTP Gateway is unreachable")
-        self.calls.append((system.text, prompt.text, reader))
-        who = "product" if "product manager" in reader else "developer"
+        self.calls.append((system.text, prompt.text, reader.text))
+        who = "product" if "product manager" in reader.text else "developer"
         return f"A narrative for {who}, number {len(self.calls)}.", "engine:cheap", "0.002"
 
 

@@ -86,6 +86,8 @@ def test_text_joined_from_prompts_names_each_once_and_code_text_keeps_a_prompt_a
 
     assert " " + one == prompts.Prompt("one", " One.", one.digest)
     assert one + "\n" == prompts.Prompt("one", "One.\n", one.digest)
+    # Put into text, a prompt is its words: a planning prompt once showed a line's Prompt(...) in their place.
+    assert f"- {one}" == "- One." and "\n".join(map(str, [one, one])) == "One.\nOne."
     together = prompts.joined(", ", [one, "two", one])
     assert together.text == "One., two, One." and together.uses == (one.used,) and together.name == ""
     assert prompts.joined(" ", []).text == "" and prompts.joined(" ", []).uses == ()
