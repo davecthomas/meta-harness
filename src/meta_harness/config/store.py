@@ -537,8 +537,9 @@ def task_spend_ceiling() -> Decimal:
 
 def goal_spend_ceiling() -> Decimal:
     """The most one goal may spend: the task policy's max_goal_usd, else GOAL_SPEND_CEILING_USD. Every goal's
-    budget stops at or below it, and a goal with no budget of its own gets it. A policy that cannot be read, or
-    names no usable amount, answers the default: the ceiling never opens because a read failed."""
+    budget stops at or below it. A goal with no budget of its own has no total cap (budget.capped), and each of
+    its tasks still stops at its own limit. A policy that cannot be read, or names no usable amount, answers the
+    default: the ceiling never opens because a read failed."""
     from meta_harness.config.kinds import GOAL_SPEND_CEILING_USD
 
     try:
