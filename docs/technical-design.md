@@ -2658,7 +2658,9 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   the deployment's own (`MH_PROJECT`). It runs in that project wherever the table or view is, because the VM may run queries
   only there (`vm_runs_queries`). `MH_BILLING_EXPORT_TABLE` names a dataset, in which the harvest finds the export's
   table, or a table or view. It defaults to the deployment's own `billing_export` dataset (`deploy/vm/boot.sh`), and
-  the secret of that name overrides it. A billing account sends its export to one dataset only, so one that already
+  the secret of that name overrides it. The cloud source is read hourly, counted from its last successful harvest
+  (`costs.harvest.harvested_at`), while the model source keeps the 5-minute harvest. A failed read is tried again at
+  the next pass, and an admin's harvest now (`POST /v1/costs/harvest`) reads it at once. A billing account sends its export to one dataset only, so one that already
   exports elsewhere shares a view of the deployment's costs instead (`deploy/README.md`, Cloud costs). A bad value,
   or an export named with no `MH_PROJECT`, stops the planner at startup. Production's `billing_export` dataset held
   no export table on 2026-11-30: until one exists, the Performance page says the last read failed and why.

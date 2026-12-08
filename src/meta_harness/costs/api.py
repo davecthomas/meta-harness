@@ -9,7 +9,8 @@ callable), and a label or outcome filter is the tasks that have it. A task whose
 counts its cost under each in an even share in a breakdown by label, so the series still add up to the total.
 
 Costs are gathered from their sources into one table (store.py) by a harvest every MH_COSTS_HARVEST_SECONDS:
-model cost from the event service (model_source.py) and cloud cost from the billing export (cloud_source.py).
+model cost from the event service (model_source.py) and cloud cost from the billing export (cloud_source.py),
+the latter at most once an hour after a read that succeeded (CLOUD_READ_SECONDS).
 A source is a module with a harvest function, so another is added without changing the rest.
 
 Who sees what is decided here, from the role the edge names, not by the console: an admin sees every source
@@ -55,6 +56,9 @@ OUTCOMES = ("merged", "closed", "open", "none")
 # A cloud read that fails the same way again is warned of at most this often; store.failed records every one.
 # While the billing export has no table yet, each harvest fails the same way, so this is how often it is said.
 REPEAT_WARNING_SECONDS = 3600.0
+# The cloud source is read at most this often after a read that succeeded: each read queries the whole billing
+# export for the last days, which BigQuery bills by bytes scanned, and the export changes a few times a day.
+CLOUD_READ_SECONDS = 3600.0
 # A billing export with no table yet is a setup step for the sysadmin, not a fault: said once a day.
 SETUP_WARNING_SECONDS = 86400.0
 _clock = time.monotonic
@@ -99,8 +103,12 @@ def harvest_all(
     goal: Callable[[str], dict | None],
     warned: dict[str, tuple[str, float]] | None = None,
     now: Callable[[], float] | None = None,
+    force: bool = False,
 ) -> dict[str, Any]:
     """Harvest every source once. A source that fails is recorded with why, and the others still run.
+
+    The cloud source is skipped when its last harvest succeeded less than CLOUD_READ_SECONDS ago, unless force
+    is set (an admin's harvest now). A failed read is tried again at the next pass.
 
     warned holds, across harvests, each source's last warned error and when, by now's clock. The same cloud
     error is warned of again only REPEAT_WARNING_SECONDS later; a different one, or one after a read that
@@ -120,10 +128,11 @@ def harvest_all(
         return cache.get(task_id)
 
     with db.session(autocommit=True) as conn:
-        for source, run in (
-            (model_source.SOURCE, lambda: model_source.harvest(conn, events, task, goal)),
-            (cloud_source.SOURCE, lambda: cloud_source.harvest(conn, datetime.now(UTC).date())),
-        ):
+        sources = [(model_source.SOURCE, lambda: model_source.harvest(conn, events, task, goal))]
+        last_read = store.last_success(conn, cloud_source.SOURCE)
+        if force or last_read is None or (datetime.now(UTC) - last_read).total_seconds() >= CLOUD_READ_SECONDS:
+            sources.append((cloud_source.SOURCE, lambda: cloud_source.harvest(conn, datetime.now(UTC).date())))
+        for source, run in sources:
             try:
                 found[source] = run()
                 with _warned_lock:
@@ -213,8 +222,8 @@ def register(
 
     warned: dict[str, tuple[str, float]] = {}
 
-    def harvest_now() -> dict[str, Any]:
-        return harvest_all(events, tasks, goal, warned)
+    def harvest_now(force: bool = False) -> dict[str, Any]:
+        return harvest_all(events, tasks, goal, warned, force=force)
 
     async def harvest_turn() -> None:
         await asyncio.to_thread(harvest_now)
@@ -223,7 +232,7 @@ def register(
     def harvest(who: str = Depends(operator), is_admin: bool = Depends(admin)) -> dict:
         if not is_admin:
             raise inbound.NotAllowed(f"{who} is not an admin")
-        return {"harvested": harvest_now()}
+        return {"harvested": harvest_now(force=True)}
 
     @app.get("/v1/costs/goals")
     def goal_costs(
