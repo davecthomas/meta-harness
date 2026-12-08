@@ -289,7 +289,7 @@ def _learn_prompt(
     ]
     return prompts.render(
         "learn-rules-input",
-        guidance=guidance.strip() or prompts.render("no-agents-md").text,
+        guidance=guidance.strip() or prompts.render("no-agents-md"),
         kept=json.dumps(kept, indent=1),
         removed=json.dumps(removed, indent=1),
         evidence=json.dumps(listed, indent=1),
@@ -299,9 +299,7 @@ def _learn_prompt(
 def _keep_prompt(guidance: str, judged: list[dict[str, Any]]) -> prompts.Prompt:
     """What the model reads to say which rules the AGENTS.md still says (config/prompts/keep-rules-input.txt)."""
     listed = json.dumps([{"id": r["id"], "rule": r["text"]} for r in judged], indent=1)
-    return prompts.render(
-        "keep-rules-input", guidance=guidance.strip() or prompts.render("no-agents-md").text, rules=listed
-    )
+    return prompts.render("keep-rules-input", guidance=guidance.strip() or prompts.render("no-agents-md"), rules=listed)
 
 
 def _apply(conn: Any, repo: str, goal_id: str, answer: dict[str, Any], items: list[dict], rules: list[dict]) -> None:

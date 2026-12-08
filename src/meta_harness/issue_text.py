@@ -5,6 +5,11 @@ planner read an issue the same way (docs/specs/service-classes/09-code-host.md).
 
 import re
 
+from meta_harness import prompts
+
+# The prompts paths_rule renders, by the reader of the rule: a review, or the run that writes the change.
+PROMPTS = tuple(f"paths-{part}{who}" for who in ("review", "author") for part in ("", "none-", "version-"))
+
 # "Paths: console/src/features/goals, src/meta_harness/planner" lines in an issue body.
 PATHS_LINE = re.compile(r"^\s*paths:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
 
@@ -21,44 +26,16 @@ def issue_paths(body: str) -> list[str]:
     return found
 
 
-# The version rule outranks the paths rule: a review that read the version files as outside the task's paths had
-# authors revert the bump the repository requires.
-VERSION_RULE = {
-    "review": (
-        "The repository's own versioning rule, in its AGENTS.md, decides about its version files, whatever the "
-        "task's paths say: a version change that rule asks for is never a finding, and one it forbids (as when "
-        "it says the version is set at merge, not in a pull request), or a missing one it requires, is."
-    ),
-    "author": (
-        "The repository's own versioning rule, in its AGENTS.md, decides about its version files, whatever the "
-        "task's paths say: change them only as that rule says, and not at all when it says the version is set at "
-        "merge, not in a pull request."
-    ),
-}
-
-
 def paths_rule(description: str, kind: str) -> str:
-    """The prompt's rule about the task's paths, from its description's `Paths:` lines, and the rule that the
-    version files are always in scope. kind: task, review, fix."""
+    """The prompt's rule about the task's paths, from its description's `Paths:` lines
+    (config/prompts/paths-*.txt), and the rule that the version files are always in scope. The version rule
+    outranks the paths rule: a review that read the version files as outside the task's paths had authors revert
+    the bump the repository requires. kind: task, review, fix. A block of a run's prompt, which the run's
+    run_prompt event keeps whole."""
+    who = "review" if kind == "review" else "author"
     paths = issue_paths(description)
-    version = VERSION_RULE["review" if kind == "review" else "author"]
-    if not paths:
-        rule = (
-            "The task names no paths, so the change should stay in the files the task is about."
-            if kind == "review"
-            else "Touch a file the task is not about only when the task cannot be done without it, and say so in your summary."
-        )
-        return f"{rule} {version}"
-    listed = ", ".join(paths)
-    if kind == "review":
-        return (
-            f"The task names its paths: {listed}. A changed file outside them, with no reason for it in the pull "
-            f"request's summary, is a finding. {version}"
-        )
-    return (
-        f"Keep to the task's paths: {listed}. Change a file outside them only when the task cannot be done "
-        f"without it, and say why in your summary. {version}"
-    )
+    rule = prompts.render(f"paths-{who}", paths=", ".join(paths)) if paths else prompts.render(f"paths-none-{who}")
+    return prompts.joined(" ", [rule, prompts.render(f"paths-version-{who}")]).text
 
 
 def acceptance_checks(body: str) -> list[str]:

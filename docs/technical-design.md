@@ -915,18 +915,22 @@ charter is missing or empty.
 Every prompt is a text file in `config/prompts`, changed by pull request like the code that fills it
 (`docs/specs/prompts-in-one-folder.md`). `prompts.render(name, **values)` (`src/meta_harness/prompts.py`) fills one
 and refuses a value its text needs and did not get, and one its text never uses. It returns the text, the prompt's
-name and a digest of its file. The worker stops at startup when a prompt cannot be filled. A prompt no code reads is
+name and a digest of its file and of every prompt given to it as a value. The worker stops at startup when a prompt cannot be filled. A prompt no code reads is
 deleted: git keeps its history. The run service's prompts are there. Copies of them stay in
 `run_service/prompts`, where the worker of the release before reads them while a deploy restarts it. The planning
 prompt is `plan-goal.txt`, with a file for each block it holds only sometimes (`planning.PROMPTS`). Decision names
 and fixed strings, such as `plans.GUARD_GAP`, come in as values. `ai.ask` takes a rendered prompt as its system text
 or its prompt, and the call's row in `planner.model_spend` keeps each one's `name@digest` in `prompts`.
 Every planner, System health, writing pass and supervisor prompt is there, the planner's voice and the split rule
-included. `tests/test_prompts.py` fails a module that asks a model with text `prompts.render` did not return. Parts
-of a coding run's prompt are still text in code: the review and fix parts in `run_service/activities.py`, the path
-and version rules in `issue_text.py`, and the guidance framing in `run_service/guidance.py`. A prompt's digest covers
-its own file only, and not the smaller prompts put into it as text. The planner and the task service check
-the folder at startup, as the worker does.
+included, and so are the review and fix parts of a run's prompt, its earlier rounds and last try, the rule on a
+task's paths and versions, and the frame around the repository's guidance. `tests/test_prompts.py` fails a module that
+asks a model with text `prompts.render` did not return. A smaller prompt goes into a larger one whole, or several
+through `prompts.joined`, so a change to any file in `config/prompts` the call's prompt is built from changes its
+`name@digest`. The test fails code that takes `.text` off a rendered prompt, except where the text is a run's
+prompt, which its `run_prompt` event keeps whole (`TEXT_TAKEN`). Two texts stay in the run workflow's code, which
+reads no file: what a run is told when its goal resumes (`workflows.RESUMED`), and the checks that fail on the base
+(`base_checks.said_to_run`). The planner and the task service check the folder at startup, as the
+worker does.
 
 ## Goals and planning
 

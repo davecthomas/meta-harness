@@ -348,13 +348,14 @@ def _voice(monkeypatch, tone: str, detail: str) -> None:
 
 
 def test_the_overview_report_and_answers_are_in_the_whole_voice(monkeypatch):
-    low = overview.voiced("report")
+    low = overview.voiced("report").text
     assert "friendly and casual" in low and "Do not name files" in low and "under ten words" in low
-    assert "one or two short sentences" in overview.voiced("answer")
+    assert "one or two short sentences" in overview.voiced("answer").text
 
     _voice(monkeypatch, "formal", "high")
-    assert "formal and precise" in overview.voiced("report") and "under fifteen words" in overview.voiced("report")
-    assert "up to five sentences" in overview.voiced("answer")
+    report = overview.voiced("report").text
+    assert "formal and precise" in report and "under fifteen words" in report
+    assert "up to five sentences" in overview.voiced("answer").text
 
 
 async def test_the_overview_sends_its_voice_to_the_model(monkeypatch):

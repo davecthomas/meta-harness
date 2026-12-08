@@ -381,7 +381,7 @@ async def write_update(
     prompt = prompts.render(
         "goal-update-input",
         facts=json.dumps(found, indent=1, default=str),
-        last=json.dumps(last, indent=1) if last else prompts.render("no-last-update").text,
+        last=json.dumps(last, indent=1) if last else prompts.render("no-last-update"),
     )
     system = prompts.render(
         "goal-update",

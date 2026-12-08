@@ -132,7 +132,7 @@ SIZE_SCHEMA = {
 def system_prompt() -> prompts.Prompt:
     """What the sizing model is told (config/prompts/size-issue.txt): the task, and the planner's rule for when
     work is too large to be one (split_rule.py), so the sizer and the planner divide work the same way."""
-    return prompts.render("size-issue", split_rule=" ".join(split_rule.prompt_lines(split_rule.max_parts())))
+    return prompts.render("size-issue", split_rule=prompts.joined(" ", split_rule.prompt_lines(split_rule.max_parts())))
 
 
 class SizingError(errors.OutsideError, RuntimeError):
@@ -219,7 +219,7 @@ def size_prompt(issue: Issue, body_chars: int) -> prompts.Prompt:
     body = (issue.body or "").strip()
     if len(body) > body_chars:
         body = body[:body_chars] + " [cut]"
-    return prompts.render("size-issue-input", title=issue.title, body=body or prompts.render("no-description").text)
+    return prompts.render("size-issue-input", title=issue.title, body=body or prompts.render("no-description"))
 
 
 def known_missing(issue: Issue) -> list[str]:

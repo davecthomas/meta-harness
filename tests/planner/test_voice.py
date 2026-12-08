@@ -14,16 +14,16 @@ def test_the_planner_is_casual_and_shares_little_detail_unless_told_otherwise():
     assert voice.of(planning.settings()) == {"tone": "casual", "detail": "low"}, "as shipped"
     assert voice.of({"voice": {"tone": "formal"}}) == {"tone": "formal", "detail": "low"}
 
-    said = voice.instructions({}, "update")
+    said = voice.instructions({}, "update").text
     assert "friendly and casual" in said and "Do not name files, paths, functions, routes, commands" in said
     assert "one or two short sentences" in said
 
 
 def test_each_setting_changes_what_the_model_is_told():
-    formal = voice.instructions({"voice": {"tone": "formal", "detail": "high"}}, "plan")
+    formal = voice.instructions({"voice": {"tone": "formal", "detail": "high"}}, "plan").text
     assert "formal and precise" in formal and "Name the files, functions, routes and commands" in formal
     assert "up to six sentences" in formal
-    balanced = voice.instructions({"voice": {"tone": "balanced", "detail": "medium"}}, "update")
+    balanced = voice.instructions({"voice": {"tone": "balanced", "detail": "medium"}}, "update").text
     assert "plain and professional" in balanced and "two or three sentences" in balanced
 
 

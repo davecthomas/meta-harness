@@ -54,16 +54,16 @@ def check(document: dict[str, Any]) -> list[str]:
     return reasons
 
 
-def tone_and_detail(planning: dict[str, Any]) -> str:
+def tone_and_detail(planning: dict[str, Any]) -> prompts.Prompt:
     """What a model is told about the planner's tone and how much technical detail it shares, with no length."""
     voice = of(planning)
-    return " ".join(
-        [prompts.render(f"voice-tone-{voice['tone']}").text, prompts.render(f"voice-detail-{voice['detail']}").text]
+    return prompts.joined(
+        " ", [prompts.render(f"voice-tone-{voice['tone']}"), prompts.render(f"voice-detail-{voice['detail']}")]
     )
 
 
-def instructions(planning: dict[str, Any], writing: str) -> str:
+def instructions(planning: dict[str, Any], writing: str) -> prompts.Prompt:
     """What a model is told about how to write for the operator. writing: `update`, for an update on a goal's
     page, or `plan`, for a plan's summary and gaps."""
-    length = prompts.render(f"voice-length-{writing}-{of(planning)['detail']}").text
-    return f"{tone_and_detail(planning)} {length}"
+    length = prompts.render(f"voice-length-{writing}-{of(planning)['detail']}")
+    return prompts.joined(" ", [tone_and_detail(planning), length])

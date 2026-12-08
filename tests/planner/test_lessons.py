@@ -311,7 +311,7 @@ def test_a_coding_run_is_asked_to_add_the_rules_and_list_them():
     both = guidance.write_ask(True, ["Run make check."])
     assert "Add a short AGENTS.md" in both and "- Run make check." in both
     assert both.count("--- end of the repository's guidance ---") == 1
-    assert guidance.write_ask(True, []) == guidance.ADD
+    assert guidance.write_ask(True, []) == guidance.add()
     assert guidance.write_ask(False, []) == ""
 
 

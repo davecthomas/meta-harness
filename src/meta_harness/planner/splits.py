@@ -77,7 +77,9 @@ DRAFT_SCHEMA = {
 def draft_prompt() -> prompts.Prompt:
     """What the split model is told (config/prompts/split-issue.txt): the task, and the planner's rule for how
     finely work divides (split_rule.py), so a Split draft divides work as the planner and the sizer do."""
-    return prompts.render("split-issue", split_rule=" ".join(split_rule.prompt_lines(split_rule.max_parts())))
+    return prompts.render(
+        "split-issue", split_rule=prompts.joined(" ", split_rule.prompt_lines(split_rule.max_parts()))
+    )
 
 
 class SplitError(errors.OutsideError, RuntimeError):

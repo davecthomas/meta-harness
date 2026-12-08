@@ -46,10 +46,10 @@ def check(config: dict[str, Any]) -> list[str]:
     return []
 
 
-def prompt_lines(parts: int) -> list[str]:
+def prompt_lines(parts: int) -> list[prompts.Prompt]:
     """The rule as a model that plans, sizes or splits work is told it."""
     return [
-        prompts.render("split-too-large").text,
-        prompts.render("split-at-most", parts=str(parts)).text,
-        prompts.render("split-issue-says").text,
+        prompts.render("split-too-large"),
+        prompts.render("split-at-most", parts=str(parts)),
+        prompts.render("split-issue-says"),
     ]

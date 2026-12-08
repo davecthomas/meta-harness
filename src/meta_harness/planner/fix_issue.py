@@ -181,21 +181,24 @@ def fix_prompt(
     body = (issue.body or "").strip()
     if len(body) > chars:
         body = body[:chars] + " [cut]"
-    asked = "".join(
+    asked = prompts.joined(
+        "",
         (
-            prompts.render("fix-issue-part-doubted", part=part, reason=reason)
-            if reason
-            else prompts.render("fix-issue-part-missing", part=part)
-        ).text
-        + "\n"
-        for part, reason in parts.items()
+            (
+                prompts.render("fix-issue-part-doubted", part=part, reason=reason)
+                if reason
+                else prompts.render("fix-issue-part-missing", part=part)
+            )
+            + "\n"
+            for part, reason in parts.items()
+        ),
     )
     shown = {"repo": issue.repo, "paths_known_in_repo": known_paths, "repo_default_checks": checks}
     return prompts.render(
         "fix-issue-input",
         parts=asked,
         title=issue.title,
-        body=body or prompts.render("fix-issue-no-body").text,
+        body=body or prompts.render("fix-issue-no-body"),
         repo=json.dumps(shown, indent=1),
     )
 
