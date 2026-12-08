@@ -16,6 +16,7 @@ import { ChooseIssues } from "./NotReady";
 import { HeldActions } from "./sizing";
 import { ActionButton } from "../../components/ActionButton";
 import { goalChanged } from "./goalSync";
+import { reloadNeeds } from "../overview/needsYou";
 
 // The buttons for a need about a task or an issue, from the action the need carries (planner/actions.py decides
 // it from the records): a review no fix settled is merged as is or sent back for another fix right here, a
@@ -112,7 +113,7 @@ export function TaskNeedAction({ taskId, action, onDone }: { taskId: string; act
 
 // Starts the work of a goal that only planned: the same move as the goal page's Build this plan. A refusal says why
 // beside the button.
-function BuildPlan({ goalId, onDone, label = "Build this plan" }: { goalId: string; onDone: () => void; label?: string }) {
+function BuildPlan({ goalId, onDone, label = "Build this plan", reloads = false }: { goalId: string; onDone: () => void; label?: string; reloads?: boolean }) {
   const [error, setError] = useState<string | null>(null);
   return (
     <Group gap="xs" wrap="wrap">
@@ -126,6 +127,8 @@ function BuildPlan({ goalId, onDone, label = "Build this plan" }: { goalId: stri
             await api.goalAction(goalId, "resume");
             setError(null);
             goalChanged(goalId);
+            // The need is settled: every page that lists the needs reads them again.
+            if (reloads) await reloadNeeds();
             onDone();
           } catch (err) {
             setError(errorText(err));
@@ -304,7 +307,7 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
       return <BuildPlan goalId={goalId} onDone={onDone} />;
     // A goal that waits for a goal that stopped: its Start ends the wait.
     case "resume":
-      return <BuildPlan goalId={goalId} onDone={onDone} label="Start now" />;
+      return <BuildPlan goalId={goalId} onDone={onDone} label="Start now" reloads />;
     case "answer_plan":
       // The question and its answers are on the Plan tab: a planned task would loosen a check, a limit or a review.
       return <Button size="xs" color="orange" component={Link} to={`/goals/${goalId}/plan`}>Answer the plan's question</Button>;
