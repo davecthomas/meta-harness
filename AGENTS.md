@@ -105,8 +105,8 @@ is. Its Classes section lists the main classes.
   `tests/test_inbound.py` fails a file that does.
 - A list of files still to move (`NOT_MOVED` in the tests named above) never grows, and no count in one rises.
   New code uses the interface the list waits on. When the interface lacks what the code needs, the same pull
-  request adds it to the interface. Every coding run and review loads the `architectural-coherence` skill
-  (`config/skills/architectural-coherence/`), whose scan reports an entry a change added, and a review blocks on it.
+  request adds it to the interface. Every coding run and review loads the `design-and-scope` skill
+  (`config/skills/design-and-scope/`), whose scan reports an entry a change added, and a review blocks on it.
 - A connection comes from `db.session(work)`, or from a service's `db.pool`: both tell the database who is asking
   and work as the role the row rules hold (`src/meta_harness/row_rules.py`), so a user reads only their own goals
   and what belongs to them, whatever the query says. `db.session()` with no work uses the work in effect. A page
@@ -154,6 +154,9 @@ is. Its Classes section lists the main classes.
   field is removed in a later pull request, once no running code reads it.
   An event type's schema never changes once it has merged: register a new
   version beside it (`tests/events/registered_schemas.json` holds them).
+  A prompt's values never change once it has merged, since the old code
+  fills the new files: new text that takes other values is a new prompt
+  beside it (`tests/prompt_values.json` holds them).
 - A deploy replays every running workflow against the new code. A change to
   which activities, timers, signals or child workflows a workflow runs, or
   their order, goes behind `workflow.patched("<change-id>")`; a later pull

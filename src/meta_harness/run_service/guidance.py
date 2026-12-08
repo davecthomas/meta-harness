@@ -26,16 +26,21 @@ def add() -> str:
     return f"{prompts.render('guidance-add').text}\n{prompts.render('guidance-end').text}"
 
 
-def write_ask(missing: bool, rules: list[str]) -> str:
-    """What a coding run is asked to write into AGENTS.md: the file itself when the repo has none, and the rules
-    Muxxy learned from earlier work there, each with the tasks it came from."""
-    if not rules:
+def write_ask(missing: bool, rules: list[str], standard: list[str] | None = None, file: str = "AGENTS.md") -> str:
+    """What a coding run is asked to write into the repo's root guidance file, `file`: an AGENTS.md when the repo
+    has none, Muxxy's standard design and scope rules the repo has not been offered yet, and the rules Muxxy learned
+    from earlier work there, each with the tasks it came from."""
+    standard = standard or []
+    if not rules and not standard:
         return add() if missing else ""
-    lines = [
-        prompts.render("guidance-add").text if missing else prompts.render("guidance-rules-start").text,
-        prompts.render("guidance-rules").text,
-    ]
-    lines += [*(f"- {rule}" for rule in rules), prompts.render("guidance-end").text]
+    file = "AGENTS.md" if missing else file
+    start = prompts.render("guidance-add") if missing else prompts.render("guidance-rules-start-v2", file=file)
+    lines = [start.text]
+    if standard:
+        lines += [prompts.render("guidance-standards", file=file).text, *(f"- {rule}" for rule in standard)]
+    if rules:
+        lines += [prompts.render("guidance-rules-v2", file=file).text, *(f"- {rule}" for rule in rules)]
+    lines.append(prompts.render("guidance-end").text)
     return "\n".join(lines)
 
 
@@ -81,6 +86,7 @@ class Guidance:
     cut: list[str] = field(default_factory=list)
     text: str = ""
     # The root file as read, for the planner's check of the rules Muxxy added to it. Empty when there is none.
+    root_path: str = ""
     root_blob: str = ""
     root_text: str = ""
 
@@ -147,7 +153,7 @@ async def read(git: Git, prompt: str) -> Guidance:
         room -= len(data)
         texts[path] = data.decode(errors="ignore")
         if path == root:
-            found.root_blob, found.root_text = blobs[path], texts[path]
+            found.root_path, found.root_blob, found.root_text = path, blobs[path], texts[path]
     # Written root first, then from the folder farthest from the task's paths to the nearest, so the file that
     # speaks for the nearest folder comes last.
     order = sorted(texts, key=lambda path: (path != root, path.count("/")))

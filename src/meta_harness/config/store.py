@@ -250,7 +250,14 @@ def sync_locked(conn: psycopg.Connection) -> list[dict[str, Any]]:
         document = {"skills": {**held, **{name: shipped[name] for name in stale}}}
         try:
             check(conn, "skills", document)
-        except ConfigError:
+        except ConfigError as err:
+            log.error(
+                "the locked skills %s were not set to the shipped files: the skills with them would be refused (%s). "
+                "Fix what the error names on the Skills page, then restart the planner",
+                ", ".join(stale),
+                err,
+                extra={"problem": "setup"},
+            )
             return []
         note = f"locked skills set to the shipped files: {', '.join(stale)}"
         return [_insert(conn, "skills", document, SHIPPED_BY, note, "shipped", None)]
@@ -271,7 +278,12 @@ def add_shipped_to_profiles(conn: psycopg.Connection) -> list[dict[str, Any]]:
     whole profiles. The change is one new version, origin `shipped`, checked like any save, and left unsaved
     when the check refuses it. Returns the versions saved.
     """
+    from meta_harness.config import skills
+
     shipped = KINDS["profiles"].seed().get("profiles") or {}
+    # A member a past version held under a skill's old name counts as held: an operator who took the old name off
+    # a profile does not get the new one.
+    moves = skills.renamed()
     with conn.transaction():
         conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("config:profiles",))
         current = active(conn, "profiles")
@@ -288,7 +300,9 @@ def add_shipped_to_profiles(conn: psycopg.Connection) -> list[dict[str, Any]]:
                 wanted = (shipped.get(name) or {}).get(key)
                 if not isinstance(wanted, list) or (key == "bash_allow" and not profile.get(key)):
                     continue
-                seen = {member for past in history for member in ((past.get(name) or {}).get(key) or [])}
+                seen = {
+                    moves.get(member, member) for past in history for member in ((past.get(name) or {}).get(key) or [])
+                }
                 added = [member for member in wanted if member not in seen]
                 if added:
                     profile[key] = [*(profile.get(key) or []), *added]
@@ -301,6 +315,82 @@ def add_shipped_to_profiles(conn: psycopg.Connection) -> list[dict[str, Any]]:
             return []
         note = f"added from the shipped file: {'; '.join(notes)}"
         return [_insert(conn, "profiles", document, SHIPPED_BY, note, "shipped", None)]
+
+
+def rename_skills(conn: psycopg.Connection) -> list[dict[str, Any]]:
+    """Moves the active profiles off the locked skills a release renamed (skills.renamed), then drops the old skills.
+
+    A profile that names an old skill names the new one in its place, or loses the old name when it has the new one
+    already. Once no profile names an old skill, the skills document drops it: its files are gone from config/skills.
+    Each change is a new version, origin `shipped`, checked like any save. A change the check refuses is left
+    unsaved, with an error that says what to fix. Returns the versions saved: none once nothing names an old skill.
+    """
+    from meta_harness.config import skills
+
+    moves = skills.renamed()
+    if not moves:
+        return []
+    absent = sorted(set(moves.values()) - set(active(conn, "skills")["document"].get("skills") or {}))
+    if absent:
+        log.error(
+            "the profiles stay on the old names of %s: the stored skills lack the new ones. Setting the locked skills "
+            "to the shipped files was refused: fix the error logged for that on the Skills page, then restart the "
+            "planner",
+            ", ".join(absent),
+            extra={"problem": "setup"},
+        )
+        return []
+    saved = []
+    with conn.transaction():
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("config:profiles",))
+        document = json.loads(json.dumps(active(conn, "profiles")["document"]))
+        notes = []
+        for name, profile in (document.get("profiles") or {}).items():
+            named = profile.get("skills")
+            if not isinstance(named, list) or not any(skill in moves for skill in named):
+                continue
+            kept: list[str] = []
+            for skill in named:
+                new = moves[skill] if skill in moves else str(skill)
+                if new not in kept:
+                    kept.append(new)
+            profile["skills"] = kept
+            notes.append(f"{name}: {', '.join(f'{old} to {moves[old]}' for old in named if old in moves)}")
+        if notes:
+            try:
+                check(conn, "profiles", document)
+            except ConfigError as err:
+                log.error(
+                    "the profiles still name a renamed skill (%s): the renamed profiles would be refused (%s). Fix "
+                    "what the error names in the profiles on the Configuration page, then restart the planner",
+                    "; ".join(notes),
+                    err,
+                    extra={"problem": "setup"},
+                )
+                return []
+            saved.append(
+                _insert(conn, "profiles", document, SHIPPED_BY, f"renamed skills: {'; '.join(notes)}", "shipped", None)
+            )
+    with conn.transaction():
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("config:skills",))
+        held = active(conn, "skills")["document"].get("skills") or {}
+        gone = sorted(old for old in moves if old in held)
+        if gone:
+            document = {"skills": {name: skill for name, skill in held.items() if name not in gone}}
+            try:
+                check(conn, "skills", document)
+            except ConfigError as err:
+                log.error(
+                    "the renamed skills %s stay in the skills document: dropping them would be refused (%s). "
+                    "Take them off every profile on the Configuration page, then restart the planner",
+                    ", ".join(gone),
+                    err,
+                    extra={"problem": "setup"},
+                )
+                return saved
+            note = f"dropped renamed skills: {', '.join(f'{old} (now {moves[old]})' for old in gone)}"
+            saved.append(_insert(conn, "skills", document, SHIPPED_BY, note, "shipped", None))
+    return saved
 
 
 def replace_engines(conn: psycopg.Connection) -> list[dict[str, Any]]:

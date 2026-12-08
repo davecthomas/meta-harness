@@ -2,6 +2,7 @@
 (docs/specs/prompts-in-one-folder.md)."""
 
 import ast
+import json
 import sys
 from pathlib import Path
 
@@ -140,9 +141,40 @@ def test_every_prompt_in_the_folder_is_one_the_code_uses():
         *split_rule.PROMPTS,
         *issue_text.PROMPTS,
         *_named_in_code(),
+        *FOR_THE_RELEASE_BEFORE,
     }
 
     assert set(prompts.names()) == used, "a prompt no code reads is deleted: git keeps its history"
+
+
+# A deploy checks the new prompts out before it restarts each service, so for those minutes the code of the release
+# before fills them. A prompt keeps the values it merged with, and new text that takes other values is a new prompt
+# beside it, such as name-v2.
+VALUES = Path(__file__).with_name("prompt_values.json")
+
+# Prompts only the release before fills, kept until production runs this one. A later pull request deletes them.
+FOR_THE_RELEASE_BEFORE = {"guidance-rules-start", "guidance-rules"}
+
+
+def test_a_merged_prompt_keeps_its_values():
+    shipped = json.loads(VALUES.read_text(encoding="utf-8"))
+    changed = [
+        name for name, values in shipped.items() if prompts.exists(name) and sorted(prompts.needs(name)) != values
+    ]
+    assert not changed, (
+        f"{changed}: a merged prompt now takes other values, so the release before cannot fill it during a deploy. "
+        "Keep its values, and put the new text in a new prompt beside it, such as name-v2"
+    )
+    deleted = [name for name in shipped if not prompts.exists(name)]
+    assert not deleted, (
+        f"{deleted}: a merged prompt was deleted. Delete its line in {VALUES.name} too, once production runs a "
+        "release that does not fill it"
+    )
+
+
+def test_every_new_prompt_is_in_the_snapshot():
+    missing = sorted(set(prompts.names()) - json.loads(VALUES.read_text(encoding="utf-8")).keys())
+    assert not missing, f"add {missing} to {VALUES.name}, so a later change to its values is caught"
 
 
 # The run service's prompts where the worker of the release before read them. A deploy checks the new code out

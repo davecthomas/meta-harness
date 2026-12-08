@@ -11,6 +11,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from meta_harness import db, migrations, work
+from meta_harness.config import skills
 from meta_harness.planner import lessons, lessons_api
 from meta_harness.planner import store as planner_store
 from meta_harness.run_service import guidance
@@ -117,11 +118,12 @@ class Model:
         return self.answers.pop(0)
 
 
-def _rules(repo: str) -> list[tuple]:
+def _rules(repo: str, origin: str = "learned") -> list[tuple]:
     with db.connect() as conn:
         return conn.execute(
-            "SELECT text, status, events, tasks, proposed_task FROM planner.repo_rule WHERE repo = %s ORDER BY id",
-            (repo,),
+            "SELECT text, status, events, tasks, proposed_task FROM planner.repo_rule WHERE repo = %s AND origin = %s "
+            "ORDER BY id",
+            (repo, origin),
         ).fetchall()
 
 
@@ -144,7 +146,9 @@ async def test_a_rule_seen_in_three_events_across_two_tasks_waits_for_the_next_c
 
     assert _rules(repo) == [("Run `ruff format` before finishing.", "rule", 3, ["t-1", "t-2"], None)]
     assert "unformatted" in model.prompts[0], "the evidence is sent as data"
-    assert [r["text"] for r in lessons.seen(repo, "b1", "# Rules")] == ["Run `ruff format` before finishing."]
+    waiting = [r["text"] for r in lessons.seen(repo, "b1", "# Rules")]
+    standard = {words for _, words in skills.standard_rules()}
+    assert [text for text in waiting if text not in standard] == ["Run `ruff format` before finishing."]
     # Learned once a day: a second pass the same day reads nothing.
     await lessons.learn(events, tasks, NoHost(), Model(), now=NOW + timedelta(hours=1))
 
@@ -168,7 +172,12 @@ async def test_one_tasks_quirk_stays_a_candidate_and_new_evidence_counts_under_i
 
 def _ids(repo: str) -> list[int]:
     with db.connect() as conn:
-        return [row[0] for row in conn.execute("SELECT id FROM planner.repo_rule WHERE repo = %s ORDER BY id", (repo,))]
+        return [
+            row[0]
+            for row in conn.execute(
+                "SELECT id FROM planner.repo_rule WHERE repo = %s AND origin = 'learned' ORDER BY id", (repo,)
+            )
+        ]
 
 
 @pytest.mark.db
@@ -229,7 +238,8 @@ def test_a_waiting_rule_is_proposed_with_one_task_only(repo):
             "INSERT INTO planner.repo_rule (repo, text, status) VALUES (%s, 'Run make check.', 'rule')", (repo,)
         )
     waiting = lessons.seen(repo, "b1", "# Rules")
-    assert [r["text"] for r in lessons.take(repo, "t-9", [r["id"] for r in waiting])] == ["Run make check."]
+    taken = lessons.take(repo, "t-9", [r["id"] for r in waiting])
+    assert [r["text"] for r in taken if r["origin"] == "learned"] == ["Run make check."]
     assert lessons.take(repo, "t-10", [r["id"] for r in waiting]) == [], "another task does not take it too"
     assert (_rules(repo)[0][1], _rules(repo)[0][4]) == ("proposed", "t-9")
     assert lessons.seen(repo, "b1", "# Rules") == []
@@ -262,6 +272,32 @@ async def test_the_file_decides_kept_and_removed(repo, goal_id):
     assert len(ours) == 1
     await lessons.check_kept(tasks, model)
     assert len([prompt for prompt in asked if "Always run `make check` first." in prompt]) == 1, "unchanged: no call"
+
+
+@pytest.mark.db
+async def test_the_goal_of_the_task_that_added_the_standard_rules_pays_to_check_them(repo, goal_id):
+    waiting = lessons.seen(repo, "b1", "", "t-9")
+    lessons.take(repo, "t-9", [r["id"] for r in waiting])
+    merged_at = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
+    tasks = Tasks({"t-9": {"status": "closed", "updated_at": merged_at, "goal_id": goal_id}})
+    lessons.seen(repo, "b2", f"# The rules of {repo}")
+    payers: list[work.Work] = []
+
+    async def model(asking: work.Work, system: str, prompt: str, schema: dict) -> dict:
+        if f"# The rules of {repo}" not in prompt.text:
+            return {"said": []}
+        payers.append(asking)
+        return {"said": [r["id"] for r in waiting]}
+
+    await lessons.check_kept(tasks, model)
+    lessons.seen(repo, "b3", f"# The rules of {repo}, changed")
+    await lessons.check_kept(tasks, model)
+
+    with db.connect() as conn:
+        goal = planner_store.get(conn, goal_id)
+    assert payers == [work.Work.for_goal(goal)] * 2, (
+        "the merge's check and a later one, both paid by the goal of the task that added the rules"
+    )
 
 
 @pytest.mark.db
@@ -301,7 +337,7 @@ def test_the_run_service_routes_see_and_take(repo):
     client = TestClient(app)
     waiting = client.post("/v1/repo-guidance/seen", json={"repo": repo, "blob": "b", "text": "t"}).json()["rules"]
     taken = client.post("/v1/repo-guidance/take", json={"repo": repo, "task_id": "t-1", "ids": [waiting[0]["id"]]})
-    assert taken.json()["rules"] == [{**waiting[0], "tasks": []}]
+    assert taken.json()["rules"] == [{**waiting[0], "tasks": [], "origin": "learned"}]
 
 
 def test_a_coding_run_is_asked_to_add_the_rules_and_list_them():
@@ -315,8 +351,79 @@ def test_a_coding_run_is_asked_to_add_the_rules_and_list_them():
     assert guidance.write_ask(False, []) == ""
 
 
+def test_a_coding_run_is_asked_to_add_the_standard_rules_the_file_lacks():
+    asked = guidance.write_ask(False, ["Run make check. (from t-1)"], ["Do the whole task and nothing more."])
+
+    assert "Muxxy's rules for design and scope" in asked and "- Do the whole task and nothing more." in asked
+    assert "Leave out a rule the file's own rules contradict" in asked
+    assert asked.index("Muxxy's rules") < asked.index("each with the tasks it came from") < asked.index("make check")
+    new_file = guidance.write_ask(True, [], ["Do the whole task and nothing more."])
+    assert "Add a short AGENTS.md" in new_file and "- Do the whole task and nothing more." in new_file
+    assert new_file.count("--- end of the repository's guidance ---") == 1
+
+
 def test_the_settings_name_a_model():
     lessons.check_settings()
+
+
+@pytest.mark.db
+def test_a_repo_is_offered_each_standard_rule_once_and_the_taking_task_is_given_them_on_each_run(repo):
+    standard = [words for _, words in skills.standard_rules()]
+
+    waiting = lessons.seen(repo, "b1", "", "t-1")
+
+    assert [r["text"] for r in waiting] == standard, "every standard rule waits, as rules.md says it"
+    assert lessons.seen(repo, "b1", "", "t-1") == waiting, "a second coding run is offered the same rules, not copies"
+    taken = lessons.take(repo, "t-1", [r["id"] for r in waiting])
+    assert [(r["text"], r["origin"], r["tasks"]) for r in taken] == [(text, "standard", []) for text in standard]
+    assert lessons.seen(repo, "b2", "", "t-2") == [], "another task is not given rules one task took"
+    again = lessons.seen(repo, "b2", "", "t-1")
+    assert again == waiting, "a later run of the taking task, which may start again from the base, is given them"
+    assert lessons.take(repo, "t-1", [r["id"] for r in again]) == taken
+    assert lessons.take(repo, "t-2", [r["id"] for r in again]) == [], "nor can another task take them"
+
+
+@pytest.mark.db
+def test_a_reworded_standard_rule_is_the_same_rule_and_one_a_person_took_out_never_comes_back(repo, monkeypatch):
+    first = [("whole-task", "Do the whole task."), ("no-extras", "Add no extras."), ("dropped", "A rule dropped.")]
+    monkeypatch.setattr(skills, "standard_rules", lambda: first)
+    ids = {r["text"]: r["id"] for r in lessons.seen(repo, "b1", "")}
+    lessons.take(repo, "t-1", [ids["Do the whole task."]])
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.repo_rule SET status = 'removed' WHERE id = %s", (ids["Do the whole task."],))
+    reworded = [("whole-task", "Do the whole task, and nothing more."), ("no-extras", "Add nothing extra.")]
+    monkeypatch.setattr(skills, "standard_rules", lambda: reworded)
+
+    waiting = lessons.seen(repo, "b2", "")
+
+    assert [r["text"] for r in waiting] == ["Add nothing extra."], (
+        "a waiting rule takes its new words, a removed one stays removed, and one rules.md dropped is not offered"
+    )
+    assert _rules(repo, "standard")[0][:2] == ("Do the whole task.", "removed")
+
+
+def test_the_rules_file_is_the_standard_rules():
+    standard = skills.standard_rules()
+    text = (skills.skills_dir() / skills.RULES_SKILL / skills.RULES_FILE).read_text(encoding="utf-8")
+    keys, rules = [key for key, _ in standard], [words for _, words in standard]
+
+    assert len(standard) == len(set(keys)) == len(set(rules)) == text.count("\n- "), "one rule per line, none twice"
+    assert not any("<!--" in rule for rule in rules), "a rule's key is not part of its words"
+    assert any("Never copy or extend a weak pattern" in rule for rule in rules)
+    assert any("Do the whole task and nothing more" in rule for rule in rules)
+
+
+@pytest.mark.parametrize(
+    ("line", "said"),
+    [("- Do the whole task.", "a rule with no key"), ("- One. <!-- a -->\n- Two. <!-- a -->", "names two rules")],
+)
+def test_a_rules_file_with_a_rule_that_has_no_key_or_shares_one_stops_the_planner(tmp_path, monkeypatch, line, said):
+    (tmp_path / skills.RULES_SKILL).mkdir()
+    (tmp_path / skills.RULES_SKILL / skills.RULES_FILE).write_text(f"# Rules\n\n{line}\n", encoding="utf-8")
+    monkeypatch.setattr(skills, "skills_dir", lambda: tmp_path)
+
+    with pytest.raises(RuntimeError, match=said):
+        lessons.check_settings()
 
 
 async def test_a_repaired_check_carries_the_end_of_its_failed_job_log(monkeypatch):

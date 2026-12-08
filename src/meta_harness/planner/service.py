@@ -337,6 +337,7 @@ def add_shipped_configuration(pool, events: Events) -> None:
             *config_store.raise_shipped_size_limits(conn),
             *config_store.add_shipped_to_profiles(conn),
             *config_store.replace_engines(conn),
+            *config_store.rename_skills(conn),
         ]:
             print(f"[planner] configuration {saved['kind']} v{saved['version']}: {saved['note']}", flush=True)
             events.emit(

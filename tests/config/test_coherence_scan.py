@@ -1,4 +1,4 @@
-"""The architectural-coherence skill's scan (config/skills/architectural-coherence/coherence-scan.py): what a
+"""The design-and-scope skill's scan (config/skills/design-and-scope/coherence-scan.py): what a
 change added to a list of exceptions, read from a real git repository made for the test."""
 
 import importlib.util
@@ -11,7 +11,7 @@ import pytest
 
 from meta_harness.config import skills
 
-SCRIPT = skills.skills_dir() / "architectural-coherence" / "coherence-scan.py"
+SCRIPT = skills.skills_dir() / "design-and-scope" / "coherence-scan.py"
 
 GUARD = '''"""The one client. NOT_MOVED lists the files still to move, and the list only shrinks."""
 

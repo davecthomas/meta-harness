@@ -95,6 +95,16 @@ README states, as the run found them. The pull request's summary names the new f
 own rules. Later runs read it once it merges. Muxxy asks one task per repo: the first claims the repo, and keeps the
 claim while it is open. Once that task ends, merged or not, the next task to ask takes the claim over.
 
+## Muxxy's standard rules
+
+Muxxy holds every change to the design and scope rules in `config/skills/design-and-scope/rules.md`, and offers
+each repo those rules once. Each rule has a key there, which stays when someone rewords the rule. The rules wait
+(`origin` `standard`) from the first time a coding run in the repo tells the planner its root file. The task that
+holds the repo's claim adds each one the file lacks, in the file's words, under one heading. They go into the new
+AGENTS.md in a repo with none, or into the AGENTS.md or CLAUDE.md the repo has. The task leaves out a rule the file's
+own rules contradict. From then on Muxxy keeps or removes a standard rule as it does a learned one, and never offers
+again a rule a person takes out.
+
 ## Learning rules
 
 **Evidence.** Muxxy already records, per task:

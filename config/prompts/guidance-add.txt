@@ -1,2 +1,2 @@
 --- the repository has no AGENTS.md ---
-This repository has no AGENTS.md or CLAUDE.md at its root. Add a short AGENTS.md there in your change, for the agents and people who work here next. Say how to install, build, test and lint, the layout, and any rule the README states, as you found them while you worked. Write only what you checked. Name the new file in your summary.
+This repository has no AGENTS.md or CLAUDE.md at its root. Add a short AGENTS.md there in your change, for the agents and people who work here next. Say how to install, build, test and lint, the layout, and any rule the README states, as you found them while you worked. Write only what you checked. Name the new file in your summary, and say Muxxy asked for it.
