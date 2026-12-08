@@ -920,7 +920,7 @@ def create_app(
 
     async def release_waiting() -> None:
         """Every waiting goal whose wait is over starts, one goal's failure never stopping the next goal's."""
-        await each(await listed(waiting_goals_due, "release of waiting goals"), release_one, "start after a wait")
+        await each(await listed(waiting_goals_due, "release of waiting goals"), release_one, "start of waiting goals")
 
     supervisor = Supervisor(tasks, events, workflows or TemporalWorkflows(), host)
     supervise_seconds = supervisor_seconds()
