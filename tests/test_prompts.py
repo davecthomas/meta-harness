@@ -141,7 +141,6 @@ def test_every_prompt_in_the_folder_is_one_the_code_uses():
         *split_rule.PROMPTS,
         *issue_text.PROMPTS,
         *_named_in_code(),
-        *FOR_THE_RELEASE_BEFORE,
     }
 
     assert set(prompts.names()) == used, "a prompt no code reads is deleted: git keeps its history"
@@ -151,9 +150,6 @@ def test_every_prompt_in_the_folder_is_one_the_code_uses():
 # before fills them. A prompt keeps the values it merged with, and new text that takes other values is a new prompt
 # beside it, such as name-v2.
 VALUES = Path(__file__).with_name("prompt_values.json")
-
-# Prompts only the release before fills, kept until production runs this one. A later pull request deletes them.
-FOR_THE_RELEASE_BEFORE = {"guidance-rules-start", "guidance-rules"}
 
 
 def test_a_merged_prompt_keeps_its_values():
