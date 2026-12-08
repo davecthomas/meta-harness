@@ -210,7 +210,7 @@ test("a row with a task opens the task, and its links open GitHub instead", asyn
     </MantineProvider>,
   );
 
-  expect(await screen.findByText("Fix the crash")).toBeTruthy();
+  expect((await screen.findAllByText("Fix the crash")).length).toBeGreaterThan(0);
   // An active goal opens on its board, whose cards show what the goal's Spend read says each task cost.
   expect((await screen.findAllByText("$1.25")).length).toBeGreaterThan(0);
   fireEvent.click(screen.getByText("Table"));
