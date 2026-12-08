@@ -5,7 +5,7 @@ import { IconUsers } from "@tabler/icons-react";
 import { afterEach, expect, test, vi } from "vitest";
 import { GoalHistory, SystemHealthGoals } from "../features/goals/GoalHistory";
 import { AdminProvider } from "./Role";
-import { TaskHistory } from "../features/tasks/TaskHistory";
+import { feature as tasks } from "../features/tasks";
 import { forgetNeeds } from "../features/overview/needsYou";
 import { AdminMenu } from "./AdminMenu";
 import { theme } from "../theme";
@@ -71,22 +71,10 @@ test("the goal whose page is open starts open", async () => {
   expect(screen.queryByText("No tasks yet.")).toBeNull();
 });
 
-test("tasks list the ones still going, and past ones a page at a time", async () => {
-  vi.stubGlobal("fetch", (url: string) => {
-    const offset = new URL(url, "http://x").searchParams;
-    if (offset.get("status")?.startsWith("running")) return respond({ tasks: [task("t-1", "Running one", "running")], total: 1 });
-    const limit = Number(offset.get("limit"));
-    const all = Array.from({ length: 60 }, (_, i) => task(`t-p${i}`, `Done ${i}`, "closed"));
-    return respond({ tasks: all.slice(0, limit), total: all.length });
-  });
-  show(<TaskHistory />);
-
-  expect(await screen.findByRole("link", { name: /Running one/ })).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Past tasks" }));
-  expect(await screen.findByRole("link", { name: /Done 49/ })).toBeTruthy();
-  expect(screen.queryByRole("link", { name: /Done 50/ })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Show more (10 left)" }));
-  expect(await screen.findByRole("link", { name: /Done 59/ })).toBeTruthy();
+test("Tasks in the pane links to the Tasks page and lists no tasks under it", () => {
+  const entry = tasks.nav.find((n) => n.label === "Tasks");
+  expect(entry?.to).toBe("/tasks");
+  expect(entry?.history).toBeUndefined();
 });
 
 test("a list that could not be read says why and what to do", async () => {
@@ -128,11 +116,6 @@ test("the pane shows the first few of a long list and links to the page that has
   expect((await screen.findByRole("link", { name: "All 25 past goals" })).getAttribute("href")).toBe("/goals?show=ended");
   expect(screen.queryByRole("link", { name: /Past goal 20/ })).toBeNull();
   unmount();
-
-  show(<TaskHistory />);
-  expect(await screen.findByRole("link", { name: /Working 9/ })).toBeTruthy();
-  expect(screen.queryByRole("link", { name: /Working 10/ })).toBeNull();
-  expect(screen.getByRole("link", { name: "All 13 in progress" }).getAttribute("href")).toBe("/tasks");
 });
 
 test("a goal's tasks show what needs you first, then work going on, then waiting, with finished ones folded away", async () => {
@@ -199,9 +182,4 @@ test("System health's goals and their tasks are in a section of their own, drawn
   // Its tasks are under it, as under any goal.
   expect((await screen.findByRole("link", { name: /Mend it/ })).getAttribute("href")).toBe("/tasks/t-fix");
   system.unmount();
-
-  // The Tasks list leaves a System health goal's tasks to that section.
-  show(<AdminProvider value><TaskHistory /></AdminProvider>);
-  expect(await screen.findByRole("link", { name: /Draw it/ })).toBeTruthy();
-  await vi.waitFor(() => expect(screen.queryByRole("link", { name: /Mend it/ })).toBeNull());
 });
