@@ -637,6 +637,7 @@ def for_goal(
     most: int = MAX_FOR_GOAL,
     bases: list[dict] | None = None,
     missing: list[str] | None = None,
+    awaited: list[dict] | None = None,
 ) -> list[dict]:
     """What the goal needs from the operator now, from its records alone, each as the action a page offers:
     most urgent first, `MAX_FOR_GOAL` at most. No model has a say, so a page that lists goals (the Overview)
@@ -644,6 +645,8 @@ def for_goal(
 
     missing: the scopes in `github_user.SCOPE` that the connection the goal acts as lacks. Each is one need,
     asked at every autonomy level, and the goal's issues held for access it would give point to it.
+
+    awaited: the goals this one waits for, each with its `title` and `status` (start_after.standing).
 
     Each is what `actionable` answers, with the goal it is about (`goal_id`) and that goal's label, which
     splitting a held issue needs."""
@@ -698,6 +701,9 @@ def for_goal(
     # plan. A YOLO goal waits for it too, since building is what its owner chose not to do yet.
     if goal_moves.planned_only(goal):
         found.insert(0, {"what": "", "ref": "", "action": "build_plan", "task_id": "", "pr_url": ""})
+    # A waiting goal whose awaited goal stopped: it would wait on a goal that is not moving, so it may start now.
+    if stuck := stuck_awaited(goal, awaited or []):
+        found.insert(0, {"what": waits_said(goal, stuck), "ref": "", "action": "resume", "task_id": "", "pr_url": ""})
     # Muxxy asked a model for the goal's repos and none of the owner's listed repos fit (repo_pick.py).
     if not goal.get("repos") and goal.get("repo_reasons") == {} and goal["status"] in ("planning", "active", "paused"):
         found.insert(0, {"what": "", "ref": "", "action": "no_repo_found", "task_id": "", "pr_url": ""})
@@ -730,6 +736,23 @@ def for_goal(
         }
         for need in found[:most]
     ]
+
+
+# The states of an awaited goal that hold a waiting goal up with no end in sight, and how each is said.
+STUCK_AWAITED = {"stalled": "stalled", "paused": "paused", "budget_exhausted": "out of budget"}
+
+
+def stuck_awaited(goal: dict, awaited: list[dict]) -> dict | None:
+    """The first goal a waiting goal waits for that is stalled, paused or out of budget, or None."""
+    if goal.get("status") != "paused" or not goal.get("start_after"):
+        return None
+    return next((other for other in awaited if other.get("status") in STUCK_AWAITED), None)
+
+
+def waits_said(goal: dict, other: dict) -> str:
+    """The sentence of the need to start a waiting goal now."""
+    name = goal.get("title") or (goal.get("statement") or "")[:120] or goal["id"]
+    return f"{name} waits for {other.get('title') or other['id']}, which is {STUCK_AWAITED[other['status']]}."
 
 
 def for_scopes(missing: list[str], held: list[str], goal: dict) -> list[dict]:
@@ -1239,6 +1262,8 @@ ASKS = {
     "grant_github": "Give a GitHub permission",
     # Muxxy found no repo for a goal that had none (repo_pick.py): its owner chooses them.
     "no_repo_found": "Choose the goal's repos",
+    # A goal waits for a goal that is stalled, paused or out of budget (for_goal): its Start ends the wait.
+    "resume": "Start now",
 }
 
 
@@ -1319,6 +1344,8 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
     action = need["action"]
     if action == "grant_github":
         return need.get("what") or scope_said(need.get("scope") or github_user.WORKFLOW_SCOPE)
+    if action == "resume":
+        return need.get("what") or "This goal waits for a goal that has stopped. Start now ends the wait."
     if action == "no_repo_found":
         return (
             need.get("what") or "Muxxy found no repo for this goal among the repos you can push to. Choose its repos."
