@@ -74,6 +74,12 @@ export interface Goal {
   budget_overage_percent?: number;
   // Whether the goal is getting anywhere, from where its tasks stand in the supervisor's record.
   standing?: GoalStanding | null;
+  // The goals this one waits to start after (Start after), by id; empty or absent when it waits for none.
+  start_after?: string[] | null;
+  // Each goal it waits for, with its title and status (`unknown` when it cannot be read).
+  waits_for?: { id: string; title: string; status: string }[];
+  // The refs of the issues it takes when the goals it waits for end.
+  start_after_pending?: string[];
   // What the page says of the tasks and issues the goal waits for, with the time of its next sweep (said.awaited).
   awaited?: { tasks: Served; issues: Served };
   // What the goal's runs had spent at the planner's last look, the spend a block goal stops at, where the goal
