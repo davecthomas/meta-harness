@@ -179,7 +179,7 @@ def test_an_issue_another_goal_holds_is_refused_and_nothing_is_kept() -> None:
     with db.connect(autocommit=True) as conn:
         other = planner_store.create(conn, "dave", planner_store.NewGoal(statement="x", repos=[REPO], label=None))
         planner_store.add_refs(conn, other["id"], [(ref, REPO)])
-    with pytest.raises(store.Refused, match="is held by goal"):
+    with pytest.raises(store.Refused, match="belongs to goal"):
         fixing.start(signature, Events(), "root@example.com", HEALTH)
     row = _row(signature)
     assert (row["state"], row["goal_id"]) == (rules.FILED, None)
@@ -350,7 +350,7 @@ def test_an_issue_a_users_goal_holds_offers_no_fix_it_and_says_which_goal() -> N
         shown = store.one(conn, signature)
     assert shown["issue"]["held_by"] == other["id"] and "fix_it" not in shown["buttons"]
     assert not [n for n in actions.for_health([shown], "ask") if n["action"] == "start_health_goal"]
-    with pytest.raises(store.Refused, match=f"held by goal {other['id']}, which is canceled. Open that goal"):
+    with pytest.raises(store.Refused, match=f"belongs to goal {other['id']}, which is canceled. Open that goal"):
         fixing.start(signature, Events(), "root@example.com", HEALTH)
 
 

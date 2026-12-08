@@ -247,7 +247,7 @@ def register_routes(
         or null when the deployment's keys pay (a task of no goal, an admin with no key of their own, or
         users' keys turned off). 409 when the goal's owner has set no key, with what to do."""
         if owners.asking() is not None:
-            raise inbound.NotAllowed("only a control-plane service may ask this")
+            raise inbound.NotAllowed("only Muxxy's own services may do this")
         if tasks is None or load is None:
             return {"owner": None, "profile_id": None}
         try:

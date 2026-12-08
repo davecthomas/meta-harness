@@ -328,7 +328,9 @@ def register(
                 known = facts()
             except Exception as err:  # noqa: BLE001 - without them only these filters and breakdowns fail
                 if needed:
-                    raise errors.OutsideError(f"could not read the tasks: {err}.", "Try again in a minute.") from err
+                    raise errors.OutsideError(
+                        f"could not read the tasks: {str(err).rstrip('.')}.", "Try again in a minute."
+                    ) from err
                 log.warning("could not read the tasks' labels and outcomes: %s", err, extra={"problem": "outside"})
         if wanted:
             matching = {task_id for task_id, fact in known.items() if _matches(fact, wanted)}

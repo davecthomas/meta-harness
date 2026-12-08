@@ -424,7 +424,7 @@ async def _reopen(writer: Any, problem: dict[str, Any], text: str) -> Refiled:
     if given_up := _gave_up(problem):
         return Refiled(f"the tracker would not open {ref} again ({given_up}). Open it there")
     if holder := await asyncio.to_thread(_holder, ref, signature):
-        return Refiled(f"{ref} is held by goal {holder}, so it was left as it is")
+        return Refiled(f"{ref} belongs to goal {holder}, so Muxxy left it as it is")
     issue = await _issue(writer, ref)
     if issue is None:
         return Refiled(missing=True)

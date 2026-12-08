@@ -135,7 +135,7 @@ def _release(conn: psycopg.Connection, ref: str) -> None:
         planner_store.drop_ref(conn, goal_id, ref)
         return
     raise store.Refused(
-        f"{ref} is held by goal {goal_id}, which is {status}. Open that goal and remove the issue from it, then press "
+        f"{ref} belongs to goal {goal_id}, which is {status}. Open that goal and remove the issue from it, then press "
         "Fix it again"
     )
 
