@@ -43,6 +43,8 @@ import { api, type IssueSource, type LabelIssue, type Tracker, type UserSettings
 import { GoalTrackerFields } from "../trackers/GoalTrackerFields";
 import { LabelField } from "./LabelField";
 import { NeedButton, type Need } from "./needActions";
+import { StartAfter } from "./StartAfter";
+import { startsWhen } from "./startAfter";
 import { RepoPick } from "./RepoPick";
 import { FailingBases } from "../repos/RepoMarker";
 import { aiWriting } from "../../components/AiWriting";
@@ -64,6 +66,7 @@ import { keysInText, withoutKeys } from "./findIssues";
 
 type LabeledIssue = LabelIssue & { repo: string };
 const SHOWN = 8;
+const SAVE_CANNOT_WAIT = "Save does not start the goal, so it cannot wait. Press Save and start to wait, or clear Start after.";
 
 // Where the goal's work comes from: issues that exist, a spec or an epic, or what the operator describes.
 export type Source = "issues" | "spec" | "describe";
@@ -240,6 +243,10 @@ export function NewGoal() {
   // The operator's settings as read, to keep the autonomy chosen here as the next goal's start.
   const saved = useRef<UserSettings | null>(null);
   const [spec, setSpec] = useState<GoalSpec | null>(null);
+  // The goals this one waits for (Start after), by id and by name for what the page says of them.
+  const [startAfter, setStartAfter] = useState<string[]>([]);
+  const [startNames, setStartNames] = useState<Record<string, string>>({});
+  const waits = startAfter.length > 0;
   // The settings most goals leave as they are, folded away until asked for.
   const [more, setMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -521,10 +528,12 @@ export function NewGoal() {
   }, [askedFor]);
 
   // What a save sends, so an error from saving shows only while the form still holds what failed.
-  const sent = JSON.stringify([title, statement, chosen, label, tracker, trackerSettings, refs, budget, overage, parallel, priority, autonomy, reviews, createEpic, planOnly, source, spec]);
+  const sent = JSON.stringify([title, statement, chosen, label, tracker, trackerSettings, refs, budget, overage, parallel, priority, autonomy, reviews, createEpic, planOnly, source, spec, startAfter]);
   const shownError = error && (failedFor === null || failedFor === sent) ? error : null;
 
   async function create(started: boolean): Promise<string | null> {
+    // Save starts nothing, so it holds no wait: the note beside the button says so, and nothing is saved.
+    if (!started && waits) return null;
     if (lacking) {
       setError(lacking);
       setFailedFor(sent);
@@ -547,6 +556,7 @@ export function NewGoal() {
         autonomy,
         ...(reviewed !== null ? { adversarial_review: reviewed } : {}),
         start: started,
+        ...(started && waits ? { start_after: startAfter } : {}),
         ...(asksEpic ? { create_epic: createEpic } : {}),
         ...(planOnly ? { plan_only: true } : {}),
         ...(source === "spec" && spec ? { spec } : {}),
@@ -555,6 +565,7 @@ export function NewGoal() {
       });
       // What happened to an issue another goal had, said once the goal page opens.
       sayEach(goal.said);
+      if (started && waits) sayEach([startsWhen(startAfter.map((id) => startNames[id] ?? id))]);
       // The choice made here is the next goal's default. Not saving it is no reason to fail the goal.
       // So are the repos it names: the next New goal starts with them chosen.
       const mine = saved.current;
@@ -854,6 +865,8 @@ export function NewGoal() {
                 onChange={(event) => setReviewed(event.currentTarget.checked)}
                 data-testid="new-goal-plan-review"
               />
+              <StartAfter repos={chosen} value={startAfter} onChange={setStartAfter} onNames={setStartNames} />
+              {waits && <Text size="sm" data-testid="starts-when">{startsWhen(startAfter.map((id) => startNames[id] ?? id))}</Text>}
               <NumberInput
                 label="Budget"
                 description="Leave empty for no budget: each task still stops at its own spend limit."
@@ -941,9 +954,10 @@ export function NewGoal() {
                 </Alert>
               )}
               {lacking && !shownError && <Text size="sm" c="dimmed" ta="right" data-testid="goal-lacking">{lacking}</Text>}
+              {waits && <Text size="sm" c="dimmed" ta="right" data-testid="save-cannot-wait">{SAVE_CANNOT_WAIT}</Text>}
               <Group justify="flex-end">
                 <Button variant="default" onClick={() => navigate(-1)}>Cancel</Button>
-                <Button type="submit" variant="default" leftSection={<IconDeviceFloppy size={16} />} loading={saving === false} disabled={saving === true || !!lacking} onClick={() => (start.current = false)}>
+                <Button type="submit" variant="default" leftSection={<IconDeviceFloppy size={16} />} loading={saving === false} disabled={saving === true || !!lacking || waits} onClick={() => (start.current = false)}>
                   Save
                 </Button>
                 <Button type="submit" variant="filled" leftSection={<IconPlayerPlay size={16} />} loading={saving === true} disabled={saving === false || !!lacking} onClick={() => (start.current = true)}>
