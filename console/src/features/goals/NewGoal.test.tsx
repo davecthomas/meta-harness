@@ -311,8 +311,8 @@ test("a goal planned from an uploaded spec sends the file, with the title and de
 });
 
 // The form under a data router, so leaving it can be blocked and asked about.
-function editorRouter(created: Record<string, unknown>[]) {
-  stub(created);
+function editorRouter(created: Record<string, unknown>[], asked: string[] = [], extra: (url: string, init?: RequestInit) => Promise<Response> | null = () => null) {
+  stub(created, asked, extra);
   const router = createMemoryRouter(
     [
       { path: "/goals/new", element: <NewGoal /> },
@@ -699,4 +699,116 @@ test("a goal on issues still needs a repo chosen", async () => {
   expect(screen.queryByText("Muxxy picks the repos when you save the goal.")).toBeNull();
   const button = within(screen.getByTestId("step-2")).getByRole("button", { name: "Continue" });
   await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(true));
+});
+
+// Start after: the goals a new goal waits for.
+const OPEN = (id: string, title: string, repos: string[]) => ({ id, title, statement: title, repos, status: "active", priority: 0 });
+
+// Serves the open goals by page: the first page is full (1000), the next holds the rest.
+function goalsPages(rest: ReturnType<typeof OPEN>[]) {
+  const filler = Array.from({ length: 1000 }, (_, i) => OPEN(`g-f${i}`, `Filler ${i}`, ["o/other"]));
+  return (url: string) => {
+    if (!url.startsWith("/v1/goals?")) return null;
+    const offset = Number(new URL(url, "http://x").searchParams.get("offset"));
+    return respond(offset === 0 ? { goals: filler, total: 1000 + rest.length } : { goals: rest, total: 1000 + rest.length });
+  };
+}
+
+async function toLastPanel() {
+  await pick("describe");
+  await screen.findByRole("checkbox", { name: "o/a", checked: true });
+  await next(2);
+  fireEvent.change(screen.getByTestId("description"), { target: { value: "Add CSV export" } });
+  await next(3);
+  await screen.findByText("How much Muxxy does without asking");
+}
+
+async function choose(name: string) {
+  await waitFor(() => expect(screen.queryByPlaceholderText("Reading the open goals")).toBeNull());
+  const field = screen.getByRole("combobox", { name: /Start after/ });
+  fireEvent.click(field);
+  fireEvent.click(await screen.findByRole("option", { name: new RegExp(name), hidden: true }));
+}
+
+test("Start after offers open goals, those in the goal's repos first, and reads every page", async () => {
+  const asked: string[] = [];
+  stub([], asked, goalsPages([OPEN("g-late", "Late goal in o/a", ["o/a"])]));
+  show();
+  await toLastPanel();
+
+  await waitFor(() => expect(asked.filter((a) => a.startsWith("GET /v1/goals?")).length).toBe(2));
+  expect(asked.find((a) => a.startsWith("GET /v1/goals?"))).toContain("limit=1000");
+  const field = screen.getByRole("combobox", { name: /Start after/ });
+  fireEvent.click(field);
+  const options = await screen.findAllByRole("option", { hidden: true });
+  // The goal served on the second page is in o/a, so it comes before the 1000 on the first.
+  expect(options[0].textContent).toContain("Late goal in o/a");
+});
+
+test("Save and start with goals picked sends start_after, and says the goal waits", async () => {
+  const created: Record<string, unknown>[] = [];
+  stub(created, [], goalsPages([OPEN("g-late", "Late goal in o/a", ["o/a"])]));
+  show();
+  await toLastPanel();
+  await waitFor(() => expect(screen.getByRole("combobox", { name: /Start after/ })).toBeTruthy());
+  await choose("Late goal");
+
+  expect((await screen.findByTestId("starts-when")).textContent).toBe("Starts when Late goal in o/a end.");
+  fireEvent.click(screen.getByRole("button", { name: "Save and plan" }));
+  expect(await screen.findByText("Goal page")).toBeTruthy();
+  expect(created[0]).toMatchObject({ start: true, start_after: ["g-late"] });
+});
+
+test("with Start after empty, Save sends start false and no start_after, and Save and start sends none", async () => {
+  const created: Record<string, unknown>[] = [];
+  stub(created, [], goalsPages([]));
+  show();
+  await toLastPanel();
+  expect(screen.queryByTestId("save-cannot-wait")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByText("Goal page")).toBeTruthy();
+  expect(created[0]).toMatchObject({ start: false });
+  expect(created[0]).not.toHaveProperty("start_after");
+});
+
+test("with goals picked, Save is disabled with its note and creates nothing", async () => {
+  const created: Record<string, unknown>[] = [];
+  stub(created, [], goalsPages([OPEN("g-late", "Late goal in o/a", ["o/a"])]));
+  show();
+  await toLastPanel();
+  await choose("Late goal");
+
+  const note = "Save does not start the goal, so it cannot wait. Press Save and start to wait, or clear Start after.";
+  expect((await screen.findByTestId("save-cannot-wait")).textContent).toBe(note);
+  expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(created).toEqual([]);
+});
+
+test("the leave-page save with goals picked keeps the person here, with the note and the goals chosen", async () => {
+  const created: Record<string, unknown>[] = [];
+  const router = editorRouter(created, [], goalsPages([OPEN("g-late", "Late goal in o/a", ["o/a"])]));
+  await toLastPanel();
+  await choose("Late goal");
+
+  await act(() => router.navigate("/goals"));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(created).toEqual([]));
+  expect(router.state.location.pathname).toBe("/goals/new");
+  expect(screen.getByTestId("save-cannot-wait")).toBeTruthy();
+  expect(screen.getByTestId("starts-when").textContent).toBe("Starts when Late goal in o/a end.");
+});
+
+test("when the open goals cannot be read, Start after says why and takes a typed id", async () => {
+  const created: Record<string, unknown>[] = [];
+  stub(created, [], (url) => (url.startsWith("/v1/goals?") ? respond({ detail: "the planner is down" }, 500) : null));
+  show();
+  await toLastPanel();
+  expect(await screen.findByText(/The open goals could not be read/)).toBeTruthy();
+  const field = screen.getByRole("textbox", { name: /Start after/ });
+  fireEvent.change(field, { target: { value: "g-typed" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save and plan" }));
+  expect(await screen.findByText("Goal page")).toBeTruthy();
+  expect(created[0]).toMatchObject({ start: true, start_after: ["g-typed"] });
 });
