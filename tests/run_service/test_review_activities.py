@@ -87,7 +87,7 @@ async def test_a_reviewer_pair_with_no_active_profile_is_skipped_and_named(tmp_p
 
 def test_a_malformed_task_policy_stops_the_worker_and_a_missing_profile_only_warns(tmp_path, monkeypatch):
     _policy(tmp_path, monkeypatch, [], max_rounds=3)
-    with pytest.raises(routing.CandidateError, match="non-empty list"):
+    with pytest.raises(routing.CandidateError, match="must list one or more reviewers"):
         routing.review_policy_lines()
     _policy(tmp_path, monkeypatch, ["harness:pi-review/claude:x"], max_rounds="3")
     with pytest.raises(routing.CandidateError, match="whole number"):

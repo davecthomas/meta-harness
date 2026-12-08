@@ -389,10 +389,10 @@ async def test_a_pull_request_is_closed_with_a_comment_and_its_branch_deleted_on
     # A repeat finds it closed and the branch gone: no second comment, and no error.
     state.update(state="closed", gone=True)
     asked.clear()
-    assert "gone already" in await code_hosts.of().close_pull_request("o/r", 7, said, "mh/t-1")
+    assert "already closed" in await code_hosts.of().close_pull_request("o/r", 7, said, "mh/t-1")
     assert [m for m, _ in asked] == ["GET", "DELETE"]
     # A merged pull request is left alone.
     state.update(merged=True)
     asked.clear()
-    assert "had merged" in await code_hosts.of().close_pull_request("o/r", 7, said, "mh/t-1")
+    assert "had already merged" in await code_hosts.of().close_pull_request("o/r", 7, said, "mh/t-1")
     assert [m for m, _ in asked] == ["GET"]
