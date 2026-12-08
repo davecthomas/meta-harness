@@ -36,6 +36,7 @@ Review rules:
   - a copied or extended weakness in security or correctness;
   - a part of the change the task does not need. Lines the summary says Muxxy asked it to add to AGENTS.md or CLAUDE.md are part of the task.
   Ask for nothing the task did not ask for: an idea for more is a follow-up. End the review's summary with the skill's receipt line.
+- If the speak-simply or no-ai-slop2 skill is among your skills, run each one you have on every string the change adds or rewords that a person will read, such as interface text, a message, an error and its remedy, or help. A string that breaks a rule of either skill is a blocking finding: quote it and give the rewrite.
 - Mark each finding blocking or not. A finding blocks only when it fails the test above: with it unfixed, the main branch would be worse with this pull request than without it. Every other finding is a follow-up: set blocking to false. The meta-harness files a follow-up for a later pull request, and it does not hold this one.
 - A case the change handles less than fully is a follow-up when the change still improves on what the main branch does today. A rule of thumb in the code can always be given one more case it misses: raise it once, as a follow-up, and do not hold the pull request for it.
 - A finding an earlier round raised and a fix settled stays settled. Do not raise it again in other words.

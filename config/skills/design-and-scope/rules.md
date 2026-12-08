@@ -22,6 +22,7 @@ make a change insecure or wrong.
 - Use the codebase's names for its concepts, the same way everywhere. <!-- names -->
 - Test behavior through the public interface. One test can cover every entry a table or registry holds. <!-- tests -->
 - Keep the docs about changed behavior true. <!-- docs -->
+- Write every string a person reads, such as interface text, a message, an error or help, in plain words: short sentences, everyday words, no jargon or hype. When the speak-simply and no-ai-slop2 skills are at hand, run both on it and use the rewrite. <!-- plain-strings -->
 
 ## Scope
 
