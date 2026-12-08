@@ -5,6 +5,7 @@ import type { MhEvent, TaskStanding } from "../../api";
 import { theme } from "../../theme";
 import { TaskPath } from "./TaskPath";
 import { steps } from "./path";
+import { saysOnce } from "../../saysOnce";
 import { summary } from "./StepList";
 
 let n = 0;
@@ -45,6 +46,17 @@ function show(events: MhEvent[], standing?: TaskStanding) {
 
 beforeEach(() => localStorage.clear());
 
+// The standing sentence, drawn across the summary and the step list, passed to saysOnce: how many times it shows.
+function standingOnce(): number {
+  const both = document.createElement("div");
+  for (const id of ["path-summary", "standing-step"]) {
+    const part = screen.queryByTestId(id);
+    if (part) both.append(part.cloneNode(true));
+  }
+  saysOnce(both, { facts: ["Running: The workflow"] });
+  return (both.textContent ?? "").split("Running: The workflow").length - 1;
+}
+
 const STANDING = { owner: "workflow", situation: "running", reason: "", ask: null, since: "2026-12-01T19:50:00Z", checked_at: "2026-12-01T19:50:00Z", attempts: 0, last_error: null, step: { name: "Running", owner: "workflow" } } as TaskStanding;
 
 test("the steps are one list by default: the earlier try is closed and named, and no step is marked Now", () => {
@@ -56,7 +68,9 @@ test("the steps are one list by default: the earlier try is closed and named, an
   expect(within(list).queryByText("Now")).toBeNull();
   // The step and its owner are the standing's, drawn under the steps.
   expect(within(list).getByTestId("standing-step").textContent).toBe("Running: The workflow");
-  expect(screen.getByTestId("path-summary").textContent).toBe("Running: The workflow");
+  // The standing sentence is drawn once across the summary and the list.
+  expect(screen.getByTestId("path-summary").textContent).toBe("");
+  expect(standingOnce()).toBe(1);
   // A step that came again says why, never only that it came back.
   for (const again of within(list).queryAllByTestId("step-again")) expect(again.textContent).not.toMatch(/^(back again|Queued again)$/i);
 
@@ -65,6 +79,13 @@ test("the steps are one list by default: the earlier try is closed and named, an
   fireEvent.click(within(list).getByTestId("try-1"));
   expect(within(list).getByTestId("try-1").getAttribute("aria-expanded")).toBe("true");
   expect(within(list).getAllByRole("button").length).toBeGreaterThan(before);
+});
+
+test("the diagram has no standing line under it, so the summary draws it once", () => {
+  localStorage.setItem("mh:task-steps-view", "diagram");
+  show(RETRIED(), STANDING);
+  expect(screen.getByTestId("path-summary").textContent).toBe("Running: The workflow");
+  expect(standingOnce()).toBe(1);
 });
 
 test("a step opens to show its times and words, and the chosen view is kept", () => {

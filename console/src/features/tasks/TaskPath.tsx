@@ -235,6 +235,9 @@ export function TaskPath(props: { waits?: { title: string; detail: string; parke
   const said = summary(path, props.standing);
   // The task is still going only when its standing says so.
   const live = !!props.standing && !props.standing.over;
+  // The standing line is drawn once. The step list draws it under its steps; the diagram, which has no such
+  // line, draws it here.
+  const listed = view === "list" && live && !!props.standing?.step;
   const chosen = path.find((s) => s.key === picked) ?? null;
   const all = rows(path);
   const pick = (s: Step) => {
@@ -259,7 +262,7 @@ export function TaskPath(props: { waits?: { title: string; detail: string; parke
         {plannerUsd > 0 && ` · ${usd(plannerUsd)} for sizing and the writing pass`}
       </Text>
       <Stack gap={2} mb="sm" data-testid="path-summary">
-        {props.system ? <WaitsOnOutside system={props.system} /> : (
+        {props.system ? <WaitsOnOutside system={props.system} /> : listed ? null : (
           <Text size="md" fw={600} data-owner={stepOwner({ standing: props.standing })}>{said}</Text>
         )}
       </Stack>
