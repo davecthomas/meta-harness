@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
@@ -6,6 +6,7 @@ import type { Task, TaskStanding } from "../../api";
 import { theme } from "../../theme";
 import { TaskManagerPanel } from "./TaskManagerPanel";
 import { TaskFailure } from "./TaskFailure";
+import { saysOnce } from "../../saysOnce";
 import { leaks, sayServed, type Served } from "../../said";
 import PANEL from "../../../../tests/panel_cases.json";
 
@@ -35,7 +36,7 @@ function panelOf(s: TaskStanding, running?: string): TaskStanding["panel"] {
   const acted = s.owner === "supervisor" && s.attempts > 0 ? ` I have acted on it ${s.attempts} ${s.attempts === 1 ? "time" : "times"}.` : "";
   const body = s.owner === "workflow" && running ? running : s.said?.wordings?.["casual.low"] ?? s.reason;
   const text = sayServed({ raw: body }) + acted;
-  return { opening, said: { ...(s.said ?? {}), raw: body, text, wordings: { "casual.low": text } } as Served };
+  return { opening, said: { ...(s.said ?? {}), raw: body, raw_by: s.said?.raw_by ?? "muxxy", text, wordings: { "casual.low": text } } as Served };
 }
 
 function show(over: Partial<TaskStanding>, status = "review_unresolved", failure = false) {
@@ -154,7 +155,7 @@ test("a task its goal set aside says so, asks nothing, and keeps its buttons", (
 
 test("the Task Manager says nothing written for the log: no API path, JSON, commit or model id, and no raw error", () => {
   const raw = 'GitHub would not merge it: GitHub PUT /repos/o/r/pulls/437/merge answered 405: {"message":"5 of 5 required status checks are expected."} (mergeable_state blocked)';
-  show({ owner: "supervisor", situation: "merge_waiting", reason: raw, ask: "", saw: "", moves: [], attempts: 1, last_error: "RuntimeError: Task API 500: {\"detail\": \"boom\"} at 0123456789ab" });
+  show({ owner: "supervisor", situation: "merge_waiting", reason: raw, ask: "", saw: "", moves: [], said: { raw_by: "outside" } as Served, attempts: 1, last_error: "RuntimeError: Task API 500: {\"detail\": \"boom\"} at 0123456789ab" });
   // What the panel says, outside the fold that keeps the text as written.
   const shown = screen.getByTestId("task-manager-panel").cloneNode(true) as HTMLElement;
   shown.querySelectorAll("[data-testid=said-details]").forEach((fold) => fold.remove());
@@ -194,4 +195,47 @@ test("what only the person's own account settles opens Settings at its section",
   expect(screen.getByRole("link", { name: "Reconnect GitHub (recommended)" }).getAttribute("href")).toBe("/settings#github");
   expect(screen.getByRole("link", { name: "Add a model key" }).getAttribute("href")).toBe("/settings#model-keys");
   expect(screen.getByRole("link", { name: "Install the GitHub App" }).getAttribute("href")).toBe("/settings#github");
+});
+
+test("a task waiting on its checks says so once, with the pull request a link and no Details control", () => {
+  const text = "Pull request #1213 is open. Muxxy waits for its checks.";
+  const s = standing({ owner: "supervisor", situation: "waiting_checks", reason: "pull request #1213 is open, and it waits for its checks", ask: null, moves: [], saw: "" });
+  const said = { raw: s.reason, raw_by: "muxxy", text, kind: null, wordings: { "casual.low": text }, refs: [{ type: "pull_request", label: "#1213", address: "https://github.com/o/r/pull/1213" }] } as Served;
+  s.panel = { opening: "I have this one.", said };
+  const task = { id: "t-1", status: "ready", status_reason: s.reason, pr_url: "https://github.com/o/r/pull/1213", standing: { ...s, said } } as unknown as Task;
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter><TaskManagerPanel task={task} status="ready" /></MemoryRouter>
+    </MantineProvider>,
+  );
+  const panel = screen.getByTestId("task-manager-panel");
+  expect(panel.textContent).toContain("Pull request #1213 is open. Muxxy waits for its checks.");
+  expect(screen.getByRole("link", { name: "#1213" })).toBeTruthy();
+  expect(screen.queryByText("Details")).toBeNull();
+  saysOnce(panel, { facts: [/#1213/] });
+});
+
+test("each owner's panel says each fact once", () => {
+  for (const [owner, situation] of [["operator", "review_unresolved_conflict"], ["supervisor", "merge_due"], ["workflow", "working"], ["planner", "blocked"]]) {
+    show({ owner, situation, moves: owner === "operator" ? undefined : [] } as Partial<TaskStanding>);
+    saysOnce(screen.getByTestId("task-manager-panel"));
+    cleanup();
+  }
+});
+
+test("an outside system's error stays under Details, beside the sentence made from it", () => {
+  const s = standing({ owner: "supervisor", situation: "failure_unread", reason: "x", ask: null, moves: [], saw: "" });
+  const said = { raw: "GitHub answered 502 Bad Gateway", raw_by: "outside", text: "GitHub could not be reached.", kind: null, wordings: { "casual.low": "GitHub could not be reached." } } as Served;
+  s.panel = { opening: "I have this one.", said };
+  const task = { id: "t-1", status: "failed", status_reason: "x", standing: s } as unknown as Task;
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <TaskManagerPanel task={task} status="failed"><TaskFailure task={task} status="failed" events={[]} /></TaskManagerPanel>
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  const panel = screen.getByTestId("task-manager-panel");
+  expect(screen.getByTestId("said-details").textContent).toContain("GitHub answered 502 Bad Gateway");
+  saysOnce(panel);
 });
