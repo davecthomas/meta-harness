@@ -31,7 +31,7 @@ type Change = "stop" | "lift" | "end-drain";
 const ASK: Record<Change, { title: string; says: string; button: string; color: string; fallback: string }> = {
   stop: {
     title: "Stop everything?",
-    says: "Every running task is stopped and no task starts until the kill switch is lifted. Pull requests already open stay open.",
+    says: "This stops every running task, and no task starts until someone lifts the kill switch. Pull requests already open stay open.",
     button: "Stop everything",
     color: "red",
     fallback: "stopped from the console",
@@ -45,10 +45,10 @@ const ASK: Record<Change, { title: string; says: string; button: string; color: 
   },
   "end-drain": {
     title: "Let tasks start again?",
-    says: "While a deploy replaces the VM, no new task starts. The deploy lets tasks start again when it is done. Do this by hand only if no deploy is running. The deploy runs are linked from Sysadmin, Deploys.",
+    says: "While a deploy replaces the VM, no new task starts. The deploy lets tasks start again when it is done. Do this by hand only if no deploy is running. Sysadmin, Deploys links to the deploy runs.",
     button: "Let tasks start again",
     color: "teal",
-    fallback: "drain ended from the console",
+    fallback: "let tasks start again from the console",
   },
 };
 
@@ -165,7 +165,7 @@ export function KillSwitchBanner({ admin }: { admin: boolean }) {
             <SaidDetails raw={state.reason} />
             {error && (
               <Text size="xs" data-testid="kill-switch-stale">
-                This could not be reread{readAt ? ` since ${when(new Date(readAt).toISOString())}` : ""}, so it may have changed: {error.replace(/\.$/, "").replace(/\. Try again$/, "")}. It tries again every 15 seconds.
+                Muxxy could not read this again{readAt ? ` (last read ${when(new Date(readAt).toISOString())})` : ""}, so it may have changed: {error.replace(/\.$/, "").replace(/\. Try again$/, "")}. It tries again every 15 seconds.
               </Text>
             )}
           </Stack>

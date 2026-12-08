@@ -182,7 +182,7 @@ test("Restart the checks asks first, then asks the task service to restart them"
   const sent = show({ situation: "merge_wait_stale", moves: ["restart_checks", "merge", "start_over"] }, "ready");
 
   fireEvent.click(screen.getByRole("button", { name: "Restart the checks (recommended)" }));
-  expect((await screen.findByRole("dialog")).textContent).toContain("GitHub starts its checks from nothing");
+  expect((await screen.findByRole("dialog")).textContent).toContain("GitHub runs its checks again from the start");
   expect(sent.filter((s) => s.startsWith("POST"))).toEqual([]);
   fireEvent.click(screen.getByRole("button", { name: "Restart the checks" }));
   await waitFor(() => expect(sent.filter((s) => s.startsWith("POST"))).toEqual(["POST /v1/tasks/t-1/restart-checks"]));

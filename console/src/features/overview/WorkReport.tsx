@@ -178,7 +178,7 @@ export function WorkReport() {
           // The goals have moved since this was written: its words are held back, and what needs the operator
           // is in the list under this, which is read from the records.
           <Stack gap={4}>
-            <Text fw={600} role="status" data-testid="work-report-stale">{found.coming ? "The goals have changed since this report was written. A new report is being written." : "The goals have changed since this report was written."}</Text>
+            <Text fw={600} role="status" data-testid="work-report-stale">{found.coming ? "The goals have changed since Muxxy wrote this report. Muxxy is writing a new one." : "The goals have changed since Muxxy wrote this report."}</Text>
             {found.coming && <AiTyping />}
           </Stack>
         )}
@@ -195,7 +195,7 @@ export function WorkReport() {
             {report.finished && <Text size="sm">{report.finished}</Text>}
           </>
         )}
-        {found?.error && <div><Text size="xs" c="dimmed" span>A new report could not be written: </Text><Said raw={found.error} /></div>}
+        {found?.error && <div><Text size="xs" c="dimmed" span>Muxxy could not write a new report: </Text><Said raw={found.error} /></div>}
         {found?.note && <Text size="xs" c="dimmed">{found.note}</Text>}
         <form onSubmit={(e) => { e.preventDefault(); void ask(); }}>
           <Group gap="xs" align="flex-end" wrap="nowrap">

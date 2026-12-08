@@ -24,7 +24,7 @@ export function WorkflowApproval({ task, onChanged }: { task: Task; onChanged: (
     setChange(null);
     api.workflowChange(task.id).then(
       (found) => live && (setChange(found), setError(null)),
-      (err) => live && setError(`The change could not be read: ${errorText(err)}.`),
+      (err) => live && setError(`Muxxy could not read the change: ${errorText(err).replace(/\.$/, "")}. Press Read it again.`),
     );
     return () => {
       live = false;
@@ -54,7 +54,7 @@ export function WorkflowApproval({ task, onChanged }: { task: Task; onChanged: (
   return (
     <Alert color="yellow" mb="md" icon={<IconShieldCheck size={18} />} title="Approve this workflow change" data-testid="workflow-approval">
       <Stack gap="sm">
-        <Text size="sm">GitHub runs this change with the repository's secrets as soon as it is pushed. Nothing has been pushed yet.</Text>
+        <Text size="sm">GitHub runs this change with the repository's secrets as soon as Muxxy pushes it. Muxxy has not pushed it yet.</Text>
         {change && (
           <ScrollArea.Autosize mah="50vh" type="auto">
             <Code block data-testid="workflow-diff">{change.diff}</Code>
@@ -74,7 +74,7 @@ export function WorkflowApproval({ task, onChanged }: { task: Task; onChanged: (
             color="red"
             label="Cancel task"
             title="Cancel this task?"
-            says="Its work is not pushed."
+            says="The task ends, and Muxxy does not push its work."
             confirm="Cancel task"
             onConfirm={() => act(() => api.cancelTask(task.id))}
           />

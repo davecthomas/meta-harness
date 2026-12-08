@@ -352,7 +352,7 @@ test("bringing the base into a reviewed pull request is a step that says whether
     ev("base_brought_in", { base: "main", pr_url: "https://github.com/o/r/pull/1018", head_sha: "abc", review_stands: false, moved: ["said.py"], said: { text: again, raw: "", kind: "base_in_review_again" } }, 3),
     REVIEWED(2, "clean", 0),
   ]);
-  const brought = path.find((s) => s.title === "Brought in main");
+  const brought = path.find((s) => s.title === "Updated with main");
   expect(brought?.detail).toBe(again);
   expect(STEP_EVENTS).toContain("base_brought_in");
 });

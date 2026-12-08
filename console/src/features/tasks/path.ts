@@ -98,7 +98,7 @@ const CHECKS: Record<string, string> = { passed: "Checks passed", failed: "Check
 const PARKED: Record<string, string> = {
   ready: "Ready to merge",
   review_unresolved: "Review unresolved",
-  taken_over: "Taken over by an operator",
+  taken_over: "Taken over by a person",
 };
 const ENDS: Record<string, [string, Tone]> = { closed: ["Closed", "ok"], failed: ["Failed", "bad"], canceled: ["Canceled", "plain"] };
 const RUN_TITLES: Record<string, string> = { task: "Task run", fix: "Fix run", review: "Review" };
@@ -400,7 +400,7 @@ export function steps(events: MhEvent[]): Step[] {
       // round runs, in the server's words.
       case "base_brought_in":
         add({
-          key: `p${e.position}`, kind: "pull_request", column: 2, title: `Brought in ${String(p.base ?? "the base")}`,
+          key: `p${e.position}`, kind: "pull_request", column: 2, title: `Updated with ${String(p.base ?? "the base")}`,
           detail: sayServed(p.said as Partial<Served> | undefined) || String((p.said as Partial<Served> | undefined)?.text ?? ""), tone: "plain", start: time, end: time, url: pull || undefined,
         });
         break;

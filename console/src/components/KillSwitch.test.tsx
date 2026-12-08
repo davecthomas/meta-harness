@@ -108,7 +108,7 @@ test("a drain shows its own banner, and ending it by hand says to check for a ru
   expect(await screen.findByText(/only if no deploy is running/)).toBeTruthy();
   fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Let tasks start again" }));
   await screen.findByRole("button", { name: "Stop everything" });
-  expect(posted).toEqual([{ mode: "off", reason: "drain ended from the console" }]);
+  expect(posted).toEqual([{ mode: "off", reason: "let tasks start again from the console" }]);
 });
 
 test("a reading that could not be refreshed says so on the banner", async () => {
@@ -123,7 +123,7 @@ test("a reading that could not be refreshed says so on the banner", async () => 
   fail = true;
   read();
   const stale = await screen.findByTestId("kill-switch-stale");
-  expect(stale.textContent).toContain("could not be reread");
+  expect(stale.textContent).toContain("could not read this again");
   expect(stale.textContent).toContain("it may have changed");
 });
 

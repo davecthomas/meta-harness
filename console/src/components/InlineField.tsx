@@ -146,10 +146,10 @@ export function InlineField(props: InlineFieldProps) {
   function normalize(next: any): { value: unknown } | { error: string } {
     if (props.kind === "number") {
       if (next === "" || next === null || next === undefined) {
-        return props.allowEmpty ? { value: null } : { error: "A number is required" };
+        return props.allowEmpty ? { value: null } : { error: "Enter a number" };
       }
       const n = typeof next === "number" ? next : Number(next);
-      if (!Number.isFinite(n)) return { error: "Not a number" };
+      if (!Number.isFinite(n)) return { error: "Enter a number" };
       if (props.min !== undefined && n < props.min) return { error: `At least ${props.min}` };
       if (props.max !== undefined && n > props.max) return { error: `At most ${props.max}` };
       return { value: n };

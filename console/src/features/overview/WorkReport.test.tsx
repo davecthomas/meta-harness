@@ -242,7 +242,7 @@ test("a report the goals have moved past is not shown as how things stand, and i
     return Promise.resolve(new Response(JSON.stringify({ needs: [] }), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
   render(<MantineProvider theme={theme}><MemoryRouter><WorkReport /></MemoryRouter></MantineProvider>);
-  expect((await screen.findByTestId("work-report-stale")).textContent).toBe("The goals have changed since this report was written. A new report is being written.");
+  expect((await screen.findByTestId("work-report-stale")).textContent).toBe("The goals have changed since Muxxy wrote this report. Muxxy is writing a new one.");
   expect(screen.queryByText("Review button goal plan is ready for your approval.")).toBeNull();
   stale = false;
   workChanged();

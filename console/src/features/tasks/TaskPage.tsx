@@ -297,7 +297,7 @@ export function TaskPage() {
   // What stopping it does, by where it is: said before it is stopped.
   const cancelSays =
     status === "running"
-      ? "This stops the agent's run and cancels the task. The changes the run made so far stay in its workspace and are not published. A pull request that is already open stays open. You can retry the task later."
+      ? "This stops the agent's run and cancels the task. The changes the run made so far stay in its workspace, and Muxxy does not push them. A pull request that is already open stays open. You can retry the task later."
       : "This cancels the task before it starts. Its issue stays open. You can retry the task later, or remove the issue from its goal.";
 
   // A goal's planning run, or its plan's review: both are tasks of type plan, told apart by their ref.
@@ -332,7 +332,7 @@ export function TaskPage() {
       />
           <Stack gap={6}>
             {/* A goal's planning run is a task like any other: said plainly, so it is not taken for the goal's work. */}
-            {planner && <Text size="sm" data-testid="planner-task-says">{planner === PLANNER_TASK ? "This task writes the plan for its goal. When it finishes, Muxxy reads its drafts into the goal's plan." : "This task reviews its goal's plan, with a second model, before anyone approves it."}</Text>}
+            {planner && <Text size="sm" data-testid="planner-task-says">{planner === PLANNER_TASK ? "This task writes the plan for its goal. When it finishes, Muxxy adds its drafts to the goal's plan." : "This task reviews its goal's plan, with a second model, before anyone approves it."}</Text>}
             {(task.name || planner) && <Text size="sm">{task.title}</Text>}
             <Group gap={6}>
               <StatusBadge status={shown} />
