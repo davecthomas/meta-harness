@@ -814,6 +814,17 @@ test("a tab is marked with how many of the goal's needs are in it: Plan, Work an
   expect(mark("Settings")).toBeNull();
 });
 
+test("a goal that only planned shows Build this plan on its Work tab, as Needs you does", async () => {
+  // 2026-12-08: a plan-only goal's Work tab said each task was Paused, and nothing said what to press.
+  const what = "You asked for a plan only, and its 2 tasks are written. Build this plan starts the work.";
+  renderNeeds("/goals/g-1?tab=work", { now: [served("build_plan", { what, asks: "Build this plan" })] });
+
+  expect(await screen.findByRole("tab", { name: "Work 1 needs you" })).toBeTruthy();
+  const box = await screen.findByTestId("build-plan");
+  expect(box.textContent).toContain(what);
+  expect(within(box).getByRole("button", { name: "Build this plan" })).toBeTruthy();
+});
+
 test("no tab is marked when nothing needs the user", async () => {
   const { asked } = renderNeeds("/goals/g-1", { now: [served("approve_plan", { goal_id: "g-2" })] });
   await waitFor(() => expect(asked.some((u) => u.startsWith("/v1/needs"))).toBe(true));

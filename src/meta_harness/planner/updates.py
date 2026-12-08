@@ -32,7 +32,8 @@ from psycopg.types.json import Jsonb
 from meta_harness.config import ai_models
 from meta_harness import db, outbound
 from meta_harness.outbound import rules as writing_rules
-from meta_harness.planner import actions, assignees, drafting, planning, plans, ready, splits, store, voice, yolo
+from meta_harness.planner import actions, assignees, drafting, goal_moves, planning, plans, ready, splits, store
+from meta_harness.planner import voice, yolo
 from meta_harness.planner.actions import ACTIONS, STATE_ACTIONS, actionable  # noqa: F401 - the names an update's callers use
 from meta_harness.run_service import writing
 from meta_harness.supervisor import ledger
@@ -170,16 +171,18 @@ CLOSED_STATUSES = ("met", "canceled")
 
 
 def goals() -> list[dict]:
-    """The goals a pass looks at: every open one that is not paused, and each closed in the last day that has
-    had an update, so the goal's page ends on what became of it."""
+    """The goals a pass looks at: every open one that is not paused, one that only planned and waits for Build
+    this plan, and each closed in the last day that has had an update, so the goal's page ends on what became of
+    it."""
     with db.session(autocommit=True) as conn:
-        found = store.list_goals(conn, [*OPEN_STATUSES, *CLOSED_STATUSES])
+        found = store.list_goals(conn, [*OPEN_STATUSES, *CLOSED_STATUSES, "paused"])
         told = {goal_id for (goal_id,) in conn.execute("SELECT DISTINCT goal_id FROM planner.goal_update").fetchall()}
     day_ago = datetime.now(UTC).timestamp() - 86400
     return [
         goal
         for goal in found
         if goal["status"] in OPEN_STATUSES
+        or goal_moves.planned_only(goal)
         or (goal["id"] in told and goal.get("closed_at") and _when(goal["closed_at"]).timestamp() >= day_ago)
     ]
 
@@ -293,6 +296,8 @@ def facts(
             # The plan's step Muxxy takes itself at YOLO, in words: said as done by Muxxy, never asked of anyone.
             "muxxy_is_taking": yolo.DOING.get(acting) if acting else None,
             "approved": bool(goal.get("plan_approved_at")) and goal["status"] != "planning",
+            # The person asked for a plan only: its tasks are written, and nothing is built until Build this plan.
+            "only_planned": goal_moves.planned_only(goal),
             # In a person's words: the plan's own reasons are written for the planning model, with its ids.
             "cannot_be_approved_because": plans.said(plan, list(goal.get("repos") or [])),
             "summary": (plan or {}).get("summary") or "",

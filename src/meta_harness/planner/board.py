@@ -27,7 +27,7 @@ from meta_harness import outside, shown
 from meta_harness import said as plain_words
 from meta_harness.planner import actions as all_actions
 from meta_harness.planner import needs as all_needs
-from meta_harness.planner import splits
+from meta_harness.planner import goal_moves, splits
 from meta_harness.run_service.shared import ALREADY_DONE_REASON
 from meta_harness.supervisor import failures
 
@@ -206,6 +206,8 @@ def _fixing_checks(task: dict | None) -> str:
 
 # The kind a task's status records while it holds because its goal is paused (said.py paused_with_goal).
 PAUSED_KIND = "paused_with_goal"
+# An issue of a goal that only planned, with no task: it waits for Build this plan (goal_moves.planned_only).
+NOT_BUILT = "not_built"
 
 
 def says(
@@ -218,6 +220,7 @@ def says(
     task: dict | None,
     needed: set[str],
     paused: bool = False,
+    planned: bool = False,
 ) -> str:
     """A card's and a graph node's line: where the issue stands, and what it waits for. needed: the refs the list
     of needs asks about. An issue an outside system holds says that system's one sentence. paused: the goal is,
@@ -253,6 +256,8 @@ def says(
     waits_on = next((d for d in row.get("depends_on") or [] if d in by_ref and d in needed), None)
     if waits_on:
         return f"Waits on {_short(waits_on)}, which needs you"
+    if planned and not row.get("task_id"):
+        return "Waits for Build this plan"
     if row.get("task_reason_kind") == PAUSED_KIND:
         return "Paused with its goal: its work is kept"
     if paused and where == "running":
@@ -308,10 +313,12 @@ def shown_of(
     held: str | None,
     split: bool,
     goal_status: str,
+    planned: bool = False,
 ) -> str | None:
     """The one status the issue's card, node and row show (shown.py), so no page works a label out itself. Its
     task's, as the Task API serves it; Needs you when the list of needs asks about it; for an open split issue,
-    its parts'. In a paused goal nothing unfinished reads as working or waiting its turn. None for an issue with
+    its parts'. In a paused goal nothing unfinished reads as working or waiting its turn. planned: the goal only
+    planned (goal_moves.planned_only), so an issue with no task waits for Build this plan. None for an issue with
     no task and nothing to say, which its card says in words (a hold for its size)."""
     paused = goal_status == "paused"
     if held:
@@ -335,6 +342,8 @@ def shown_of(
         return "closed"
     if row.get("refused_reason"):
         return "refused"
+    if planned:
+        return NOT_BUILT
     return "paused_with_goal" if paused else None
 
 
@@ -408,6 +417,7 @@ def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) ->
     ended = goal.get("status") in ("met", "canceled")
     status_now = str(goal.get("status") or "")
     paused = status_now == "paused"
+    planned = goal_moves.planned_only(goal)
     held = {row["ref"]: held_by_system(row, by_id.get(row.get("task_id") or "")) for row in rows}
 
     def need_of(row: dict) -> dict | None:
@@ -428,11 +438,18 @@ def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) ->
                 "column": where,
                 "says": split_says(states, paused)
                 if states
-                else says(row, where, by_ref, asked[row["ref"]], system, ended, task, needed, paused),
+                else says(row, where, by_ref, asked[row["ref"]], system, ended, task, needed, paused, planned),
                 # The ref whose need this card offers: a split issue offers its part's.
                 "need_ref": (states["needs"][0] if states and states["needs"] else None),
                 "shown": shown_of(
-                    row, where, task, asked[row["ref"]] is not None and not system, system, bool(open_split), status_now
+                    row,
+                    where,
+                    task,
+                    asked[row["ref"]] is not None and not system,
+                    system,
+                    bool(open_split),
+                    status_now,
+                    planned,
                 )
                 # A split issue is Pausing only while a part's run is finishing its step.
                 if not (

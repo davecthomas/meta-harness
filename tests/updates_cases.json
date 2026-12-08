@@ -89,6 +89,24 @@
    "formal.medium": "I wrote this before the goal was paused. Resume the goal to have it carry on."
   }
  },
+ "planned": {
+  "kind": "updates_planned",
+  "raw": "",
+  "refs": [],
+  "text": "I wrote this before the plan was approved. Build this plan starts the work.",
+  "until": null,
+  "wordings": {
+   "balanced.high": "I wrote this before the plan was approved. Build this plan starts the work.",
+   "balanced.low": "I wrote this before the plan was approved. Build this plan starts the work.",
+   "balanced.medium": "I wrote this before the plan was approved. Build this plan starts the work.",
+   "casual.high": "I wrote this before the plan was approved. Build this plan starts the work.",
+   "casual.low": "I wrote this before the plan was approved. Build this plan starts the work.",
+   "casual.medium": "I wrote this before the plan was approved. Build this plan starts the work.",
+   "formal.high": "I wrote this before the plan was approved. Build this plan starts the work.",
+   "formal.low": "I wrote this before the plan was approved. Build this plan starts the work.",
+   "formal.medium": "I wrote this before the plan was approved. Build this plan starts the work."
+  }
+ },
  "replaced": {
   "kind": "updates_replaced",
   "raw": "",

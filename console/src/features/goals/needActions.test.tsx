@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { expect, test, vi } from "vitest";
@@ -41,6 +41,19 @@ test("Raise the budget away from the goal's page goes to the goal's page at the 
   show({ what: "", ref: "", action: "raise_budget" }, "g-1", true);
   fireEvent.click(screen.getByRole("button", { name: "Raise the budget" }));
   expect(screen.getByTestId("where").textContent).toBe("/goals/g-1?need=raise_budget");
+});
+
+test("Build this plan starts a goal that only planned, wherever its need shows", async () => {
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    asked.push(`${init?.method ?? "GET"} ${url}`);
+    return Promise.resolve(new Response(JSON.stringify({ id: "g-1", status: "active" }), { status: 200 }));
+  });
+  show({ what: "You asked for a plan only, and its 2 tasks are written. Build this plan starts the work.", ref: "", action: "build_plan" }, "g-1", true);
+  fireEvent.click(screen.getByRole("button", { name: "Build this plan" }));
+  await waitFor(() => expect(asked).toContain("POST /v1/goals/g-1/resume"));
+  expect(screen.getByTestId("where").textContent).toBe("/");
+  vi.unstubAllGlobals();
 });
 
 test("a problem a service reported opens the logs at it, over the last day", () => {

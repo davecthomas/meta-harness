@@ -2,7 +2,7 @@ import { OpenHealthButton } from "../admin/OpenHealthButton";
 import { useEffect, useState, type ReactNode } from "react";
 import { Button, Group, List, Stack, Text } from "@mantine/core";
 import { Link, useNavigate } from "react-router-dom";
-import { IconCheck, IconGitMerge, IconRefresh } from "@tabler/icons-react";
+import { IconCheck, IconGitMerge, IconPlayerPlay, IconRefresh } from "@tabler/icons-react";
 import { api, type IssueProgress } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { errorText } from "../../components/ReadFailed";
@@ -15,6 +15,7 @@ import { reviewLink } from "../tasks/reviewing";
 import { ChooseIssues } from "./NotReady";
 import { HeldActions } from "./sizing";
 import { ActionButton } from "../../components/ActionButton";
+import { goalChanged } from "./goalSync";
 
 // The buttons for a need about a task or an issue, from the action the need carries (planner/actions.py decides
 // it from the records): a review no fix settled is merged as is or sent back for another fix right here, a
@@ -109,6 +110,35 @@ export function TaskNeedAction({ taskId, action, onDone }: { taskId: string; act
   );
 }
 
+// Starts the work of a goal that only planned: the same move as the goal page's Build this plan. A refusal says why
+// beside the button.
+function BuildPlan({ goalId, onDone }: { goalId: string; onDone: () => void }) {
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <Group gap="xs" wrap="wrap">
+      <ActionButton
+        size="xs"
+        color="teal"
+        doing="Starting…"
+        leftSection={<IconPlayerPlay size={14} />}
+        run={async () => {
+          try {
+            await api.goalAction(goalId, "resume");
+            setError(null);
+            goalChanged(goalId);
+            onDone();
+          } catch (err) {
+            setError(errorText(err));
+          }
+        }}
+      >
+        Build this plan
+      </ActionButton>
+      {error && <Text size="xs" c="red" role="alert">{error}</Text>}
+    </Group>
+  );
+}
+
 // Files a System health problem as an issue. A refusal says why beside the button, and the Health page is a link
 // away for the rest of the problem.
 function FileHealthIssue({ signature, onDone }: { signature: string; onDone: () => void }) {
@@ -199,7 +229,7 @@ export function HeldIssueAction({ goalId, issueRef, action, label, fallback, onD
 
 // What resolves a need: the page's own button for it. Every need has one.
 export type NeedAction =
-  | "approve_plan" | "accept_fix" | "merge" | "review" | "open_task" | "raise_budget" | "open_issue" | "fix_setting" | "fix_problem" | "check_events" | "check_health" | "file_health_issue" | "start_health_goal" | "fix_task_policy"
+  | "approve_plan" | "accept_fix" | "build_plan" | "merge" | "review" | "open_task" | "raise_budget" | "open_issue" | "fix_setting" | "fix_problem" | "check_events" | "check_health" | "file_health_issue" | "start_health_goal" | "fix_task_policy"
   | "settle_review" | "retry" | "split_or_run" | "fix_plan" | "answer_plan" | "fix_base" | "choose_issues" | "grant_github"
   // What lifts each other kind of hold on an issue (planner/actions.py LIFTS).
   | "edit_issue" | "read_then_run" | "remove_or_run" | "plan_or_run" | "do_step";
@@ -270,6 +300,8 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
       return <Button size="xs" color="teal" leftSection={<IconCheck size={14} />} onClick={send(APPROVE_PLAN)}>Approve the plan</Button>;
     case "fix_plan":
       return <Button size="xs" variant="default" leftSection={<IconRefresh size={14} />} onClick={send(REPLAN)}>Plan again</Button>;
+    case "build_plan":
+      return <BuildPlan goalId={goalId} onDone={onDone} />;
     case "answer_plan":
       // The question and its answers are on the Plan tab: a planned task would loosen a check, a limit or a review.
       return <Button size="xs" color="orange" component={Link} to={`/goals/${goalId}/plan`}>Answer the plan's question</Button>;

@@ -1161,9 +1161,11 @@ Approval creates the plan's issues, then makes the goal `active`.
 A goal created with `plan_only` (New goal's "Plan and decompose the work only. Don't build yet.") stops after
 approval instead: `activate` moves it from `planning` to `paused`. Its issues exist in the tracker, and its epic stays
 open, since `epics.close` waits for `met`. No sweep takes a paused goal's issues in, so nothing is built. The console
-shows it as Planned, and its one move is **Build this plan** (`goal_moves.planned_only`). That resumes it: the goal
-becomes `active`, `plan_only` is cleared, and its first sweep builds the issues as they are in the tracker, with no
-new plan.
+shows it as Planned, and its one move is **Build this plan** (`goal_moves.planned_only`). Needs you lists the same
+step (`build_plan`, which no autonomy level takes), and the Work tab shows it above the issues, each of which reads
+Not built yet. The planner writes one update after the approval, saying what Build this plan starts. The approved
+plan links the planner task that wrote it. Build this plan resumes the goal: it becomes `active`, `plan_only` is
+cleared, and its first sweep builds the issues as they are in the tracker, with no new plan.
 
 - Approval refuses an invalid plan. No plan can be approved or edited while a planning run is drafting the goal's
   plan. An operator can approve with review findings open.

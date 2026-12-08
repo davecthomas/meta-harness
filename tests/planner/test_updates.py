@@ -342,6 +342,22 @@ def test_updates_turned_off_write_nothing_and_asking_says_where_to_turn_them_on(
     assert client.get(f"/v1/goals/{goal['id']}/updates", headers=OPERATOR).json()["enabled"] is False
 
 
+def test_a_goal_that_only_planned_gets_an_update_after_its_approval_and_a_paused_one_does_not(world, at_once):
+    """2026-12-08: a plan-only goal pauses at approval, and its page kept the update that asked for approval."""
+    client, events, tasks, writer = world
+    planned, paused = _feature(client, plan_only=True), _feature(client)
+    _write(planned, tasks, events, writer)
+    _planned(client, events, tasks, planned, [draft("store")])
+    assert client.post(f"/v1/goals/{planned['id']}/approve", headers=OPERATOR).status_code == 200
+    assert client.post(f"/v1/goals/{paused['id']}/pause", headers=OPERATOR).status_code == 200
+
+    covered = {goal["id"] for goal in updates.goals()}
+
+    assert planned["id"] in covered and paused["id"] not in covered
+    after = _write(_goal(client, planned["id"]), tasks, events, writer)
+    assert after is not None and writer.calls[-1][0]["plan"]["only_planned"] is True
+
+
 def test_a_pass_covers_open_goals_and_a_closed_one_only_for_its_last_word(world, at_once):
     client, events, tasks, writer = world
     quiet, told = _feature(client), _feature(client)

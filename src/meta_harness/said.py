@@ -1241,7 +1241,8 @@ def waits_served(
 
 # What the Goal Planner's panel says about its own updates (planner/updates.py serves these with a goal's
 # updates): none yet, the goal moved since the last, the person just acted, the plan is another version, a new
-# plan is being written, and the goal has had every update the configuration allows. The planner speaks as I.
+# plan is being written, the goal is paused or only planned, and the goal has had every update the configuration
+# allows. The planner speaks as I.
 UPDATES: dict[str, Kind] = {
     "first": Kind("Your planner is looking at this goal.", "Its first update comes once it has read the goal."),
     "moved": Kind("This goal just changed.", "I am writing what changed."),
@@ -1254,6 +1255,8 @@ UPDATES: dict[str, Kind] = {
         "I am writing a new version of the plan.", "Nothing about the plan needs you until the new one is ready."
     ),
     "paused": Kind("I wrote this before the goal was paused.", "Resume the goal to have it carry on."),
+    # A goal that only planned, paused at its approval (goal_moves.planned_only), whose update predates it.
+    "planned": Kind("I wrote this before the plan was approved.", "Build this plan starts the work."),
     "capped": Kind(
         "This goal has had its {most} updates, so I write no more for it.",
         "Raise Most updates a goal may have, under Configuration, Planning, to have more written.",

@@ -39,6 +39,7 @@ const ICONS: Record<string, Icon> = {
   ready: IconGitMerge,
   merged: IconGitMerge,
   paused_with_goal: IconPlayerPause,
+  not_built: IconListCheck,
   pausing: IconPlayerPause,
   raising_budget: IconCoin,
   needs_budget: IconCoin,
