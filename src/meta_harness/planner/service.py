@@ -130,6 +130,7 @@ from meta_harness.planner import (
     spec_draft,
     spec_files,
     specs,
+    start_after,
     store,
     unstick_api,
     sysadmin,
@@ -241,6 +242,9 @@ class GoalIn(BaseModel):
     tracker_settings: dict[str, str] = Field(default_factory=dict)
     # False: save the goal paused and never started; resume starts it.
     start: bool = True
+    # Goals this goal waits for, by id. Sent with start, the goal is saved paused and starts by itself once every
+    # one is met or canceled (start_after.py). Sent with start false, it is refused: Save holds no wait.
+    start_after: list[str] = Field(default_factory=list, max_length=20)
     # A specification to plan the goal from, for work that has no issues yet (specs.py): its planning task
     # breaks it down into tasks, which are created under one epic unless create_epic is off.
     spec: SpecIn | None = None
@@ -850,6 +854,8 @@ def create_app(
     async def sweep_turn() -> None:
         """One turn of the planner's sweep, which `passes.every` repeats."""
         followed_up_at, alerts_read_at = sweep_state["followed_up_at"], sweep_state["alerts_read_at"]
+        # A waiting goal whose wait is over starts first, so its first sweep and plan are this turn's.
+        await passes.part("release of waiting goals", release_waiting)
         await each(await listed(swept_goals, "sweep"), sweep_one, "sweep")
         # System health: each problem the services logged, kept with its kind and priority (meta_harness/health).
         await asyncio.to_thread(health_sweep)
@@ -878,6 +884,48 @@ def create_app(
         await refresh_overview()
         # Tasks with no short name yet get one. A failure leaves them showing their titles.
         await passes.part("naming of tasks", lambda: naming.name_unnamed(tasks, events, namer))
+
+    async def claim_waited(goal: dict, who: str) -> tuple[list[str], list[tuple[str, str]]]:
+        """Takes the issues a waiting goal waited for and records issue_added for each. Returns what was left
+        out, as sentences, and as the pairs still to claim. The goal's own fields are cleared by the move that
+        starts it."""
+        with app.state.pool.connection() as conn:
+            added, said, left = start_after.claim(conn, goal)
+        for ref in added:
+            events.emit("issue_added", {"ref": ref, "goal_id": goal["id"]}, actor=who, tags={"goal_id": goal["id"]})
+        return said, left
+
+    async def keep_wait(goal: dict, who: str, left: list[tuple[str, str]]) -> None:
+        """A start that did not go through leaves the goal waiting as it was, with the issues still to claim."""
+        await asyncio.to_thread(
+            change, goal["id"], who, start_after=list(goal.get("start_after") or []), start_after_refs=left
+        )
+
+    async def release_one(goal: dict) -> None:
+        """Starts a waiting goal whose wait is over, as Muxxy's own work: the same move as its Start."""
+        _, left = await claim_waited(goal, start_after.ACTOR)
+        moved, _ = await asyncio.to_thread(
+            move_with,
+            goal["id"],
+            start_after.ACTOR,
+            "planning" if store.started(goal) == "planning" else "active",
+            {"paused"},
+            start_after=[],
+            start_after_refs=[],
+        )
+        if moved["status"] == "planning":
+            if not await plan_one(moved, start_after.ACTOR):
+                await keep_wait(goal, start_after.ACTOR, left)
+        else:
+            await sweep_one(moved)
+
+    def waiting_goals_due() -> list[dict]:
+        with app.state.pool.connection() as conn:
+            return start_after.due(conn)
+
+    async def release_waiting() -> None:
+        """Every waiting goal whose wait is over starts, one goal's failure never stopping the next goal's."""
+        await each(await listed(waiting_goals_due, "release of waiting goals"), release_one, "start of waiting goals")
 
     supervisor = Supervisor(tasks, events, workflows or TemporalWorkflows(), host)
     supervise_seconds = supervisor_seconds()
@@ -992,6 +1040,8 @@ def create_app(
     app.state.supervised = None
     # What each goal's latest sweep, follow-up or plan collecting could not do: {goal_id: {at, errors}}.
     app.state.sweeps = {}
+    # The pass that starts waiting goals, for a test or a caller that runs it by hand.
+    app.state.release_waiting = release_waiting
     app.state.goal_costs = goal_costs.Cache(tasks, events)
     # Why each goal's latest update could not be written, for its page; empty when it was.
     app.state.update_errors = {}
@@ -1049,9 +1099,10 @@ def create_app(
         goal, _ = move_with(goal_id, who, status, origins)
         return goal
 
-    def move_with(goal_id: str, who: str, status: str, origins: set[str]) -> tuple[dict, dict]:
+    def move_with(goal_id: str, who: str, status: str, origins: set[str], **also: Any) -> tuple[dict, dict]:
         """move, returning the fields that changed with their old values, as change_with does. A move to active
-        is a start: a goal with no approved plan goes to planning instead (store.started)."""
+        is a start: a goal with no approved plan goes to planning instead (store.started). `also` changes in
+        the same update."""
         goal = load(goal_id)
         current = goal["status"]
         if current not in origins:
@@ -1060,7 +1111,7 @@ def create_app(
             )
         if status == "active":
             status = store.started(goal)
-        return change_with(goal_id, who, status=status)
+        return change_with(goal_id, who, status=status, **also)
 
     drafting.check_settings()
     repo_pick.check_settings()
@@ -1987,6 +2038,8 @@ def create_app(
     async def create(body: GoalIn, who: str = Depends(operator)) -> dict:
         # The level the goal ends at, however it was named: auto_merge alone means full.
         mode_allowed(body.autonomy or ("full" if body.auto_merge else None))
+        with app.state.pool.connection() as conn:
+            start_after.check(conn, body.start_after, body.start)
         picks_repos = not body.repos
         if picks_repos:
             await repos_may_be_left_out(body)
@@ -2154,6 +2207,14 @@ def create_app(
                 return store.links(conn, goal_id)
 
         goal["issues"] = await asyncio.to_thread(links)
+
+        def waits() -> list[dict]:
+            with app.state.pool.connection() as conn:
+                return start_after.standing(conn, goal)
+
+        # The goals it waits for, each with its title and status, and the issues it takes when they end.
+        goal["waits_for"] = await asyncio.to_thread(waits)
+        goal["start_after_pending"] = [ref for ref, _ in goal.get("start_after_refs") or []]
 
         def spec() -> dict | None:
             with app.state.pool.connection() as conn:
@@ -2593,9 +2654,18 @@ def create_app(
         saved without starting, sweeps it at once. A goal that plans its own issues, with no approved plan
         yet, goes to planning instead, and its planning task starts."""
         current = load(goal_id)
+        # A goal that waits for others starts now: it takes the issues it waited for, and the wait ends.
+        said: list[str] = []
+        left: list[tuple[str, str]] = []
+        clears: dict[str, Any] = {}
+        if current["status"] == "paused" and (current.get("start_after") or current.get("start_after_refs")):
+            said, left = await claim_waited(current, who)
+            clears = {"start_after": [], "start_after_refs": []}
         if current["status"] == "paused" and store.started(current) == "planning":
-            goal, _ = await asyncio.to_thread(move_with, goal_id, who, "planning", {"paused"})
+            goal, _ = await asyncio.to_thread(move_with, goal_id, who, "planning", {"paused"}, **clears)
             if not await plan_one(goal, who):
+                if clears:
+                    await keep_wait(current, who, left)
                 where = (
                     f"Label an open issue `{goal['label']}` in its repos, or pick issues"
                     if goal["label"]
@@ -2604,9 +2674,9 @@ def create_app(
                 raise errors.NotNow(
                     f"the goal has no open issue to plan yet. {where} with Add issues, then start it again"
                 )
-            return await asyncio.to_thread(load, goal_id)
+            return {**await asyncio.to_thread(load, goal_id), **({"said": said} if said else {})}
         goal, changed = await asyncio.to_thread(
-            move_with, goal_id, who, "active", {"active", "paused", "stalled", "budget_exhausted"}
+            move_with, goal_id, who, "active", {"active", "paused", "stalled", "budget_exhausted"}, **clears
         )
         if current["status"] == "paused":
             await asyncio.to_thread(tell_running, goal_id, "resume", who)
@@ -2616,7 +2686,7 @@ def create_app(
             goal = await asyncio.to_thread(change, goal_id, who, plan_only=False)
         if "started_at" in changed:
             passes.once("sweep of one goal", sweep_one(goal))
-        return goal
+        return {**goal, "said": said} if said else goal
 
     @app.post("/v1/goals/{goal_id}/cancel")
     async def cancel(goal_id: str, body: CancelIn | None = None, who: str = Depends(operator)) -> dict:

@@ -29,13 +29,14 @@ from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
 from meta_harness import auth, db, github_user, outside, owners
-from meta_harness.planner import actions, budget, goal_moves, informs, plans, store
+from meta_harness.planner import actions, budget, goal_moves, informs, plans, start_after, store
 from meta_harness.supervisor import failures
 
 log = logging.getLogger("meta_harness.planner")
 
 # The goals that can need the operator: every one that is not over. A paused goal's work waits on its resume,
-# except a goal that only planned, which waits for Build this plan (goal_moves.planned_only).
+# except a goal that only planned, which waits for Build this plan (goal_moves.planned_only), and a goal that
+# waits for others, whose need may be Start now (start_after.py).
 OPEN = ("planning", "active", "stalled", "budget_exhausted")
 # Every need of a goal, not the few a row on a page shows.
 ALL = 50
@@ -62,6 +63,7 @@ def of_goal(goal: dict, tasks: list[dict], most: int = ALL) -> list[dict]:
 
     with db.session(autocommit=True) as conn:
         links, plan = store.links(conn, goal["id"]), plans.latest(conn, goal["id"])
+        awaited = start_after.standing(conn, goal) if goal.get("start_after") else []
     suggestion = suggestions.current(goal["id"]) if goal["status"] == "planning" else None
     if goal["status"] == "planning":
         from meta_harness.planner import plan_review
@@ -73,7 +75,9 @@ def of_goal(goal: dict, tasks: list[dict], most: int = ALL) -> list[dict]:
 
     found = without_steps_muxxy_takes(
         goal,
-        actions.for_goal(goal, links, tasks, plan, suggestion, most, base_fix.needs_asking(goal), missing_scopes(goal)),
+        actions.for_goal(
+            goal, links, tasks, plan, suggestion, most, base_fix.needs_asking(goal), missing_scopes(goal), awaited
+        ),
     )
     # Muxxy splits a held issue itself while it has tries left (auto_split.py).
     if any(need["action"] == "split_or_run" for need in found):
@@ -199,7 +203,7 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
         goals = [
             goal
             for goal in store.list_goals(conn, [*OPEN, "paused"])
-            if goal["status"] in OPEN or goal_moves.planned_only(goal)
+            if goal["status"] in OPEN or goal_moves.planned_only(goal) or goal.get("start_after")
         ]
     for goal in goals:
         title = goal.get("title") or (goal.get("statement") or "")[:120]

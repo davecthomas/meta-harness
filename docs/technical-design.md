@@ -1003,6 +1003,21 @@ when every blocking finding is a person's step, so code work beside one is never
 goal's own links, whatever listed the issue, holds such an issue for a person, lets the task go
 (`sweep._hold_for_people`, `store.ran_for_person`) and moves a tracker told the task's progress back to to-do.
 
+A goal saved with Start after (`GoalIn.start_after`, a list of goal ids) is saved `paused` and not started. Its
+columns `start_after` and `start_after_refs` hold the wait. It exists so a goal plans against main as it is once
+the goals in its area end. The create route refuses a goal the person cannot read, a goal that has ended and a
+`start_after` sent with `start: false`: Save never starts a goal, so it holds no wait. `planner/start_after.py` holds
+the rule. Once every goal it names is `met` or `canceled`, the sweep turn's pass (`release_waiting`) starts the
+goal as Muxxy's own work, with the same move as its Start: `planning` for a goal with no approved plan, then its
+planning run. It starts no planning run before then. A picked issue an awaited goal holds goes into
+`start_after_refs`, and the create answer's `said` tells the person ("<ref> is held by goal <id>; this goal takes
+it when that goal ends."). An issue any other open goal holds is left out, as for any goal (`goals.make` sorts them).
+At release the pass claims `start_after_refs` with `store.add_refs`, which moves an ended goal's issue to this goal,
+records `issue_added` for each and clears both columns in the move that starts the goal. An issue another open goal
+took meanwhile is left out and logged. Start on a waiting goal (the resume route) does the same at once and
+returns what it left out in `said`. A goal's read serves `waits_for` (each awaited goal's `id`, `title` and
+`status`) and `start_after_pending` (the refs not yet claimed).
+
 Each goal records its source once, when it's created (`planner.goal.source`), and the API returns it. The source is a
 list. It can name a label, a specification or its epic, `prompt`, `picked issues` and `assigned issues`. A
 specification or prompt replaces the label. The source never holds the prompt's text, and later edits don't change it.
@@ -1470,6 +1485,11 @@ accept a new key before it replaces an old one.
 `planner/needs.py` alone decides what needs a person. A model can word a need, but can't decide whether one exists or
 choose its button. A goal update's needs pass the same YOLO filter (`needs.without_steps_muxxy_takes`), so no page
 asks for a step Muxxy is taking itself. A need's sentence comes from the task's facts, never its raw recorded reason.
+
+A waiting goal (Start after, see Creating a goal) is paused, so `needs.gather_both` reads it as it reads a goal that
+only planned. `actions.for_goal` gives it the need `resume` when a goal it waits for is `stalled`, `paused` or
+`budget_exhausted`: "<goal> waits for <other goal>, which is <state>." Its label is "Start now", and the button runs
+the goal's Start, which ends the wait.
 
 Each status change a workflow writes and each Task Manager decision has a kind and its facts beside its reason:
 `reason_kind` and `reason_facts` on the task, and `kind` and `facts` on the decision. The facts are small: a pull

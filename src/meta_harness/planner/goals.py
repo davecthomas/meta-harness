@@ -6,11 +6,12 @@ approved (store.started), whoever made it. `tests/planner/test_starting_work.py`
 another way.
 """
 
+import dataclasses
 from typing import Any
 
 import psycopg
 
-from meta_harness.planner import store
+from meta_harness.planner import start_after, store
 
 
 def make(
@@ -23,7 +24,11 @@ def make(
 ) -> tuple[dict[str, Any], list[str]]:
     """Makes the goal, sets its level and takes in the issues picked by ref, in the caller's transaction. Returns
     the goal and the refs it took. autonomy: the goal's level, when not the one its auto_merge says. said: what
-    happened to an issue another open goal holds, for the caller to tell."""
+    happened to an issue another open goal holds, for the caller to tell. A goal that waits for others
+    (new.start_after) keeps the issues those hold, to claim when they end (start_after.py)."""
+    if new.start_after and refs:
+        refs, later = start_after.hold_for(conn, new.start_after, refs, said if said is not None else [])
+        new = dataclasses.replace(new, start_after_refs=[*(new.start_after_refs or []), *later] or None)
     goal = store.create(conn, who, new)
     if autonomy is not None and autonomy != store.autonomy_of(goal):
         goal, _ = store.update(conn, goal["id"], autonomy=autonomy)
