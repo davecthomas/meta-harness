@@ -62,7 +62,7 @@ def test_the_shipped_configuration_is_usable():
     ("changes", "named"),
     [
         ({"enabled": "yes"}, "enabled must be true or false"),
-        ({"text": "  "}, "text must be"),
+        ({"text": "  "}, "text is missing or empty"),
         ({"text": "x" * 501}, "longer than 500"),
         ({"text": "run $run, on $candidate"}, "text names $run"),
         ({"text": "costs $5"}, "write $$ for a dollar sign"),

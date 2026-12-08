@@ -368,7 +368,7 @@ def kept_parts(text: str) -> dict[str, Counter]:
         line.strip() for section in CHECKS_SECTION.findall(prose) for line in section.splitlines() if line.strip()
     ]
     return {
-        "line the control plane reads": Counter([line.strip() for line in READ_BACK.findall(prose)] + checks),
+        "line Muxxy reads back": Counter([line.strip() for line in READ_BACK.findall(prose)] + checks),
         "code block": Counter(blocks),
         "code span": Counter(spans),
         "heading": Counter(line.rstrip() for line in HEADING.findall(outside)),
@@ -508,7 +508,9 @@ spend.limit(
         name="writing pass",
         says="the writing pass",
         window_says="today (UTC)",
-        raise_it="Raise daily_max_usd under Configuration, Writing pass.",
+        raise_it=(
+            "It frees up tomorrow (UTC). A sysadmin raises it with writing_pass.daily_max_usd in config/planner.json."
+        ),
         purposes=(SPEND,),
         since=spend.day,
         most=_daily_most,

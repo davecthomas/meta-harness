@@ -159,5 +159,5 @@ def fallback(files: list[str]) -> str:
     if named:
         lines += ["Files the branch changes:", *_listed(named)]
     else:
-        lines.append("The meta-harness could not list the files the branch changes.")
+        lines.append("Muxxy could not list the files the branch changes.")
     return "\n".join(lines).rstrip()

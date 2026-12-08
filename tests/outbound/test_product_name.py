@@ -57,12 +57,8 @@ ALLOWED_STRINGS: list[tuple[str, str, str]] = [
     # under the old name today.
     ("src/meta_harness/planner/tracker_progress.py", "The meta-harness started work", "an issue comment"),
     ("src/meta_harness/planner/tracker_replies.py", "The meta-harness has not started", "an issue comment"),
-    ("src/meta_harness/run_service/activities.py", "Opened by the meta-harness.", "a pull request's body"),
-    ("src/meta_harness/run_service/activities.py", "**meta-harness review, round", "a review's heading"),
-    ("src/meta_harness/run_service/workflows.py", "**meta-harness review, round", "a review comment's heading"),
     ("src/meta_harness/run_service/pr_summary.py", "Summary written by the meta-harness", "a summary heading"),
     ("src/meta_harness/run_service/pr_summary.py", "The run ended without a usable summary", "a summary note"),
-    ("src/meta_harness/run_service/pr_summary.py", "The meta-harness could not list", "a summary note"),
     # A label's description, written to GitHub with the label. The later spec renames it with the rest.
     ("src/meta_harness/trackers/github.py", "A meta-harness goal's issues", "a GitHub label's description"),
     # The provenance line, written into pull requests and read back by provenance.parse.

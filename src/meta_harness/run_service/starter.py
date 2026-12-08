@@ -237,14 +237,14 @@ def exit_now(code: int) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--ref", default=uuid.uuid4().hex[:8], help="your name for the task (default: random)")
-    parser.add_argument("--task", default="", help="the task text (default: prompts/hello-v1.txt)")
+    parser.add_argument("--task", default="", help="the task text (default: config/prompts/hello-v1.txt)")
     parser.add_argument("--pin", default="", help="run one pair, harness:<profile>/<engine>:<model>, with no routing")
     parser.add_argument("--floor", default="", help="the lowest router tier the task may take")
     parser.add_argument("--ceiling", default="", help="the highest router tier the task may take")
     parser.add_argument(
         "--spend-limit",
         default=DEFAULT_SPEND_LIMIT_USD,
-        help=f"most the task may spend on model calls across its runs, in USD (default {DEFAULT_SPEND_LIMIT_USD})",
+        help=f"the most the task may spend on model calls across its runs, in USD (default {DEFAULT_SPEND_LIMIT_USD})",
     )
     parser.add_argument("--repo", default="", help="owner/name on GitHub, or a local bare git repo's path")
     parser.add_argument("--ticket", default="", help="a GitHub issue, owner/name#number, to work and close")
