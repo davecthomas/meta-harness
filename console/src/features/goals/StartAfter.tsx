@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { MultiSelect, TextInput } from "@mantine/core";
 import { api, goalTitle, type Goal } from "../../api";
-import { errorText } from "../../components/ReadFailed";
+import { errorOpen } from "../../components/ReadFailed";
 import { OPEN_STATUSES, PAGE, offeredFirst } from "./startAfter";
 
 // Every goal that has not ended, read page by page until the total is reached, so an older open goal shows.
@@ -30,7 +30,7 @@ export function StartAfter({ repos, value, onChange, onNames }: { repos: string[
         setGoals(found);
         onNames(Object.fromEntries(found.map((g) => [g.id, goalTitle(g)])));
       },
-      (err) => !stale && setWhy(errorText(err)),
+      (err) => !stale && setWhy(errorOpen(err)),
     );
     return () => {
       stale = true;
@@ -56,7 +56,7 @@ export function StartAfter({ repos, value, onChange, onNames }: { repos: string[
       <TextInput
         label={label}
         description={description}
-        error={`The open goals could not be read: ${why}. You can type goal ids, separated by commas.`}
+        error={`Muxxy could not read the open goals: ${why}. You can type goal ids, separated by commas.`}
         value={typed}
         onChange={(e) => {
           setTyped(e.currentTarget.value);

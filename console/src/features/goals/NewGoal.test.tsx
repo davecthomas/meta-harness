@@ -805,7 +805,7 @@ test("when the open goals cannot be read, Start after says why and takes a typed
   stub(created, [], (url) => (url.startsWith("/v1/goals?") ? respond({ detail: "the planner is down" }, 500) : null));
   show();
   await toLastPanel();
-  expect(await screen.findByText(/The open goals could not be read/)).toBeTruthy();
+  expect(await screen.findByText(/Muxxy could not read the open goals/)).toBeTruthy();
   const field = screen.getByRole("textbox", { name: /Start after/ });
   fireEvent.change(field, { target: { value: "g-typed" } });
   fireEvent.click(screen.getByRole("button", { name: "Save and plan" }));
