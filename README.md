@@ -450,7 +450,7 @@ the console's **Configuration** page, which checks them when saved. At startup, 
 | `repos.json` | The repositories tasks may run on |
 | `trackers.json` | Issue trackers and their sites |
 | `system_health.json` | Muxxy Health: filing and fixing Muxxy's own defects, when a defect is high, the monthly budget, off hours and the fix goals' level |
-| `compare_prices.json` | What Claude Managed Agents and Claude Enterprise charge, for the Costs page's comparison |
+| `other_harnesses.json` | The coding harnesses the Costs page compares Muxxy with: each one's model and seat price |
 
 Code never names a model or a harness profile: both come from configuration.
 

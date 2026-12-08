@@ -149,24 +149,36 @@ export interface HealthList {
   summaries_wait: { why: string; config: string };
 }
 
-// What the work in a range cost on Muxxy, and what it would cost on Claude Managed Agents and Claude Enterprise
-// (GET /v1/costs/compare, costs/compare.py). Every amount is in dollars.
-export interface CostCompare {
+// What the work in a range cost on Muxxy, and what the same work would have cost on each other coding harness
+// (GET /v1/costs/harnesses, costs/compare.py). Every amount is in dollars, and each daily list has one amount for
+// each of `days`. The days end at the last one the cloud bill covers (asked_to is the day asked for), and are
+// empty when it does not reach the first day yet.
+export interface HarnessCost {
+  name: string;
+  plan: string;
+  model: string;
+  seats: number;
+  seat_month_usd: string;
+  daily: number[];
+  total: number;
+  // Its total over Muxxy's, less one: 0.62 for 62% more. Null when Muxxy spent nothing.
+  more: number | null;
+}
+
+export interface HarnessCompare {
   from: string;
   to: string;
-  days: number;
-  muxxy: { ai: number; cloud: number; total: number };
-  managed_agents: { ai: number; hours: number; sessions: number; total: number };
-  enterprise: { ai: number; users: number; seats: number; seat_cost: number; total: number };
-  // The runs' calls to other labs' models: what they cost, and what Claude would have charged for them.
-  other_models: { paid: number; as_claude: number };
-  prices: { session_hour_usd: string; seat_month_usd: string; min_seats: number };
+  asked_to: string;
+  days: string[];
+  muxxy: { daily: number[]; total: number; ai: number; cloud: number };
+  users: number;
+  harnesses: HarnessCost[];
   cloud_connected: boolean;
 }
 
 // The admin feature's calls; src/api.ts spreads them into `api`.
 export const adminApi = {
-  costsCompare: (span: { from: string; to: string }) => call<CostCompare>("/v1/costs/compare" + query(span)),
+  costsHarnesses: (span: { from: string; to: string }) => call<HarnessCompare>("/v1/costs/harnesses" + query(span)),
   // A page of log entries: the newest, or with `page` the next older ones, read with the `start` the first page
   // answered and the same filters. `next` is the token for the next older page, null when none is left.
   logs: (params: { unit?: string; severity?: string; minutes?: number; q?: string; start?: string; end?: string; page?: string }) =>

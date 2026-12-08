@@ -6,7 +6,7 @@ import { useMediaQuery } from "@mantine/hooks";
 import { IconTrendingDown, IconTrendingUp } from "@tabler/icons-react";
 import { api, type CostFilter, type Costs } from "../../api";
 import { SimilarShown } from "./SimilarShown";
-import { DataTable, Empty, ErrorAlert, PageHeader, SectionTitle, when, usePageTitle } from "../../components/ui";
+import { DataTable, Empty, ErrorAlert, FoldSection, PageHeader, when, usePageTitle } from "../../components/ui";
 import { GoalCosts } from "./GoalCosts";
 import { useOutside } from "../../components/Outside";
 import { SideScroll } from "../../components/SideScroll";
@@ -310,8 +310,26 @@ export function CostExplorer({ fixed, between, beside }: { fixed?: "ai" | "cloud
       {costs && !unread && (
         <>
           <StatGrid data-testid="cost-stats">
-            <StatTile label="Total" value={usd(costs.total)} note={`${costs.from} to ${costs.to}`} />
-            <StatTile label="Daily average" value={usd(costs.daily_average)} />
+            <StatTile
+              label="Total"
+              value={usd(costs.total)}
+              note={`${costs.from} to ${costs.to}`}
+              info="Everything spent in these days, in the category and filters chosen above."
+            />
+            <StatTile
+              label="Cost per delivered task"
+              value={costs.per_delivered === null ? "–" : usd(costs.per_delivered)}
+              explains={costs.per_delivered === null}
+              note={
+                costs.delivered === null
+                  ? "The tasks' pull requests cannot be read now"
+                  : costs.delivered === 0
+                    ? "No task with costs in these days has a merged pull request"
+                    : `${costs.delivered} ${costs.delivered === 1 ? "task" : "tasks"} merged`
+              }
+              info="The total divided by the tasks that spent in these days and whose pull request merged. The total includes failed and stopped work."
+            />
+            <StatTile label="Daily average" value={usd(costs.daily_average)} info="The total divided by the number of days." />
             <StatTile
               label={`Change from the ${spanDays(costs)} days before`}
               value={costs.change_percent === null ? "–" : `${costs.change_percent > 0 ? "+" : ""}${costs.change_percent}%`}
@@ -321,6 +339,7 @@ export function CostExplorer({ fixed, between, beside }: { fixed?: "ai" | "cloud
                   ? `${usd(costs.previous_total)} in the ${spanDays(costs)} days before: too little to compare`
                   : `${usd(costs.previous_total)} in the ${spanDays(costs)} days before`
               }
+              info="The change against the same number of days just before. It is the total less the one before, divided by the one before."
             />
             <StatTile
               label="A month at this trend"
@@ -334,14 +353,13 @@ export function CostExplorer({ fixed, between, beside }: { fixed?: "ai" | "cloud
                   </Group>
                 ) : `Needs at least two ${per}s to show a trend`
               }
+              info="The trend line's last value, as an amount a day, times 30. The trend line is the straight line that fits the chart's totals best."
             />
           </StatGrid>
 
+          <FoldSection id="cost-chart" title={`${category === "cloud" ? "Cloud cost" : category === "ai" ? "AI cost" : "Cost"} per ${per}, by ${breakdown.label.toLowerCase()}`}>
           <Paper p="md" mb="lg" withBorder>
-            <Group justify="space-between" mb="xs" wrap="wrap">
-              <Text fw={650}>
-                {category === "cloud" ? "Cloud cost" : category === "ai" ? "AI cost" : "Cost"} per {per}, by {breakdown.label.toLowerCase()}
-              </Text>
+            <Group justify="flex-end" mb="xs" wrap="wrap">
               <Group gap="md" wrap="wrap" data-testid="cost-legend">
                 {costs.series.map((s) => (
                   <Group key={s.key} gap={6} wrap="nowrap">
@@ -359,10 +377,10 @@ export function CostExplorer({ fixed, between, beside }: { fixed?: "ai" | "cloud
             </Group>
             {costs.total > 0 ? <CostChart costs={costs} order={order} label={label} /> : <Empty>Nothing was spent in this range{Object.keys(filters).length ? " with these filters" : ""}.</Empty>}
           </Paper>
+          </FoldSection>
 
           <SimpleGrid cols={{ base: 1, md: 2 }} spacing="lg" mb="lg">
-            <div>
-              <SectionTitle>Where the money went</SectionTitle>
+            <FoldSection id="cost-breakdown" title="Where the money went">
               <Stack gap="xs" data-testid="cost-breakdown">
                 {costs.series.map((s) => (
                   <div key={s.key}>
@@ -389,10 +407,9 @@ export function CostExplorer({ fixed, between, beside }: { fixed?: "ai" | "cloud
                   </Group>
                 )}
               </Stack>
-            </div>
+            </FoldSection>
             {/* The cloud bill is the deployment's, not any task's. */}
-            {category !== "cloud" && <div>
-              <SectionTitle>Most expensive tasks</SectionTitle>
+            {category !== "cloud" && <FoldSection id="cost-top-tasks" title="Most expensive tasks">
               {costs.top_tasks.length ? (
                 <DataTable head={["Task", "Cost"]} minWidth={0}>
                   {costs.top_tasks.map((t) => (
@@ -407,12 +424,11 @@ export function CostExplorer({ fixed, between, beside }: { fixed?: "ai" | "cloud
                   </Table.Tr>
                 </DataTable>
               ) : null}
-            </div>}
+            </FoldSection>}
           </SimpleGrid>
 
           {!own && (
-            <>
-              <SectionTitle>Cost sources</SectionTitle>
+            <FoldSection id="cost-sources" title="Cost sources">
               <Stack gap={6} mb="lg" data-testid="cost-sources">
                 {Object.entries(costs.sources).filter(([name]) => category === "all" || (name === "model") === (category === "ai")).map(([name, s]) => (
                   <Text key={name} size="sm">
@@ -422,7 +438,7 @@ export function CostExplorer({ fixed, between, beside }: { fixed?: "ai" | "cloud
                   </Text>
                 ))}
               </Stack>
-            </>
+            </FoldSection>
           )}
         </>
       )}

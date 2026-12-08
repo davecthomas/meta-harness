@@ -1,9 +1,0 @@
-{
-  "managed_agents": {
-    "session_hour_usd": "0.08"
-  },
-  "enterprise": {
-    "seat_month_usd": "20.00",
-    "min_seats": 20
-  }
-}

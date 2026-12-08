@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { useMediaQuery } from "@mantine/hooks";
-import { Tooltip, ActionIcon, Alert, Anchor, Badge, Button, Code, Collapse, Group, Stack, Table, Text, Title } from "@mantine/core";
-import { IconInfoCircle } from "@tabler/icons-react";
+import { Tooltip, ActionIcon, Alert, Anchor, Badge, Button, Code, Collapse, Group, Stack, Table, Text, Title, UnstyledButton } from "@mantine/core";
+import { IconChevronDown, IconChevronRight, IconInfoCircle } from "@tabler/icons-react";
 import { issueUrl, refLabel } from "../api";
 import { ApiError, SIGNED_OUT } from "../client";
 import { statusWords } from "./status";
@@ -45,6 +45,36 @@ export function SectionTitle(props: { children: ReactNode; right?: ReactNode }) 
       <Title order={2} size="h4">{props.children}</Title>
       {props.right}
     </Group>
+  );
+}
+
+// A section that folds away under its title: pressing the title hides what is under it, and pressing it again
+// shows it. The browser keeps each section's choice by its id, so a section someone folded stays folded the next
+// time that page opens. right: what sits at the title's other end, such as a link, shown either way.
+export function FoldSection(props: { id: string; title: ReactNode; right?: ReactNode; children: ReactNode; "data-testid"?: string }) {
+  const key = `mh:fold:${useLocation().pathname}:${props.id}`;
+  const [open, setOpen] = useState(() => window.localStorage.getItem(key) !== "closed");
+  const toggle = () => {
+    setOpen((now) => {
+      window.localStorage.setItem(key, now ? "closed" : "open");
+      return !now;
+    });
+  };
+  return (
+    <section data-testid={props["data-testid"]}>
+      <Group justify="space-between" mt="lg" mb="xs" wrap="wrap">
+        <Title order={2} size="h4">
+          <UnstyledButton onClick={toggle} aria-expanded={open} style={{ font: "inherit", color: "inherit" }}>
+            <Group gap={6} wrap="nowrap" component="span">
+              {open ? <IconChevronDown size={18} /> : <IconChevronRight size={18} />}
+              <span>{props.title}</span>
+            </Group>
+          </UnstyledButton>
+        </Title>
+        {props.right}
+      </Group>
+      <Collapse expanded={open}>{props.children}</Collapse>
+    </section>
   );
 }
 
@@ -180,14 +210,15 @@ export function NameCell({ children, ...rest }: { children: ReactNode; "data-tes
   return <Table.Td miw={240} maw={420} style={{ overflowWrap: "break-word", wordBreak: "normal" }} {...rest}>{children}</Table.Td>;
 }
 
-// A setting's name with an "i" beside it that shows what the setting decides on hover or focus.
-export function LabelTip({ label, info }: { label: ReactNode; info: string }) {
+// A setting's name with an "i" beside it that shows what the setting decides on hover or focus. named: the "i"'s
+// name for a screen reader, when "What <label> is" does not fit.
+export function LabelTip({ label, info, named }: { label: ReactNode; info: string; named?: string }) {
   const name = typeof label === "string" ? label : "this setting";
   return (
     <Group gap={6} wrap="nowrap" component="span">
       <span>{label}</span>
       <Tooltip label={info} multiline maw={340} withArrow>
-        <ActionIcon variant="transparent" color="gray" size="xs" aria-label={`What ${name} is`}>
+        <ActionIcon variant="transparent" color="gray" size="xs" aria-label={named ?? `What ${name} is`}>
           <IconInfoCircle size={15} />
         </ActionIcon>
       </Tooltip>

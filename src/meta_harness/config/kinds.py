@@ -614,13 +614,13 @@ def _check_models(document: dict[str, Any], others: dict[str, dict[str, Any]]) -
     return ai_models.check(document, others)
 
 
-def _seed_compare_prices() -> dict[str, Any]:
+def _seed_other_harnesses() -> dict[str, Any]:
     from meta_harness.costs import compare
 
     return compare.seed()
 
 
-def _check_compare_prices(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[str]:
+def _check_other_harnesses(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[str]:
     from meta_harness.costs import compare
 
     return compare.check(document, others)
@@ -691,11 +691,11 @@ KINDS: dict[str, Kind] = {
         _seed_system_health,
         _check_system_health,
     ),
-    "compare_prices": Kind(
-        "compare_prices",
-        "Comparison prices",
-        "What Claude Managed Agents and Claude Enterprise charge, for the Costs page's comparison.",
-        _seed_compare_prices,
-        _check_compare_prices,
+    "other_harnesses": Kind(
+        "other_harnesses",
+        "Other harnesses",
+        "The coding harnesses the Costs page compares Muxxy with: the model each one runs and what its seats cost.",
+        _seed_other_harnesses,
+        _check_other_harnesses,
     ),
 }
