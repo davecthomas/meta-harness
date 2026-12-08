@@ -264,12 +264,15 @@ function Fix({ fix, goal, error }: { fix: NonNullable<HealthProblem["fix"]>; goa
   );
 }
 
-// The fix's own line tells that it merged and deployed, so a summary sentence saying either is dropped there.
+// The fix's own line tells that it merged and deployed, so a summary sentence that only says either is dropped there.
 const FIX_FACT = /\b(merge[sd]?|deploy(?:s|ed|ment)?)\b/i;
 
 // The summary without the sentences the Fix line already says, and the next step without what the summary says.
 export function told(problem: HealthProblem): { summary: string; next: string } {
-  const kept = problem.fix ? sentences(problem.summary).filter((s) => !FIX_FACT.test(s)) : sentences(problem.summary);
+  const fix = problem.fix;
+  // What the Fix line says, in words; a sentence is dropped only when these words cover it.
+  const fixLine = fix ? `Fix merged ${fix.deployed_at ? "Deployed" : "Waits for its deploy"} ${fix.deploy_check} ${fix.deploy_note} ${problem.fix_error}` : "";
+  const kept = fix ? sentences(problem.summary).filter((s) => !(FIX_FACT.test(s) && covered(s, [fixLine]))) : sentences(problem.summary);
   const summary = kept.join(" ");
   const next = problem.next_step && !covered(problem.next_step, [problem.summary]) ? problem.next_step : "";
   return { summary, next };

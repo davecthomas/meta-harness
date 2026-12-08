@@ -831,6 +831,14 @@ test("a summary that says the fix merged in other words leaves it to the Fix lin
   saysOnce(card, { facts: [/#12/, /merged/i, /deployed/i] });
 });
 
+test("a summary sentence about a deploy failure stays when the fix merged", async () => {
+  const fix = { sha: "m".repeat(40), pr_url: "https://github.com/o/muxxy/pull/12", merged_at: NOW, deploy_check: "", deployed_at: NOW, deploy_note: "", assumed: false, verified_at: null };
+  serve([], () => ({ ...LIST, problems: [problem({ state: "verified", goal_id: "g-1", fix, summary: "The deploy stops because Terraform refuses the plan. The fix in #12 merged and deployed." })] }));
+  draw();
+  const card = await screen.findByTestId("health-problem");
+  expect(within(card).getByTestId("health-summary").textContent).toBe("The deploy stops because Terraform refuses the plan.");
+});
+
 test("a fix that failed with an outside system's error still shows the error", async () => {
   const fix = { sha: "m".repeat(40), pr_url: "https://github.com/o/muxxy/pull/12", merged_at: NOW, deploy_check: "", deployed_at: null, deploy_note: "", assumed: false, verified_at: null };
   const error = "GitHub refused the label: 403 Forbidden";
