@@ -7,7 +7,7 @@ Exports
 Add CSV exports to the reports page.
 --- end of goal ---
 
-The goal's repositories: o/web, o/api. /workspace holds o/web. Every new task names one of them.
+The goal's repositories: o/web, o/api. /workspace holds o/web. o/api is read-only at /repos/o/api. Every new task names one of them.
 
 The goal comes with a specification, exports.md, between the markers below. It is the source for
 what to build. Break all of it down into tasks: each requirement in it is covered by a task, or named in

@@ -7,7 +7,7 @@ $title
 $statement
 --- end of goal ---
 
-The goal's repositories: $repos. /workspace holds $first_repo. Every new task names one of them.
+The goal's repositories: $repos. /workspace holds $first_repo.$others Every new task names one of them.
 
 ${spec}${stuck}${issues}Plan only work that is still needed. Before you plan a piece of work, look for it in the repository:
 its code, its tests, its recent commits. Work the repository already has is not planned again:

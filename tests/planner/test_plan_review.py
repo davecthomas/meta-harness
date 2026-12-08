@@ -56,6 +56,27 @@ def test_a_goal_that_asks_before_each_step_has_its_plans_reviewed_unless_it_says
     assert turned.status_code == 200 and turned.json()["adversarial_review"] is True
 
 
+def test_a_review_task_reads_every_other_repo_of_the_goal(world):  # noqa: F811
+    client, events, _, tasks = world
+    goal = _feature(
+        client,
+        autonomy="ask",
+        repos=["davecthomas/meta-harness", "davecthomas/ai-api-unified", "davecthomas/ai-api-unified-http"],
+    )
+    _planned(client, events, tasks, goal, [draft("store")])
+
+    task = _review(client, tasks, events, goal)
+
+    assert task["repo"] == "davecthomas/meta-harness" and task["reads"] == [
+        "davecthomas/ai-api-unified",
+        "davecthomas/ai-api-unified-http",
+    ]
+    assert (
+        "/repos/davecthomas/ai-api-unified" in task["description"]
+        and "/repos/davecthomas/ai-api-unified-http" in task["description"]
+    )
+
+
 def test_the_reviewer_is_of_another_model_family_than_the_planner():
     pairs = ["harness:pi-review/claude:claude-opus-5-5", "harness:pi-review/openai-responses:gpt-6-sol"]
     assert plan_review.engine_of(pairs[1]) == "openai-responses"
