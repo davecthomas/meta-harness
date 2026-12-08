@@ -885,22 +885,26 @@ def create_app(
         # Tasks with no short name yet get one. A failure leaves them showing their titles.
         await passes.part("naming of tasks", lambda: naming.name_unnamed(tasks, events, namer))
 
-    async def claim_waited(goal: dict, who: str) -> list[str]:
-        """Takes the issues a waiting goal waited for, records issue_added for each, and returns what was left
-        out, in sentences. The goal's own fields are cleared by the move that starts it."""
-        said: list[str] = []
+    async def claim_waited(goal: dict, who: str) -> tuple[list[str], list[tuple[str, str]]]:
+        """Takes the issues a waiting goal waited for and records issue_added for each. Returns what was left
+        out, as sentences, and as the pairs still to claim. The goal's own fields are cleared by the move that
+        starts it."""
         with app.state.pool.connection() as conn:
-            added = store.add_refs(conn, goal["id"], list(goal.get("start_after_refs") or []), said)
+            added, said, left = start_after.claim(conn, goal)
         for ref in added:
             events.emit("issue_added", {"ref": ref, "goal_id": goal["id"]}, actor=who, tags={"goal_id": goal["id"]})
-        for sentence in said:
-            log.info("goal %s, started after others: %s", goal["id"], sentence)
-        return said
+        return said, left
+
+    async def keep_wait(goal: dict, who: str, left: list[tuple[str, str]]) -> None:
+        """A start that did not go through leaves the goal waiting as it was, with the issues still to claim."""
+        await asyncio.to_thread(
+            change, goal["id"], who, start_after=list(goal.get("start_after") or []), start_after_refs=left
+        )
 
     async def release_one(goal: dict) -> None:
         """Starts a waiting goal whose wait is over, as Muxxy's own work: the same move as its Start."""
-        await claim_waited(goal, start_after.ACTOR)
-        goal, _ = await asyncio.to_thread(
+        _, left = await claim_waited(goal, start_after.ACTOR)
+        moved, _ = await asyncio.to_thread(
             move_with,
             goal["id"],
             start_after.ACTOR,
@@ -909,10 +913,11 @@ def create_app(
             start_after=[],
             start_after_refs=[],
         )
-        if goal["status"] == "planning":
-            await plan_one(goal, start_after.ACTOR)
+        if moved["status"] == "planning":
+            if not await plan_one(moved, start_after.ACTOR):
+                await keep_wait(goal, start_after.ACTOR, left)
         else:
-            await sweep_one(goal)
+            await sweep_one(moved)
 
     def waiting_goals_due() -> list[dict]:
         with app.state.pool.connection() as conn:
@@ -2643,13 +2648,16 @@ def create_app(
         current = load(goal_id)
         # A goal that waits for others starts now: it takes the issues it waited for, and the wait ends.
         said: list[str] = []
+        left: list[tuple[str, str]] = []
         clears: dict[str, Any] = {}
         if current["status"] == "paused" and (current.get("start_after") or current.get("start_after_refs")):
-            said = await claim_waited(current, who)
+            said, left = await claim_waited(current, who)
             clears = {"start_after": [], "start_after_refs": []}
         if current["status"] == "paused" and store.started(current) == "planning":
             goal, _ = await asyncio.to_thread(move_with, goal_id, who, "planning", {"paused"}, **clears)
             if not await plan_one(goal, who):
+                if clears:
+                    await keep_wait(current, who, left)
                 where = (
                     f"Label an open issue `{goal['label']}` in its repos, or pick issues"
                     if goal["label"]

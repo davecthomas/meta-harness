@@ -157,6 +157,23 @@ def test_an_awaited_goal_that_stopped_raises_the_need_and_start_now_starts_the_w
     assert _read(client, second)["status"] == "planning" and _plans(tasks, second)
 
 
+def test_a_start_that_is_refused_keeps_the_wait_and_the_pending_issue(planned):  # noqa: F811
+    client, _, github, tasks, _ = planned
+    first, ref = _held(client, github)
+    second = _post(client, refs=[ref], start_after=[first["id"]]).json()
+
+    refused = client.post(f"/v1/goals/{second['id']}/resume", headers=OPERATOR)
+
+    assert refused.status_code == 409, refused.text
+    kept = _read(client, second)
+    assert kept["status"] == "paused" and kept["start_after"] == [first["id"]]
+    assert kept["start_after_pending"] == [ref]
+    assert _holder(ref) == first["id"] and not _plans(tasks, second)
+    client.post(f"/v1/goals/{first['id']}/cancel", headers=OPERATOR)
+    _release(client)
+    assert _read(client, second)["status"] == "planning" and _holder(ref) == second["id"]
+
+
 def test_the_api_refuses_a_wait_it_cannot_keep(planned):  # noqa: F811
     client, _, github, _, _ = planned
     first, _ = _labeled(client, github, ["Crash on save"])

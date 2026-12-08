@@ -97,15 +97,18 @@ def due(conn: psycopg.Connection) -> list[dict[str, Any]]:
     return [goal for goal in waiting(conn) if released(conn, goal)]
 
 
-def claim(conn: psycopg.Connection, goal: dict[str, Any]) -> list[str]:
+def claim(conn: psycopg.Connection, goal: dict[str, Any]) -> tuple[list[str], list[str], list[tuple[str, str]]]:
     """Takes the issues the goal waited for: an ended goal's issue moves to this goal. One another open goal took
-    meanwhile is left out and logged for the owner. Returns the refs now held that were not, for the caller to
-    record as issue_added. Repeating it after a failure adds nothing twice."""
+    meanwhile is left out and logged for the owner. Returns (the refs now held that were not, for the caller to
+    record as issue_added; the sentences for what was left out; the pairs left out, still to claim). Repeating it
+    after a failure adds nothing twice."""
     pairs = list(goal.get("start_after_refs") or [])
     if not pairs:
-        return []
+        return [], [], []
     said: list[str] = []
     added = store.add_refs(conn, goal["id"], pairs, said)
     for sentence in said:
         log.info("goal %s, started after others: %s", goal["id"], sentence)
-    return added
+    held = store.holders(conn, [ref for ref, _ in pairs])
+    left = [(ref, repo) for ref, repo in pairs if held.get(ref) not in (None, goal["id"])]
+    return added, said, left
