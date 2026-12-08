@@ -33,7 +33,7 @@ from typing import Any, Callable
 from fastapi import Depends, FastAPI, Query
 
 from meta_harness import db, fallback
-from meta_harness.costs import cloud_source, model_source, series, store
+from meta_harness.costs import cloud_source, compare, model_source, run_usage, series, store
 from meta_harness.work import Work
 from meta_harness import environment
 
@@ -91,6 +91,7 @@ def harvest_seconds() -> float:
 def check_settings() -> None:
     """At startup: a bad cost setting stops the service with its name."""
     harvest_seconds()
+    compare.check_settings()
     try:
         cloud_source.check_settings()
     except cloud_source.BadSetting as err:
@@ -128,7 +129,10 @@ def harvest_all(
         return cache.get(task_id)
 
     with db.session(autocommit=True) as conn:
-        sources = [(model_source.SOURCE, lambda: model_source.harvest(conn, events, task, goal))]
+        sources = [
+            (model_source.SOURCE, lambda: model_source.harvest(conn, events, task, goal)),
+            (run_usage.SOURCE, lambda: run_usage.harvest(conn, events)),
+        ]
         last_read = store.last_success(conn, cloud_source.SOURCE)
         if force or last_read is None or (datetime.now(UTC) - last_read).total_seconds() >= CLOUD_READ_SECONDS:
             sources.append((cloud_source.SOURCE, lambda: cloud_source.harvest(conn, datetime.now(UTC).date())))
@@ -221,6 +225,7 @@ def register(
     pull request outcome, {task id: {"labels": [...], "outcome": ...}}. Returns one turn of the harvest, for the service to repeat."""
 
     warned: dict[str, tuple[str, float]] = {}
+    compare.register(app, admin, lambda: bool(environment.MH_BILLING_EXPORT_TABLE().strip()))
 
     def harvest_now(force: bool = False) -> dict[str, Any]:
         return harvest_all(events, tasks, goal, warned, force=force)

@@ -150,7 +150,23 @@ export interface HealthList {
 }
 
 // The admin feature's calls; src/api.ts spreads them into `api`.
+// What the work in a range cost on Muxxy, and what it would cost on Claude's hosted harnesses (GET
+// /v1/costs/compare, costs/compare.py). Every amount is in dollars.
+export interface CostCompare {
+  from: string;
+  to: string;
+  days: number;
+  muxxy: { ai: number; cloud: number; total: number };
+  managed_agents: { ai: number; hours: number; sessions: number; total: number };
+  enterprise: { ai: number; users: number; seats: number; seat_cost: number; total: number };
+  // The runs' calls to other labs' models: what they cost, and what Claude would have charged for them.
+  other_models: { paid: number; as_claude: number };
+  prices: { session_hour_usd: string; seat_month_usd: string; min_seats: number };
+  cloud_connected: boolean;
+}
+
 export const adminApi = {
+  costsCompare: (span: { from: string; to: string }) => call<CostCompare>("/v1/costs/compare" + query(span)),
   // A page of log entries: the newest, or with `page` the next older ones, read with the `start` the first page
   // answered and the same filters. `next` is the token for the next older page, null when none is left.
   logs: (params: { unit?: string; severity?: string; minutes?: number; q?: string; start?: string; end?: string; page?: string }) =>
