@@ -308,6 +308,68 @@ def test_named_by_its_dataset_the_export_table_is_found_in_it(clean, monkeypatch
             assert column in query
 
 
+def _cloud_read_at(hours_ago: float) -> None:
+    """Make the cloud source's last success that long ago."""
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "UPDATE costs.harvest SET harvested_at = now() - %s * interval '1 hour' WHERE source = 'cloud'",
+            (hours_ago,),
+        )
+
+
+def _count_cloud_reads(monkeypatch) -> list[int]:
+    reads: list[int] = []
+
+    def read(conn, today) -> int:
+        reads.append(1)
+        store.add(conn, "cloud", [], 0)  # what a successful read records
+        return 0
+
+    monkeypatch.setattr(costs_api.cloud_source, "harvest", read)
+    return reads
+
+
+def test_the_cloud_source_is_read_at_most_once_an_hour_after_a_success(clean, monkeypatch):
+    reads = _count_cloud_reads(monkeypatch)
+    costs_api.harvest_all(Events(), Tasks(TASKS), GOALS.get)
+    assert len(reads) == 1, "never read: read"
+    _cloud_read_at(hours_ago=0.5)
+    found = costs_api.harvest_all(Events(), Tasks(TASKS), GOALS.get)
+    assert len(reads) == 1 and "model" in found and "cloud" not in found
+    _cloud_read_at(hours_ago=1.01)
+    costs_api.harvest_all(Events(), Tasks(TASKS), GOALS.get)
+    assert len(reads) == 2
+
+
+def test_a_failed_cloud_read_is_tried_again_at_the_next_pass(clean, monkeypatch):
+    calls: list[int] = []
+
+    def failing(conn, today):
+        calls.append(1)
+        raise cloud_source.CloudCostError("BigQuery answered 403")
+
+    monkeypatch.setattr(costs_api.cloud_source, "harvest", failing)
+    costs_api.harvest_all(Events(), Tasks(TASKS), GOALS.get)
+    costs_api.harvest_all(Events(), Tasks(TASKS), GOALS.get)
+    assert len(calls) == 2
+    with db.connect(autocommit=True) as conn:
+        store.add(conn, "cloud", [], 0)
+    _cloud_read_at(hours_ago=0.1)
+    with db.connect(autocommit=True) as conn:
+        store.failed(conn, "cloud", "later failure")
+    costs_api.harvest_all(Events(), Tasks(TASKS), GOALS.get)
+    assert len(calls) == 3, "a failure after a success within the hour is tried again"
+
+
+def test_harvest_now_reads_the_cloud_source_within_the_hour(api, monkeypatch):
+    reads = _count_cloud_reads(monkeypatch)
+    admin = {**SERVICE, "X-MH-Actor": "dave@example.com", "X-MH-Role": "admin"}
+    with db.connect(autocommit=True) as conn:
+        store.add(conn, "cloud", [], 0)
+    assert api.post("/v1/costs/harvest", headers=admin).status_code == 200
+    assert len(reads) == 1
+
+
 def test_the_same_cloud_failure_is_warned_of_once_an_hour_and_recorded_every_time(clean, monkeypatch, caplog):
     now = [0.0]
     error = ["billing_export has no billing export table"]
@@ -346,6 +408,7 @@ def test_the_same_cloud_failure_is_warned_of_once_an_hour_and_recorded_every_tim
     assert len(harvest_at(3800)) == 1, "a different error is warned of at once"
     error[0] = None
     assert harvest_at(3900) == []
+    _cloud_read_at(hours_ago=2)
     error[0] = "BigQuery answered 403"
     assert len(harvest_at(4000)) == 1, "after a read that succeeded, the first failure is warned of"
     assert len(recorded) == 7
@@ -496,6 +559,7 @@ def test_a_missing_export_table_is_warned_of_once_a_day_and_again_at_once_after_
     assert harvest()["cloud"] == 1
     tables[:] = []
     clock[0] += 60
+    _cloud_read_at(hours_ago=2)
     harvest()
     assert warnings() == 3, "after a read succeeds, a missing table warns again at once"
 

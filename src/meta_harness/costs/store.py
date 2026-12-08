@@ -1,7 +1,7 @@
 """The cost service's Postgres store: daily costs, and how far each source has been harvested."""
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 import psycopg
@@ -143,6 +143,15 @@ def _harvested(conn: psycopg.Connection, source: str, upto: int, error: str | No
         "SET position = GREATEST(costs.harvest.position, EXCLUDED.position), harvested_at = now(), error = NULL",
         (source, upto, error),
     )
+
+
+def last_success(conn: psycopg.Connection, source: str) -> datetime | None:
+    """When the source was last harvested, or None when it never was or its last harvest failed (a failed
+    read keeps the time of the last success, and is tried again at once)."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT harvested_at FROM costs.harvest WHERE source = %s AND error IS NULL", (source,))
+        row = cur.fetchone()
+        return row[0] if row else None
 
 
 def harvests(conn: psycopg.Connection) -> dict[str, dict]:
