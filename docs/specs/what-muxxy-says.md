@@ -58,6 +58,15 @@ from the record's kind and facts. It grows from today's `said.served`:
 | `why`, `suggested` | For an ask outside a task, such as a need or an issue left open. Why it is the person's, and the choice that fits, or none. |
 | `refs` | Each issue, task, pull request or goal the sentence names: its type, label and address. |
 | `raw` | The reason as recorded, whole. Shown only under Details. |
+| `raw_by` | Who wrote `raw`: Muxxy, an outside system or a person. |
+
+**What Details holds.** Each fact is drawn once. When the full sentence (`details`) contains the shown sentence,
+ignoring case, punctuation and refs, the console draws the full sentence in its place, with its refs as links, and folds
+nothing for it. A fuller sentence that adds other words sits under Details. A `raw` that Muxxy wrote stays out of
+Details once a sentence came from it, and is in the task's events. A `raw` an outside system or a person wrote stays
+under Details. A value with no `raw_by` keeps `raw` under Details unless it repeats what is drawn. With nothing left to
+fold, the page draws no Details control. `saysOnce` (`console/src/saysOnce.ts`) fails a page test that draws a sentence
+or a named fact twice.
 
 `said.KINDS` is the only place such sentences live. A decision's `reason` and `ask`, a hold's reason and an error's text
 stay as log text and reach a page only as `raw`.
