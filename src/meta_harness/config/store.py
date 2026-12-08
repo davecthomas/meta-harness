@@ -351,8 +351,9 @@ def rename_skills(conn: psycopg.Connection) -> list[dict[str, Any]]:
                 continue
             kept: list[str] = []
             for skill in named:
-                if moves.get(skill, skill) not in kept:
-                    kept.append(moves.get(skill, skill))
+                new = moves[skill] if skill in moves else str(skill)
+                if new not in kept:
+                    kept.append(new)
             profile["skills"] = kept
             notes.append(f"{name}: {', '.join(f'{old} to {moves[old]}' for old in named if old in moves)}")
         if notes:
