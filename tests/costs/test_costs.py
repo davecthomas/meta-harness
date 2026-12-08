@@ -740,6 +740,17 @@ def test_costs_are_filtered_by_the_labels_of_a_tasks_issue_and_its_pull_requests
     assert by_facts.get("/v1/costs", params={**SPAN, "outcome": "abandoned"}).status_code == 422
 
 
+def test_cost_per_delivered_task_divides_everything_spent_among_the_tasks_whose_pull_request_merged(by_facts):
+    everything = by_facts.get("/v1/costs", params=SPAN).json()
+    assert everything["delivered"] == 1, "t-1 merged; t-2 is still open"
+    assert everything["per_delivered"] == round(everything["total"], 2), "the cloud bill and t-2's cost included"
+    assert everything["total"] > 4.51, "the cloud bill is in the total"
+    cloud = by_facts.get("/v1/costs", params={**SPAN, "source": "cloud"}).json()
+    assert (cloud["delivered"], cloud["per_delivered"]) == (1, 4.2), "the cloud bill, shared by the task delivered"
+    open_only = by_facts.get("/v1/costs", params={**SPAN, "outcome": "open"}).json()
+    assert open_only["delivered"] == 0 and open_only["per_delivered"] is None
+
+
 def test_a_breakdown_by_label_shares_a_tasks_cost_among_its_labels_so_the_series_add_up(by_facts):
     by_label = by_facts.get("/v1/costs", params={**SPAN, "group_by": "label", "source": "model"}).json()
     assert {s["key"]: s["total"] for s in by_label["series"]} == {"bug": 2.875, "saves": 1.625, "": 0.01}

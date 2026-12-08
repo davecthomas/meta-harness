@@ -1,0 +1,25 @@
+{
+  "harnesses": [
+    {
+      "name": "Claude Code",
+      "plan": "Claude Enterprise",
+      "model": "claude:claude-opus-5-5",
+      "seat_month_usd": "20.00",
+      "min_seats": 20
+    },
+    {
+      "name": "Codex",
+      "plan": "ChatGPT Enterprise",
+      "model": "openai-responses:gpt-6.1-sol",
+      "seat_month_usd": "20.00",
+      "min_seats": 2
+    },
+    {
+      "name": "Gemini CLI",
+      "plan": "Gemini Code Assist Enterprise",
+      "model": "google-gemini:gemini-3.1-pro-preview",
+      "seat_month_usd": "45.00",
+      "min_seats": 1
+    }
+  ]
+}

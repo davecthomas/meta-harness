@@ -1,7 +1,7 @@
 """The cost service's API and its harvest loop.
 
     GET  /v1/costs            costs over time: buckets, a series per value of a dimension, totals and the trend
-    GET  /v1/costs/compare    the same work's cost on Claude's plans (admins, compare.py)
+    GET  /v1/costs/harnesses  the same work's cost on other coding harnesses (admins, compare.py)
     POST /v1/costs/harvest    harvest every source now (admins)
 
 A cost row is recorded by task, so the task's own facts that change after it spent, its issue's labels and
@@ -329,16 +329,16 @@ def register(
             raise errors.YoursToFix(f"outcome is one of {', '.join(OUTCOMES)}, not {unknown}")
         needed = bool(wanted) or group_by in TASK_FACTS
         known: dict[str, dict] = {}
-        # The cloud bill is no task's: it has no label and no outcome to offer.
-        if needed or filters.get("source") != ["cloud"]:
-            try:
-                known = facts()
-            except Exception as err:  # noqa: BLE001 - without them only these filters and breakdowns fail
-                if needed:
-                    raise errors.OutsideError(
-                        f"could not read the tasks: {str(err).rstrip('.')}.", "Try again in a minute."
-                    ) from err
-                log.warning("could not read the tasks' labels and outcomes: %s", err, extra={"problem": "outside"})
+        # Read for the cloud bill too, which has no task of its own, since its cost per delivered task counts the
+        # tasks delivered in its days.
+        try:
+            known = facts()
+        except Exception as err:  # noqa: BLE001 - without them only these filters, breakdowns and figures fail
+            if needed:
+                raise errors.OutsideError(
+                    f"could not read the tasks: {str(err).rstrip('.')}.", "Try again in a minute."
+                ) from err
+            log.warning("could not read the tasks' labels and outcomes: %s", err, extra={"problem": "outside"})
         if wanted:
             matching = {task_id for task_id, fact in known.items() if _matches(fact, wanted)}
             if "task" in filters:
@@ -358,10 +358,14 @@ def register(
             # The users whose work cost something, for an admin only: anyone else sees their own work alone.
             choices["operator"] = store.values(conn, "operator", filters) if is_admin else []
             spent = [known[t] for t in store.values(conn, "task", filters) if t in known] if known else []
+            # The cost source and kind leave the tasks counted alone: the cloud bill names no task, and a day's
+            # cloud cost still went to the tasks delivered that day.
+            in_view = store.tasks(conn, first, last, {k: v for k, v in filters.items() if k not in ("source", "kind")})
             described = sources(conn) if is_admin else {"model": sources(conn)["model"]}
         # Within the source and operator in view, never narrowed by their own filter, as the others are.
         choices["label"] = sorted({name for fact in spent for name in fact.get("labels") or []})
         choices["outcome"] = [o for o in OUTCOMES if any(fact.get("outcome") == o for fact in spent)]
+        delivered = sum(1 for task_id in in_view if (known.get(task_id) or {}).get("outcome") == "merged")
         labels: dict[str, str] = {}
         for key in (
             {s["key"] for s in built["series"]} | set(choices["goal"]) if group_by == "goal" else set(choices["goal"])
@@ -390,6 +394,11 @@ def register(
             "change_percent": round(100 * (total - before) / before, 1) if before >= MIN_COMPARABLE_USD else None,
             # A month at the rate the trend line ends on.
             "projected_month": round(max(trend["end"], 0) * 30 / per_bucket, 2) if trend else None,
+            # The tasks with costs in view whose pull request merged, and the total divided among them: what a
+            # delivered change cost, the work that failed or was given up on included. None when the tasks'
+            # outcomes could not be read, or none merged.
+            "delivered": delivered if known else None,
+            "per_delivered": round(total / delivered, 2) if known and delivered else None,
             "top_tasks": top_tasks,
             "labels": labels,
             "choices": choices,

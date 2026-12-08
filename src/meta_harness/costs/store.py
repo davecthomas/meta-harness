@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
+from typing import LiteralString, cast
 
 import psycopg
 from psycopg.rows import dict_row
@@ -210,6 +211,13 @@ def by_goal(conn: psycopg.Connection, first: date, last: date, operator: str | N
     return conn.execute(
         f"SELECT goal_id, item, sum(usd) FROM costs.daily_cost WHERE {where} GROUP BY goal_id, item", params
     ).fetchall()
+
+
+def tasks(conn: psycopg.Connection, first: date, last: date, filters: dict[str, list[str]]) -> list[str]:
+    """The tasks whose work cost something from first to last, within the filters."""
+    where, params = _where(first, last, filters)
+    query = cast(LiteralString, f"SELECT DISTINCT task_id FROM costs.daily_cost WHERE {where} AND task_id <> ''")
+    return sorted(row[0] for row in conn.execute(query, params).fetchall())
 
 
 def values(conn: psycopg.Connection, dimension: str, filters: dict[str, list[str]]) -> list[str]:
