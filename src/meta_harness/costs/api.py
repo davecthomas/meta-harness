@@ -344,6 +344,8 @@ def register(
             before = float(store.total(conn, first - timedelta(days=days), first - timedelta(days=1), filters))
             costliest = store.top(conn, first, last, "task", filters, TOP_TASKS)
             choices = {name: store.values(conn, name, filters) for name in ("source", "kind", "goal", "repo", "model")}
+            # The users whose work cost something, for an admin only: anyone else sees their own work alone.
+            choices["operator"] = store.values(conn, "operator", filters) if is_admin else []
             spent = [known[t] for t in store.values(conn, "task", filters) if t in known] if known else []
             described = sources(conn) if is_admin else {"model": sources(conn)["model"]}
         # Within the source and operator in view, never narrowed by their own filter, as the others are.

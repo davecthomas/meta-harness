@@ -28,8 +28,8 @@ export interface Costs {
 }
 
 // label: the labels of the issue a task worked on. outcome: what became of its pull request (merged, closed,
-// open, or none opened).
-export type CostFilter = "source" | "kind" | "goal" | "repo" | "model" | "label" | "outcome";
+// open, or none opened). operator: the user whose work it was, which only an admin may pick.
+export type CostFilter = "source" | "kind" | "goal" | "repo" | "model" | "label" | "outcome" | "operator";
 export type CostQuery = { from: string; to: string; bucket: string; group_by: string } & Partial<Record<CostFilter, string>>;
 
 // An average and a median over `count` things; both null with nothing to count.

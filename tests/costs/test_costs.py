@@ -655,6 +655,7 @@ def test_a_regular_user_sees_only_the_model_cost_of_their_own_work(api, goals_th
     seen = api.get("/v1/costs", params={**SPAN, "source": "cloud,model"}, headers=as_pat).json()
     assert seen["scope"] == "own" and seen["total"] == 1.25, "their planning task, and no cloud cost"
     assert [s["key"] for s in seen["series"]] == ["model"] and set(seen["sources"]) == {"model"}
+    assert seen["choices"]["operator"] == [], "no other user's name"
     assert [t["task_id"] for t in seen["top_tasks"]] == ["t-2"]
     assert api.post("/v1/costs/harvest", headers=as_pat).status_code == 403
 
@@ -662,6 +663,11 @@ def test_a_regular_user_sees_only_the_model_cost_of_their_own_work(api, goals_th
     everything = api.get("/v1/costs", params=SPAN, headers=as_admin).json()
     assert everything["scope"] == "all"
     assert "t-2" in [t["task_id"] for t in everything["top_tasks"]], "an admin's costs are every user's goals'"
+    assert everything["choices"]["operator"] == ["dave@example.com", "pat@example.com"]
+    pats = api.get("/v1/costs", params={**SPAN, "operator": "pat@example.com"}, headers=as_admin).json()
+    assert pats["total"] == 1.25 and pats["choices"]["operator"] == ["dave@example.com", "pat@example.com"], (
+        "the user filter still offers every user, to choose back"
+    )
     by_goal = api.get("/v1/costs/goals", params=SPAN, headers=as_admin).json()["goals"]
     assert {g["goal_id"] for g in by_goal} == {"g-a", "g-b"}
 

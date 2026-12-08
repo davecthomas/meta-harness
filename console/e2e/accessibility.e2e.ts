@@ -13,7 +13,7 @@ const ROUTES = [
   "/", "/goals", "/goals/new", "/goals/g-1", "/goals/g-1/plan", "/tasks", "/tasks?show=all", "/tasks/t-1", "/tasks/t-2?tab=checks",
   "/repos", "/repos?tab=activity", "/performance", "/config", "/settings", "/setup", "/help",
   "/sysadmin", "/sysadmin/users", "/sysadmin/pages", "/sysadmin/deploys", "/sysadmin/health", "/sysadmin/logs",
-  "/sysadmin/audit", "/sysadmin/cloud", "/sysadmin/reviewers", "/github/connected",
+  "/sysadmin/audit", "/sysadmin/cloud", "/sysadmin/costs", "/sysadmin/reviewers", "/github/connected",
 ];
 const THEMES = ["light", "dark"] as const;
 const MAX_TABS = 400;

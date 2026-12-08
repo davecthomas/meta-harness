@@ -2662,8 +2662,13 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   (`costs.harvest.harvested_at`), while the model source keeps the 5-minute harvest. A failed read is tried again at
   the next pass, and an admin's harvest now (`POST /v1/costs/harvest`) reads it at once. A billing account sends its export to one dataset only, so one that already
   exports elsewhere shares a view of the deployment's costs instead (`deploy/README.md`, Cloud costs). A bad value,
-  or an export named with no `MH_PROJECT`, stops the planner at startup. Production's `billing_export` dataset held
-  no export table on 2026-11-30: until one exists, the Performance page says the last read failed and why.
+  or an export named with no `MH_PROJECT`, stops the planner at startup. While no read of the bill has succeeded,
+  the Costs page says why in place of the cloud numbers.
+- **Cost pages:** Performance shows the AI cost of the work: every user's to an admin, and their own work's to
+  anyone else. The sysadmin's Costs page (`console/src/features/admin/CostsPage.tsx`) shows what Muxxy costs in all,
+  every user's AI cost and the cloud bill, picked as All, AI or Cloud. All breaks the total down by cost category; AI
+  has Performance's breakdowns and filters; Cloud breaks the bill down by service. The User filter's choices
+  (`choices.operator` on `GET /v1/costs`) go to an admin only. The Google Cloud page links to the Google Cloud console.
 
 ### Goal page tabs
 
