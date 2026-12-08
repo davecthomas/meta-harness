@@ -39,7 +39,7 @@ export function LeftOpenIssues({ goalId, tracker, onClosed }: { goalId: string; 
           {issues.slice(0, SHOWN).map((issue) => (
             <List.Item key={issue.ref}>
               {issue.title} <IssueLink issueRef={issue.ref} mono />
-              {issue.why && <Text size="xs" c="dimmed" data-testid="left-open-why"><Said served={issue.why} inline />{issue.suggested === "close" && " Closing it fits."}</Text>}
+              {issue.why && <Text size="xs" c="dimmed" data-testid="left-open-why"><Said served={issue.why} inline />{issue.suggested === "close" && " Muxxy suggests closing it."}</Text>}
             </List.Item>
           ))}
         </List>

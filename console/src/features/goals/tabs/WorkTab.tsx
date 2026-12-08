@@ -34,7 +34,7 @@ function Refreshed({ at, error }: { at: number | null; error: string | null }) {
   if (error) return <Text size="xs" c={down.length ? "dimmed" : "red"} data-testid="refreshed">not refreshed: {error}</Text>;
   if (at === null) return null;
   const seconds = Math.max(0, Math.round((now - at) / 1000));
-  return <Text size="xs" c="dimmed" data-testid="refreshed">updated {seconds < 2 ? "just now" : `${seconds} s ago`}</Text>;
+  return <Text size="xs" c="dimmed" data-testid="refreshed">updated {seconds < 2 ? "just now" : `${seconds} seconds ago`}</Text>;
 }
 
 // The goal's issues in a box that scrolls and folds once there are some; an empty goal's one line needs no box.
@@ -133,7 +133,7 @@ export function WorkTab(props: GoalTabProps) {
       </SectionTitle>
       {needsError && (
         <Alert color="yellow" title="What needs you could not be read" mb="sm">
-          <Group gap="sm"><Text size="sm">{`No issue shows as needing attention until it can be: ${needsError}`}</Text><Button size="xs" variant="default" onClick={() => void reloadNeeds()}>Try again</Button></Group>
+          <Group gap="sm"><Text size="sm">{`Until Muxxy can read that list, no issue shows under Needs attention: ${needsError}`}</Text><Button size="xs" variant="default" onClick={() => void reloadNeeds()}>Try again</Button></Group>
         </Alert>
       )}
       {open && !heldBy(goal) && <UnstickGoal goalId={goal.id} watch={Object.values(tasks).map((t) => `${t.id}:${t.status}:${t.waiting_on ?? ""}`).join(",")} onChanged={() => reload()} />}

@@ -67,7 +67,7 @@ export function UndoSplit({ goalId, issue, onChanged }: { goalId: string; issue:
             <>
               <Text size="sm">{offer.says}</Text>
               <Text size="sm">
-                The parts taken back close in the tracker and leave the goal. Parts already done stay done, and <IssueLink issueRef={issue.ref} /> runs as one task that leaves their work as it is.
+                The parts not done yet close in the tracker and leave the goal. Parts already done stay done, and <IssueLink issueRef={issue.ref} /> runs as one task that leaves their work as it is.
               </Text>
               {error && <Alert color="red" variant="light">{error}</Alert>}
               <Group justify="flex-end">

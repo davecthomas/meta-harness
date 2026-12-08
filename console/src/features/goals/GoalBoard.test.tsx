@@ -191,7 +191,7 @@ test("a node under the pointer has the strong border, and a done node keeps its 
 test("a goal whose issues do not depend on each other says there is no order to draw", () => {
   const independent = ISSUES.map((i) => ({ ...i, depends_on: [] }));
   renderIn(<GoalGraph issues={independent} tasks={{}} />);
-  expect(screen.getByTestId("graph-no-order").textContent).toContain("No issue here waits on another or was split into others here");
+  expect(screen.getByTestId("graph-no-order").textContent).toContain("No issue here waits on another or was split into others");
   expect(screen.queryByTestId("graph-legend")).toBeNull();
 });
 

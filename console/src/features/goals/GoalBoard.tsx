@@ -204,7 +204,7 @@ function IssueCard(props: {
               </Text>
             )}
             <Text size="xs">
-              {(issue.split ?? []).length > 0 ? "Split creates those as separate issues, and Muxxy works on them in place of this one. " : ""}{issue.run_label || "Run as one task"} does it as one task. That makes a larger pull request, which is more likely to need fixes after review.
+              {(issue.split ?? []).length > 0 ? "Split creates those as separate issues, and Muxxy works on them in place of this one. " : ""}{issue.run_label || "Run as one task"} makes one larger pull request, which is more likely to need fixes after review.
             </Text>
           </Stack>
         ) : held ? (
@@ -398,7 +398,7 @@ export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[
   if (!waits && !splits) {
     return (
       <Paper withBorder p="md" mb="lg" data-testid="graph-no-order">
-        <Text size="sm" fw={600}>No issue here waits on another or was split into others here</Text>
+        <Text size="sm" fw={600}>No issue here waits on another or was split into others</Text>
         <Text size="sm" c="dimmed">
           The graph draws which issue must finish before another can start, and what each split issue became.
           The Board shows where each issue stands. To make one wait on another, add a line "Depends on: #12" to

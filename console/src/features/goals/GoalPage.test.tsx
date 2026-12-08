@@ -247,7 +247,7 @@ test("the table says what a split issue became and what a new issue came from, a
   fireEvent.click(await screen.findByRole("tab", { name: "Work" }));
   const of = async (n: number) => within(await screen.findByTestId(`issue-row-github:o/r#${n}`));
   const first = await of(1);
-  expect((await first.findByTestId("split-note")).textContent).toBe("Too large. Split into o/r#11 and o/r#12 · Why");
+  expect((await first.findByTestId("split-note")).textContent).toBe("Too large for one task. Split into o/r#11 and o/r#12 · Why");
   expect(first.getByText("Issue 1")).toBeTruthy();
   expect(first.queryByText("No task")).toBeNull();
   expect(first.getByRole("link", { name: "o/r#12" }).getAttribute("href")).toBe("https://github.com/o/r/issues/12");

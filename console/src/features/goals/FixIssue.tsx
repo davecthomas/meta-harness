@@ -183,8 +183,8 @@ export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepte
                   <Text size="xs" c="dimmed">{d.doubted ? doubtText({ part: d.part as "acceptance_checks" | "paths", reason: d.reason }) : "Missing from the issue"}</Text>
                   <SimpleGrid cols={2} spacing="sm">
                     <Stack gap={2}>
-                      <Text size="xs" c="dimmed">Parsed from the issue: checks and paths only, not its full text</Text>
-                      <Text size="sm" ff="monospace" style={{ whiteSpace: "pre-wrap" }} data-testid={`fix-now-${d.part}`}>{now ?? "None parsed"}</Text>
+                      <Text size="xs" c="dimmed">What Muxxy read from the issue: its checks and paths only</Text>
+                      <Text size="sm" ff="monospace" style={{ whiteSpace: "pre-wrap" }} data-testid={`fix-now-${d.part}`}>{now ?? "None found"}</Text>
                     </Stack>
                     <Textarea
                       label="Draft"

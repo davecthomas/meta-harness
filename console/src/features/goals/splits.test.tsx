@@ -83,7 +83,7 @@ test("a held issue, and a split that has made no issues yet, are not split", () 
 test("it says too large only when the planner says size was the reason", () => {
   const large = issue(4, { ...SPLIT, split_into: [ref(41)], split_for_size: true, split_why: null });
   renderIn(<GoalBoard issues={[large]} tasks={{}} spend={{}} />);
-  expect(screen.getByTestId("split-note").textContent).toBe("Too large. Split into o/r#41");
+  expect(screen.getByTestId("split-note").textContent).toBe("Too large for one task. Split into o/r#41");
   expect(screen.queryByRole("button", { name: "Why" })).toBeNull();
 });
 

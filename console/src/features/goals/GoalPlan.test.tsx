@@ -259,7 +259,7 @@ test("an approval that stops says why in the dialog, with what approving again d
 
   const error = await screen.findByTestId("approve-error", undefined, { timeout: 5000 });
   expect(error.textContent).toContain("the issue tracker refused after creating 1 of 3 issues: 403");
-  expect(error.textContent).toContain("Approve again to continue. Tasks already created are not created twice.");
+  expect(error.textContent).toContain("Approve again to continue: Muxxy skips the tasks it already created.");
   expect(screen.getByRole("button", { name: "Approve and start" })).toBeTruthy();
 }, 15000);
 

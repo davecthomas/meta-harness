@@ -41,10 +41,10 @@ test("an ended goal says what it left open and closes it after asking", async ()
   const notice = await screen.findByTestId("left-open");
   expect(notice.textContent).toContain("2 issues this goal created are still open in Jira");
   expect(notice.textContent).toContain("Build button");
-  // The issue set aside says why, and that closing it fits; the other says neither.
+  // The issue set aside says why, and that Muxxy suggests closing it; the other says neither.
   const whys = screen.getAllByTestId("left-open-why");
   expect(whys).toHaveLength(1);
-  expect(whys[0].textContent).toBe(`${text} Closing it fits.`);
+  expect(whys[0].textContent).toBe(`${text} Muxxy suggests closing it.`);
 
   // One click sends nothing: closing issues in the tracker asks first.
   fireEvent.click(screen.getByRole("button", { name: "Close all 2 as not planned" }));

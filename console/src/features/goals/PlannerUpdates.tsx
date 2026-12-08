@@ -293,7 +293,7 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
       {refused && <Alert color="red" variant="light" mt="sm" p="xs" data-testid="planner-update-refused">{refused}</Alert>}
       {read.error && !refused && (
         <Text size="sm" c="dimmed" mt="sm" pl={50} component="div">
-          The planner could not write its latest update. It tries again every minute; Ask for an update tries now.
+          The planner could not write its latest update. It tries again every minute. Press Ask for an update to try now.
           <Details>{read.error}</Details>
         </Text>
       )}
