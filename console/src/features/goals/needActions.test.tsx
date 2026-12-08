@@ -78,3 +78,17 @@ test("a missing GitHub permission has a button that opens GitHub's approval page
   await vi.waitFor(() => expect(assign).toHaveBeenCalledWith("https://github.com/login/oauth/authorize?scope=repo+workflow"));
   vi.unstubAllGlobals();
 });
+
+test("Start now starts a waiting goal, then reads the needs again", async () => {
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    asked.push(`${init?.method ?? "GET"} ${url}`);
+    return Promise.resolve(new Response(JSON.stringify(url === "/v1/needs" ? { needs: [], informs: [] } : { id: "g-1", status: "active" }), { status: 200, headers: { "Content-Type": "application/json" } }));
+  });
+  show({ what: "It waits for g-2, which is stalled.", ref: "", action: "resume" }, "g-1", true);
+  fireEvent.click(screen.getByRole("button", { name: "Start now" }));
+  await waitFor(() => expect(asked).toContain("POST /v1/goals/g-1/resume"));
+  await waitFor(() => expect(asked.some((a) => a.startsWith("GET /v1/needs"))).toBe(true));
+  expect(asked.findIndex((a) => a.startsWith("GET /v1/needs"))).toBeGreaterThan(asked.indexOf("POST /v1/goals/g-1/resume"));
+  vi.unstubAllGlobals();
+});

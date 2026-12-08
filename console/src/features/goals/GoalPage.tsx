@@ -14,6 +14,7 @@ import { RunningTimer } from "./RunningTimer";
 import { CancelGoal } from "./CancelGoal";
 import { ImproveGoal } from "./ImproveGoal";
 import { NoSuchRecord, isNotFound } from "../../components/NoSuchRecord";
+import { WaitsFor } from "./WaitsFor";
 import { GoalStanding } from "./GoalStanding";
 import { HealthProblem } from "./HealthProblem";
 import { goalChanged, useGoalChanged, useGoalStream } from "./goalSync";
@@ -444,6 +445,7 @@ export function GoalPage() {
             )}
             <Group gap="xs"><StatusBadge status={goalBadge(goal)} /><Text size="sm" c="dimmed" ff="monospace">{goal.id}</Text></Group>
           </Stack>
+      <WaitsFor goal={goal} />
       <ErrorAlert error={error} />
       <BudgetAlert goal={goal} onResumed={() => void act(async () => undefined)} />
       <GoalStanding standing={goal.standing} explained={explained} needs={goalNeeds} />
