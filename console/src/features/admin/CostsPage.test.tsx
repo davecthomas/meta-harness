@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
-import type { Costs } from "../../api";
+import type { CostCompare, Costs } from "../../api";
 import { theme } from "../../theme";
 import { CloudPage } from "./AdminPages";
 import { CostsPage } from "./CostsPage";
@@ -28,11 +28,22 @@ const ALL: Costs = {
   scope: "all",
 };
 
-// asked: the cost reads the page made, in order.
+const COMPARE: CostCompare = {
+  from: "2026-11-09", to: "2026-11-11", days: 3,
+  muxxy: { ai: 12, cloud: 5, total: 17 },
+  managed_agents: { ai: 16.08, hours: 2, sessions: 0.16, total: 16.24 },
+  enterprise: { ai: 16.08, users: 2, seats: 20, seat_cost: 39.45, total: 55.53 },
+  other_models: { paid: 0.4, as_claude: 4.48 },
+  prices: { session_hour_usd: "0.08", seat_month_usd: "20.00", min_seats: 20 },
+  cloud_connected: true,
+};
+
+// asked: the cost reads the page made, in order. The comparison's read is answered apart and not listed.
 function show(costs: (url: string) => Costs, path = "/sysadmin/costs") {
   const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
     if (url === "/v1/outside") return Promise.resolve(new Response(JSON.stringify({ down: [], checked_at: "" }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    if (url.startsWith("/v1/costs/compare")) return Promise.resolve(new Response(JSON.stringify(COMPARE), { status: 200, headers: { "Content-Type": "application/json" } }));
     asked.push(url);
     return Promise.resolve(new Response(JSON.stringify(costs(url)), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
@@ -111,4 +122,17 @@ test("the Google Cloud page links to the console and shows no costs", async () =
   expect(await screen.findByText("The VM")).toBeTruthy();
   expect(screen.queryByText("Cloud costs")).toBeNull();
   expect(screen.queryByTestId("cost-stats")).toBeNull();
+});
+
+test("the Costs page compares Muxxy's total with Claude Managed Agents and Claude Enterprise for the range", async () => {
+  show(() => ALL);
+  const rows = await screen.findAllByTestId("compare-row");
+  expect(screen.getByRole("button", { name: "What Claude Enterprise is" })).toBeTruthy();
+  expect(rows.map((r) => r.textContent)).toEqual([
+    "Muxxy$12.00$5.00 for Google Cloud$17.00",
+    "Claude Managed Agents$16.08$0.16 for 2.0 hours of runs$16.24$0.76 less",
+    "Claude Enterprise$16.08$39.45 for 20 seats$55.53$38.53 more",
+  ]);
+  expect(screen.getByText(/Runs on other labs' models cost \$0\.40\. Claude would charge \$4\.48/)).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Change the prices" }).getAttribute("href")).toBe("/config?kind=compare_prices");
 });

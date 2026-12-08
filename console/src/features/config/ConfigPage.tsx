@@ -12,6 +12,7 @@ import { DataTable, ErrorAlert, PageHeader, SectionTitle, when, usePageTitle } f
 import { TaskPolicyView, type Staging } from "./ConfigViews";
 import { PlanningView } from "./PlanningView";
 import { SystemHealthView } from "./SystemHealthView";
+import { ComparePricesView } from "./ComparePricesView";
 import { ReposView } from "./ReposView";
 import { ProfilesView } from "./ProfilesView";
 import { SkillsView } from "./SkillsView";
@@ -274,6 +275,7 @@ export function KindPanel({ summary, onSaved, maxSandboxes }: { summary: ConfigS
       {summary.kind === "planning" && <PlanningView staging={staging} />}
       {summary.kind === "task_policy" && <TaskPolicyView policy={document} maxSandboxes={maxSandboxes} staging={staging} />}
       {summary.kind === "system_health" && <SystemHealthView staging={staging} />}
+      {summary.kind === "compare_prices" && <ComparePricesView staging={staging} />}
 
       <SectionTitle>Version history</SectionTitle>
       <DataTable head={["Version", "Change", "By", "When", "Note", ""]} minWidth={760}>
@@ -359,5 +361,6 @@ const KIND_NAMES: Record<ConfigKind, string> = {
   planning: "planning",
   task_policy: "task policy",
   system_health: "System health settings",
+  compare_prices: "comparison prices",
 };
 
