@@ -298,7 +298,7 @@ def test_a_token_refused_for_a_missing_grant_is_setup_with_its_remedy(repo, monk
         assert asyncio.run(security_alerts.file_all(WritingTracker(), Events())) == []
 
     [(message, mark)] = _marks(caplog)
-    assert mark == "setup" and 'Grant the GitHub App "Code scanning alerts: Read-only" on it' in message
+    assert mark == "setup" and 'Grant the GitHub App "Code scanning alerts: Read-only" in its settings' in message
 
 
 async def test_alerts_turned_off_are_skipped_without_a_word(monkeypatch, caplog):

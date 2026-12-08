@@ -57,8 +57,6 @@ ALLOWED_STRINGS: list[tuple[str, str, str]] = [
     # under the old name today.
     ("src/meta_harness/run_service/pr_summary.py", "Summary written by the meta-harness", "a summary heading"),
     ("src/meta_harness/run_service/pr_summary.py", "The run ended without a usable summary", "a summary note"),
-    # A label's description, written to GitHub with the label. The later spec renames it with the rest.
-    ("src/meta_harness/trackers/github.py", "A meta-harness goal's issues", "a GitHub label's description"),
     # The provenance line, written into pull requests and read back by provenance.parse.
     ("src/meta_harness/run_service/provenance.py", "meta-harness X", "the provenance line's product field"),
     ("src/meta_harness/run_service/provenance.py", "^Provenance:", "the pattern that reads the line back"),
@@ -150,7 +148,7 @@ def test_the_check_finds_each_spelling_and_leaves_the_allowed_cases_alone():
         ("console/src/a.tsx", 8, "https://github.com/davecthomas/meta-harness/issues"),
         ("console/src/a.tsx", 9, "Label: ai:meta-harness"),
         ("src/meta_harness/b.py", 10, "meta_harness.planner"),
-        ("src/meta_harness/trackers/github.py", 11, "A meta-harness goal's issues"),
+        ("src/meta_harness/run_service/pr_summary.py", 11, "Summary written by the meta-harness"),
         ("src/meta_harness/c.py", 12, "A meta-harness goal's issues"),
         ("console/src/a.tsx", 13, f"{TAGLINE}, by the meta-harness"),
         ("console/src/a.tsx", 14, "Meta-Harness-Task: t-1"),

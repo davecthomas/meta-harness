@@ -121,7 +121,7 @@ SYSTEMS: tuple[System, ...] = (
         "github_webhooks",
         "GitHub webhooks",
         "GitHub's webhooks service",
-        "news from GitHub arrives late",
+        "updates from GitHub arrive late",
         GITHUB_STATUS_URL,
         component="Webhooks",
     ),

@@ -273,8 +273,8 @@ class Admission:
             if task_lane is None:
                 found[task["id"]] = Hold(
                     "goal_unread",
-                    f"goal {task['goal_id']} could not be read, so which task slots this one runs in is not known. "
-                    "The scheduler tries again by itself",
+                    f"Muxxy could not read goal {task['goal_id']}, so it does not know which task slots this task "
+                    "may use. The scheduler tries again by itself",
                     {"goal_id": task["goal_id"]},
                 )
                 continue

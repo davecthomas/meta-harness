@@ -176,10 +176,10 @@ def check(
             continue
         wanted = _usd(value)
         if wanted is None:
-            reasons.append(f"the budget for a {size} task must be more than $0. Leave it empty to use the default")
+            reasons.append(f"the spend limit for a {size} task must be more than $0. Leave it empty to use the default")
         elif most_task is not None and wanted > most_task:
             reasons.append(
-                f"the budget for a {size} task is ${wanted:.2f}, above ${most_task:.2f}, the most one task may "
+                f"the spend limit for a {size} task is ${wanted:.2f}, above ${most_task:.2f}, the most one task may "
                 f"spend here. Set ${most_task:.2f} or less"
             )
     names = {"max_usd": "one planning run", "max_unasked_usd": "planning the planner starts by itself"}

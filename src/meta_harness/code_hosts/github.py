@@ -212,8 +212,8 @@ async def _called_files(git_dir: Path, workspace: Path, commit: str, raw: str, a
             inside = sorted(n for n in tree if n.startswith(prefix) and (folder or "/" not in n))
             if folder and len(inside) > MAX_ACTION_FILES:
                 raise CodeHostError(
-                    f"the local action {used} has {len(inside)} files, more than the {MAX_ACTION_FILES} an approval"
-                    " can cover, so the push is refused",
+                    f"the local action {used} has {len(inside)} files, more than the {MAX_ACTION_FILES} one approval"
+                    " can cover, so Muxxy did not push the change. Make the change by hand",
                     retryable=False,
                 )
             found.update(inside if folder else [n for n in inside if n in ("action.yml", "action.yaml")])
@@ -434,7 +434,7 @@ COMPARE_FILES = 300
 
 
 # How a head_changed detail starts when the base was merged into the branch, and not a commit pushed to it.
-BROUGHT = "brought in"
+BROUGHT = "merged the latest"
 # A hunk's header: where its lines sit in the old and the new file.
 _HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@", re.MULTILINE)
 
@@ -522,10 +522,9 @@ def refuse_nested_repos(workspace: Path) -> None:
         if Path(folder) != workspace and ".git" in (*dirs, *files):
             where = Path(folder).relative_to(workspace)
             raise CodeHostError(
-                f"the run left a git repository inside its workspace, at {where}. The control plane runs no git "
-                "command over a workspace that holds one, because git would run what that repository's "
-                "configuration names. Retry the task; if the task needs a second repository, clone it outside "
-                "the workspace.",
+                f"the run left a git repository inside its workspace, at {where}. Muxxy refuses to run git in a "
+                "workspace that holds one, because git would run whatever that repository's settings name. Retry "
+                "the task. If the task needs a second repository, clone it outside the workspace.",
                 retryable=False,
             )
 
@@ -546,7 +545,10 @@ async def _run(*args: str, check: bool = True, env: dict[str, str] | None = None
             cwd=cwd,
         )
     except FileNotFoundError as err:
-        raise CodeHostError(f"the {args[0]} command is not installed", retryable=False) from err
+        raise CodeHostError(
+            f"the {args[0]} command is not installed. A sysadmin installs it on the machine that runs Muxxy",
+            retryable=False,
+        ) from err
     out, err = await process.communicate()
     if check and process.returncode != 0:
         raise CodeHostError(f"{' '.join(args[:3])} failed: {err.decode(errors='replace').strip()}")
@@ -1242,7 +1244,11 @@ class GitHub:
                     continue
                 said = str(err)
                 if isinstance(err, GrantMissing):
-                    err = AlertsOff(err.said, f'Grant the GitHub App "{grant}" on it', "github_app")
+                    err = AlertsOff(
+                        err.said,
+                        f'Grant the GitHub App "{grant}" in its settings, then accept it on its installation',
+                        "github_app",
+                    )
                 elif err.status == 403 and not RATE_LIMITED.search(said) and not REFUSED_POST.match(said):
                     # Any other refusal of the read itself is the repo's setting or the App's grant. A refused token
                     # request is not: the installation may be suspended, an outage of its own.
@@ -1407,7 +1413,7 @@ class GitHub:
         outbound.require(body, "a comment on a pull request", outbound.GITHUB)
         pull = await self._github(repo, READ_PULL_REQUEST, "GET", f"/repos/{repo}/pulls/{number}") or {}
         if pull.get("merged") or pull.get("merged_at"):
-            return "the pull request had merged, so it was left as it is"
+            return "the pull request had already merged, so Muxxy left it as it is"
         did = []
         if pull.get("state") == "open":
             await self.comment(repo, number, body, provenance=provenance)
@@ -1420,7 +1426,7 @@ class GitHub:
             # 422 or 404: the branch is already gone.
             if err.status not in (404, 422):
                 raise
-        return ", and ".join(did) or "the pull request was closed and its branch gone already"
+        return ", and ".join(did) or "the pull request was already closed, and its branch already deleted"
 
     async def comment(self, repo: str, number: int, body: str, provenance: Provenance | None = None) -> str:
         """Posts a comment on the pull request's conversation, and returns its URL. With provenance, the comment
@@ -1556,10 +1562,10 @@ class GitHub:
             return done
         head = str(pull.get("head", {}).get("sha", ""))
         if head and head != head_sha:
-            return "head_changed", "", head, f"{head[:12]} landed after {head_sha[:12]}"
+            return "head_changed", "", head, f"{head[:12]} was pushed after {head_sha[:12]}"
         branch = str(pull.get("head", {}).get("ref", ""))
         if not branch:
-            raise CodeHostError(f"pull request {number} names no head branch to bring {base} into")
+            raise CodeHostError(f"pull request {number} names no branch to merge {base} into")
         subject = f"Merge {base} into {branch}"
         message = commit_message(subject, provenance) if provenance else subject
         try:
@@ -1578,7 +1584,7 @@ class GitHub:
         if not new_head:
             # 204: GitHub found nothing to merge, so the branch already holds the base.
             return None
-        return "head_changed", "", new_head, f"{BROUGHT} {behind} new commits from {base}"
+        return "head_changed", "", new_head, f"{BROUGHT} {base} into the branch: {behind} new commits"
 
     async def pull_request_diff(self, repo: str, base: str, head_sha: str) -> dict[str, str] | None:
         """The pull request's own change at head_sha: each file it changes against where it left base, with its

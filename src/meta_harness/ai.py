@@ -77,7 +77,7 @@ def _gateway() -> tuple[str, str]:
     url, key = environment.GATEWAY_URL().rstrip("/"), environment.GATEWAY_API_KEY()
     if not (url and key):
         raise NoModel(
-            "The HTTP Gateway is not set for this service, so no model can be called.",
+            "This service has no HTTP Gateway set, so it cannot call a model.",
             "A sysadmin sets GATEWAY_URL and GATEWAY_API_KEY in the service's environment and restarts it.",
         )
     return url, key
@@ -87,8 +87,8 @@ def _checked(work: Work, job: str) -> None:
     """Refuses a call no one pays for, and one over a spend limit."""
     if not (work.named or work.payer_named):
         raise NoPayer(
-            f"A {job} model call named nobody to pay, so it was not made.",
-            "This is a fault in Muxxy: tell a sysadmin, with this line.",
+            f"A {job} model call named nobody to pay for it, so Muxxy did not make it.",
+            "This is a fault in Muxxy. Send this message to a sysadmin.",
         )
     spend.allow(work, job)
 
@@ -127,7 +127,7 @@ async def ask(
     """
     engine, _, name = model.partition(":")
     if not name or engine == "none":
-        raise NoModel(f"The {job} job has no model, so nothing can be asked.", "Pick one under Settings, AI models.")
+        raise NoModel(f"The {job} job has no model to ask.", "A sysadmin picks one under Configuration, AI models.")
     _checked(work, purpose or job)
     url, key = _gateway()
     body = {
@@ -195,7 +195,10 @@ async def embed(
     if not texts:
         return []
     if not name or engine == "none":
-        raise NoModel(f"The {job} job has no model, so nothing can be embedded.", "Pick one under Settings, AI models.")
+        raise NoModel(
+            f"The {job} job has no model to turn text into numbers.",
+            "A sysadmin picks one under Configuration, AI models.",
+        )
     _checked(work, job)
     url, key = _gateway()
     found: list[list[float]] = []

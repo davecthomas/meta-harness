@@ -373,7 +373,10 @@ def create_app(
     admin_list = admins if admins is not None else admins_from_env()
     strangers = sorted(admin_list - allowed) if allowed else []
     if strangers:
-        raise RuntimeError(f"MH_CONSOLE_ADMINS names {', '.join(strangers)}, who MH_CONSOLE_OPERATORS does not")
+        raise RuntimeError(
+            f"MH_CONSOLE_ADMINS names {', '.join(strangers)}, who MH_CONSOLE_OPERATORS does not. Add them to "
+            "MH_CONSOLE_OPERATORS, then deploy"
+        )
 
     local_identity = (identity if identity is not None else environment.MH_CONSOLE_DEV_IDENTITY()).lower()
     key = service_key if service_key is not None else environment.MH_SERVICE_KEY()
@@ -394,7 +397,10 @@ def create_app(
     origin = origins[0] if origins else ""
     stream_base = (stream_origin if stream_origin is not None else environment.MH_STREAM_ORIGIN()).rstrip("/")
     if client_id and not signing_key:
-        raise RuntimeError("MH_GOOGLE_CLIENT_ID is set without MH_SESSION_KEY: sessions could not be signed")
+        raise RuntimeError(
+            "MH_GOOGLE_CLIENT_ID is set without MH_SESSION_KEY, so the console could not sign anyone in. Set "
+            "MH_SESSION_KEY, then deploy"
+        )
     if client_id and not origin:
         raise RuntimeError(
             "MH_GOOGLE_CLIENT_ID is set without MH_CONSOLE_ORIGIN: the console could not tell its own changes from another "
@@ -479,8 +485,8 @@ def create_app(
         return private(
             JSONResponse(
                 {
-                    "detail": "the console's users could not be read yet, so nobody is let in for now. "
-                    "Try again in a few seconds; if it lasts, the planner is down: see Admin, Logs"
+                    "detail": "Muxxy has not read the list of the console's users yet, so it lets nobody in for now. "
+                    "Try again in a few seconds. If this goes on, the planner is down: see Admin, Logs"
                 },
                 status_code=503,
                 headers={"Retry-After": str(NOT_READY_RETRY_SECONDS), "X-MH-Not-Sent": "1"},
@@ -715,7 +721,7 @@ def create_app(
             return private(
                 JSONResponse(
                     {
-                        "detail": "only a control-plane service may make this call; do this from the console's own pages instead"
+                        "detail": "only Muxxy's own services may make this call. Do this from the console's pages instead"
                     },
                     status_code=403,
                 )
@@ -817,7 +823,7 @@ def create_app(
                 waited += pause
                 pause = min(pause * 2, 2.0)
             except httpx.HTTPError as err:
-                return JSONResponse({"detail": f"{base} is unreachable: {err}"}, status_code=502)
+                return JSONResponse({"detail": f"{base} is unreachable: {err}. Try again in a minute"}, status_code=502)
         passed = {k: v for k, v in response.headers.items() if k.lower() not in DROPPED_RESPONSE_HEADERS}
         passed["Cache-Control"] = "no-store"
         # The console opens the stream on this address from its own origin: let it read the stream, only.

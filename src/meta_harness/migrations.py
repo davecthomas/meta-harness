@@ -93,11 +93,11 @@ def discover(package_dir: Path = PACKAGE_DIR) -> dict[str, list[Migration]]:
         for path in sorted(directory.glob("*.sql")):
             match = MIGRATION_NAME.match(path.name)
             if not match:
-                raise ValueError(f"{path}: a migration is named NNNN_<what>.sql")
+                raise ValueError(f"{path}: rename it NNNN_<what>.sql, as every migration is named")
             migrations.append(Migration(component, int(match.group(1)), path))
         versions = [m.version for m in migrations]
         if len(versions) != len(set(versions)):
-            raise ValueError(f"{directory}: two migrations share a version number")
+            raise ValueError(f"{directory}: two migrations share a version number. Give one of them the next number")
         if migrations:
             found[component] = migrations
     return found

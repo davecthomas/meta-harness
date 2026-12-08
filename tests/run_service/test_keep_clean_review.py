@@ -21,7 +21,10 @@ def _request() -> BaseRequest:
 
 @pytest.mark.parametrize(
     ("brought", "state", "head"),
-    [(None, "current", "c0"), (("head_changed", "", "c9", "brought in 2"), "head_changed", "c9")],
+    [
+        (None, "current", "c0"),
+        (("head_changed", "", "c9", "merged the latest main into the branch: 2 new commits"), "head_changed", "c9"),
+    ],
 )
 async def test_bring_base_says_whether_the_branch_holds_the_base_or_has_a_new_head(monkeypatch, brought, state, head):
     async def bring(repo, number, base, head_sha, provenance=None):

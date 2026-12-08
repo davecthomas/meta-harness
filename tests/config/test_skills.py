@@ -51,8 +51,8 @@ def test_a_skills_document_is_refused_with_every_reason(no_locks):
     )
     assert "Tidy Notes: a skill's name is lowercase letters, digits and hyphens, at most 63" in reasons
     assert "other-name: its SKILL.md names it 'tidy-notes'; the two must match" in reasons
-    assert "tidy-notes: a file's path is relative and stays inside the skill: ../escape.sh" in reasons
-    assert "tidy-notes: files over 256 KB: big.txt" in reasons
+    assert "tidy-notes: these paths leave the skill: ../escape.sh. Give each file a relative path inside it" in reasons
+    assert "tidy-notes: files over 256 KB: big.txt. Make them smaller, or leave them out" in reasons
 
 
 def test_a_skill_a_profile_names_cannot_be_removed_and_a_profile_names_only_known_skills(no_locks):

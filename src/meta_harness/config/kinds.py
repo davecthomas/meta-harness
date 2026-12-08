@@ -391,7 +391,7 @@ def check_task_policy(document: dict[str, Any], others: dict[str, dict[str, Any]
         return reasons + ["review must be an object with reviewers and max_rounds"]
     reviewers, max_rounds = review.get("reviewers"), review.get("max_rounds")
     if not (isinstance(reviewers, list) and reviewers and all(isinstance(r, str) for r in reviewers)):
-        reasons.append("review.reviewers must be a non-empty list of pairs")
+        reasons.append("review.reviewers must list one or more reviewers, each harness:<profile>/<engine>:<model>")
         reviewers = []
     if isinstance(max_rounds, bool) or not isinstance(max_rounds, int) or max_rounds < 0:
         reasons.append("review.max_rounds must be a whole number, 0 or more")
@@ -536,7 +536,9 @@ def check_profiles(document: dict[str, Any], others: dict[str, dict[str, Any]]) 
         reasons += profile_errors(name, profile)
         unknown = [t for t in profile.get("tools") or [] if t not in KNOWN_TOOLS]
         if unknown:
-            reasons.append(f"{name}: unknown tools {', '.join(unknown)}")
+            reasons.append(
+                f"{name}: unknown tools {', '.join(unknown)}. Remove them, or use one of {', '.join(sorted(KNOWN_TOOLS))}"
+            )
         named = profile.get("skills")
         if named is not None and not (isinstance(named, list) and all(isinstance(s, str) for s in named)):
             reasons.append(f"{name}: skills must be a list of skill names, or left out")

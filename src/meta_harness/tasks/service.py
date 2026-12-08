@@ -300,7 +300,7 @@ def create_app(
         user's role on everything it forwards (X-MH-Role), which no service does: a request that carries a role
         came from a browser, and is refused here whether or not the edge's own list of such calls has it."""
         if not who.service or who.from_browser:
-            raise inbound.NotAllowed("only a control-plane service may do this")
+            raise inbound.NotAllowed("only Muxxy's own services may do this")
         return who
 
     def visible(task: dict, who: Caller) -> dict:
@@ -524,7 +524,7 @@ def create_app(
         if body.when == "review":
             raise errors.YoursToFix("answer a held review with POST /v1/tasks/{id}/reviews/...")
         if body.when not in ("stop", "pause", "resume") and not body.text.strip():
-            raise errors.YoursToFix("a message needs text")
+            raise errors.YoursToFix("a message needs text. Write what to tell the run, then send it")
         if body.when == "choose" and not body.text.strip().isdigit():
             raise errors.YoursToFix("choose names the attempt's number")
         with app.state.pool.connection() as conn:
@@ -690,7 +690,7 @@ def create_app(
             visible(store.get(conn, task_id), who)
             change = workflow_changes.waiting(conn, task_id)
         if change is None:
-            raise errors.NotThere("the task has no workflow change waiting for approval")
+            raise errors.NotThere("the task has no workflow change waiting for approval. Reload the page")
         return change
 
     @app.post("/v1/tasks/{task_id}/workflow-change/approve", status_code=202)
@@ -749,7 +749,7 @@ def create_app(
             end = last or until.date()
             start = first or end - timedelta(days=days - 1)
             if start > end or (end - start).days > 365:
-                raise errors.YoursToFix("give a span of 1 to 366 days, from on or before to")
+                raise errors.YoursToFix("give a span of 1 to 366 days, with the start on or before the end")
             since = datetime.combine(start, datetime.min.time(), timezone.utc)
             until = datetime.combine(end + timedelta(days=1), datetime.min.time(), timezone.utc)
         with inbound.reading("the run events", "Reload to try again"):
@@ -784,7 +784,7 @@ def create_app(
         average and median, the range's own, and a trend line (tasks/performance.py, series). The tasks are the
         same as GET /v1/performance takes for the range."""
         if first > last or (last - first).days > 365:
-            raise errors.YoursToFix("give a span of 1 to 366 days, from on or before to")
+            raise errors.YoursToFix("give a span of 1 to 366 days, with the start on or before the end")
         since = datetime.combine(first, datetime.min.time(), timezone.utc)
         until = datetime.combine(last + timedelta(days=1), datetime.min.time(), timezone.utc)
         with inbound.reading("the run events", "Reload to try again"):

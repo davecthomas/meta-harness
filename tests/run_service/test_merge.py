@@ -280,7 +280,7 @@ async def test_a_branch_behind_its_base_gets_the_base_and_goes_back_to_checks_an
     calls = _behind(monkeypatch, 2, None, ["abc"])
     state, sha, head, detail = await code_hosts.of().merge_pull_request("o/r", 7, "abc", "main")
     assert (state, sha, head) == ("head_changed", "", "with-base")
-    assert "brought in 2 new commits from main" in detail
+    assert "merged the latest main into the branch: 2 new commits" in detail
     merge_in = {"base": "mh/t-1", "head": "main", "commit_message": "Merge main into mh/t-1"}
     assert ("POST", "/repos/o/r/merges", merge_in) in calls
     assert not any(path.endswith("/merge") for _, path, _ in calls), "it does not merge before the new head is checked"
@@ -516,7 +516,7 @@ async def test_a_pull_request_github_may_not_list_whole_is_held(monkeypatch):
 
 async def test_merge_pr_says_when_the_base_came_in_without_changing_the_diff(monkeypatch):
     async def merge_pull_request(repo, number, head_sha, base, kind="", provenance=None):
-        return "head_changed", "", "new", "brought in 2 new commits from main"
+        return "head_changed", "", "new", "merged the latest main into the branch: 2 new commits"
 
     moved: list[str] = []
 

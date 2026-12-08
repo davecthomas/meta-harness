@@ -107,7 +107,7 @@ def own_project() -> str:
         given = f"is {project!r}, not a project id" if project else "is not set"
         raise BadSetting(
             f"{SETTING} names a billing export, and {PROJECT_SETTING} {given}, "
-            "so the bill cannot be kept to this deployment's project.",
+            "so Muxxy cannot tell which rows of the bill are this deployment's.",
             f"Set {PROJECT_SETTING} to the deployment's project id, or unset {SETTING} to read no cloud cost",
         )
     return project

@@ -142,8 +142,8 @@ def check_locked(needed: list[str]) -> None:
     unlocked = sorted(set(needed) - set(names))
     if unlocked:
         raise RuntimeError(
-            f"{path}: {', '.join(unlocked)} must be locked, since the control plane runs its script and puts "
-            "its text in prompts. Add the name to the list"
+            f"{path}: {', '.join(unlocked)} must be locked, since Muxxy runs its script and puts its text in "
+            "prompts. Add the name to the list"
         )
 
 
@@ -158,8 +158,8 @@ def locked_errors(skills: dict[str, Any]) -> list[str]:
             if skills.get(name) != shipped[name]:
                 did = "changed" if name in skills else "removed"
                 reasons.append(
-                    f"{name} is locked and cannot be {did} here: the control plane runs its script and uses "
-                    f"its text. Leave it as it is, and change it with a pull request to config/skills/{name}/"
+                    f"{name} is locked and cannot be {did} here: Muxxy runs its script and uses its text. Leave it "
+                    f"as it is, and change it with a pull request to config/skills/{name}/"
                 )
     for name, skill in skills.items():
         source = skill.get("source") if isinstance(skill, dict) else None
@@ -218,10 +218,14 @@ def skill_errors(name: str, skill: Any) -> list[str]:
         reasons.append(f"{name}: {len(files)} files is more than a skill may hold ({MAX_FILES})")
     unsafe = sorted(path for path in files if not _safe(path))
     if unsafe:
-        reasons.append(f"{name}: a file's path is relative and stays inside the skill: {', '.join(unsafe[:5])}")
+        reasons.append(
+            f"{name}: these paths leave the skill: {', '.join(unsafe[:5])}. Give each file a relative path inside it"
+        )
     big = sorted(path for path, text in files.items() if len(text.encode()) > MAX_FILE_BYTES)
     if big:
-        reasons.append(f"{name}: files over {MAX_FILE_BYTES // 1024} KB: {', '.join(big[:5])}")
+        reasons.append(
+            f"{name}: files over {MAX_FILE_BYTES // 1024} KB: {', '.join(big[:5])}. Make them smaller, or leave them out"
+        )
     total = sum(len(text.encode()) for text in files.values())
     if total > MAX_SKILL_BYTES:
         reasons.append(
@@ -260,11 +264,15 @@ def read_dir(root: Path) -> dict[str, str]:
         if any(part in SKIPPED for part in relative.parts) or path.is_symlink() or not path.is_file():
             continue
         if len(files) >= MAX_FILES:
-            raise SkillError(f"{root.name} holds more than {MAX_FILES} files, more than a skill may")
+            raise SkillError(
+                f"{root.name} holds more than {MAX_FILES} files, more than a skill may. Pick a directory with fewer"
+            )
         try:
             files[relative.as_posix()] = path.read_text(encoding="utf-8")
         except UnicodeDecodeError as err:
-            raise SkillError(f"{relative.as_posix()} is not text: a skill holds text files only") from err
+            raise SkillError(
+                f"{relative.as_posix()} is not text, and a skill holds text files only. Remove it from the directory"
+            ) from err
     return files
 
 
@@ -275,11 +283,11 @@ def from_files(files: dict[str, str], source: dict[str, Any]) -> tuple[str, dict
         SkillError: There is no SKILL.md, or it names no skill.
     """
     if "SKILL.md" not in files:
-        raise SkillError("no SKILL.md: a skill's directory has one at its top")
+        raise SkillError("the skill has no SKILL.md. Add one at the top of its directory")
     head = frontmatter(files["SKILL.md"])
     name = head.get("name") or ""
     if not name:
-        raise SkillError("its SKILL.md names no skill (a `name:` line in its frontmatter)")
+        raise SkillError("its SKILL.md names no skill. Add a `name:` line to its frontmatter")
     skill = {"description": head.get("description") or "", "source": source, "files": files}
     reasons = skill_errors(name, skill)
     if reasons:
@@ -325,11 +333,11 @@ def _check_url(url: str) -> None:
     # A public git host by name: never an address, this machine or a private network's name.
     private = not re.search(r"[a-z]", host) or "." not in host or host.endswith((".internal", ".local", ".localhost"))
     if not host or private:
-        raise SkillError("a skill is imported from an https:// git URL on a public host")
+        raise SkillError("import a skill from an https:// git URL on a public host, such as github.com")
     if inside := _private_address(host):
         raise SkillError(
-            f"{host} is at {inside}, an address inside a private network: a skill is imported from a public "
-            "git host, such as github.com"
+            f"{host} is at {inside}, an address inside a private network. Import the skill from a public git "
+            "host, such as github.com"
         )
 
 
@@ -347,7 +355,7 @@ def _git(command: list[str], url: str, ref: str | None) -> str:
             command, check=True, capture_output=True, text=True, timeout=GIT_TIMEOUT_SECONDS, env=env
         ).stdout
     except subprocess.TimeoutExpired as err:
-        raise SkillError(f"reading {url} took longer than {GIT_TIMEOUT_SECONDS} seconds") from err
+        raise SkillError(f"reading {url} took longer than {GIT_TIMEOUT_SECONDS} seconds. Try again") from err
     except subprocess.CalledProcessError as err:
         reason = (err.stderr or "").strip().splitlines()[-1:] or ["git failed"]
         raise SkillError(f"could not read {url}{f' at {ref}' if ref else ''}: {reason[0]}") from err
@@ -370,14 +378,16 @@ def from_git(url: str, ref: str | None, path: str | None) -> tuple[str, dict[str
     """
     _check_url(url)
     if path and not _safe(path):
-        raise SkillError("the path is relative to the repository and stays inside it")
+        raise SkillError("give a path relative to the repository's top, inside the repository")
     with tempfile.TemporaryDirectory(prefix="mh-skill-") as work:
         clone = Path(work) / "repo"
         _clone(url, ref, clone, files=True)
         commit = _git(["git", "-C", str(clone), "rev-parse", "HEAD"], url, ref).strip()
         root = (clone / path) if path else clone
         if not (root / "SKILL.md").is_file():
-            raise SkillError(f"{path or 'the repository top'} holds no SKILL.md")
+            raise SkillError(
+                f"{path or 'the repository top'} holds no SKILL.md. Pick the directory that holds the skill's SKILL.md"
+            )
         source = {"kind": "git", "url": url, "ref": ref or "", "path": path or "", "commit": commit}
         return from_files(read_dir(root), source)
 
@@ -406,7 +416,7 @@ def git_source(url: str, ref: str | None) -> dict[str, Any]:
             tags.add(name.removeprefix("refs/tags/").removesuffix("^{}"))
     ref = ref or None
     if ref and ref not in branches and ref not in tags:
-        raise SkillError(f"{url} has no branch or tag named {ref}")
+        raise SkillError(f"{url} has no branch or tag named {ref}. Pick one of its branches or tags")
     paths: list[str] = []
     if branches or tags:
         with tempfile.TemporaryDirectory(prefix="mh-skill-") as work:

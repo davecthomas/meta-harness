@@ -104,8 +104,8 @@ def token(identity: str) -> str:
         raise ActingError(str(err)) from err
     if found is None:
         raise ActingError(
-            f"{identity} has no working GitHub connection, and this goal acts as them. "
-            "Connect GitHub again in Settings, then retry"
+            f"{identity} has no working GitHub connection, and this goal uses their GitHub access. "
+            "Connect GitHub again in Settings, then try again"
         )
     return found
 
@@ -128,8 +128,8 @@ async def call(
             if err.status == 401:
                 github_api.mark_broken(identity)
                 raise ActingError(
-                    f"GitHub no longer accepts {identity}'s connection, and this goal acts as them. "
-                    "Connect GitHub again in Settings, then retry",
+                    f"GitHub no longer accepts {identity}'s connection, and this goal uses their GitHub access. "
+                    "Connect GitHub again in Settings, then try again",
                     status=401,
                 ) from err
             raise ActingError(str(err), retryable=err.retryable, status=err.status) from err

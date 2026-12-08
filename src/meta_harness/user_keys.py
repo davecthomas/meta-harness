@@ -258,8 +258,8 @@ def _client(transport: httpx.BaseTransport | None) -> remote.SyncRemote:
 
 def _refused(what: str, answer: remote.Refused) -> KeyError_:
     return KeyError_(
-        f"the key store refused to {what} ({answer.status}). Try again, and if it keeps failing an admin "
-        "checks the service account's Secret Manager access"
+        f"the key store refused to {what} ({answer.status}). Try again. If it keeps failing, ask an admin to "
+        "check the service account's access to Secret Manager"
     )
 
 
@@ -268,7 +268,7 @@ def store(email: str, provider: str, key: str, transport: httpx.BaseTransport | 
     ref = credential_ref(email, provider)
     kind, where = backend()
     if kind == "off":
-        raise KeyError_(f"users' own keys are not turned on in this deployment. An admin sets {SETTING}")
+        raise KeyError_(f"users' own keys are not turned on in this deployment. An admin turns them on with {SETTING}")
     if kind == "file":
         path = Path(where) / label() / ref
         path.parent.mkdir(parents=True, exist_ok=True)

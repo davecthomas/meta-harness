@@ -62,8 +62,8 @@ JOBS: tuple[Job, ...] = (
     Job(
         "plan_review",
         "Review a plan",
-        "Looks for what is wrong with a plan before anyone approves it. Muxxy uses the first one that is not "
-        "the planner's own model family",
+        "Looks for what is wrong with a plan before anyone approves it. Muxxy uses the first one from another "
+        "model family than the planner's",
         tool="submit_review",
         many=True,
     ),
@@ -77,7 +77,7 @@ JOBS: tuple[Job, ...] = (
     Job(
         "size",
         "Size an issue",
-        "Says whether an issue is small, medium or large. With none, issues are not sized",
+        "Says whether an issue is small, medium or large. With no model, Muxxy leaves issues unsized",
         optional=True,
         many=True,
     ),
@@ -91,7 +91,7 @@ JOBS: tuple[Job, ...] = (
     Job(
         "report",
         "Report on work",
-        "Status updates, the Overview report, narratives, next steps, task names and a failure's cause",
+        "Writes status updates, the Overview report, narratives, next steps, task names and why a task failed",
         many=True,
     ),
     Job("clean_up", "Clean up text", "Rewrites model-written text before Muxxy posts it", many=True),
