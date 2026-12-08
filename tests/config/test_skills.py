@@ -88,7 +88,7 @@ def test_the_shipped_skills_seed_the_kind_and_no_ai_slop_is_one_of_them(tmp_path
 
 def test_a_locked_skill_is_always_the_shipped_files_and_every_other_skill_is_open():
     shipped = skills.seed_skills()["skills"]
-    assert skills.locked() == {"no-ai-slop2", "adversarial-plan-review", "speak-simply", "architectural-coherence"}
+    assert skills.locked() == {"no-ai-slop2", "adversarial-plan-review", "speak-simply", "design-and-scope"}
     held = {**shipped, "tidy-notes": _skill()}
     assert skills.check_skills({"skills": held}, {}) == [], "a skill is imported beside a locked one"
 
@@ -199,21 +199,46 @@ def test_a_run_is_sent_the_skills_its_profile_names_with_their_files(monkeypatch
     assert activities.run_skills({"name": "pi-lean", "skills": ["tidy-notes"]}) == [], "the run goes on without them"
 
 
-def test_the_coherence_skill_ships_locked_with_its_scan_and_the_coding_and_review_profiles_load_it():
+def test_the_design_and_scope_skill_ships_locked_with_its_rules_and_scan_and_the_coding_and_review_profiles_load_it():
     from meta_harness.config import kinds as profiles
 
-    shipped = skills.seed_skills()["skills"]["architectural-coherence"]
+    shipped = skills.seed_skills()["skills"]["design-and-scope"]
     assert shipped["source"] == {"kind": "shipped", "locked": True}, "a deploy sets it to the shipped files"
-    assert set(shipped["files"]) == {"SKILL.md", "coherence-scan.py"}
+    assert set(shipped["files"]) == {"SKILL.md", "rules.md", "coherence-scan.py"}
     instructions = shipped["files"]["SKILL.md"]
     assert "coherence-scan.py --base origin/<base branch> --report" in instructions
-    assert "architectural-coherence: clean" in instructions, "the receipt line a review ends with"
+    assert "design-and-scope: clean" in instructions, "the receipt line a review ends with"
+    assert "`rules.md`" in instructions and "judge before following" in instructions
 
     loading = {
-        name: "architectural-coherence" in profile["skills"]
-        for name, profile in profiles.seed_profiles()["profiles"].items()
+        name: "design-and-scope" in profile["skills"] for name, profile in profiles.seed_profiles()["profiles"].items()
     }
     assert loading == {"pi-lean": True, "pi-careful": True, "pi-review": True, "pi-plan": False}
     for name, profile in profiles.seed_profiles()["profiles"].items():
         if loading[name]:
             assert {"python3", "git"} <= set(profile["bash_allow"]), f"{name} can run the scan"
+
+
+def test_the_old_name_of_a_renamed_skill_is_only_in_the_rename():
+    """A renamed locked skill's old name stays in locked.json, so a deploy moves the stored profiles off it
+    (store.rename_skills), and nowhere a run reads."""
+    old = "architectural-coherence"
+    assert skills.renamed() == {old: "design-and-scope"}
+    root = skills.skills_dir().parent
+    read = [
+        root / "harness_profiles.json",
+        *sorted((root / "prompts").glob("*.txt")),
+        *sorted(skills.skills_dir().rglob("*.md")),
+    ]
+    assert [str(path) for path in read if old in path.read_text(encoding="utf-8")] == []
+
+
+def test_the_old_copy_of_a_renamed_locked_skill_is_allowed_until_the_deploy_drops_it():
+    shipped = skills.seed_skills()["skills"]
+    old = {
+        "description": "x",
+        "source": {"kind": "shipped", "locked": True},
+        "files": {"SKILL.md": "---\nname: architectural-coherence\ndescription: x\n---\n"},
+    }
+    assert skills.locked_errors({**shipped, "architectural-coherence": old}) == []
+    assert skills.locked_errors({**shipped, "another-skill": old}) != [], "only a renamed one"

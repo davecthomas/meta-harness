@@ -105,6 +105,38 @@ async def test_a_coding_run_holding_the_claim_is_asked_to_add_the_waiting_rules(
     assert ("- Run make check. (from t-3, t-4)" in asked) is claimed
 
 
+class PlannerWithStandard(Planner):
+    """A repo offered one standard rule and one learned rule."""
+
+    def repo_guidance_seen(self, repo: str, blob: str, text: str) -> list[dict]:
+        self.seen.append((repo, blob, text))
+        return [{"id": 7, "text": "Run make check."}, {"id": 8, "text": "Do the whole task and nothing more."}]
+
+    def repo_guidance_take(self, repo: str, task_id: str, ids: list[int]) -> list[dict]:
+        return [
+            {"id": 7, "text": "Run make check.", "tasks": ["t-3"], "origin": "learned"},
+            {"id": 8, "text": "Do the whole task and nothing more.", "tasks": [], "origin": "standard"},
+        ]
+
+
+@pytest.mark.parametrize("has_file", [True, False])
+async def test_a_coding_run_holding_the_claim_adds_the_standard_rules_apart_from_the_learned_ones(
+    monkeypatch, has_file
+):
+    monkeypatch.setattr(activities.clients, "has_key", lambda: True)
+    monkeypatch.setattr(activities.clients, "planner", PlannerWithStandard)
+    monkeypatch.setattr(guidance, "claim", lambda repo, task_id, run_id, ended: True)
+    files = [{"path": "AGENTS.md", "blob": "x"}] if has_file else []
+    found = guidance.Guidance(base="b", files=files, root_blob="x" if has_file else "", root_text="")
+
+    asked = await activities._ask_to_write("[t]", _coding_run(), found)
+
+    standard = asked.index("- Do the whole task and nothing more.")
+    assert asked.index("Muxxy's rules for design and scope") < standard < asked.index("- Run make check. (from t-3)")
+    assert "nothing more. (from" not in asked, "a standard rule came from no task"
+    assert ("Add a short AGENTS.md" in asked) is not has_file
+
+
 async def test_a_run_that_adds_nothing_does_not_tell_the_planner(monkeypatch):
     monkeypatch.setattr(activities.clients, "planner", lambda: pytest.fail("not asked"))
     assert await activities._ask_to_write("[t]", _coding_run(adds=False), guidance.Guidance()) == ""

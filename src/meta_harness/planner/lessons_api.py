@@ -44,7 +44,8 @@ def register(app: FastAPI, operator: Callable[..., str]) -> None:
 
     @app.post("/v1/repo-guidance/take")
     async def take(body: TakeIn, who: str = Depends(operator)) -> dict:
-        """Proposes these waiting rules with the task whose run adds them to AGENTS.md: `{rules: [{id, text}]}`,
-        the ones no other task took first."""
+        """Proposes these waiting rules with the task whose run adds them to AGENTS.md:
+        `{rules: [{id, text, tasks, origin}]}`, the ones no other task took first. origin is `learned` or
+        `standard`."""
         _service_only()
         return {"rules": await asyncio.to_thread(lessons.take, body.repo, body.task_id, body.ids)}

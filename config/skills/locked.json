@@ -3,6 +3,9 @@
     "no-ai-slop2",
     "adversarial-plan-review",
     "speak-simply",
-    "architectural-coherence"
-  ]
+    "design-and-scope"
+  ],
+  "renamed": {
+    "architectural-coherence": "design-and-scope"
+  }
 }

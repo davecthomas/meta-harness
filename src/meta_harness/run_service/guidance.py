@@ -26,16 +26,19 @@ def add() -> str:
     return f"{prompts.render('guidance-add').text}\n{prompts.render('guidance-end').text}"
 
 
-def write_ask(missing: bool, rules: list[str]) -> str:
-    """What a coding run is asked to write into AGENTS.md: the file itself when the repo has none, and the rules
-    Muxxy learned from earlier work there, each with the tasks it came from."""
-    if not rules:
+def write_ask(missing: bool, rules: list[str], standard: list[str] | None = None) -> str:
+    """What a coding run is asked to write into AGENTS.md: the file itself when the repo has none, Muxxy's standard
+    design and scope rules the repo has not been offered yet, and the rules Muxxy learned from earlier work there,
+    each with the tasks it came from."""
+    standard = standard or []
+    if not rules and not standard:
         return add() if missing else ""
-    lines = [
-        prompts.render("guidance-add").text if missing else prompts.render("guidance-rules-start").text,
-        prompts.render("guidance-rules").text,
-    ]
-    lines += [*(f"- {rule}" for rule in rules), prompts.render("guidance-end").text]
+    lines = [prompts.render("guidance-add").text if missing else prompts.render("guidance-rules-start").text]
+    if standard:
+        lines += [prompts.render("guidance-standards").text, *(f"- {rule}" for rule in standard)]
+    if rules:
+        lines += [prompts.render("guidance-rules").text, *(f"- {rule}" for rule in rules)]
+    lines.append(prompts.render("guidance-end").text)
     return "\n".join(lines)
 
 

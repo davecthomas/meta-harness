@@ -1987,21 +1987,30 @@ lists them.
 - The control plane uses only shipped files. Scripts get none of its environment.
 - Services that need them stop at startup if the list can't be read, lacks one they need, or names a missing one.
 
-### Architectural coherence
+### Design and scope
 
-The `architectural-coherence` skill keeps a change on the shared interfaces its repo has chosen. The coding, fix and
-review profiles load it; the planning profile does not.
+The `design-and-scope` skill holds a change to sound design and to its task's scope, in any repo. The coding, fix
+and review profiles load it; the planning profile does not.
 
-- It applies the repo's own rules, read from its guidance: each rule that gives a job one way, such as "a service
-  calls a model through `ai.ask` and nothing else".
+- Its rules are in `config/skills/design-and-scope/rules.md`, one per line: design rules for the code a change
+  writes, and scope rules for what a change may hold. A repo's own written rules win where they say otherwise or
+  say more, unless following one would make a change insecure or wrong.
+- It learns how the repo does each job, from its guidance and from the code near the change, and judges that way
+  before following it. A run fixes a weak way where the change touches or builds on it, when the fix is small.
+  Otherwise it builds the change the better way, with a follow-up that names the old uses.
 - Its script, `coherence-scan.py`, compares each list of exceptions a change touches with the base branch. An entry
   added to a list of files still to move (`NOT_MOVED`) is decided. An entry added to a list of allowed exceptions is
   the reader's to confirm against the reason the list states.
-- The model reads the change for what the script can't see: a second way to do a shared job, a copy of a shared
-  rule, logic in a central list file.
-- A coding run (`repo-task-v6`, `fix-v4`) is told to use the interfaces and add no file to such a list.
-- A review (`review-v8`) blocks on each confirmed break, and ends its summary with the skill's receipt line, so a
-  review that skipped the scan shows.
+- The model reads the change for what the script can't see: a second way to do a job the code does soundly, a
+  copy of existing logic, a second source of truth, logic in a central list file, a carried-forward weakness, and
+  work the task did not ask for.
+- A coding or fix run (`repo-task-v6`, `fix-v4`) is told to hold the change to the rules, and its summary lists the
+  problems it left alone as follow-ups.
+- A review (`review-v8`) blocks on a design break, a decided scan entry, a carried-forward weakness in security or
+  correctness, and a part of the change the task does not need. It asks for nothing the task did not ask for, and
+  ends its summary with the skill's receipt line, so a review that skipped the scan shows.
+- The skill was `architectural-coherence`. `config/skills/locked.json` keeps the old name under `renamed`, and the
+  planner's startup moves each stored profile to the new name and drops the old skill (`store.rename_skills`).
 
 ### Repository guidance
 
@@ -2019,7 +2028,7 @@ Every run on a repo but the security review gets the repo's `AGENTS.md` files in
 - `run_guidance` records each run's files, with their blob ids. A clone that can't be read leaves the run without
   guidance, with a warning.
 - `review-v8` reports a change that breaks one of the repo's rules, quoting it. It blocks by the charter's test,
-  and a break the architectural-coherence skill confirms always blocks.
+  and a finding the design-and-scope skill marks blocking always blocks.
 - Muxxy asks a coding run in a repo with no `AGENTS.md` or `CLAUDE.md` at its root to add a short `AGENTS.md` and
   name it in its summary. It asks one task per repo: the first claims the repo in `guidance_writer`, and its later
   runs keep the claim while it is open. Once that task ends, merged or not, the next task to ask takes it over.
@@ -2027,6 +2036,10 @@ Every run on a repo but the security review gets the repo's `AGENTS.md` files in
   (`POST /v1/repo-guidance/seen`, kept in `planner.repo_guidance`) and gets the rules waiting to go in. A run whose
   task holds the claim takes them (`POST /v1/repo-guidance/take`) and adds them. Its summary lists each rule with the
   tasks it came from. The task's terminal names the files each run followed, from `run_guidance`.
+- Muxxy offers every repo the design-and-scope skill's rules once (`origin` `standard` in `planner.repo_rule`).
+  They wait from the first time a coding run there tells the planner its file. The run that takes them adds each one
+  the file lacks under one heading, and leaves out any the file's own rules contradict. Muxxy then keeps or removes
+  each as it does a learned rule.
 - An hourly pass, `repo lessons`, learns once a day per repo. It sends the `lessons` model the day's evidence:
   review findings the next round judged fixed, findings a person dismissed (which the repo does not want), checks
   that failed and then passed after a fix, with the end of the failed job's log, and a person's messages to running

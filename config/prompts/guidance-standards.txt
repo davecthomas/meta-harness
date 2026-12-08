@@ -1,0 +1,1 @@
+These are Muxxy's rules for design and scope, which it holds every change in every repository to. Add each one AGENTS.md does not already say, in the file's own words and style, under one heading. Leave out a rule the file's own rules contradict. In your summary, list the rules you added and the ones you left out.

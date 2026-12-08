@@ -79,14 +79,19 @@ def test_the_review_prompt_sorts_findings_into_blocking_and_follow_up():
     assert "Use verdict changes only when at least one finding blocks" in template
 
 
-def test_a_change_that_goes_around_a_shared_interface_blocks_and_the_coding_runs_are_told_to_use_it():
+def test_a_design_break_or_work_the_task_did_not_ask_for_blocks_and_the_coding_runs_are_told_the_rules():
     review = prompts.source("review-v8")
-    [rule] = [line for line in review.splitlines() if "architectural-coherence" in line]
+    start = review.index("- If the design-and-scope skill")
+    rule = review[start : review.index("\n- ", start)]
 
-    assert "run its scan against origin/$base" in rule and "A break it confirms is a blocking finding" in rule
+    assert "Run its scan against origin/$base" in rule and "Each of these is a blocking finding" in rule
+    assert "a design break the skill confirms" in rule
     assert "an entry the change adds to a list of files still to move" in rule
+    assert "a copied or extended weakness in security or correctness" in rule
+    assert "a part of the change the task does not need" in rule
+    assert "Ask for nothing the task did not ask for" in rule
     assert "End the review's summary with the skill's receipt line" in rule
     assert review.index(rule) < review.index("- Mark each finding blocking or not."), "said before the sorting rule"
     for name in (activities.REPO_TEMPLATE, loop_template("fix")):
         template = prompts.source(name)
-        assert "add no file to a list of files still to move, and run its scan before you finish" in template
+        assert "Run its scan before you finish, and add no file to a list of files still to move" in template

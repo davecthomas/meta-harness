@@ -482,6 +482,35 @@ def test_the_active_tiers_move_off_the_openai_engine_once_and_keep_everything_el
         assert store.replace_engines(conn) == [], "a second start changes nothing"
 
 
+def test_a_renamed_skill_moves_every_profile_to_its_new_name_once_and_then_goes():
+    from meta_harness.config import skills
+
+    old, new = "architectural-coherence", "design-and-scope"
+    assert skills.renamed() == {old: new}
+    with db.connect(autocommit=True) as conn:
+        store.sync_locked(conn)
+        held = copy.deepcopy(store.active(conn, "skills")["document"])
+        held["skills"][old] = {
+            "description": "x",
+            "source": {"kind": "shipped", "locked": True},
+            "files": {"SKILL.md": f"---\nname: {old}\ndescription: x\n---\n"},
+        }
+        store.save(conn, "skills", held, "op@example.com", "the release before kept the old skill")
+        profiles = copy.deepcopy(store.active(conn, "profiles")["document"])
+        profiles["profiles"]["pi-lean"]["skills"] = ["no-ai-slop2", old]
+        profiles["profiles"]["pi-review"]["skills"] = ["no-ai-slop2", old, new]
+        store.save(conn, "profiles", profiles, "op@example.com", "the release before named it")
+
+        saved = store.rename_skills(conn)
+
+        assert [(s["kind"], s["origin"]) for s in saved] == [("profiles", "shipped"), ("skills", "shipped")]
+        now = store.active(conn, "profiles")["document"]["profiles"]
+        assert now["pi-lean"]["skills"] == ["no-ai-slop2", new], "the new name takes the old one's place"
+        assert now["pi-review"]["skills"] == ["no-ai-slop2", new], "a profile with both keeps the new one once"
+        assert old not in store.active(conn, "skills")["document"]["skills"]
+        assert store.rename_skills(conn) == [], "a second start changes nothing"
+
+
 def test_the_model_catalog_offers_priced_chat_models_on_the_engines_a_harness_uses(client):
     names = {m["name"] for m in client.get("/v1/config/models").json()["models"]}
     assert "claude:claude-sonnet-5" in names and "openai-responses:gpt-6-sol" in names
@@ -659,7 +688,7 @@ def test_a_skill_a_shipped_profile_starts_to_name_reaches_the_deployments_profil
         assert (saved["kind"], saved["origin"], saved["edited_by"]) == ("profiles", "shipped", "meta-harness")
         assert "pi-review skills: no-ai-slop2" in saved["note"] and "pi-review bash_allow: python3" in saved["note"]
         now = store.active(conn, "profiles")["document"]["profiles"]
-        both = ["no-ai-slop2", "architectural-coherence"]
+        both = ["no-ai-slop2", "design-and-scope"]
         assert now["pi-review"]["skills"] == both and "python3" in now["pi-review"]["bash_allow"]
         assert now["pi-lean"]["skills"] == both and now["pi-plan"]["skills"] == ["no-ai-slop2"]
         assert store.add_shipped_to_profiles(conn) == [], "a second start adds nothing"

@@ -14,6 +14,11 @@ task that ended without merging gives its rules back, for the next coding run.
 
 The run service tells the planner the repo's AGENTS.md as each coding run read it, at its base commit, so this
 module reads no file from the code host.
+
+Every repo is also offered Muxxy's standard design and scope rules once (config/skills/design-and-scope/rules.md,
+origin `standard`). They wait as rules from the first time a coding run there tells the planner its AGENTS.md, and
+then go the way a learned rule goes: proposed with the task that holds the repo's claim, kept while the file says
+them, and never offered again once a person takes one out.
 """
 
 from __future__ import annotations
@@ -31,6 +36,7 @@ from meta_harness import prompts
 from meta_harness import acting, ai, db, errors, work
 from meta_harness import outbound
 from meta_harness.outbound import rules as writing_rules
+from meta_harness.config import skills
 from meta_harness.planner import sizing, store
 from meta_harness.tasks import reviews
 
@@ -110,6 +116,13 @@ def check_settings() -> None:
         value = config.get(key)
         if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
             raise RuntimeError(f"{name}: lessons.{key} must be a positive whole number")
+    where = f"config/skills/{skills.RULES_SKILL}/{skills.RULES_FILE}"
+    try:
+        standard = skills.standard_rules()
+    except OSError as err:
+        raise RuntimeError(f"{where}: cannot be read ({err}). It holds the rules Muxxy offers each repo") from err
+    if not standard:
+        raise RuntimeError(f"{where}: holds no rules. Each is a line that starts with '- '")
 
 
 async def _ask(
@@ -138,12 +151,18 @@ def _session() -> Any:
 
 
 def seen(repo: str, blob: str, text: str) -> list[dict[str, Any]]:
-    """Keeps the repo's AGENTS.md as a coding run read it, and returns the rules waiting to go into it."""
+    """Keeps the repo's AGENTS.md as a coding run read it, and returns the rules waiting to go into it. A repo is
+    offered each standard rule once: one it was offered before keeps the status it has."""
     with _session() as conn:
         conn.execute(
             "INSERT INTO planner.repo_guidance (repo, blob, text) VALUES (%s, %s, %s) ON CONFLICT (repo) DO UPDATE "
             "SET blob = EXCLUDED.blob, text = EXCLUDED.text, seen_at = now()",
             (repo, blob, text),
+        )
+        conn.execute(
+            "INSERT INTO planner.repo_rule (repo, text, status, origin) SELECT %s, rule, 'rule', 'standard' "
+            "FROM unnest(%s::text[]) AS rule ON CONFLICT (repo, text) DO NOTHING",
+            (repo, skills.standard_rules()),
         )
         rows = conn.execute(
             "SELECT id, text FROM planner.repo_rule WHERE repo = %s AND status = 'rule' ORDER BY id", (repo,)
@@ -157,10 +176,10 @@ def take(repo: str, task_id: str, ids: list[int]) -> list[dict[str, Any]]:
     with _session() as conn:
         rows = conn.execute(
             "UPDATE planner.repo_rule SET status = 'proposed', proposed_task = %s, updated_at = now() "
-            "WHERE repo = %s AND id = ANY(%s) AND status = 'rule' RETURNING id, text, tasks",
+            "WHERE repo = %s AND id = ANY(%s) AND status = 'rule' RETURNING id, text, tasks, origin",
             (task_id, repo, ids),
         ).fetchall()
-    return [{"id": row[0], "text": row[1], "tasks": list(row[2])} for row in sorted(rows)]
+    return [{"id": row[0], "text": row[1], "tasks": list(row[2]), "origin": row[3]} for row in sorted(rows)]
 
 
 def _rules(conn: Any, repo: str) -> list[dict[str, Any]]:
