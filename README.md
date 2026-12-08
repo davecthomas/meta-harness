@@ -205,8 +205,8 @@ the plan or raising the budget.
 - **Speak instead of typing:** a microphone on a goal's description, a note for the planner
   and a message to a running agent writes what you say. Your own model key pays for it.
 - **Costs:** model costs are totaled by model, run type, goal, repository, user, label and
-  pull request outcome on the Performance page. The Google Cloud bill is totaled by cloud
-  service on the sysadmin's Google Cloud page.
+  pull request outcome on the Performance page. The sysadmin's Costs page shows every user's
+  model cost with the Google Cloud bill, which it totals by cloud service.
 - **Operator console:** live goal boards, task timelines, a streaming terminal, diffs with line comments,
   checks, reviews, versioned configuration with rollback, a command palette and keyboard shortcuts.
 
