@@ -960,8 +960,11 @@ async def _ask_to_write(tag: str, request: HarnessRequest, found: Any) -> str:
 
     if not request.adds_guidance or not request.task_id:
         return ""
-    waiting = await _waiting_rules(tag, request.repo, found.root_blob, found.root_text)
-    if found.files and not waiting:
+    waiting = await _waiting_rules(tag, request.repo, found.root_blob, found.root_text, request.task_id)
+    # The rules go into the root file the run read, AGENTS.md or CLAUDE.md, so a repo's own file keeps speaking
+    # for it; a repo with neither gets an AGENTS.md.
+    missing = not found.root_path
+    if not missing and not waiting:
         return ""
     try:
         claimed = await asyncio.to_thread(guidance.claim, request.repo, request.task_id, request.run_id, _ended)
@@ -988,7 +991,7 @@ async def _ask_to_write(tag: str, request: HarnessRequest, found: Any) -> str:
             activity.logger.warning(
                 "%s could not take %s's waiting rules: %s", tag, request.repo, err, extra={"problem": "work"}
             )
-    if found.files and not rules and not standard:
+    if not missing and not rules and not standard:
         return ""
     adding = [
         f"{len(listed)} {kind} rule{'s' if len(listed) != 1 else ''}"
@@ -996,10 +999,11 @@ async def _ask_to_write(tag: str, request: HarnessRequest, found: Any) -> str:
         if listed
     ]
     print(
-        f"{tag} the run writes {request.repo}'s AGENTS.md" + (f", adding {' and '.join(adding)}" if adding else ""),
+        f"{tag} the run writes {request.repo}'s {found.root_path or 'AGENTS.md'}"
+        + (f", adding {' and '.join(adding)}" if adding else ""),
         flush=True,
     )
-    return guidance.write_ask(not found.files, rules, standard)
+    return guidance.write_ask(missing, rules, standard, found.root_path or "AGENTS.md")
 
 
 def _ended(task_id: str) -> bool:
@@ -1013,13 +1017,14 @@ def _ended(task_id: str) -> bool:
         return False
 
 
-async def _waiting_rules(tag: str, repo: str, blob: str, text: str) -> list[dict]:
-    """Tells the planner the repo's AGENTS.md as this coding run read it, and returns the rules waiting to go in.
-    None when no planner is set, as in a run service on its own, or it cannot be reached."""
+async def _waiting_rules(tag: str, repo: str, blob: str, text: str, task_id: str) -> list[dict]:
+    """Tells the planner the repo's AGENTS.md as this coding run read it, and returns the rules waiting to go in,
+    with the ones already proposed with the run's task. None when no planner is set, as in a run service on its
+    own, or it cannot be reached."""
     if not clients.has_key():
         return []
     try:
-        return await asyncio.to_thread(lambda: clients.planner().repo_guidance_seen(repo, blob, text))
+        return await asyncio.to_thread(lambda: clients.planner().repo_guidance_seen(repo, blob, text, task_id))
     except Exception as err:  # noqa: BLE001 - the run goes on; the next coding run tells it again
         activity.logger.warning(
             "%s could not tell the planner %s's AGENTS.md: %s", tag, repo, err, extra={"problem": "work"}

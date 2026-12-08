@@ -511,6 +511,56 @@ def test_a_renamed_skill_moves_every_profile_to_its_new_name_once_and_then_goes(
         assert store.rename_skills(conn) == [], "a second start changes nothing"
 
 
+def test_a_deployment_on_a_skills_old_name_starts_on_the_new_one_and_a_profile_an_operator_took_it_off_stays_off(
+    monkeypatch,
+):
+    from meta_harness.config import skills
+
+    old, new = "architectural-coherence", "design-and-scope"
+    before = copy.deepcopy(PROFILES)
+    for profile in before["profiles"].values():
+        profile["skills"] = [old if name == new else name for name in profile.get("skills") or []]
+    _ship_profiles(monkeypatch, before)
+    with db.connect(autocommit=True) as conn:
+        held = copy.deepcopy(store.active(conn, "skills")["document"])
+        held["skills"].pop(new, None)
+        held["skills"][old] = {
+            "description": "x",
+            "source": {"kind": "shipped", "locked": True},
+            "files": {"SKILL.md": f"---\nname: {old}\ndescription: x\n---\n"},
+        }
+        conn.execute("UPDATE config.config_version SET document = %s WHERE kind = 'skills'", (Jsonb(held),))
+        profiles = copy.deepcopy(store.active(conn, "profiles")["document"])
+        assert profiles["profiles"]["pi-lean"]["skills"] == ["no-ai-slop2", old], "the release before named it"
+        profiles["profiles"]["pi-careful"]["skills"] = ["no-ai-slop2"]
+        store.save(conn, "profiles", profiles, "op@example.com", "the old skill off pi-careful")
+        _ship_profiles(monkeypatch, PROFILES)
+
+        # The planner's startup steps, in order (planner/service.py add_shipped_configuration).
+        store.sync_locked(conn)
+        store.add_shipped_to_profiles(conn)
+        store.rename_skills(conn)
+
+        now = store.active(conn, "profiles")["document"]["profiles"]
+        assert now["pi-lean"]["skills"] == ["no-ai-slop2", new], "the new name in the old one's place"
+        assert now["pi-careful"]["skills"] == ["no-ai-slop2"], "a profile an operator took the skill off stays off"
+        stored = store.active(conn, "skills")["document"]["skills"]
+        assert new in stored and old not in stored
+        assert [s["name"] for s in skills.for_run(stored, ["no-ai-slop2", old])] == ["no-ai-slop2", new], (
+            "a task routed before the rename keeps its profile, and loads the new skill"
+        )
+
+
+def test_profiles_stay_on_a_skills_old_name_while_the_stored_skills_lack_the_new_one(monkeypatch, caplog):
+    from meta_harness.config import skills
+
+    monkeypatch.setattr(skills, "renamed", lambda: {"no-ai-slop2": "a-skill-not-stored"})
+    with db.connect(autocommit=True) as conn, caplog.at_level("ERROR", logger="meta_harness.settings"):
+        assert store.rename_skills(conn) == []
+        assert "no-ai-slop2" in store.active(conn, "skills")["document"]["skills"]
+    assert "a-skill-not-stored" in caplog.text and "Skills page" in caplog.text
+
+
 def test_the_model_catalog_offers_priced_chat_models_on_the_engines_a_harness_uses(client):
     names = {m["name"] for m in client.get("/v1/config/models").json()["models"]}
     assert "claude:claude-sonnet-5" in names and "openai-responses:gpt-6-sol" in names

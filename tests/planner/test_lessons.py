@@ -147,7 +147,8 @@ async def test_a_rule_seen_in_three_events_across_two_tasks_waits_for_the_next_c
     assert _rules(repo) == [("Run `ruff format` before finishing.", "rule", 3, ["t-1", "t-2"], None)]
     assert "unformatted" in model.prompts[0], "the evidence is sent as data"
     waiting = [r["text"] for r in lessons.seen(repo, "b1", "# Rules")]
-    assert [text for text in waiting if text not in skills.standard_rules()] == ["Run `ruff format` before finishing."]
+    standard = {words for _, words in skills.standard_rules()}
+    assert [text for text in waiting if text not in standard] == ["Run `ruff format` before finishing."]
     # Learned once a day: a second pass the same day reads nothing.
     await lessons.learn(events, tasks, NoHost(), Model(), now=NOW + timedelta(hours=1))
 
@@ -274,6 +275,32 @@ async def test_the_file_decides_kept_and_removed(repo, goal_id):
 
 
 @pytest.mark.db
+async def test_the_goal_of_the_task_that_added_the_standard_rules_pays_to_check_them(repo, goal_id):
+    waiting = lessons.seen(repo, "b1", "", "t-9")
+    lessons.take(repo, "t-9", [r["id"] for r in waiting])
+    merged_at = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
+    tasks = Tasks({"t-9": {"status": "closed", "updated_at": merged_at, "goal_id": goal_id}})
+    lessons.seen(repo, "b2", f"# The rules of {repo}")
+    payers: list[work.Work] = []
+
+    async def model(asking: work.Work, system: str, prompt: str, schema: dict) -> dict:
+        if f"# The rules of {repo}" not in prompt.text:
+            return {"said": []}
+        payers.append(asking)
+        return {"said": [r["id"] for r in waiting]}
+
+    await lessons.check_kept(tasks, model)
+    lessons.seen(repo, "b3", f"# The rules of {repo}, changed")
+    await lessons.check_kept(tasks, model)
+
+    with db.connect() as conn:
+        goal = planner_store.get(conn, goal_id)
+    assert payers == [work.Work.for_goal(goal)] * 2, (
+        "the merge's check and a later one, both paid by the goal of the task that added the rules"
+    )
+
+
+@pytest.mark.db
 async def test_rules_wait_for_a_read_of_the_file_after_their_task_merged(repo, goal_id):
     lessons.seen(repo, "b1", "# Old")
     with db.connect(autocommit=True) as conn:
@@ -340,30 +367,63 @@ def test_the_settings_name_a_model():
 
 
 @pytest.mark.db
-def test_a_repo_is_offered_each_standard_rule_once_and_one_a_person_took_out_never_again(repo):
-    standard = skills.standard_rules()
+def test_a_repo_is_offered_each_standard_rule_once_and_the_taking_task_is_given_them_on_each_run(repo):
+    standard = [words for _, words in skills.standard_rules()]
 
-    waiting = lessons.seen(repo, "b1", "")
+    waiting = lessons.seen(repo, "b1", "", "t-1")
 
     assert [r["text"] for r in waiting] == standard, "every standard rule waits, as rules.md says it"
-    assert lessons.seen(repo, "b1", "") == waiting, "a second coding run is offered the same rules, not new copies"
+    assert lessons.seen(repo, "b1", "", "t-1") == waiting, "a second coding run is offered the same rules, not copies"
     taken = lessons.take(repo, "t-1", [r["id"] for r in waiting])
     assert [(r["text"], r["origin"], r["tasks"]) for r in taken] == [(text, "standard", []) for text in standard]
+    assert lessons.seen(repo, "b2", "", "t-2") == [], "another task is not given rules one task took"
+    again = lessons.seen(repo, "b2", "", "t-1")
+    assert again == waiting, "a later run of the taking task, which may start again from the base, is given them"
+    assert lessons.take(repo, "t-1", [r["id"] for r in again]) == taken
+    assert lessons.take(repo, "t-2", [r["id"] for r in again]) == [], "nor can another task take them"
+
+
+@pytest.mark.db
+def test_a_reworded_standard_rule_is_the_same_rule_and_one_a_person_took_out_never_comes_back(repo, monkeypatch):
+    first = [("whole-task", "Do the whole task."), ("no-extras", "Add no extras."), ("dropped", "A rule dropped.")]
+    monkeypatch.setattr(skills, "standard_rules", lambda: first)
+    ids = {r["text"]: r["id"] for r in lessons.seen(repo, "b1", "")}
+    lessons.take(repo, "t-1", [ids["Do the whole task."]])
     with db.connect(autocommit=True) as conn:
-        conn.execute(
-            "UPDATE planner.repo_rule SET status = 'removed' WHERE repo = %s AND text = %s", (repo, standard[0])
-        )
-    assert lessons.seen(repo, "b2", "") == [], "proposed rules wait no more, and a removed one never comes back"
-    assert _rules(repo, "standard")[0][:2] == (standard[0], "removed")
+        conn.execute("UPDATE planner.repo_rule SET status = 'removed' WHERE id = %s", (ids["Do the whole task."],))
+    reworded = [("whole-task", "Do the whole task, and nothing more."), ("no-extras", "Add nothing extra.")]
+    monkeypatch.setattr(skills, "standard_rules", lambda: reworded)
+
+    waiting = lessons.seen(repo, "b2", "")
+
+    assert [r["text"] for r in waiting] == ["Add nothing extra."], (
+        "a waiting rule takes its new words, a removed one stays removed, and one rules.md dropped is not offered"
+    )
+    assert _rules(repo, "standard")[0][:2] == ("Do the whole task.", "removed")
 
 
 def test_the_rules_file_is_the_standard_rules():
     standard = skills.standard_rules()
     text = (skills.skills_dir() / skills.RULES_SKILL / skills.RULES_FILE).read_text(encoding="utf-8")
+    keys, rules = [key for key, _ in standard], [words for _, words in standard]
 
-    assert len(standard) == len(set(standard)) == text.count("\n- "), "one rule per line, none twice"
-    assert any("Never copy or extend a weak pattern" in rule for rule in standard)
-    assert any("Do the whole task and nothing more" in rule for rule in standard)
+    assert len(standard) == len(set(keys)) == len(set(rules)) == text.count("\n- "), "one rule per line, none twice"
+    assert not any("<!--" in rule for rule in rules), "a rule's key is not part of its words"
+    assert any("Never copy or extend a weak pattern" in rule for rule in rules)
+    assert any("Do the whole task and nothing more" in rule for rule in rules)
+
+
+@pytest.mark.parametrize(
+    ("line", "said"),
+    [("- Do the whole task.", "a rule with no key"), ("- One. <!-- a -->\n- Two. <!-- a -->", "names two rules")],
+)
+def test_a_rules_file_with_a_rule_that_has_no_key_or_shares_one_stops_the_planner(tmp_path, monkeypatch, line, said):
+    (tmp_path / skills.RULES_SKILL).mkdir()
+    (tmp_path / skills.RULES_SKILL / skills.RULES_FILE).write_text(f"# Rules\n\n{line}\n", encoding="utf-8")
+    monkeypatch.setattr(skills, "skills_dir", lambda: tmp_path)
+
+    with pytest.raises(RuntimeError, match=said):
+        lessons.check_settings()
 
 
 async def test_a_repaired_check_carries_the_end_of_its_failed_job_log(monkeypatch):

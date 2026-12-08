@@ -1982,8 +1982,8 @@ A **skill** is a `SKILL.md` file and its supporting text files (`config/skills.p
 run code with its credentials or weaken a review, so only a pull request can make one. `config/skills/locked.json`
 lists them.
 
-- Saves, rollbacks and imports can't change or remove a locked skill, or lock another. Deploys replace changed
-  stored copies.
+- Saves, rollbacks and imports can't change or remove a locked skill, or lock another. They accept the old copy
+  of a renamed skill until the deploy drops it. Deploys replace changed stored copies.
 - The control plane uses only shipped files. Scripts get none of its environment.
 - Services that need them stop at startup if the list can't be read, lacks one they need, or names a missing one.
 
@@ -1992,12 +1992,12 @@ lists them.
 The `design-and-scope` skill holds a change to sound design and to its task's scope, in any repo. The coding, fix
 and review profiles load it; the planning profile does not.
 
-- Its rules are in `config/skills/design-and-scope/rules.md`, one per line: design rules for the code a change
-  writes, and scope rules for what a change may hold. A repo's own written rules win where they say otherwise or
+- Its rules are in `config/skills/design-and-scope/rules.md`, one per line with a key: design rules for the code
+  a change writes, and scope rules for what a change may hold. A repo's own written rules win where they say otherwise or
   say more, unless following one would make a change insecure or wrong.
 - It learns how the repo does each job, from its guidance and from the code near the change, and judges that way
-  before following it. A run fixes a weak way where the change touches or builds on it, when the fix is small.
-  Otherwise it builds the change the better way, with a follow-up that names the old uses.
+  before following it. A run fixes a weak way in code the change edits, when the fix is small. Otherwise it
+  builds the change the better way, with a follow-up that names the old uses.
 - Its script, `coherence-scan.py`, compares each list of exceptions a change touches with the base branch. An entry
   added to a list of files still to move (`NOT_MOVED`) is decided. An entry added to a list of allowed exceptions is
   the reader's to confirm against the reason the list states.
@@ -2007,10 +2007,13 @@ and review profiles load it; the planning profile does not.
 - A coding or fix run (`repo-task-v6`, `fix-v4`) is told to hold the change to the rules, and its summary lists the
   problems it left alone as follow-ups.
 - A review (`review-v8`) blocks on a design break, a decided scan entry, a carried-forward weakness in security or
-  correctness, and a part of the change the task does not need. It asks for nothing the task did not ask for, and
-  ends its summary with the skill's receipt line, so a review that skipped the scan shows.
-- The skill was `architectural-coherence`. `config/skills/locked.json` keeps the old name under `renamed`, and the
-  planner's startup moves each stored profile to the new name and drops the old skill (`store.rename_skills`).
+  correctness, and a part of the change the task does not need. The guidance lines Muxxy asked the run to add are
+  part of the task. It asks for nothing the task did not ask for, and ends its summary with the skill's receipt
+  line, so a review that skipped the scan shows.
+- The skill was `architectural-coherence`. `config/skills/locked.json` keeps the old name under `renamed`. The
+  planner's startup moves each stored profile to the new name and drops the old skill (`store.rename_skills`). A
+  task routed before the rename keeps its profile, and its runs load the new skill under the old name
+  (`skills.for_run`).
 
 ### Repository guidance
 
@@ -2036,10 +2039,12 @@ Every run on a repo but the security review gets the repo's `AGENTS.md` files in
   (`POST /v1/repo-guidance/seen`, kept in `planner.repo_guidance`) and gets the rules waiting to go in. A run whose
   task holds the claim takes them (`POST /v1/repo-guidance/take`) and adds them. Its summary lists each rule with the
   tasks it came from. The task's terminal names the files each run followed, from `run_guidance`.
-- Muxxy offers every repo the design-and-scope skill's rules once (`origin` `standard` in `planner.repo_rule`).
-  They wait from the first time a coding run there tells the planner its file. The run that takes them adds each one
-  the file lacks under one heading, and leaves out any the file's own rules contradict. Muxxy then keeps or removes
-  each as it does a learned rule.
+- Muxxy offers every repo the design-and-scope skill's rules once, by their keys (`origin` `standard` and
+  `rule_key` in `planner.repo_rule`), so a reworded rule stays the same rule. They wait from the first time a coding
+  run there tells the planner its file. The task that takes them adds each one the root file lacks, to the AGENTS.md
+  or CLAUDE.md the run read, under one heading. It leaves out any the file's own rules contradict. Muxxy gives them
+  again to each later run of that task. Muxxy then keeps or removes each as it does a learned rule, and the goal of
+  the task that added it pays for the check.
 - An hourly pass, `repo lessons`, learns once a day per repo. It sends the `lessons` model the day's evidence:
   review findings the next round judged fixed, findings a person dismissed (which the repo does not want), checks
   that failed and then passed after a fix, with the end of the failed job's log, and a person's messages to running

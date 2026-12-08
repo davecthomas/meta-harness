@@ -1,1 +1,1 @@
-Muxxy learned these rules from earlier work in this repository. Add each one to AGENTS.md in your change, in the file's own words and style, where it fits. In your summary, list the rules you added, each with the tasks it came from.
+Muxxy learned these rules from earlier work in this repository. Add each one to $file in your change, in the file's own words and style, where it fits. In your summary, say Muxxy asked for these rules, and list the rules you added, each with the tasks it came from.

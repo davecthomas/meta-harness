@@ -76,8 +76,8 @@ class Planner:
     def __init__(self) -> None:
         self.seen: list[tuple] = []
 
-    def repo_guidance_seen(self, repo: str, blob: str, text: str) -> list[dict]:
-        self.seen.append((repo, blob, text))
+    def repo_guidance_seen(self, repo: str, blob: str, text: str, task_id: str = "") -> list[dict]:
+        self.seen.append((repo, blob, text, task_id))
         return [{"id": 7, "text": "Run make check."}]
 
     def repo_guidance_take(self, repo: str, task_id: str, ids: list[int]) -> list[dict]:
@@ -97,19 +97,21 @@ async def test_a_coding_run_holding_the_claim_is_asked_to_add_the_waiting_rules(
     monkeypatch.setattr(activities.clients, "has_key", lambda: True)
     monkeypatch.setattr(activities.clients, "planner", lambda: planner)
     monkeypatch.setattr(guidance, "claim", lambda repo, task_id, run_id, ended: claimed)
-    found = guidance.Guidance(base="b", files=[{"path": "AGENTS.md", "blob": "x"}], root_blob="x", root_text="# Rules")
+    found = guidance.Guidance(
+        base="b", files=[{"path": "AGENTS.md", "blob": "x"}], root_path="AGENTS.md", root_blob="x", root_text="# Rules"
+    )
 
     asked = await activities._ask_to_write("[t]", _coding_run(), found)
 
-    assert planner.seen == [("o/r", "x", "# Rules")], "the planner is told the file the run read"
+    assert planner.seen == [("o/r", "x", "# Rules", "t-1")], "the planner is told the file the run read, and the task"
     assert ("- Run make check. (from t-3, t-4)" in asked) is claimed
 
 
 class PlannerWithStandard(Planner):
     """A repo offered one standard rule and one learned rule."""
 
-    def repo_guidance_seen(self, repo: str, blob: str, text: str) -> list[dict]:
-        self.seen.append((repo, blob, text))
+    def repo_guidance_seen(self, repo: str, blob: str, text: str, task_id: str = "") -> list[dict]:
+        self.seen.append((repo, blob, text, task_id))
         return [{"id": 7, "text": "Run make check."}, {"id": 8, "text": "Do the whole task and nothing more."}]
 
     def repo_guidance_take(self, repo: str, task_id: str, ids: list[int]) -> list[dict]:
@@ -119,22 +121,39 @@ class PlannerWithStandard(Planner):
         ]
 
 
-@pytest.mark.parametrize("has_file", [True, False])
-async def test_a_coding_run_holding_the_claim_adds_the_standard_rules_apart_from_the_learned_ones(
-    monkeypatch, has_file
+@pytest.mark.parametrize(
+    ("files", "written"),
+    [
+        (["AGENTS.md"], "AGENTS.md"),
+        (["CLAUDE.md"], "CLAUDE.md"),
+        ([], ""),
+        (["src/AGENTS.md"], ""),
+    ],
+)
+async def test_a_coding_run_holding_the_claim_adds_the_standard_rules_to_the_root_file_it_read(
+    monkeypatch, files, written
 ):
     monkeypatch.setattr(activities.clients, "has_key", lambda: True)
     monkeypatch.setattr(activities.clients, "planner", PlannerWithStandard)
     monkeypatch.setattr(guidance, "claim", lambda repo, task_id, run_id, ended: True)
-    files = [{"path": "AGENTS.md", "blob": "x"}] if has_file else []
-    found = guidance.Guidance(base="b", files=files, root_blob="x" if has_file else "", root_text="")
+    found = guidance.Guidance(
+        base="b",
+        files=[{"path": path, "blob": "x"} for path in files],
+        root_path=written,
+        root_blob="x" if written else "",
+    )
 
     asked = await activities._ask_to_write("[t]", _coding_run(), found)
 
     standard = asked.index("- Do the whole task and nothing more.")
     assert asked.index("Muxxy's rules for design and scope") < standard < asked.index("- Run make check. (from t-3)")
     assert "nothing more. (from" not in asked, "a standard rule came from no task"
-    assert ("Add a short AGENTS.md" in asked) is not has_file
+    assert "say Muxxy asked for these rules" in asked, "so the review keeps them as part of the task"
+    if written:
+        assert f"rules to add to the repository's {written} ---" in asked and f"Add each one {written} does" in asked
+        assert "Add a short AGENTS.md" not in asked, "a repo's own root file keeps speaking for it"
+    else:
+        assert "Add a short AGENTS.md" in asked and "Add each one AGENTS.md does" in asked
 
 
 async def test_a_run_that_adds_nothing_does_not_tell_the_planner(monkeypatch):

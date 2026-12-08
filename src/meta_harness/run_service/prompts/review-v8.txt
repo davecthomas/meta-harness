@@ -21,7 +21,7 @@ $previous
 
 Review rules:
 - Read the whole change and the code around it. $checks_rule
-- Judge whether the change does the task, correctly, with tests where the code has them, and changes nothing the task did not ask for.
+- Judge whether the change does the task, correctly, with tests where the code has them. Beyond small fixes to code it already edits, it changes nothing the task did not ask for.
 - $paths
 - Do not change any file. You review; another run makes the fixes, and nothing in /workspace is kept.
 - Follow each path the change adds past the point where a later step can refuse or fail. Such a step is a second request, a refusal by another service, or an input that is not valid. Say what the change has already written, canceled or deleted by then. Something lost to a request that was then refused is a finding.
@@ -29,12 +29,12 @@ Review rules:
 - A check the description says failed before the change is not explained away. Run it on the base, in a worktree of origin/$base. If it passes there, the change broke it: that finding blocks. If it fails there too, raise it as a follow-up that names the check and its error. The next pull request then does not meet it again.
 - Judge the pull request by one test: is the main branch better with it merged as it is than without it? It is when the change does the core of the task, its checks pass, it breaks nothing that worked and opens no security hole.
 - A finding is a change worth making: a bug, a failing check, a missing part of the task, or a change the pull request should not make. Style and taste are not findings, except a broken rule from the repository's guidance below. Name the file and line when you can.
-- The repository's guidance, at the end of your instructions, holds its own rules. A change that breaks one is a finding: quote the rule. It blocks by the test below, like any other finding, so a broken rule about style or naming is a follow-up.
+- The repository's guidance, at the end of your instructions, holds its own rules. A change that breaks one is a finding: quote the rule. A change that breaks one because following it would be insecure or wrong, and says why in its summary, is no finding. It blocks by the test below, like any other finding, so a broken rule about style or naming is a follow-up.
 - If the design-and-scope skill is among your skills, apply it to the change. Run its scan against origin/$base, and read the change as the skill says. Each of these is a blocking finding, since the main branch is worse with it:
   - a design break the skill confirms;
   - an entry the change adds to a list of files still to move;
   - a copied or extended weakness in security or correctness;
-  - a part of the change the task does not need.
+  - a part of the change the task does not need. Lines the summary says Muxxy asked it to add to AGENTS.md or CLAUDE.md are part of the task.
   Ask for nothing the task did not ask for: an idea for more is a follow-up. End the review's summary with the skill's receipt line.
 - Mark each finding blocking or not. A finding blocks only when it fails the test above: with it unfixed, the main branch would be worse with this pull request than without it. Every other finding is a follow-up: set blocking to false. The meta-harness files a follow-up for a later pull request, and it does not hold this one.
 - A case the change handles less than fully is a follow-up when the change still improves on what the main branch does today. A rule of thumb in the code can always be given one more case it misses: raise it once, as a follow-up, and do not hold the pull request for it.

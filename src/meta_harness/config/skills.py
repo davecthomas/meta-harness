@@ -29,6 +29,7 @@ here saves.
 
 import ipaddress
 import json
+import logging
 import re
 import socket
 import subprocess
@@ -39,6 +40,8 @@ from typing import Any
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import errors
 from meta_harness import environment
+
+log = logging.getLogger("meta_harness.settings")
 
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 # What one skill may hold. A skill is instructions and small scripts; anything bigger is not one.
@@ -98,11 +101,26 @@ def renamed() -> dict[str, str]:
     }
 
 
-def standard_rules() -> list[str]:
-    """The design and scope rules, as written in the design-and-scope skill's rules.md: one per line that starts
-    with `- `. Raises OSError when the file cannot be read: lessons.check_settings stops the planner then."""
+# A rule in rules.md: `- <the rule> <!-- <key> -->`. The key stays when the rule is reworded.
+RULE_LINE = re.compile(r"^- (?P<text>\S.*?)\s*<!--\s*(?P<key>[a-z0-9][a-z0-9-]*)\s*-->\s*$")
+
+
+def standard_rules() -> list[tuple[str, str]]:
+    """The design and scope rules in the design-and-scope skill's rules.md, as (key, text): one per line that
+    starts with `- `. Raises OSError when the file cannot be read, and ValueError for a rule with no key or a key
+    used twice: lessons.check_settings stops the planner then."""
     text = (skills_dir() / RULES_SKILL / RULES_FILE).read_text(encoding="utf-8")
-    return [line[2:].strip() for line in text.splitlines() if line.startswith("- ") and line[2:].strip()]
+    found: list[tuple[str, str]] = []
+    for line in text.splitlines():
+        if not line.startswith("- "):
+            continue
+        match = RULE_LINE.match(line)
+        if match is None:
+            raise ValueError(f"a rule with no key: {line[:80]!r}. End it with its key, such as <!-- whole-task -->")
+        if match["key"] in {key for key, _ in found}:
+            raise ValueError(f"the key {match['key']} names two rules. Give each rule its own key")
+        found.append((match["key"], match["text"]))
+    return found
 
 
 def check_locked(needed: list[str]) -> None:
@@ -409,6 +427,24 @@ def git_source(url: str, ref: str | None) -> dict[str, Any]:
 
 
 def for_run(skills: dict[str, Any], names: list[str]) -> list[dict[str, Any]]:
-    """The skills a run loads, as the harness server takes them: each one's name and files. A name the
-    document lacks is left out; the profile check keeps that from happening."""
-    return [{"name": name, "files": skills[name]["files"]} for name in names if name in skills]
+    """The skills a run loads, as the harness server takes them: each one's name and files. A renamed skill's old
+    name loads the new one (renamed), since a running task keeps the profile it was routed with. A name the
+    document still lacks is left out, with an error that names it."""
+    moves = renamed()
+    wanted: list[str] = []
+    for name in names:
+        # The old copy stays loaded while the stored skills lack the new one: store.rename_skills logs why.
+        new = moves.get(name)
+        if new and (new in skills or name not in skills):
+            name = new
+        if name not in wanted:
+            wanted.append(name)
+    missing = [name for name in wanted if name not in skills]
+    if missing:
+        log.error(
+            "a run's profile names skills the configuration lacks: %s. The run goes on without them. Import them "
+            "on the Skills page, or take them off the profile",
+            ", ".join(missing),
+            extra={"problem": "setup"},
+        )
+    return [{"name": name, "files": skills[name]["files"]} for name in wanted if name in skills]

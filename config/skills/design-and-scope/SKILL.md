@@ -32,10 +32,9 @@ access, outside calls, logging and tests. A repository with no written rules sti
 
 ## Step 2: judge before following
 
-For each way of doing a job that the change would follow, ask: is it secure, correct, fast enough and simple?
-Follow it when it is. When it is weak, never copy or extend the weakness. Fix it where the change touches or builds
-on it when the fix is small. When the fix is large, build the change the better way and record a follow-up that
-names the old uses.
+For each way of doing a job that the change would follow, ask: is it secure, correct and fast enough? Follow it
+when it is. When it is weak, never copy or extend the weakness. When the fix is small and in code the change already
+edits, fix it there. Otherwise build the change the better way, and note a follow-up that names the old uses.
 
 ## Step 3: run the scan
 
@@ -67,8 +66,9 @@ For each file the change adds or edits, ask:
    an event registry, a feature index?
 5. **A weakness carried forward.** Does it copy or extend code that is insecure, wrong, slow or fragile?
 6. **Work the task did not ask for.** Does each part of the change do the task, or make a small fix to code the
-   change touches or builds on? A feature, option, setting, endpoint, dependency, refactor or abstraction the task
-   does not need is outside its scope.
+   change already edits? A feature, option, setting, endpoint, dependency, refactor or abstraction the task does
+   not need is outside its scope. Lines the change adds to AGENTS.md or CLAUDE.md because Muxxy asked for them, as
+   its summary says, are part of the task.
 
 A test, a fixture and the interface's own module are outside questions 1 to 4.
 
@@ -76,17 +76,19 @@ A test, a fixture and the interface's own module are outside questions 1 to 4.
 
 **Writing or fixing code.** Use the sound interface, and extend it in the same change when it lacks what the task
 needs. Never add your file to a list of files still to move, and never raise a count in one. Take out any part
-the task does not need. In your summary, say what you improved in code you touched, and list as follow-ups the
+the task does not need. In your summary, say what you improved in code you edited, and list as follow-ups the
 problems you saw and left alone. Run the scan again before you finish: it reports nothing decided.
 
 **Reviewing.** Name the file and line of each finding, and the rule or the existing code it rests on.
 
 - A design break blocks: a second way to do a job the code does soundly, a second source of truth, a copy of
-  existing logic, or a dependency that crosses the layers the wrong way. An entry the scan decides blocks too.
+  existing logic, behavior in a file that only registers things, or a dependency that crosses the layers the wrong
+  way. An entry the scan decides blocks too.
 - A copied or extended weakness blocks when it is about security or correctness. Any other is a follow-up.
 - A part of the change the task does not need blocks, and the fix run takes it out. A small fix to code the
-  change touches or builds on is in scope.
-- A change that does a job a better way, with a follow-up that names the old uses, is no break.
+  change already edits is in scope, and so are the AGENTS.md lines Muxxy asked for.
+- A change that does a job a better way is no break when the old way is weak, the summary says how, and a
+  follow-up names the old uses.
 - Style and naming are follow-ups.
 - Ask for nothing the task did not ask for. An idea for more is a follow-up.
 
@@ -102,10 +104,11 @@ design-and-scope: clean
 - An entry taken off a list, or a count lowered.
 - Code in the interface's own module, or in a place the rule itself names as an exception.
 - A `[confirm]` entry that meets the reason its list states.
-- A weakness in code the change neither touches nor builds on: it is a follow-up for another change.
+- A weakness in code the change does not edit: it is a follow-up for another change.
 
 ## Hard rules
 
 - A finding names the rule or the existing code it rests on. One with neither is taste.
 - Run the scan every time. A review that skipped it cannot say `clean`.
-- A decided hit is not argued away. The fix is to use the interface.
+- A decided hit is not argued away. The fix is to use the interface, and to fix the interface in the same change
+  when it is weak or lacks what the change needs.

@@ -242,3 +242,18 @@ def test_the_old_copy_of_a_renamed_locked_skill_is_allowed_until_the_deploy_drop
     }
     assert skills.locked_errors({**shipped, "architectural-coherence": old}) == []
     assert skills.locked_errors({**shipped, "another-skill": old}) != [], "only a renamed one"
+
+
+def test_a_run_loads_a_renamed_skill_under_its_old_name_and_keeps_the_old_copy_until_the_new_one_is_stored(caplog):
+    shipped = skills.seed_skills()["skills"]
+    old = {"description": "x", "files": {"SKILL.md": "old"}}
+
+    names = ["no-ai-slop2", "architectural-coherence", "design-and-scope"]
+    assert [s["name"] for s in skills.for_run(shipped, names)] == ["no-ai-slop2", "design-and-scope"], "loaded once"
+    before = {"no-ai-slop2": shipped["no-ai-slop2"], "architectural-coherence": old}
+    assert [s["name"] for s in skills.for_run(before, ["architectural-coherence"])] == ["architectural-coherence"]
+    with caplog.at_level("ERROR", logger="meta_harness.settings"):
+        assert skills.for_run(shipped, ["no-ai-slop2", "a-skill-not-stored"]) == [
+            {"name": "no-ai-slop2", "files": shipped["no-ai-slop2"]["files"]}
+        ]
+    assert "a-skill-not-stored" in caplog.text, "a missing skill is said, not skipped in silence"
