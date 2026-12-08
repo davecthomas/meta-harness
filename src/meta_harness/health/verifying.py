@@ -232,7 +232,7 @@ async def deploy(problem: dict[str, Any], events: Any, host: code_hosts.CodeHost
             if ended:
                 return _assumed(merged_at, f"{repo} has no deploy check. Name one under Configuration, Repos")
             if late:
-                return _assumed(merged_at, "the merge's checks did not say which one deploys within 3 hours")
+                return _assumed(merged_at, "in 3 hours, the merge's checks did not say which one deploys")
             return Deploy(None, "", "waits for the merge's checks to say which one deploys")
     waits = Deploy(None, check, f"waits for {check} to pass on a commit that holds the merge")
     try:

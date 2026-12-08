@@ -101,7 +101,7 @@ def goal_standing(
     if moving:
         return _standing(
             "moving",
-            f"{_count(moving, 'task is', 'tasks are')} being worked or waiting to start",
+            f"{_count(moving, 'task is', 'tasks are')} being worked on or waiting to start",
             "",
             yours,
             moving,

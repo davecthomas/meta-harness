@@ -211,7 +211,7 @@ def test_a_goal_with_no_sweep_time_promises_no_time() -> None:
 
     for waits in (s.awaited(None, 60), s.awaited("not a time", 60), s.awaited("2020-01-01T00:00:00+00:00", 60)):
         assert waits["tasks"]["until"] is None
-        assert "its next sweep" in waits["tasks"]["text"]
+        assert "its next check for new issues" in waits["tasks"]["text"]
 
 
 def _waits_cases() -> dict:

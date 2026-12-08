@@ -273,7 +273,9 @@ async def test_a_failure_the_rules_cannot_read_is_read_once_by_a_model_and_the_r
     assert asked == [odd]
     assert [(t, a) for t, a, *_ in tasks.driven] == [(task["id"], "retry")], "read as the system's: retried"
     diagnosis = next(r for r in ledger.read(task_id=task["id"]) if r["remedy"] == "diagnose")
-    assert diagnosis["finding"] == "transient" and diagnosis["did"].startswith("read its failure as the system")
+    assert diagnosis["finding"] == "transient" and diagnosis["did"].startswith(
+        "read its failure as a problem outside it"
+    )
     assert any(e[0] == "failure_diagnosed" and e[1]["usd_cost"] == "0.0002" for e in events.emitted)
 
     # The same failure again is not read again: the ledger has the answer.

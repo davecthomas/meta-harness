@@ -107,7 +107,7 @@ RULES: list[tuple[str, Callable[["_Found", str], Diagnosis]]] = [
         "config",
         lambda _, detail: _said(
             "The task's run could not start: a setting is wrong",
-            "The run service refused to start the run, because a setting it needs is wrong. Details name it.",
+            "Muxxy could not start the run because a setting it needs is wrong. The details name the setting.",
             "Fix the setting the error names (a profile, a tier or the worker's environment), then retry the task.",
             ["config", "retry"],
         ),
@@ -148,8 +148,7 @@ RULES: list[tuple[str, Callable[["_Found", str], Diagnosis]]] = [
         "infrastructure",
         lambda _m, _d: _said(
             "The sandbox or harness of the task's run stopped",
-            "The run ended on an infrastructure error (the sandbox, the harness server or a worker restart), not on "
-            "the task's work.",
+            "The run stopped on a fault in the sandbox, the harness server or a worker restart, not in the task's work.",
             "Retry the task. If it fails again, its page links the warnings and errors logged for it.",
             ["retry", "task"],
         ),
