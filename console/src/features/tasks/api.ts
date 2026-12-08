@@ -86,6 +86,8 @@ export interface AttemptsCompare {
     spent_usd: string | null;
     files: { path: string; additions: number; deletions: number }[];
     patch: string;
+    // Whether the task waits on this attempt to be picked. A server from before it sent this offers every finished one.
+    pickable?: boolean;
   }[];
 }
 
