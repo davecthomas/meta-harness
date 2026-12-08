@@ -1783,6 +1783,19 @@ def test_attempts_compare_each_finished_attempts_changes_and_say_when_a_pick_is_
 
     assert shown["waiting"] is True
     assert [(a["attempt"], a["candidate"], len(a["files"])) for a in shown["attempts"]] == [(1, "a", 1), (2, "b", 0)]
+    assert [a["pickable"] for a in shown["attempts"]] == [True, False], "a task naming no attempts: every finished one"
+
+    # Sent back, the task waits on its new attempts 3 and 4: its earlier finished attempt 1 is listed, not offered.
+    tasks.tasks["t-par"]["reason_facts"] = {"count": 2, "attempts": [3, 4]}
+    for number in (3, 4):
+        events.emit(
+            "attempt_finished",
+            {"attempt": number, "candidate": "a", "decision": "finished", "spent_usd": "1"},
+            task_id="t-par",
+            run_id=f"t-par:run-{number}",
+        )
+    again = api.get("/v1/pulls/t-par/attempts", headers=OPERATOR).json()
+    assert [(a["attempt"], a["pickable"]) for a in again["attempts"]] == [(1, False), (2, False), (3, True), (4, True)]
 
 
 def test_a_goal_may_lower_the_systems_parallel_limit_but_not_raise_it(api, monkeypatch):

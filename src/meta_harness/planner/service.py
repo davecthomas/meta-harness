@@ -1350,7 +1350,7 @@ def create_app(
     @app.get("/v1/pulls/{task_id}/attempts")
     async def attempt_compare(task_id: str, who: str = Depends(operator)) -> dict:
         """A task's attempts side by side: each one's candidate, how it ended, its cost, and its changes from its own
-        workspace. waiting says the task waits for an operator to pick one."""
+        workspace. waiting says the task waits for an operator to pick one, and pickable which ones it waits on."""
         task = await asyncio.to_thread(tasks.get, task_id)
         with inbound.reading("the task's attempts", "Reload the page to try again"):
             page = await asyncio.to_thread(events.read, 0, 500, task_id=task_id, event_type="attempt_finished")
@@ -1378,6 +1378,14 @@ def create_app(
         waiting = (
             task["status"] == "running" and not task.get("pr_url") and task.get("reason_kind") == "attempts_to_pick"
         )
+        # The attempts the task waits on, when it names them: a sent-back task also lists its earlier ones.
+        named = (task.get("reason_facts") or {}).get("attempts")
+        for entry in shown:
+            entry["pickable"] = (
+                waiting
+                and entry["decision"] == "finished"
+                and (not isinstance(named, list) or not named or entry["attempt"] in named)
+            )
         return {"task_id": task_id, "waiting": waiting, "attempts": shown}
 
     @app.get("/v1/pulls/{task_id}/diff")
