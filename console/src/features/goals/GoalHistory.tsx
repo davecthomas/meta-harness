@@ -1,5 +1,4 @@
-import { useMemo, useState } from "react";
-import { useAdmin } from "../../components/Role";
+import { useState } from "react";
 import { waitReason } from "../tasks/WaitingToStart";
 import { taskName } from "../../components/TaskName";
 import { useLocation } from "react-router-dom";
@@ -24,14 +23,6 @@ const PAST = [...ENDED];
 // pane lists these apart, under System Health Goals, for the sysadmin, who alone is served them.
 export const SYSTEM_GOALS = "/sysadmin/health-goals";
 export const forSystemHealth = (goal: Pick<Goal, "audience">) => goal.audience === "sysadmin";
-
-// The ids of System health's goals, so the Tasks list can leave their tasks to that section. Empty for anyone
-// but the sysadmin, who is served none.
-export function useSystemGoalIds(): ReadonlySet<string> {
-  const admin = useAdmin();
-  const { rows } = useRows(() => (admin ? api.goals([], 0, MOST).then((page) => page.items) : Promise.resolve([])), `goals:system:${admin}`);
-  return useMemo(() => new Set((rows ?? []).filter(forSystemHealth).map((g) => g.id)), [rows]);
-}
 
 export const GoalHistory = () => <GoalList />;
 export const SystemHealthGoals = () => <GoalList system />;
