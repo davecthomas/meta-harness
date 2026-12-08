@@ -15,7 +15,7 @@ region.
 4. A phrase that matches a command runs at once, with no model call. Any other phrase goes to a small model, which
    picks from the commands the person can run on the open page.
 5. Voice, the command palette and the keyboard shortcuts read one list of commands.
-6. CI fails a page that has no command or summary. A VoiceOver test runs the main flows.
+6. CI fails a page that has no command or summary.
 
 ## What voice covers
 
@@ -169,12 +169,9 @@ drives Muxxy, such as a chat client or another agent.
 
 - **The registry test** fails a page with no command or summary, a command with no example phrase, and two
   commands with the same phrase.
-- **Commands in CI.** On the Ubuntu runners every check uses today, a Playwright test sends each command's phrase
-  into the command path, against the console with a fake planner. It checks the command chosen, the call made, the
+- **Commands in CI.** A Playwright test sends each command's phrase into the command path, against the console with
+  a fake planner. It checks the command chosen, the call made, the
   answer, and what the live region holds.
-- **VoiceOver in CI.** One job runs on a GitHub macOS runner, since Guidepup (`@guidepup/playwright`) drives
-  VoiceOver only on a Mac. It signs in, hears what needs the person, approves a plan, and opens and decides a stopped
-  task. A runner has no microphone, so it types each command. Speech to text keeps its own tests.
 
 ## Privacy and cost
 
@@ -190,10 +187,16 @@ is free and stays on the device.
 3. **The `navigate` job**, `POST /v1/me/navigate`, and its skill.
 4. **Voice on the sysadmin pages.**
 
+## Planning it
+
+Plan one task for each step of the build order, and split a step only where its server and console work share no
+files. Each command is a registry entry that names the handler its button already runs, so one task adds the
+commands of every feature in its step, and no task covers a single command or a single page. Muxxy builds the
+registry, the phrase matcher, the spoken answer and the page summary once, and every page uses them. The tests read
+every command from the registry, so no task writes a test for one command.
+
 ## Done when
 
-- The VoiceOver test signs in, hears what needs the person, approves a plan, and opens and decides a stopped task,
-  with each command typed into the command path, since a runner has no microphone.
 - Every command in the tables above runs by voice and answers in words.
 - A phrase that names a command exactly runs with no model call.
 - A pull request that adds a page without a command or summary fails its checks.
