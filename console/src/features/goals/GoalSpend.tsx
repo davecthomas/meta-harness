@@ -1,10 +1,9 @@
-import { useEffect } from "react";
 import { Anchor, Center, Group, Loader, Progress, Stack, Table, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { api, type GoalSpend as Spent } from "../../api";
 import { changed, useData } from "../../data";
 import { DataTable, ErrorAlert, StatusBadge } from "../../components/ui";
-import { GOAL_CHANGED } from "./goalSync";
+import { useGoalChanged } from "./goalSync";
 
 const KINDS: [string, string][] = [["task", "Tasks' own runs"], ["review", "Reviews"], ["fix", "Fixes"]];
 
@@ -14,13 +13,7 @@ const KINDS: [string, string][] = [["task", "Tasks' own runs"], ["review", "Revi
 export function GoalSpend({ goalId }: { goalId: string }) {
   const key = `goal-spend:${goalId}`;
   const { data: spend, error } = useData(key, () => api.goalSpend(goalId));
-  useEffect(() => {
-    const again = (event: Event) => {
-      if ((event as CustomEvent<string>).detail === goalId) void changed(key);
-    };
-    window.addEventListener(GOAL_CHANGED, again);
-    return () => window.removeEventListener(GOAL_CHANGED, again);
-  }, [goalId, key]);
+  useGoalChanged(goalId, () => void changed(key));
   const tasks = spend?.tasks ?? [];
   const total = spend ? Number(spend.usd) : 0;
   const sum = (pick: (task: Spent["tasks"][number]) => number) => tasks.reduce((all, task) => all + pick(task), 0);
