@@ -2,6 +2,7 @@
  "acted": {
   "kind": "updates_acted",
   "raw": "",
+  "raw_by": "muxxy",
   "refs": [],
   "text": "Done. I'm writing what changed.",
   "until": null,
@@ -20,6 +21,7 @@
  "capped": {
   "kind": "updates_capped",
   "raw": "",
+  "raw_by": "muxxy",
   "refs": [],
   "text": "This goal has had its 60 updates, so I write no more for it. Raise Most updates a goal may have, under Configuration, Planning, to have more written.",
   "until": null,
@@ -38,6 +40,7 @@
  "first": {
   "kind": "updates_first",
   "raw": "",
+  "raw_by": "muxxy",
   "refs": [],
   "text": "Your planner is looking at this goal. Its first update comes once it has read the goal.",
   "until": null,
@@ -56,6 +59,7 @@
  "moved": {
   "kind": "updates_moved",
   "raw": "",
+  "raw_by": "muxxy",
   "refs": [],
   "text": "This goal just changed. I'm writing what changed.",
   "until": null,
@@ -74,6 +78,7 @@
  "paused": {
   "kind": "updates_paused",
   "raw": "",
+  "raw_by": "muxxy",
   "refs": [],
   "text": "I wrote this before the goal was paused. Resume the goal to have it carry on.",
   "until": null,
@@ -92,6 +97,7 @@
  "planned": {
   "kind": "updates_planned",
   "raw": "",
+  "raw_by": "muxxy",
   "refs": [],
   "text": "I wrote this before the plan was approved. Build this plan starts the work.",
   "until": null,
@@ -110,6 +116,7 @@
  "replaced": {
   "kind": "updates_replaced",
   "raw": "",
+  "raw_by": "muxxy",
   "refs": [],
   "text": "I wrote this about version 1 of the plan. The plan is now version 2, and I'm writing what changed.",
   "until": null,
@@ -128,6 +135,7 @@
  "replanning": {
   "kind": "updates_replanning",
   "raw": "",
+  "raw_by": "muxxy",
   "refs": [],
   "text": "I'm writing a new version of the plan. Nothing about the plan needs you until the new one is ready.",
   "until": null,

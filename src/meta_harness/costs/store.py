@@ -61,17 +61,17 @@ def lock(conn: psycopg.Connection, source: str) -> None:
 
 
 def claim(conn: psycopg.Connection, source: str, events: list[tuple[str, int]]) -> set[str]:
-    """Mark events, as (event id, position), counted. Returns the ids not counted before."""
-    fresh: set[str] = set()
-    for event_id, at in events:
-        row = conn.execute(
-            "INSERT INTO costs.counted_event (source, event_id, position) VALUES (%s, %s, %s) "
-            "ON CONFLICT DO NOTHING RETURNING event_id",
-            (source, event_id, at),
-        ).fetchone()
-        if row:
-            fresh.add(event_id)
-    return fresh
+    """Mark events, as (event id, position), counted. Returns the ids not counted before. One statement for the
+    page: a page of runs' model calls is thousands of events."""
+    if not events:
+        return set()
+    rows = conn.execute(
+        "INSERT INTO costs.counted_event (source, event_id, position) "
+        "SELECT %s, event_id, position FROM unnest(%s::text[], %s::bigint[]) AS page (event_id, position) "
+        "ON CONFLICT DO NOTHING RETURNING event_id",
+        (source, [event_id for event_id, _ in events], [at for _, at in events]),
+    ).fetchall()
+    return {row[0] for row in rows}
 
 
 def has_counted(conn: psycopg.Connection, source: str) -> bool:

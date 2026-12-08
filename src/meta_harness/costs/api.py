@@ -1,6 +1,7 @@
 """The cost service's API and its harvest loop.
 
     GET  /v1/costs            costs over time: buckets, a series per value of a dimension, totals and the trend
+    GET  /v1/costs/compare    the same work's cost on Claude's plans (admins, compare.py)
     POST /v1/costs/harvest    harvest every source now (admins)
 
 A cost row is recorded by task, so the task's own facts that change after it spent, its issue's labels and
@@ -10,7 +11,8 @@ counts its cost under each in an even share in a breakdown by label, so the seri
 
 Costs are gathered from their sources into one table (store.py) by a harvest every MH_COSTS_HARVEST_SECONDS:
 model cost from the event service (model_source.py) and cloud cost from the billing export (cloud_source.py),
-the latter at most once an hour after a read that succeeded (CLOUD_READ_SECONDS).
+the latter at most once an hour after a read that succeeded (CLOUD_READ_SECONDS). Each run's tokens and hours,
+for the comparison, come from the event service too (run_usage.py), into tables of their own.
 A source is a module with a harvest function, so another is added without changing the rest.
 
 Who sees what is decided here, from the role the edge names, not by the console: an admin sees every source
@@ -33,7 +35,7 @@ from typing import Any, Callable
 from fastapi import Depends, FastAPI, Query
 
 from meta_harness import db, fallback
-from meta_harness.costs import cloud_source, model_source, series, store
+from meta_harness.costs import cloud_source, compare, model_source, run_usage, series, store
 from meta_harness.work import Work
 from meta_harness import environment
 
@@ -91,6 +93,7 @@ def harvest_seconds() -> float:
 def check_settings() -> None:
     """At startup: a bad cost setting stops the service with its name."""
     harvest_seconds()
+    compare.check_settings()
     try:
         cloud_source.check_settings()
     except cloud_source.BadSetting as err:
@@ -128,7 +131,10 @@ def harvest_all(
         return cache.get(task_id)
 
     with db.session(autocommit=True) as conn:
-        sources = [(model_source.SOURCE, lambda: model_source.harvest(conn, events, task, goal))]
+        sources = [
+            (model_source.SOURCE, lambda: model_source.harvest(conn, events, task, goal)),
+            (run_usage.SOURCE, lambda: run_usage.harvest(conn, events)),
+        ]
         last_read = store.last_success(conn, cloud_source.SOURCE)
         if force or last_read is None or (datetime.now(UTC) - last_read).total_seconds() >= CLOUD_READ_SECONDS:
             sources.append((cloud_source.SOURCE, lambda: cloud_source.harvest(conn, datetime.now(UTC).date())))
@@ -221,6 +227,7 @@ def register(
     pull request outcome, {task id: {"labels": [...], "outcome": ...}}. Returns one turn of the harvest, for the service to repeat."""
 
     warned: dict[str, tuple[str, float]] = {}
+    compare.register(app, admin, lambda: bool(environment.MH_BILLING_EXPORT_TABLE().strip()))
 
     def harvest_now(force: bool = False) -> dict[str, Any]:
         return harvest_all(events, tasks, goal, warned, force=force)

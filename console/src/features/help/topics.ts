@@ -801,7 +801,7 @@ export const TOPICS: Topic[] = [
           ["[Deploys](/sysadmin/deploys)", "The version and commit that are running, and a link to the deploy runs."],
           ["[Reviewer findings](/sysadmin/reviewers)", "The number of problems each review model found, and how many were fixed, not fixed, dismissed or not checked again. To choose other reviewers, open [AI models](/config?kind=ai_models)."],
           ["[Muxxy Health](/sysadmin/health)", "Each problem Muxxy's services logged in the last week. [Muxxy Health](#sysadmin-health) explains it."],
-          ["[Costs](/sysadmin/costs)", "What Muxxy costs: every user's AI cost and the Google Cloud bill. Choose All, AI or Cloud. All splits the total into AI and Cloud. AI has Performance's breakdowns and filters, a User filter among them. Cloud shows the bill by cloud service. If the bill can't be read, the page says why."],
+          ["[Costs](/sysadmin/costs)", "What Muxxy costs: every user's AI cost and the Google Cloud bill. Choose All, AI or Cloud. All splits the total into AI and Cloud. AI has Performance's breakdowns and filters, a User filter among them. Cloud shows the bill by cloud service. If the bill can't be read, the page says why. Under the filters, it compares the total with what the same work would cost on Claude Managed Agents and on Claude Enterprise."],
           ["[Google Cloud](/sysadmin/cloud)", "Links to where Muxxy runs, in the Google Cloud console."],
           ["[Privacy and terms](/sysadmin/pages)", "The public privacy policy and terms of service. Edit the text, check Preview and press Save to publish it. To bring back the original, press Use Muxxy's own text."],
         ],

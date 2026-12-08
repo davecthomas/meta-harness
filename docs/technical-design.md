@@ -178,6 +178,10 @@ first versions.
   picked, issues go to the sysadmin's own tracker account, matched by email (`settings.match_assignee`). An empty
   project or issue type, no match for the assignee, or a deployment whose own repo is not registered keeps it off
   until set.
+- `compare_prices` holds the prices the Costs page compares Muxxy with (`costs/compare.py`): Claude Managed Agents'
+  price for a session hour, and Claude Enterprise's price for a seat a month and its fewest seats. Its first version
+  is `config/compare_prices.json`, the published prices. A save refuses a missing or bad price. The planner falls
+  back on a bad one, and one it meets at startup is listed in Needs you, since a wrong comparison costs nothing.
 
 ## ai-api-unified
 
@@ -875,7 +879,11 @@ what Muxxy does, or what is the person's, which is a kind's `next`. `SAYS_WHAT` 
 better. A record with no kind keeps its first sentence. The voice's detail still caps its words (`WORDS`). The
 sentences served at the other levels, the cause, go in `details`, and the reason as written stays in `raw`, both for
 Details. At `ask` and `standard` it serves what it served before. `task_standing` v4 carries the goal's autonomy and
-this `said`. `said.py` decides no button. `moves.served` offers no take-over of a running review at `full` and
+this `said`. Every served text also carries `raw_by`, who wrote its `raw`: `muxxy` (a status or standing reason, or a hold or
+wait reason Muxxy recorded), `outside` (an outside system's error) or `person` (a person's words). A record with no
+mark is Muxxy's. A task's `reason_author` column holds it for a status reason: `request_cancel` stores `person`,
+and `set_status` clears it unless given one. The mark is a new optional field in `said`, which the event schemas
+already allow, so no event version changed. `said.py` decides no button. `moves.served` offers no take-over of a running review at `full` and
 `yolo`, and `planner/actions.py` offers no need for an issue held for its gaps there, since Muxxy runs it as it is.
 
 `said.py` `breaks` finds what a sentence leaks, and each prediction or promise of a time on `said.REFUSED`. "As soon
@@ -2697,6 +2705,19 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   every user's AI cost and the cloud bill, picked as All, AI or Cloud. All breaks the total down by cost category; AI
   has Performance's breakdowns and filters; Cloud breaks the bill down by service. The User filter's choices
   (`choices.operator` on `GET /v1/costs`) go to an admin only. The Google Cloud page links to the Google Cloud console.
+- **Cost comparison:** the Costs page compares the range's cost on Muxxy with what the same work would cost on Claude
+  Managed Agents and on Claude Enterprise (`GET /v1/costs/compare`, `costs/compare.py`, admin only). Muxxy's total
+  is its model calls and the cloud bill. Both Claude totals take the same model calls, with each run's calls to
+  another lab's model priced as the Claude model its tier lists first would charge for the same tokens. A run with
+  no tier of its own, such as a review, takes the default tier's. A planner call made outside a run records no
+  tokens, so it counts at what it cost. Managed Agents adds each run's hours at the session-hour price. Enterprise
+  adds a seat a month for each user whose work cost something in the range, at least the fewest seats, prorated to
+  the range's days. System health's own goals take no seat. The run harvest (`costs/run_usage.py`) reads each run's
+  `run_provenance`, `model_call` and `run_finished` events into `costs.run_span`, its tier and first and last event
+  times, and `costs.run_tokens`, its tokens by model. A run is its run id and its workflow's number, since a task
+  sent back numbers its runs from 1 again. A run counts once it has ended, on the day it ended, as its cost does.
+  The first harvest on a deployment reads a long history, so each harvest reads at most `MAX_PAGES` pages and the
+  next one goes on from there.
 
 ### Goal page tabs
 
