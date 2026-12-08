@@ -49,7 +49,7 @@ GOAL_COLUMNS = (
     "status, created_at, updated_at, started_at, closed_at, title, max_parallel, plan_task_id, plan_approved_at, "
     "budget_mode, budget_overage_percent, spent_usd, budget_reached_usd, budget_resume_to, strict_issues, tracker, "
     "tracker_settings, planned, provenance, autonomy, plan_base_version, adversarial_review, acts_as, owner, "
-    "create_epic, epic_ref, source, plan_only, audience"
+    "create_epic, epic_ref, source, plan_only, audience, repo_reasons"
 )
 # How much is done for a goal's tasks without asking. ask: the Task Manager asks before each of its own
 # actions. standard: it takes the clear next steps itself, and a clean pull request waits for the operator.
@@ -308,7 +308,7 @@ def update(
     **fields: Any,
 ) -> tuple[dict, dict]:
     """Change title, statement, label, repos, auto_merge, priority, max_usd, budget_mode,
-    budget_overage_percent, max_parallel, strict_issues, provenance, plan_only or status. Returns (goal, the fields that changed with their old values).
+    budget_overage_percent, max_parallel, strict_issues, provenance, plan_only, repo_reasons or status. Returns (goal, the fields that changed with their old values).
 
     only_if: change nothing unless the goal's status is this one when its row is locked.
 
@@ -322,7 +322,15 @@ def update(
     can tell a goal's first start, which sweeps at once, from a resume.
     """
     allowed = {"title", "statement", "label", "repos", "auto_merge", "priority", "max_usd", "max_parallel", "status"}
-    allowed |= {"budget_mode", "budget_overage_percent", "strict_issues", "provenance", "autonomy", "plan_only"}
+    allowed |= {
+        "budget_mode",
+        "budget_overage_percent",
+        "strict_issues",
+        "provenance",
+        "autonomy",
+        "plan_only",
+        "repo_reasons",
+    }
     if set(fields) - allowed:
         raise GoalError(f"a goal update takes only {sorted(allowed)}")
     if "autonomy" in fields and fields["autonomy"] not in AUTONOMY:
@@ -352,6 +360,11 @@ def update(
             if fields["status"] == "active" and not row["plan_approved_at"]:
                 raise NoPlan(f"goal {goal_id} has no approved plan, so it cannot start work. Start it to plan it first")
         changed = {k: row[k] for k, v in fields.items() if row[k] != v}
+        if "repos" in changed and "repo_reasons" not in fields:
+            # New repos make the old reasons wrong; a pick that sets both sends both.
+            fields["repo_reasons"] = None
+            if row["repo_reasons"] is not None:
+                changed["repo_reasons"] = row["repo_reasons"]
         if owners.for_sysadmin(row) and (locked := sorted(set(changed) & SYSADMIN_SET)):
             raise GoalError(
                 f"a sysadmin goal's {', '.join(f'`{name}`' for name in locked)} come from the system. Its budget "
@@ -378,7 +391,7 @@ def update(
             if dropped is not None:
                 dropped.extend(r["ref"] for r in cur.fetchall())
         sets = [f"{k} = %s" for k in changed] + ["updated_at = now()"]
-        values = [fields[k] for k in changed]
+        values = [Jsonb(fields[k]) if k == "repo_reasons" and fields[k] is not None else fields[k] for k in changed]
         if "status" in changed and fields["status"] == "active" and row["started_at"] is None:
             sets.append("started_at = now()")
             changed["started_at"] = None
