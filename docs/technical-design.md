@@ -2055,8 +2055,10 @@ Every run on a repo but the security review gets the repo's `AGENTS.md` files in
   A candidate cited in 3 events across 2 tasks becomes a rule (`planner.repo_rule`). The goal with most of the
   evidence pays.
 - The same pass checks the rules Muxxy added when the file changes or a task that proposed rules merges, once a run
-  has read the file since. The model says which rules the file still says. Muxxy keeps those, reworded or not, and
-  removes the rest for good. A task that ends without merging gives its rules back.
+  has read the file since. The model says which rules the file still says. Muxxy keeps those, reworded or not. A kept rule the
+  file no longer says is removed for good. A rule a merged pull request lacks goes back to waiting for the next coding
+  run, and is removed when a second merged pull request in a row lacks it (`planner.repo_rule.misses`). A task that
+  ends without merging gives its rules back.
 
 ### Sandbox rules
 

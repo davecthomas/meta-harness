@@ -267,11 +267,75 @@ async def test_the_file_decides_kept_and_removed(repo, goal_id):
 
     await lessons.check_kept(tasks, model)
 
-    assert [r[:2] for r in _rules(repo)] == [("Run make check.", "kept"), ("Never edit VERSION.", "removed")]
+    assert [r[:2] for r in _rules(repo)] == [("Run make check.", "kept"), ("Never edit VERSION.", "rule")]
     ours = [prompt for prompt in asked if "Always run `make check` first." in prompt]
     assert len(ours) == 1
     await lessons.check_kept(tasks, model)
     assert len([prompt for prompt in asked if "Always run `make check` first." in prompt]) == 1, "unchanged: no call"
+
+
+def _misses(repo: str) -> list[int]:
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT misses FROM planner.repo_rule WHERE repo = %s AND origin = 'learned' ORDER BY id", (repo,)
+        ).fetchall()
+    return [r[0] for r in rows]
+
+
+@pytest.mark.db
+async def test_a_rule_a_merged_pull_request_lacks_waits_and_is_removed_at_the_second_miss(repo, goal_id):
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO planner.repo_rule (repo, text, status, proposed_task, goal_id) "
+            "VALUES (%s, 'Run make check.', 'proposed', 't-9', %s)",
+            (repo, goal_id),
+        )
+    merged_at = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
+    tasks = Tasks(
+        {"t-9": {"status": "closed", "updated_at": merged_at}, "t-10": {"status": "closed", "updated_at": merged_at}}
+    )
+    lessons.seen(repo, "b2", "# Rules")
+    await lessons.check_kept(tasks, Model({"said": []}))
+    assert _rules(repo)[0][1::3] == ("rule", None), "it waits for the next coding run"
+    assert _misses(repo) == [1]
+    waiting = [r["id"] for r in lessons.seen(repo, "b3", "# Rules") if r["id"] in _ids(repo)]
+    assert lessons.take(repo, "t-10", waiting)[0]["text"] == "Run make check.", "the next run is asked again"
+    lessons.seen(repo, "b4", "# Rules")
+    await lessons.check_kept(tasks, Model({"said": []}))
+    assert _rules(repo)[0][1] == "removed"
+    assert _misses(repo) == [2]
+
+
+@pytest.mark.db
+async def test_a_rule_a_merged_pull_request_has_is_kept_and_its_misses_reset(repo, goal_id):
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO planner.repo_rule (repo, text, status, proposed_task, goal_id, misses) "
+            "VALUES (%s, 'Run make check.', 'proposed', 't-9', %s, 1)",
+            (repo, goal_id),
+        )
+    merged_at = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
+    lessons.seen(repo, "b2", "- Run make check.")
+    ids = _ids(repo)
+
+    async def model(asking: work.Work, system: str, prompt: str, schema: dict) -> dict:
+        return {"said": [ids[0]] if "- Run make check." in prompt.text else []}
+
+    await lessons.check_kept(Tasks({"t-9": {"status": "closed", "updated_at": merged_at}}), model)
+    assert _rules(repo)[0][1] == "kept"
+    assert _misses(repo) == [0]
+
+
+@pytest.mark.db
+async def test_a_kept_rule_that_leaves_the_file_is_removed(repo, goal_id):
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO planner.repo_rule (repo, text, status, goal_id) VALUES (%s, 'Run make check.', 'kept', %s)",
+            (repo, goal_id),
+        )
+    lessons.seen(repo, "b2", "# Rules")
+    await lessons.check_kept(Tasks({}), Model({"said": []}))
+    assert _rules(repo)[0][1] == "removed"
 
 
 @pytest.mark.db
