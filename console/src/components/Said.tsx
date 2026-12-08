@@ -9,32 +9,57 @@ import { IssueLink, PrLink } from "./ui";
 // (said.py `served`), with the text as written one click away. The one place a page draws server text about the
 // state of work: docs/specs/what-muxxy-says.md, and the console's test of new cases (saidRules.test.ts).
 export function Said({ served, raw, inline = false }: { served?: Partial<Served> | null; raw?: string | null; inline?: boolean }) {
-  const written = (served?.raw ?? raw ?? "").trim();
-  // A record from before the server sent a sentence is cleaned here, inside Said only.
-  const text = local(served?.wordings || served?.voices ? sayServed(served) : say(written), served?.until);
+  const { text, refs, cause, rest } = chosen(served, raw);
   if (!text) return null;
   // Inside a sentence the page draws the fold once, after its paragraph (SaidDetails).
-  const drawn = withRefs(text, served?.refs);
+  const drawn = withRefs(text, refs);
   if (inline) return <>{drawn}</>;
   return (
     <>
       <Text size="sm" span>{drawn}</Text>
-      <Fold served={served} written={written} text={text} />
+      <Fold served={served} cause={cause} rest={rest} />
     </>
   );
 }
 
-// What sits under Details for a sentence: the full sentences where the page drew one (Assertive and YOLO), at the
-// reader's voice, then the text as written, each only when it says more than what is already drawn.
-function Fold({ served, written, text }: { served?: Partial<Served> | null; written: string; text: string }) {
+// The words with case, punctuation, refs and spacing taken out, to tell whether one sentence holds another.
+function plain(text: string, refs?: Ref[]): string {
+  let out = text;
+  for (const r of refs ?? []) if (r.label) out = out.split(r.label).join(" ");
+  return out.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+// What Said and SaidDetails both draw: the one sentence shown, and what is left for the fold. A fuller sentence that
+// holds the shown one takes its place, so the two never repeat each other. Raw text Muxxy wrote is left out once a
+// sentence came from it; a record with no mark keeps the raw text unless it matches what is drawn.
+function chosen(served?: Partial<Served> | null, raw?: string | null): { text: string; refs?: Ref[]; cause: string; rest: string } {
+  const written = (served?.raw ?? raw ?? "").trim();
+  // A record from before the server sent a sentence is cleaned here, inside Said only.
+  let text = local(served?.wordings || served?.voices ? sayServed(served) : say(written), served?.until);
+  let refs = served?.refs;
+  let cause = "";
   const full = served?.details ? local(sayServed(served.details), served?.until) : "";
-  const cause = full && full !== text ? full : "";
-  const raw = written && written !== text && written !== cause ? written : "";
-  if (!cause && !raw) return null;
+  if (text && full) {
+    const shown = plain(text, refs);
+    const wide = plain(full, served?.details?.refs);
+    if (shown && wide.includes(shown)) {
+      text = full;
+      refs = served?.details?.refs;
+    } else if (wide !== shown) cause = full;
+  } else if (full) cause = full;
+  const mine = served?.raw_by === "muxxy" && !!text;
+  const rest = written && !mine && written !== text && written !== cause ? written : "";
+  return { text, refs, cause, rest };
+}
+
+// What sits under Details for a sentence: the full sentence where it says more than what is drawn, then the text
+// as written, each only when it says more than what is already drawn.
+function Fold({ served, cause, rest }: { served?: Partial<Served> | null; cause: string; rest: string }) {
+  if (!cause && !rest) return null;
   return (
     <Details>
       {cause && <Text size="sm" component="div" data-testid="said-full">{withRefs(cause, served?.details?.refs)}</Text>}
-      {raw}
+      {rest}
     </Details>
   );
 }
@@ -84,9 +109,8 @@ function local(text: string, until?: string | null): string {
 
 // The fold for a sentence drawn inline: the text as written, when it says more than the sentence.
 export function SaidDetails({ served, raw }: { served?: Partial<Served> | null; raw?: string | null }) {
-  const written = (served?.raw ?? raw ?? "").trim();
-  const text = local(served?.wordings || served?.voices ? sayServed(served) : say(written), served?.until);
-  return <Fold served={served} written={written} text={text} />;
+  const { cause, rest } = chosen(served, raw);
+  return <Fold served={served} cause={cause} rest={rest} />;
 }
 
 // The one fold for text as written: a recorded reason, a model's id, an error's message. Closed until opened.

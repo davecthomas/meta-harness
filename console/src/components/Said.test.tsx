@@ -5,7 +5,8 @@ import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { expect, test } from "vitest";
 import { theme } from "../theme";
-import { Said } from "./Said";
+import { saysOnce } from "../saysOnce";
+import { Said, SaidDetails } from "./Said";
 
 const show = (node: React.ReactNode) => render(<MantineProvider theme={theme}><MemoryRouter>{node}</MemoryRouter></MantineProvider>);
 
@@ -42,10 +43,45 @@ test("a short name is a link only where it stands as a word of its own", () => {
   expect(line.innerHTML.indexOf("Hinting")).toBeLessThan(line.innerHTML.indexOf("<a"));
 });
 
-test("at Assertive and YOLO the full sentences sit under Details, at the reader's voice", () => {
+const full = (extra: object) => ({
+  raw: "", wordings: { "casual.low": "Muxxy waits for its checks." },
+  details: { text: "", wordings: { "casual.low": "Pull request #1213 is open. Muxxy waits for its checks." },
+    refs: [{ type: "pull_request", label: "#1213", address: "https://github.com/o/r/pull/1213" }] },
+  ...extra,
+}) as never;
+
+test("a fuller details sentence that holds the shown one is drawn once, with its refs as links", () => {
+  show(<div data-testid="line"><Said served={full({ raw: "Pull request #1213 is open. Muxxy waits for its checks.", raw_by: "muxxy" })} /></div>);
+  const container = screen.getByTestId("line");
+  expect(container.textContent).toBe("Pull request #1213 is open. Muxxy waits for its checks.");
+  expect(screen.getByRole("link", { name: "#1213" }).getAttribute("href")).toBe("https://github.com/o/r/pull/1213");
+  expect(screen.queryByTestId("said-details")).toBeNull();
+  saysOnce(container);
+});
+
+test("Said inline and SaidDetails agree on the sentence", () => {
+  show(<div data-testid="line"><Said inline served={full({})} /><SaidDetails served={full({})} /></div>);
+  const container = screen.getByTestId("line");
+  expect(container.textContent).toBe("Pull request #1213 is open. Muxxy waits for its checks.");
+});
+
+test("a raw Muxxy wrote is not shown, and one an outside system wrote is", () => {
+  const { unmount } = show(<div data-testid="line"><Said served={full({ raw: "checks pending: 3 of 5", raw_by: "muxxy" })} /></div>);
+  expect(screen.getByTestId("line").textContent).not.toContain("checks pending");
+  unmount();
+  show(<Said served={full({ raw: "HTTP 502 from the host", raw_by: "outside" })} />);
+  expect(screen.getByTestId("said-details").textContent).toContain("HTTP 502 from the host");
+});
+
+test("a value with no mark keeps the raw text under Details", () => {
+  show(<Said served={full({ raw: "checks pending: 3 of 5" })} />);
+  expect(screen.getByTestId("said-details").textContent).toContain("checks pending: 3 of 5");
+});
+
+test("a details sentence that adds other words stays under Details", () => {
   show(<Said served={{
     raw: "", wordings: { "casual.low": "Muxxy merges it once its checks pass." },
-    details: { text: "", wordings: { "casual.low": "The review found nothing to fix. Muxxy merges it once its checks pass." } },
+    details: { text: "", wordings: { "casual.low": "The review found nothing to fix." } },
   } as never} />);
-  expect(screen.getByTestId("said-full").textContent).toBe("The review found nothing to fix. Muxxy merges it once its checks pass.");
+  expect(screen.getByTestId("said-full").textContent).toBe("The review found nothing to fix.");
 });
