@@ -303,6 +303,6 @@ def _current(signature: str) -> str:
 
 def _gone(signature: str) -> str:
     return (
-        f"there is no problem {signature}: it went quiet for a week and was forgotten. Read the Health page again "
-        "for the problems there are now"
+        f"there is no problem {signature}: it did not happen for a week, so Muxxy dropped it. Read the Health page "
+        "again for the problems there are now"
     )

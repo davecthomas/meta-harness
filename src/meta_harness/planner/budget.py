@@ -108,7 +108,7 @@ def resume_to(spent: Decimal, finished_costs: list[Decimal], issues_left: int, d
         basis = f"its {len(finished_costs)} finished tasks cost ${each} each on average"
     else:
         each = Decimal(default_task_usd).quantize(CENT)
-        basis = f"none of its tasks has finished, so each is taken at the default task limit, ${each}"
+        basis = f"none of its tasks has finished, so Muxxy counts each at the default task limit, ${each}"
     budget = (spent + each * issues_left).to_integral_value(rounding=ROUND_CEILING)
     if budget <= spent:
         # A whole-dollar spend with no issue left: the budget must still be above what is spent.

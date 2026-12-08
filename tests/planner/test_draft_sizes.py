@@ -255,7 +255,7 @@ def test_while_muxxy_sizes_an_ended_runs_tasks_the_plan_says_how_many_it_has_siz
 
     shown = _ends(client, events, tasks, goal, [draft("store"), draft("api", ("store",))])
     deadline = time.monotonic() + 10
-    while shown["decision"]["says"] != "The plan is written. Muxxy has sized 1 of its 2 tasks.":
+    while shown["decision"]["says"] != "The plan is written. Muxxy has checked the size of 1 of its 2 tasks.":
         assert time.monotonic() < deadline, shown["decision"]["says"]
         time.sleep(0.02)
         shown = client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR).json()

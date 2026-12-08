@@ -267,7 +267,7 @@ def test_canceling_a_goal_closes_the_open_issues_its_plan_created_when_asked(wor
     assert canceled.json()["issues"] == {"closed": made, "errors": []}
     assert closed == made and epic not in closed, "the two tasks, and not the epic the goal did not plan as a task"
     notes = [body for ref, body in tracker.comments if ref in made]
-    assert len(notes) == 2 and all("the goal this issue was created for was canceled by dave" in str(n) for n in notes)
+    assert len(notes) == 2 and all("dave canceled the goal this issue was created for" in str(n) for n in notes)
     shown = client.get(f"/v1/goals/{goal['id']}/issues", headers=OPERATOR).json()["issues"]
     assert {i["ref"]: i["state"] for i in shown if i["ref"] in made} == {ref: "closed" for ref in made}
 

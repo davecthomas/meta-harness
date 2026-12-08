@@ -27,10 +27,10 @@ from meta_harness.tasks.client import TaskApiError
 # The moves this action takes, and what each does in a few words. Any other first move is the operator's own.
 STEPS = {
     "merge": "merges its pull request",
-    "resolve_and_merge": "resolves its conflict with the base, then merges",
+    "resolve_and_merge": "resolves its conflict with the default branch, then merges",
     "retry_stronger": "retries it with a stronger model",
     "retry": "retries it",
-    "start_over": "starts it over on the current base",
+    "start_over": "starts it over from the current default branch",
 }
 RAISE = "raise"
 END_HOLD = "end_hold"

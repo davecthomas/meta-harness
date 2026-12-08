@@ -10,7 +10,7 @@ afterEach(() => vi.unstubAllGlobals());
 const PLAN = {
   moves: [
     { task_id: "t-1", name: "Split child parent", step: "merge", does: "merges its pull request" },
-    { task_id: "t-2", name: "Planner goals report", step: "start_over", does: "starts it over on the current base" },
+    { task_id: "t-2", name: "Planner goals report", step: "start_over", does: "starts it over from the current default branch" },
   ],
   left: [{ task_id: "t-3", name: "Deploy check", why: "its pull request needs something only a person gives on the code host" }],
 };
@@ -43,7 +43,7 @@ test("one button names every stuck task's step before anything runs, and the one
   expect(asked.filter((a) => a.method === "POST")).toEqual([]);
   const steps = (await screen.findByTestId("unstick-steps")).textContent;
   expect(steps).toContain("Split child parent: merges its pull request");
-  expect(steps).toContain("Planner goals report: starts it over on the current base");
+  expect(steps).toContain("Planner goals report: starts it over from the current default branch");
   expect(screen.getByTestId("unstick-left").textContent).toContain("Deploy check: Its pull request needs something only a person gives");
 });
 

@@ -128,7 +128,7 @@ def marked_parts(sized: dict | None) -> dict[str, str]:
     sized = sized or {}
     missing = [str(m) for m in sized.get("missing") or []]
     doubted = {
-        str(d.get("part")): str(d.get("reason") or "").strip() or "the sizing doubts it"
+        str(d.get("part")): str(d.get("reason") or "").strip() or "Muxxy's size check doubts it"
         for d in sized.get("doubts") or []
         if d.get("part")
     }
@@ -451,7 +451,7 @@ def register(
         except Exception as err:  # noqa: BLE001 - the sections are written; the old sizing stays, saying so
             # Most often the tracker read or the sizer's model call failed.
             log.warning("could not size %s again after its fix: %s", ref, err, extra={"problem": "outside"})
-            return None, f"the sections were added, but the issue could not be sized again: {err}"
+            return None, f"the sections were added, but Muxxy could not check the issue's size again: {err}"
         if sized is None:
             return None, None
         record = {
@@ -475,7 +475,10 @@ def register(
                 )
 
         if not await asyncio.to_thread(save):
-            return None, "the sections were added, but the goal no longer holds the issue, so its sizing was kept"
+            return (
+                None,
+                "the sections were added, but the issue is no longer in the goal, so its earlier size check stays",
+            )
         events.emit(
             "issue_sized",
             {

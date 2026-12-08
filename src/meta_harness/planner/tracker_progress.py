@@ -107,7 +107,7 @@ def told_for(task: dict, before: str | None = None) -> Told | None:
         started = Told(
             "in_progress",
             IN_PROGRESS,
-            f"The meta-harness started work on this issue (task {task['id']}).{_where(task)}",
+            f"Muxxy started work on this issue (task {task['id']}).{_where(task)}",
         )
         if not before or before in ("failed", "canceled"):
             return started
@@ -116,7 +116,7 @@ def told_for(task: dict, before: str | None = None) -> Told | None:
         # a new pull request, and a merge under way, leave the issue where it is.
         if pr_url and before.startswith("in_review:") and task.get("resume") != "merge":
             return Told(
-                f"in_progress:{pr_url}", IN_PROGRESS, f"Work is going on again on the pull request.{_where(task)}"
+                f"in_progress:{pr_url}", IN_PROGRESS, f"Muxxy is working on the pull request again.{_where(task)}"
             )
         # A pull request the issue was not told of opened: its own, or a new one after the task started over.
         if pr_url and pr_url not in before:

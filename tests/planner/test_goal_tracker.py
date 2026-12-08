@@ -323,7 +323,7 @@ def test_a_jira_issue_is_told_how_its_task_goes_once_per_change_and_done_closes_
     assert (said["kind"], said["goal"], said["task"]) == ("comment", goal["id"], task["id"]), "it names its task"
     assert _unsigned(jira.told) == [
         ("status", ref, "in_progress"),
-        ("comment", ref, f"The meta-harness started work on this issue (task {task['id']})."),
+        ("comment", ref, f"Muxxy started work on this issue (task {task['id']})."),
     ]
     assert sweep()["told"] == [] and len(jira.told) == 2, "nothing new, nothing written"
 
@@ -550,8 +550,8 @@ def test_an_issue_that_is_not_started_is_told_why_in_its_tracker_once_for_each_r
 
     assert first["replied"] == [ref] and again["replied"] == []
     [(_, _, said)] = [told for told in jira.told if told[0] == "comment" and told[1] == ref]
-    assert said.startswith("The meta-harness has not started work on this issue: it names none of the goal's repos")
-    assert "add a line `Repo: <owner/name>`" in said and "its goal's page in the meta-harness console" in said
+    assert said.startswith("Muxxy has not started work on this issue: it names none of the goal's repos")
+    assert "add a line `Repo: <owner/name>`" in said and "its goal's page in Muxxy" in said
 
 
 def test_a_specification_is_an_issue_of_the_goals_own_project_and_no_other_is_read(world):

@@ -1302,7 +1302,8 @@ def create_app(
             for repo in goal["repos"]:
                 if repo.lower() not in kept:
                     reasons.append(
-                        f"{repo} is named by open goal {goal['id']} ({goal.get('title') or goal['statement'][:60]})"
+                        f"open goal {goal['id']} ({goal.get('title') or goal['statement'][:60]}) works in {repo}: "
+                        "keep the repo until that goal ends"
                     )
         return reasons
 

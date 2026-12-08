@@ -40,15 +40,15 @@ def reason(who: str, status: str = "canceled", duplicate_of: str | None = None) 
     what became of the goal, which a met goal's issue must not be told was canceled."""
     if duplicate_of:
         return (
-            f"Closed as a duplicate of {duplicate_of}: that issue is the same work, from the same goal, and its "
-            "work is the one the goal kept."
+            f"Closed as a duplicate of {duplicate_of}: it is the same work from the same goal, and the goal kept "
+            "that one."
         )
     if status == "met":
         return (
             "Closed as not planned: the goal this issue was created for was met without it, and "
             f"{who} closed what it left open."
         )
-    return f"Closed as not planned: the goal this issue was created for was canceled by {who}."
+    return f"Closed as not planned: {who} canceled the goal this issue was created for."
 
 
 # A goal whose work is over: its issues are no longer waiting for a task of its own.
@@ -123,7 +123,7 @@ def left_why(link: dict, links: list[dict]) -> tuple[dict[str, Any], str | None]
             return said.fixed("Muxxy set its task aside, and the goal went on without it.", aside), None
         return said.fixed("Muxxy set it aside before any task took it, and the goal went on without it.", aside), CLOSE
     if held := link.get("held_reason") or link.get("refused_reason"):
-        return said.fixed("It was held, and no task started on it.", held), None
+        return said.fixed("It was waiting on something, so no task started on it.", held), None
     if link.get("task_id"):
         return said.fixed("Its task did not finish before the goal ended."), None
     return said.fixed("The goal ended before a task started on it."), None

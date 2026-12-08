@@ -55,8 +55,6 @@ TRAILER_KEY = re.compile(r"\bMeta-Harness-(?:Goal|Task|Run|Model|Round|By|Versio
 ALLOWED_STRINGS: list[tuple[str, str, str]] = [
     # Text written to GitHub or Jira through outbound.prepare. A later spec renames it: it is read there
     # under the old name today.
-    ("src/meta_harness/planner/tracker_progress.py", "The meta-harness started work", "an issue comment"),
-    ("src/meta_harness/planner/tracker_replies.py", "The meta-harness has not started", "an issue comment"),
     ("src/meta_harness/run_service/pr_summary.py", "Summary written by the meta-harness", "a summary heading"),
     ("src/meta_harness/run_service/pr_summary.py", "The run ended without a usable summary", "a summary note"),
     # A label's description, written to GitHub with the label. The later spec renames it with the rest.

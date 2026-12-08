@@ -195,7 +195,7 @@ def test_a_fix_that_worked_is_forgotten_so_a_later_failure_is_fixed_too(world, m
     _base("c2", state="healthy")
     _, errors = _look(goal, tracker, events, tasks)
     assert base_fix.row_of(REPO) is None
-    assert [e for e in errors if "could not be said: no answer" in e]
+    assert [e for e in errors if "could not comment on whether its fix is confirmed: no answer" in e]
 
     _base("c3", goal_id=goal["id"])
     assert len(_look(goal, tracker, events, tasks)[0]) == 1 and len(tracker.created) == 2

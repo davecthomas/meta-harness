@@ -46,8 +46,8 @@ KEEP_SOUND = "keep_sound"
 STOPS = {
     "raise_budget": "YOLO stopped at the budget: only you can raise it.",
     "fix_findings": (
-        f"YOLO stopped: the planner tried {MAX_TRIES} times to fix the plan. The serious problems still open "
-        "leave no part of it to go on with."
+        f"YOLO stopped: the planner tried {MAX_TRIES} times to fix the plan. Every part of it still has a "
+        "serious problem or waits on one."
     ),
     "replan": f"YOLO stopped: after {MAX_TRIES} planning runs this plan still cannot be approved.",
     "review_plan": "YOLO stopped: this plan needs you.",
@@ -63,7 +63,7 @@ DOING = {
     "fix_findings": "Muxxy is fixing the plan's serious problems.",
     "replan": "Muxxy is planning again.",
     "review_plan": "Muxxy is reviewing the plan.",
-    KEEP_SOUND: "Muxxy is going on with the plan's sound part.",
+    KEEP_SOUND: "Muxxy is going on with the part of the plan that has no serious problem.",
 }
 NOT_STARTED = "Muxxy did not take this step within 2 minutes, so it is up to you now."
 COULD_NOT = "Muxxy could not take this step, so it is up to you now."
