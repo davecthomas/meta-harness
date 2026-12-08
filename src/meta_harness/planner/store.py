@@ -49,7 +49,7 @@ GOAL_COLUMNS = (
     "status, created_at, updated_at, started_at, closed_at, title, max_parallel, plan_task_id, plan_approved_at, "
     "budget_mode, budget_overage_percent, spent_usd, budget_reached_usd, budget_resume_to, strict_issues, tracker, "
     "tracker_settings, planned, provenance, autonomy, plan_base_version, adversarial_review, acts_as, owner, "
-    "create_epic, epic_ref, source, plan_only, audience, repo_reasons"
+    "create_epic, epic_ref, source, plan_only, audience, repo_reasons, start_after, start_after_refs"
 )
 # How much is done for a goal's tasks without asking. ask: the Task Manager asks before each of its own
 # actions. standard: it takes the clear next steps itself, and a clean pull request waits for the operator.
@@ -147,6 +147,10 @@ class NewGoal:
     # Who the goal is for. None: its owner. "sysadmin": a sysadmin goal, which only a sysadmin sees (owners.py).
     # Only Muxxy's own code sets it (health/goals.py): no route takes it from a person.
     audience: str | None = None
+    # The goals this goal waits for. Set: it is created paused and never started, until they end.
+    start_after: list[str] | None = None
+    # The picked issues, as (ref, repo), that an awaited goal holds. Claimed once that goal ends.
+    start_after_refs: list[tuple[str, str]] | None = None
 
 
 def check_budget(mode: str | None, overage_percent: int | None, max_usd: Any = None) -> None:
@@ -182,17 +186,25 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
     if goal.audience not in (None, owners.SYSADMIN):
         raise Invalid(f"audience {goal.audience!r} is not {owners.SYSADMIN!r}; leave it out for a person's goal")
     check_budget(goal.budget_mode, goal.budget_overage_percent, goal.max_usd)
+    goal_id = new_goal_id()
+    waits_for = goal.start_after or None
+    if waits_for and goal_id in waits_for:
+        raise Invalid("a goal cannot start after itself")
+    if waits_for and len(set(waits_for)) != len(waits_for):
+        raise Invalid("start_after names a goal more than once")
+    start = goal.start and not waits_for
     # Every goal is planned before any of its work: a started one begins in planning (docs/specs/no-plan-no-start.md).
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             f"INSERT INTO planner.goal (id, created_by, statement, repos, label, modality, modality_source, "
             f"auto_merge, max_usd, priority, status, started_at, title, max_parallel, budget_mode, "
             f"budget_overage_percent, strict_issues, tracker, tracker_settings, planned, provenance, owner, "
-            f"create_epic, source, plan_only, audience) VALUES (%s, %s, %s, %s, %s, %s, 'operator', %s, %s, %s, "
-            f"%s, CASE WHEN %s THEN now() END, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            f"create_epic, source, plan_only, audience, start_after, start_after_refs) VALUES (%s, %s, %s, %s, %s, %s, "
+            f"'operator', %s, %s, %s, %s, CASE WHEN %s THEN now() END, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
+            f"%s, %s, %s, %s, %s) "
             f"RETURNING {GOAL_COLUMNS}",
             (
-                new_goal_id(),
+                goal_id,
                 created_by,
                 goal.statement,
                 goal.repos,
@@ -201,7 +213,7 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
                 goal.auto_merge,
                 goal.max_usd,
                 goal.priority,
-                "planning" if goal.start else "paused",
+                "planning" if start else "paused",
                 False,
                 goal.title,
                 goal.max_parallel,
@@ -218,6 +230,10 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
                 goal.source,
                 goal.plan_only,
                 goal.audience,
+                waits_for,
+                Jsonb([{"ref": ref, "repo": repo} for ref, repo in goal.start_after_refs])
+                if goal.start_after_refs
+                else None,
             ),
         )
         return _goal(cur.fetchone())
@@ -330,12 +346,18 @@ def update(
         "autonomy",
         "plan_only",
         "repo_reasons",
+        "start_after",
+        "start_after_refs",
     }
     if set(fields) - allowed:
         raise GoalError(f"a goal update takes only {sorted(allowed)}")
     if "autonomy" in fields and fields["autonomy"] not in AUTONOMY:
         raise GoalError(f"autonomy {fields['autonomy']!r} is not one of {', '.join(AUTONOMY)}")
     check_budget(fields.get("budget_mode"), fields.get("budget_overage_percent"), fields.get("max_usd"))
+    if fields.get("start_after_refs") is not None:
+        fields["start_after_refs"] = [(ref, repo) for ref, repo in fields["start_after_refs"]]
+    if "start_after" in fields:
+        fields["start_after"] = fields["start_after"] or None
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute(f"SELECT {GOAL_COLUMNS} FROM planner.goal WHERE id = %s FOR UPDATE", (goal_id,))
         row = cur.fetchone()
@@ -359,7 +381,8 @@ def update(
                 raise GoalError(f"a {row['status']} goal cannot become {fields['status']}")
             if fields["status"] == "active" and not row["plan_approved_at"]:
                 raise NoPlan(f"goal {goal_id} has no approved plan, so it cannot start work. Start it to plan it first")
-        changed = {k: row[k] for k, v in fields.items() if row[k] != v}
+        # A null column reads as [], so clearing an empty one changes nothing.
+        changed = {k: row[k] for k, v in fields.items() if row[k] != (v if v is not None or k not in LISTS else [])}
         if "repos" in changed and "repo_reasons" not in fields:
             # New repos make the old reasons wrong; a pick that sets both sends both.
             fields["repo_reasons"] = None
@@ -391,7 +414,7 @@ def update(
             if dropped is not None:
                 dropped.extend(r["ref"] for r in cur.fetchall())
         sets = [f"{k} = %s" for k in changed] + ["updated_at = now()"]
-        values = [Jsonb(fields[k]) if k == "repo_reasons" and fields[k] is not None else fields[k] for k in changed]
+        values = [_stored(k, fields[k]) for k in changed]
         if "status" in changed and fields["status"] == "active" and row["started_at"] is None:
             sets.append("started_at = now()")
             changed["started_at"] = None
@@ -1047,7 +1070,23 @@ def autonomy_of(row: dict) -> str:
     return row.get("autonomy") or ("full" if row.get("auto_merge") else "standard")
 
 
+LISTS = ("start_after", "start_after_refs")
+
+
+def _stored(column: str, value: Any) -> Any:
+    """A goal field as its column holds it: repo_reasons and the start-after pairs are JSON."""
+    if value is None:
+        return None
+    if column == "repo_reasons":
+        return Jsonb(value)
+    if column == "start_after_refs":
+        return Jsonb([{"ref": ref, "repo": repo} for ref, repo in value])
+    return value
+
+
 def _goal(row: dict) -> dict:
+    row["start_after"] = list(row["start_after"] or [])
+    row["start_after_refs"] = [(p["ref"], p["repo"]) for p in row["start_after_refs"] or []]
     row["autonomy"] = autonomy_of(row)
     for key in ("created_at", "updated_at", "started_at", "closed_at", "plan_approved_at"):
         row[key] = row[key].isoformat() if row[key] else None
