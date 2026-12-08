@@ -1,0 +1,12 @@
+--- AGENTS.md ---
+# Guide
+
+Run $ tests.
+--- end ---
+Rules:
+[
+ {
+  "id": "r1",
+  "rule": "Run ruff."
+ }
+]

@@ -13,7 +13,7 @@ nothing about work that has begun.
 import logging
 from typing import Any
 
-from meta_harness import db
+from meta_harness import db, goal_repos
 from meta_harness.events.client import stable_event_id
 from meta_harness.planner import store, yolo
 from meta_harness.planner.tracker import acceptance_checks, issue_paths
@@ -68,7 +68,7 @@ def record(goal: dict[str, Any], issues: list[Issue]) -> list[dict[str, Any]]:
             if link and link["goal_id"] != goal["id"]:
                 continue
             if not link:
-                repo = issue.repo or goal["repos"][0]
+                repo = goal_repos.item_repo(goal["repos"], issue.repo)
                 title, labels = issue.title[:300], list(dict.fromkeys(issue.labels))
                 store.save_link(conn, issue.ref, goal["id"], repo, "open", issue.depends_on, None, None, title, labels)
             store.set_link_status(conn, issue.ref, goal["id"], issue.status, issue.awaits_status)

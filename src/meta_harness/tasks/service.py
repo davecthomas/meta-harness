@@ -29,7 +29,8 @@ from pydantic import BaseModel, Field
 
 from meta_harness import inbound
 from meta_harness import said, shown
-from meta_harness import auth, budget_request, db, local_repos, owners
+from meta_harness import auth, budget_request, db, local_repos, owners, prompts
+from meta_harness import code_hosts
 from meta_harness.scheduler import holds
 from meta_harness.supervisor import moves, standing
 from meta_harness.tasks import leaderboard, performance, reviewers, reviews, spend, store, workflow_changes
@@ -56,6 +57,8 @@ class TaskIn(BaseModel):
     max_tier: str | None = None
     max_usd: Decimal | None = Field(default=None, gt=0)
     pin: str | None = None
+    # The repos its runs read besides their own, cloned read-only at /repos/<owner>/<name>.
+    reads: list[str] = Field(default_factory=list)
 
 
 # A task left with its pull request open and no workflow watching it; an operator clears it.
@@ -263,6 +266,8 @@ def create_app(
     if not callers and not services:
         raise RuntimeError("set MH_TASK_API_KEYS or MH_SERVICE_KEYS: the Task API refuses to run without keys")
     local_repos.check_settings()
+    # The supervisor runs here, and asks a model with a prompt from config/prompts.
+    prompts.check_settings()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -353,19 +358,32 @@ def create_app(
     @app.post("/v1/tasks", status_code=201)
     def submit(body: TaskIn, response: Response, who: Caller = Depends(caller)) -> dict:
         within_ceiling(body.max_usd)
-        # The run service clones and pushes to a local repo on its host, so only a vouched-for path is taken.
-        if local_repos.is_local(body.repo) and not local_repos.allowed(body.repo):
-            raise errors.YoursToFix(local_repos.refusal(body.repo))
+        # The run service clones and pushes to a local repo on its host, so only a vouched-for path is taken. A
+        # repo the task reads is cloned the same way, under the same rules.
+        for name in [body.repo, *body.reads]:
+            if local_repos.is_local(name) and not local_repos.allowed(name):
+                raise errors.YoursToFix(local_repos.refusal(name))
+        # Each read is cloned at /repos/<its checkout name>, so a name must be a repo's, and two must not share one.
+        where: dict[str, str] = {}
+        for read in body.reads:
+            name = code_hosts.checkout_name(read)
+            if name is None:
+                raise errors.YoursToFix(
+                    f"{read!r} is not a repo to read. Name it as owner/name, or as the path of a local bare repo"
+                )
+            if (other := where.setdefault(name.lower(), read)) != read:
+                raise errors.YoursToFix(f"{other} and {read} would be read in the same folder: name one of them")
         if not who.service:
             # A caller's key is not the planner's. It names a repo only from the registry, the deployment's own
             # list of where it works, and it puts no task into a goal: a goal's budget and limits are its own.
             from meta_harness.planner import repos
 
-            if not local_repos.is_local(body.repo) and repos.get(body.repo) is None:
-                raise errors.YoursToFix(
-                    f"{body.repo} is not in the repo registry. Add it on the console's Repos page, or name "
-                    "one that is there"
-                )
+            for name in [body.repo, *body.reads]:
+                if not local_repos.is_local(name) and repos.get(name) is None:
+                    raise errors.YoursToFix(
+                        f"{name} is not in the repo registry. Add it on the console's Repos page, or name "
+                        "one that is there"
+                    )
             if body.goal_id:
                 raise errors.YoursToFix(
                     "goal_id is the planner's to set. Leave it out; to add work to a goal, give its issue "

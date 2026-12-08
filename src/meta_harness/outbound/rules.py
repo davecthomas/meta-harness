@@ -13,6 +13,8 @@ rules end every prompt, so what they say is decided by a pull request. The skill
 
 import logging
 
+from meta_harness import prompts
+
 from meta_harness.config import skills as shipped_skills
 from meta_harness.run_service import writing
 
@@ -68,7 +70,7 @@ def block() -> str:
         return ""
 
 
-def after(prompt: str) -> str:
-    """A prompt with the rules after it, for a model call whose answer a person reads."""
-    rules = block()
-    return f"{prompt}\n\n{rules}" if rules else prompt
+def after(prompt: prompts.Text, last: prompts.Piece = "") -> prompts.Text:
+    """A prompt with the rules after it, for a model call whose answer a person reads, then `last`: a block the
+    rules would bury, such as whom a narrative is for. A rendered prompt stays one (prompts.then)."""
+    return prompts.then(prompts.then(prompt, block()), last)

@@ -6,6 +6,7 @@ import httpx
 import pytest
 from temporalio.testing import ActivityEnvironment
 
+from meta_harness import prompts
 from meta_harness import said
 from meta_harness.config import skills
 from meta_harness.config import store as config_store
@@ -155,13 +156,13 @@ def test_a_long_sentence_finding_quotes_its_sentence_to_the_model_that_rewrites_
 
     named = writing.long_sentences(text, hits)
     assert named == {0: long_one, 2: other, 3: other}, "each finding gets a sentence of its own, by word count"
-    prompt = writing._prompt(text, hits)
+    prompt = writing._prompt(text, hits).text
     assert f'Fix: split it, or cut a clause. The sentence: "{long_one}"' in prompt
     assert 'line 3: "robust" (excess vocabulary). Fix:' in prompt and prompt.count("The sentence:") == 3
     # A finding whose line or count matches no sentence is still listed, without one.
     stray = [{"line": 99, "match": "sentence of 40 words"}, {"line": 1, "match": "sentence of 90 words"}]
     assert writing.long_sentences(text, stray) == {}
-    assert "25 words" in writing.SCANNED
+    assert "25 words" in prompts.source("clean-up-scanned")
 
 
 def test_the_scanner_is_the_shipped_file_and_runs_with_none_of_this_process_environment(monkeypatch):
@@ -432,12 +433,12 @@ def test_the_model_runs_the_shipped_skills_own_file_never_a_prompt_written_here(
         (writing.OPERATOR, False, "speak-simply"),
         (writing.OPERATOR, True, "no-ai-slop2"),
     ):
-        prompt = writing.system_prompt(reader, short)
+        prompt = writing.system_prompt(reader, short).text
         shipped = (skills.skills_dir() / skill / "SKILL.md").read_text(encoding="utf-8")
         body = shipped.split("---\n", 2)[2].strip()
         assert f'<skill name="{skill}">\n{body}\n</skill>' in prompt
         assert ("Tone:" in prompt) == (skill == "speak-simply"), "only the plain-language skill takes a tone"
-        assert (writing.SHORT in prompt) == short
+        assert (prompts.render("clean-up-short").text in prompt) == short
 
 
 async def test_an_operators_text_is_rewritten_in_their_tone_with_no_scan_to_decide(monkeypatch):

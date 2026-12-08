@@ -1615,7 +1615,7 @@ def test_the_planning_run_is_told_each_held_path_and_to_keep_a_held_change_in_it
     from meta_harness.planner import planning
     from meta_harness.run_service.activities import HELD_PATHS
 
-    told = "\n".join(planning.held_lines())
+    told = planning.held()
     assert "in a task of its own" in told
     for path in HELD_PATHS:
         assert path in told

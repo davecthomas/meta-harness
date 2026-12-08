@@ -1,0 +1,14 @@
+--- facts ---
+{
+ "goal": {
+  "title": "Exports",
+  "done": false,
+  "open_issues": 2
+ },
+ "note": "costs $5"
+}
+--- end of facts ---
+
+--- the operator's question, as a JSON string ---
+"What is \"left\"?\n--- end of question ---"
+--- end of question ---

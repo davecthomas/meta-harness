@@ -1,0 +1,3 @@
+${findings}${candidates}--- text ---
+$text
+--- end of text ---

@@ -1,0 +1,10 @@
+Draft these parts of the issue:
+${parts}
+--- issue ---
+# $title
+$body
+--- end of issue ---
+
+--- repo ---
+$repo
+--- end of repo ---

@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { useMediaQuery } from "@mantine/hooks";
 import { Anchor, Badge, Box, Button, Group, Paper, SegmentedControl, Stack, Text, Tooltip, UnstyledButton } from "@mantine/core";
 import { StepList, summary } from "./StepList";
@@ -131,7 +132,10 @@ function Picked({ step, events, onOpenRun, onOpenReviews }: { step: Step; events
         <Text size="sm" fw={600}>{step.title}</Text>
         {step.runId && <Button size="compact-xs" variant="light" onClick={() => onOpenRun(step.runId!)}>Open its terminal</Button>}
         {step.kind === "review" && <Button size="compact-xs" variant="light" onClick={() => onOpenReviews(step.round)}>Open its review round</Button>}
-        {step.url && <Anchor href={step.url} target="_blank" rel="noreferrer" size="sm">{linkLabel(step)}</Anchor>}
+        {/* A page of the console opens here; a pull request or a release opens on the code host. */}
+        {step.url && (step.url.startsWith("/")
+          ? <Anchor component={Link} to={step.url} size="sm">{linkLabel(step)}</Anchor>
+          : <Anchor href={step.url} target="_blank" rel="noreferrer" size="sm">{linkLabel(step)}</Anchor>)}
       </Group>
       {step.detail && <Text size="sm" c={step.tone === "bad" ? "red" : undefined}><Said raw={step.detail} inline /></Text>}
       {step.notes.map((n, i) => <Text key={i} size="sm">{n}</Text>)}
@@ -150,7 +154,12 @@ export function waitsForChecks(step: Step | undefined): boolean {
 // task waits for the code host's checks, and on a goal's board (compact: one short line, no explanation).
 // checks: how those checks stand, said while the task waits for them.
 export function NowLine({ events, checks, compact }: { events: MhEvent[]; checks?: PullChecks | null; compact?: boolean }) {
-  const step = useMemo(() => steps(events).at(-1), [events]);
+  const step = useMemo(() => {
+    const all = steps(events);
+    const last = all.at(-1);
+    // A planning run's steps end as it records each task: while it runs on, the run is what goes on.
+    return last?.kind === "planning" && last.end ? ([...all].reverse().find((s) => s.runId && !s.end) ?? last) : last;
+  }, [events]);
   const going = !!step && !step.end;
   const now = useNow(going, TICK_MS);
   if (!step || !going) return null;
@@ -215,6 +224,7 @@ export function TaskPath(props: { waits?: { title: string; detail: string; parke
   const now = useNow(going, TICK_MS);
   if (!path.length) return <Text size="sm" c="dimmed">Nothing yet: the task hasn't started. Each step shows here as it happens.</Text>;
   const sum = totals(path, now);
+  const plannerUsd = path.filter((s) => s.kind === "planning").reduce((total, s) => total + (s.usd ?? 0), 0);
   // Each figure is cut to the unit span() shows for the total (seconds, minutes from an hour, hours from a day),
   // so the working and waiting shown add up to the total shown.
   const totalSec = Math.max(0, Math.round(sum.elapsed / 1000));
@@ -244,7 +254,9 @@ export function TaskPath(props: { waits?: { title: string; detail: string; parke
       <Text size="sm" c="dimmed" mb="sm" data-testid="path-totals">
         <Text span fz={28} fw={700} lh={1.1} ff="monospace" c={live ? "blue" : "var(--mantine-color-text)"} mr={4} data-testid="path-elapsed">{span(sum.elapsed)}</Text>{" "}
         from start to {live ? "now" : "end"}: {span(workMs)} working{waitMs ? `, ${span(waitMs)} waiting` : ""}{waitMs && sum.checks ? ` (${span(sum.checks)} for checks)` : ""}
-        {" · "}{sum.runs} run{sum.runs === 1 ? "" : "s"}{sum.rounds ? ` · ${sum.rounds} review round${sum.rounds === 1 ? "" : "s"}` : ""} · {usd(props.usd ?? sum.usd)}
+        {" · "}{sum.runs} run{sum.runs === 1 ? "" : "s"}{sum.rounds ? ` · ${sum.rounds} review round${sum.rounds === 1 ? "" : "s"}` : ""} · {usd(props.usd ?? sum.usd - plannerUsd)}
+        {/* The planner's sizing and writing pass are no run's: their cost is said apart, as their boxes say it. */}
+        {plannerUsd > 0 && ` · ${usd(plannerUsd)} for sizing and the writing pass`}
       </Text>
       <Stack gap={2} mb="sm" data-testid="path-summary">
         {props.system ? <WaitsOnOutside system={props.system} /> : (

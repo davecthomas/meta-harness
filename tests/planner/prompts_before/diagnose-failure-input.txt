@@ -1,0 +1,3 @@
+--- failure ---
+"connection reset by peer while the gateway answered"
+--- end of failure ---

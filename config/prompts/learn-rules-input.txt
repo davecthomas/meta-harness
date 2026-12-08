@@ -1,0 +1,9 @@
+--- the repository's AGENTS.md ---
+$guidance
+--- end ---
+Kept candidates and rules:
+$kept
+Removed by a person, never to say again:
+$removed
+Evidence:
+$evidence

@@ -1,0 +1,5 @@
+You clean up one text that Muxxy, a software service, is about to show or post for people to read. Run the skill below on the text. Skip the skill's report: return only the text as the skill leaves it, whole. $how$short Keep the meaning and every fact. Keep every heading, link, code span, code block, number, file path and name exactly as it is, and keep the Markdown structure. Keep each line that starts with Paths, Depends on, Closes, Fixes or Resolves, and each line under an Acceptance checks heading, exactly as it is. Add nothing: no preface and no closing remark.
+
+<skill name="$skill">
+$skill_text
+</skill>

@@ -19,7 +19,7 @@ from typing import Any
 
 import httpx
 
-from meta_harness import environment, errors, remote, retrying, spend, user_keys
+from meta_harness import environment, errors, prompts, remote, retrying, spend, user_keys
 from meta_harness.work import Work
 
 STRUCTURED = "/v1/structured"
@@ -97,8 +97,8 @@ async def ask(
     work: Work,
     job: str,
     model: str,
-    system: str,
-    prompt: str,
+    system: str | prompts.Prompt,
+    prompt: str | prompts.Prompt,
     schema: dict[str, Any],
     *,
     max_tokens: int,
@@ -116,6 +116,8 @@ async def ask(
     not as the gateway's row in remote.SYSTEMS says. repeat: the call is harmless to
     send again after an answer that may have been acted on. extra: more fields of the gateway's request.
     purpose: what the spend limits count the call as, when a feature has a limit of its own; the job otherwise.
+    system and prompt: text, or a prompt from config/prompts (prompts.render), whose name and digest the call's
+    cost record keeps, so a change in what a call costs or answers can be traced to the prompt's text.
 
     Raises:
         NoPayer: The work named nobody to pay.
@@ -131,8 +133,8 @@ async def ask(
     body = {
         "engine": engine,
         "model": name,
-        "system_prompt": system,
-        "prompt": prompt,
+        "system_prompt": _text(system),
+        "prompt": _text(prompt),
         "response_schema": schema,
         "max_response_tokens": max_tokens,
         **(extra or {}),
@@ -155,12 +157,22 @@ async def ask(
         told = f": {err.detail.rstrip('. ')}" if err.detail else ""
         raise AiError(f"The HTTP Gateway answered {err.status}{told}.") from err
     cost = str(result.get("usd_cost") or "0") if isinstance(result, dict) else "0"
-    spend.record(work, purpose or job, cost, model)
+    spend.record(
+        work,
+        purpose or job,
+        cost,
+        model,
+        [use for p in (system, prompt) if isinstance(p, prompts.Prompt) for use in p.uses],
+    )
     data = result.get("data") if isinstance(result, dict) else None
     if not isinstance(result, dict) or result.get("finish_reason") != "complete" or not isinstance(data, dict):
         finish = result.get("finish_reason") if isinstance(result, dict) else "no answer"
         raise AiError(f"The model did not finish ({finish}).", finish=str(finish or ""))
     return Answer(data=data, model=model, usd=cost, raw=result)
+
+
+def _text(given: str | prompts.Prompt) -> str:
+    return given.text if isinstance(given, prompts.Prompt) else given
 
 
 # The gateway's route for speech to text.

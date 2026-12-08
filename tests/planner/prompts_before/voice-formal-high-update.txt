@@ -1,0 +1,1 @@
+Tone: formal and precise, as in a written report. Complete sentences, no contractions, no praise. Technical detail: full. Name the files, functions, routes and commands that matter, and state each assumption and risk. Length: a headline of under fifteen words and a body of up to five sentences.

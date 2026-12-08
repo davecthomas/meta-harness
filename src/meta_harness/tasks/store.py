@@ -52,7 +52,7 @@ COLUMNS = (
     "acceptance_checks, paths, complexity, max_tier, max_usd, pin, status, status_reason, cancel_requested, owner, "
     "pr_url, head_sha, created_at, updated_at, attempts, waiting_on, retries, resume, review_claimed_by, "
     "status_changed_at, recoveries, spent_carried_usd, drives, name, resume_by, "
-    "stopped_by_switch, restart_retries, reason_kind, reason_facts"
+    "stopped_by_switch, restart_retries, reason_kind, reason_facts, reads"
 )
 # A task's short name: at most this many words and characters, so it fits where an id did.
 NAME_WORDS = 4
@@ -68,6 +68,8 @@ MAX_RESTART_RETRIES = 5
 # The most times the supervisor sends one task back to the queue after finding no workflow behind it. Past
 # it the task fails, for an operator: something ends its workflows, and another try would end the same way.
 MAX_RECOVERIES = 3
+# The most repos a task's runs read besides their own: each is a clone before its sandbox starts.
+MAX_READS = 20
 
 
 class TaskError(errors.NotNow, ValueError):
@@ -105,6 +107,8 @@ class NewTask:
     max_tier: str | None = None
     max_usd: Decimal | None = None
     pin: str | None = None
+    # The repos its runs read besides their own, cloned read-only at /repos/<owner>/<name>.
+    reads: list[str] | None = None
 
 
 def new_task_id() -> str:
@@ -118,6 +122,11 @@ def check(task: NewTask, *, internal: bool) -> None:
         raise Invalid(f"only Muxxy creates {task.task_type} tasks")
     if task.task_type in INTERNAL_TASK_TYPES and not task.parent_task_id:
         raise Invalid(f"a {task.task_type} task needs parent_task_id")
+    if len(task.reads or []) > MAX_READS:
+        raise Invalid(
+            f"a task reads at most {MAX_READS} repos besides its own, and this one names {len(task.reads or [])}: "
+            "name fewer"
+        )
     if task.complexity is not None and task.complexity not in COMPLEXITIES:
         raise Invalid(f"complexity {task.complexity!r} is not one of {sorted(COMPLEXITIES)}")
     # The planner may make a goal's issue with no checks a task: its issue was sized and runs with the gap shown.
@@ -133,8 +142,8 @@ def create(conn: psycopg.Connection, caller: str, task: NewTask, *, internal: bo
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             f"INSERT INTO tasks.task (id, caller, external_ref, repo, task_type, parent_task_id, goal_id, depends_on, "
-            f"priority, title, description, acceptance_checks, paths, complexity, max_tier, max_usd, pin, status) "
-            f"VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            f"priority, title, description, acceptance_checks, paths, complexity, max_tier, max_usd, pin, status, reads) "
+            f"VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
             f"ON CONFLICT (caller, external_ref) DO NOTHING RETURNING {COLUMNS}",
             (
                 new_task_id(),
@@ -155,6 +164,7 @@ def create(conn: psycopg.Connection, caller: str, task: NewTask, *, internal: bo
                 task.max_usd,
                 task.pin,
                 status,
+                task.reads or [],
             ),
         )
         row = cur.fetchone()
@@ -232,7 +242,7 @@ RENEWABLE = ("canceled", "failed")
 
 def renew(conn: psycopg.Connection, task_id: str, task: NewTask, actor: str) -> tuple[dict, str] | None:
     """Make a canceled or failed task over from what its issue says now, and send it back to the queue: its
-    title, description, acceptance checks, paths, goal, repo and priority are the submitted ones, and its size
+    title, description, acceptance checks, paths, goal, repo, reads and priority are the submitted ones, and its size
     and spend limit too when submitted. Returns (task, previous status), or None when the task is not one to
     renew (it is running, waiting on someone, or done).
 
@@ -261,7 +271,7 @@ def renew(conn: psycopg.Connection, task_id: str, task: NewTask, actor: str) -> 
             "cancel_requested = false, stopped_by_switch = false, waiting_on = NULL, updated_at = now(), "
             "status_changed_at = now(), spent_carried_usd = 0, drives = 0, restart_retries = 0, title = %s, description = %s, acceptance_checks = %s, paths = %s, "
             "goal_id = %s, repo = %s, task_type = %s, priority = %s, complexity = coalesce(%s, complexity), "
-            "max_usd = coalesce(%s, max_usd), depends_on = %s "
+            "max_usd = coalesce(%s, max_usd), depends_on = %s, reads = %s "
             f"WHERE id = %s RETURNING {COLUMNS}",
             (
                 status,
@@ -278,6 +288,7 @@ def renew(conn: psycopg.Connection, task_id: str, task: NewTask, actor: str) -> 
                 task.complexity,
                 task.max_usd,
                 task.depends_on or [],
+                task.reads or [],
                 task_id,
             ),
         )

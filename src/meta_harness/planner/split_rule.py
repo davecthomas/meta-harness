@@ -11,6 +11,7 @@ the Settings page shows the number with the rule beside it (GET /v1/me/defaults)
 
 from typing import Any
 
+from meta_harness import prompts
 from meta_harness.config import store as config_store
 
 # How many tasks one issue may become, unless the planning configuration's max_split_parts says.
@@ -19,15 +20,9 @@ DEFAULT_MAX_PARTS = 8
 MOST_PARTS = 20
 KEY = "max_split_parts"
 
-# When work is too large for one task, for every model that sizes or splits it.
-TOO_LARGE = (
-    "Work is too large for one task only when one coding run cannot finish it, or one review cannot check it. "
-    "The same edit repeated across many files is one change, whatever the file count."
-)
-# How an issue's own words on dividing its work are taken: as part of what it asks for.
-ISSUE_SAYS = (
-    "Where an issue says how its work is divided, such as how many tasks or grouped by what, divide it that way."
-)
+# The rule's text, in config/prompts: when work is too large for one task, how many tasks an issue may become,
+# and how an issue's own words on dividing its work are taken.
+PROMPTS = ("split-too-large", "split-at-most", "split-issue-says")
 
 
 def max_parts(config: dict[str, Any] | None = None) -> int:
@@ -51,11 +46,10 @@ def check(config: dict[str, Any]) -> list[str]:
     return []
 
 
-def prompt_lines(parts: int) -> list[str]:
+def prompt_lines(parts: int) -> list[prompts.Prompt]:
     """The rule as a model that plans, sizes or splits work is told it."""
     return [
-        TOO_LARGE,
-        f"Split one issue into at most {parts} tasks. Fewer is better: each task is a pull request with its own "
-        "checks and review. A task of a line or two joins the task beside it.",
-        ISSUE_SAYS,
+        prompts.render("split-too-large"),
+        prompts.render("split-at-most", parts=str(parts)),
+        prompts.render("split-issue-says"),
     ]

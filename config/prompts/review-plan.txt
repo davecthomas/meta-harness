@@ -1,0 +1,16 @@
+$skill
+
+--- goal ---
+$title
+
+$statement
+--- end of goal ---
+
+/workspace holds $repo, read-only. The goal's repositories: $repos.
+
+${spec}The plan you are reviewing, version $version:
+
+--- plan ---
+${drafts}--- end of plan ---
+
+${summary}${gaps}${earlier}

@@ -14,7 +14,7 @@ before it. Only issues the caller may pick are read: a GitHub issue of a repo th
 the goal's project (the tracker's repo_of).
 """
 
-from meta_harness import passes
+from meta_harness import goal_repos, passes
 from meta_harness import errors
 import asyncio
 import logging
@@ -58,7 +58,7 @@ def ref_of(key: str, scheme: str, repos: list[str], project: str) -> str:
         raise ValueError(f"{typed} is not an issue key. Type one such as {project or 'PROJ'}-123")
     if scheme == "github":
         if number and len(repos) == 1:
-            return f"github:{repos[0]}#{number[1]}"
+            return f"github:{goal_repos.item_repo(repos)}#{number[1]}"
         if number:
             raise ValueError(f"{typed} may be in any of {len(repos)} repos. Type owner/name#{number[1]}")
         if found := GITHUB_KEY.match(typed):

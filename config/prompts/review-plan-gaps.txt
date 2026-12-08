@@ -1,0 +1,2 @@
+The gaps the planner listed itself. Do not repeat these:
+$gaps

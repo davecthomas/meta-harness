@@ -1,0 +1,1 @@
+The task names its paths: $paths. A changed file outside them, with no reason for it in the pull request's summary, is a finding.

@@ -112,7 +112,7 @@ class Model:
         self.payers: list[Any] = []
 
     async def __call__(self, asking: work.Work, system: str, prompt: str, schema: dict) -> dict:
-        self.prompts.append(prompt)
+        self.prompts.append(prompt.text)
         self.payers.append(asking)
         return self.answers.pop(0)
 
@@ -252,8 +252,8 @@ async def test_the_file_decides_kept_and_removed(repo, goal_id):
 
     async def model(asking: work.Work, system: str, prompt: str, schema: dict) -> dict:
         # The pass checks every repo in the database; this test's file is the one that says a rule.
-        asked.append(prompt)
-        return {"said": [ids[0]] if "Always run `make check` first." in prompt else []}
+        asked.append(prompt.text)
+        return {"said": [ids[0]] if "Always run `make check` first." in prompt.text else []}
 
     await lessons.check_kept(tasks, model)
 
@@ -311,7 +311,7 @@ def test_a_coding_run_is_asked_to_add_the_rules_and_list_them():
     both = guidance.write_ask(True, ["Run make check."])
     assert "Add a short AGENTS.md" in both and "- Run make check." in both
     assert both.count("--- end of the repository's guidance ---") == 1
-    assert guidance.write_ask(True, []) == guidance.ADD
+    assert guidance.write_ask(True, []) == guidance.add()
     assert guidance.write_ask(False, []) == ""
 
 

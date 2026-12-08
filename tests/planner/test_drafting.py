@@ -45,7 +45,7 @@ def test_each_label_counts_the_issues_an_open_goal_holds():
 
 
 def test_the_prompt_marks_the_issues_as_data_and_cuts_long_bodies():
-    prompt = drafting.draft_prompt("bug", [_issue("o/a", 1, ["bug"], body="x" * 50)], body_chars=10)
+    prompt = drafting.draft_prompt("bug", [_issue("o/a", 1, ["bug"], body="x" * 50)], body_chars=10).text
 
     assert "--- issues ---" in prompt and "--- end of issues ---" in prompt
     assert "## github:o/a#1: Issue 1" in prompt

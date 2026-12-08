@@ -295,6 +295,8 @@ class RunTask:
         # Set once a budget hold ended with no more budget: the task then ends, and never holds again.
         self._budget_ended = False
         self._task_type = ""
+        # The repos the task's runs read besides their own (TaskSpec.reads).
+        self._reads: list[str] = []
         # An operator's words on a review held for them, as they came: "dismiss:<round>:<n>:<why>", "proceed:<round>".
         self._review_words: list[str] = []
         # The operator who took the review over ("" when no one has), and their verdict once they give it, as
@@ -419,6 +421,7 @@ class RunTask:
             task_type=spec.task_type,
         )
         self._task_type = spec.task_type
+        self._reads = list(spec.reads)
         self._origin = run_provenance.TaskOrigin(
             task_id=spec.task_id,
             goal_id=spec.goal_id,
@@ -2596,6 +2599,7 @@ class RunTask:
                         # author must never instruct (docs/specs/repo-guidance.md).
                         guidance=gets_guidance(repo, template),
                         adds_guidance=adds_guidance(repo, run_kind, template),
+                        reads=self._reads,
                     ),
                     start_to_close_timeout=harness_timeout(candidate),
                     heartbeat_timeout=HARNESS_HEARTBEAT_TIMEOUT,

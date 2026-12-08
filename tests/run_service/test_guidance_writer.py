@@ -66,8 +66,8 @@ def test_only_a_coding_run_adds_the_file(repo, kind, template, adds):
 
 
 def test_the_ask_says_what_the_file_holds_and_to_name_it():
-    assert "Add a short AGENTS.md" in guidance.ADD
-    assert "Name the new file in your summary" in guidance.ADD
+    assert "Add a short AGENTS.md" in guidance.add()
+    assert "Name the new file in your summary" in guidance.add()
 
 
 class Planner:

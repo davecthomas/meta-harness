@@ -17,6 +17,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from meta_harness import prompts
 from meta_harness.config import skills
 from meta_harness.run_service import writing
 
@@ -28,18 +29,6 @@ MIN_WORDS = 3
 MODEL_NAME = re.compile(r"prompt|schema", re.IGNORECASE)
 # The other top-level names whose strings a model reads and no person does, by file. "*" is the whole file.
 MODEL_FACING: dict[str, set[str]] = {
-    # The voice instructions, which end the planner's prompts.
-    "planner/voice.py": {"*"},
-    # The parts of a review or fix run's prompt.
-    "run_service/activities.py": {"_previous", "_requested", "_checks_rule", "_findings", "_prepare_repo_task"},
-    # The paths and version rules a run's prompt states.
-    "issue_text.py": {"VERSION_RULE", "PATHS_RULE", "paths_rule"},
-    # The repository guidance's framing and asks, in a run's system prompt.
-    "run_service/guidance.py": {"PREAMBLE", "ADD", "write_ask", "_framed"},
-    # The lessons model's instructions.
-    "planner/lessons.py": {"LEARN_SYSTEM", "KEEP_SYSTEM"},
-    # What the writing pass's model is told around the skill it runs.
-    "run_service/writing.py": {"JOB", "SCANNED", "SHORT", "READER", "KEEP"},
     # The scripted model of the zero-cost end-to-end check.
     "run_service/fake_gateway.py": {"*"},
     # A shell script an image runs.
@@ -173,8 +162,6 @@ def test_the_scan_finds_a_planted_string_and_leaves_model_facing_text_and_names_
     assert '"robust"' in found[0] and '"seamless"' in found[1]
 
     scanned = {(file, text) for file, _, text in python_strings()}
-    assert not any(file.endswith("planner/voice.py") for file, _ in scanned)
-    from meta_harness.planner import updates
 
-    assert all(updates.SYSTEM_PROMPT[:40] not in text for _, text in scanned)
+    assert all(prompts.source("goal-update")[:40] not in text for _, text in scanned)
     assert any("Try again" in text for _, text in scanned), "an error's remedy is a string for people"

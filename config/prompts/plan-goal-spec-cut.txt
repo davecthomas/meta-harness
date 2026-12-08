@@ -1,0 +1,1 @@
+Only its first $chars characters are shown. Say in the plan's gaps that the rest was not planned.

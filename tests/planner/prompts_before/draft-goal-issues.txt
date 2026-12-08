@@ -1,0 +1,13 @@
+The label is 'bug'. Its open issues are between the markers.
+
+--- issues ---
+## o/web#7: Export button
+Add a butt [cut]
+
+## o/api#10: Empty
+(no description)
+
+## o/api#9: CSV route
+xxxxxxxxxx [cut]
+
+--- end of issues ---

@@ -1,0 +1,1 @@
+Keep to the task's paths: $paths. Change a file outside them only when the task cannot be done without it, and say why in your summary.

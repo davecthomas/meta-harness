@@ -188,7 +188,7 @@ def test_the_model_reads_scrubbed_fenced_facts_and_its_words_are_scrubbed_too(co
     assert "g-073fb2a27c1c" in said and "[host]" in said and "github.com" in said
     # A prompt cut to its limit is cut inside its last fence, which still closes.
     short = summary.prompt({**store.one(conn, "sig-loud", NOW)}, {}, 700)
-    assert len(short) <= 700 and short.endswith("```") and short.count("```") % 2 == 0
+    assert len(short.text) <= 700 and short.text.endswith("```") and short.text.count("```") % 2 == 0
 
 
 def test_a_summary_is_cut_at_a_sentence_or_a_word() -> None:

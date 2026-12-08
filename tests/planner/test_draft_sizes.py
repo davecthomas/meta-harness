@@ -206,3 +206,92 @@ def test_a_read_of_the_plan_does_not_wait_out_the_sizing_of_its_tasks(world, mon
             break
         time.sleep(0.02)
     assert shown["plan"]["version"] == 1 and shown["planning_task_id"] is None
+
+
+def test_a_plans_tasks_are_sized_a_few_at_once_and_kept_in_the_drafts_order():
+    """A plan of 22 tasks was sized one after another, about 25 seconds each: the plan reached its page ten
+    minutes after its planning run ended."""
+    goal = {"id": "g-at-once", "repos": ["o/web"]}
+    drafts = [{"draft_id": f"t{n}", "title": f"Task {n}", "body": "Build it."} for n in range(15)]
+    asked: list[str] = []
+    running, most = 0, 0
+
+    async def slow(issue):
+        nonlocal running, most
+        asked.append(issue.title)
+        running += 1
+        most = max(most, running)
+        # The later tasks finish first, so the order kept is the drafts', not the finishing order.
+        await asyncio.sleep(0.2 - 0.01 * int(issue.title.split()[1]))
+        running -= 1
+        return Sized("large" if issue.title in ("Task 3", "Task 11") else "small", model="m")
+
+    events = Events()
+    started = time.monotonic()
+    found = asyncio.run(draft_sizes.findings(goal, drafts, slow, events))
+    took = time.monotonic() - started
+
+    assert sorted(asked) == sorted(d["title"] for d in drafts), "one sizing for each task"
+    assert most == draft_sizes.SIZED_AT_ONCE
+    assert took < 1.5, f"15 sizings of up to 0.2 s each, six at once, took {took:.2f} s"
+    assert [f["draft_id"] for f in found] == ["t3", "t11"]
+    sized = [payload["ref"] for kind, payload in events.events if kind == "issue_sized"]
+    assert sized == [f"draft:g-at-once:t{n}" for n in range(15)]
+
+
+def test_while_muxxy_sizes_an_ended_runs_tasks_the_plan_says_how_many_it_has_sized(world, monkeypatch):
+    """The Plan tab said the planner task was writing the plan for ten minutes after its run had ended."""
+    client, events, tasks, sizer = world
+    goal = _feature(client)
+    monkeypatch.setattr(plan_api, "PLAN_WAIT_SECONDS", 0.05)
+    release = asyncio.Event()
+
+    async def held(issue):
+        if issue.title == "Build api":
+            await release.wait()
+        return Sized("small", model="m")
+
+    monkeypatch.setattr(type(sizer), "__call__", lambda self, issue: held(issue))
+
+    shown = _ends(client, events, tasks, goal, [draft("store"), draft("api", ("store",))])
+    deadline = time.monotonic() + 10
+    while shown["decision"]["says"] != "The plan is written. Muxxy has sized 1 of its 2 tasks.":
+        assert time.monotonic() < deadline, shown["decision"]["says"]
+        time.sleep(0.02)
+        shown = client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR).json()
+    assert planning.step(goal["id"]) == {"step": "sizing", "sized": 1, "of": 2, "wrote": True}
+
+    client.portal.call(release.set)
+    while not shown["plan"]:
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
+        shown = client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR).json()
+    assert planning.step(goal["id"]) is None, "the step clears once the plan is saved"
+
+
+def test_the_planners_work_after_a_run_names_the_planning_task_so_its_page_shows_it(world):
+    """The planning task's page showed Queued, Task run and Closed: the sizing, the writing pass and the plan
+    saved were recorded under the goal alone."""
+    client, events, tasks, sizer = world
+    goal = _feature(client)
+    task = next(t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"] and t["status"] == "queued")
+
+    _ends(client, events, tasks, goal, [draft("store"), draft("api", ("store",))])
+
+    after = [e for e in events.stored.values() if e["event_type"] in ("issue_sized", "writing_checked", "plan_saved")]
+    assert {e["event_type"] for e in after} >= {"issue_sized", "plan_saved"}
+    assert all(e.get("task_id") == task["id"] for e in after), [(e["event_type"], e.get("task_id")) for e in after]
+
+
+def test_a_saved_version_is_read_whole_with_its_tasks_sizes_and_starts_no_collecting(world):
+    """A planning task's page reads the version its run made: the goal's newest plan may be a later one."""
+    client, events, tasks, sizer = world
+    goal = _feature(client)
+    sizer.large = {"Build api"}
+    _ends(client, events, tasks, goal, [draft("store"), draft("api", ("store",))])
+
+    read = client.get(f"/v1/goals/{goal['id']}/plan/versions/1", headers=OPERATOR)
+    assert read.status_code == 200
+    assert {d["draft_id"]: d.get("size") for d in read.json()["plan"]["drafts"]} == {"store": "small", "api": "large"}
+    missing = client.get(f"/v1/goals/{goal['id']}/plan/versions/9", headers=OPERATOR)
+    assert missing.status_code == 404 and "version 9" in missing.json()["detail"]

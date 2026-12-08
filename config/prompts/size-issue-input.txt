@@ -1,0 +1,6 @@
+The issue is between the markers.
+
+--- issue ---
+# $title
+$body
+--- end of issue ---

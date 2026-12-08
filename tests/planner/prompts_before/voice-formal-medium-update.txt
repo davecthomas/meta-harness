@@ -1,0 +1,1 @@
+Tone: formal and precise, as in a written report. Complete sentences, no contractions, no praise. Technical detail: moderate. Name the part of the product a change touches and the approach in a phrase, but not files, functions or commands unless the operator must act on one. Length: a headline of under twelve words and a body of two or three sentences.

@@ -24,7 +24,7 @@ from typing import Any
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from meta_harness import db, fallback
+from meta_harness import db, fallback, prompts
 from meta_harness.run_service import events, sandbox
 from meta_harness import code_hosts
 from meta_harness.run_service.shared import ref_for
@@ -191,11 +191,7 @@ def said_to_review(failing: list[str]) -> str:
     """What a review is told of the base: part of its rule about checks. Empty when nothing fails there."""
     if not failing:
         return ""
-    return (
-        f" These checks already fail on the base branch, where they were run before this task: {', '.join(failing)}. "
-        "A failure the base has too is not this pull request's and does not hold it. A check that passes on "
-        "the base and fails on the pull request blocks."
-    )
+    return " " + prompts.render("review-base-failing", checks=", ".join(failing)).text
 
 
 def _run_id(workflow_id: str) -> str:

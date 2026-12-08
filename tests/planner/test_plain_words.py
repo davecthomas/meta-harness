@@ -12,6 +12,7 @@ import re
 
 import httpx
 
+from meta_harness import prompts
 from meta_harness.planner import (
     actions,
     narratives,
@@ -347,13 +348,14 @@ def _voice(monkeypatch, tone: str, detail: str) -> None:
 
 
 def test_the_overview_report_and_answers_are_in_the_whole_voice(monkeypatch):
-    low = overview.voiced("report")
+    low = overview.voiced("report").text
     assert "friendly and casual" in low and "Do not name files" in low and "under ten words" in low
-    assert "one or two short sentences" in overview.voiced("answer")
+    assert "one or two short sentences" in overview.voiced("answer").text
 
     _voice(monkeypatch, "formal", "high")
-    assert "formal and precise" in overview.voiced("report") and "under fifteen words" in overview.voiced("report")
-    assert "up to five sentences" in overview.voiced("answer")
+    report = overview.voiced("report").text
+    assert "formal and precise" in report and "under fifteen words" in report
+    assert "up to five sentences" in overview.voiced("answer").text
 
 
 async def test_the_overview_sends_its_voice_to_the_model(monkeypatch):
@@ -374,24 +376,32 @@ async def test_the_overview_sends_its_voice_to_the_model(monkeypatch):
 
 
 async def test_narratives_and_next_steps_are_in_the_planners_voice(monkeypatch):
-    system = narratives._for_reader(narratives.GOAL_PROMPT, "A product manager.")
-    assert "friendly and casual" in system and "Do not name files" in system
-    assert system.rstrip().endswith("A product manager."), "the reader still comes last"
-
     monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
     monkeypatch.setenv("GATEWAY_API_KEY", "k")
     sent = []
 
     def gateway(request: httpx.Request) -> httpx.Response:
         sent.append(json.loads(request.content))
-        return httpx.Response(200, json={"data": {"steps": []}, "finish_reason": "complete", "usd_cost": "0"})
+        data = {"steps": [], "narrative": "Exports are half done."}
+        return httpx.Response(200, json={"data": data, "finish_reason": "complete", "usd_cost": "0"})
 
-    await next_steps.write(next_steps.PROMPT, "--- facts ---", httpx.MockTransport(gateway))
+    async def as_written(text, where):
+        return text
+
+    monkeypatch.setattr(narratives.outbound, "prepare", as_written)
+    system = prompts.render("narrative-goal", voice=narratives.voiced())
+    facts = prompts.render("goal-facts", facts="{}")
+    await narratives.write(system, facts, "The reader: A product manager.", httpx.MockTransport(gateway))
+    told = sent.pop()["system_prompt"]
+    assert "friendly and casual" in told and "Do not name files" in told
+    assert told.rstrip().endswith("A product manager."), "the reader still comes last"
+
+    await next_steps.write(next_steps.system(), prompts.render("goal-facts", facts="{}"), httpx.MockTransport(gateway))
     assert "friendly and casual" in sent[0]["system_prompt"]
 
 
 async def test_a_narrative_that_could_not_be_written_says_so_without_the_error(monkeypatch):
-    async def broken(system, prompt):
+    async def broken(system, prompt, reader):
         raise RuntimeError("the HTTP Gateway answered 502: {'detail': 'claude:claude-opus-5-5 overloaded'}")
 
     class Events:
@@ -399,7 +409,7 @@ async def test_a_narrative_that_could_not_be_written_says_so_without_the_error(m
             return None
 
     made = narratives.Narratives(None, Events(), broken)
-    await made._write(("g-1", "product"), "d", "s", "p")
+    await made._write(("g-1", "product"), "d", "s", "p", "r")
     steps = next_steps.NextSteps(None, Events(), broken)
     await steps._write("g-1", "d", "p")
 

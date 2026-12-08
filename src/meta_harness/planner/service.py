@@ -57,7 +57,7 @@ from meta_harness import inbound
 from meta_harness import passes
 from meta_harness import said
 from meta_harness import fallback, outbound
-from meta_harness import charter
+from meta_harness import charter, prompts
 from meta_harness import said as plain_words
 from meta_harness.outbound import rules as writing_rules
 from meta_harness import acting, auth, db, github_user, outside, overrides, owners, retrying, user_keys
@@ -570,7 +570,7 @@ def create_app(
             # Anyone may open an issue, and the planning agent reads these as its instructions' material. So an
             # issue from someone with no write access reaches it by its title alone until an operator has read it,
             # as it reaches no task before then.
-            i if i.ref in read or not outside_author(i) else dataclasses.replace(i, body=planning.WITHHELD)
+            i if i.ref in read or not outside_author(i) else dataclasses.replace(i, body=planning.withheld())
             for i in open_issues
             if i.ref not in left_out
         ]
@@ -1065,6 +1065,7 @@ def create_app(
     similar_goals.check_settings()
     writing_rules.check_settings()
     charter.check_settings()
+    prompts.check_settings()
     health_settings.check_settings()
     draft = drafter or drafting.draft_goal
 
@@ -2106,7 +2107,11 @@ def create_app(
         goal["sweep"] = app.state.sweeps.get(goal_id)
         # What the page says of the tasks and issues it waits for, with the time of the next sweep.
         goal["awaited"] = said.awaited(
-            (goal["sweep"] or {}).get("at"), interval, planning=goal.get("status") == "planning"
+            (goal["sweep"] or {}).get("at"),
+            interval,
+            planning=goal.get("status") == "planning",
+            plan_only=bool(goal.get("plan_only")),
+            approves_itself=goal.get("autonomy") == yolo.YOLO,
         )
         await asyncio.to_thread(standings, [goal])
         # What the goal has cost, the one figure every page shows for it: the same as on the goal list.

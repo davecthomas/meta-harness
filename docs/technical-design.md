@@ -919,16 +919,33 @@ charter is missing or empty.
 Every prompt is a text file in `config/prompts`, changed by pull request like the code that fills it
 (`docs/specs/prompts-in-one-folder.md`). `prompts.render(name, **values)` (`src/meta_harness/prompts.py`) fills one
 and refuses a value its text needs and did not get, and one its text never uses. It returns the text, the prompt's
-name and a digest of its file. The worker stops at startup when a prompt cannot be filled. A prompt no code reads is
+name and a digest of its file and of every prompt given to it as a value. The worker stops at startup when a prompt cannot be filled. A prompt no code reads is
 deleted: git keeps its history. The run service's prompts are there. Copies of them stay in
-`run_service/prompts`, where the worker of the release before reads them while a deploy restarts it. `tests/test_prompts.py` lists the modules that
-still hold prompt text, and fails one outside the list that asks a model with text `prompts.render` did not return.
+`run_service/prompts`, where the worker of the release before reads them while a deploy restarts it. The planning
+prompt is `plan-goal.txt`, with a file for each block it holds only sometimes (`planning.PROMPTS`). Decision names
+and fixed strings, such as `plans.GUARD_GAP`, come in as values. `ai.ask` takes a rendered prompt as its system text
+or its prompt, and the call's row in `planner.model_spend` keeps each one's `name@digest` in `prompts`.
+Every planner, System health, writing pass and supervisor prompt is there, the planner's voice and the split rule
+included, and so are the review and fix parts of a run's prompt, its earlier rounds and last try, the rule on a
+task's paths and versions, and the frame around the repository's guidance. `tests/test_prompts.py` fails a module that
+asks a model with text `prompts.render` did not return. A smaller prompt goes into a larger one whole, or several
+through `prompts.joined`, so a change to any file in `config/prompts` the call's prompt is built from changes its
+`name@digest`. The test fails code that takes `.text` off a rendered prompt, except where the text is a run's
+prompt, which its `run_prompt` event keeps whole (`TEXT_TAKEN`). Two texts stay in the run workflow's code, which
+reads no file: what a run is told when its goal resumes (`workflows.RESUMED`), and the checks that fail on the base
+(`base_checks.said_to_run`). The planner and the task service check the folder at startup, as the
+worker does.
 
 ## Goals and planning
 
 A goal describes one outcome and names the repos that may change. The planner, one of [Muxxy's
 services](#muxxys-services), chooses its issues and usually has a model plan the work. Once the plan is approved, the
 planner makes a task from each ready issue. It follows the work until the goal ends.
+
+`goal_repos.py` decides which of a goal's repos a piece of work uses. An issue, a draft or a cost uses the repo it
+names, else the goal's first (`item_repo`). A planning or plan review run works in the goal's first repo
+(`run_repos`). `tests/test_goal_repos.py` fails Python code elsewhere that takes a goal's first repo by
+index.
 
 An **operator** is a signed-in user, or a caller with an operator key. A goal's **owner** is the user who created it.
 A **sweep** is the planner's regular pass over a goal (`planner/sweep.py`). A **held** issue gets no task. Its issue
@@ -1060,8 +1077,9 @@ first repo. It changes no file and opens no pull request. Its prompt treats spec
 result or edit is a new plan version. A plan has drafts of new issues, decisions to keep, leave out or split existing
 ones, and gaps it doesn't cover.
 
-`plans.validate` checks the plan, and `planner/draft_sizes.py` sizes its drafts. A plan with any reason in `invalid`
-can't be approved. Those reasons go back to the planning model, so they name its draft ids. People read
+`plans.validate` checks the plan, and `planner/draft_sizes.py` sizes its drafts, six at a time, with their starts
+spaced by the sizing pace. Until the plan is saved, `planning.step` holds the step under way (reading the run's drafts,
+sizing them, the writing pass), and the Plan tab's decision says it in place of the run writing the plan. A plan with any reason in `invalid` can't be approved. Those reasons go back to the planning model, so they name its draft ids. People read
 `plans.said` instead, served as `invalid_said`: tasks by title, issues by key. The Plan page, the decision bar and
 Needs you show only that. While a new version is being written, the last version's reasons are hidden. The planner gets at most `resize_rounds` runs (two by default) to fix sizing problems. Asking for a
 new plan returns an `active` goal to `planning`, so no coding task starts until it's approved.
@@ -2008,6 +2026,10 @@ ends.
 - **Git:** the Git directory is outside the workspace and read-only. Host commands name that directory and the
   workspace, and turn hooks off. After the agent starts, they also turn off `core.fsmonitor`. They first refuse any
   `.git` below the workspace's top, because Git would read its settings. The task then fails and can be retried.
+- **Repos a run reads:** a task's `reads` names repos its runs read besides their own. The Task API takes each under
+  the rules it applies to the task's repo, and refuses a name that is not a repo's or that two reads share. Muxxy clones each before the run, with the access it clones the run's own
+  repo with, and mounts it read-only at `/repos/<owner>/<name>`, its Git directory read-only too. Muxxy commits and
+  pushes only in the run's own repo.
 
 ## Spend
 
@@ -2630,6 +2652,11 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
   what Muxxy is doing now, from the task's status. Earlier tries are closed. The diagram is a second view.
 - **Task timeline:** each kind of box has its own icon and color (`tasks/kinds.ts`). Teal, red, yellow and gray show how
   a step went, and blue marks Now. No kind uses them.
+- **Planning task:** its steps show what the run did: reading the repository, each task it drafted, the summary and
+  gaps. Then come the planner's sizing, writing pass and saved plan, whose events name the planning task. Its board
+  has a card for each drafted task, with its size and its words after the writing pass (`tasks/PlanningBoard.tsx`).
+  The board reads the version the run saved (`GET /v1/goals/{id}/plan/versions/{version}`), so a later version
+  leaves it as it was. The timeline's cost line names the planner's sizing and writing pass apart from the runs'.
 - **Failures:** never show a failed read as an empty list, or an unknown cost as zero.
 - **Confirm** actions that spend, ship, stop work or can't be undone. Show the effect, the most it can spend, and any
   unfixed findings or unpublished work. If the kill switch can't be read, admins must still be able to stop
