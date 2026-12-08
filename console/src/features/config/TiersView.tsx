@@ -148,7 +148,7 @@ export function TiersView({ staging: s, profiles, models, classifiers }: { stagi
               <Reasons reasons={s.reasons("classifier")} />
             </Stack>,
             // What the row is for: these models decide which models run every task, and nothing on the page said so.
-            "Before a task runs, the first of these reads it and picks the tier that fits, which decides the models that do the work. When it cannot be reached, the next one tries, and so on down the list. When none can, the task runs on the default tier. When the one that answers is less sure than the confidence set here, the task goes one tier up. Each must be on a different provider from the ones above it, so one outage cannot stop two.",
+            "Before a task runs, the first of these reads it and picks the tier that fits. The tier decides which models do the work. When Muxxy cannot reach it, the next one tries, and so on down the list. When none can, the task runs on the default tier. When the one that answers is less sure than the confidence set here, the task goes one tier up. Each must be on a different provider from the ones above it, so one outage cannot stop two.",
           ],
           [
             "Default tier",

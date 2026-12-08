@@ -14,8 +14,8 @@ import { MetricDialog, type ChartedFigure } from "./MetricChart";
 // level to run each kind of task on: dollars times hours for every attempt, over the share of checks that passed.
 
 const DOLLAR_HOURS =
-  "Each run's cost in dollars times its length in hours, added up for the tasks shown. That total is divided by how much of the work succeeded: " +
-  "the share of each task's checks that passed, counting the repo's checks and the merge. Lower is better, and failed work raises it.";
+  "Each run's cost in dollars times its length in hours, added up for the tasks shown. Muxxy divides that total by the share of each " +
+  "task's checks that passed, counting the repo's checks and the merge. Lower is better, and failed work raises it.";
 
 const NONE: Both = { average: null, median: null, count: 0 };
 
@@ -47,7 +47,7 @@ function Big(props: { label: string; both: Both; show: (value: number | null) =>
 }
 
 const TRIES =
-  "How many runs a task took before it merged: its first run plus each fix run. Review runs are not counted. " +
+  "How many runs a task took before it merged: its first run plus each fix run. Review runs do not count. " +
   "1 means the first run's pull request merged with no fix.";
 
 // A card that opens its figure's chart: pressed with the pointer or the keyboard, and said as a button.
@@ -111,8 +111,8 @@ export function KeyNumbers({ from, to }: { from: string; to: string }) {
       {found.leaderboard && <BoardChart board={found.leaderboard} />}
       <Text size="sm" c="dimmed" mb="lg" data-testid="key-numbers-note">
         {found.tasks} tasks finished in this range, {found.merged} merged. {usd(Number(found.total_usd))} spent: {usd(Number(found.review_loop_usd))} in
-        review and fix runs, {usd(Number(found.planning_usd ?? 0))} on planning, and {usd(Number(found.wasted_usd))} on tasks that did not merge. The test
-        tasks a deploy runs are not counted.
+        review and fix runs, {usd(Number(found.planning_usd ?? 0))} on planning, and {usd(Number(found.wasted_usd))} on tasks that did not merge. These numbers leave out
+        the test tasks a deploy runs.
       </Text>
       {open && <MetricDialog figure={open} from={from} to={to} onClose={() => setOpen(null)} />}
     </>

@@ -112,7 +112,7 @@ export function ReposView({ staging: s }: { staging: Staging }) {
     <Stack gap="sm">
       {unlisted && (
         <Text size="sm" c="orange">
-          The GitHub App's repositories could not be listed, so none can be added now: {unlisted}. Reload to try again; if it
+          Muxxy could not list the GitHub App's repositories, so you cannot add one now: {unlisted}. Reload to try again. If it
           keeps failing, <Anchor component={Link} to="/sysadmin/logs?q=GitHub%20App&minutes=60" size="sm">Sysadmin, Logs</Anchor> has
           the warning that says why.
         </Text>

@@ -35,7 +35,7 @@ export function afterFailedChange(err: unknown): string {
   const refused = err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408;
   return refused
     ? "Nothing changed."
-    : "It may have gone through all the same, since no answer came back. Reload the page to see before you try again.";
+    : "No answer came back, so Muxxy may have made the change anyway. Reload the page to check before you try again.";
 }
 
 // Sent on window when the edge answers that nobody is signed in: a session that expired while a page was open.
@@ -99,14 +99,14 @@ export async function call<T>(path: string, init?: RequestInit): Promise<T> {
     body = text ? JSON.parse(text) : null;
   } catch {
     // A host's own error page is not JSON: the status below says what happened.
-    if (response.ok) throw new ApiError(response.status, "The answer could not be read. Reload to try again.");
+    if (response.ok) throw new ApiError(response.status, "The console could not read Muxxy's answer. Reload the page to try again.");
   }
   if (!response.ok) {
     const reasons: string[] = Array.isArray(body?.detail?.reasons) ? body.detail.reasons : [];
     const detail = body && typeof body.detail === "string" ? body.detail : reasons.join("; ") || plainDetail(body?.detail ?? body);
     // A sign-in that failed is the sign-in screen's to say, not a sign-out.
     if (response.status === 401 && !path.startsWith("/auth/")) window.dispatchEvent(new Event(SIGNED_OUT));
-    throw new ApiError(response.status, detail || response.statusText || "The request was refused. Try again.", reasons);
+    throw new ApiError(response.status, detail || response.statusText || "The request failed. Try again.", reasons);
   }
   return body as T;
 }

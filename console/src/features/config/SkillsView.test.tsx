@@ -250,7 +250,7 @@ test("a skill imported from git is read in full before it is added, then staged 
   const unused = screen.getByTestId("skill-tidy-notes");
   expect(unused.textContent).toContain("No profile loads it, so no run uses it.");
   expect(within(unused).getByRole("link", { name: "Add it to a profile" }).getAttribute("href")).toBe("/config?kind=profiles");
-  expect(screen.getByTestId("skills-how").textContent).toContain("A skill works through a profile: every run on that profile is told the skill's name");
+  expect(screen.getByTestId("skills-how").textContent).toContain("A skill works through a profile. Muxxy tells every run on that profile the skill's name");
 });
 
 test("a skill Muxxy uses itself says so, whether or not a profile loads it", () => {

@@ -758,7 +758,7 @@ test("a pattern across tasks is filed for a person and offers no fix", async () 
   serve([], () => ({ ...LIST, problems: [problem({ pattern: true, buttons: ["file_issue", "dismiss", "open_logs"], recommended: "file_issue", standing: "Suggested for an issue" })] }));
   draw();
   const card = await screen.findByTestId("health-problem");
-  expect(within(card).getByTestId("health-pattern").textContent).toBe("Many tasks ended this way, so a person fixes it. File issue files it for them.");
+  expect(within(card).getByTestId("health-pattern").textContent).toBe("Many tasks ended this way, so it needs a person to fix it. Press File issue to file an issue for them.");
   expect(within(card).getByText("Suggested for an issue")).toBeTruthy();
   expect(within(card).getByRole("button", { name: "File issue" }).getAttribute("data-variant")).toBe("filled");
   expect(within(card).queryByRole("button", { name: /Fix it|fix it/ })).toBeNull();

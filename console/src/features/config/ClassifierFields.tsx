@@ -157,8 +157,8 @@ export function ClassifierFields(props: {
             <NoModel
               model={props.model}
               empty="the engine's default"
-              refused="Pick a classifier engine first, so the model can be checked against its list, or leave it empty for the engine's default"
-              unused={`No classifier engine is picked, so ${props.model} cannot be checked: pick the engine that offers it`}
+              refused="Pick a classifier engine first, so Muxxy can check the model against its list, or leave the model empty for the engine's default"
+              unused={`With no classifier engine picked, Muxxy cannot check ${props.model}: pick the engine that offers it`}
               changed={props.modelChanged}
               readOnly={props.readOnly}
               onModel={props.onModel}

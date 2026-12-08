@@ -239,7 +239,7 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
             label="Suggest fixes for Muxxy's own defects"
             nameByLabel
             value={suggesting}
-            switchLabel={suggesting ? "On" : "Off: problems are listed, nothing is filed or started"}
+            switchLabel={suggesting ? "On" : "Off: Muxxy lists problems, and files or starts nothing"}
             changed={changed(s, ["suggestions"])}
             reasons={s.reasons("suggestions")}
             readOnly={s.readOnly}
@@ -340,7 +340,7 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
           <Text size="sm" c={repo ? undefined : "dimmed"} data-testid="own-repo">
             {repo || (ownRepo.error ? "Not known: the Muxxy Health page could not be read" : ownRepo.choices === null ? "Loading…" : "Not registered yet")}
           </Text>,
-          "A System health goal changes the repo Muxxy runs from. Until it is registered under Repos, System health is off.",
+          "A System health goal changes the repo Muxxy runs from. Until you register it under Repos, System health is off.",
         ],
         [
           "When a defect is high",

@@ -16,7 +16,7 @@ const TOOLS = ["read", "write", "edit", "ls", "find", "grep", "bash", "submit_re
 export const PROFILE_HEAD: [string, string][] = [
   ["Profile", "The name a task uses to pick these settings."],
   ["Tools", "The tools a run on this profile may call."],
-  ["Skills", "The skills a run on this profile is told about."],
+  ["Skills", "The skills a run on this profile can load."],
   ["Limits", "How many turns and minutes a run may take."],
   ["Resources", "The processors and memory a run's sandbox gets."],
   ["Bash allowlist", "The programs a run may start from the shell."],

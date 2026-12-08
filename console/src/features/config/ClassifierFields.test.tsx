@@ -99,7 +99,7 @@ test("a name the list lacks is refused, and a saved one it lacks is marked", asy
 test("with the engine left at the library's default, a typed model is refused and a saved one is marked", async () => {
   const staged = show({ model: "gpt-6-lnua" }, { engines: ENGINES, error: null });
   expect(screen.getByTestId("classifier-model-unknown").textContent).toBe(
-    "No classifier engine is picked, so gpt-6-lnua cannot be checked: pick the engine that offers it",
+    "With no classifier engine picked, Muxxy cannot check gpt-6-lnua: pick the engine that offers it",
   );
   fireEvent.click(screen.getByRole("button", { name: "Edit Classifier model" }));
   const model = screen.getByRole("textbox", { name: "Classifier model" });

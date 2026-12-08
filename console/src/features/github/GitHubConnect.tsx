@@ -103,7 +103,7 @@ export function GitHubSection() {
           </Group>
           {found.workflows === false && (
             <Group gap="sm">
-              <Text size="sm">To let Muxxy change workflow files, reconnect GitHub. Each change is checked before it is pushed: by you at Chill and Standard, and by another model at Assertive and YOLO.</Text>
+              <Text size="sm">To let Muxxy change workflow files, reconnect GitHub. Before Muxxy pushes such a change, you check it at Chill and Standard, and another model checks it at Assertive and YOLO.</Text>
               <ConnectButton label="Reconnect GitHub" />
             </Group>
           )}
@@ -192,7 +192,7 @@ export function GitHubConnected() {
     }
     api.githubFinish(code, state).then(() => navigate(back, { replace: true }), (err) => setError(failed(err)));
   }, [code, state, navigate]);
-  const why: string | Error | null = refused ? `GitHub did not connect: ${refused}.` : !code || !state ? "This page finishes a GitHub connection, and this link has none to finish. Press Connect GitHub to start again." : error;
+  const why: string | Error | null = refused ? `GitHub did not connect: ${refused}.` : !code || !state ? "This link holds no GitHub connection to finish. Press Connect GitHub to start again." : error;
   return (
     <>
       <PageHeader title="Connecting GitHub" />

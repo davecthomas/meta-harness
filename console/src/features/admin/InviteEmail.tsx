@@ -190,7 +190,7 @@ export const gmailDraft = (email: string, subject: string): string => `https://m
 // Puts the email on the clipboard as formatted text, with the plain text beside it for a program that takes
 // only that.
 export async function copyInvite(html: string, text: string): Promise<void> {
-  if (!navigator.clipboard) throw new Error("this browser gives pages no clipboard");
+  if (!navigator.clipboard) throw new Error("this browser does not let pages use the clipboard");
   if (typeof ClipboardItem === "undefined" || !navigator.clipboard.write) {
     await navigator.clipboard.writeText(text);
     return;
@@ -300,7 +300,7 @@ export function InviteEmailEditor() {
             styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)", fontSize: 13 } }}
           />
           <Text size="xs" c="dimmed">
-            Muxxy fills these in for each invite: {"{inviter}"} is the address of who sent it, {"{inviter-firstname}"} is their first name, {"{email}"} is the invited person&apos;s address, {"{link}"} is where they sign in. Put {"{button}"} on a line of its own where the Sign in button goes. The logo and the tagline are added for you.
+            Muxxy fills these in for each invite. {"{inviter}"} is the sender&apos;s address and {"{inviter-firstname}"} their first name. {"{email}"} is the invited person&apos;s address, and {"{link}"} is where they sign in. Put {"{button}"} on a line of its own where the Sign in button goes. Muxxy adds the logo and the tagline.
           </Text>
           <Group gap="xs">
             <Button loading={busy} disabled={!changed || !subject.trim() || !body.trim()} onClick={() => void act(() => inviteApi.save(subject, body), "Saved. The next invite uses this text.", "Save")}>Save</Button>

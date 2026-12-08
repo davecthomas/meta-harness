@@ -89,7 +89,7 @@ export function UserStatsPage() {
               <Table.Td style={{ fontVariantNumeric: "tabular-nums" }}>{found.system.goals}{found.system.open_goals > 0 ? ` (${found.system.open_goals} open)` : ""}</Table.Td>
               <Table.Td style={{ fontVariantNumeric: "tabular-nums" }}>{found.system.tasks}{found.system.running_tasks > 0 ? ` (${found.system.running_tasks} running)` : ""}</Table.Td>
               <Table.Td style={{ fontVariantNumeric: "tabular-nums" }}>${found.system.spent_usd}</Table.Td>
-              <Table.Td>The deployment's</Table.Td>
+              <Table.Td>The deployment's keys</Table.Td>
               <Table.Td />
             </Table.Tr>
           )}

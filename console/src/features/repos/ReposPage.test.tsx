@@ -155,7 +155,7 @@ test("under a repo picker only the chosen repos whose base fails are named, with
   const lines = await screen.findByTestId("failing-bases");
   expect(lines.textContent).toContain("acme/api");
   expect(lines.textContent).not.toContain("acme/web");
-  expect(lines.textContent).toContain("its tasks are told what already fails");
+  expect(lines.textContent).toContain("Muxxy tells its tasks which checks already fail");
 });
 
 test("a user who is not a sysadmin sees each repo's health and their own way to set checks, and no registry settings", async () => {

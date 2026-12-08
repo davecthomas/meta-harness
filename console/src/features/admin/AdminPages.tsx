@@ -80,8 +80,8 @@ export function describeAudit(e: MhEvent): string {
   if (e.event_type === "user_invited") return `Invited ${p.email} as ${p.role === "admin" ? "an admin" : "a regular user"}`;
   if (e.event_type === "user_role_changed") return `Made ${p.email} ${p.to === "admin" ? "an admin" : "a regular user"}`;
   if (e.event_type === "user_deprovisioned") return `Ended ${p.email}'s access`;
-  if (e.event_type === "kill_switch_changed") return `${p.engaged ? "Turned the kill switch on" : "Lifted the kill switch"}`;
-  const verb = p.origin === "rollback" ? `rolled ${p.kind} back to version ${p.rolled_back_from}, as` : `saved ${p.kind}`;
+  if (e.event_type === "kill_switch_changed") return `${p.engaged ? "Turned the kill switch on" : "Turned the kill switch off"}`;
+  const verb = p.origin === "rollback" ? `Rolled ${p.kind} back to version ${p.rolled_back_from}, saved as` : `Saved ${p.kind}`;
   return `${verb} version ${p.version}${p.note ? `: ${p.note}` : ""}`;
 }
 
@@ -110,7 +110,7 @@ export function CloudPage() {
   return (
     <>
       <PageHeader title="Google Cloud" />
-      {!p && <Alert color="yellow" mb="md">The edge has not said which Google Cloud project it runs in, so only the deploy runs are linked.</Alert>}
+      {!p && <Alert color="yellow" mb="md">The edge did not report which Google Cloud project it runs in, so this page links only to the deploy runs.</Alert>}
       <SimpleGrid cols={{ base: 1, md: 2 }}>
         {links.map(([title, href, what]) => (
           <Paper key={title} p="md" withBorder>

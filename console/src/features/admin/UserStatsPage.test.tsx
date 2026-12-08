@@ -54,7 +54,7 @@ test("the sysadmin goals show on a line of their own, System, apart from every u
   expect(system.textContent).toContain("2 (1 open)");
   expect(system.textContent).toContain("3 (1 running)");
   expect(system.textContent).toContain("$4.10");
-  expect(system.textContent).toContain("The deployment's");
+  expect(system.textContent).toContain("The deployment's keys");
   expect(screen.getByTestId("stats-dave@example.com").textContent).toContain("$12.40");
 });
 

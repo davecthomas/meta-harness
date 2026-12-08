@@ -64,7 +64,7 @@ export function FailingBases({ repos }: { repos: string[] }) {
           <BaseBadge repo={r} />
         </Group>
       ))}
-      <Text size="sm" c="dimmed">The goal can start: its tasks are told what already fails.</Text>
+      <Text size="sm" c="dimmed">The goal can start: Muxxy tells its tasks which checks already fail.</Text>
     </Group>
   );
 }

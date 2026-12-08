@@ -146,7 +146,7 @@ export function Narrative({ title, path, watch }: {
             <Group gap="xs" data-testid="narrative-writing" role="status">
               <Loader size="xs" />
               <Text size="sm" c="dimmed">
-                {read.text ? "Something changed, so a new one is being written. This is the previous one." : <AiTyping>AI is writing it</AiTyping>}
+                {read.text ? "Something changed, so AI is writing a new one. This is the previous one." : <AiTyping>AI is writing it</AiTyping>}
               </Text>
             </Group>
           )}
@@ -160,7 +160,7 @@ export function Narrative({ title, path, watch }: {
                 </Button>
                 <Text size="xs" c="dimmed">
                   {read.written_at ? `Written ${when(read.written_at)}.` : ""}
-                  {read.writing ? "" : read.stale ? <> It is older than what it describes. <Said raw={read.why} inline /></> : " It is written again only when something changes."}
+                  {read.writing ? "" : read.stale ? <> It is out of date. <Said raw={read.why} inline /></> : " AI writes it again only when something changes."}
                 </Text>
               </Group>
               {read.stale && !read.writing && <SaidDetails raw={read.why} />}

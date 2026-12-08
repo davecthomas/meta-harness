@@ -161,7 +161,7 @@ export function TaskPolicyView({ policy, maxSandboxes, staging }: { policy: Reco
             <Text size="sm" c="dimmed">
               {doc.writing_pass !== false
                 ? "Muxxy checks pull request descriptions, reviews, comments and plan issues against the writing skill before it posts them. It tries one rewrite of a text that fails the check."
-                : "Muxxy posts text without checking or rewriting it. Each run is still told to follow the writing skill itself."}
+                : "Muxxy posts text without checking or rewriting it. It still tells each run to follow the writing skill itself."}
             </Text>
           </Stack>,
           "Whether Muxxy checks the text it posts against the writing skill first.",
@@ -239,7 +239,7 @@ export function TaskPolicyView({ policy, maxSandboxes, staging }: { policy: Reco
               <Text size="sm">
                 {(doc.remedies?.fix_again ?? 1) === 0
                   ? "Off: a pull request that still has review findings after its fix rounds waits for you"
-                  : `When review findings remain after a pull request's fix rounds, Muxxy runs another set on the complex tier, at most${doc.remedies?.fix_again ?? 1} time${(doc.remedies?.fix_again ?? 1) === 1 ? "" : "s"}. Then the pull request waits for you.`}
+                  : `When review findings remain after a pull request's fix rounds, Muxxy runs another set on the complex tier, at most ${doc.remedies?.fix_again ?? 1} time${(doc.remedies?.fix_again ?? 1) === 1 ? "" : "s"}. Then the pull request waits for you.`}
               </Text>
             }
             changed={changed(s, ["remedies", "fix_again"])}
