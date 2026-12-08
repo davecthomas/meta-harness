@@ -10,7 +10,7 @@ reached, as the model cost harvest does, and an event is counted once however a 
 
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, LiteralString, cast
 
 import psycopg
 from psycopg.rows import dict_row
@@ -109,10 +109,14 @@ def _add(conn: psycopg.Connection, found: list[dict]) -> None:
     )
     if used:
         added = ", ".join(f"{name} = costs.run_tokens.{name} + EXCLUDED.{name}" for name in (*TOKENS, "usd"))
+        # Built from TOKENS, the module's own column names, so the statement holds no outside text.
         conn.cursor().executemany(
-            f"INSERT INTO costs.run_tokens (run_id, workflow, engine, model, {', '.join(TOKENS)}, usd) "
-            f"VALUES (%s, %s, %s, %s, {', '.join(['%s'] * len(TOKENS))}, %s) "
-            f"ON CONFLICT (run_id, workflow, engine, model) DO UPDATE SET {added}",
+            cast(
+                LiteralString,
+                f"INSERT INTO costs.run_tokens (run_id, workflow, engine, model, {', '.join(TOKENS)}, usd) "
+                f"VALUES (%s, %s, %s, %s, {', '.join(['%s'] * len(TOKENS))}, %s) "
+                f"ON CONFLICT (run_id, workflow, engine, model) DO UPDATE SET {added}",
+            ),
             [(*key, *row) for key, row in used.items()],
         )
 
@@ -133,7 +137,7 @@ def hours(conn: psycopg.Connection, first: date, last: date) -> float:
         f"SELECT coalesce(sum(extract(epoch FROM s.last_at - s.first_at)), 0) FROM costs.run_span s WHERE {ENDED}",
         _between(first, last),
     ).fetchone()
-    return float(row[0]) / 3600
+    return float(row[0]) / 3600 if row else 0.0
 
 
 def tokens(conn: psycopg.Connection, first: date, last: date) -> list[dict[str, Any]]:
