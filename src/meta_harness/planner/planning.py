@@ -223,6 +223,7 @@ def filled(
         statement=goal["statement"],
         repos=", ".join(goal["repos"]),
         first_repo=goal_repos.run_repos(goal["repos"])[0],
+        others=goal_repos.where_others(goal["repos"]),
         spec=specs.prompt_block(spec, int(config.get("spec_chars", specs.PROMPT_CHARS))) if spec else "",
         stuck=stuck_causes.block(stuck or []),
         issues=_issues(issues or [], bool(spec), config) + "\n\n",
@@ -392,6 +393,7 @@ async def start(
             # One planning task per plan asked for: a retry of this call finds the same task.
             external_ref=external_ref or f"plan:{goal['id']}:{number}:{len(note or '')}",
             repo=goal_repos.run_repos(goal["repos"])[0],
+            reads=goal_repos.run_repos(goal["repos"])[1],
             task_type="plan",
             priority=goal["priority"],
             title=f"Plan: {goal.get('title') or goal['statement']}"[:300],

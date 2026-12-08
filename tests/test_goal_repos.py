@@ -71,6 +71,9 @@ def test_an_item_uses_the_repo_it_names_else_the_goals_first():
     assert goal_repos.item_repo((), "o/api") == "o/api"
 
 
-def test_a_planning_run_works_in_the_first_repo_and_reads_none_besides():
-    assert goal_repos.run_repos(["o/web", "o/api"]) == ("o/web", [])
+def test_a_planning_run_works_in_the_first_repo_and_reads_the_rest():
+    assert goal_repos.run_repos(["o/web"]) == ("o/web", [])
+    assert goal_repos.run_repos(["o/web", "o/api", "o/docs"]) == ("o/web", ["o/api", "o/docs"])
+    assert goal_repos.where_others(["o/web"]) == ""
+    assert "o/api is read-only at /repos/o/api." in goal_repos.where_others(["o/web", "o/api"])
     assert goal_repos.run_repos([]) == ("", [])
