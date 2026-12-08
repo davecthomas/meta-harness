@@ -33,12 +33,12 @@ test("the recorded summaries are read in round order, each round once, and an un
 });
 
 test("each summary's line says whose words it is", () => {
-  expect(summaryLine({ fix_round: 0, source: "run" })).toBe("The pull request's summary was written by the run");
+  expect(summaryLine({ fix_round: 0, source: "run" })).toBe("The run wrote the pull request's summary");
   expect(summaryLine({ fix_round: 0, source: "recorded" })).toBe(
-    "The pull request's summary was written by Muxxy from its record of the run, because the run left no usable summary",
+    "Muxxy wrote the pull request's summary from its record of the run, because the run left no usable summary",
   );
   expect(summaryLine({ fix_round: 2, source: "files" })).toBe(
-    "Fix round 2's summary was written by Muxxy from the files the branch changes, because the run left no usable summary",
+    "Muxxy wrote fix round 2's summary from the files the branch changes, because the run left no usable summary",
   );
 });
 

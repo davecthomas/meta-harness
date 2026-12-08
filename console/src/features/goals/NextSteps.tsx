@@ -186,7 +186,7 @@ export function NextSteps({ goalId, ended, planning = false, watch = "", autonom
           </Group>
         )}
         {error && <Alert color="red" variant="light" p="xs" role="alert">{error}</Alert>}
-        {read?.stale && read.why && <div data-testid="next-steps-stale"><Text size="sm" c="dimmed" span>These are older than the goal: </Text><Said raw={read.why} /></div>}
+        {read?.stale && read.why && <div data-testid="next-steps-stale"><Text size="sm" c="dimmed" span>These are from before the goal's latest changes: </Text><Said raw={read.why} /></div>}
         {steps.map((step) => <Step key={step.id} step={step} goalId={goalId} onStarted={(id) => navigate(`/goals/${id}`)} />)}
         {steps.length > 0 && (
           <Text size="sm" c="dimmed" data-testid="next-steps-says">

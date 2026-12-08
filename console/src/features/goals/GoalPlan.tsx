@@ -211,7 +211,7 @@ function DraftForm({ draft, isNew, repos, others, goal, onSave, onCancel }: {
             description="A short name other tasks use to wait on this one: lowercase letters, digits and hyphens."
             disabled={!isNew}
             value={form.draft_id}
-            error={idTaken ? "Another task has this id" : undefined}
+            error={idTaken ? "Another task has this id. Choose another." : undefined}
             onChange={(e) => setForm({ ...form, draft_id: e.currentTarget.value })}
           />
           <Select label="Repo" data={repos} value={form.repo} allowDeselect={false} onChange={(repo) => setForm({ ...form, repo: repo ?? form.repo })} />
@@ -219,7 +219,7 @@ function DraftForm({ draft, isNew, repos, others, goal, onSave, onCancel }: {
         <TextInput label="Title" maxLength={200} value={form.title} onChange={(e) => setForm({ ...form, title: e.currentTarget.value })} />
         <Textarea
           label="Body"
-          description='Markdown. State its checks under "## Acceptance checks", and its paths on a "Paths:" line.'
+          description='Write it in Markdown. List its checks under "## Acceptance checks", and the files or folders it changes on a "Paths:" line.'
           autosize
           minRows={8}
           maxRows={24}
@@ -241,7 +241,7 @@ function DraftForm({ draft, isNew, repos, others, goal, onSave, onCancel }: {
             (unreadable
               ? `The goal's open issues could not be read (${unreadable}). You can still type an issue as owner/repo#12 or a Jira key.`
               : gone.length
-                ? `No longer a task or open issue of the goal: ${gone.join(", ")}. Remove what is listed.`
+                ? `No longer a task or open issue of the goal: ${gone.join(", ")}. Remove ${gone.length === 1 ? "it" : "them"}.`
                 : undefined)
           }
           onChange={(entries) => {
@@ -353,7 +353,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
       onApproved();
     } else if (!shown.approving && shown.approve_error) {
       setWatching(false);
-      setError(`${shown.approve_error}. Approve again to continue. Tasks already created are not created twice.`);
+      setError(`${shown.approve_error}. Approve again to continue: Muxxy skips the tasks it already created.`);
     }
   }, [watching, shown, onApproved]);
 

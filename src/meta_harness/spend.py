@@ -34,8 +34,8 @@ class OverLimit(errors.SettingError):
     def __init__(self, limit: Limit, spent: Decimal, most: Decimal) -> None:
         self.limit, self.spent, self.most = limit, spent, most
         super().__init__(
-            f"{limit.says} has spent {money.usd(spent)} of its {money.usd(most)} {limit.window_says}, so no model "
-            "was called.",
+            f"The spend limit on {limit.says} is reached: {money.usd(spent)} of {money.usd(most)} "
+            f"{limit.window_says}, so Muxxy called no model.",
             limit.raise_it,
         )
 
@@ -214,8 +214,8 @@ limit(
     Limit(
         name="model calls",
         says="Muxxy's own model calls",
-        window_says="for the last day",
-        raise_it=f"It frees up as the day's calls age out. A sysadmin raises it with {DAY_SETTING}.",
+        window_says="in the last 24 hours",
+        raise_it=f"Wait until older calls are 24 hours old, or have a sysadmin raise it with {DAY_SETTING}.",
         purposes=(),
         since=last_day,
         most=lambda: Decimal(fallback.count(DAY_SETTING, DAY_USD, least=1)),

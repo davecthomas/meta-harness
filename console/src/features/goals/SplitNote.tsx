@@ -32,7 +32,7 @@ export function SplitNote({ issue, from = [] }: { issue: IssueProgress; from?: s
     <Stack gap={2} onClick={stay} onKeyDown={stay} data-testid="split-note">
       {into.length > 0 && (
         <Text size="sm">
-          {issue.split_for_size && "Too large. "}Split into <Named refs={into} />
+          {issue.split_for_size && "Too large for one task. "}Split into <Named refs={into} />
           {why && (
             <>
               {" · "}

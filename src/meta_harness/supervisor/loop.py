@@ -511,10 +511,10 @@ class Supervisor:
                 "of": 1,
                 "because": because,
                 "outcome": "done",
-                "did": f"read its failure as {'the system' if system else 'its own'}: {why}",
-                "next": "it is retried like any failure on the system's side"
+                "did": f"read its failure as {'a problem outside it' if system else 'a problem in its own work'}: {why}",
+                "next": "it is retried like any other failure from outside it"
                 if system
-                else "it is handled like any failure of its own",
+                else "it is handled like any other failure in its own work",
                 "error": None,
                 "finding": kind,
             }

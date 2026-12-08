@@ -56,7 +56,7 @@ test("the Checks tab lists each check with its state, its time counted by the se
 
 test("checks that cannot be read say why, and a later failure keeps the last ones on show", () => {
   const { rerender } = render(<MantineProvider theme={theme}><Checks checks={null} error="GitHub did not answer" /></MantineProvider>);
-  expect(screen.getByTestId("read-failed").textContent).toBe("Could not read this task's checks: GitHub did not answer. It is read again every few seconds.");
+  expect(screen.getByTestId("read-failed").textContent).toBe("Could not read this task's checks: GitHub did not answer. It tries again every few seconds.");
   rerender(<MantineProvider theme={theme}><Checks checks={CHECKS} error="GitHub did not answer" /></MantineProvider>);
   expect(screen.getByText(/The last read failed, so this may be out of date/)).toBeTruthy();
   expect(screen.getByTestId("check-tests")).toBeTruthy();

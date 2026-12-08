@@ -121,7 +121,7 @@ def switch_holds() -> str | None:
     if engaged:
         return "the kill switch is on, so nothing starts on its own. It starts once the kill switch is off"
     if draining:
-        return "the scheduler is draining, so nothing starts on its own. It starts once the drain ends"
+        return "a deploy is in progress, so nothing starts on its own. It starts once the deploy ends"
     return None
 
 
@@ -135,14 +135,17 @@ def harvest_holds(conn: psycopg.Connection, now: datetime) -> str | None:
     ).fetchone()
     late = timedelta(seconds=costs_api.harvest_seconds() * HARVESTS_LATE)
     if row is None:
-        why = "the model costs were never harvested"
+        why = "Muxxy has never read the model costs"
     elif row[1]:
-        why = f"the last harvest of model costs failed: {row[1]}"
+        why = f"the last read of the model costs failed: {row[1]}"
     elif now - row[0] > late:
-        why = f"the model costs were last harvested at {row[0]:%Y-%m-%d %H:%M} UTC, over {HARVESTS_LATE} harvests ago"
+        why = (
+            f"Muxxy last read the model costs at {row[0]:%Y-%m-%d %H:%M} UTC, more than {HARVESTS_LATE} read intervals "
+            "ago"
+        )
     else:
         return None
-    return f"{why}, so the month's spend is not known. It starts once the costs are harvested, or press Fix it"
+    return f"{why}, so the month's spend is not known. It starts once Muxxy reads the costs again, or press Fix it"
 
 
 def _spend(conn: psycopg.Connection, since: datetime) -> tuple[Decimal, Decimal]:

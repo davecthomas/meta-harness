@@ -118,7 +118,7 @@ function RepoBox({ repo }: { repo: RepoHealth }) {
               // Muxxy looks for a GitHub job whose name says it deploys. Without one it cannot tell when a merged
               // change is live, and the person who knows the repo names it.
               <>
-                <Text size="sm" c="dimmed">None of this repo&apos;s GitHub jobs is named as a deploy, so Muxxy cannot tell when a change goes live.</Text>
+                <Text size="sm" c="dimmed">No GitHub job in this repo has a name that says it deploys, so Muxxy cannot tell when a change goes live.</Text>
                 <div><Button component={Link} to={admin ? settingsOf(repo.repo) : "/settings"} size="compact-xs" variant="light">Name the deploy job</Button></div>
               </>
             )}

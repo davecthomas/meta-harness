@@ -128,7 +128,7 @@ export function JsonDialog(props: {
       <Stack gap="md">
         <JsonInput
           label="JSON"
-          description="Apply adds this JSON to your unsaved changes. Nothing is saved until you press Review and save."
+          description="Apply adds this JSON to your unsaved changes. Nothing changes until you press Review and save."
           value={text}
           onChange={(v) => {
             setText(v);

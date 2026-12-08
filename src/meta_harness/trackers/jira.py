@@ -321,8 +321,9 @@ class JiraTracker:
             )
         if not site_allowed(site.site):
             raise TrackerSettingError(
-                "Jira's site is not allowed: the sign-in is sent only to https://<name>.atlassian.net or a host "
-                "listed in MH_JIRA_ALLOWED_HOSTS",
+                "Muxxy sends the Jira sign-in only to https://<name>.atlassian.net or a host in MH_JIRA_ALLOWED_HOSTS. "
+                "Set the site under Configuration, Issue trackers, Jira, or have a sysadmin add its host to "
+                "MH_JIRA_ALLOWED_HOSTS",
                 fix_at="config:trackers",
             )
         return site
@@ -1193,7 +1194,7 @@ SPEC = Supported(
                     UNPLANNED,
                     "When closing without doing it",
                     kind="choice",
-                    empty="Won't Do, or the workflow's like status",
+                    empty="Won't Do, or a status like it",
                     help="The status an issue moves to when Muxxy closes it without doing its work, as when you "
                     "remove it from a goal.",
                 ),

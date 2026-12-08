@@ -64,19 +64,19 @@ class Drive(Remedy):
 class Merge(Drive):
     id = "merge"
     did = "sent it back to merge its reviewed pull request"
-    next = "it merges once its checks pass; a conflict with main goes to a fix run first"
+    next = "it merges once its checks pass; a conflict with the default branch goes to a fix run first"
 
 
 class Review(Drive):
     id = "review"
     did = "sent it back for another review"
-    next = "its checks and review run again, and a fix run settles what they find"
+    next = "its checks and review run again, and a fix run fixes what they find"
 
 
 class Retry(Drive):
     id = "retry"
     did = "ran it again once its wait was over"
-    next = "it starts from the queue; if it fails on the system's side again, it waits longer next time"
+    next = "it starts from the queue; if a problem outside it stops it again, it waits longer next time"
 
     def counted(self, task: dict) -> bool:
         # A retry after the worker's own restart is not one of the task's tries.

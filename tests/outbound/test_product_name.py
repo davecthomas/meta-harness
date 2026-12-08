@@ -55,16 +55,8 @@ TRAILER_KEY = re.compile(r"\bMeta-Harness-(?:Goal|Task|Run|Model|Round|By|Versio
 ALLOWED_STRINGS: list[tuple[str, str, str]] = [
     # Text written to GitHub or Jira through outbound.prepare. A later spec renames it: it is read there
     # under the old name today.
-    ("src/meta_harness/planner/tracker_progress.py", "The meta-harness started work", "an issue comment"),
-    ("src/meta_harness/planner/tracker_replies.py", "The meta-harness has not started", "an issue comment"),
-    ("src/meta_harness/run_service/activities.py", "Opened by the meta-harness.", "a pull request's body"),
-    ("src/meta_harness/run_service/activities.py", "**meta-harness review, round", "a review's heading"),
-    ("src/meta_harness/run_service/workflows.py", "**meta-harness review, round", "a review comment's heading"),
     ("src/meta_harness/run_service/pr_summary.py", "Summary written by the meta-harness", "a summary heading"),
     ("src/meta_harness/run_service/pr_summary.py", "The run ended without a usable summary", "a summary note"),
-    ("src/meta_harness/run_service/pr_summary.py", "The meta-harness could not list", "a summary note"),
-    # A label's description, written to GitHub with the label. The later spec renames it with the rest.
-    ("src/meta_harness/trackers/github.py", "A meta-harness goal's issues", "a GitHub label's description"),
     # The provenance line, written into pull requests and read back by provenance.parse.
     ("src/meta_harness/run_service/provenance.py", "meta-harness X", "the provenance line's product field"),
     ("src/meta_harness/run_service/provenance.py", "^Provenance:", "the pattern that reads the line back"),
@@ -156,7 +148,7 @@ def test_the_check_finds_each_spelling_and_leaves_the_allowed_cases_alone():
         ("console/src/a.tsx", 8, "https://github.com/davecthomas/meta-harness/issues"),
         ("console/src/a.tsx", 9, "Label: ai:meta-harness"),
         ("src/meta_harness/b.py", 10, "meta_harness.planner"),
-        ("src/meta_harness/trackers/github.py", 11, "A meta-harness goal's issues"),
+        ("src/meta_harness/run_service/pr_summary.py", 11, "Summary written by the meta-harness"),
         ("src/meta_harness/c.py", 12, "A meta-harness goal's issues"),
         ("console/src/a.tsx", 13, f"{TAGLINE}, by the meta-harness"),
         ("console/src/a.tsx", 14, "Meta-Harness-Task: t-1"),

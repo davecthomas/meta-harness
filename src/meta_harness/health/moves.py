@@ -124,7 +124,7 @@ def why(first: str, problem: dict[str, Any], fixes: Record) -> str:
         seen = f"It is high priority: it happened {times(week)} in the last week."
     if first == "file_issue":
         if store.pattern(problem):
-            return f"{seen} Many tasks ended this way, so a person fixes it."
+            return f"{seen} Many tasks ended this way, so it needs a person to fix it."
         if failed >= FAILED_FIXES:
             return f"{seen} {failed} of Muxxy's fixes of it did not hold, so a person fixes it."
         return f"{seen} Muxxy's fixes held {fixes.held} of {fixes.tried} times, so a person fixes it."

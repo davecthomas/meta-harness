@@ -188,7 +188,7 @@ test("how much is done without asking is one choice of three, saved when picked,
   const patched = renderGoal(goal());
 
   const choice = await screen.findByTestId("autonomy");
-  expect(choice.textContent).toContain("Muxxy takes the clear steps without asking. You merge each pull request after it passes its checks and review.");
+  expect(choice.textContent).toContain("Muxxy fixes merge conflicts and review findings, and retries tasks, without asking. You merge each pull request after it passes its checks and review.");
   // Each level is named as a driving profile is, and hovering one says what it does.
   fireEvent.mouseEnter(screen.getByTestId("autonomy-full"));
   expect(await screen.findByText(/^Assertive: everything Standard does, and Muxxy merges each pull request/)).toBeTruthy();
@@ -279,5 +279,5 @@ test.each(["met", "canceled"])("a %s goal shows its fields read-only", async (st
   expect(screen.queryByRole("button", { name: /^Edit / })).toBeNull();
   expect(screen.queryByRole("switch")).toBeNull();
   expect(screen.queryByRole("radio")).toBeNull();
-  expect(screen.getByText(/^Standard: Muxxy takes the clear steps without asking/)).toBeTruthy();
+  expect(screen.getByText(/^Standard: Muxxy fixes merge conflicts and review findings, and retries tasks, without asking/)).toBeTruthy();
 });

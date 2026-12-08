@@ -77,7 +77,7 @@ export function splitDrafts(issue: IssueProgress): SplitDraft[] {
 // What the Split window says when the split was claimed before its drafts were saved (a 409): nothing was lost yet.
 export const NOT_SAVED = "Your drafts were not saved. They stay here until you close this window, so copy any you want to keep.";
 // What it says while Muxxy splits the issue under it: the drafts stay, and Muxxy's split may refuse them.
-export const MUXXY_CLAIMING = "Muxxy started splitting this issue. If its split goes first, Create cannot save these drafts. They stay here until you close this window.";
+export const MUXXY_CLAIMING = "Muxxy started splitting this issue. If Muxxy saves its split first, Create cannot save these drafts. They stay here until you close this window.";
 
 // The suggested issues as drafts to edit, add to or drop, then create. Each carries the goal's label and needs a
 // Paths: line. muxxySplitting: Muxxy started its own split while the window was open; the drafts stay, with a warning.

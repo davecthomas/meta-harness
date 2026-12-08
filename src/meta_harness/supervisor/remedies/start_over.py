@@ -20,7 +20,7 @@ class StartOver(Drive):
     action = "restart"
     did = "closed its pull request and started it over from the current default branch"
     next = (
-        "it runs fresh, with a new pull request; if that does not come clean either, the Task Manager takes the "
+        "it runs fresh, with a new pull request; if its review does not pass either, the Task Manager takes the "
         "next step its goal allows"
     )
 

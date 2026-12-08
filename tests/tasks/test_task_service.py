@@ -769,7 +769,7 @@ def test_an_operator_takes_a_review_over_and_gives_a_verdict_once_the_round_wait
 
     verdict = {"verdict": "changes", "keep": [2], "findings": [{"path": "app.py", "line": 3, "body": "Also this."}]}
     too_soon = api.post(f"/v1/tasks/{tid}/review/verdict", json=verdict, headers=_as(CALLER_KEY))
-    assert too_soon.status_code == 409 and "not waiting for a verdict yet" in too_soon.json()["detail"]
+    assert too_soon.status_code == 409 and "does not take a verdict yet" in too_soon.json()["detail"]
     waits = {"status": "running", "reason": "waits for ops", "waiting_on": "operator_review"}
     api.post(f"/v1/tasks/{tid}/status", json=waits, headers=_as(SERVICE_KEY))
     for bad in ({"verdict": "clean", "keep": [1]}, {"verdict": "changes"}):

@@ -232,7 +232,7 @@ async def read_logs(
             except remote.Refused as err:
                 if err.status == 429:
                     raise LogsLimited(
-                        "Google's limit of 60 log reads a minute for this project is reached.",
+                        "This project has reached Google's limit of 60 log reads a minute.",
                         "The entries shown stay. Wait a minute, then scroll or change a filter to read more.",
                     ) from err
                 raise LogsError(f"Cloud Logging answered {err.status}: {capped(err.detail)}") from err

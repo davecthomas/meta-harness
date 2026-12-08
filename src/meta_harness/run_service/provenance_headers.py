@@ -84,7 +84,7 @@ def check_settings(config: dict[str, Any] | None = None) -> None:
         raise RuntimeError(f"{name}: enabled must be true or false")
     text = config.get("text")
     if not isinstance(text, str) or not text.strip():
-        raise RuntimeError(f"{name}: text must be the header's words")
+        raise RuntimeError(f"{name}: text is missing or empty: write the header's words in it")
     if len(text) > MAX_TEXT_CHARS:
         raise RuntimeError(f"{name}: text is longer than {MAX_TEXT_CHARS} characters")
     template = Template(text)

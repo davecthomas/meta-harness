@@ -23,7 +23,7 @@ const OUTCOMES: Record<string, Words> = {
 // How one attempt of a task ended (the attempt_finished event's decision).
 const DECISIONS: Record<string, Words> = {
   finished: { label: "Finished", color: "teal", meaning: "The run finished the work." },
-  next_candidate: { label: "Did not finish", color: "orange", meaning: "The run did not finish the work, so the tier's next model was tried." },
+  next_candidate: { label: "Did not finish", color: "orange", meaning: "The run did not finish the work, so Muxxy tried the tier's next model." },
   final: { label: "Did not finish (last try)", color: "red", meaning: "The run did not finish the work, and there were no more models to try." },
 };
 

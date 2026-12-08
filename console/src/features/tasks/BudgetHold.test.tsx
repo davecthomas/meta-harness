@@ -141,7 +141,7 @@ test("once a raised limit is accepted, the alert gives way to what was sent, whi
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const asked = served(HELD, [raised, carriedOn]);
   fireEvent.click(screen.getByRole("button", { name: "Raise the limit and carry on" }));
-  expect((await screen.findByRole("status")).textContent).toBe("Limit raised to $15.00. The task continues at its next step.");
+  expect((await screen.findByRole("status")).textContent).toBe("You raised the limit to $15.00. The task continues at its next step.");
   expect(screen.queryByRole("alert")).toBeNull();
   // The scheduler has yet to hand the answer over: the task still reads as held, and the line stays.
   await pass(REREAD_MS);
@@ -185,7 +185,7 @@ test("Grant says what was sent in place of the alert", async () => {
   const request = { for: "task" as const, what: "fix run 4", needs_usd: "1.00", left_usd: "0.20", limit_usd: "10.00", add_usd: "1", to_usd: "11.00" };
   served({ ...HELD, budget_request: request }, [{}]);
   fireEvent.click(screen.getByRole("button", { name: "Add $1.00 (new limit $11.00)" }));
-  expect((await screen.findByRole("status")).textContent).toBe("Limit raised to $11.00. The task continues at its next step.");
+  expect((await screen.findByRole("status")).textContent).toBe("You raised the limit to $11.00. The task continues at its next step.");
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
@@ -222,7 +222,7 @@ test("a read of the task from before the answer, arriving after it, leaves the l
   fireEvent.click(screen.getByRole("button", { name: "Raise the limit and carry on" }));
   await screen.findByRole("status");
   await pass(REREAD_MS);
-  expect(screen.getByRole("status").textContent).toBe("Limit raised to $15.00. The task continues at its next step.");
+  expect(screen.getByRole("status").textContent).toBe("You raised the limit to $15.00. The task continues at its next step.");
   expect(screen.queryByRole("alert")).toBeNull();
   await pass(REREAD_MS);
   expect(screen.getByRole("status")).toBeTruthy();
@@ -240,7 +240,7 @@ test("a goal raise that did not tell this task asks the task to look again itsel
   const asked = served(FOR_GOAL, [{}], goalNotTelling);
   await screen.findByLabelText(/New goal budget/);
   fireEvent.click(screen.getByRole("button", { name: "Raise the goal's budget and carry on" }));
-  expect((await screen.findByRole("status")).textContent).toBe("The goal's budget was raised to $20.00. The task continues at its next step.");
+  expect((await screen.findByRole("status")).textContent).toBe("You raised the goal's budget to $20.00. The task continues at its next step.");
   expect(asked.find((a) => a.url === "/v1/tasks/t-1/budget")!.body).toEqual({ action: "raise" });
 });
 
@@ -248,7 +248,7 @@ test("a goal raise that did not tell this task, and a task that could not be ask
   served(FOR_GOAL, [{}], (url) => (url === "/v1/tasks/t-1/budget" ? json({ detail: "the task's workflow did not answer" }, 503) : goalNotTelling(url)));
   await screen.findByLabelText(/New goal budget/);
   fireEvent.click(screen.getByRole("button", { name: "Raise the goal's budget and carry on" }));
-  await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("could not be told to check it again"));
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("could not tell the task to check it again"));
   expect(screen.queryByRole("status")).toBeNull();
 });
 
@@ -264,7 +264,7 @@ test("raising the goal's budget from the task's page says what was sent in place
   served(FOR_GOAL, [{}], goalServed);
   await screen.findByLabelText(/New goal budget/);
   fireEvent.click(screen.getByRole("button", { name: "Raise the goal's budget and carry on" }));
-  expect((await screen.findByRole("status")).textContent).toBe("The goal's budget was raised to $20.00. The task continues at its next step.");
+  expect((await screen.findByRole("status")).textContent).toBe("You raised the goal's budget to $20.00. The task continues at its next step.");
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
@@ -272,7 +272,7 @@ test("a run that needs more than one task may spend offers no raise: it says why
   const asks = { for: "task", add_usd: "1", to_usd: "9.00", limit_usd: "8.00", ceiling_usd: "8.00", over_ceiling: true };
   show({ ...HELD, max_usd: "8.00", budget_request: asks } as Task);
 
-  expect(screen.getByTestId("over-ceiling").textContent).toContain("needs a limit of $9.00, which is more than the $8.00 a single task may spend");
+  expect(screen.getByTestId("over-ceiling").textContent).toContain("needs a limit of $9.00. That is more than the $8.00 a single task may spend");
   expect(screen.queryByTestId("grant-request")).toBeNull();
   expect(screen.queryByText("Raise the limit and carry on")).toBeNull();
   expect(screen.getByText("End the task")).toBeTruthy();
@@ -291,7 +291,7 @@ test("while the Task Manager is about to raise the limit, the raise buttons are 
 });
 
 test("a raise that did not happen brings the buttons back with the reason", () => {
-  show({ ...WITH_REQUEST, budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: false, says: "The Task Manager did not raise this task's limit within 2 minutes, so it is yours." } } } as Task);
+  show({ ...WITH_REQUEST, budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: false, says: "The Task Manager did not raise this task's limit within 2 minutes, so it is up to you now." } } } as Task);
   expect(screen.getByTestId("manager-not-raised").textContent).toContain("within 2 minutes");
   expect(screen.getByTestId("grant-request")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Raise the limit and carry on" })).toBeTruthy();
@@ -304,7 +304,7 @@ test("on an open page the task is read again when the 2 minutes end, and the but
   // While the Task Manager raises the limit it has the task, so no answer is served; once its 2 minutes end with
   // no raise, the hold is the operator's again and its answers are served (moves.served).
   const raising = { ...asServed(WITH_REQUEST), standing: { owner: "supervisor", situation: "budget_hold_raising", moves: [], recommended: null } as unknown as Task["standing"], budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: true, says: "The Task Manager is raising this task's limit.", until } } } as Task;
-  const later = { ...asServed(WITH_REQUEST), budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: false, says: "The Task Manager did not raise this task's limit within 2 minutes, so it is yours." } } } as Task;
+  const later = { ...asServed(WITH_REQUEST), budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: false, says: "The Task Manager did not raise this task's limit within 2 minutes, so it is up to you now." } } } as Task;
   const urls: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
     urls.push(url);

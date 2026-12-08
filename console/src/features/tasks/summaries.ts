@@ -57,9 +57,9 @@ export function summariesOf(events: MhEvent[]): PullSummary[] {
 // One line for the timeline: which summary went into the description, and whose words it is.
 export function summaryLine(payload: Record<string, unknown>): string {
   const round = Number(payload.fix_round) || 0;
-  const what = round ? `Fix round ${round}'s summary` : "The pull request's summary";
-  if (!isSource(payload.source)) return `${what} was added to the description`;
-  if (payload.source === "run") return `${what} was written by the run`;
+  const what = round ? `fix round ${round}'s summary` : "the pull request's summary";
+  if (!isSource(payload.source)) return `Muxxy added ${what} to the description`;
+  if (payload.source === "run") return `The run wrote ${what}`;
   const from = payload.source === "recorded" ? "its record of the run" : "the files the branch changes";
-  return `${what} was written by Muxxy from ${from}, because the run left no usable summary`;
+  return `Muxxy wrote ${what} from ${from}, because the run left no usable summary`;
 }

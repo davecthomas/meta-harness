@@ -74,7 +74,7 @@ export function ReviewsInProgress() {
         <Text fw={650}>{reviews.length === 1 ? "An agent is reviewing a pull request now" : `Agents are reviewing ${reviews.length} pull requests now`}</Text>
       </Group>
       <Text size="sm" c="dimmed" mb="sm">
-        You can take over any of these reviews. The agent's review still finishes, then you give the verdict, and the fix run works on exactly
+        You can take over any of these reviews. The agent's review still finishes. Then you give the verdict, and the fix run works on exactly
         what you submit. You can also open the diff and comment on its lines. Your comments post to the pull request with your name in their text.
       </Text>
       <Stack gap="xs">

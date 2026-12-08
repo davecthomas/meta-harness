@@ -346,13 +346,13 @@ test("an outside wait from a system the page no longer knows still says it waite
 });
 
 test("bringing the base into a reviewed pull request is a step that says whether its review stands", () => {
-  const again = "Muxxy brought main into #1018, and main changed lines next to its changes in said.py. Its checks and a review run again.";
+  const again = "Muxxy merged the latest main into #1018, and main had changed lines next to the pull request's own changes in said.py. Its checks and a new review run.";
   const path = steps([
     REVIEWED(1, "clean", 0),
     ev("base_brought_in", { base: "main", pr_url: "https://github.com/o/r/pull/1018", head_sha: "abc", review_stands: false, moved: ["said.py"], said: { text: again, raw: "", kind: "base_in_review_again" } }, 3),
     REVIEWED(2, "clean", 0),
   ]);
-  const brought = path.find((s) => s.title === "Brought in main");
+  const brought = path.find((s) => s.title === "Updated with main");
   expect(brought?.detail).toBe(again);
   expect(STEP_EVENTS).toContain("base_brought_in");
 });

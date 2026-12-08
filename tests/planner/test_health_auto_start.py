@@ -270,10 +270,10 @@ def test_a_late_or_failed_cost_harvest_holds_every_start() -> None:
     signature, _ = _filed()
     _harvested(datetime.now(UTC) - timedelta(hours=1))
     assert starting.run(Events(), AUTO) == []
-    assert "over 2 harvests ago" in _row(signature)["auto_held"]
+    assert "more than 2 read intervals ago" in _row(signature)["auto_held"]
     _harvested(error="the event service is down")
     assert starting.run(Events(), AUTO) == []
-    assert "the last harvest of model costs failed: the event service is down" in _row(signature)["auto_held"]
+    assert "the last read of the model costs failed: the event service is down" in _row(signature)["auto_held"]
     _harvested()
     assert len(starting.run(Events(), AUTO)) == 1
 

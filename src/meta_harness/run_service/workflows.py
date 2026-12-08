@@ -434,17 +434,15 @@ class RunTask:
         self._goal_id = spec.goal_id or ""
         again = f" again (retry {spec.retries})" if spec.retries else ""
         started = {"retries": spec.retries} if spec.retries else {}
-        await self._task_status(
-            "running", f"the run service started its RunTask workflow{again}", kind="run_started", facts=started
-        )
+        await self._task_status("running", f"Muxxy started the task's run{again}", kind="run_started", facts=started)
         try:
             result = await self._run_loop(request)
         except asyncio.CancelledError:
-            await self._task_status("canceled", "the RunTask workflow was canceled", kind="run_canceled")
+            await self._task_status("canceled", "the task was canceled", kind="run_canceled")
             raise
         except ActivityError as err:
             if isinstance(err.cause, CancelledError):
-                await self._task_status("canceled", "the RunTask workflow was canceled", kind="run_canceled")
+                await self._task_status("canceled", "the task was canceled", kind="run_canceled")
             else:
                 kind, facts = _error_kind(err.cause or err)
                 self._log_failed(kind, err.cause or err)
@@ -1632,7 +1630,7 @@ class RunTask:
                         if not findings:
                             review = {**review, "verdict": "clean"}
                             clean = (
-                                f"review round {reviews} by {reviewer} raised only follow-ups, which do not hold "
+                                f"review round {reviews} by {reviewer} raised only follow-ups, which do not block "
                                 f"the merge, at {loop.head[:12]}"
                             )
                     all_dismissed = False
@@ -1790,7 +1788,7 @@ class RunTask:
                 found = "passed" if checks.state == "passed" else "none ran"
                 if checks.inherited:
                     # Said, so a merge whose deploy the base had already broken is not read as live.
-                    found = f"passed, but for {', '.join(checks.inherited)}, which this merge did not break"
+                    found = f"passed, except {', '.join(checks.inherited)}, which this merge did not break"
                 state = "inherited" if checks.inherited else checks.state
                 self._because("merged", found=state)
                 return "merged", f"{reason}; the merge commit's checks: {found}"
@@ -1961,7 +1959,7 @@ class RunTask:
             left = timedelta(minutes=minutes) - (workflow.now() - started)
         kept = [f for n, f in numbered.items() if n not in dismissed]
         if dismissed:
-            lines = [f"**meta-harness review, round {round_no}**: an operator dismissed {len(dismissed)} of {count}."]
+            lines = [f"**Muxxy review, round {round_no}**: an operator dismissed {len(dismissed)} of {count}."]
             for n in sorted(dismissed):
                 where = numbered[n].get("path") or "the change"
                 lines.append(f"- Finding {n} ({where}): dismissed. {dismissed[n]}")
@@ -2145,7 +2143,10 @@ class RunTask:
             workflow.info().workflow_id,
             merged.head_sha[:12],
         )
-        return f"{clean}; {loop.published.base} was brought in without changing the pull request's diff"
+        return (
+            f"{clean}; Muxxy merged the latest {loop.published.base} into the pull request, and its own changes "
+            "are the same"
+        )
 
     async def _review(
         self,

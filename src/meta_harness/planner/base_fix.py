@@ -412,7 +412,7 @@ async def look(goal: dict, tracker: Any, events: Any, errors: list[str], tasks: 
                 outside.gave_up(system, str(err))
                 log.info("%s: its fix task could not be started yet, and is tried again: %s", row["repo"], err)
                 continue
-            errors.append(f"{row['repo']}: the task to fix its base could not be started: {err}")
+            errors.append(f"{row['repo']}: the task to fix its default branch could not be started: {err}")
             if on_host(row):
                 await asyncio.to_thread(_say_why, repo, f"its fix task could not be started: {err}")
     return started
@@ -446,7 +446,7 @@ async def _say_confirmed(goal: dict, row: dict, commit: str, tracker: Any, error
         text = await outbound.for_tracker(said, row["ref"], outbound.COMMENT, outbound.FIXED, provenance=signed)
         await goal_tracker(tracker, goal).comment(row["ref"], text)
     except (CodeHostError, TrackerError, ValueError) as err:
-        errors.append(f"{row['ref']}: whether its fix is confirmed could not be said: {err}")
+        errors.append(f"{row['ref']}: Muxxy could not comment on whether its fix is confirmed: {err}")
 
 
 async def _with_host(

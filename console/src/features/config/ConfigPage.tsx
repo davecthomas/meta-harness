@@ -64,7 +64,7 @@ export function ConfigPage() {
       />
       {source === "file" && (
         <Alert color="yellow" icon={<IconInfoCircle />} mb="lg" title="This deployment reads its configuration from files">
-          Versions saved here are stored, but the services use them only once MH_CONFIG_SOURCE is db.
+          Muxxy stores the versions you save here, but its services use them only once MH_CONFIG_SOURCE is db.
         </Alert>
       )}
       <Tabs value={shown} onChange={(value) => value && setParams({ kind: value })} keepMounted={false}>
@@ -212,7 +212,7 @@ export function KindPanel({ summary, onSaved, maxSandboxes }: { summary: ConfigS
       const why = err instanceof ApiError && err.reasons.length ? err.reasons : null;
       notifications.show({
         color: "red",
-        title: `Version ${version} could not be made active`,
+        title: `Muxxy could not make version ${version} active`,
         message: why ? why.join("; ") : errorText(err),
         autoClose: false,
       });

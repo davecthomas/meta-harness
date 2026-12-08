@@ -202,8 +202,8 @@ test("while Muxxy splits a held issue itself, its card hides Split and Run anywa
   expect(screen.queryByRole("button", { name: "Split" })).toBeNull();
   during.unmount();
   // Late: the buttons are back, with the planner's reason.
-  const late = renderIn(<HeldActions goalId="g-1" label={LABEL} issue={{ ...LARGE, muxxy_split: { splitting: false, says: "Muxxy did not split this issue within 2 minutes, so it is yours." } }} onChanged={() => {}} />);
-  expect(screen.getByTestId("muxxy-split-late").textContent).toBe("Muxxy did not split this issue within 2 minutes, so it is yours.");
+  const late = renderIn(<HeldActions goalId="g-1" label={LABEL} issue={{ ...LARGE, muxxy_split: { splitting: false, says: "Muxxy did not split this issue within 2 minutes, so it is up to you now." } }} onChanged={() => {}} />);
+  expect(screen.getByTestId("muxxy-split-late").textContent).toBe("Muxxy did not split this issue within 2 minutes, so it is up to you now.");
   expect(screen.getByRole("button", { name: "Run anyway" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Split" })).toBeTruthy();
   late.unmount();
@@ -220,7 +220,7 @@ test("Run anyway pressed as Muxxy takes the split says the planner's refusal and
   const changed: number[] = [];
   // The planner serves each card's column (planner/board.py): Needs attention while the split is the owner's,
   // Queued while Muxxy splits it.
-  const late = { ...LARGE, column: "attention" as const, muxxy_split: { splitting: false, says: "Muxxy did not split this issue within 2 minutes, so it is yours." } };
+  const late = { ...LARGE, column: "attention" as const, muxxy_split: { splitting: false, says: "Muxxy did not split this issue within 2 minutes, so it is up to you now." } };
   renderIn(<HeldActions goalId="g-1" label={LABEL} issue={late} onChanged={() => changed.push(1)} />);
 
   fireEvent.click(screen.getByRole("button", { name: "Run anyway" }));
@@ -238,7 +238,7 @@ test("an open Split window keeps its edited drafts when a refresh says Muxxy is 
   const changed: number[] = [];
   // The planner serves each card's column (planner/board.py): Needs attention while the split is the owner's,
   // Queued while Muxxy splits it.
-  const late = { ...LARGE, column: "attention" as const, muxxy_split: { splitting: false, says: "Muxxy did not split this issue within 2 minutes, so it is yours." } };
+  const late = { ...LARGE, column: "attention" as const, muxxy_split: { splitting: false, says: "Muxxy did not split this issue within 2 minutes, so it is up to you now." } };
   const card = (issue: IssueProgress) => (
     <MantineProvider theme={theme}>
       <MemoryRouter>
@@ -279,7 +279,7 @@ test("on the Board, an open Split window keeps its edited drafts when Muxxy's ne
   );
   // The planner serves each card's column (planner/board.py): Needs attention while the split is the owner's,
   // Queued while Muxxy splits it.
-  const late = { ...LARGE, column: "attention" as const, muxxy_split: { splitting: false, says: "Muxxy did not split this issue within 2 minutes, so it is yours." } };
+  const late = { ...LARGE, column: "attention" as const, muxxy_split: { splitting: false, says: "Muxxy did not split this issue within 2 minutes, so it is up to you now." } };
   const board = (issue: IssueProgress, needs: ServerNeed[]) => (
     <MantineProvider theme={theme}>
       <MemoryRouter>

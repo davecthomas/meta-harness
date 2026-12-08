@@ -93,7 +93,7 @@ PERMISSIONS = {
     "sandbox": (
         "needs_sandbox_change",
         "the sandbox, the run profile or a missing permission stopped the task's run",
-        "Edit the issue so the work needs no more than the sandbox allows, or open the egress setting, then retry the task.",
+        "Edit the issue to fit what the sandbox allows, or ask a sysadmin to allow what it needs, then retry the task.",
         "open_egress_setting",
     ),
 }
@@ -318,7 +318,7 @@ RETRY_WINDOW = timedelta(hours=24)
 # How long a retry the Task Manager says it is taking may go untaken before the Retry button comes back.
 STARTS_WITHIN = timedelta(minutes=2)
 RETRYING = "The Task Manager is retrying this task."
-NOT_RETRIED = "The Task Manager did not retry this task within 2 minutes, so it is yours."
+NOT_RETRIED = "The Task Manager did not retry this task within 2 minutes, so it is up to you now."
 
 
 def retry_wait(drives: int, restart_retries: int, restarted: bool) -> timedelta:
@@ -634,7 +634,7 @@ def _failed(facts: Facts) -> Decision:
         return Decision(
             "supervisor",
             "failure_unread",
-            "Muxxy could not yet read why the task failed, and a model reads it on the next pass",
+            "Muxxy could not yet read why the task failed, and a model reads it at the Task Manager's next check",
             action="wait",
             kind="failure_unread",
         )
@@ -644,15 +644,16 @@ def _failed(facts: Facts) -> Decision:
                 "operator",
                 "failed_long_ago",
                 "the task failed because of a problem outside it, too long ago for the Task Manager to retry it without asking",
-                ask="Retry it if you still want the work: it should run now. Otherwise close its issue.",
+                ask="Retry it if you still want the work, or close its issue.",
                 kind="failed_long_ago",
             )
         if not facts.drives_left and facts.restarted:
             return Decision(
                 "operator",
                 "failed_restarts_used",
-                f"the task failed again because the worker restarted, after the Task Manager retried it {facts.restart_retries} times for that",
-                ask="Retry it once the worker stays up, or cancel it if you no longer want the work.",
+                f"the task failed again because the Muxxy service running it restarted, after the Task Manager retried it "
+                f"{facts.restart_retries} times for that",
+                ask="Retry it once that service stays up, or cancel it if you no longer want the work.",
                 kind="failed_restarts_used",
                 facts={"retries": facts.restart_retries},
             )
@@ -1006,7 +1007,7 @@ def _parked(facts: Facts) -> Decision:
         passed = (
             "its review passed, and only a conflict with the default branch kept it from merging"
             if facts.mergeable in ("conflict", "unknown")
-            else "its last review passed the commit its pull request is at, and it has not merged"
+            else "its last review passed at its pull request's current commit, and it has not merged"
         )
         conflicted = facts.mergeable in ("conflict", "unknown")
         if facts.goal in SWEPT and facts.drives_left:
@@ -1086,8 +1087,8 @@ def _parked(facts: Facts) -> Decision:
         return Decision(
             "operator",
             "security_refused",
-            "a security review did not pass its pull request, after the one fix run a refusal gets, so a person "
-            "decides whether it merges",
+            "a security review still refused its pull request after its one fix run, so a person decides whether it "
+            "merges",
             ask=f"If the change in {_pr(facts)} is right, press Merge on the task's page, or cancel the task.",
             kind="security_refused",
             facts=_named(facts),
@@ -1132,7 +1133,7 @@ def _parked(facts: Facts) -> Decision:
             "operator",
             "ready",
             "its review passed, and its pull request's checks have failed since",
-            ask=f"Press Merge to try the merge of {_pr(facts)}. If GitHub refuses it, it says why on the task's page.",
+            ask=f"Press Merge to try the merge of {_pr(facts)}. If GitHub refuses it, the task's page says why.",
             kind="ready_checks_failed",
             facts=_named(facts),
         )
@@ -1209,8 +1210,8 @@ def _to_merge(facts: Facts) -> Decision:
                 "operator",
                 "merge_refused",
                 f"GitHub says {_pr(facts)} can merge, and refused the merge when the Task Manager asked",
-                ask=f"Press Merge to try the merge of {_pr(facts)} again. If GitHub refuses it again, it says why "
-                "on the task's page.",
+                ask=f"Press Merge to try the merge of {_pr(facts)} again. If GitHub refuses it again, the task's page "
+                "says why.",
                 kind="merge_refused",
                 facts=_named(facts),
             )
@@ -1237,8 +1238,7 @@ def _to_merge(facts: Facts) -> Decision:
             "operator",
             "merge_tries_used",
             f"{what[1]}, and the Task Manager has already sent it back as often as it may",
-            ask=f"{_pr_first(facts)} keeps coming back. Choose what happens to it: merge it, retry it or cancel "
-            "the task.",
+            ask=f"Muxxy has sent {_pr(facts)} back for fixes as often as it may. Merge it, retry it or cancel the task.",
             kind="merge_tries_used",
             facts={"on": how, **_named(facts)},
         )

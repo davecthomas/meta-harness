@@ -53,8 +53,8 @@ function JobModels({ job, staging: s, offered, profiles, inUse }: { job: AiModel
       <Stack gap={6} data-testid={`job-${job.key}`}>
         <Group gap={6} wrap="nowrap">
           <Code>{models[0] || inUse || "none"}</Code>
-          <Tooltip label="No embedding model fallback supported.">
-            <ActionIcon variant="subtle" color="gray" size="sm" aria-label="No embedding model fallback supported.">
+          <Tooltip label="This job has no fallback: it always uses this embedding model.">
+            <ActionIcon variant="subtle" color="gray" size="sm" aria-label="This job has no fallback: it always uses this embedding model.">
               <IconInfoCircle size={16} />
             </ActionIcon>
           </Tooltip>

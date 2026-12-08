@@ -72,7 +72,7 @@ function StateBadge({ check, held }: { check: PullCheck; held: boolean }) {
 export function Checks({ checks, error, system = null }: { checks: PullChecks | null; error: string | null; system?: string | null }) {
   const going = !!checks && checks.checks.some((c) => !ended(c));
   const now = useNow(going);
-  if (!checks) return error ? <ReadFailed what="this task's checks" error={error} retries="It is read again every few seconds." /> : <Empty>Reading the checks…</Empty>;
+  if (!checks) return error ? <ReadFailed what="this task's checks" error={error} retries="It tries again every few seconds." /> : <Empty>Reading the checks…</Empty>;
   const where = checks.of === "merge" ? "the merge commit" : `pull request #${checks.number}'s newest commit`;
   return (
     <Stack gap="sm">

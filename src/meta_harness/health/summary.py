@@ -202,7 +202,11 @@ def budget_holds(health: health_settings.Settings, drafting: Decimal, now: datet
     System health spend, with room for the next summary, under `monthly_budget` (starting.over_monthly_budget)."""
     with db.session(autocommit=True) as conn:
         if starting.harvest_holds(conn, now):
-            return "the model costs are not harvested on time, so the month's spend is not known. They wait for it", ""
+            return (
+                "Muxxy has not read the model costs on time, so the month's spend is not known. Summaries wait "
+                "until it is",
+                "",
+            )
         over = starting.over_monthly_budget(conn, health, drafting, now, reserve(now))
     if over:
         return f"{over}. Raise monthly_budget under Configuration, System health", SYSTEM_HEALTH
@@ -301,7 +305,9 @@ async def run(
     now = now or datetime.now(UTC)
     due = await asyncio.to_thread(_picked, now)
     if filing.settings().get("engine") == "none":
-        await asyncio.to_thread(_hold, "the health_issue job has no model. Pick one under AI models", AI_MODELS)
+        await asyncio.to_thread(
+            _hold, "the job Write a System health issue has no model. Pick one under AI models", AI_MODELS
+        )
         return []
     if not due:
         await asyncio.to_thread(_hold, "")

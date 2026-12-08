@@ -115,7 +115,7 @@ def test_a_ref_the_repository_lacks_is_a_422_that_names_it(origin, client):
     response = client.get("/v1/config/skills/source", params={"url": URL, "ref": "nope"})
 
     assert response.status_code == 422
-    assert response.json()["detail"] == f"{URL} has no branch or tag named nope"
+    assert response.json()["detail"] == f"{URL} has no branch or tag named nope. Pick one of its branches or tags"
 
 
 def test_a_repository_that_cannot_be_read_is_a_422_that_says_why(tmp_path, monkeypatch, client):
@@ -138,7 +138,9 @@ def test_only_an_https_url_on_a_public_host_is_listed_and_git_is_never_run_for_a
     for url in ["file:///etc", "https://localhost/a/b", "git@github.com:acme/skills.git"]:
         response = client.get("/v1/config/skills/source", params={"url": url})
         assert response.status_code == 422
-        assert response.json()["detail"] == "a skill is imported from an https:// git URL on a public host"
+        assert (
+            response.json()["detail"] == "import a skill from an https:// git URL on a public host, such as github.com"
+        )
     assert ran == []
 
 

@@ -162,13 +162,13 @@ export function BudgetEdit({ goal, readOnly, save }: FieldProps) {
       value={goal.max_usd ? Number(goal.max_usd) : ""}
       display={<Text size="sm">{goal.max_usd ? `$${Number(goal.max_usd).toFixed(2)}` : "None"}</Text>}
       same={sameAmount}
-      check={(v) => (v === "" || Number(v) > 0 ? null : "A budget is more than $0. Leave it empty for no budget: each task still stops at its own spend limit.")}
+      check={(v) => (v === "" || Number(v) > 0 ? null : "Enter an amount over $0, or leave it empty for no budget: each task still stops at its own spend limit.")}
       // Emptied: the goal has no budget.
       save={(v) => save({ max_usd: v === "" ? null : String(v) })}
       input={({ value, onChange, invalid }) => (
         <NumberInput
           aria-label="Budget"
-          description="The most this goal may spend. Leave empty to use the most any one goal may spend."
+          description="The most this goal may spend. Leave it empty for no budget: each task still stops at its own spend limit."
           placeholder="None"
           prefix="$"
           min={0}
@@ -291,7 +291,7 @@ export function AssigneeField({ goal }: { goal: FieldProps["goal"] }) {
   return (
     <Stack gap={0} data-testid="goal-assignee">
       <Text size="sm">{found ? found.label : named}</Text>
-      {error && <Text size="xs" c="orange">The tracker's people could not be read, so this is the saved id: {error}</Text>}
+      {error && <Text size="xs" c="orange">The tracker's people could not be read: {error}. The assignee shows as saved. Reload the page to try again.</Text>}
       {people !== null && !found && (
         <Text size="xs" c="orange">
           {named} is not one of the people the tracker can assign now, so the goal's issues stay unassigned. Add them to the tracker, or start a new goal that names another assignee.
@@ -331,10 +331,10 @@ export function ParentField({ goal }: { goal: FieldProps["goal"] }) {
   return (
     <Stack gap={0} data-testid="goal-parent">
       <Text size="sm">{found ? found.label : named.replace(/^jira:/, "")}</Text>
-      {error && <Text size="xs" c="orange">The project's epics could not be read, so this is the saved parent: {error}</Text>}
+      {error && <Text size="xs" c="orange">The project's epics could not be read: {error}. The parent shows as saved. Reload the page to try again.</Text>}
       {epics !== null && !found && (
         <Text size="xs" c="orange">
-          {named} is not one of the project's open epics now, so Jira may refuse it. Each issue it refuses is created without a parent, and the goal says which. Reopen the epic, or set each issue's parent in Jira.
+          {named} is not one of the project's open epics now, so Jira may refuse it as a parent. Muxxy then creates the issue without a parent, and the goal says which. Reopen the epic, or set each issue's parent in Jira.
         </Text>
       )}
       <Text size="sm" c="dimmed">The issues its plan creates go under it. Set when the goal was created. It can't be changed.</Text>

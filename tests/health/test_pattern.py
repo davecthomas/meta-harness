@@ -18,7 +18,9 @@ def test_a_work_line_many_tasks_shared_offers_filing_and_no_fix():
     assert "fix_it" not in store.buttons(filed)
     assert store.auto_start(filed) == {"state": "none", "why": ""}
     said = store.next_step({**shared, "buttons": store.buttons(shared)})
-    assert said == "Many tasks ended this way, so a person fixes it. File issue files it for them."
+    assert (
+        said == "Many tasks ended this way, so it needs a person to fix it. Press File issue to file an issue for them."
+    )
 
 
 def test_a_defect_by_its_own_mark_or_a_sysadmins_choice_is_filed_and_fixed_as_before():

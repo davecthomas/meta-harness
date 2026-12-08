@@ -58,7 +58,7 @@ test("each action's description says what happens to the task and to the pull re
 
 const FAILED = { ...TASK, status: "failed", pr_url: null, standing: yours("failed", ["retry"]) } as unknown as Task;
 const SAYS = "The Task Manager is retrying this task.";
-const NOT = "The Task Manager did not retry this task within 2 minutes, so it is yours.";
+const NOT = "The Task Manager did not retry this task within 2 minutes, so it is up to you now.";
 
 function failed(retry: object | undefined) {
   return show({ ...FAILED, retry } as Task);

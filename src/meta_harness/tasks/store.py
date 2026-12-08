@@ -455,7 +455,7 @@ def request_cancel(conn: psycopg.Connection, task_id: str, reason: str) -> tuple
             raise NotFound(task_id)
         status = row["status"]
         if status in TERMINAL:
-            raise TaskError(f"the task is already {status}")
+            raise TaskError(f"the task is already {status}. Reload the page to see it")
         if status in {"queued", "blocked", "ready", "review_unresolved"}:
             return set_status(conn, task_id, "canceled", reason)
         cur.execute(
@@ -537,7 +537,7 @@ def add_message(conn: psycopg.Connection, task_id: str, body: str, deliver: str,
         if row is None:
             raise NotFound(task_id)
         if row["status"] != "running":
-            raise TaskError(f"a {row['status']} task has no run to message")
+            raise TaskError(f"a {row['status']} task has no run to message. Reload the page to see where it stands")
         cur.execute(
             "INSERT INTO tasks.task_message (task_id, body, deliver, actor) VALUES (%s, %s, %s, %s) "
             "RETURNING id, task_id, body, deliver, actor",
@@ -574,7 +574,7 @@ def requeue(
             raise NotFound(task_id)
         if row["status"] not in allowed:
             done = {"retry": "retried", "merge": "merged", "restart": "started over"}[action]
-            raise TaskError(f"a {row['status']} task cannot be {done}")
+            raise TaskError(f"a {row['status']} task cannot be {done}. Reload the page to see where it stands")
         if action == "merge" and not row["pr_url"]:
             raise TaskError("the task has no pull request to merge")
         if action == "restart" and not row["pr_url"]:
@@ -732,7 +732,7 @@ def review_word(conn: psycopg.Connection, task_id: str, body: str, actor: str) -
         if row is None:
             raise NotFound(task_id)
         if row["status"] != "running" or row["waiting_on"] != "review":
-            raise TaskError("the task is not holding a review for an operator")
+            raise TaskError("the task is not holding a review for an operator. Reload the page to see where it stands")
         cur.execute(
             "INSERT INTO tasks.task_message (task_id, body, deliver, actor) VALUES (%s, %s, 'review', %s)",
             (task_id, body, actor),
@@ -775,11 +775,13 @@ def end_review_claim(conn: psycopg.Connection, task_id: str, actor: str, word: s
         if row is None:
             raise NotFound(task_id)
         if not row["review_claimed_by"]:
-            raise TaskError("no one holds this task's review")
+            raise TaskError("no one holds this task's review. Reload the page to see who does")
         if row["review_claimed_by"] != actor:
             raise TaskError(f"{row['review_claimed_by']} holds this review, not {actor}")
         if word.startswith("verdict:") and (row["status"] != "running" or row["waiting_on"] != "operator_review"):
-            raise TaskError("the agent's review has not finished: the round is not waiting for a verdict yet")
+            raise TaskError(
+                "the agent's review has not finished, so the round does not take a verdict yet. Give yours when it ends"
+            )
         cur.execute(
             f"UPDATE tasks.task SET review_claimed_by = NULL, updated_at = now() WHERE id = %s RETURNING {COLUMNS}",
             (task_id,),
@@ -804,7 +806,7 @@ def decide_budget(conn: psycopg.Connection, task_id: str, action: str, max_usd: 
         if row is None:
             raise NotFound(task_id)
         if row["status"] != "running" or row["waiting_on"] != "budget":
-            raise TaskError("the task is not held for budget")
+            raise TaskError("the task is not held for budget. Reload the page to see where it stands")
         body = action
         if action == "raise" and max_usd is not None:
             if row["max_usd"] is not None and max_usd <= row["max_usd"]:

@@ -61,7 +61,7 @@ def not_system(actor: str | None) -> None:
     """Refuses a request that names `system` as who is acting: it owns Muxxy's own goals, and whatever a caller
     makes is recorded as theirs (created_by, a cost's operator)."""
     if owners.is_system(actor):
-        raise NotAllowed(f"{actor!r} is the owner of Muxxy's own goals and acts for no caller. Name yourself")
+        raise NotAllowed(f"{actor!r} is the name of Muxxy's own goals. Send your own name as who is acting")
 
 
 def admin_only(role: str | None = Header(default=None, alias="X-MH-Role")) -> None:

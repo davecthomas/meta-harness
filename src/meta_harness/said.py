@@ -152,7 +152,8 @@ KINDS: dict[str, Kind] = {
     ),
     "needs_sandbox_change": Kind(
         "The task's run stopped: {what}",
-        "It needs {needs}, so edit the issue or open the egress setting, then retry the task.",
+        "It needs {needs}, so edit the issue to do without it, or ask a sysadmin to allow it in the sandbox, then retry "
+        "the task.",
     ),
     "canceled_pull_open": Kind(
         "The task and its goal were canceled.", "{Pr} stays open on GitHub, and Muxxy does nothing more for it."
@@ -165,18 +166,21 @@ KINDS: dict[str, Kind] = {
     "canceled": Kind("The task was canceled.", "Nothing is left to do for it."),
     "failed_goal_ended": Kind("The task failed, and its goal {ended}.", "Nothing is left to do for it."),
     "retry_after_outside": Kind(
-        "The system this task was waiting on is back.", "Muxxy runs it again now, and that try is not one of its own."
+        "The system this task was waiting on is back.",
+        "Muxxy runs it again now, and this try does not count against its retries.",
     ),
     "failure_unread": Kind(
-        "Muxxy has not read why the task failed yet.", "A model reads it on the next pass, and Muxxy acts on that."
+        "Muxxy has not read why the task failed yet.",
+        "A model reads it at the Task Manager's next check, and Muxxy acts on what it finds.",
     ),
     "failed_long_ago": Kind(
         "The task failed on a problem outside it, too long ago for Muxxy to retry it by itself.",
         "Retry it if you still want the work, or close its issue.",
     ),
     "failed_restarts_used": Kind(
-        "The task failed again because Muxxy's worker restarted, after {retries} retries for that.",
-        "Retry it once the worker stays up, or cancel it.",
+        "The task failed again because the Muxxy service running it restarted, and Muxxy has retried it {retries} "
+        "times for that.",
+        "Retry it once that service stays up, or cancel it.",
     ),
     "failed_retries_used": Kind(
         "The task failed again on a problem outside it, and Muxxy has retried it as often as it may.",
@@ -204,7 +208,7 @@ KINDS: dict[str, Kind] = {
         "The task is marked running, and nothing is running it.", "Muxxy picks it up again where it stopped."
     ),
     "no_workflow_admitted": Kind(
-        "The task was started, and its run went away before it began.", "Muxxy picks it up again."
+        "The task was started, and its run stopped before it began.", "Muxxy picks it up again."
     ),
     "stopping": Kind("The task was asked to cancel.", "Its run is stopping."),
     "goal_ended_running": Kind("The task's goal was canceled.", "Muxxy stops its run."),
@@ -245,7 +249,7 @@ KINDS: dict[str, Kind] = {
         "Approve and push the change if it is right, or cancel the task.",
     ),
     "working": Kind("The task is running.", "Muxxy says when it needs anything."),
-    "starting": Kind("The task was started.", "Its run begins once the scheduler gives it a sandbox."),
+    "starting": Kind("The task was started.", "Its run begins once Muxxy gives it a sandbox."),
     "goal_planning": Kind("The task's goal is still planning.", "Approve the goal's plan to let it start."),
     "goal_not_active": Kind(
         "The task's goal is {goal}, so the task does not start.", "Resume the goal to let it start."
@@ -297,7 +301,8 @@ KINDS: dict[str, Kind] = {
     ),
     "review_clean_unmerged": Kind("The last review of {pr} passed, and it has not merged.", "Merge it."),
     "review_unresolved_fix_again": Kind(
-        "The fixes did not settle the review of {pr}.", "Muxxy gives it one more set of fix rounds on a stronger model."
+        "The review of {pr} still has findings after its fixes.",
+        "Muxxy gives it one more set of fix rounds on a stronger model.",
     ),
     "review_unresolved_conflict_fix": Kind(
         "The review of {pr} did not pass, and it conflicts with the default branch.",
@@ -324,7 +329,7 @@ KINDS: dict[str, Kind] = {
         "Press Merge if the change to those files is right.",
     ),
     "security_refused": Kind(
-        "A security review did not pass {pr}, after the one fix run a refusal gets.",
+        "A security review still refused {pr} after its one fix run.",
         "Press Merge if the change is right, or cancel the task.",
     ),
     "merge_unreviewed": Kind(
@@ -346,17 +351,17 @@ KINDS: dict[str, Kind] = {
         "Give what GitHub wants on the pull request, such as an approval, then press Merge.",
     ),
     "merge_wait_stale": Kind(
-        "The merge of {pr} has waited a day on {on}.", "Press Restart checks to start its checks again, or Merge."
+        "The merge of {pr} has waited a day on {on}.", "Press Restart checks to run its checks again, or press Merge."
     ),
-    "merge_waiting": Kind("The merge of {pr} waits on {on}.", "Muxxy merges it once they are done."),
+    "merge_waiting": Kind("The merge of {pr} waits on {on}.", "Muxxy merges it once GitHub says it can."),
     "merge_off_hours": Kind(
         "Muxxy merges {pr} at {opens}.",
-        "System health fixes merge in off hours, so their deploy lands outside work hours.",
+        "System health fixes merge in off hours, so they deploy outside work hours.",
         "Press Merge to merge it now.",
     ),
     "merge_off_hours_conflict": Kind(
         "{Pr} conflicts with the default branch, and Muxxy resolves the conflict and merges it at {opens}.",
-        "System health fixes merge in off hours, so their deploy lands outside work hours.",
+        "System health fixes merge in off hours, so they deploy outside work hours.",
         "Press Resolve and merge to do both now.",
     ),
     "merge_refused": Kind(
@@ -365,7 +370,7 @@ KINDS: dict[str, Kind] = {
     ),
     "merge_due": Kind("{Pr} can merge now.", "Muxxy merges it."),
     "merge_tries_used": Kind(
-        "{Pr} keeps coming back, and Muxxy has sent it back as often as it may.",
+        "{Pr} keeps stopping on {on}, and Muxxy has sent it back for fixes as often as it may.",
         "Merge it, retry it or cancel the task.",
     ),
     "merge_conflict": Kind(
@@ -386,9 +391,7 @@ KINDS: dict[str, Kind] = {
     ),
     # --- What a task's run says as it moves (run_service/workflows.py) ---
     "run_started": Kind("The task's run started.", "Muxxy says when it needs anything.", "This is try {retries}."),
-    "paused_with_goal": Kind(
-        "Its goal is paused.", "This task waits, its work kept, and goes on when the goal resumes."
-    ),
+    "paused_with_goal": Kind("Its goal is paused.", "This task keeps its work and goes on when the goal resumes."),
     "resumed_with_goal": Kind("Its goal resumed.", "This task goes on from where it stopped."),
     "attempts_to_pick": Kind("{count} attempts finished.", "Compare them and pick one to go on with."),
     "security_checking": Kind(
@@ -401,12 +404,14 @@ KINDS: dict[str, Kind] = {
     "waiting_for_checks": Kind("{Pr} is open.", "Muxxy waits for its checks."),
     "reviewing": Kind("The checks of {pr} passed.", "Review {round} is running."),
     "base_in_review_stands": Kind(
-        "Muxxy brought {base} into {pr}, and none of its changes moved.",
-        "Its last review still holds, so only its checks run again.",
+        "Muxxy merged the latest {base} into {pr}, and the pull request's own changes are the same as at its last "
+        "review.",
+        "That review still holds, so only its checks run again.",
     ),
     "base_in_review_again": Kind(
-        "Muxxy brought {base} into {pr}, and {base} changed lines next to its changes in {files}.",
-        "Its checks and a review run again.",
+        "Muxxy merged the latest {base} into {pr}, and {base} had changed lines next to the pull request's own "
+        "changes in {files}.",
+        "Its checks and a new review run.",
     ),
     "fixing_checks": Kind("Checks failed on {pr}: {checks}.", "A fix run is working on them."),
     "fixing_findings": Kind("Review {round} of {pr} asked for changes.", "A fix run is making them."),
@@ -432,7 +437,7 @@ KINDS: dict[str, Kind] = {
     "run_no_model_key": Kind("The task has no model key to run with.", "Add a model key, then retry the task."),
     "run_config_error": Kind(
         "The task's run could not start: its harness profile or model is not set up.",
-        "A sysadmin fixes the setting, then the task is retried.",
+        "Once a sysadmin fixes the setting, retry the task.",
     ),
     "run_system_down": Kind(
         "A system the task's run needs stopped answering.", "The Task Manager retries it once that system is back."
@@ -442,7 +447,7 @@ KINDS: dict[str, Kind] = {
     ),
     "spend_limit_used": Kind(
         "The task spent its {usd} spend limit after {runs} runs.",
-        "The Task Manager decides what comes next: a raise within its rules, or you.",
+        "The Task Manager raises the limit if its rules allow, or asks you.",
     ),
     "run_ended_for_good": Kind(
         "Run {run} stopped, and the task cannot go on from it.", "The Task Manager takes the next step."
@@ -452,11 +457,13 @@ KINDS: dict[str, Kind] = {
         "The Task Manager retries it if the cause was outside the task.",
     ),
     "nothing_changed": Kind(
-        "Run {run} finished and changed nothing.", "The Task Manager takes the next step, a stronger model first."
+        "Run {run} finished and changed nothing.",
+        "The Task Manager takes the next step, starting with a stronger model.",
     ),
     "sandbox_blocked": Kind(
         "The task's run stopped: {what}",
-        "It needs {needs}, so edit the issue or open the egress setting, then retry the task.",
+        "It needs {needs}, so edit the issue to do without it, or ask a sysadmin to allow it in the sandbox, then retry "
+        "the task.",
     ),
     "no_attempt_finished": Kind(
         "None of the task's {count} attempts finished.", "The Task Manager takes the next step."
@@ -474,7 +481,7 @@ KINDS: dict[str, Kind] = {
         "Retry the task to ask again, or cancel it.",
     ),
     "fix_spend_used": Kind(
-        "The task spent its spend limit before fix round {round} of {pr}.", "The Task Manager takes the next step."
+        "The task used up its spend limit before fix round {round} of {pr}.", "The Task Manager takes the next step."
     ),
     "fix_unfinished": Kind("Fix round {round} of {pr} did not finish.", "The Task Manager takes the next step."),
     "fix_changed_nothing": Kind("Fix round {round} of {pr} changed nothing.", "The Task Manager takes the next step."),
@@ -483,7 +490,8 @@ KINDS: dict[str, Kind] = {
         "The Task Manager starts it over or asks you.",
     ),
     "security_no_verdict": Kind(
-        "The security review of {pr} gave no verdict, so it did not merge.", "The Task Manager takes it on."
+        "The security review of {pr} gave no verdict, so it did not merge.",
+        "The Task Manager takes the next step.",
     ),
     "review_no_verdict": Kind("Review {round} of {pr} gave no verdict.", "The Task Manager takes the next step."),
     "insecure_no_round": Kind(
@@ -497,13 +505,14 @@ KINDS: dict[str, Kind] = {
         "The review of {pr} used its {rounds} fix rounds without passing.", "The Task Manager takes the next step."
     ),
     "review_loop_stopped": Kind(
-        "The review of {pr} stopped on an error.", "The Task Manager sends it back to review if the cause was outside."
+        "The review of {pr} stopped on an error.",
+        "The Task Manager sends it back to review if the cause was outside the task.",
     ),
     "unreviewed": Kind("No model could review {pr}.", "Press Merge if the change is what you want."),
     "ready_for_merge": Kind("The review of {pr} passed, and its goal leaves merging to you.", "Press Merge."),
     "ready_off_hours": Kind(
         "The review of {pr} passed, and Muxxy merges it at {opens}.",
-        "System health fixes merge in off hours, so their deploy lands outside work hours.",
+        "System health fixes merge in off hours, so they deploy outside work hours.",
     ),
     "ready_no_goal": Kind("The review of {pr} passed, and it has no goal that merges it.", "Press Merge."),
     "held_for_operator": Kind(
@@ -511,11 +520,11 @@ KINDS: dict[str, Kind] = {
         "Press Merge if the change to those files is right.",
     ),
     "merge_refused_by_github": Kind(
-        "The review of {pr} passed, and GitHub would not merge it.", "The Task Manager sees the merge through."
+        "The review of {pr} passed, and GitHub would not merge it.", "The Task Manager handles the merge next."
     ),
     "base_failing": Kind(
         "The review of {pr} passed, and the default branch's checks fail.",
-        "Muxxy is repairing the default branch, and merges this once it passes.",
+        "Muxxy is fixing the default branch, and merges this once the branch's checks pass.",
     ),
     "base_pending": Kind(
         "The review of {pr} passed, and the default branch's checks {how} after {minutes} minutes.",
@@ -525,7 +534,7 @@ KINDS: dict[str, Kind] = {
     "merged_before": Kind("{Pr} had already merged.", "The task is done."),
     "already_done": Kind("The default branch already has this work.", "The task is done."),
     "needs_person": Kind("No change to the code can do this work.", "Its issue waits for a person to take the step."),
-    "planned": Kind("The planning run finished.", "The planner reads its drafts into the goal's plan."),
+    "planned": Kind("The planning run finished.", "The planner adds its drafts to the goal's plan."),
     "smoke_finished": Kind("The smoke run finished.", "The deploy goes on."),
     "run_finished": Kind("The run finished.", "Nothing more is needed."),
     "merge_checks_pending": Kind(
@@ -739,7 +748,10 @@ STOPS: dict[str, tuple[str, str]] = {
         "Split the issue, or raise the run's limit, then retry it.",
     ),
     "spend_limit": ("The task used up its spend limit.", "Retry it with a higher limit, or split the issue."),
-    "config": ("The task's run could not start: a setting is wrong.", "A sysadmin fixes the setting, then retry it."),
+    "config": (
+        "The task's run could not start: a setting is wrong.",
+        "Ask a sysadmin to fix the setting, then retry it.",
+    ),
     "fix_rounds": (
         "The review still asked for changes after its fix rounds.",
         "Merge it as it is, retry it for more fix rounds, or fix the findings on its branch.",
@@ -747,7 +759,7 @@ STOPS: dict[str, tuple[str, str]] = {
     "no_verdict": ("A review run ended without a verdict.", "Retry it to review it again."),
     "grant_refused": (
         "The HTTP Gateway refused the run's request to call a model.",
-        "A sysadmin checks the gateway's models, then retry it.",
+        "Ask a sysadmin to check the gateway's models, then retry it.",
     ),
     "": ("The task failed, and Muxxy could not tell why from its record.", "Retry it, or cancel it."),
 }
@@ -761,7 +773,7 @@ _ON = {
 _FOUND = {
     "passed": "passed",
     "none": "had nothing to run",
-    "inherited": "passed, but for checks the default branch had already broken",
+    "inherited": "passed, apart from checks that were already failing on the default branch",
 }
 
 
@@ -805,7 +817,7 @@ class _Facts(dict):
             "on": "its checks",
             "system_name": "an outside system",
             "at": "the end of its wait",
-            "sweep": "its next sweep",
+            "sweep": "its next check for new issues",
         }
         return defaults.get(key, "")
 
@@ -1133,7 +1145,7 @@ HELD: dict[str, Kind] = {
     ),
     "split": Kind("This issue was split into smaller issues.", "Its parts do its work, so nothing is needed here."),
     "by_plan": Kind("The plan split this issue into tasks.", "Its parts do its work, so nothing is needed here."),
-    "person": Kind("Only a person can do this issue's work.", "Open the place it is done, then press Done."),
+    "person": Kind("Only a person can do this issue's work.", "Take the step yourself, then press Done."),
 }
 
 

@@ -147,8 +147,8 @@ def parent_refused(events: Any, goal_id: str, original: str, part: str, parent: 
             "parent": parent,
             "from_ref": original,
             "goal_id": goal_id,
-            "action": f"The tracker refused {parent} as the parent of {part}, split from {original}, so {part} was "
-            f"created without a parent. Set its parent to {parent} in the tracker, or move it where it belongs.",
+            "action": f"The tracker refused to make {parent} the parent of {part}, split from {original}, so {part} "
+            f"has no parent. Set its parent to {parent} in the tracker, or move it where it belongs.",
         },
         actor="planner",
         tags={"goal_id": goal_id},

@@ -44,7 +44,7 @@ const STREAM_COLORS: Record<string, string> = { live: "teal", connecting: "yello
 const NONE: Record<string, ReactNode> = {
   running: <>No tasks are running. A task starts when an active goal has an open issue and Muxxy has room to run it. <Anchor component={Link} to="/goals">Goals</Anchor></>,
   waiting: "No tasks are waiting to start. A task waits here when Muxxy is already running as many tasks as it allows. It also waits when it depends on an issue that is still open.",
-  yours: "Nothing waits on you. A task shows here when the Task Manager hands it to you, with the button that moves it.",
+  yours: "Nothing waits on you. A task shows here when the Task Manager needs you to act, with the button for its next step.",
   ready: "No task has a pull request open with its run ended. A task shows here when its review passed, or when its review left findings.",
   ended: "No task has ended yet. A task ends when its pull request merges, it fails, or it is canceled.",
   all: <>No tasks yet. Muxxy makes a task for each open issue in an active goal. <Anchor component={Link} to="/goals/new">New goal</Anchor></>,
@@ -203,7 +203,7 @@ export function TasksPage() {
           <ConfirmButton
             label={`Clear selected (${picked.size})`}
             title={`Clear ${picked.size} ${picked.size === 1 ? "task" : "tasks"}?`}
-            says={`This ends the ${picked.size} selected ${picked.size === 1 ? "task" : "tasks"}. A task whose pull request merged is marked done, and any other task is canceled. Their pull requests stay as they are on GitHub. You can retry a canceled task from its page.`}
+            says={`This ends the ${picked.size} selected ${picked.size === 1 ? "task" : "tasks"}. It marks a task done if its pull request merged, and cancels any other. Their pull requests stay as they are on GitHub. You can retry a canceled task from its page.`}
             confirm={`Clear ${picked.size}`}
             cancel="Keep them"
             size="xs"
@@ -216,7 +216,7 @@ export function TasksPage() {
         </Group>
       )}
       {unclear.length > 0 && (
-        <Alert color="red" mb="sm" title="These tasks were not cleared. Try again.">{unclear.map((u) => <Text key={u} size="sm">{u}</Text>)}</Alert>
+        <Alert color="red" mb="sm" title="Muxxy could not clear these tasks. Try again.">{unclear.map((u) => <Text key={u} size="sm">{u}</Text>)}</Alert>
       )}
       {tasks.total === 0 && <Empty>{NONE[filter[0]] ?? "No tasks here."}</Empty>}
 

@@ -33,7 +33,7 @@ function served(p: Plan, goal: Goal = GOAL): Plan {
   const yolo = goal.autonomy === "yolo";
   const approve = planning && !!plan && !drafting && plan.invalid.length === 0 ? [{ action: "approve_plan" as const, label: "Approve and start" }] : [];
   const again = (planning && !!plan && !drafting) || (!planning && !!p.approved_at && ["active", "stalled"].includes(p.status)) ? [{ action: "replan" as const, label: "Plan again" }] : [];
-  const shown = plan ? (yolo && plan.invalid.length ? `Version ${plan.version} had problems, so Muxxy is planning again. ` : `Version ${plan.version} stays below until the new one is ready. The new one appears here without a reload. `) : "";
+  const shown = plan ? (yolo && plan.invalid.length ? `Version ${plan.version} had problems, so Muxxy is planning again. ` : `Version ${plan.version} stays below until the new one is ready. The new one then shows here by itself. `) : "";
   const next = yolo ? "Muxxy approves the plan itself and starts its tasks. It stops only at the budget, or at a serious problem it cannot fix." : plan ? "No task starts until you approve a plan." : "No task starts until you approve its plan.";
   return {
     ...p,
@@ -259,7 +259,7 @@ test("an approval that stops says why in the dialog, with what approving again d
 
   const error = await screen.findByTestId("approve-error", undefined, { timeout: 5000 });
   expect(error.textContent).toContain("the issue tracker refused after creating 1 of 3 issues: 403");
-  expect(error.textContent).toContain("Approve again to continue. Tasks already created are not created twice.");
+  expect(error.textContent).toContain("Approve again to continue: Muxxy skips the tasks it already created.");
   expect(screen.getByRole("button", { name: "Approve and start" })).toBeTruthy();
 }, 15000);
 
@@ -530,7 +530,7 @@ test("while the planner writes a new version, the section says so as the server 
 
   const drafting = await screen.findByTestId("plan-drafting");
   expect(within(drafting).getByText("The planner is revising the plan. It has 3 tasks so far.")).toBeTruthy();
-  expect(drafting.textContent).toContain("Version 1 stays below until the new one is ready. The new one appears here without a reload.");
+  expect(drafting.textContent).toContain("Version 1 stays below until the new one is ready. The new one then shows here by itself.");
   expect(drafting.textContent).toMatch(/Planning for /);
   expect(screen.getAllByText("Build store").length).toBeGreaterThan(0);
 });
@@ -660,7 +660,7 @@ test("on the Plan tab the drafting note has no title of its own: the decision ba
 });
 
 test("a YOLO goal's quiet plan has no decision bar, so its drafting note on the Plan tab says what Muxxy is doing", async () => {
-  const said = "The new version is written. Muxxy has sized 1 of its 3 tasks.";
+  const said = "The new version is written. Muxxy has checked the size of 1 of its 3 tasks.";
   vi.stubGlobal("fetch", () => {
     const shown = served(planned({}, { planning_task_id: "t-plan-2" } as Partial<Plan>));
     return Promise.resolve(new Response(JSON.stringify({ ...shown, decision: { ...shown.decision!, says: said, quiet: true } }), { status: 200, headers: { "Content-Type": "application/json" } }));

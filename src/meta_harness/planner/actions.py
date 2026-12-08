@@ -288,9 +288,10 @@ def _collecting(step: dict | None, written: str) -> str | None:
     if not step.get("wrote", True):
         written = "The planner task has ended."
     if step.get("step") == "sizing":
-        return f"{written} Muxxy has sized {step.get('sized', 0)} of its {_count(int(step.get('of') or 0), 'task')}."
+        of = _count(int(step.get("of") or 0), "task")
+        return f"{written} Muxxy has checked the size of {step.get('sized', 0)} of its {of}."
     if step.get("step") == "writing":
-        return f"{written} Muxxy is running the writing pass on it."
+        return f"{written} Muxxy is rewriting it in plain words."
     return f"{written} Muxxy is reading its tasks."
 
 
@@ -340,7 +341,7 @@ def _drafting_note(goal: dict, plan: dict | None) -> str:
     elif yolo and plan.get("invalid"):
         shown = f"Version {plan.get('version')} had problems, so Muxxy is planning again. "
     else:
-        shown = f"Version {plan.get('version')} stays below until the new one is ready. The new one appears here without a reload. "
+        shown = f"Version {plan.get('version')} stays below until the new one is ready. The new one then shows here by itself. "
     if yolo:
         return shown + (
             "Muxxy approves the plan itself and starts its tasks. It stops only at the budget, or at a serious "
@@ -468,7 +469,7 @@ def _decision(
             # Planning was asked for, and its task has not started yet: it waits its turn, for a sandbox say.
             return {
                 "state": "waiting",
-                "says": "The planner task is waiting for room to run. The plan appears here once it is written.",
+                "says": "The planner task is waiting its turn to run. The plan appears here once it is written.",
                 "buttons": [],
             }
         return {"state": "none", "says": "This goal has no plan.", "buttons": []}
@@ -972,8 +973,8 @@ def for_health(
         many = "problem" if high == 1 else "problems"
         out.append(
             {
-                "what": f"System health has {high} high {many}. Dismiss each, change its kind, or leave it for a fix.",
-                "title": f"{high} high {many} in System health",
+                "what": f"System health has {high} high-priority {many}. Dismiss each, change its kind, or leave it for a fix.",
+                "title": f"{high} high-priority {many} in System health",
                 "signature": "health:high",
             }
         )
@@ -1050,7 +1051,7 @@ def slots_need(why: str) -> dict:
     """The task policy keeps no task slot for System health's goals, so no high defect's Fix it could start one: one
     action, whose button opens the task policy."""
     return {
-        "what": f"A high problem waits for a fix, and no goal can start on it: {why.rstrip('.')}.",
+        "what": f"A high-priority problem waits for a fix, and no goal can start on it: {why.rstrip('.')}.",
         "ref": "",
         "action": "fix_task_policy",
         "task_id": "",
@@ -1330,11 +1331,11 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
     if action == "check_health":
         return need.get("what") or "System health has problems that wait on a sysadmin."
     if action == "file_health_issue":
-        return need.get("what") or "System health has a high problem to file as an issue."
+        return need.get("what") or "System health has a high-priority problem to file as an issue."
     if action == "fix_task_policy":
         return need.get("what") or "The task policy keeps no task slot for System health's goals."
     if action == "start_health_goal":
-        return need.get("what") or "System health has a high problem filed as an issue, waiting for a fix."
+        return need.get("what") or "System health has a high-priority problem filed as an issue, waiting for a fix."
     if action == "fix_base":
         return need.get("what") or "The repo's default branch fails its checks in the sandbox."
     if action == "accept_fix":

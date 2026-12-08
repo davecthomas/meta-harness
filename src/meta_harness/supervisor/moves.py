@@ -41,7 +41,7 @@ MOVES = {
     "reconnect_github": "Open Settings at the GitHub connection, to connect GitHub again.",
     "add_model_key": "Open Settings at Model keys, to add a model key.",
     "edit_issue": "Open the task's issue on the code host, to edit what it asks for.",
-    "open_egress_setting": "Open Settings at the egress setting, to allow what the agent needed.",
+    "open_egress_setting": "Ask a sysadmin to allow what the agent needed in the sandbox.",
     "install_app": "Open GitHub at Muxxy's GitHub App, to install it on the repository or give it access.",
     # What a task's own page holds a form for: each is a move like any other, drawn by its own panel.
     "raise_task_budget": "Raise the task's spend limit, or its goal's budget, so the held run starts.",

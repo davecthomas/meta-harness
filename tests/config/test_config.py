@@ -531,7 +531,9 @@ def test_a_deployment_on_a_skills_old_name_starts_on_the_new_one_and_a_profile_a
         }
         conn.execute("UPDATE config.config_version SET document = %s WHERE kind = 'skills'", (Jsonb(held),))
         profiles = copy.deepcopy(store.active(conn, "profiles")["document"])
-        assert profiles["profiles"]["pi-lean"]["skills"] == ["no-ai-slop2", old], "the release before named it"
+        assert profiles["profiles"]["pi-lean"]["skills"] == ["no-ai-slop2", "speak-simply", old], (
+            "the release before named it"
+        )
         profiles["profiles"]["pi-careful"]["skills"] = ["no-ai-slop2"]
         store.save(conn, "profiles", profiles, "op@example.com", "the old skill off pi-careful")
         _ship_profiles(monkeypatch, PROFILES)
@@ -542,7 +544,7 @@ def test_a_deployment_on_a_skills_old_name_starts_on_the_new_one_and_a_profile_a
         store.rename_skills(conn)
 
         now = store.active(conn, "profiles")["document"]["profiles"]
-        assert now["pi-lean"]["skills"] == ["no-ai-slop2", new], "the new name in the old one's place"
+        assert now["pi-lean"]["skills"] == ["no-ai-slop2", "speak-simply", new], "the new name in the old one's place"
         assert now["pi-careful"]["skills"] == ["no-ai-slop2"], "a profile an operator took the skill off stays off"
         stored = store.active(conn, "skills")["document"]["skills"]
         assert new in stored and old not in stored
@@ -738,9 +740,9 @@ def test_a_skill_a_shipped_profile_starts_to_name_reaches_the_deployments_profil
         assert (saved["kind"], saved["origin"], saved["edited_by"]) == ("profiles", "shipped", "meta-harness")
         assert "pi-review skills: no-ai-slop2" in saved["note"] and "pi-review bash_allow: python3" in saved["note"]
         now = store.active(conn, "profiles")["document"]["profiles"]
-        both = ["no-ai-slop2", "design-and-scope"]
-        assert now["pi-review"]["skills"] == both and "python3" in now["pi-review"]["bash_allow"]
-        assert now["pi-lean"]["skills"] == both and now["pi-plan"]["skills"] == ["no-ai-slop2"]
+        coding = ["no-ai-slop2", "speak-simply", "design-and-scope"]
+        assert now["pi-review"]["skills"] == coding and "python3" in now["pi-review"]["bash_allow"]
+        assert now["pi-lean"]["skills"] == coding and now["pi-plan"]["skills"] == ["no-ai-slop2"]
         assert store.add_shipped_to_profiles(conn) == [], "a second start adds nothing"
 
         # An operator who takes the skill off a profile keeps it off.

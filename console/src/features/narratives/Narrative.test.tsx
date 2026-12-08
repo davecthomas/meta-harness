@@ -65,8 +65,8 @@ test("Copy puts the narrative on the clipboard, and says so", async () => {
 test("a narrative older than its goal says so, and one that cannot be read says what to do", async () => {
   const old = show({ "/v1/goals/g-1/narrative?persona=product": read("product", "An earlier state.", { stale: true, why: "it could not be written just now" }) });
   fireEvent.click(screen.getByRole("button", { name: "Narrative" }));
-  await screen.findByText(/It is older than what it describes\./);
-  expect(screen.getByTestId("narrative").textContent).toContain("It is older than what it describes. It could not be written just now");
+  await screen.findByText(/It is out of date\./);
+  expect(screen.getByTestId("narrative").textContent).toContain("It is out of date. It could not be written just now");
   expect(old.length).toBe(2);
 });
 

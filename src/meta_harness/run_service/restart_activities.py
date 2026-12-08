@@ -16,8 +16,8 @@ from meta_harness.run_service import provenance
 from meta_harness import code_hosts
 
 SAID = (
-    "Closed: an operator started this task over on the current base. A new pull request replaces this one, and "
-    "this branch is deleted."
+    "Closed: an operator started this task over from the latest default branch. A new pull request replaces this "
+    "one, and this branch is deleted."
 )
 
 

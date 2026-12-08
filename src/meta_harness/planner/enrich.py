@@ -218,7 +218,7 @@ async def propose(known: Known, transport: httpx.AsyncBaseTransport | None = Non
         raise EnrichError("the model wrote an empty statement. Try again")
     raw_added, raw_questions = data.get("added") or [], data.get("questions") or []
     if not isinstance(raw_added, list) or not isinstance(raw_questions, list):
-        raise EnrichError("the model's answer had a malformed added or questions field. Try again")
+        raise EnrichError("Muxxy could not read the added or questions field of the model's answer. Try again")
     added = [
         {"what": " ".join(str(item.get("what") or "").split()), "why": " ".join(str(item.get("why") or "").split())}
         for item in raw_added

@@ -685,7 +685,7 @@ def register(
             plan = plans.latest(conn, goal_id)
         found = sound_part(goal_id, plan) if plan else None
         if found is None:
-            raise errors.NotNow("no part of the plan is free of its open problems. Fix them, or plan again")
+            raise errors.NotNow("every part of the plan has an open problem or waits on one. Fix them, or plan again")
         with db.session(autocommit=True) as conn:
             sound.keep(conn, goal_id, found.left_out)
         planning.edit(goal, found.drafts, who, events, found.items)

@@ -47,7 +47,7 @@ export function offers(task: Pick<Task, "standing">, move: string): boolean {
 function movesFor(task: Task): Record<string, Move> {
   const limit = usd(retryLimit(task, false));
   // A System health fix Muxxy would merge in off hours: a person's merge is theirs at any hour, and deploys then.
-  const deploys = task.standing?.situation === "merge_off_hours" ? " The merge deploys Muxxy when it lands, in work hours." : "";
+  const deploys = task.standing?.situation === "merge_off_hours" ? " The merge deploys Muxxy as soon as it is done, even in work hours." : "";
   return {
     merge: {
       label: "Merge",
@@ -96,7 +96,7 @@ function movesFor(task: Task): Record<string, Move> {
     restart_checks: {
       label: "Restart the checks",
       icon: <IconRefresh size={14} />,
-      asks: { title: "Restart the checks?", says: "Muxxy closes the pull request and opens it again, so GitHub starts its checks from nothing. The pull request merges once they pass." },
+      asks: { title: "Restart the checks?", says: "Muxxy closes the pull request and opens it again, so GitHub runs its checks again from the start. The pull request merges once they pass." },
       run: (t) => api.restartChecks(t.id),
     },
     // What only the person's own account settles: each opens Settings at its section.

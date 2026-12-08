@@ -309,7 +309,8 @@ async def rerun(repo: str) -> list[str]:
         raise RepairError("the default branch has no failed check waiting to be rerun. Reload the page")
     sha, base = row["commit_sha"], row["base"]
     newer = RepairError(
-        "the default branch has a newer commit, whose own checks decide. Muxxy reads them within a few minutes"
+        "the default branch has a newer commit, and its checks are the ones that count now. Muxxy reads them "
+        "within a few minutes"
     )
     if await code_hosts.of().branch_head(repo, base) != sha:
         raise newer

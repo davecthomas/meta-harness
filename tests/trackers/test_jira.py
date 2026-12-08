@@ -768,7 +768,7 @@ def test_a_stored_site_that_is_not_allowed_raises_before_any_request(monkeypatch
         site=lambda: Site(site="https://evil.example.com"),
         transport=httpx.MockTransport(handler),
     )
-    with pytest.raises(TrackerError, match="not allowed"):
+    with pytest.raises(TrackerError, match="sends the Jira sign-in only to"):
         adapter._site()
     assert calls == []
 

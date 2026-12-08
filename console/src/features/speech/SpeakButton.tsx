@@ -95,7 +95,7 @@ export function SpeakButton({ onText, label = "Speak" }: { onText: (text: string
         const { text } = await speechApi.heard(audio);
         if (text.trim()) onText(text.trim());
         else {
-          setSaid("Nothing was heard. Press the microphone and speak again.");
+          setSaid("Muxxy heard nothing. Press the microphone and speak again.");
           setOpen(true);
         }
       } catch (err) {

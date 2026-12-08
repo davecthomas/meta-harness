@@ -28,7 +28,7 @@ const STAGE_HELP: Record<string, string> = {
   task: "The agent doing each task",
   review: "Review runs on each pull request",
   fix: "Fix runs after a review or a failed check",
-  writing: "The rewrite of text before it is posted",
+  writing: "Rewriting text before Muxxy posts it",
   narratives: "The goal's narratives and next steps",
 };
 
@@ -68,7 +68,7 @@ export function GoalCosts({ from, to }: { from: string; to: string }) {
       <Text size="sm" c="dimmed" mb="md" data-testid="composition-over">
         {done.length
           ? `The average over ${done.length} completed ${done.length === 1 ? "goal" : "goals"} in this range.`
-          : `No goal was completed in this range, so this is the average over all ${over.length} goals that cost something.`}
+          : `No goal finished in this range, so this is the average over all ${over.length} goals that cost something.`}
       </Text>
       <Group gap="xl" align="center" wrap="wrap">
         <RingProgress

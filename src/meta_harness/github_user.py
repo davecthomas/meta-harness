@@ -88,7 +88,7 @@ def check_settings() -> None:
         raise RuntimeError(
             f"{', '.join(missing)} {'is' if len(missing) == 1 else 'are'} not set, and "
             f"{', '.join(n for n in ENV if n not in missing)} {'are' if len(ENV) - len(missing) > 1 else 'is'}. "
-            "An operator's GitHub connection needs all three: set the missing, or unset them all to turn it off"
+            "An operator's GitHub connection needs all three: set the missing ones, or unset them all to turn it off"
         )
     if not missing:
         try:
@@ -115,7 +115,8 @@ def decrypt(config: Settings, stored: str) -> str:
         return Fernet(config.token_key.encode()).decrypt(stored.encode()).decode()
     except InvalidToken as err:
         raise GitHubUserError(
-            "the stored GitHub connection cannot be read with this deployment's token key. Connect GitHub again",
+            "Muxxy can no longer read the saved GitHub connection, because its encryption key changed. Connect GitHub "
+            "again",
             reconnect=True,
         ) from err
 

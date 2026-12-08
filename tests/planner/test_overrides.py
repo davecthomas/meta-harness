@@ -39,7 +39,7 @@ def test_a_limit_above_the_sysadmins_is_refused_when_saved_with_what_to_set():
         {"budgets": {"small": "200"}, "planning": {"max_usd": "9", "max_unasked_usd": "5"}}, SYSADMINS, "100.00"
     )
     assert reasons == [
-        "the budget for a small task is $200.00, above $100.00, the most one task may spend here. Set $100.00 or less",
+        "the spend limit for a small task is $200.00, above $100.00, the most one task may spend here. Set $100.00 or less",
         "the spend limit for one planning run is $9.00, above the deployment's $4.00. Set $4.00 or less",
     ]
     assert overrides.check({"budgets": {"small": "2"}, "planning": {}}, SYSADMINS, "100.00") == []

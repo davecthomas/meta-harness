@@ -27,6 +27,7 @@ Rules:
   - Which acceptance checks you ran and how each one ended.
   - What it does not do, or what you decided where the task left room, when there is something. No person will answer questions, so decide and say what you decided.
 - If the design-and-scope skill is among your skills, follow it. Hold the change to its design and scope rules. Run its scan before you finish, and add no file to a list of files still to move. In your summary, say what you improved in code you edited, and list as follow-ups the problems you saw and left alone.
+- If the speak-simply or no-ai-slop2 skill is among your skills, run each one you have on every string your change adds or rewords that a person will read, such as interface text, a message, an error and its remedy, or help, and use the rewrite. Leave code, and text only a model reads, as they are.
 - If the no-ai-slop2 skill is among your skills, apply it to that summary before you finish: write the draft, run the skill on it, and use the cleansed text. It covers prose only, never code, commands or check output.
 
 $writing_rules

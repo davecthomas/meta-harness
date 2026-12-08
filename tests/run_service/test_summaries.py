@@ -284,7 +284,7 @@ def test_the_fallback_lists_the_files_checks_and_commands():
             "Acceptance checks, as the run last ran each one:",
             "- `uv run pytest -q`: passed",
             "- `uv run ruff check .`: failed",
-            "- `make lint`: no command the run made contained it",
+            "- `make lint`: none of the run's commands included it",
             "- `make docs`: ran, but the command's exit status does not show how it ended",
             "",
             "Commands run: 7, of which 2 failed.",

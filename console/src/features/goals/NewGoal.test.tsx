@@ -522,7 +522,7 @@ test("a refused save says why until the form changes, and the next press saves",
   const created: Record<string, unknown>[] = [];
   let refusals = 1;
   stub(created, [], (url, init) =>
-    url === "/v1/goals" && init?.method === "POST" && refusals-- > 0 ? respond({ detail: "jira:VL-1 is held by goal g-2, which is active" }, 409) : null,
+    url === "/v1/goals" && init?.method === "POST" && refusals-- > 0 ? respond({ detail: "jira:VL-1 belongs to goal g-2, which is active. Remove it from that goal first, or leave it out" }, 409) : null,
   );
   show();
   await pick("describe");
@@ -531,7 +531,7 @@ test("a refused save says why until the form changes, and the next press saves",
   fireEvent.change(screen.getByTestId("description"), { target: { value: "Add CSV export" } });
   await next(3);
   fireEvent.click(await screen.findByRole("button", { name: "Save and plan" }));
-  expect((await screen.findByTestId("goal-not-saved")).textContent).toContain("is held by goal g-2");
+  expect((await screen.findByTestId("goal-not-saved")).textContent).toContain("belongs to goal g-2");
 
   // Changing what the save sends means the refusal no longer applies.
   fireEvent.click(screen.getByRole("button", { name: "Change: What should it do?" }));

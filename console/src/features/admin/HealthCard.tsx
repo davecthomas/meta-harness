@@ -281,7 +281,7 @@ function Notes({ problem }: { problem: HealthProblem }) {
       <Refiled problem={problem} />
       {problem.issue?.held_by && (
         <Text size="xs" c="dimmed" component="div">
-          Held by <Anchor component={Link} to={`/goals/${problem.issue.held_by}`} size="xs">goal {problem.issue.held_by}</Anchor>. Remove it there to fix it here.
+          Its issue belongs to <Anchor component={Link} to={`/goals/${problem.issue.held_by}`} size="xs">goal {problem.issue.held_by}</Anchor>. Remove the issue from that goal to fix it here.
         </Text>
       )}
       {ended && !problem.goal_id && !problem.fix && (
@@ -377,7 +377,7 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
           </Box>
         )}
         {problem.pattern && !problem.summary && (
-          <Text size="sm" data-testid="health-pattern">Many tasks ended this way, so a person fixes it. File issue files it for them.</Text>
+          <Text size="sm" data-testid="health-pattern">Many tasks ended this way, so it needs a person to fix it. Press File issue to file an issue for them.</Text>
         )}
         {/* With a summary, what a service logged is the technical detail: closed until asked for. */}
         {problem.summary && (

@@ -32,7 +32,7 @@ export function CancelGoal({ goalId, createdIssues = false, tracker = "its track
     setEffect(null);
     setUnread(null);
     api.cancelEffects(goalId).then(setEffect, (err) =>
-      setUnread(`What canceling stops could not be read: ${errorText(err)}. The cancel still works; open this again to see it.`),
+      setUnread(`Muxxy could not read what canceling stops: ${errorText(err)}. You can still cancel the goal. Open this again to see what it stops.`),
     );
   }
   async function confirm() {

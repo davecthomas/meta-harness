@@ -238,7 +238,7 @@ export const LOCKED = "Locked: this skill ships with Muxxy and changes only thro
 export const USED_BY_MUXXY: Record<string, string> = {
   "no-ai-slop2": "Muxxy checks model-written text with it before posting",
   "adversarial-plan-review": "The planner follows it when it reviews a plan",
-  "speak-simply": "Muxxy writes each Muxxy Health summary to it",
+  "speak-simply": "Muxxy follows it when it writes each Muxxy Health summary",
 };
 
 // Each column's name and what it decides.
@@ -264,7 +264,7 @@ export function SkillsView({ staging: s, profiles }: { staging: Staging; profile
     <Stack gap="md">
       <Alert variant="light" color="blue" title="How a skill is used" data-testid="skills-how">
         <Text size="sm">
-          A skill works through a profile: every run on that profile is told the skill's name and what it is for, and reads the rest when it needs it. Muxxy loads skills from this page only. A skill with a lock ships with Muxxy. Muxxy uses it too, and it changes only through a pull request.
+          A skill works through a profile. Muxxy tells every run on that profile the skill's name and what it is for, and the run reads the rest when it needs it. Muxxy loads skills from this page only. A skill with a lock ships with Muxxy. Muxxy uses it too, and it changes only through a pull request.
         </Text>
         <Anchor href="/config?kind=profiles" size="sm">Choose which profiles load which skills</Anchor>
       </Alert>

@@ -121,6 +121,15 @@ is. Its Classes section lists the main classes.
   provenance. The adapters refuse a plain string, so a new write names
   its `Context` (destination, kind, and whether a model, this code or a person
   wrote it) and posts what `prepare` returns.
+- Every string the code writes for people (console text, help, an error and
+  its remedy, a `said.py` sentence, a tracker or pull request template) goes
+  through the speak-simply and no-ai-slop2 skills (`config/skills/`) before
+  it is committed: run both on it and use the rewrite. In CI,
+  `tests/outbound/test_fixed_strings.py` runs the scanner over every such
+  string; the reading a scanner cannot do is the author's, and a review blocks
+  on a string that breaks either skill. A warning or error log message keeps
+  its words once merged, since System health knows a problem by them
+  (`problems.signature`).
 - A call to the code host goes through `code_hosts.of(work)` (`src/meta_harness/code_hosts/`): one interface,
   `CodeHost`, and its GitHub adapter, which reads whose access to use from `Work.acts_as`. A test replaces a
   method on `code_hosts.GitHub`. No other code calls GitHub's API except the GitHub tracker and the two token

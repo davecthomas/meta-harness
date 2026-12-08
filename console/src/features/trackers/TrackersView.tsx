@@ -100,8 +100,8 @@ export function TrackersView({ staging: s }: { staging: Staging }) {
             {isSetUp && tracker.credentials.length > 0 && !tracker.signed_in && (
               <Alert color="orange" mt="sm" p="xs" title={`${tracker.title} has no sign-in yet`}>
                 <Text size="sm">
-                  Missing: <Text span ff="monospace">{tracker.missing_credentials.join(", ")}</Text>. A sign-in is a secret, so it
-                  is not set here: add each as a secret of the deployment (Secret Manager), then deploy. Until then a goal that
+                  Missing: <Text span ff="monospace">{tracker.missing_credentials.join(", ")}</Text>. A sign-in is a secret, so you set it
+                  outside this page: add each as a secret of the deployment (Secret Manager), then deploy. Until then a goal that
                   uses {tracker.title} can't read its issues.
                 </Text>
               </Alert>
@@ -317,7 +317,7 @@ function EntriesSetting(props: { staging: Staging; tracker: Tracker; setting: Tr
               {known?.length && !known.includes(key) ? <Text size="xs" c="orange">{tracker.title} has no {one} {key} that its sign-in can see</Text> : null}
             </Group>
             {!s.readOnly && (
-              <Tooltip label={chosen === key ? `You can't remove the default ${one}. Make another the default first.` : `Stop working in ${key}. A goal that uses it must be closed first.`}>
+              <Tooltip label={chosen === key ? `You can't remove the default ${one}. Make another the default first.` : `Stop working in ${key}. Close every goal that uses it first.`}>
                 <Button size="xs" variant="subtle" color="red" disabled={chosen === key} onClick={() => s.stage([...path, key], undefined)} aria-label={`Remove ${key}`}>
                   Remove
                 </Button>

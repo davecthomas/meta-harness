@@ -73,7 +73,7 @@ export function BudgetHold({ task, onAnswered }: { task: Task; onAnswered: (task
         action === "end"
           ? "You ended the task. It stops at its next step."
           : max_usd
-            ? `Limit raised to ${usd(max_usd)}. The task continues at its next step.`
+            ? `You raised the limit to ${usd(max_usd)}. The task continues at its next step.`
             : "The task is checking the goal's budget again. It continues at its next step if the budget allows it.",
         answered.updated_at,
       );
@@ -88,7 +88,7 @@ export function BudgetHold({ task, onAnswered }: { task: Task; onAnswered: (task
   // (not in tasks_told) would wait for its own recheck, with no answer to write the hold again: this task is
   // then asked to look again itself, and the alert stays if that fails.
   async function goalRaised(resumed: BudgetResume) {
-    const says = `The goal's budget was raised to ${usd(resumed.to)}. The task continues at its next step.`;
+    const says = `You raised the goal's budget to ${usd(resumed.to)}. The task continues at its next step.`;
     if (resumed.tasks_told.includes(task.id)) {
       send(says, task.updated_at);
       reread();
@@ -101,7 +101,7 @@ export function BudgetHold({ task, onAnswered }: { task: Task; onAnswered: (task
       onAnswered(answered);
       send(says, answered.updated_at);
     } catch (err) {
-      setError(`The goal's budget was raised to ${usd(resumed.to)}, but the task could not be told to check it again: ${errorText(err)}. Press Check the budget again.`);
+      setError(`You raised the goal's budget to ${usd(resumed.to)}, but Muxxy could not tell the task to check it again: ${errorText(err)}. Press Check the budget again.`);
     } finally {
       setBusy(false);
     }
@@ -145,7 +145,7 @@ export function BudgetHold({ task, onAnswered }: { task: Task; onAnswered: (task
           // The run needs more than one task may spend, so a raise would be refused: say so, with what can be done.
           <Stack gap="sm" data-testid="over-ceiling">
             <Text size="sm">
-              The task needs {asked ? `a limit of $${Number(asked.to_usd).toFixed(2)}` : "a higher limit"}, which is more than {asked?.ceiling_usd ? `the $${Number(asked.ceiling_usd).toFixed(2)}` : "what"} a single task may spend, so you cannot raise it here.
+              The task needs {asked ? `a limit of $${Number(asked.to_usd).toFixed(2)}` : "a higher limit"}. That is more than {asked?.ceiling_usd ? `the $${Number(asked.ceiling_usd).toFixed(2)}` : "what"} a single task may spend, so you cannot raise it here.
               If you end the task, a pull request it opened stays open, and you can retry it later.
             </Text>
             <Group gap="sm" align="center">

@@ -103,7 +103,9 @@ def test_each_stuck_task_takes_its_first_recommended_step_and_the_rest_are_left_
         person: "its pull request needs something only a person gives on the code host",
         for_goal: "it waits on its goal's budget: raise the goal's budget on its page",
     }
-    assert {m["name"]: m["does"] for m in would["moves"]}["conflicted"] == "starts it over on the current base"
+    assert {m["name"]: m["does"] for m in would["moves"]}[
+        "conflicted"
+    ] == "starts it over from the current default branch"
 
     did = client.post(f"/v1/goals/{goal_id}/unstick", headers=OPERATOR).json()
 

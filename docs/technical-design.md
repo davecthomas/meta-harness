@@ -1929,6 +1929,12 @@ it closes the task. Closing it without a merge cancels the task.
   commit's subject is its pull request's prepared title. The Reviews tab shows each round's words as the pull
   request does, from the round's `writing_checked` record. `tests/outbound/test_model_text_cleaned.py` fails a
   module that calls a model and sends nothing through the pass.
+- **Fixed text:** a string the code writes for people is held to the same skills before it merges.
+  `tests/outbound/test_fixed_strings.py` runs no-ai-slop2's scanner over every such string in `src/` and
+  `console/src` and fails on a decided hit. The coding and fix runs run speak-simply and no-ai-slop2 on each string
+  they add or reword for people, and the review blocks on one that breaks either skill (`repo-task-v6`, `fix-v4`,
+  `review-v8`; the `pi-lean`, `pi-careful` and `pi-review` profiles load both skills, and `add_shipped_to_profiles`
+  adds speak-simply to a deployment's profiles).
 - **Credential redaction:** it's off unless `credential_redaction` is `true`, or the text's `Context` sets `redact`,
   as System health's issues do, since a log message can hold a token. If the policy can't be read, Muxxy uses
   the last value it read. If it never read one, redaction is on. Muxxy logs each credential's type, never its value.

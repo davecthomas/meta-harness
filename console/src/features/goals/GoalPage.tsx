@@ -282,7 +282,7 @@ export function GoalPage() {
       const after = afterFailedChange(err);
       setError(
         `${after === "Nothing changed." ? "That did not happen" : "No answer came back"}: ${errorText(err)}. ` +
-          (after === "Nothing changed." ? "Nothing changed; press it again, or fix what the message names first" : after),
+          (after === "Nothing changed." ? "Nothing changed. Try again, or fix what the message names first." : after),
       );
     }
   }

@@ -21,7 +21,7 @@ export function supervisorTrouble(state: SupervisorState, now = Date.now()): str
   const at = pass?.at ? Date.parse(pass.at) : NaN;
   if (state.late && (!pass || Number.isNaN(at))) trouble.push("The Task Manager has not finished checking the tasks yet.");
   else if (state.late) trouble.push(`The Task Manager last finished checking the tasks ${Math.round((now - at) / 60000)} minutes ago. It should check every ${state.every_seconds} seconds.`);
-  for (const error of pass?.errors ?? []) trouble.push(`It could not look at a task: ${error}`);
+  for (const error of pass?.errors ?? []) trouble.push(`The Task Manager could not check a task: ${error}`);
   return trouble;
 }
 

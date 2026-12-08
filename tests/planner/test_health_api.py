@@ -179,7 +179,7 @@ def test_a_high_problem_and_one_with_muxxys_own_database_are_a_sysadmins_needs_a
     health = {n["signature"]: n for n in needs if n["action"] == "check_health"}
     # sig-err is a normal defect: it waits on the Health page and is no need.
     assert set(health) == {"health:high", "health:sig-db"}
-    assert health["health:high"]["what"].startswith("System health has 1 high problem.")
+    assert health["health:high"]["what"].startswith("System health has 1 high-priority problem.")
     assert health["health:high"]["asks"] == "Decide on system problems"
     assert "Muxxy's database" in health["health:sig-db"]["what"]
     assert not any(

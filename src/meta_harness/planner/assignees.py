@@ -192,7 +192,7 @@ async def _assign(goal: dict, tracker: Any, ref: str, events: Any, actor: str) -
         who = await person_for(goal, ref)
     except Exception as err:  # noqa: BLE001 - who is assigned never stops the work; the next start looks again
         owner = Who(owners.owner_of(goal), "owner")
-        report(events, goal, ref, owner, f"the goal's owner's own account could not be read: {err}", False, actor)
+        report(events, goal, ref, owner, f"Muxxy could not read the account of the goal's owner: {err}", False, actor)
         return None
     if not who.person:
         log.info("goal %s: %s is assigned to no one: %s", goal["id"], ref, who.why)

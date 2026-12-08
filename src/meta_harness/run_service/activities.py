@@ -725,7 +725,9 @@ def _signed(request: PublishRequest) -> provenance.Provenance:
 
 
 # What a post says in place of a text the writing pass left nothing of.
-WITHHELD = "Muxxy left this text out, because none of its sentences came out plain. A sysadmin can read it in Muxxy."
+WITHHELD = (
+    "Muxxy left this text out: none of its sentences passed the check for plain words. A sysadmin can read it in Muxxy."
+)
 
 
 async def _written(kind: str, texts: list[str], task_id: str, **extra: Any) -> list[outbound.Checked]:
@@ -878,8 +880,8 @@ def _pr_body(request: PublishRequest, summary: pr_summary.Section) -> str:
         *_run_lines(request),
         "",
         (
-            "Opened by the meta-harness. pi worked in a clone of this repo inside a per-run sandbox that holds "
-            "no code-host credentials, and the meta-harness committed and pushed its changes."
+            "Opened by Muxxy. A coding agent made these changes in a copy of this repo, in a sandbox that holds no "
+            "GitHub credentials. Muxxy committed and pushed them."
         ),
     ]
     return "\n".join(lines)
@@ -2310,15 +2312,15 @@ async def post_review(request: PostReviewRequest) -> str:
         finding["body"] = f"Follow-up, not blocking: {text}" if n in follow else text
     body = "\n".join(
         [
-            f"**meta-harness review, round {request.round_no}**: `{verdict}`, by `{request.reviewer}`",
+            f"**Muxxy review, round {request.round_no}**: `{verdict}`, by `{request.reviewer}`",
             "",
             summary,
         ]
         + (
             [
                 "",
-                f"{len(follow)} of the findings are follow-ups, so they do not hold the merge: the default branch is "
-                "better with this pull request than without it. Each is worth its own issue.",
+                f"{len(follow)} of the findings are follow-ups, so they do not block the merge: the default branch "
+                "is better with this pull request than without it. Each is worth its own issue.",
             ]
             if follow
             else []
@@ -2725,8 +2727,11 @@ def _base_brought_in(request: Any, head: str, stands: bool, moved: list[str]) ->
     with contextlib.suppress(code_hosts.CodeHostError, ValueError):
         facts["number"] = code_hosts.pr_number(request.pr_url)[1]
     kind = "base_in_review_stands" if stands else "base_in_review_again"
-    raw = f"brought {request.base} in at {head[:12]}; " + (
-        "the diff is the same" if stands else f"the change moved in {', '.join(moved) or 'files it could not read'}"
+    changed = ", ".join(moved) or "files Muxxy could not read"
+    raw = f"merged the latest {request.base} into the pull request at {head[:12]}; " + (
+        "the pull request's own changes are the same"
+        if stands
+        else f"{request.base} changed lines next to the pull request's changes in {changed}"
     )
     events.emit(
         "base_brought_in",
@@ -2765,9 +2770,9 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
                     return MergeResult(
                         state="blocked",
                         detail=(
-                            f"{HELD_FOR_OPERATOR}: it changes {shown}, which run with the control plane's own "
-                            "authority once merged. No pull request that changes them merges on a review "
-                            "alone. Read the change, then use Merge on the task's page."
+                            f"{HELD_FOR_OPERATOR}: it changes {shown}, which run with Muxxy's own access once "
+                            "merged. A pull request that changes them never merges on a review alone. Read the "
+                            "change, then use Merge on the task's page."
                         ),
                     )
                 state, sha, head, detail = await code_hosts.of().merge_pull_request(

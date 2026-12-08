@@ -779,7 +779,7 @@ async def test_a_task_whose_goal_cannot_be_read_waits_and_a_running_one_counts_i
     admission, started = _admission(tasks, goals, max_running=1, system_running=1)
 
     result = await admission.pass_once()
-    assert started == [] and "goal g-gone could not be read" in result.held[unknown]
+    assert started == [] and "could not read goal g-gone" in result.held[unknown]
     assert (await asyncio.to_thread(_hold, unknown))["kind"] == "goal_unread"
 
     goals.unreadable.clear()

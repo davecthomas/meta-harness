@@ -158,7 +158,7 @@ export function UsersPage() {
             <NativeSelect label="Role" data={ROLES} value={role} onChange={(e) => setRole(e.currentTarget.value)} />
             <Button type="submit" loading={busy} disabled={!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())} leftSection={<IconUserPlus size={16} />}>Invite</Button>
           </Group>
-          <Text size="sm" c="dimmed" mt="xs">Muxxy does not send the invite itself. After you invite someone, press Email invite on their row. It shows the email, copies it and opens a draft in your mail program.</Text>
+          <Text size="sm" c="dimmed" mt="xs">You send the invite from your own mail. After you invite someone, press Email invite on their row. It shows the email, copies it and opens a draft in your mail program.</Text>
         </form>
         <form
           onSubmit={(e) => {

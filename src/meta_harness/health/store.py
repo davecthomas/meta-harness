@@ -907,8 +907,10 @@ def next_step(problem: dict[str, Any]) -> str:
         return "It belongs to the work it names, whose own page says what that work waits for."
     if pattern(problem):
         if "file_issue" in problem["buttons"]:
-            return "Many tasks ended this way, so a person fixes it. File issue files it for them."
-        return "Many tasks ended this way, so a person fixes it from its issue."
+            return (
+                "Many tasks ended this way, so it needs a person to fix it. Press File issue to file an issue for them."
+            )
+        return "Many tasks ended this way, so it needs a person to fix it from its issue."
     if (problem.get("auto_start") or {}).get("state") == "starts":
         if problem["state"] == rules.SUGGESTED:
             return "Muxxy files its issue and starts a fix on its own at its next pass."

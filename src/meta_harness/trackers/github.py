@@ -173,7 +173,7 @@ class GitHubTracker:
                 WRITE_ISSUES,
                 "POST",
                 f"/repos/{repo}/labels",
-                json={"name": label, "color": "5319e7", "description": "A meta-harness goal's issues"},
+                json={"name": label, "color": "5319e7", "description": "A Muxxy goal's issues"},
             )
         except TrackerError as err:
             # 422: the label is there already.
@@ -391,7 +391,8 @@ class GitHubTracker:
 SPEC = Supported(
     SCHEME,
     "GitHub Issues",
-    "Issues are each repo's GitHub issues. Muxxy reads and writes them through the repo owner's GitHub App.",
+    "Issues are each repo's GitHub issues. Muxxy reads and writes them with the same GitHub access as the goal's "
+    "pull requests.",
     build=GitHubTracker,
     goal_settings=[assignee_setting("the people who can be assigned issues in all the goal's repos, by login")],
     check_goal=check_goal,

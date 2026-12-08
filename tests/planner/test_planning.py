@@ -1675,7 +1675,7 @@ def test_a_yolo_step_that_does_not_start_within_2_minutes_gives_the_owner_the_bu
     monkeypatch.setattr(yolo, "taken_at", lambda *a: datetime.now(UTC) - timedelta(minutes=3))
     late = client.app.state.plan_shown(fresh)["decision"]
     assert late["buttons"][0]["action"] == "approve_plan" and "acts" not in late
-    assert late["says"].startswith("Muxxy did not take this step within 2 minutes, so it is yours.")
+    assert late["says"].startswith("Muxxy did not take this step within 2 minutes, so it is up to you now.")
 
 
 def test_the_planning_run_is_told_each_held_path_and_to_keep_a_held_change_in_its_own_task():

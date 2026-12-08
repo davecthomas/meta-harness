@@ -16,7 +16,7 @@ export function writingLine(payload: Record<string, unknown>): string {
   const kept = Number(payload.kept) || 0;
   const reasons = Array.isArray(payload.reasons) ? payload.reasons.map(String) : [];
   const found = `${findings} ${findings === 1 ? "finding" : "findings"}`;
-  if (kept && !reasons.length) return `Writing check on ${what}: ${found}, rewritten before it was posted`;
-  if (kept) return `Writing check on ${what}: ${found}; ${kept} of ${texts} texts rewritten, the rest posted as written (${reasons.join("; ")})`;
-  return `Writing check on ${what}: ${found}, posted as written (${reasons.join("; ") || "no rewrite was made"})`;
+  if (kept && !reasons.length) return `Writing check on ${what}: ${found}, and Muxxy rewrote it before posting it`;
+  if (kept) return `Writing check on ${what}: ${found}; Muxxy rewrote ${kept} of ${texts} texts and posted the rest as written (${reasons.join("; ")})`;
+  return `Writing check on ${what}: ${found}, and Muxxy posted it as written (${reasons.join("; ") || "it made no rewrite"})`;
 }

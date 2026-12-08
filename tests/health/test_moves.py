@@ -80,7 +80,7 @@ def test_fixes_that_did_not_hold_send_it_to_a_person() -> None:
 def test_a_pattern_is_filed_for_a_person() -> None:
     card = _ranked(_problem(shared_work=True, kind_chosen=None, buttons=["file_issue", "dismiss", "open_logs"]))
     assert (card["recommended"], card["standing"]) == ("file_issue", "Suggested for an issue")
-    assert card["why_first"].endswith("Many tasks ended this way, so a person fixes it.")
+    assert card["why_first"].endswith("Many tasks ended this way, so it needs a person to fix it.")
 
 
 def test_one_move_alone_is_filled_without_a_reason_and_reading_is_never_a_move() -> None:

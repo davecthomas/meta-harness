@@ -24,7 +24,7 @@ export const AUTONOMY: Record<Autonomy, { label: string; says: string; help: str
   },
   standard: {
     label: "Standard",
-    says: "Muxxy takes the clear steps without asking. You merge each pull request after it passes its checks and review.",
+    says: "Muxxy fixes merge conflicts and review findings, and retries tasks, without asking. You merge each pull request after it passes its checks and review.",
     help: "Standard: Muxxy resolves merge conflicts, retries tasks and fixes review findings without asking. Once a pull request passes its checks and review, you merge it.",
   },
   full: {

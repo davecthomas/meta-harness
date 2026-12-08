@@ -47,7 +47,7 @@ def _serve_logs(tag: str) -> None:
 @click.group()
 @click.version_option(__version__, prog_name="mh")
 def main() -> None:
-    """The meta-harness command line."""
+    """Muxxy's command line."""
 
 
 @main.command()
@@ -92,7 +92,9 @@ def events_emit(count: int, every: float, run_id: str | None) -> None:
         if every:
             time.sleep(every)
     if not client.flush(timeout=60):
-        raise click.ClickException("the outbox did not empty within 60 seconds")
+        raise click.ClickException(
+            "the outbox did not empty within 60 seconds. Check that the event service is running, then try again"
+        )
     client.close()
     click.echo(f"emit: sent {count} debug_ping events, rejected {client.rejected}, dropped {client.dropped}")
 
@@ -263,7 +265,7 @@ def task_list(status: str | None, limit: int) -> None:
 @click.argument("task_id")
 @click.option("--reason", default="canceled from the mh command line", show_default=True)
 def task_cancel(task_id: str, reason: str) -> None:
-    """Cancel a task, or ask the meta-harness run service to stop a running one."""
+    """Cancel a task, or ask Muxxy's run service to stop a running one."""
     t = _task_call(_client().cancel, task_id, reason)
     click.echo(_task_line(t) + ("  (cancel requested)" if t["cancel_requested"] and t["status"] != "canceled" else ""))
 
@@ -525,7 +527,7 @@ def edge_serve(host: str, port: int) -> None:
 
 @main.group()
 def scheduler() -> None:
-    """The meta-harness scheduler: admits queued tasks and starts their RunTask workflows."""
+    """Muxxy's scheduler: admits queued tasks and starts their RunTask workflows."""
 
 
 def _admission():
@@ -560,7 +562,7 @@ def _admission():
 @click.option("--host", default="127.0.0.1", show_default=True)
 @click.option("--port", default=8304, show_default=True)
 def scheduler_serve(host: str, port: int) -> None:
-    """Run the meta-harness scheduler: an admission pass every MH_ADMISSION_SECONDS."""
+    """Run Muxxy's scheduler: an admission pass every MH_ADMISSION_SECONDS."""
     _check_event_key()
     import uvicorn
 
@@ -613,12 +615,12 @@ def scheduler_admit() -> None:
 
 @main.group()
 def run() -> None:
-    """The meta-harness run service: its worker, and starting a task's RunTask workflow."""
+    """Muxxy's run service: its worker, and starting a task's RunTask workflow."""
 
 
 @run.command("worker")
 def run_worker() -> None:
-    """Run the meta-harness run service's Temporal worker."""
+    """Run the Temporal worker of Muxxy's run service."""
     import asyncio
 
     from meta_harness.run_service import worker

@@ -280,7 +280,7 @@ async def test_a_branch_behind_its_base_gets_the_base_and_goes_back_to_checks_an
     calls = _behind(monkeypatch, 2, None, ["abc"])
     state, sha, head, detail = await code_hosts.of().merge_pull_request("o/r", 7, "abc", "main")
     assert (state, sha, head) == ("head_changed", "", "with-base")
-    assert "brought in 2 new commits from main" in detail
+    assert "merged the latest main into the branch: 2 new commits" in detail
     merge_in = {"base": "mh/t-1", "head": "main", "commit_message": "Merge main into mh/t-1"}
     assert ("POST", "/repos/o/r/merges", merge_in) in calls
     assert not any(path.endswith("/merge") for _, path, _ in calls), "it does not merge before the new head is checked"
@@ -516,7 +516,7 @@ async def test_a_pull_request_github_may_not_list_whole_is_held(monkeypatch):
 
 async def test_merge_pr_says_when_the_base_came_in_without_changing_the_diff(monkeypatch):
     async def merge_pull_request(repo, number, head_sha, base, kind="", provenance=None):
-        return "head_changed", "", "new", "brought in 2 new commits from main"
+        return "head_changed", "", "new", "merged the latest main into the branch: 2 new commits"
 
     moved: list[str] = []
 
@@ -541,7 +541,10 @@ async def test_merge_pr_says_when_the_base_came_in_without_changing_the_diff(mon
     assert result.state == "head_changed" and result.head_sha == "new" and result.same_diff
     ((kind, payload),) = [e for e in emitted if e[0] == "base_brought_in"]
     assert payload["review_stands"] is True and payload["moved"] == []
-    assert payload["said"]["text"].startswith("Muxxy brought main into pull request #7, and none of its changes moved.")
+    assert payload["said"]["text"].startswith(
+        "Muxxy merged the latest main into pull request #7, and the pull request's own changes are the same as at its "
+        "last review."
+    )
 
     # The base changed lines beside the change in a file: the review runs again, and the step names the file.
     moved.append("src/app.py")
@@ -550,7 +553,7 @@ async def test_merge_pr_says_when_the_base_came_in_without_changing_the_diff(mon
     assert not result.same_diff and result.moved == ["src/app.py"]
     ((kind, payload),) = [e for e in emitted if e[0] == "base_brought_in"]
     assert payload["review_stands"] is False
-    assert "changed lines next to its changes in src/app.py" in payload["said"]["text"]
+    assert "main had changed lines next to the pull request's own changes in src/app.py" in payload["said"]["text"]
 
 
 async def _judged(monkeypatch, merge: list, newer: list | None):

@@ -120,7 +120,7 @@ async def test_serious_problems_are_sent_back_twice_and_then_the_plan_waits_neve
     assert await yolo.step(goal, {"version": 3}, decision, press, events) == ""
     assert [action for _, action, _ in press.calls] == ["fix_findings", "fix_findings"]
     assert [who for _, _, who in press.calls] == ["planner", "planner"]
-    assert "serious problems still open leave no part of it to go on with" in yolo.stopped(goal, decision)
+    assert "Every part of it still has a serious problem or waits on one" in yolo.stopped(goal, decision)
 
 
 @db_test

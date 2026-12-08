@@ -101,7 +101,9 @@ BEFORE_SUMMARIES = "(filed before summaries)"
 # How long the tracker's refusal of a comment holds every comment on that issue back.
 COMMENT_FAILED_WAIT = timedelta(days=1)
 # The next step an issue's summary is followed by: the issue's own trail says the rest.
-NEXT_FILED = "Next: a sysadmin goal fixes this issue once one starts, from the Health page or on its own."
+NEXT_FILED = (
+    "Next: a sysadmin goal fixes this issue. A sysadmin starts it from the Health page, or Muxxy starts it on its own."
+)
 
 # Where code may link to: the code host's own pages. Every other address in a message is taken out.
 CODE_HOST = ("https://github.com/",)
@@ -470,7 +472,7 @@ def update_text(problem: dict[str, Any], then: dict[str, Any] | None, what: str 
     ]
     if then:
         lines.append(
-            f"- When this issue was last told: {then.get('day', 0)} in a day, {then.get('week', 0)} in a week, "
+            f"- At this issue's last update: {then.get('day', 0)} in a day, {then.get('week', 0)} in a week, "
             f"{then.get('priority', 'normal')} priority"
         )
     return "\n".join(lines)
@@ -696,7 +698,7 @@ async def _drafted(
     if await asyncio.to_thread(_drafts_failed, now) >= DRAFT_FAILURES_PER_DAY:
         raise FilingError(
             f"{DRAFT_FAILURES_PER_DAY} drafts failed in the last day, so none is tried until a day after the first. "
-            "Read the planner's log for why, and check the health_issue job under AI models"
+            "Read the planner's log for why, and check the job Write a System health issue under AI models"
         )
     code = await asyncio.to_thread(code_around, problem["path"], problem["line"])
     try:
@@ -822,7 +824,11 @@ async def _file(
     try:
         made = await writer.create_issue(health.repo, title, text, [health.label])
     except (TrackerError, ValueError) as err:
-        cost = f" Its draft cost ${drafted.usd_cost} and is kept, so filing it again pays for no other." if paid else ""
+        cost = (
+            f" Its draft cost ${drafted.usd_cost} and is kept, so filing it again pays for no new draft."
+            if paid
+            else ""
+        )
         raise FilingError(f"the tracker refused the issue: {err}.{cost}") from err
     await _settle(writer, made.ref, health)
     url = _url(writer, made.ref)

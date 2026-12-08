@@ -584,7 +584,10 @@ def add_refs(
             if row and row[0] != goal_id and not row[2] and row[1] in OPEN_GOAL_STATUSES:
                 holder = owners.named_goal(row[0], row[3])
                 if said is None:
-                    raise GoalError(f"{ref} is held by goal {holder}, which is {row[1]}")
+                    raise GoalError(
+                        f"{ref} belongs to goal {holder}, which is {row[1]}. Remove it from that goal first, or leave "
+                        "it out"
+                    )
                 said.append(f"{ref} was left out: goal {holder}, which is {row[1]}, has it.")
                 continue
             if row and row[0] != goal_id and not row[2] and said is not None:
@@ -918,7 +921,7 @@ def run_anyway(conn: psycopg.Connection, goal_id: str, ref: str) -> dict:
         if row["state"] != "open":
             raise GoalError(f"{ref} is {row['state']}: only an open issue becomes a task")
         if not row["held_reason"] or row["task_id"]:
-            raise GoalError(f"{ref} is not held: nothing to run anyway")
+            raise GoalError(f"{ref} is not waiting on anything, so there is nothing to run anyway")
         if row.get("held_kind") == "person":
             raise GoalError(f"{ref} waits for a step only a person can take: do the step, then press Done")
         if row["split_into"] == []:
@@ -960,7 +963,10 @@ def _plan_row(cur: psycopg.Cursor[Any], goal_id: str, ref: str, repo: str) -> di
     if row and row["goal_id"] != goal_id:
         if not row["dropped"] and row["status"] in OPEN_GOAL_STATUSES:
             held_by = owners.named_goal(row["goal_id"], row["audience"])
-            raise GoalError(f"{ref} is held by goal {held_by}, which is {row['status']}")
+            raise GoalError(
+                f"{ref} belongs to goal {held_by}, which is {row['status']}. Remove it from that goal first, or leave "
+                "it out"
+            )
         cur.execute("DELETE FROM planner.issue_link WHERE ref = %s", (ref,))
         row = None
     if row is None:

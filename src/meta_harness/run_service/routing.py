@@ -189,8 +189,8 @@ def with_a_key(candidates: list[Candidate], providers: list[str] | None, tier: s
         needed = sorted({p for c in candidates if (p := provider_of(c.engine))})
         raise ValueError(
             f"no model for a {tier} task can run with the goal's owner's keys: its models need a key for "
-            f"{' or '.join(needed)}. Add one in Settings, under Model keys, or pick another model for {tier} tasks "
-            "under Planner and spend limits"
+            f"{' or '.join(needed)}. Add one in Settings, under Model keys, or pick other coding models for {tier} "
+            "tasks under Planner, spend limits and models"
         )
     return kept
 

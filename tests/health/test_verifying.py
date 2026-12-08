@@ -329,7 +329,7 @@ def test_a_return_on_an_issue_another_goal_holds_leaves_the_issue_alone(conn, mo
     _advance(tracker, Events(), Host())
     row = _row(conn)
     assert (row["state"], tracker.moves, tracker.comments) == (rules.FILED, [], [])
-    assert "held by goal g-0000000000aa" in row["fix_error"]
+    assert "belongs to goal g-0000000000aa" in row["fix_error"]
 
 
 def test_a_reopen_the_tracker_refuses_for_good_files_the_problem_again_after_a_bound(conn) -> None:

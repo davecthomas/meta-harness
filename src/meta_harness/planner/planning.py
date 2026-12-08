@@ -793,9 +793,9 @@ def parent_refused(events: Events, goal_id: str, ref: str, parent: str, from_ref
             "parent": parent,
             "from_ref": from_ref,
             "goal_id": goal_id,
-            "action": f"The tracker refused {parent}, the goal's parent, as the parent of {ref}, an issue of the "
-            f"goal's plan, so {ref} was created without a parent. Set its parent to {parent} in the tracker, and "
-            "check the goal's parent setting names an epic of its project.",
+            "action": f"The tracker refused to make {parent}, the goal's parent, the parent of {ref}, so {ref} has "
+            f"no parent. Set its parent to {parent} in the tracker, and check that the goal's parent setting names "
+            "an epic of its project.",
         },
         actor="planner",
         tags={"goal_id": goal_id},

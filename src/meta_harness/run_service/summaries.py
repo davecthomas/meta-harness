@@ -38,7 +38,7 @@ _MARKED = re.compile(
     re.DOTALL | re.MULTILINE,
 )
 
-FALLBACK_LEAD = f"{FALLBACK_PREFIX}, so this section lists what the run service recorded of the run."
+FALLBACK_LEAD = f"{FALLBACK_PREFIX}, so this section lists what Muxxy recorded of the run."
 
 # A sentence of narration: what the run did or is about to do, or how its checks ended, with nothing about what
 # the change is. _PROCESS is narration wherever it appears; _STATUS only in a sentence that names no change.
@@ -247,7 +247,7 @@ def _fallback(record: dict[str, Any]) -> str | None:
 
 def _check_line(check: dict[str, Any]) -> str:
     if not check.get("ran"):
-        outcome = "no command the run made contained it"
+        outcome = "none of the run's commands included it"
     elif check.get("passed") is True:
         outcome = "passed"
     elif check.get("passed") is False:

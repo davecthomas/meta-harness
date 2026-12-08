@@ -18,12 +18,12 @@ from meta_harness.planner.sweep import LEFT_WITH_PULL_REQUEST, UNSTARTED_OR_RUNN
 
 # Every move a goal can offer, with what its button does. The console holds each one's label.
 MOVES = {
-    "build": "Build what the plan created: the goal takes in the plan's issues and its tasks begin.",
-    "start": "Start the goal: it takes in its issues, or plans them, and its tasks begin.",
+    "build": "Build what the plan created: the goal adds the plan's issues and starts their tasks.",
+    "start": "Start the goal: it reads its issues, or plans them, and starts their tasks.",
     "resume": "Make the goal active again, so its tasks start.",
     "raise_budget": "Raise the goal's budget so its tasks start and carry on.",
     "reopen": "Reopen the goal: it makes new tasks for its open issues.",
-    "sweep": "Read the goal's issues from its tracker now, instead of at its next sweep.",
+    "sweep": "Read the goal's issues from its tracker now, without waiting for its next regular read.",
     "pause": "Pause the goal: no new task starts until it is resumed.",
     "cancel": "Cancel the goal and end the work it has not finished.",
 }

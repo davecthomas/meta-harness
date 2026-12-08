@@ -48,7 +48,7 @@ export function ReviewersPage() {
         // Every problem reads "not checked again" when the reviews are from before outcomes were kept, which
         // looked like a fault in the reviewers. The table says why.
         <Text size="sm" c="dimmed" mb="sm" data-testid="reviewers-no-outcomes">
-          Muxxy began recording whether each problem was fixed on {RECORDED_SINCE}. Nothing has been recorded as fixed or not fixed in these days, so every problem shows as not checked again.
+          Muxxy began recording whether each problem was fixed on {RECORDED_SINCE}. In these days it recorded no problem as fixed or not fixed, so every problem shows as not checked again.
         </Text>
       )}
       <ErrorAlert error={error} />

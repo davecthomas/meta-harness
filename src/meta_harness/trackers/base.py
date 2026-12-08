@@ -366,7 +366,7 @@ def assignee_setting(people: str) -> Setting:
         ASSIGNEE,
         "Assignee",
         kind="choice",
-        help=f"Who the goal's issues are assigned to: one of {people}. Left empty, the goal's owner.",
+        help=f"Who the goal's issues are assigned to: one of {people}. Leave it empty to assign them to the goal's owner.",
     )
 
 

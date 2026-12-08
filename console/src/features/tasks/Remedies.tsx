@@ -59,7 +59,7 @@ export function RetryAll({ plan, onChanged }: { plan: { id: string; limit: numbe
       }
       setDone(true);
     } catch (err) {
-      setError(`${retried} of ${plan.length} retried, then: ${errorText(err)}`);
+      setError(`Muxxy retried ${retried} of ${plan.length} tasks, then stopped: ${errorText(err)}`);
     } finally {
       setBusy(false);
       onChanged?.();
@@ -111,7 +111,7 @@ export function Remedies({ diagnosis, tasks, retry: mayRetry = true, issueRef, o
         retried += 1;
       }
     } catch (err) {
-      setError(`${retried} of ${tasks.length} retried, then: ${errorText(err)}`);
+      setError(`Muxxy retried ${retried} of ${tasks.length} tasks, then stopped: ${errorText(err)}`);
     } finally {
       setDone(retried);
       setBusy(false);

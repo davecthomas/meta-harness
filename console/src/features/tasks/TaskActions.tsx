@@ -26,7 +26,7 @@ export function describe(action: "retry" | "merge" | "cancel" | "done", task: Ta
 // show, when that claim ends (`until`) and the reason for a retry that did not happen. The browser never works
 // this out from the task's fields.
 type RetryRule = { coming: boolean; says: string; until: string | null; reason: string };
-const NOT_RETRIED = "The Task Manager did not retry this task within 2 minutes, so it is yours.";
+const NOT_RETRIED = "The Task Manager did not retry this task within 2 minutes, so it is up to you now.";
 
 // Whether the served retry rule still applies, and when the claim ends it, the clock being the browser's only part.
 function useRetryRule(task: Task): { says: string; reason: string } {

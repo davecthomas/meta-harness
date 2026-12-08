@@ -168,7 +168,7 @@ def sources(conn: Any) -> dict[str, dict]:
         "model": {
             "configured": True,
             **harvested.get("model", {}),
-            "note": "What model calls cost, from each run's grant.",
+            "note": "What model calls cost, as Muxxy recorded each one.",
         },
         "cloud": {
             "configured": configured,
@@ -231,7 +231,9 @@ def register(
     @app.post("/v1/costs/harvest")
     def harvest(who: str = Depends(operator), is_admin: bool = Depends(admin)) -> dict:
         if not is_admin:
-            raise inbound.NotAllowed(f"{who} is not an admin")
+            raise inbound.NotAllowed(
+                f"{who} is not an admin, and only an admin may refresh the costs. Ask an admin to do it"
+            )
         return {"harvested": harvest_now(force=True)}
 
     @app.get("/v1/costs/goals")
@@ -326,7 +328,9 @@ def register(
                 known = facts()
             except Exception as err:  # noqa: BLE001 - without them only these filters and breakdowns fail
                 if needed:
-                    raise errors.OutsideError(f"could not read the tasks: {err}") from err
+                    raise errors.OutsideError(
+                        f"could not read the tasks: {str(err).rstrip('.')}.", "Try again in a minute."
+                    ) from err
                 log.warning("could not read the tasks' labels and outcomes: %s", err, extra={"problem": "outside"})
         if wanted:
             matching = {task_id for task_id, fact in known.items() if _matches(fact, wanted)}

@@ -88,7 +88,7 @@ test("the embedding model is shown, not changed, and its note says it has no fal
   show();
   const similar = await screen.findByTestId("job-similar_goals");
   expect(similar.textContent).toContain("openai:text-embedding-3-small");
-  expect(within(similar).getByLabelText("No embedding model fallback supported.")).toBeTruthy();
+  expect(within(similar).getByLabelText("This job has no fallback: it always uses this embedding model.")).toBeTruthy();
   expect(within(similar).queryByRole("button", { name: /Add a model|Remove model|Edit/ })).toBeNull();
 });
 

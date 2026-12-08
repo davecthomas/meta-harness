@@ -168,7 +168,10 @@ def register(
         target = body.to_usd if body else None
         if target is not None:
             if target <= old:
-                raise errors.NotNow(f"the goal's budget is already {usd(old)}, so {usd(target)} is not a raise")
+                raise errors.NotNow(
+                    f"the goal's budget is already {usd(old)}, so {usd(target)} is not a raise. Set an amount above "
+                    f"{usd(old)}"
+                )
             new, how = target, f"set to the {usd(target)} asked for"
         elif add is not None:
             new, how = old + add, f"{usd(old)} plus the {usd(add)} asked for"
