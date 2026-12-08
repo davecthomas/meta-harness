@@ -383,14 +383,16 @@ test("an approved plan stays readable on the goal's page: what the planner said,
   expect(section.textContent).toContain("Plan version 1, approved");
   expect(section.textContent).toContain("It runs 1 of the goal's issues as it is, replaces 1 issue with new tasks, leaves 1 issue out and adds 2 new tasks.");
   expect(section.textContent).toContain("The new tasks exist only in Muxxy.");
-  expect(screen.queryByTestId("plan-issues")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Show the plan" })).toBeNull();
 
-  fireEvent.click(within(section).getByRole("button", { name: "Show the plan" }));
   // Read only: a decision shows as what was decided, with no way to change it.
   const big = screen.getByTestId("plan-issue-jira:VL-2");
   expect(big.textContent).toContain("Split");
   expect(within(big).queryByRole("radio")).toBeNull();
   expect(screen.queryByRole("button", { name: "Approve the plan" })).toBeNull();
+
+  fireEvent.click(within(section).getByRole("button", { name: "Hide the plan" }));
+  expect(screen.queryByTestId("plan-issue-jira:VL-2")).toBeNull();
 });
 
 test("a goal under way is planned again from its page, with a note, and a goal that has ended is not", async () => {
