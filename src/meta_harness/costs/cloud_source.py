@@ -17,8 +17,9 @@ exports have.
 
 The service asks BigQuery for each day's cost by billed service (Compute Engine, Cloud Run, Cloud Logging and
 so on), credits taken off, with its own service account through the metadata server's token: no key, no new
-library. A bill is restated for days after the fact, so each harvest reads the last DAYS days again and puts
-them in place of what it had.
+library. A bill is restated for days after the fact, so each read takes the last DAYS days again and puts
+them in place of what it had. A read scans the whole export, which BigQuery bills by bytes, so the cloud source is
+read hourly (costs/api.py), at once when an admin harvests now, and again at the next pass after a failed read.
 
 Temporal has no bill of its own here: it runs on the VM, so its cost is inside Compute Engine's.
 """
