@@ -65,8 +65,8 @@ DOING = {
     "review_plan": "Muxxy is reviewing the plan.",
     KEEP_SOUND: "Muxxy is going on with the plan's sound part.",
 }
-NOT_STARTED = "Muxxy did not take this step within 2 minutes, so it is yours."
-COULD_NOT = "Muxxy could not take this step, so it is yours."
+NOT_STARTED = "Muxxy did not take this step within 2 minutes, so it is up to you now."
+COULD_NOT = "Muxxy could not take this step, so it is up to you now."
 # The actions of the plan's decision that the needs list asks the operator about.
 PLAN_NEEDS = ("approve_plan", "accept_fix", "fix_plan")
 

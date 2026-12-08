@@ -318,7 +318,7 @@ RETRY_WINDOW = timedelta(hours=24)
 # How long a retry the Task Manager says it is taking may go untaken before the Retry button comes back.
 STARTS_WITHIN = timedelta(minutes=2)
 RETRYING = "The Task Manager is retrying this task."
-NOT_RETRIED = "The Task Manager did not retry this task within 2 minutes, so it is yours."
+NOT_RETRIED = "The Task Manager did not retry this task within 2 minutes, so it is up to you now."
 
 
 def retry_wait(drives: int, restart_retries: int, restarted: bool) -> timedelta:

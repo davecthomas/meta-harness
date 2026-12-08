@@ -77,7 +77,7 @@ def raise_to(task: dict, goal: dict | None) -> Decimal | None:
 # How long the Task Manager may take to raise a limit before the budget hold's buttons come back.
 RAISES_WITHIN = timedelta(minutes=2)
 RAISING = "The Task Manager is raising this task's limit."
-NOT_RAISED = "The Task Manager did not raise this task's limit within 2 minutes, so it is yours."
+NOT_RAISED = "The Task Manager did not raise this task's limit within 2 minutes, so it is up to you now."
 
 
 def will_raise(task: dict, goal: dict | None) -> bool:

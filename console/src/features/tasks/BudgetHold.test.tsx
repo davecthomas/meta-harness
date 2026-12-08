@@ -291,7 +291,7 @@ test("while the Task Manager is about to raise the limit, the raise buttons are 
 });
 
 test("a raise that did not happen brings the buttons back with the reason", () => {
-  show({ ...WITH_REQUEST, budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: false, says: "The Task Manager did not raise this task's limit within 2 minutes, so it is yours." } } } as Task);
+  show({ ...WITH_REQUEST, budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: false, says: "The Task Manager did not raise this task's limit within 2 minutes, so it is up to you now." } } } as Task);
   expect(screen.getByTestId("manager-not-raised").textContent).toContain("within 2 minutes");
   expect(screen.getByTestId("grant-request")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Raise the limit and carry on" })).toBeTruthy();
@@ -304,7 +304,7 @@ test("on an open page the task is read again when the 2 minutes end, and the but
   // While the Task Manager raises the limit it has the task, so no answer is served; once its 2 minutes end with
   // no raise, the hold is the operator's again and its answers are served (moves.served).
   const raising = { ...asServed(WITH_REQUEST), standing: { owner: "supervisor", situation: "budget_hold_raising", moves: [], recommended: null } as unknown as Task["standing"], budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: true, says: "The Task Manager is raising this task's limit.", until } } } as Task;
-  const later = { ...asServed(WITH_REQUEST), budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: false, says: "The Task Manager did not raise this task's limit within 2 minutes, so it is yours." } } } as Task;
+  const later = { ...asServed(WITH_REQUEST), budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: false, says: "The Task Manager did not raise this task's limit within 2 minutes, so it is up to you now." } } } as Task;
   const urls: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
     urls.push(url);

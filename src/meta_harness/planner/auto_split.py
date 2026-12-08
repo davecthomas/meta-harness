@@ -58,7 +58,7 @@ def _held_large(goal_id: str, claimed: bool = False) -> list[dict]:
 SPLITS_WITHIN = timedelta(minutes=2)
 # What a held issue's card says in place of its buttons while Muxxy splits it, and with them once it did not.
 SPLITTING = "Muxxy is splitting this issue."
-NOT_SPLIT = "Muxxy did not split this issue within 2 minutes, so it is yours."
+NOT_SPLIT = "Muxxy did not split this issue within 2 minutes, so it is up to you now."
 
 
 def promised_at(ref: str, attempt: int) -> datetime:
