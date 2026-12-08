@@ -23,7 +23,7 @@ test("a goal's spend shows how much went to own runs, reviews and fixes, and eac
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <GoalSpend goalId="g-1" goalName="Console UX" opened onClose={() => undefined} />
+        <GoalSpend goalId="g-1" />
       </MemoryRouter>
     </MantineProvider>,
   );
@@ -37,12 +37,38 @@ test("a goal's spend shows how much went to own runs, reviews and fixes, and eac
   expect(dear.textContent).toContain("$10.15");
   expect(dear.textContent).toContain("240");
   expect(screen.getByRole("link", { name: "Record prompts" }).getAttribute("href")).toBe("/tasks/t-2?tab=spend");
-  // The window names its goal and links back to it, and the table ends with its totals.
-  expect(screen.getByRole("link", { name: "Console UX" }).getAttribute("href")).toBe("/goals/g-1");
+  // It shows in the tab with no button or dialog, and the table ends with its totals.
+  expect(screen.queryByRole("button", { name: "Where the money went" })).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
   const totals = screen.getByTestId("goal-spend-total").textContent ?? "";
   expect(totals).toContain("Total, 2 tasks");
   expect(totals).toContain("13");
   expect(totals).toContain("330");
   expect(totals).toContain("$16.00");
   expect(totals).toContain("$26.79");
+});
+
+function show(goalId: string, answer: () => Response) {
+  vi.stubGlobal("fetch", () => Promise.resolve(answer()));
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <GoalSpend goalId={goalId} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+}
+
+test("a failed read of the spend shows why", async () => {
+  show("g-fail", () => new Response(JSON.stringify({ detail: "The spend is out of reach." }), { status: 502, headers: { "Content-Type": "application/json" } }));
+  expect(await screen.findByText(/The spend is out of reach/)).toBeTruthy();
+});
+
+test("a goal with no task runs shows a total of $0.00 and an empty table", async () => {
+  const spend = { goal_id: "g-none", max_usd: null, usd: "0", by_kind: {}, tasks: [] };
+  show("g-none", () => new Response(JSON.stringify(spend), { status: 200, headers: { "Content-Type": "application/json" } }));
+  expect(await screen.findByText(/across 0 tasks/)).toBeTruthy();
+  expect(screen.getByText("$0.00", { selector: "span" })).toBeTruthy();
+  expect(screen.getByTestId("goal-spend-total").textContent).toContain("Total, 0 tasks");
+  expect(screen.queryByTestId(/^goal-spend-t-/)).toBeNull();
 });

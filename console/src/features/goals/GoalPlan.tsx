@@ -709,7 +709,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
 // onPlanAgain: called once the goal went back to planning; given where this section draws its own button.
 export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: () => void }) {
   const [shown, setShown] = useState<Plan | null>(null);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   const [asking, setAsking] = useState(false);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
