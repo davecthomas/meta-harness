@@ -419,3 +419,15 @@ def test_a_guard_question_comes_before_the_planners_fix_and_the_review():
     review = {"state": "running", "version": 1}
     decision = actions.plan_decision(goal, {**plan, "review_due": False}, review=review)
     assert decision["state"] == "asks" and "link" not in decision
+
+
+def test_a_goal_with_no_repo_found_asks_its_owner_to_choose_them():
+    goal = {"status": "planning", "repos": [], "repo_reasons": {}}
+
+    found = actions.for_goal({"id": "g-1", "label": "mh:x", **goal}, [], [])
+
+    assert [(a["action"], a["asks"]) for a in found] == [("no_repo_found", actions.ASKS["no_repo_found"])]
+    assert found[0]["what"]
+    # Before the pick, and once repos are set, nothing is asked.
+    assert _kinds({**goal, "repo_reasons": None}, [], []) == []
+    assert _kinds({**goal, "repos": ["o/r"], "repo_reasons": {"o/r": "why"}}, [], []) == []

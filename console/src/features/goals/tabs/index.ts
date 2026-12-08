@@ -23,7 +23,7 @@ export const GOAL_TABS: GoalTab[] = [
     needAt: "goal-issues",
   },
   { id: "spend", label: "Spend", component: SpendTab, needs: ["raise_budget"], needAt: "goal-budget" },
-  { id: "settings", label: "Settings", component: SettingsTab },
+  { id: "settings", label: "Settings", component: SettingsTab, needs: ["no_repo_found"], needAt: "goal-repos" },
 ];
 
 // The tab a goal opens on: its plan while it is planned, its work while it runs, otherwise the overview.

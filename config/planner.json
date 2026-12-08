@@ -13,6 +13,12 @@
     "max_response_tokens": 2000,
     "max_issues": 40
   },
+  "repo_pick": {
+    "engine": "claude",
+    "model": "claude-haiku-4-5",
+    "max_response_tokens": 1500,
+    "max_repos": 200
+  },
   "issue_sizing": {
     "engine": "openai-responses",
     "model": "gpt-6-luna",

@@ -105,6 +105,7 @@ from meta_harness.planner import (
     plan_pass,
     plan_review,
     reach,
+    repo_pick,
     lessons,
     lessons_api,
     security_alerts,
@@ -594,6 +595,16 @@ def create_app(
         if not await asyncio.to_thread(plan_pass.first_run_missing, await asyncio.to_thread(load, goal["id"])):
             return True
         try:
+            if not goal.get("repos"):
+                if goal.get("repo_reasons") is not None:
+                    # Muxxy found no repo for it already: its owner is asked to choose (actions.no_repo_found).
+                    return True
+                # A goal with no repos cannot be planned: a model picks them from the owner's writable repos.
+                with work.Work.for_goal(goal).run():
+                    picked = await repo_pick.pick(goal)
+                goal, _ = await asyncio.to_thread(change_with, goal["id"], who, repos=list(picked), repo_reasons=picked)
+                if not picked:
+                    return True
             issues, waiting = await issues_found(goal)
             undecided = await asyncio.to_thread(ready.record, goal, waiting)
             if undecided and goal.get("autonomy") != yolo.YOLO:
@@ -1050,6 +1061,7 @@ def create_app(
         return change_with(goal_id, who, status=status)
 
     drafting.check_settings()
+    repo_pick.check_settings()
     sizing.check_settings()
     fix_issue.check_settings()
     health_filing.check_settings()

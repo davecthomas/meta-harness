@@ -230,7 +230,7 @@ export function HeldIssueAction({ goalId, issueRef, action, label, fallback, onD
 // What resolves a need: the page's own button for it. Every need has one.
 export type NeedAction =
   | "approve_plan" | "accept_fix" | "build_plan" | "merge" | "review" | "open_task" | "raise_budget" | "open_issue" | "fix_setting" | "fix_problem" | "check_events" | "check_health" | "file_health_issue" | "start_health_goal" | "fix_task_policy"
-  | "settle_review" | "retry" | "split_or_run" | "fix_plan" | "answer_plan" | "fix_base" | "choose_issues" | "grant_github"
+  | "settle_review" | "retry" | "split_or_run" | "fix_plan" | "answer_plan" | "fix_base" | "choose_issues" | "grant_github" | "no_repo_found"
   // What lifts each other kind of hold on an issue (planner/actions.py LIFTS).
   | "edit_issue" | "read_then_run" | "remove_or_run" | "plan_or_run" | "do_step";
 // changes: for accept_fix, what the planner's fix changes in the plan, a line each.
@@ -363,6 +363,9 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
       return <ChooseIssues goalId={goalId} onDone={onDone} />;
     case "grant_github":
       return <GrantGitHub />;
+    // No repo fit the goal: its Repos field, on the Settings tab.
+    case "no_repo_found":
+      return <Button size="xs" variant="default" onClick={openNeed("no_repo_found")}>Choose the repos</Button>;
     case "raise_budget":
       return <Button size="xs" variant="default" onClick={openNeed("raise_budget")}>Raise the budget</Button>;
     // A base branch that fails its checks: run them again when they are the code host's, or start the task

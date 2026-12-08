@@ -1,0 +1,11 @@
+--- goal title ---
+$title
+--- end of goal title ---
+
+--- goal statement ---
+$statement
+--- end of goal statement ---
+$specification
+--- repos the owner can push to, as JSON, most recently pushed first ---
+$repos
+--- end of repos ---

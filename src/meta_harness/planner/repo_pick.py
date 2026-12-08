@@ -1,0 +1,151 @@
+# Created by the meta-harness in run t-807c97893332:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
+
+"""The repos of a goal that has none, picked by a model before the goal is planned.
+
+A goal with no repos cannot be planned. `pick` asks one model (job `write`) which of the owner's writable repos
+the goal needs, and gives each with a reason. `plan_one` (service.py) saves them on the goal as its `repos` and
+`repo_reasons`, then plans as it does for any goal: every reader of a goal's repos finds them there.
+
+The repos offered are those `reach.offered` lists for the goal's owner with write access, most recently pushed
+first, at most `max_repos`. The model's names are checked against that list, so a repo it made up is dropped.
+Its reasons go through the writing pass as the plan's summary does. An answer with no listed repo is
+`{}`, so the goal's owner is asked to choose (actions.py `no_repo_found`) and the model is not asked again.
+
+Settings: config/planner.json's repo_pick (engine, model, max_response_tokens, max_repos).
+"""
+
+import asyncio
+import json
+from functools import cache
+from typing import Any
+
+from meta_harness import errors, github_user, outbound, owners, prompts, work
+from meta_harness import ai
+from meta_harness.outbound import rules as writing_rules
+from meta_harness.planner import planning, reach, specs
+from meta_harness.run_service.paths import REPO_ROOT
+
+PLANNER_CONFIG_PATH = REPO_ROOT / "config" / "planner.json"
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "repos": {
+            "type": "array",
+            "description": "The repos the goal needs, as few as it needs. Empty when no listed repo fits.",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "The repo's name exactly as listed."},
+                    "reason": {"type": "string", "description": "One short line on why the goal needs it."},
+                },
+                "required": ["name", "reason"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["repos"],
+    "additionalProperties": False,
+}
+
+
+@cache
+def _filed() -> dict[str, Any]:
+    return json.loads(PLANNER_CONFIG_PATH.read_text(encoding="utf-8"))["repo_pick"]
+
+
+def settings() -> dict[str, Any]:
+    """config/planner.json's repo_pick, with the model the AI models configuration names for the job `write`."""
+    from meta_harness.config import ai_models
+
+    return ai_models.with_model("write", _filed())
+
+
+def check_settings() -> None:
+    """Raises RuntimeError naming what is wrong with config/planner.json's repo_pick."""
+    try:
+        config = settings()
+    except (OSError, ValueError, KeyError) as err:
+        raise RuntimeError(f"{PLANNER_CONFIG_PATH.name}: no repo_pick settings ({err})") from err
+    if not isinstance(config, dict):
+        raise RuntimeError(f"{PLANNER_CONFIG_PATH.name}: repo_pick must be an object")
+    for key in ("engine", "model"):
+        if not isinstance(config.get(key), str) or not config[key]:
+            raise RuntimeError(f"{PLANNER_CONFIG_PATH.name}: repo_pick.{key} must name one")
+    for key in ("max_response_tokens", "max_repos"):
+        value = config.get(key)
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise RuntimeError(f"{PLANNER_CONFIG_PATH.name}: repo_pick.{key} must be a positive whole number")
+
+
+async def _offered(goal: dict[str, Any], most: int) -> list[dict[str, Any]]:
+    """The owner's writable repos, most recently pushed first, at most `most`.
+
+    Raises:
+        planning.PlanError: The owner's GitHub connection cannot be read.
+    """
+    try:
+        found = await reach.offered(owners.owner_of(goal))
+    except github_user.GitHubUserError as err:
+        raise planning.PlanError(
+            f"the repos for goal {goal['id']} cannot be picked because the owner's GitHub connection cannot be "
+            f"read: {err}. Connect GitHub in Settings, or choose the repos on the goal's page"
+        ) from err
+    writable = [r for r in found.get("repos") or [] if r.get("access") == "write"]
+    writable.sort(key=lambda r: str(r.get("pushed_at") or ""), reverse=True)
+    return writable[:most]
+
+
+async def pick(goal: dict[str, Any]) -> dict[str, str]:
+    """The repos the goal needs, each with a reason: {name: reason}. Empty when the model found none listed.
+
+    Raises:
+        planning.PlanError: The repos cannot be listed or the model call failed.
+    """
+    config = settings()
+    repos = await _offered(goal, int(config["max_repos"]))
+    if not repos:
+        return {}
+    spec = await _spec_text(goal)
+    shown = [
+        {
+            "name": r["name"],
+            "description": r.get("description") or "",
+            "language": r.get("language") or "",
+            "last_push": r.get("pushed_at") or "",
+        }
+        for r in repos
+    ]
+    listed = {str(r["name"]) for r in repos}
+    block = f"--- specification ---\n{spec}\n--- end of specification ---\n" if spec else ""
+    try:
+        answer = await ai.ask(
+            work.Work.for_goal(goal),
+            "write",
+            f"{config['engine']}:{config['model']}",
+            writing_rules.after(prompts.render("pick-repos")),
+            prompts.render(
+                "pick-repos-input",
+                title=str(goal.get("title") or ""),
+                statement=str(goal.get("statement") or ""),
+                specification=block,
+                repos=json.dumps(shown, indent=1),
+            ),
+            SCHEMA,
+            max_tokens=int(config["max_response_tokens"]),
+        )
+    except errors.MuxxyError as err:
+        raise planning.PlanError(f"the repos for goal {goal['id']} could not be picked: {err}") from err
+    chosen: dict[str, str] = {}
+    for item in answer.data.get("repos") or []:
+        name = str(item.get("name") or "").strip()
+        if name in listed and name not in chosen:
+            chosen[name] = str(item.get("reason") or "").strip()
+    if not chosen:
+        return {}
+    plain = await outbound.plain(list(chosen.values()))
+    return {name: str(made).strip() or reason for (name, reason), made in zip(chosen.items(), plain, strict=True)}
+
+
+async def _spec_text(goal: dict[str, Any]) -> str:
+    spec = await asyncio.to_thread(specs.of, goal["id"])
+    return str((spec or {}).get("text") or "").strip()

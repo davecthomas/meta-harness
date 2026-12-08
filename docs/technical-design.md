@@ -1070,6 +1070,22 @@ tracker](#issue-trackers).
 - Jira's sign-in goes only to an https `*.atlassian.net` host, or one in `MH_JIRA_ALLOWED_HOSTS`. Muxxy checks this on
   save and before each request.
 
+### Picking repos
+
+A goal with no repos cannot be planned. Before `plan_one` (`planner/service.py`) plans one, `repo_pick.pick`
+(`planner/repo_pick.py`) asks one model, under the job `write`, which of the owner's writable repos the goal
+needs. The model reads the goal's title, statement and specification text, and each repo's name, description,
+language and last push, as data. The repos are those `reach.offered` lists for the owner with `write` access,
+most recently pushed first, at most `repo_pick.max_repos` of `config/planner.json`. A name not in that list is
+dropped, and each reason goes through `outbound.plain`.
+
+`plan_one` saves the answer through `change_with` as the goal's `repos` and `repo_reasons`, so `goal_changed`
+records them, and then plans as it does for any goal. Every failure, including a GitHub connection that cannot
+be read, raises `PlanError`, which `plan_one` logs once and retries at its next pass. An answer with no listed
+repo saves `repo_reasons` as `{}` and leaves the repos empty. `plan_one` then asks the model no more, and the
+action `no_repo_found` (`planner/actions.py`) tells the goal's owner that Muxxy found no repo. Its button opens
+the Repos field on the goal's Settings tab.
+
 ### Planning
 
 A planning run is a `task_type: plan` task. It reads the goal, its specification and issues, and a checkout of every repo
