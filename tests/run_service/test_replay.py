@@ -586,3 +586,70 @@ async def test_parallel_attempts_wait_for_the_operators_pick_and_publish_it(env)
     path = HISTORIES / "patched-parallel-attempts.json"
     if os.environ.get("MH_RECORD_HISTORIES") and not path.exists():
         path.write_text(_public(history.to_json()))
+
+
+async def test_a_sent_back_tasks_parallel_attempts_are_numbered_after_its_earlier_runs(env):  # noqa: F811
+    """A task sent back with no pull request runs two attempts at once. Numbered from 1 again, they took its
+    earlier run's id, and the run table and the event service kept the earlier run and dropped them."""
+    from meta_harness.run_service.resume_activities import ResumeState
+    from meta_harness.run_service.shared import Attempt, OperatorMessage, PublishRequest, RouteRequest, RouteResult
+
+    from .test_review_loop import AUTHOR, REVIEWER_B
+
+    script = Script(verdicts=[CLEAN])
+    published: list[PublishRequest] = []
+    statuses: list[TaskStatusRequest] = []
+    recorded: list[str] = []
+    activities = [*script.activities(), *_task_activities(True, "")]
+    by_name = {_Definition.from_callable(a).name: a for a in activities}
+    earlier = Attempt(1, "standard", AUTHOR.label, "run-task-t-back:run-1", "final", "it failed", "1.00")
+
+    @activity.defn(name="load_task")
+    async def load_task(task_id: str) -> TaskSpec:
+        spec = await by_name["load_task"](task_id)
+        spec.attempts, spec.retries = 2, 1
+        return spec
+
+    @activity.defn(name="resume_state")
+    async def resume_state(task_id: str) -> ResumeState:
+        return ResumeState(attempts=[earlier])
+
+    @activity.defn(name="route")
+    async def route(request: RouteRequest) -> RouteResult:
+        result = await by_name["route"](request)
+        result.candidates = [AUTHOR, REVIEWER_B]
+        return result
+
+    @activity.defn(name="publish")
+    async def publish(request: PublishRequest):
+        published.append(request)
+        return await by_name["publish"](request)
+
+    @activity.defn(name="set_task_status")
+    async def set_task_status(request: TaskStatusRequest) -> str:
+        statuses.append(request)
+        return request.status
+
+    @activity.defn(name="record_attempt")
+    async def record_attempt(record: AttemptRecord) -> None:
+        recorded.append(record.attempt.run_id)
+
+    replaced = {"load_task", "route", "publish", "set_task_status", "record_attempt"}
+    workers = [a for a in activities if _Definition.from_callable(a).name not in replaced]
+    workers += [load_task, resume_state, route, publish, set_task_status, record_attempt]
+    async with Worker(env.client, task_queue=QUEUE, workflows=[RunTask], activities=workers):
+        handle = await env.client.start_workflow(
+            RunTask.run, RunTaskInput(task="", repo="", task_id="t-back"), id="run-task-t-back", task_queue=QUEUE
+        )
+        await handle.signal(RunTask.operator_message, OperatorMessage(message_id=9, text="3", when="choose"))
+        result = await handle.result()
+        history = await handle.fetch_history()
+
+    assert recorded[:2] == ["run-task-t-back:run-2", "run-task-t-back:run-3"]
+    assert [a.attempt for a in result.attempts[:3]] == [1, 2, 3], "the earlier run stays first"
+    assert published[0].run_id == "run-task-t-back:run-3" and published[0].candidate == REVIEWER_B.label
+    waiting = next(s for s in statuses if s.reason_kind == "attempts_to_pick")
+    assert waiting.reason_facts == {"count": 2, "attempts": [2, 3]}
+    path = HISTORIES / "patched-parallel-runs-number-on.json"
+    if os.environ.get("MH_RECORD_HISTORIES") and not path.exists():
+        path.write_text(_public(history.to_json()))

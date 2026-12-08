@@ -728,7 +728,7 @@ class RunTask:
         floor = request.floor
         # Behind a patch: only a task asked for several attempts takes this path, and only after the patch.
         if request.attempts > 1 and not prepared.pinned and workflow.patched("parallel-attempts"):
-            return await self._parallel_attempts(request, prepared, limit)
+            return await self._parallel_attempts(request, prepared, limit, attempts)
         while True:
             if prepared.pinned:
                 tier: str | None = None
@@ -1017,11 +1017,18 @@ class RunTask:
             outcome_reason=reason,
         )
 
-    async def _parallel_attempts(self, request: RunTaskInput, prepared: PreparedRun, limit: Decimal) -> RunTaskResult:
+    async def _parallel_attempts(
+        self, request: RunTaskInput, prepared: PreparedRun, limit: Decimal, earlier: list[Attempt] | None = None
+    ) -> RunTaskResult:
         """Several attempts at once, each on one of the tier's candidates with an equal share of the spend limit,
         each in its own sandbox and workspace. The finished ones wait for an operator to pick one, whose changes
-        publish as the pull request; the others are never pushed."""
+        publish as the pull request; the others are never pushed. earlier: the task's runs before it was sent back,
+        which these are numbered after, so no run takes an earlier run's id, its record or its events."""
         info = workflow.info()
+        # Behind a patch: numbered from 1 again, a sent-back task's attempts took its earlier runs' ids, and the
+        # run table and the event service kept the earlier runs and dropped these.
+        attempts: list[Attempt] = list(earlier or []) if earlier and workflow.patched("parallel-runs-number-on") else []
+        first = len(attempts) + 1
         route_result = await self._route(prepared.prompt, request.floor, request.ceiling)
         if self._task_id:
             self._route_no += 1
@@ -1046,13 +1053,12 @@ class RunTask:
                     tier=route_result.tier,
                     attempt=number,
                 )
-                for number, candidate in enumerate(picked, start=1)
+                for number, candidate in enumerate(picked, start=first)
             )
         )
-        attempts: list[Attempt] = []
         spent = Decimal(0)
         finished: dict[int, tuple[Candidate, HarnessResult]] = {}
-        for number, (candidate, (harness, decision, detail, run_spent)) in enumerate(zip(picked, runs), start=1):
+        for number, (candidate, (harness, decision, detail, run_spent)) in enumerate(zip(picked, runs), start=first):
             spent += run_spent
             attempts.append(
                 Attempt(
@@ -1080,7 +1086,8 @@ class RunTask:
                     "running",
                     f"{len(finished)} attempts finished: waiting for an operator to compare them and pick one",
                     kind="attempts_to_pick",
-                    facts={"count": len(finished)},
+                    # The attempts it waits on: a sent-back task also lists its earlier ones, which cannot be picked.
+                    facts={"count": len(finished), "attempts": sorted(finished)},
                 )
             await workflow.wait_condition(lambda: self._chosen in finished)
             number = self._chosen
