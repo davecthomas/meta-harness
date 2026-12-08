@@ -230,8 +230,8 @@ def system_prompt(reader: str = ENGINEER, short: bool = False) -> prompts.Prompt
     )
     return prompts.render(
         "clean-up",
-        how=how.text,
-        short=" " + prompts.render("clean-up-short").text if short else "",
+        how=how,
+        short=" " + prompts.render("clean-up-short") if short else "",
         skill=skill,
         skill_text=skill_text(skill),
     )
@@ -418,28 +418,30 @@ def long_sentences(text: str, hits: list[dict[str, Any]]) -> dict[int, str]:
     return found
 
 
-def _finding(hit: dict[str, Any], fix: str = "", sentence: str = "") -> str:
+def _finding(hit: dict[str, Any], fix: str = "", sentence: str = "") -> prompts.Prompt:
     """One line of the scan's report (config/prompts/clean-up-finding.txt)."""
     return prompts.render(
         "clean-up-finding",
         line=str(hit.get("line")),
         match=str(hit.get("match")),
         category=str(hit.get("category_name")),
-        fix=" " + prompts.render("clean-up-finding-fix", fix=fix).text if fix else "",
-        sentence=" " + prompts.render("clean-up-finding-sentence", sentence=sentence).text if sentence else "",
-    ).text
+        fix=" " + prompts.render("clean-up-finding-fix", fix=fix) if fix else "",
+        sentence=" " + prompts.render("clean-up-finding-sentence", sentence=sentence) if sentence else "",
+    )
 
 
 def _prompt(text: str, hits: list[dict[str, Any]], maybe: list[dict[str, Any]] | None = None) -> prompts.Prompt:
     """What the model is given beside the skill (config/prompts/clean-up-input.txt): the scan's report when the
     skill has one, then the text."""
     sentences = long_sentences(text, hits)
-    found = "\n".join(_finding(hit, hit.get("fix") or "", sentences.get(place, "")) for place, hit in enumerate(hits))
-    doubted = "\n".join(_finding(hit) for hit in maybe or [])
+    found = prompts.joined(
+        "\n", (_finding(hit, hit.get("fix") or "", sentences.get(place, "")) for place, hit in enumerate(hits))
+    )
+    doubted = prompts.joined("\n", (_finding(hit) for hit in maybe or []))
     return prompts.render(
         "clean-up-input",
-        findings=prompts.render("clean-up-findings", findings=found).text + "\n" if hits else "",
-        candidates=prompts.render("clean-up-candidates", candidates=doubted).text + "\n" if maybe else "",
+        findings=prompts.render("clean-up-findings", findings=found) + "\n" if hits else "",
+        candidates=prompts.render("clean-up-candidates", candidates=doubted) + "\n" if maybe else "",
         text=text,
     )
 

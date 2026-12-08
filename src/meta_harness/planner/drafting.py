@@ -157,17 +157,17 @@ def count_labels(issues_by_repo: dict[str, list[Issue]], held: dict[str, str] | 
 def draft_prompt(label: str, issues: list[Issue], body_chars: int) -> prompts.Prompt:
     """The issues a goal is drafted from, between markers (config/prompts/draft-goal-issues.txt)."""
     if "," in label:
-        labeled = prompts.render("draft-goal-labels", labels=label).text
+        labeled = prompts.render("draft-goal-labels", labels=label)
     else:
-        labeled = prompts.render("draft-goal-label", label=repr(label)).text
-    entries = ""
+        labeled = prompts.render("draft-goal-label", label=repr(label))
+    entries = []
     for issue in issues:
         body = (issue.body or "").strip()
         if len(body) > body_chars:
             body = body[:body_chars] + " [cut]"
-        body = body or prompts.render("no-description").text
-        entries += prompts.render("draft-goal-issue", ref=issue.ref, title=issue.title, body=body).text + "\n\n"
-    return prompts.render("draft-goal-issues", labeled=labeled, issues=entries)
+        shown = body or prompts.render("no-description")
+        entries.append(prompts.render("draft-goal-issue", ref=issue.ref, title=issue.title, body=shown) + "\n\n")
+    return prompts.render("draft-goal-issues", labeled=labeled, issues=prompts.joined("", entries))
 
 
 async def _structured(

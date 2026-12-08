@@ -167,13 +167,13 @@ ANSWER_SCHEMA = {
 PROMPTS = tuple(f"overview-{writing}-length-{detail}" for writing in ("report", "answer") for detail in voice.DETAILS)
 
 
-def voiced(writing: str) -> str:
+def voiced(writing: str) -> prompts.Prompt:
     """The planner's whole voice for a report or an answer: its tone and detail (voice.instructions), and the
     length its detail allows this kind of writing (config/prompts/overview-*-length-*.txt). writing: `report` or
     `answer`."""
     config = planning.settings()
-    said = voice.tone_and_detail(config)
-    return f"{said} {prompts.render(f'overview-{writing}-length-{voice.of(config)["detail"]}').text}"
+    length = prompts.render(f"overview-{writing}-length-{voice.of(config)['detail']}")
+    return prompts.joined(" ", [voice.tone_and_detail(config), length])
 
 
 NOT_IN_RECORD = "The record does not hold the answer."
@@ -552,7 +552,7 @@ async def _structured(
     transport: httpx.AsyncBaseTransport | None,
     purpose: str | None = None,
     config: dict[str, Any] | None = None,
-    last: str = "",
+    last: prompts.Piece = "",
 ) -> dict[str, Any]:
     """One model call for the Overview, a narrative or next steps (meta_harness/ai.py), with the writing rules
     after its prompt and then `last`, and its answer when the model finished. config: the caller's model and its
@@ -614,7 +614,7 @@ async def write_report(
     prompt = prompts.render(
         "overview-report-input",
         facts=json.dumps(_shown(found), indent=1, default=str),
-        last=json.dumps(last, indent=1) if last else prompts.render("no-last-update").text,
+        last=json.dumps(last, indent=1) if last else prompts.render("no-last-update"),
     )
     # The planner's whole voice: tone, detail, and the length its detail allows a report.
     result = await _structured(prompts.render("overview-report", voice=voiced("report")), prompt, SCHEMA, transport)

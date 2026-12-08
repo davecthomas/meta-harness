@@ -129,7 +129,7 @@ CASES: dict[str, Callable[[], prompts.Prompt | str]] = {
     "clean-up-input": lambda: writing._prompt(c.WRITTEN, c.WRITING_HITS, c.WRITING_MAYBE),
     "clean-up-input-plain": lambda: writing._prompt(c.WRITTEN, []),
     "diagnose-failure": diagnose.system,
-    "split-rule-8": lambda: "\n".join(split_rule.prompt_lines(8)),
+    "split-rule-8": lambda: prompts.joined("\n", split_rule.prompt_lines(8)).text,
     **{
         f"voice-{tone}-{detail}-{writing}": (
             lambda t=tone, d=detail, w=writing: voice.instructions({"voice": {"tone": t, "detail": d}}, w)

@@ -1,0 +1,1 @@
+These checks passed on the code host at the commit you are reviewing: $checks. Do not run them again, and do not install the project's dependencies to do so. Run a command yourself only to confirm a finding, or for an acceptance check above that none of those checks covers.

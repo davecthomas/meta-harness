@@ -35,7 +35,7 @@ import asyncio
 import json
 import logging
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from pathlib import PurePosixPath
@@ -314,18 +314,20 @@ def prompt(problem: dict[str, Any], code: str, chars: int, named: dict[str, str]
         chars,
         facts="\n".join(facts(problem)),
         messages="\n".join(templates(problem, named or {})),
-        code=code or prompts.render("health-issue-no-code").text,
+        code=code or prompts.render("health-issue-no-code"),
     )
 
 
-def within(name: str, chars: int, **parts: str) -> prompts.Prompt:
+def within(name: str, chars: int, **parts: prompts.Piece) -> prompts.Prompt:
     """The prompt of fenced parts, at most chars long: what is cut is the end of the last parts' text, inside its
     fence, so every fence closes. A part cannot close its fence: its own fences are written with quotes."""
     room = max(0, chars - len(prompts.render(name, **dict.fromkeys(parts, "")).text))
-    cut = {}
-    for key, text in parts.items():
-        cut[key] = text.replace("```", "'''")[:room]
-        room -= len(cut[key])
+    cut: dict[str, prompts.Piece] = {}
+    for key, given in parts.items():
+        text = prompts.text_of(given).replace("```", "'''")[:room]
+        # A part that is a prompt stays one, so the prompt's digest covers its file.
+        cut[key] = replace(given, text=text) if isinstance(given, prompts.Prompt) else text
+        room -= len(text)
     return prompts.render(name, **cut)
 
 

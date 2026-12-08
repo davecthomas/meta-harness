@@ -213,23 +213,26 @@ def _key(*parts: str) -> str:
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:16]
 
 
-def voiced() -> str:
+def voiced() -> prompts.Prompt:
     """The planner's tone and technical detail (voice.py), for writing a person reads that has its own length:
     a narrative and a goal's next steps."""
-    return voice.instructions(planning.settings(), "update").split(" Length: ")[0]
+    return voice.tone_and_detail(planning.settings())
 
 
-def _reader(persona: dict[str, str]) -> str:
+def _reader(persona: dict[str, str]) -> prompts.Prompt:
     """Whom a narrative is for (config/prompts/narrative-reader.txt)."""
-    return prompts.render("narrative-reader", reader=persona["reader"]).text
+    return prompts.render("narrative-reader", reader=persona["reader"])
 
 
 # What writes a narrative: (system prompt, prompt, reader) to (text, model, cost).
-Writer = Callable[[prompts.Prompt, prompts.Prompt, str], Awaitable[tuple[str, str, str]]]
+Writer = Callable[[prompts.Prompt, prompts.Prompt, prompts.Prompt], Awaitable[tuple[str, str, str]]]
 
 
 async def write(
-    system: prompts.Prompt, prompt: prompts.Prompt, reader: str, transport: httpx.AsyncBaseTransport | None = None
+    system: prompts.Prompt,
+    prompt: prompts.Prompt,
+    reader: prompts.Prompt,
+    transport: httpx.AsyncBaseTransport | None = None,
 ) -> tuple[str, str, str]:
     """One model call and the writing pass on its words. The model reads the task in the planner's voice
     (config/prompts/narrative-*.txt), then the writing rules, then the reader. The reader comes last because it
@@ -260,7 +263,12 @@ class Narratives:
         self._failed: dict[tuple[str, str], tuple[str, str]] = {}
 
     async def _write(
-        self, key: tuple[str, str], digest: str, system: prompts.Prompt, prompt: prompts.Prompt, reader: str
+        self,
+        key: tuple[str, str],
+        digest: str,
+        system: prompts.Prompt,
+        prompt: prompts.Prompt,
+        reader: prompts.Prompt,
     ) -> None:
         """Writes and stores one narrative. A failure is kept for the next read to say."""
         scope, name = key

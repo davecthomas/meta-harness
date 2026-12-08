@@ -1,6 +1,6 @@
 # Prompts in one folder
 
-Status: the owner asked on 2026-12-07 for it to be built. Steps 1 to 3 are done.
+Status: built, as the owner asked on 2026-12-07.
 
 ## Requirements
 
@@ -37,7 +37,7 @@ what a model is told, and a run's record names a template only for the run servi
   name and a fixed string such as `plans.GUARD_GAP` are passed in as values. The text never types them, so a prompt
   cannot ask for an answer its parser no longer reads.
 - **The call records its prompt.** `ai.ask` takes what `prompts.render` returns: the text, the prompt's name
-  and a hash of its file. The cost record holds the name and the hash. A run's `run_prompt` event already
+  and a hash of its file and of every smaller prompt given to it. The cost record holds the name and the hash. A run's `run_prompt` event already
   holds its prompt's name and the whole text the run read.
 - **Startup.** `prompts.check_settings` renders every prompt once with sample values, as `charter.py` checks
   the charter. A missing or broken file stops the service with its name.

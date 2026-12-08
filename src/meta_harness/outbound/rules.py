@@ -70,7 +70,7 @@ def block() -> str:
         return ""
 
 
-def after(prompt: prompts.Text, last: str = "") -> prompts.Text:
+def after(prompt: prompts.Text, last: prompts.Piece = "") -> prompts.Text:
     """A prompt with the rules after it, for a model call whose answer a person reads, then `last`: a block the
     rules would bury, such as whom a narrative is for. A rendered prompt stays one (prompts.then)."""
     return prompts.then(prompts.then(prompt, block()), last)

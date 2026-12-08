@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 import meta_harness
-from meta_harness import prompts
+from meta_harness import issue_text, prompts
 from meta_harness.health import filing, summary
 from meta_harness.planner import overview, planning, split_rule, voice
 from meta_harness.run_service import activities, security_review
@@ -57,6 +57,40 @@ def test_the_digest_changes_with_the_text_and_only_with_it(folder):
     assert prompts.render("a", x="1").digest != first
 
 
+def test_a_smaller_prompt_given_whole_changes_the_larger_ones_digest_with_its_file(folder):
+    """A cost record names the prompt a call used by name@digest, so a change to any file the prompt is built
+    from shows there: a block that is there only sometimes, or a line for each item, is a file of its own."""
+    (folder / "outer.txt").write_text("Do this. $more", encoding="utf-8")
+    (folder / "inner.txt").write_text("Also $x.", encoding="utf-8")
+    (folder / "line.txt").write_text("- $item", encoding="utf-8")
+
+    def built() -> prompts.Prompt:
+        lines = prompts.joined("\n", [prompts.render("line", item=item) for item in ("a", "b")])
+        return prompts.render("outer", more=" " + prompts.render("inner", x="that") + "\n" + lines)
+
+    first = built()
+    assert first.text == "Do this.  Also that.\n- a\n- b"
+    assert first.name == "outer" and first.digest != prompts.render("outer", more="x").digest
+    (folder / "inner.txt").write_text("And $x.", encoding="utf-8")
+    second = built()
+    assert second.digest != first.digest
+    (folder / "line.txt").write_text("* $item", encoding="utf-8")
+    assert built().digest != second.digest
+    # A prompt given nothing but code's text keeps its file's digest.
+    assert prompts.render("outer", more="x").digest == prompts.digest("Do this. $more")
+
+
+def test_text_joined_from_prompts_names_each_once_and_code_text_keeps_a_prompt_as_it_is(folder):
+    (folder / "one.txt").write_text("One.", encoding="utf-8")
+    one = prompts.render("one")
+
+    assert " " + one == prompts.Prompt("one", " One.", one.digest)
+    assert one + "\n" == prompts.Prompt("one", "One.\n", one.digest)
+    together = prompts.joined(", ", [one, "two", one])
+    assert together.text == "One., two, One." and together.uses == (one.used,) and together.name == ""
+    assert prompts.joined(" ", []).text == "" and prompts.joined(" ", []).uses == ()
+
+
 @pytest.mark.parametrize(
     ("text", "said"), [("", "it is empty"), ("Pay $ now.", r"a \$ in it is neither a value's name")]
 )
@@ -96,6 +130,7 @@ def test_every_prompt_in_the_folder_is_one_the_code_uses():
         *overview.PROMPTS,
         *voice.PROMPTS,
         *split_rule.PROMPTS,
+        *issue_text.PROMPTS,
         *_named_in_code(),
     }
 
@@ -294,3 +329,48 @@ def test_the_charter_or_the_rules_after_a_rendered_prompt_keep_its_name_and_dige
     assert prompts.then(rendered, "Rules.") == prompts.Prompt("a", "Say hello.\n\nRules.", "d1")
     assert prompts.then(rendered, "") is rendered
     assert prompts.then("Say hello.", "Rules.") == "Say hello.\n\nRules."
+    # A prompt after it, such as whom a narrative is for, is a file of its own: the digest takes it in.
+    reader = prompts.Prompt("reader", "For a manager.", "d2")
+    after = prompts.then(rendered, reader)
+    assert after.name == "a" and after.text == "Say hello.\n\nFor a manager." and after.digest != "d1"
+
+
+# The modules that take the text of what prompts.render returned, and why. A run's prompt is kept whole by its
+# run_prompt or run_guidance event, so its parts need no digest; a measure of a prompt's words takes them too.
+# Everywhere else a smaller prompt goes into a larger one whole, so the larger one's digest covers its file.
+TEXT_TAKEN = {
+    "planner/next_steps.py": "a digest of the prompt's words, for its cache",
+    "planner/plan_review.py": "the plan review run's prompt",
+    "planner/planning.py": "the planning run's prompt",
+    "planner/specs.py": "a part of the planning run's prompt",
+    "planner/stuck_causes.py": "a part of the planning run's prompt",
+    "health/filing.py": "the prompt's length, to fit its parts",
+    "run_service/activities.py": "a run's prompt",
+    "run_service/base_checks.py": "a part of a review run's prompt",
+    "run_service/earlier_rounds.py": "a part of a fix run's prompt",
+    "run_service/guidance.py": "a part of a run's system prompt",
+    "run_service/security_review.py": "the security review run's prompt",
+}
+
+
+def _texts_taken(rel: str) -> list[str]:
+    """Where a module takes the text of what prompts.render returned."""
+    tree = ast.parse((SRC / rel).read_text(encoding="utf-8"))
+    return [
+        f"{rel}:{node.lineno}"
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute) and node.attr == "text" and _is_render(node.value)
+    ]
+
+
+def test_a_smaller_prompt_goes_into_a_larger_one_whole():
+    taken = [line for rel in _modules() if rel not in TEXT_TAKEN for line in _texts_taken(rel)]
+
+    assert not taken, (
+        "give the larger prompt the Prompt prompts.render returned, or prompts.joined for several, so its digest "
+        f"covers the smaller one's file: {taken}"
+    )
+
+
+def test_a_module_that_takes_no_prompts_text_leaves_the_list():
+    assert not [rel for rel in TEXT_TAKEN if not (SRC / rel).is_file() or not _texts_taken(rel)]

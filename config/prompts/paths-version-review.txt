@@ -1,0 +1,1 @@
+The repository's own versioning rule, in its AGENTS.md, decides about its version files, whatever the task's paths say: a version change that rule asks for is never a finding, and one it forbids (as when it says the version is set at merge, not in a pull request), or a missing one it requires, is.
