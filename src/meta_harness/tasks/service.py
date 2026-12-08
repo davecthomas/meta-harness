@@ -261,6 +261,21 @@ def _manager_raise(task: dict) -> dict | None:
         return None
 
 
+def _choosable(task: dict, number: int) -> None:
+    """Refuses a pick among parallel attempts that the task does not wait on: a sent-back task also lists its
+    earlier attempts, and a pick of one of them would leave the task waiting.
+
+    Raises:
+        YoursToFix: The task waits on a pick and names its attempts, and number is not one of them.
+    """
+    facts = task.get("reason_facts") or {}
+    waiting = facts.get("attempts") if task.get("reason_kind") == "attempts_to_pick" else None
+    if isinstance(waiting, list) and waiting and number not in waiting:
+        *rest, last = [str(n) for n in waiting]
+        listed = f"{', '.join(rest)} and {last}" if rest else last
+        raise errors.YoursToFix(f"the task waits on attempts {listed}. Pick one of those")
+
+
 def create_app(
     events: Events,
     database_url: str | None = None,
@@ -534,7 +549,9 @@ def create_app(
         if body.when == "choose" and not body.text.strip().isdigit():
             raise errors.YoursToFix("choose names the attempt's number")
         with app.state.pool.connection() as conn:
-            visible(store.get(conn, task_id), who)
+            task = visible(store.get(conn, task_id), who)
+            if body.when == "choose":
+                _choosable(task, int(body.text.strip()))
             queued = store.add_message(conn, task_id, body.text.strip(), body.when, who.actor)
         if queued["deliver"] == "choose":
             events.emit(

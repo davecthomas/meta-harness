@@ -1674,7 +1674,9 @@ candidate from one tier, and gets an equal share of the task's limit. Before the
 what the goal has left, in one reservation under the goal's lock, counting the goal's other running tasks. If the goal
 has room for fewer shares, only the first candidates start. If it has room for none, the task holds for budget, as a
 single run does. The reservation ends when the first attempt is recorded. The runs never try other candidates. If
-several finish, an operator chooses the one to publish.
+several finish, an operator chooses the one to publish. A task sent back numbers its attempts after its earlier runs,
+so each run keeps its own id, record and events. The operator picks only among the new ones. Workflows from before the
+`parallel-runs-number-on` patch numbered them from 1 again, and those attempts' runs took the earlier runs' ids.
 
 ### Spending across runs and retries
 

@@ -750,6 +750,27 @@ def test_a_task_that_has_not_started_takes_several_attempts_and_a_pick_is_its_ow
     )
 
 
+def test_a_pick_names_an_attempt_the_task_waits_on(api, events):
+    task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
+    waiting = {
+        "status": "running",
+        "reason_kind": "attempts_to_pick",
+        "reason_facts": {"count": 2, "attempts": [3, 4]},
+    }
+    api.post(f"/v1/tasks/{task['id']}/status", json=waiting, headers=_as(SERVICE_KEY))
+
+    earlier = api.post(
+        f"/v1/tasks/{task['id']}/messages", json={"text": "1", "when": "choose"}, headers=_as(CALLER_KEY)
+    )
+
+    assert (
+        earlier.status_code == 422
+        and "the task waits on attempts 3 and 4. Pick one of those" in earlier.json()["detail"]
+    )
+    picked = api.post(f"/v1/tasks/{task['id']}/messages", json={"text": "4", "when": "choose"}, headers=_as(CALLER_KEY))
+    assert picked.status_code == 202
+
+
 def test_an_operator_takes_a_review_over_and_gives_a_verdict_once_the_round_waits(api, events):
     task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
     tid = task["id"]

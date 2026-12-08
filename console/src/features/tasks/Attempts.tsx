@@ -103,7 +103,7 @@ export function CompareAttempts({ taskId }: { taskId: string }) {
                 </Text>
                 {a.decision !== "finished" && a.detail && <WhyNot detail={a.detail} why={a.why} />}
                 {a.patch && <PatchView patch={a.patch} />}
-                {compare.waiting && a.decision === "finished" && (
+                {compare.waiting && (a.pickable ?? a.decision === "finished") && (
                   <ActionButton
                     size="xs"
                     leftSection={<IconCheck size={14} />}
