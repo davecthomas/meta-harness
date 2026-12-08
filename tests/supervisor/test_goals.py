@@ -41,6 +41,10 @@ def test_an_active_goal_with_nothing_moving_and_work_left_waits_on_the_operator_
 
 
 def test_a_goal_that_is_not_running_is_held_and_says_how_to_start_it_and_an_ended_one_is_done():
+    found_said = goal_standing("paused", [])["said"]
+    assert found_said["text"] == "It is paused. Resume the goal to let its tasks start."
+    assert found_said["raw"] == "it is paused"
+    assert found_said["raw_by"] == "muxxy"
     assert goal_standing("paused", [_task("a", "queued", "operator", "goal_not_active")]) == {
         "state": "held",
         "reason": "it is paused",
@@ -48,6 +52,7 @@ def test_a_goal_that_is_not_running_is_held_and_says_how_to_start_it_and_an_ende
         "yours": [],
         "moving": 0,
         "outside": None,
+        "said": found_said,
     }
     assert "Raise its budget" in goal_standing("budget_exhausted", [])["ask"]
     assert "Approve its plan" in goal_standing("planning", [])["ask"]

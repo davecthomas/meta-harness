@@ -3,6 +3,7 @@ import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { expect, test } from "vitest";
 import type { GoalStanding as Standing } from "../../api";
+import { saysOnce } from "../../saysOnce";
 import { theme } from "../../theme";
 import { GoalStanding } from "./GoalStanding";
 
@@ -15,10 +16,19 @@ const waiting: Standing = {
     { task_id: "t-2", title: "Size issues", reason: "its review is clean", ask: "Merge the pull request.", since: "2026-11-12T10:00:00Z" },
   ],
   moving: 0,
+  said: {
+    text: "Nothing in it is moving: 2 tasks wait on you. Each one below says what to do. The goal goes on as soon as one of them is unstuck.",
+    raw: "nothing in it is moving: 2 tasks wait on you",
+    raw_by: "muxxy",
+    kind: "goal_standing",
+    wordings: {},
+  },
 };
 
 function show(standing: Standing | null, more: { explained?: Set<string>; needs?: { action: "raise_budget" | "approve_plan" | "merge" }[] } = {}) {
-  return render(<MantineProvider theme={theme}><MemoryRouter><GoalStanding standing={standing} {...more} /></MemoryRouter></MantineProvider>);
+  const shown = render(<MantineProvider theme={theme}><MemoryRouter><GoalStanding standing={standing} {...more} /></MemoryRouter></MantineProvider>);
+  saysOnce(shown.container);
+  return shown;
 }
 
 test("one alert per cause: a task the failures alert explains is not listed again, and a budget is the budget alert's", () => {
@@ -53,6 +63,8 @@ test("a goal with nothing moving says it waits on you, and what each task needs"
   const shown = screen.getByTestId("goal-standing").textContent ?? "";
   expect(shown).toContain("This goal needs you");
   expect(shown).toContain("Nothing in it is moving: 2 tasks wait on you.");
+  // The reason as recorded is Muxxy's own text, so the sentence is drawn once and nothing sits under Details.
+  expect(screen.queryByTestId("said-details")).toBeNull();
   expect(shown).toContain("Record prompts: Read why it failed, then retry it.");
   expect(screen.getByRole("link", { name: "Size issues" }).getAttribute("href")).toBe("/tasks/t-2");
 });

@@ -1354,6 +1354,17 @@ def fixed(text: str, raw: str | None = "", kind: str | None = None, raw_by: str 
     }
 
 
+def standing_served(reason: str, ask: str = "") -> dict[str, Any]:
+    """The sentence for where a goal stands, from the reason and the ask its standing records: one sentence the
+    page draws, with the reason as written in `raw` (Muxxy's, so a page hides it) for Details."""
+    first = reason.strip()
+    first = first[:1].upper() + first[1:]
+    if first and first[-1] not in ".!?":
+        first += "."
+    text = f"{first} {ask.strip()}".strip()
+    return fixed(text, reason, "goal_standing", "muxxy")
+
+
 def not_plain(as_written: str | None = "") -> dict[str, Any]:
     """The served sentence for a page's text that the rule left nothing of: it says so, at every tone, with the
     text as written in `raw`, which a page shows under Details."""

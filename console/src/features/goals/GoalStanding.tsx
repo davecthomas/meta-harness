@@ -30,7 +30,9 @@ export function GoalStanding({ standing, explained, needs = [] }: { standing: St
   if (yours.length === 0 && (standing.yours.length > 0 || elsewhere)) return null;
   return (
     <Alert color="orange" title="This goal needs you" icon={<IconHandStop size={18} />} mb="md" data-testid="goal-standing">
-      <Text size="sm"><Said raw={standing.reason} inline /> <Said raw={standing.ask} inline /></Text>
+      <Text size="sm">
+        {standing.said ? <Said served={standing.said} /> : <><Said raw={standing.reason} inline /> <Said raw={standing.ask} inline /></>}
+      </Text>
       {yours.length > 0 && (
         <List size="sm" spacing={4} mt="xs">
           {yours.map((mine) => (

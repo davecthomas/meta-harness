@@ -255,6 +255,8 @@ export interface GoalStanding {
   ask: string;
   yours: { task_id: string; title: string; reason: string; ask: string; since: string }[];
   moving: number;
+  // The one sentence for the standing, with its reason as written in `raw` (said.standing_served).
+  said?: Served;
   // The outside system the goal waits on while it is down (GET /v1/outside names it); null when none.
   outside?: string | null;
 }
