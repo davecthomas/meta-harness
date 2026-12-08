@@ -875,7 +875,11 @@ what Muxxy does, or what is the person's, which is a kind's `next`. `SAYS_WHAT` 
 better. A record with no kind keeps its first sentence. The voice's detail still caps its words (`WORDS`). The
 sentences served at the other levels, the cause, go in `details`, and the reason as written stays in `raw`, both for
 Details. At `ask` and `standard` it serves what it served before. `task_standing` v4 carries the goal's autonomy and
-this `said`. `said.py` decides no button. `moves.served` offers no take-over of a running review at `full` and
+this `said`. Every served text also carries `raw_by`, who wrote its `raw`: `muxxy` (a status or standing reason, or a hold or
+wait reason Muxxy recorded), `outside` (an outside system's error) or `person` (a person's words). A record with no
+mark is Muxxy's. A task's `reason_author` column holds it for a status reason: `request_cancel` stores `person`,
+and `set_status` clears it unless given one. The mark is a new optional field in `said`, which the event schemas
+already allow, so no event version changed. `said.py` decides no button. `moves.served` offers no take-over of a running review at `full` and
 `yolo`, and `planner/actions.py` offers no need for an issue held for its gaps there, since Muxxy runs it as it is.
 
 `said.py` `breaks` finds what a sentence leaks, and each prediction or promise of a time on `said.REFUSED`. "As soon

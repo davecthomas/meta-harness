@@ -127,6 +127,9 @@ export function sayInline(raw: string | null | undefined, at: Voice = current): 
 export interface Served {
   text: string;
   raw: string;
+  // Who wrote `raw`: Muxxy (a status or standing reason, a hold or wait it recorded), an outside system (its
+  // error) or a person (their words). A record with no mark is Muxxy's.
+  raw_by?: "muxxy" | "outside" | "person";
   kind: string | null;
   // The sentence for each tone and detail setting, by "tone.detail".
   wordings: Record<string, string>;

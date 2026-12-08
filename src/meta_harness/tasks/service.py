@@ -221,7 +221,13 @@ def _at_level(task: dict, autonomy: str | None) -> None:
     """The task's own status sentence as its goal's level asks: one sentence at Assertive and YOLO, whose owner
     asked not to be asked, with the full ones under Details (said.served)."""
     if autonomy in said.BRIEF_AT and "status_reason" in task:
-        task["said"] = said.served(task["status_reason"], task.get("reason_kind"), task.get("reason_facts"), autonomy)
+        task["said"] = said.served(
+            task["status_reason"],
+            task.get("reason_kind"),
+            task.get("reason_facts"),
+            autonomy,
+            raw_by=task.get("reason_author"),
+        )
         said.link_pull(task["said"], task.get("pr_url"))
 
 

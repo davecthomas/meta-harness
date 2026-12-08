@@ -352,3 +352,22 @@ def test_a_pull_request_a_sentence_names_links_to_the_tasks_own():
     assert pulls and pulls[0]["address"] == ""
     said.link_pull(served, "https://github.com/o/r/pull/7")
     assert pulls[0]["address"] == "https://github.com/o/r/pull/7"
+
+
+def test_raw_by_marks_who_wrote_the_raw_in_every_served_shape() -> None:
+    assert said.served("a reason")["raw_by"] == "muxxy"
+    assert said.served("HTTP 500 from the API", raw_by="outside")["raw_by"] == "outside"
+    assert said.served("please stop", raw_by="person")["raw_by"] == "person"
+    assert said.served("x", raw_by="nobody")["raw_by"] == "muxxy"
+
+    assert said.held_served("too big", "size")["raw_by"] == "muxxy"
+    assert said.held_served("they wrote it", "size", "person")["raw_by"] == "person"
+    assert said.held_served("odd", "unknown", "outside")["raw_by"] == "outside"
+
+    assert said.waits_served("busy", "repo_area")["raw_by"] == "muxxy"
+    assert said.waits_served("they wrote it", "repo_area", raw_by="person")["raw_by"] == "person"
+    assert said.waits_served("odd", "unknown", raw_by="outside")["raw_by"] == "outside"
+
+    assert said.fixed("Done.", "why")["raw_by"] == "muxxy"
+    assert said.fixed("Done.", "their words", raw_by="person")["raw_by"] == "person"
+    assert said.fixed("Done.", "503", raw_by="outside")["raw_by"] == "outside"
