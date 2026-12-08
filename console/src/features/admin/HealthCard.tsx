@@ -12,6 +12,7 @@ import { StateLabel, type State } from "../../components/StateLabel";
 import { TaskName } from "../../components/TaskName";
 import { when } from "../../components/ui";
 import type { HealthList, HealthProblem } from "./api";
+import { covered, sentences } from "../../covered";
 import { shortWhen } from "./healthTime";
 import { HealthTrend } from "./HealthTrend";
 
@@ -248,7 +249,9 @@ function At({ iso }: { iso: string | null }) {
 }
 
 // A merged fix on one line: its pull request and goal, its deploy or what that waits for, and its verification.
-function Fix({ fix, goal }: { fix: NonNullable<HealthProblem["fix"]>; goal: string }) {
+function Fix({ fix, goal, error }: { fix: NonNullable<HealthProblem["fix"]>; goal: string; error: string }) {
+  // The deploy note is left out when the error below says the same.
+  const repeated = !!fix.deploy_note && covered(fix.deploy_note, [error]);
   return (
     <Text size="xs" c="dimmed" component="div" data-testid="health-fix" style={BREAKS}>
       {fix.pr_url ? <Anchor href={fix.pr_url} target="_blank" rel="noreferrer" size="xs">Fix</Anchor> : "Fix"} merged<At iso={fix.merged_at} />
@@ -256,9 +259,20 @@ function Fix({ fix, goal }: { fix: NonNullable<HealthProblem["fix"]>; goal: stri
       {" · "}
       {fix.deployed_at ? <>Deployed<At iso={fix.deployed_at} />{fix.deploy_check ? `, when ${fix.deploy_check} passed` : ""}</> : "Waits for its deploy"}
       {fix.verified_at && <>{" · "}Verified<At iso={fix.verified_at} /></>}
-      {fix.deploy_note && <>{". "}<Said raw={fix.deploy_note} inline /></>}
+      {fix.deploy_note && !repeated && <>{". "}<Said raw={fix.deploy_note} inline /></>}
     </Text>
   );
+}
+
+// The fix's own line tells that it merged and deployed, so a summary sentence saying either is dropped there.
+const FIX_FACT = /\b(merge[sd]?|deploy(?:s|ed|ment)?)\b/i;
+
+// The summary without the sentences the Fix line already says, and the next step without what the summary says.
+export function told(problem: HealthProblem): { summary: string; next: string } {
+  const kept = problem.fix ? sentences(problem.summary).filter((s) => !FIX_FACT.test(s)) : sentences(problem.summary);
+  const summary = kept.join(" ");
+  const next = problem.next_step && !covered(problem.next_step, [problem.summary]) ? problem.next_step : "";
+  return { summary, next };
 }
 
 // Why a problem was filed again after a merged fix: it came back after the deploy, or the deploy never passed.
@@ -334,6 +348,7 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
     setFailed(null);
     await props.onDone();
   };
+  const { summary, next } = told(problem);
   return (
     <Paper
       withBorder
@@ -372,8 +387,8 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
         {/* The planner's few plain sentences on it, first, when it wrote them: model text, drawn through Said. */}
         {problem.summary && (
           <Box data-testid="health-summary">
-            <Text size="sm" component="div" style={BREAKS}><Said raw={problem.summary} inline /></Text>
-            {problem.next_step && <Text size="sm" component="div" data-testid="health-next-step" style={BREAKS}>{problem.next_step}</Text>}
+            {summary && <Text size="sm" component="div" style={BREAKS}><Said raw={summary} inline /></Text>}
+            {next && <Text size="sm" component="div" data-testid="health-next-step" style={BREAKS}>{next}</Text>}
           </Box>
         )}
         {problem.pattern && !problem.summary && (
@@ -399,7 +414,7 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
         )}
         {problem.trend && <HealthTrend trend={problem.trend} />}
         <Seen problem={problem} />
-        {problem.fix && <Fix fix={problem.fix} goal={problem.goal_id || problem.goal_ended?.id || ""} />}
+        {problem.fix && <Fix fix={problem.fix} goal={problem.goal_id || problem.goal_ended?.id || ""} error={problem.fix_error} />}
         {problem.tasks.length > 0 && Number(problem.tasks_usd ?? 0) > 0 && (
           <Text size="xs" c="dimmed" data-testid="health-tasks-usd">
             {`${problem.tasks.length} ${problem.tasks.length === 1 ? "task" : "tasks"} named here spent $${Number(problem.tasks_usd).toFixed(2)}`}

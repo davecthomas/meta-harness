@@ -1,3 +1,4 @@
+import { saysOnce } from "../../saysOnce";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
@@ -819,4 +820,23 @@ test("a setup card draws one button to where it is fixed: a settings page, or a 
   const outside = within(cards[1]).getByRole("link", { name: "Open the page" });
   expect(outside.getAttribute("href")).toBe("https://console.cloud.google.com/billing/export");
   expect(outside.getAttribute("target")).toBe("_blank");
+});
+
+test("a summary that says the fix merged in other words leaves it to the Fix line", async () => {
+  const fix = { sha: "m".repeat(40), pr_url: "https://github.com/o/muxxy/pull/12", merged_at: NOW, deploy_check: "", deployed_at: NOW, deploy_note: "", assumed: false, verified_at: null };
+  serve([], () => ({ ...LIST, problems: [problem({ state: "verified", goal_id: "g-1", fix, summary: "Goal updates stop at the cap. The fix in #12 merged and deployed." })] }));
+  draw();
+  const card = await screen.findByTestId("health-problem");
+  expect(within(card).getByTestId("health-summary").textContent).toBe("Goal updates stop at the cap.");
+  saysOnce(card, { facts: [/#12/, /merged/i, /deployed/i] });
+});
+
+test("a fix that failed with an outside system's error still shows the error", async () => {
+  const fix = { sha: "m".repeat(40), pr_url: "https://github.com/o/muxxy/pull/12", merged_at: NOW, deploy_check: "", deployed_at: null, deploy_note: "", assumed: false, verified_at: null };
+  const error = "GitHub refused the label: 403 Forbidden";
+  serve([], () => ({ ...LIST, problems: [problem({ state: "fix_merged", fix, fix_error: error })] }));
+  draw();
+  const card = await screen.findByTestId("health-problem");
+  expect(card.textContent).toContain(error);
+  saysOnce(card);
 });

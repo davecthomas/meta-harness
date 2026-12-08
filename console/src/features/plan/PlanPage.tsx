@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Alert, Anchor, Badge, Button, Collapse, Group, List, Loader, Paper, Stack, Switch, Text, TextInput, Timeline, UnstyledButton } from "@mantine/core";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, type Goal, type GoalPlan as Plan, type PlanAsk, type PlanFinding, type PlanGlance, type PlanVersion } from "../../api";
+import { covered } from "../../covered";
 import { ErrorAlert, PageHeader, SectionTitle, when, usePageTitle } from "../../components/ui";
 import { errorText } from "../../components/ReadFailed";
 import { ApprovedPlan, GoalPlan } from "../goals/GoalPlan";
@@ -60,6 +61,8 @@ export function DecisionBar({ decision, onAct, busy, gaps = [], extra, onSend, o
   // A plan that waits on a question shows it, with its answers, though it offers no button of its own.
   const weigh = decision.buttons.length > 0 || decision.state === "asks" ? gaps : [];
   const weighFirst = weigh.length > 0 || !!extra;
+  // The sentence that nothing needs the reader is left out when the ask already says it.
+  const waits = /nothing (else )?needs you|no (answer|decision) is needed/i.test(decision.says) ? "" : "Nothing needs you until this finishes.";
   const buttons = (
     <Group gap="xs">
       {decision.buttons.map((button, i) => (
@@ -80,9 +83,9 @@ export function DecisionBar({ decision, onAct, busy, gaps = [], extra, onSend, o
       <Stack gap={2}>
         <Text size="lg" fw={600} lh={1.35} data-testid="plan-decision-says">{decision.says}</Text>
         {/* While the planner or its reviewer works, nothing is asked: the page follows it as it goes. */}
-        {working && (
+        {working && (waits || decision.link) && (
           <Text size="sm" c="dimmed" data-testid="plan-decision-waits">
-            Nothing needs you until this finishes.{decision.link ? ` ${decision.link.label} skips the rest of the check.` : ""}
+            {waits}{waits && decision.link ? " " : ""}{decision.link ? `${decision.link.label} skips the rest of the check.` : ""}
           </Text>
         )}
       </Stack>
@@ -630,7 +633,8 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
   const reviewAgain = again ? (
     <Alert color="yellow" variant="light" p="sm" data-testid="plan-review-failed">
       <Group justify="space-between" wrap="wrap" gap="sm">
-        <Text size="sm">{again.says}</Text>
+        {/* Left out when the decision's own sentence already says it. */}
+        {decision && covered(again.says, [decision.says]) ? <span /> : <Text size="sm">{again.says}</Text>}
         <Button size="xs" variant="default" disabled={busy} onClick={() => void reviewAgainNow()}>
           {again.label}
         </Button>
