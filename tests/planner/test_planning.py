@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 
 from meta_harness import db, outbound
 from meta_harness.trackers import TrackerError
-from meta_harness.planner import split_issue
+from meta_harness.planner import split_issue, yolo
 from meta_harness.planner.service import create_app
 from meta_harness.planner.tracker import Issue
 from meta_harness.run_service import provenance
@@ -230,6 +230,36 @@ def test_a_plan_only_goal_creates_its_issues_on_approval_then_stops_with_nothing
     # A paused goal is not swept: it starts no task for the issues it planned.
     assert client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR).status_code == 409
     assert [t for t in tasks.tasks.values() if t["task_type"] != "plan"] == []
+
+
+def test_a_goal_that_only_planned_says_everywhere_that_it_waits_for_build_this_plan(world):
+    """2026-12-08: a plan-only goal approved at YOLO read as stopped. Its tasks each said Paused, its update still
+    asked for approval and said Resume, and Needs you was empty."""
+    client, events, tracker, tasks = world
+    goal = _feature(client, plan_only=True)
+    _planned(client, events, tasks, goal, [draft("api", ("store",)), draft("store")])
+    planner_task = client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR).json()["plan"]["task_id"]
+    assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
+
+    # Needs you: one need, its button Build this plan. A YOLO goal leaves it to its owner, who chose plan only.
+    assert "build_plan" not in (*yolo.TAKEN, *yolo.PLAN_NEEDS)
+    needs = [n for n in client.get("/v1/needs", headers=OPERATOR).json()["needs"] if n["goal_id"] == goal["id"]]
+    assert [(n["action"], n["asks"]) for n in needs] == [("build_plan", "Build this plan")]
+    assert (
+        needs[0]["what"] == "You asked for a plan only, and its 2 tasks are written. Build this plan starts the work."
+    )
+    # The planner's panel reads the same list, and its update is written after the approval, not shown as old.
+    panel = client.get(f"/v1/goals/{goal['id']}/updates", headers=OPERATOR).json()
+    assert [n["action"] for n in panel["needs"]] == ["build_plan"] and panel["paused"] is False
+    # Each task says it waits for Build this plan, on the board and the table alike.
+    rows = client.get(f"/v1/goals/{goal['id']}/issues", headers=OPERATOR).json()["issues"]
+    assert {(r["shown"], r["says"]) for r in rows} == {("not_built", "Waits for Build this plan")}
+    # The plan keeps the task that wrote it, which the approved plan links.
+    assert client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR).json()["plan"]["task_id"] == planner_task
+
+    assert client.post(f"/v1/goals/{goal['id']}/resume", headers=OPERATOR).status_code == 200
+    needs = [n for n in client.get("/v1/needs", headers=OPERATOR).json()["needs"] if n["goal_id"] == goal["id"]]
+    assert "build_plan" not in [n["action"] for n in needs]
 
 
 def test_build_this_plan_starts_the_planned_goal_without_planning_it_again(world):

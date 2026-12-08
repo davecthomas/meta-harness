@@ -16,6 +16,7 @@ export const STATUSES: Record<string, StatusWords> = {
   in_review: { label: "In review", color: "violet", meaning: "Its pull request is open, and its checks, review and fixes are under way." },
   taken_over: { label: "Taken over", color: "grape", meaning: "The work was taken over from the agent." },
   paused_with_goal: { label: "Paused", color: "yellow", meaning: "Its goal is paused. Its work is kept, and it goes on from where it stopped when the goal resumes." },
+  not_built: { label: "Not built yet", color: "cyan", meaning: "Its goal only planned. Build this plan, at the top of the goal's page, starts its task." },
   pausing: { label: "Pausing", color: "yellow", meaning: "Its goal is paused. Its run stops after its current step and keeps its work." },
   // A running task that holds (src/meta_harness/shown.py): what it waits for, and who acts.
   raising_budget: { label: "Muxxy is raising its budget", color: "yellow", meaning: "It needs more money for its next run. Muxxy is raising its spend limit, and it goes on by itself." },

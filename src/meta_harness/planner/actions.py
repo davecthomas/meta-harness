@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 from meta_harness import github_user, outside
 from meta_harness import said as plain_words
 from meta_harness.health import destination
-from meta_harness.planner import aside, person_steps, plans, ready, splits, yolo
+from meta_harness.planner import aside, goal_moves, person_steps, plans, ready, splits, yolo
 from meta_harness import code_hosts
 from meta_harness.supervisor import failures, moves
 from meta_harness.supervisor.goals import COUNTS_AS
@@ -693,6 +693,10 @@ def for_goal(
         if waits_on_operator(task, bool(goal.get("auto_merge"))):
             wanted.append({"what": "", "ref": link["ref"], "action": "open_task"})
     found = actionable([*wanted, *held], goal, links, tasks, suggestion, plan, shared=for_scope)
+    # The person asked for a plan only: its tasks are written, and nothing is built until they press Build this
+    # plan. A YOLO goal waits for it too, since building is what its owner chose not to do yet.
+    if goal_moves.planned_only(goal):
+        found.insert(0, {"what": "", "ref": "", "action": "build_plan", "task_id": "", "pr_url": ""})
     # One decision on a plan at a time: while the planner's fix waits, approving would approve the plan
     # without it. The fix is decided first, and the approval is offered on the version that follows.
     if any(need["action"] == "accept_fix" for need in found):
@@ -1196,6 +1200,8 @@ ASKS = {
     "fix_plan": "Fix the plan",
     "answer_plan": "Answer the plan's question",
     "accept_fix": "Update the plan",
+    # A goal that only planned: its plan is approved, its tasks are written, and nothing is built yet.
+    "build_plan": "Build this plan",
     "merge": "Merge",
     "settle_review": "Decide on the review",
     "retry": "Retry or fix",
@@ -1324,6 +1330,12 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         return need.get("what") or "The repo's default branch fails its checks in the sandbox."
     if action == "accept_fix":
         return "The planner drafted a fix for gaps in this goal's plan. Accepting it makes a new plan version."
+    if action == "build_plan":
+        count = len((plan or {}).get("drafts") or [])
+        written = (
+            f"its {_count(count, 'task')} {'is' if count == 1 else 'are'} written" if count else "its plan is approved"
+        )
+        return f"You asked for a plan only, and {written}. Build this plan starts the work."
     if action == "approve_plan":
         count = len((plan or {}).get("drafts") or [])
         tasks_said = f", with {count} new task{'s' if count != 1 else ''}" if count else ""

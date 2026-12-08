@@ -755,6 +755,8 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
           <Button size="compact-sm" variant="subtle" onClick={() => setOpen(!open)} aria-expanded={open}>{open ? "Hide the plan" : "Show the plan"}</Button>
         )}
         {onPlanAgain && replan && <Button size="compact-sm" variant="subtle" leftSection={<IconRefresh size={14} />} onClick={() => setAsking(true)}>{replan.label}</Button>}
+        {/* The task that wrote this version: approval ends the goal's link to its planning task, and the plan keeps it. */}
+        {plan.task_id && <Anchor component={Link} to={`/tasks/${plan.task_id}`} size="sm">Open the planner task</Anchor>}
       </Group>
       <Modal opened={asking} onClose={() => setAsking(false)} title="Plan the goal again">
         <Stack gap="md">

@@ -29,12 +29,13 @@ from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
 from meta_harness import auth, db, github_user, outside, owners
-from meta_harness.planner import actions, budget, informs, plans, store
+from meta_harness.planner import actions, budget, goal_moves, informs, plans, store
 from meta_harness.supervisor import failures
 
 log = logging.getLogger("meta_harness.planner")
 
-# The goals that can need the operator: every one that is not over. A paused goal's work waits on its resume.
+# The goals that can need the operator: every one that is not over. A paused goal's work waits on its resume,
+# except a goal that only planned, which waits for Build this plan (goal_moves.planned_only).
 OPEN = ("planning", "active", "stalled", "budget_exhausted")
 # Every need of a goal, not the few a row on a page shows.
 ALL = 50
@@ -195,7 +196,11 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
     found: list[dict] = []
     held: list[dict] = []
     with db.session(autocommit=True) as conn:
-        goals = store.list_goals(conn, list(OPEN))
+        goals = [
+            goal
+            for goal in store.list_goals(conn, [*OPEN, "paused"])
+            if goal["status"] in OPEN or goal_moves.planned_only(goal)
+        ]
     for goal in goals:
         title = goal.get("title") or (goal.get("statement") or "")[:120]
         try:

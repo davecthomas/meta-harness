@@ -2138,7 +2138,9 @@ def create_app(
         # approved, a goal canceled, a task merged), those words are about a goal that is gone: the page is told
         # so at once, and the planner writes the new one now, not at its next pass.
         moved = False
-        if updates.settings()["enabled"] and goal["status"] not in ("met", "canceled", "paused"):
+        # A goal that only planned gets one update after its approval, which says Build this plan starts it.
+        planned = goal_moves.planned_only(goal)
+        if updates.settings()["enabled"] and (goal["status"] not in ("met", "canceled", "paused") or planned):
             try:
                 moved = await updates.stale(goal, tasks, events)
             except Exception as err:  # noqa: BLE001 - the page still shows the last update, as written
@@ -2194,7 +2196,7 @@ def create_app(
             # in place of saying one is on its way.
             "capped": bool(written) and int(written[0].get("number") or 0) >= most,
             # A paused goal gets no update: the panel says its latest one is from before the pause.
-            "paused": goal["status"] == "paused" and bool(written),
+            "paused": goal["status"] == "paused" and not planned and bool(written),
             # The panel's own sentences about its updates, as the server says them (said.py UPDATES).
             "says": plain_words.updates_served(
                 {

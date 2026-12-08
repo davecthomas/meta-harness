@@ -425,6 +425,22 @@ test("a goal under way is planned again from its page, with a note, and a goal t
   await waitFor(() => expect(screen.queryByRole("button", { name: "Plan again" })).toBeNull());
 });
 
+test("an approved plan links the planner task that wrote it", async () => {
+  // 2026-12-08: approval ends the goal's link to its planning task, and the plan's page showed none.
+  const approved = { ...OVER_ISSUES(), status: "paused", approved_at: "2026-11-19T10:00:00Z" };
+  approved.plan = { ...approved.plan!, task_id: "t-plan" };
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify(served(approved)), { status: 200 })));
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <ApprovedPlan goal={{ ...JIRA_GOAL, status: "paused" } as Goal} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  const section = await screen.findByTestId("approved-plan");
+  expect(within(section).getByRole("link", { name: "Open the planner task" }).getAttribute("href")).toBe("/tasks/t-plan");
+});
+
 test("an approved plan offers Plan again only when its decision does: a met goal's offers none", async () => {
   const met = { ...OVER_ISSUES(), status: "met", approved_at: "2026-11-19T10:00:00Z" };
   vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify(served(met)), { status: 200 })));

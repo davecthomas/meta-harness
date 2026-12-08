@@ -9,6 +9,7 @@ import { reloadNeeds, useNeedsYou } from "../../overview/needsYou";
 import { Said } from "../../../components/Said";
 import { UnstickGoal } from "../Unstick";
 import { GoalBoard, GoalGraph, GoalProgress, needOf } from "../GoalBoard";
+import { NeedButton } from "../needActions";
 import { heldBy, useOutside } from "../../../components/Outside";
 import { holderLabel, isSystemHolder } from "../holder";
 import { GoalFailures } from "../GoalFailures";
@@ -99,6 +100,15 @@ export function WorkTab(props: GoalTabProps) {
       )}
 
       <div id="goal-issues" />
+      {/* A goal that only planned: its tasks are written and wait for Build this plan (planner/actions.py). */}
+      {goalNeeds.filter((need) => need.action === "build_plan").map((need) => (
+        <Alert key={need.action} color="cyan" variant="light" mb="md" data-testid="build-plan">
+          <Stack gap="xs" align="flex-start">
+            <Text size="sm">{need.what}</Text>
+            <NeedButton need={need} planning={false} goalId={goal.id} label={goal.label ?? null} onDone={() => { void reloadNeeds(); reload(); }} />
+          </Stack>
+        </Alert>
+      ))}
       <SectionTitle
         right={
           issues.length > 0 && (
