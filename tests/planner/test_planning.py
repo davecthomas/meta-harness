@@ -101,6 +101,22 @@ def _planned(client, events, tasks, goal: dict, drafts: list[dict], status: str 
     return client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR).json()
 
 
+def test_a_planning_task_reads_every_other_repo_of_the_goal(world):
+    client, _, _, tasks = world
+
+    goal = _feature(client, repos=[REPO, "davecthomas/ai-api-unified", "davecthomas/ai-api-unified-http"])
+
+    [task] = [t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"]]
+    assert task["repo"] == REPO and task["reads"] == ["davecthomas/ai-api-unified", "davecthomas/ai-api-unified-http"]
+    assert (
+        "/repos/davecthomas/ai-api-unified" in task["description"]
+        and "/repos/davecthomas/ai-api-unified-http" in task["description"]
+    )
+    one = _feature(client)
+    [single] = [t for t in tasks.tasks.values() if t.get("goal_id") == one["id"]]
+    assert single["reads"] == []
+
+
 def test_a_feature_goal_starts_in_planning_with_its_own_label_and_one_planning_task(world):
     client, events, _, tasks = world
 

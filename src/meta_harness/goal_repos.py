@@ -15,5 +15,11 @@ def item_repo(repos: Sequence[str], named: str | None = None) -> str:
 
 def run_repos(repos: Sequence[str]) -> tuple[str, list[str]]:
     """The repo a planning or plan review run works in, at /workspace, and the repos it reads besides: the
-    goal's first, and none."""
-    return item_repo(repos), []
+    goal's first, and the rest, each cloned read-only at /repos/<owner>/<name>."""
+    return item_repo(repos), list(repos[1:])
+
+
+def where_others(repos: Sequence[str]) -> str:
+    """The sentence that says where each repo besides the first is in a run's sandbox, with a leading space, or
+    "" for a goal of one repo."""
+    return "".join(f" {repo} is read-only at /repos/{repo}." for repo in run_repos(repos)[1])

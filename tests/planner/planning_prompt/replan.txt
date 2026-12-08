@@ -7,7 +7,7 @@ Exports
 Add CSV exports to the reports page.
 --- end of goal ---
 
-The goal's repositories: o/web, o/api. /workspace holds o/web. Every new task names one of them.
+The goal's repositories: o/web, o/api. /workspace holds o/web. o/api is read-only at /repos/o/api. Every new task names one of them.
 
 Tasks in these repositories got stuck recently. Plan so the new tasks avoid these causes: a smaller
 change, a held path in a task of its own, or a check named in advance. The list came from Muxxy's records,

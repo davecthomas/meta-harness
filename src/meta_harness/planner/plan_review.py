@@ -185,6 +185,7 @@ def prompt(goal: dict, plan: dict, spec: dict | None, earlier: list[dict[str, An
         statement=goal["statement"],
         repo=goal_repos.run_repos(goal["repos"])[0],
         repos=", ".join(goal["repos"]),
+        others=goal_repos.where_others(goal["repos"]),
         spec=_block(shown),
         version=str(plan["version"]),
         drafts=drafts,
@@ -515,6 +516,7 @@ async def maybe_start(
             external_ref=f"plan-review{'-asked' if person else ''}:{goal['id']}:{plan['version']}"
             + (f":after-{row['task_id']}" if row and row.get("task_id") else ""),
             repo=goal_repos.run_repos(goal["repos"])[0],
+            reads=goal_repos.run_repos(goal["repos"])[1],
             task_type="plan",
             priority=goal["priority"],
             title=f"Review the plan: {goal.get('title') or goal['statement']}"[:300],

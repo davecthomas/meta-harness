@@ -944,7 +944,7 @@ planner makes a task from each ready issue. It follows the work until the goal e
 
 `goal_repos.py` decides which of a goal's repos a piece of work uses. An issue, a draft or a cost uses the repo it
 names, else the goal's first (`item_repo`). A planning or plan review run works in the goal's first repo
-(`run_repos`). `tests/test_goal_repos.py` fails Python code elsewhere that takes a goal's first repo by
+and reads the others (`run_repos`): each is cloned read-only at `/repos/<owner>/<name>`. `tests/test_goal_repos.py` fails Python code elsewhere that takes a goal's first repo by
 index.
 
 An **operator** is a signed-in user, or a caller with an operator key. A goal's **owner** is the user who created it.
@@ -1072,8 +1072,8 @@ tracker](#issue-trackers).
 
 ### Planning
 
-A planning run is a `task_type: plan` task. It reads the goal, its specification and issues, and a checkout of its
-first repo. It changes no file and opens no pull request. Its prompt treats specifications and issues as data. Each
+A planning run is a `task_type: plan` task. It reads the goal, its specification and issues, and a checkout of every repo
+of the goal: the first at `/workspace`, the others read-only at `/repos/<owner>/<name>`. A plan review run reads the same. It changes no file and opens no pull request. Its prompt treats specifications and issues as data. Each
 result or edit is a new plan version. A plan has drafts of new issues, decisions to keep, leave out or split existing
 ones, and gaps it doesn't cover.
 
