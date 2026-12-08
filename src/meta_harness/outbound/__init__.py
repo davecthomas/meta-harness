@@ -110,6 +110,11 @@ class Checked(str):
 class Blocked(errors.Fault, RuntimeError):
     """A stage stopped the text from being posted. The message names the stage and what to do."""
 
+    # The name of the stage that blocked, for a caller that treats one stage's block apart from another's.
+    stage: str = ""
+    # The text as it reached that stage, after the stages before it (redaction among them).
+    text: str = ""
+
 
 @dataclass
 class Result:
@@ -152,13 +157,17 @@ async def prepare(text: str, context: Context) -> Checked:
             outcome.error = str(err)
             report.append(outcome)
             if stage.blocks:
-                raise Blocked(
+                blocked = Blocked(
                     f"the {stage.name} stage could not check the text, so it was not posted. "
                     "Try again; if it keeps failing, read the service's log for the stage's error"
-                ) from err
+                )
+                blocked.stage, blocked.text = stage.name, str(text)
+                raise blocked from err
             continue
         if result.blocked:
-            raise Blocked(f"the {stage.name} stage stopped the text: {result.blocked}")
+            blocked = Blocked(f"the {stage.name} stage stopped the text: {result.blocked}")
+            blocked.stage, blocked.text = stage.name, str(text)
+            raise blocked
         outcome.changed, outcome.note, outcome.detail = result.text != text, result.note, result.detail
         report.append(outcome)
         text = result.text

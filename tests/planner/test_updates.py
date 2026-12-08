@@ -206,6 +206,87 @@ def test_a_plain_language_rewrite_is_recorded_though_no_scanner_ran(world, at_on
     assert (passed["findings"], passed["rewritten"], passed["skills"]) == (0, 1, ["speak-simply"])
 
 
+def test_a_text_the_writing_pass_empties_keeps_the_models_words_and_the_update_is_saved_once(
+    world, at_once, monkeypatch, caplog
+):
+    from meta_harness.run_service import writing
+
+    client, events, tasks, writer = world
+    goal = _feature(client)
+
+    async def check_all(texts, transport=None, **how):
+        return [
+            writing.Outcome(text="", before=t, kept=True, emptied=True)
+            if t == "Tasks start once you approve."
+            else writing.Outcome(
+                text="The plan is ready.", before=t, findings=1, rewritten=True, kept=True, usd_cost="0.001"
+            )
+            if t == "The plan is being drafted."
+            else writing.Outcome(text=t)
+            for t in texts
+        ]
+
+    monkeypatch.setattr(writing, "check_all", check_all)
+    with caplog.at_level(logging.WARNING, logger="meta_harness.planner"):
+        saved = _write(goal, tasks, events, writer)
+
+    assert saved["number"] == 1 and saved["next"] == "Tasks start once you approve.", "kept as the model wrote it"
+    assert saved["body"] == "The plan is ready.", "the other texts keep their rewrites"
+    withheld = [r for r in caplog.records if "as the model wrote it" in r.getMessage()]
+    assert len(withheld) == 1 and withheld[0].problem == "work"
+    [event] = [p for t, p in events.events if t == "goal_update_written"]
+    assert event["writing"]["changes"] == [{"before": "The plan is being drafted.", "after": "The plan is ready."}]
+
+    assert _write(goal, tasks, events, writer) is None, "the same state is not written again"
+    assert len(writer.calls) == 1
+
+
+def test_a_credential_redacted_from_a_text_the_writing_pass_empties_stays_out(world, at_once, monkeypatch):
+    from meta_harness.outbound import credentials
+    from meta_harness.run_service import writing
+
+    client, events, tasks, writer = world
+    goal = _feature(client)
+    token = "ghp_" + "a1B2" * 9
+
+    async def leaky(found: dict, before: dict | None) -> updates.Written:
+        written = await writer(found, before)
+        written.next = f"Use {token} to start."
+        return written
+
+    async def check_all(texts, transport=None, **how):
+        return [
+            writing.Outcome(text="", before=t, kept=True, emptied=True)
+            if "[redacted]" in t
+            else writing.Outcome(text=t)
+            for t in texts
+        ]
+
+    monkeypatch.setattr(credentials, "enabled", lambda: True)
+    monkeypatch.setattr(writing, "check_all", check_all)
+    saved = _write(goal, tasks, events, leaky)
+
+    assert saved["next"] == "Use [redacted] to start.", "the redacted words, never the credential"
+    assert token not in str(updates.latest(goal["id"]))
+
+
+def test_a_redaction_that_blocks_still_stops_the_update(world, at_once, monkeypatch):
+    from meta_harness.outbound import credentials
+
+    client, events, tasks, writer = world
+    goal = _feature(client)
+
+    def broken(text):
+        raise RuntimeError("the scanner is gone")
+
+    monkeypatch.setattr(credentials, "enabled", lambda: True)
+    monkeypatch.setattr(credentials, "redact", broken)
+
+    with pytest.raises(updates.UpdateError, match="redact"):
+        _write(goal, tasks, events, writer)
+    assert updates.latest(goal["id"]) == [], "nothing unredacted reaches the page"
+
+
 def test_two_updates_keep_their_distance_and_a_goal_has_only_its_share(world, monkeypatch):
     client, events, tasks, writer = world
     goal = _feature(client)
