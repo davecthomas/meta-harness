@@ -210,7 +210,8 @@ class GoalIn(BaseModel):
     # The goal's short name, for lists. Left out: the planner's model writes one from the statement.
     title: str | None = Field(default=None, min_length=1, max_length=80)
     statement: str = Field(min_length=1, max_length=4000)
-    repos: list[str] = Field(min_length=1)
+    # Empty only for a console user's goal planned from its text: Muxxy picks the repos as it saves it (create).
+    repos: list[str] = Field(default_factory=list)
     # The label that queues an issue for the goal. None: the goal takes only the refs given.
     label: str | None = Field(default=None, min_length=1, max_length=100)
     # Issues the goal holds from the start, by ref (github:owner/repo#n), besides its label's.
@@ -1946,10 +1947,39 @@ def create_app(
                 "sysadmin allow it under Configuration, Task policy"
             )
 
+    async def repos_may_be_left_out(body: GoalIn) -> None:
+        """Refuses a goal with no repos unless a console user with their own GitHub access plans it from its
+        description or from a specification sent as text: then Muxxy picks the repos as it saves the goal."""
+        own_access = owners.asking() is not None and github_user.settings() is not None
+        from_text = body.modality in store.PLANNED_MODALITIES or (body.spec is not None and body.spec.text is not None)
+        if not (own_access and from_text) or body.refs or (body.spec is not None and body.spec.ref is not None):
+            raise errors.YoursToFix(
+                "Pick its repos: a goal that takes issues by label or by key, or plans from a specification issue, "
+                "needs them."
+            )
+
+    async def picked_for(body: GoalIn, who: str) -> dict[str, str]:
+        """The repos Muxxy picks for a goal not saved yet, with their reasons. Refuses with why when the pick
+        fails or finds none, so no goal is saved without a repo."""
+        goal = {"title": body.title, "statement": body.statement, "owner": who}
+        text = body.spec.text if body.spec is not None else None
+        try:
+            picked = await repo_pick.pick(goal, spec_text=text or "", request=work.current())
+        except planning.PlanError as err:
+            raise errors.YoursToFix(str(err)) from err
+        if not picked:
+            raise errors.YoursToFix(
+                "Muxxy found no repo this goal needs among the repos you can push to. Pick your repos."
+            )
+        return picked
+
     @app.post("/v1/goals", status_code=201)
     async def create(body: GoalIn, who: str = Depends(operator)) -> dict:
         # The level the goal ends at, however it was named: auto_merge alone means full.
         mode_allowed(body.autonomy or ("full" if body.auto_merge else None))
+        picks_repos = not body.repos
+        if picks_repos:
+            await repos_may_be_left_out(body)
         names = await goal_repos(body.repos, who)
         # A console user's own keys pay for their goal's model calls: with none set, the goal could not run.
         if owners.asking() is not None and await asyncio.to_thread(user_keys_api.standing, who) == user_keys_api.NONE:
@@ -1983,6 +2013,10 @@ def create_app(
             )
         if why := parallel_reason(body.max_parallel):
             raise errors.YoursToFix(why)
+        reasons: dict[str, str] | None = None
+        if picks_repos:
+            reasons = await picked_for(body, who)
+            names = list(reasons)
         # One tracker for all the goal's issues: the one it names, else the default, fixed from here on.
         scheme = getattr(tracker_named(body.tracker), "scheme", "") or None
         # What the tracker asks of a goal is checked before the goal exists: a Jira goal names its project.
@@ -2006,6 +2040,8 @@ def create_app(
             goal, held = goals.make(
                 conn, who, store.NewGoal(**{**fields, "repos": names}), pairs, autonomy=body.autonomy, said=said
             )
+            if reasons:
+                goal, _ = store.update(conn, goal["id"], repo_reasons=reasons)
             if loaded is not None:
                 specs.save(conn, goal["id"], loaded[0], loaded[1], who)
             if from_text and not goal["label"]:

@@ -87,7 +87,7 @@ async def _offered(goal: dict[str, Any], most: int) -> list[dict[str, Any]]:
         found = await reach.offered(owners.owner_of(goal))
     except github_user.GitHubUserError as err:
         raise planning.PlanError(
-            f"the repos for goal {goal['id']} cannot be picked because the owner's GitHub connection cannot be "
+            f"the repos for {goal.get('id') and 'goal ' + goal['id'] or 'the new goal'} cannot be picked because the owner's GitHub connection cannot be "
             f"read: {err}. Connect GitHub in Settings, or choose the repos on the goal's page"
         ) from err
     writable = [r for r in found.get("repos") or [] if r.get("access") == "write"]
@@ -95,8 +95,11 @@ async def _offered(goal: dict[str, Any], most: int) -> list[dict[str, Any]]:
     return writable[:most]
 
 
-async def pick(goal: dict[str, Any]) -> dict[str, str]:
+async def pick(goal: dict[str, Any], spec_text: str | None = None, request: work.Work | None = None) -> dict[str, str]:
     """The repos the goal needs, each with a reason: {name: reason}. Empty when the model found none listed.
+
+    A goal not saved yet has no id: it gives its title, statement and owner, and `spec_text` for the
+    specification it will save, and `request` is the work the model call is made under (default: the goal's).
 
     Raises:
         planning.PlanError: The repos cannot be listed or the model call failed.
@@ -105,7 +108,8 @@ async def pick(goal: dict[str, Any]) -> dict[str, str]:
     repos = await _offered(goal, int(config["max_repos"]))
     if not repos:
         return {}
-    spec = await _spec_text(goal)
+    spec = spec_text.strip() if spec_text is not None else await _spec_text(goal)
+    named = f"goal {goal['id']}" if goal.get("id") else "the new goal"
     shown = [
         {
             "name": r["name"],
@@ -119,7 +123,7 @@ async def pick(goal: dict[str, Any]) -> dict[str, str]:
     block = f"--- specification ---\n{spec}\n--- end of specification ---\n" if spec else ""
     try:
         answer = await ai.ask(
-            work.Work.for_goal(goal),
+            request or work.Work.for_goal(goal),
             "write",
             f"{config['engine']}:{config['model']}",
             writing_rules.after(prompts.render("pick-repos")),
@@ -134,7 +138,7 @@ async def pick(goal: dict[str, Any]) -> dict[str, str]:
             max_tokens=int(config["max_response_tokens"]),
         )
     except errors.MuxxyError as err:
-        raise planning.PlanError(f"the repos for goal {goal['id']} could not be picked: {err}") from err
+        raise planning.PlanError(f"the repos for {named} could not be picked: {err}") from err
     chosen: dict[str, str] = {}
     for item in answer.data.get("repos") or []:
         name = str(item.get("name") or "").strip()

@@ -136,10 +136,13 @@ export function ReposEdit({ goal, readOnly, save }: FieldProps) {
       display={
         <Stack gap={2}>
           {goal.repos.map((r) => (
-            <Group key={r} gap={6} wrap="wrap">
-              <Text ff="monospace" size="sm">{r}</Text>
-              <RepoMarker repo={r} />
-            </Group>
+            <Stack key={r} gap={0}>
+              <Group gap={6} wrap="wrap">
+                <Text ff="monospace" size="sm">{r}</Text>
+                <RepoMarker repo={r} />
+              </Group>
+              {goal.repo_reasons?.[r] && <Text size="xs" c="dimmed">{goal.repo_reasons[r]}</Text>}
+            </Stack>
           ))}
         </Stack>
       }

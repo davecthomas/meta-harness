@@ -334,8 +334,11 @@ export function NewGoal() {
 
   // Each panel's answer, and whether it is answered enough to go on.
   const sourceAnswer = SOURCES.find((s) => s.value === source)?.label ?? "";
-  const whereReady = chosen.length > 0 && missing.length === 0 && (source !== "issues" || !untracked) && (source !== "spec" || !spec || !("ref" in spec) || !untracked);
-  const whereAnswer = `${chosen.join(", ")}${untracked ? " · no issue tracker" : ` · ${trackerTitle}`}${asked.filter((s) => s.required).map((s) => trackerSettings[s.name] ? ` ${trackerSettings[s.name]}` : "").join("")}`;
+  // A goal planned from its description or from a specification file may leave the repos to Muxxy, which picks
+  // them as it saves the goal. A goal over issues or a picked specification issue names them.
+  const picksRepos = source === "describe" || (source === "spec" && !(spec && "ref" in spec));
+  const whereReady = (chosen.length > 0 || picksRepos) && missing.length === 0 && (source !== "issues" || !untracked) && (source !== "spec" || !spec || !("ref" in spec) || !untracked);
+  const whereAnswer = `${chosen.length ? chosen.join(", ") : "Muxxy picks the repos"}${untracked ? " · no issue tracker" : ` · ${trackerTitle}`}${asked.filter((s) => s.required).map((s) => trackerSettings[s.name] ? ` ${trackerSettings[s.name]}` : "").join("")}`;
   const madeReady =
     source === "issues"
       ? Boolean(label.trim() || refs.length || takesAssigned)
@@ -560,11 +563,11 @@ export function NewGoal() {
       const project = (trackerSettings.project ?? "").trim();
       const mineFor = mine?.planner.tracker_settings ?? {};
       const sameProject = !project || mineFor[tracker]?.project === project;
-      if (mine && (mine.planner.autonomy !== autonomy || !sameRepos || !sameProject)) {
+      if (mine && (mine.planner.autonomy !== autonomy || (chosen.length > 0 && !sameRepos) || !sameProject)) {
         // Applied to the settings as they are now, so nothing else this form did not choose is put back.
         void api
           .settings()
-          .then((now) => api.saveSettings({ ...now, planner: { ...now.planner, autonomy, auto_merge: mergesItself(autonomy), repos: chosen, tracker_settings: { ...(now.planner.tracker_settings ?? {}), ...(sameProject ? {} : { [tracker]: { ...((now.planner.tracker_settings ?? {})[tracker] ?? {}), project } }) } } }))
+          .then((now) => api.saveSettings({ ...now, planner: { ...now.planner, autonomy, auto_merge: mergesItself(autonomy), repos: chosen.length ? chosen : now.planner.repos, tracker_settings: { ...(now.planner.tracker_settings ?? {}), ...(sameProject ? {} : { [tracker]: { ...((now.planner.tracker_settings ?? {})[tracker] ?? {}), project } }) } } }))
           .then((s) => (saved.current = s), () => undefined);
       }
       return goal.id;
@@ -747,7 +750,7 @@ export function NewGoal() {
           {reached >= 2 && source && (
             <Panel n={2} question="Which repositories and issue tracker?" answer={whereAnswer} open={open(2)} done={done(2)} onEdit={() => go(2)}>
               <SimpleGrid cols={{ base: 1, md: 2 }} spacing="xl">
-                <RepoPick offered={reposRead ? repos : null} value={chosen} onChange={setChosen} label="Repositories" required />
+                <RepoPick offered={reposRead ? repos : null} value={chosen} onChange={setChosen} label="Repositories" required={!picksRepos} description={picksRepos && !chosen.length ? "Muxxy picks the repos when you save the goal." : undefined} />
                 <FailingBases repos={chosen} />
                 <Stack gap="xs">
                   <GoalTrackerFields

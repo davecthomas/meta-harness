@@ -140,6 +140,13 @@ test("a refused save keeps the input open with the API's reason under it", async
   expect(screen.getByLabelText("Parallel tasks")).toBeTruthy();
 });
 
+test("each repo Muxxy picked shows its reason on the goal page", async () => {
+  renderGoal(goal("active", { repos: ["o/r", "o/s"], repo_reasons: { "o/r": "It holds the API.", "o/s": "It holds the console." } }));
+
+  expect(await screen.findByText("It holds the API.")).toBeTruthy();
+  expect(screen.getByText("It holds the console.")).toBeTruthy();
+});
+
 test("a label is not cleared on a goal with no picked issues, and repos are picked as checkboxes", async () => {
   const patched = renderGoal(goal());
 
