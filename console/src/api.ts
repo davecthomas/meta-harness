@@ -38,6 +38,8 @@ export interface Goal {
   // The goal's description: what it is, which the planner reads.
   statement: string;
   repos: string[];
+  // Why Muxxy picked each repo, by name. Null for repos a person named.
+  repo_reasons?: Record<string, string> | null;
   // The label that queues an issue for the goal; null for a goal that takes only issues picked by ref.
   label: string | null;
   // The issue tracker all the goal's issues are in, fixed when it was created. Null: GitHub, as before goals named one.

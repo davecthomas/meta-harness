@@ -38,6 +38,7 @@ export function RepoPick({
     return (
       <Stack gap={6} data-testid="no-repos">
         <Text size="sm" fw={500}>{label ?? "Repositories"}</Text>
+        {description && <Text size="xs" c="dimmed">{description}</Text>}
         <Text size="sm" c="orange">No repositories yet. Connect GitHub to work in any repo you can push to.</Text>
         <ConnectButton />
         <Text size="xs" c="dimmed">

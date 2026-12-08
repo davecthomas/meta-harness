@@ -1086,6 +1086,16 @@ repo saves `repo_reasons` as `{}` and leaves the repos empty. `plan_one` then as
 action `no_repo_found` (`planner/actions.py`) tells the goal's owner that Muxxy found no repo. Its button opens
 the Repos field on the goal's Settings tab.
 
+A console user may also create a goal with no repos. `POST /v1/goals` allows that only with their own GitHub
+access (`owners.asking()` is set and GitHub sign-in is set up), for a goal planned from its description or from a
+specification sent as text, and with no picked issues. Any other request with no repos is refused with "Pick its
+repos: a goal that takes issues by label or by key, or plans from a specification issue, needs them." For an
+allowed request the route calls `repo_pick.pick` under the request's `Work` before it saves, with the goal's
+title, statement and specification text, then saves the goal with the picked repos and sets their
+`repo_reasons`. When the pick fails or names no repo, the route refuses the request with the pick's reason and
+saves nothing, so a stored goal always has a repo. New goal leaves Repositories optional for these goals, and
+the goal page shows each picked repo's reason.
+
 ### Planning
 
 A planning run is a `task_type: plan` task. It reads the goal, its specification and issues, and a checkout of every repo

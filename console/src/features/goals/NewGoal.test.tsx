@@ -666,3 +666,37 @@ test("keys pasted into a goal on issues that exist join its picked issues", asyn
   expect(await screen.findByText("Goal page")).toBeTruthy();
   expect(created[0]).toMatchObject({ label: "bug", refs: ["jira:VL-4"] });
 });
+
+test("a described goal saves with no repos chosen, leaves the saved default repos alone, and says Muxxy picks them", async () => {
+  const created: Record<string, unknown>[] = [];
+  const put: Record<string, unknown>[] = [];
+  const mine = { planner: { repos: ["o/a"], modality: "fix", latitude: null, max_usd: null, auto_merge: false, autonomy: "standard" }, appearance: "system", notifications: false };
+  stub(created, [], (url, init) => {
+    if (url !== "/v1/me/settings") return null;
+    if (init?.method === "PUT") put.push(JSON.parse(String(init.body)));
+    return respond(mine);
+  });
+  show();
+  await pick("describe");
+  fireEvent.click(await screen.findByRole("checkbox", { name: "o/a", checked: true }));
+  expect(screen.getByText("Muxxy picks the repos when you save the goal.")).toBeTruthy();
+  await next(2);
+
+  fireEvent.change(screen.getByTestId("description"), { target: { value: "Add CSV export" } });
+  await next(3);
+  fireEvent.click(await screen.findByRole("button", { name: "Save and plan" }));
+
+  expect(await screen.findByText("Goal page")).toBeTruthy();
+  expect(created[0]).toMatchObject({ statement: "Add CSV export", repos: [], modality: "feature" });
+  expect(put.filter((body) => (body.planner as { repos: string[] }).repos.length === 0)).toEqual([]);
+});
+
+test("a goal on issues still needs a repo chosen", async () => {
+  stub([]);
+  show();
+  await pick("issues");
+  fireEvent.click(await screen.findByRole("checkbox", { name: "o/a", checked: true }));
+  expect(screen.queryByText("Muxxy picks the repos when you save the goal.")).toBeNull();
+  const button = within(screen.getByTestId("step-2")).getByRole("button", { name: "Continue" });
+  await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(true));
+});
