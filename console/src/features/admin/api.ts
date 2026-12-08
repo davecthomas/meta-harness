@@ -149,9 +149,8 @@ export interface HealthList {
   summaries_wait: { why: string; config: string };
 }
 
-// The admin feature's calls; src/api.ts spreads them into `api`.
-// What the work in a range cost on Muxxy, and what it would cost on Claude's hosted harnesses (GET
-// /v1/costs/compare, costs/compare.py). Every amount is in dollars.
+// What the work in a range cost on Muxxy, and what it would cost on Claude Managed Agents and Claude Enterprise
+// (GET /v1/costs/compare, costs/compare.py). Every amount is in dollars.
 export interface CostCompare {
   from: string;
   to: string;
@@ -165,6 +164,7 @@ export interface CostCompare {
   cloud_connected: boolean;
 }
 
+// The admin feature's calls; src/api.ts spreads them into `api`.
 export const adminApi = {
   costsCompare: (span: { from: string; to: string }) => call<CostCompare>("/v1/costs/compare" + query(span)),
   // A page of log entries: the newest, or with `page` the next older ones, read with the `start` the first page

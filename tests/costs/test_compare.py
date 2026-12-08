@@ -47,7 +47,7 @@ class Events:
     def __init__(self):
         self.events: list[dict] = []
 
-    def add(self, event_type: str, run: str, at: str, **payload) -> None:
+    def add(self, event_type: str, run: str, at: str, day: str = "2026-11-10", **payload) -> None:
         """A run's event. A run_provenance event names its run in its payload, as the run service writes it."""
         self.events.append(
             {
@@ -55,7 +55,7 @@ class Events:
                 "event_id": f"e-{len(self.events) + 1}",
                 "event_type": event_type,
                 "run_id": None if event_type == "run_provenance" else run,
-                "time_utc": f"2026-11-10T{at}:00+00:00",
+                "time_utc": f"{day}T{at}:00+00:00",
                 "payload": payload,
             }
         )
@@ -184,3 +184,30 @@ def test_only_an_admin_sees_the_comparison(clean):
         admin["yes"] = False
         refused = client.get("/v1/costs/compare")
         assert refused.status_code == 403 and "only an admin" in refused.text
+
+
+def test_a_task_sent_back_numbers_its_runs_again_and_each_run_keeps_its_own_span(clean):
+    """r-1 runs again in the task's second workflow three days later: its hours and tokens are its own."""
+    events = _runs()
+    events.add("run_provenance", "r-1", "09:00", day="2026-11-13", run_id="r-1", tier="easy", workflow=2)
+    events.add("model_call", "r-1", "09:30", day="2026-11-13",
+               **_call("claude", "claude-sonnet-5-5", input_tokens=10, output_tokens=1, usd="0.50"))  # fmt: skip
+    events.add("run_finished", "r-1", "10:00", day="2026-11-13")
+    events.add("run_provenance", "r-3", "11:00", day="2026-11-13", run_id="r-3", tier="easy")
+    with db.connect(autocommit=True) as conn:
+        run_usage.harvest(conn, events)
+        assert run_usage.hours(conn, DAY, DAY) == pytest.approx(2.0), "the first workflow's runs only"
+        assert run_usage.hours(conn, date(2026, 11, 13), date(2026, 11, 13)) == pytest.approx(1.0), (
+            "the second workflow's run, and not r-3, which has not ended"
+        )
+        again = run_usage.tokens(conn, date(2026, 11, 13), date(2026, 11, 13))
+    assert [(r["tier"], r["model"], r["usd"]) for r in again] == [("easy", "claude-sonnet-5-5", Decimal("0.50"))]
+
+
+def test_a_claude_model_through_any_engine_is_not_priced_again_and_system_takes_no_seat(clean):
+    assert compare.is_claude("bedrock", "claude-sonnet-5-5") and not compare.is_claude(
+        "openai-responses", "gpt-5.6-luna"
+    )
+    with db.connect(autocommit=True) as conn:
+        store.record(conn, [store.Cost(day=DAY, source="model", item="task", usd=Decimal("1"), operator="system")])
+        assert compare.users(conn, DAY, DAY) == 0

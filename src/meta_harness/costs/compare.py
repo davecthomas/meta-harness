@@ -23,7 +23,8 @@ from typing import Any, Callable
 from ai_api_unified.pricing.pricing_registry import get_model_pricing
 from fastapi import Depends, FastAPI, Query
 
-from meta_harness import db, errors, fallback, inbound
+from meta_harness import db, errors, fallback, inbound, owners
+from meta_harness.config.models import ENGINE_FOR_PROVIDER
 from meta_harness.costs import model_source, run_usage, store
 from meta_harness.work import Work
 
@@ -31,7 +32,9 @@ log = logging.getLogger(__name__)
 
 KIND = "compare_prices"
 PATH = Path(__file__).resolve().parents[3] / "config" / "compare_prices.json"
-CLAUDE = "claude"
+# The registry provider whose models are Claude, and the engine a harness reaches them through.
+ANTHROPIC = "anthropic"
+CLAUDE = ENGINE_FOR_PROVIDER[ANTHROPIC]
 # The longest range the comparison reads, as the costs page's.
 MAX_DAYS = 400
 MAX_USD = Decimal("100000")
@@ -133,7 +136,7 @@ def claude_model(tier: str | None, tiers: dict[str, Any]) -> str | None:
 def as_claude(row: dict[str, Any], model: str) -> Decimal | None:
     """What a Claude model charges for a row's tokens, or None when its price is unknown. An answer's input
     count includes its cached tokens, which are priced at the cached rate."""
-    pricing = get_model_pricing("anthropic", model)
+    pricing = get_model_pricing(ANTHROPIC, model)
     if pricing is None or pricing.token_rates is None:
         return None
     cached = int(row["cached_input_tokens"] or 0)
@@ -146,12 +149,18 @@ def as_claude(row: dict[str, Any], model: str) -> Decimal | None:
     )
 
 
+def is_claude(engine: str, model: str) -> bool:
+    """Whether a call ran on a Claude model, through the Claude engine or any other that serves one."""
+    return engine == CLAUDE or get_model_pricing(ANTHROPIC, model) is not None
+
+
 def users(conn: Any, first: date, last: date) -> int:
-    """How many users' work cost something on the days from first to last."""
+    """How many users' work cost something on the days from first to last. System health's own goals are no
+    user's, so they take no seat."""
     row = conn.execute(
         "SELECT count(DISTINCT operator) FROM costs.daily_cost "
-        "WHERE source = 'model' AND operator <> '' AND day BETWEEN %s AND %s",
-        (first, last),
+        "WHERE source = 'model' AND operator NOT IN ('', %s) AND day BETWEEN %s AND %s",
+        (owners.SYSTEM, first, last),
     ).fetchone()
     return int(row[0])
 
@@ -167,7 +176,7 @@ def compare(conn: Any, first: date, last: date, tiers: dict[str, Any], price: di
     cloud = store.total(conn, first, last, {"source": ["cloud"]})
     paid, repriced = Decimal(0), Decimal(0)
     for row in run_usage.tokens(conn, first, last):
-        model = None if row["engine"] == CLAUDE else claude_model(row["tier"], tiers)
+        model = None if is_claude(row["engine"], row["model"]) else claude_model(row["tier"], tiers)
         priced = as_claude(row, model) if model else None
         if priced is not None:
             paid += Decimal(row["usd"] or 0)

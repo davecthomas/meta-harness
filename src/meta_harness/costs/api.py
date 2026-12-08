@@ -1,6 +1,7 @@
 """The cost service's API and its harvest loop.
 
     GET  /v1/costs            costs over time: buckets, a series per value of a dimension, totals and the trend
+    GET  /v1/costs/compare    the same work's cost on Claude's plans (admins, compare.py)
     POST /v1/costs/harvest    harvest every source now (admins)
 
 A cost row is recorded by task, so the task's own facts that change after it spent, its issue's labels and
@@ -10,7 +11,8 @@ counts its cost under each in an even share in a breakdown by label, so the seri
 
 Costs are gathered from their sources into one table (store.py) by a harvest every MH_COSTS_HARVEST_SECONDS:
 model cost from the event service (model_source.py) and cloud cost from the billing export (cloud_source.py),
-the latter at most once an hour after a read that succeeded (CLOUD_READ_SECONDS).
+the latter at most once an hour after a read that succeeded (CLOUD_READ_SECONDS). Each run's tokens and hours,
+for the comparison, come from the event service too (run_usage.py), into tables of their own.
 A source is a module with a harvest function, so another is added without changing the rest.
 
 Who sees what is decided here, from the role the edge names, not by the console: an admin sees every source

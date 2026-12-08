@@ -694,7 +694,7 @@ KINDS: dict[str, Kind] = {
     "compare_prices": Kind(
         "compare_prices",
         "Comparison prices",
-        "What the hosted harnesses on the Costs page charge, to compare Muxxy with.",
+        "What Claude Managed Agents and Claude Enterprise charge, for the Costs page's comparison.",
         _seed_compare_prices,
         _check_compare_prices,
     ),

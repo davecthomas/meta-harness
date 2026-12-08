@@ -110,10 +110,10 @@ const JOBS: [string, string][] = [
   ["similar_goals", "Find similar goals"],
 ];
 
-// The System health settings a refused save's reason can name.
 // The comparison prices, each by its place in the document (costs/compare.py's FIELDS).
 export const COMPARE_FIELDS = ["managed_agents.session_hour_usd", "enterprise.seat_month_usd", "enterprise.min_seats"];
 
+// The System health settings a refused save's reason can name.
 const SYSTEM_HEALTH_FIELDS = [
   "suggestions", "file_issues", "auto_start", "tracker", "project", "issue_type", "label", "assignee",
   "high.per_day", "high.spread", "high.hours", "monthly_budget", "schedule.timezone", "schedule.off_hours", "schedule.quiet", "schedule", "level",

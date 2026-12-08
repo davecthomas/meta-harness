@@ -127,6 +127,7 @@ test("the Google Cloud page links to the console and shows no costs", async () =
 test("the Costs page compares Muxxy's total with Claude Managed Agents and Claude Enterprise for the range", async () => {
   show(() => ALL);
   const rows = await screen.findAllByTestId("compare-row");
+  expect(screen.getByRole("button", { name: "What Claude Enterprise is" })).toBeTruthy();
   expect(rows.map((r) => r.textContent)).toEqual([
     "Muxxy$12.00$5.00 for Google Cloud$17.00",
     "Claude Managed Agents$16.08$0.16 for 2.0 hours of runs$16.24$0.76 less",

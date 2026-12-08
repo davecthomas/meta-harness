@@ -1,6 +1,7 @@
 import { Text } from "@mantine/core";
 import { InlineField } from "../../components/InlineField";
 import { Facts } from "../../components/ui";
+import { seats } from "../admin/CostCompare";
 import { changed, type Staging } from "./ConfigViews";
 
 // Comparison prices: what Claude's hosted harnesses charge, for the Costs page's comparison
@@ -26,13 +27,13 @@ export function ComparePricesView({ staging: s }: { staging: Staging }) {
             min={0}
             decimalScale={4}
             prefix="$"
-            display={<Text size="sm">${agents.session_hour_usd ?? "not set"} an hour</Text>}
+            display={<Text size="sm">{agents.session_hour_usd ? `$${agents.session_hour_usd} an hour` : "Not set"}</Text>}
             changed={changed(s, ["managed_agents", "session_hour_usd"])}
             reasons={s.reasons("managed_agents.session_hour_usd")}
             readOnly={s.readOnly}
             onCommit={(v) => s.stage(["managed_agents"], { ...agents, session_hour_usd: dollars(v) })}
           />,
-          "What Claude Managed Agents charges for each hour a session runs, on top of its tokens.",
+          "What Claude Managed Agents charges for each hour a session runs, on top of what its tokens cost.",
         ],
         [
           "Enterprise seat",
@@ -43,13 +44,13 @@ export function ComparePricesView({ staging: s }: { staging: Staging }) {
             min={0}
             decimalScale={2}
             prefix="$"
-            display={<Text size="sm">${enterprise.seat_month_usd ?? "not set"} a month</Text>}
+            display={<Text size="sm">{enterprise.seat_month_usd ? `$${enterprise.seat_month_usd} a month` : "Not set"}</Text>}
             changed={changed(s, ["enterprise", "seat_month_usd"])}
             reasons={s.reasons("enterprise.seat_month_usd")}
             readOnly={s.readOnly}
             onCommit={(v) => s.stage(["enterprise"], { ...enterprise, seat_month_usd: v === null ? undefined : v.toFixed(2) })}
           />,
-          "What Claude Enterprise charges for one seat each month, on top of its tokens.",
+          "What Claude Enterprise charges for one seat each month, on top of what its tokens cost.",
         ],
         [
           "Fewest seats",
@@ -59,7 +60,7 @@ export function ComparePricesView({ staging: s }: { staging: Staging }) {
             value={amount(enterprise.min_seats)}
             min={1}
             decimalScale={0}
-            display={<Text size="sm">{enterprise.min_seats ?? "not set"} seats</Text>}
+            display={<Text size="sm">{enterprise.min_seats ? seats(enterprise.min_seats) : "Not set"}</Text>}
             changed={changed(s, ["enterprise", "min_seats"])}
             reasons={s.reasons("enterprise.min_seats")}
             readOnly={s.readOnly}

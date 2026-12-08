@@ -180,8 +180,8 @@ first versions.
   until set.
 - `compare_prices` holds the prices the Costs page compares Muxxy with (`costs/compare.py`): Claude Managed Agents'
   price for a session hour, and Claude Enterprise's price for a seat a month and its fewest seats. Its first version
-  is `config/compare_prices.json`, the published prices. A save refuses a missing or bad price, and the planner falls
-  back on a bad one and lists it in Needs you, since a wrong comparison costs nothing.
+  is `config/compare_prices.json`, the published prices. A save refuses a missing or bad price. The planner falls
+  back on a bad one, and one it meets at startup is listed in Needs you, since a wrong comparison costs nothing.
 
 ## ai-api-unified
 
@@ -2688,10 +2688,12 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   no tier of its own, such as a review, takes the default tier's. A planner call made outside a run records no
   tokens, so it counts at what it cost. Managed Agents adds each run's hours at the session-hour price. Enterprise
   adds a seat a month for each user whose work cost something in the range, at least the fewest seats, prorated to
-  the range's days. The run harvest (`costs/run_usage.py`) reads each run's `run_provenance`, `model_call` and
-  `run_finished` events into `costs.run_span`, its tier and first and last event times, and `costs.run_tokens`, its
-  tokens by model. A run counts in the range by the day it started. The first harvest on a deployment reads a long
-  history, so each harvest reads at most `MAX_PAGES` pages and the next one goes on from there.
+  the range's days. System health's own goals take no seat. The run harvest (`costs/run_usage.py`) reads each run's
+  `run_provenance`, `model_call` and `run_finished` events into `costs.run_span`, its tier and first and last event
+  times, and `costs.run_tokens`, its tokens by model. A run is its run id and its workflow's number, since a task
+  sent back numbers its runs from 1 again. A run counts once it has ended, on the day it ended, as its cost does.
+  The first harvest on a deployment reads a long history, so each harvest reads at most `MAX_PAGES` pages and the
+  next one goes on from there.
 
 ### Goal page tabs
 
