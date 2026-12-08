@@ -262,6 +262,28 @@ def test_a_goal_that_only_planned_says_everywhere_that_it_waits_for_build_this_p
     assert "build_plan" not in [n["action"] for n in needs]
 
 
+def test_a_goal_that_only_planned_and_has_had_its_updates_says_its_last_is_from_before_the_approval(world, monkeypatch):
+    """With no update left to write, the panel says the last one is from before the approval, and names Build this
+    plan, the step that is left."""
+    from meta_harness.planner import updates
+
+    client, events, tracker, tasks = world
+    goal = _feature(client, plan_only=True)
+    _planned(client, events, tasks, goal, [draft("store")])
+    assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
+    monkeypatch.setattr(updates, "at_cap", lambda goal_id: True)
+    monkeypatch.setattr(
+        updates, "latest", lambda goal_id: [{"number": 60, "headline": "Plan ready", "plan_version": 1}]
+    )
+
+    panel = client.get(f"/v1/goals/{goal['id']}/updates", headers=OPERATOR).json()
+
+    assert panel["paused"] is True
+    assert (
+        panel["says"]["paused"]["text"] == "I wrote this before the plan was approved. Build this plan starts the work."
+    )
+
+
 def test_build_this_plan_starts_the_planned_goal_without_planning_it_again(world):
     client, events, tracker, tasks = world
     goal = _feature(client, plan_only=True)

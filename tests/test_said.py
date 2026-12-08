@@ -264,7 +264,7 @@ def test_the_planner_panels_sentences_are_served_and_the_consoles_cases_are_the_
         assert (
             "I am" in one["wordings"]["formal.low"]
             or "I " not in one["text"]
-            or name in ("replaced", "capped", "paused")
+            or name in ("replaced", "capped", "paused", "planned")
         )
     assert "version 1" in served["replaced"]["text"] and "version 2" in served["replaced"]["text"]
     assert "60 updates" in served["capped"]["text"] and "writing" not in served["capped"]["text"]

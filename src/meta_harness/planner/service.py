@@ -2186,6 +2186,16 @@ def create_app(
         written = await asyncio.to_thread(updates.latest, goal_id)
         standing = await asyncio.to_thread(updates.plan_standing, goal)
         most = int(updates.settings()["max_per_goal"])
+        says = plain_words.updates_served(
+            {
+                "then": (written[0].get("plan_version") if written else None),
+                "now": (standing or {}).get("version"),
+                "most": most,
+            }
+        )
+        if planned:
+            # The panel's note under an update from before the approval names the step that is left.
+            says["paused"] = says["planned"]
         return {
             # True: the goal has moved since the latest update, which is shown as the one before, not as now.
             "stale": moved,
@@ -2195,16 +2205,11 @@ def create_app(
             # The goal has had every update the configuration allows: no more is written, and the panel says so
             # in place of saying one is on its way.
             "capped": bool(written) and int(written[0].get("number") or 0) >= most,
-            # A paused goal gets no update: the panel says its latest one is from before the pause.
-            "paused": goal["status"] == "paused" and not planned and bool(written),
+            # A paused goal gets no update: the panel says its latest one is from before the pause. One that only
+            # planned gets one after its approval, unless it has had its share of updates.
+            "paused": goal["status"] == "paused" and bool(written) and (not planned or capped),
             # The panel's own sentences about its updates, as the server says them (said.py UPDATES).
-            "says": plain_words.updates_served(
-                {
-                    "then": (written[0].get("plan_version") if written else None),
-                    "now": (standing or {}).get("version"),
-                    "most": most,
-                }
-            ),
+            "says": says,
             # What the goal needs now, from the one list every page reads: the panel's rows and buttons.
             "needs": (await asyncio.to_thread(needs.by_id, goal_id, tasks))[1]
             if goal["status"] not in ("met", "canceled")
