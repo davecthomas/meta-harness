@@ -80,14 +80,18 @@ test("Cloud breaks the bill down by service, and AI offers every user as a filte
   await waitFor(() => expect(asked[asked.length - 1]).toContain("operator=pat%40example.com"));
 });
 
-test("a change of category clears the filters of the one left", async () => {
-  const asked = show(() => ALL, "/sysadmin/costs?category=ai&model=claude-sonnet-5&by=model");
+test("a change of category clears the breakdown and filters of the one left", async () => {
+  const asked = show(() => ALL, "/sysadmin/costs?category=ai&model=claude-sonnet-5&by=goal");
   await screen.findByTestId("cost-breakdown");
   expect(asked[0]).toContain("model=claude-sonnet-5");
+  expect(asked[0]).toContain("group_by=goal");
   fireEvent.click(screen.getByRole("radio", { name: "All" }));
-  await waitFor(() => expect(asked.length).toBeGreaterThan(1));
-  expect(asked[asked.length - 1]).not.toContain("model=");
-  expect(asked[asked.length - 1]).toContain("group_by=source");
+  await waitFor(() => expect(asked[asked.length - 1]).toContain("group_by=source"));
+  // Back to AI: the model filter and the goal breakdown are gone, so AI opens on its first breakdown.
+  fireEvent.click(screen.getByRole("radio", { name: "AI" }));
+  await waitFor(() => expect(asked[asked.length - 1]).toContain("source=model"));
+  expect(asked[asked.length - 1]).not.toContain("model=claude-sonnet-5");
+  expect(asked[asked.length - 1]).toContain("group_by=model");
 });
 
 test("under All, a cloud bill that cannot be read is said above totals that leave it out", async () => {
