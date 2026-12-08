@@ -925,9 +925,11 @@ Every planner, System health, writing pass and supervisor prompt is there, the p
 included, and so are the review and fix parts of a run's prompt, its earlier rounds and last try, the rule on a
 task's paths and versions, and the frame around the repository's guidance. `tests/test_prompts.py` fails a module that
 asks a model with text `prompts.render` did not return. A smaller prompt goes into a larger one whole, or several
-through `prompts.joined`, so a change to any file the call's prompt is built from changes its `name@digest`. The
-test fails code that puts a rendered prompt's text into another, except where the text is a run's prompt, which its
-`run_prompt` event keeps whole (`TEXT_TAKEN`). The planner and the task service check the folder at startup, as the
+through `prompts.joined`, so a change to any file in `config/prompts` the call's prompt is built from changes its
+`name@digest`. The test fails code that takes `.text` off a rendered prompt, except where the text is a run's
+prompt, which its `run_prompt` event keeps whole (`TEXT_TAKEN`). Two texts stay in the run workflow's code, which
+reads no file: what a run is told when its goal resumes (`workflows.RESUMED`), and the checks that fail on the base
+(`base_checks.said_to_run`). The planner and the task service check the folder at startup, as the
 worker does.
 
 ## Goals and planning

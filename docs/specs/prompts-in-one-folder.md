@@ -1,6 +1,7 @@
 # Prompts in one folder
 
-Status: built, as the owner asked on 2026-12-07.
+Status: built, as the owner asked on 2026-12-07. Two texts stay in the run workflow's code, which reads no
+file: `workflows.RESUMED` and `base_checks.said_to_run`.
 
 ## Requirements
 
@@ -37,8 +38,8 @@ what a model is told, and a run's record names a template only for the run servi
   name and a fixed string such as `plans.GUARD_GAP` are passed in as values. The text never types them, so a prompt
   cannot ask for an answer its parser no longer reads.
 - **The call records its prompt.** `ai.ask` takes what `prompts.render` returns: the text, the prompt's name
-  and a hash of its file and of every smaller prompt given to it. The cost record holds the name and the hash. A run's `run_prompt` event already
-  holds its prompt's name and the whole text the run read.
+  and a hash of its file and of every smaller prompt given to it. The cost record holds the name and the
+  hash. A run's `run_prompt` event already holds its prompt's name and the whole text the run read.
 - **Startup.** `prompts.check_settings` renders every prompt once with sample values, as `charter.py` checks
   the charter. A missing or broken file stops the service with its name.
 - **Versions.** Git holds a prompt's history, and the hash says which text a call used. The 15 unread

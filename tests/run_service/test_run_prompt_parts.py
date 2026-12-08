@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from meta_harness import issue_text
+from meta_harness import prompts
 from meta_harness.run_service import activities, base_checks, earlier_rounds, guidance
 from meta_harness.run_service.shared import FailedCheck
 
@@ -95,6 +96,7 @@ def _cases(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     monkeypatch.setattr(earlier_rounds, "rounds", lambda events: [])
     found["last:only-refused"] = earlier_rounds.last_try(opened, ["a.sh"])
     found["last:nothing"] = earlier_rounds.last_try(opened, [])
+    found["ticket:no-description"] = prompts.render("ticket-no-description").text
     return found
 
 

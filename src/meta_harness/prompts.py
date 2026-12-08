@@ -56,8 +56,12 @@ class Prompt:
         return (self.used,) if self.name else self.parts
 
     def __str__(self) -> str:
-        """Its words, as code that puts it into an f-string or a join of text reads it."""
+        """Its words, as an f-string or str() reads it."""
         return self.text
+
+    def __bool__(self) -> bool:
+        """True when it has words, as a str is: `given or default` picks the default for an empty prompt."""
+        return bool(self.text)
 
     def __add__(self, other: str | Prompt) -> Prompt:
         """The text with more after it. Text code adds keeps the prompt as it is; another prompt joins it."""
@@ -98,11 +102,10 @@ def then(prompt: Text, more: Piece) -> Text:
         return prompt
     if isinstance(prompt, Prompt):
         added = list(more.uses) if isinstance(more, Prompt) else []
-        return replace(
-            prompt,
-            text=f"{prompt.text}\n\n{text_of(more)}",
-            digest=digest(prompt.digest, added) if added else prompt.digest,
-        )
+        text = f"{prompt.text}\n\n{text_of(more)}"
+        if not prompt.name:
+            return replace(prompt, text=text, parts=tuple(dict.fromkeys([*prompt.parts, *added])))
+        return replace(prompt, text=text, digest=digest(prompt.digest, added) if added else prompt.digest)
     return f"{prompt}\n\n{text_of(more)}"
 
 

@@ -157,7 +157,13 @@ async def ask(
         told = f": {err.detail.rstrip('. ')}" if err.detail else ""
         raise AiError(f"The HTTP Gateway answered {err.status}{told}.") from err
     cost = str(result.get("usd_cost") or "0") if isinstance(result, dict) else "0"
-    spend.record(work, purpose or job, cost, model, [p.used for p in (system, prompt) if isinstance(p, prompts.Prompt)])
+    spend.record(
+        work,
+        purpose or job,
+        cost,
+        model,
+        [use for p in (system, prompt) if isinstance(p, prompts.Prompt) for use in p.uses],
+    )
     data = result.get("data") if isinstance(result, dict) else None
     if not isinstance(result, dict) or result.get("finish_reason") != "complete" or not isinstance(data, dict):
         finish = result.get("finish_reason") if isinstance(result, dict) else "no answer"

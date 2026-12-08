@@ -91,6 +91,12 @@ def test_text_joined_from_prompts_names_each_once_and_code_text_keeps_a_prompt_a
     together = prompts.joined(", ", [one, "two", one])
     assert together.text == "One., two, One." and together.uses == (one.used,) and together.name == ""
     assert prompts.joined(" ", []).text == "" and prompts.joined(" ", []).uses == ()
+    # An empty prompt is false, as an empty str is, so `given or default` picks the default.
+    assert not prompts.joined(" ", []) and (prompts.joined(" ", []) or "x") == "x" and one
+    # A block after joined text adds its prompt to the ones the text names.
+    (folder / "two.txt").write_text("Two.", encoding="utf-8")
+    two = prompts.render("two")
+    assert prompts.then(prompts.joined(" ", [one]), two).uses == (one.used, two.used)
 
 
 @pytest.mark.parametrize(

@@ -201,7 +201,7 @@ async def _prepare_repo_task(request: RunTaskInput, pinned: Any) -> PreparedRun:
     if request.title:
         title, description, checks = request.title, request.task.strip() or request.title, request.checks
     elif ticket:
-        title, description = ticket.title, ticket.body.strip() or "(the ticket has no description)"
+        title, description = ticket.title, ticket.body.strip() or prompts.render("ticket-no-description").text
         checks = ticket.checks or request.checks
     else:
         text = request.task.strip()
