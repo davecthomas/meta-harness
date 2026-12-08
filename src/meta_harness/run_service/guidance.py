@@ -34,11 +34,12 @@ def write_ask(missing: bool, rules: list[str], standard: list[str] | None = None
     if not rules and not standard:
         return add() if missing else ""
     file = "AGENTS.md" if missing else file
-    lines = [prompts.render("guidance-add").text if missing else prompts.render("guidance-rules-start", file=file).text]
+    start = prompts.render("guidance-add") if missing else prompts.render("guidance-rules-start-v2", file=file)
+    lines = [start.text]
     if standard:
         lines += [prompts.render("guidance-standards", file=file).text, *(f"- {rule}" for rule in standard)]
     if rules:
-        lines += [prompts.render("guidance-rules", file=file).text, *(f"- {rule}" for rule in rules)]
+        lines += [prompts.render("guidance-rules-v2", file=file).text, *(f"- {rule}" for rule in rules)]
     lines.append(prompts.render("guidance-end").text)
     return "\n".join(lines)
 

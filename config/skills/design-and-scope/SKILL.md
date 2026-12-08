@@ -86,7 +86,7 @@ problems you saw and left alone. Run the scan again before you finish: it report
   way. An entry the scan decides blocks too.
 - A copied or extended weakness blocks when it is about security or correctness. Any other is a follow-up.
 - A part of the change the task does not need blocks, and the fix run takes it out. A small fix to code the
-  change already edits is in scope, and so are the AGENTS.md lines Muxxy asked for.
+  change already edits is in scope, and so are the lines Muxxy asked for in AGENTS.md or CLAUDE.md.
 - A change that does a job a better way is no break when the old way is weak, the summary says how, and a
   follow-up names the old uses.
 - Style and naming are follow-ups.

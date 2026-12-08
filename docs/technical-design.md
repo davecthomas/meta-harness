@@ -921,8 +921,10 @@ Every prompt is a text file in `config/prompts`, changed by pull request like th
 and refuses a value its text needs and did not get, and one its text never uses. It returns the text, the prompt's
 name and a digest of its file and of every prompt given to it as a value. The worker stops at startup when a prompt cannot be filled. A prompt no code reads is
 deleted: git keeps its history. The run service's prompts are there. Copies of them stay in
-`run_service/prompts`, where the worker of the release before reads them while a deploy restarts it. The planning
-prompt is `plan-goal.txt`, with a file for each block it holds only sometimes (`planning.PROMPTS`). Decision names
+`run_service/prompts`, where the worker of the release before reads them while a deploy restarts it. That release
+fills the new files too, so a prompt keeps the values it merged with: new text that takes other values is a new prompt
+beside it, such as `guidance-rules-v2`, and a later pull request deletes the old one (`tests/prompt_values.json`).
+The planning prompt is `plan-goal.txt`, with a file for each block it holds only sometimes (`planning.PROMPTS`). Decision names
 and fixed strings, such as `plans.GUARD_GAP`, come in as values. `ai.ask` takes a rendered prompt as its system text
 or its prompt, and the call's row in `planner.model_spend` keeps each one's `name@digest` in `prompts`.
 Every planner, System health, writing pass and supervisor prompt is there, the planner's voice and the split rule

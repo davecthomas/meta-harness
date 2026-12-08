@@ -2,9 +2,9 @@
 
 Muxxy holds every change to these rules, in every repository. Each rule is one line that starts with `- ` and ends
 with its key in a comment. The key stays when someone rewords the rule, so Muxxy never offers a rule again to a
-repository that took it out. Muxxy offers each rule to a repository's AGENTS.md, which words it in its own style. The
-repository's own written rules win where they say otherwise or say more, unless following one would make a change
-insecure or wrong.
+repository that took it out. Muxxy offers each rule to a repository's AGENTS.md or CLAUDE.md, which words it in its
+own style. The repository's own written rules win where they say otherwise or say more, unless following one would
+make a change insecure or wrong.
 
 ## Design
 

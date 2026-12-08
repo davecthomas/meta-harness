@@ -1,1 +1,1 @@
---- rules to add to the repository's $file ---
+--- rules to add to the repository's AGENTS.md ---

@@ -26,7 +26,7 @@ Rules:
 - Run each acceptance check with the bash tool before you finish, and fix what fails.
 - Do not commit, push or open a pull request. When you finish, the meta-harness commits your changes to the branch.
 - Finish with your summary of this round, between a line `<pr-summary>` and a line `</pr-summary>` at the end of your last message: what you changed for each request, and which checks you ran and how they ended. Only the part between them is added to the pull request's description, so keep anything else out of it.
-- If the design-and-scope skill is among your skills, follow it. Hold your changes to its design and scope rules, and keep the AGENTS.md lines Muxxy asked for. Run its scan before you finish, and add no file to a list of files still to move. In your summary, list as follow-ups the problems you saw and left alone.
+- If the design-and-scope skill is among your skills, follow it. Hold your changes to its design and scope rules, and keep the lines Muxxy asked for in AGENTS.md or CLAUDE.md. Run its scan before you finish, and add no file to a list of files still to move. In your summary, list as follow-ups the problems you saw and left alone.
 - If the no-ai-slop2 skill is among your skills, apply it to that summary before you finish: write the draft, run the skill on it, and use the cleansed text. It covers prose only, never code, commands or check output.
 
 $writing_rules

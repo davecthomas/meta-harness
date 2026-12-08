@@ -154,6 +154,9 @@ is. Its Classes section lists the main classes.
   field is removed in a later pull request, once no running code reads it.
   An event type's schema never changes once it has merged: register a new
   version beside it (`tests/events/registered_schemas.json` holds them).
+  A prompt's values never change once it has merged, since the old code
+  fills the new files: new text that takes other values is a new prompt
+  beside it (`tests/prompt_values.json` holds them).
 - A deploy replays every running workflow against the new code. A change to
   which activities, timers, signals or child workflows a workflow runs, or
   their order, goes behind `workflow.patched("<change-id>")`; a later pull
