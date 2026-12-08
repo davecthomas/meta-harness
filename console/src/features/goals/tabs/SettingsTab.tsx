@@ -43,7 +43,7 @@ export function SettingsTab({ goal, open, saveField }: GoalTabProps) {
           // Only Jira has a parent setting.
           ...(goal.tracker === "jira" ? [["Parent", <ParentField goal={goal} />] as [string, ReactNode]] : []),
           ["Label", <LabelEdit {...editable} />],
-          ["Repos", <ReposEdit {...editable} />],
+          ["Repos", <div id="goal-repos"><ReposEdit {...editable} /></div>],
           ["GitHub access", <ActsAs goal={goal} readOnly={!open} />],
           ["How much Muxxy does without asking", <AutonomyEdit {...editable} />],
           // The amount, what happens when it is reached, and the allowed overage, in one row.

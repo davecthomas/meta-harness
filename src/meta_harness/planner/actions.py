@@ -697,6 +697,9 @@ def for_goal(
     # plan. A YOLO goal waits for it too, since building is what its owner chose not to do yet.
     if goal_moves.planned_only(goal):
         found.insert(0, {"what": "", "ref": "", "action": "build_plan", "task_id": "", "pr_url": ""})
+    # Muxxy asked a model for the goal's repos and none of the owner's listed repos fit (repo_pick.py).
+    if not goal.get("repos") and goal.get("repo_reasons") == {} and goal["status"] in ("planning", "active", "paused"):
+        found.insert(0, {"what": "", "ref": "", "action": "no_repo_found", "task_id": "", "pr_url": ""})
     # One decision on a plan at a time: while the planner's fix waits, approving would approve the plan
     # without it. The fix is decided first, and the approval is offered on the version that follows.
     if any(need["action"] == "accept_fix" for need in found):
@@ -1233,6 +1236,8 @@ ASKS = {
     "fix_base": "Fix the default branch",
     # The operator's GitHub connection lacks a scope Muxxy asks for (github_user.SCOPE).
     "grant_github": "Give a GitHub permission",
+    # Muxxy found no repo for a goal that had none (repo_pick.py): its owner chooses them.
+    "no_repo_found": "Choose the goal's repos",
 }
 
 
@@ -1313,6 +1318,10 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
     action = need["action"]
     if action == "grant_github":
         return need.get("what") or scope_said(need.get("scope") or github_user.WORKFLOW_SCOPE)
+    if action == "no_repo_found":
+        return (
+            need.get("what") or "Muxxy found no repo for this goal among the repos you can push to. Choose its repos."
+        )
     if action == "choose_issues":
         return (
             need.get("what")
