@@ -486,12 +486,15 @@ async def plain_plan(
     gaps: list[str],
     choices: dict[str, list[str]],
     events: Events,
+    task_id: str | None = None,
 ) -> tuple[list[dict[str, Any]], str, list[str], dict[str, list[str]]]:
     """What a planning run wrote, after the writing pass: each task's title and body, the plan's summary and
     the gaps it wrote, with each gap's choices kept under its new words. The Plan tab shows them, and the tasks
     become issues: the operator approves the words that are filed. A text the pass leaves nothing of stays as
     the run wrote it, so the plan keeps every task. A question about a guard is matched by its fixed opening
-    and stays as it is; the gaps this code writes about broad paths are written again from the new titles."""
+    and stays as it is; the gaps this code writes about broad paths are written again from the new titles.
+
+    task_id: the planning task that wrote the plan, named on the writing_checked event, so its page shows the pass."""
     broad = set(plans.broad_path_gaps(drafts))
     own = [g for g in gaps if g not in broad and not g.startswith(plans.GUARD_GAP)]
     if not drafts and not summary and not own:
@@ -507,7 +510,7 @@ async def plain_plan(
     # Recorded as an issue's texts: the event's kinds are fixed, and a plan's tasks become issues.
     looked = outbound.writing_outcomes([m for m in made if isinstance(m, outbound.Checked)])
     if payload := writing.record("issue", looked, goal_id=goal_id):
-        events.emit("writing_checked", payload, actor="planner", tags={"goal_id": goal_id})
+        events.emit("writing_checked", payload, actor="planner", task_id=task_id, tags={"goal_id": goal_id})
     said = [str(m).strip() for m in made]
     n = len(drafts)
     titled = [{**d, "title": said[i] or d["title"], "body": said[n + i] or d["body"]} for i, d in enumerate(drafts)]
@@ -576,12 +579,14 @@ async def _collect(
     def sized(count: int) -> None:
         _steps[goal["id"]]["sized"] = count
 
-    oversized = await draft_sizes.findings(held_to, drafts, sizer, events, sized) if drafts else []
+    oversized = await draft_sizes.findings(held_to, drafts, sizer, events, sized, task_id) if drafts else []
     drafts = draft_sizes.with_sizes(goal, drafts) if sizer is not None else drafts
     invalid = [*invalid, *draft_sizes.reasons(oversized)]
     invalid_facts.update(draft_sizes.facts(oversized))
     _steps[goal["id"]].update(step="writing")
-    drafts, summary, gaps, gap_choices = await plain_plan(goal["id"], drafts, summary, gaps, gap_choices, events)
+    drafts, summary, gaps, gap_choices = await plain_plan(
+        goal["id"], drafts, summary, gaps, gap_choices, events, task_id
+    )
 
     def save() -> dict | None:
         with db.session(autocommit=True) as conn:
@@ -735,6 +740,8 @@ def emit_saved(events: Events, plan: dict, who: str) -> None:
             "invalid": plan["invalid"],
         },
         actor=who,
+        # A version a planning task wrote names it, so the task's page links to the plan.
+        task_id=plan.get("task_id"),
         tags={"goal_id": plan["goal_id"]},
     )
 

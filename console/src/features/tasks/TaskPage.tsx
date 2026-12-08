@@ -20,6 +20,8 @@ import { NowLine, TaskPath, waitsForChecks } from "./TaskPath";
 import { steps } from "./path";
 import { STEP_EVENTS } from "./path";
 import { Plan } from "./Plan";
+import { PlanningBoard } from "./PlanningBoard";
+import { PLANNING_EVENTS } from "./planning";
 import { SteerBox } from "./SteerBox";
 import { CompareAttempts, RunAttempts } from "./Attempts";
 import { Changes } from "./Changes";
@@ -182,7 +184,9 @@ export function TaskPage() {
         // Every step of the task's path too, however old, so the picture of it is whole.
         // turn_started too, so the header counts every turn and run, not only those on the loaded pages.
         // Every run's provenance too, for the details' list of where each run came from.
-        api.taskEvents([taskId], [...new Set(["run_prompt", "turn_started", "task_status_changed", PROVENANCE_EVENT, ...STEP_EVENTS])]).then((prompts) => {
+        // A planning task's drafted tasks, its summary and the planner's work after its run, with the run's reads.
+        const planning = t.task_type === "plan" ? PLANNING_EVENTS : [];
+        api.taskEvents([taskId], [...new Set(["run_prompt", "turn_started", "task_status_changed", PROVENANCE_EVENT, ...STEP_EVENTS, ...planning])]).then((prompts) => {
           if (stale) return;
           setEvents((current) => merge(current, prompts));
           // The terminal takes only the prompts: older steps reach it in order, as it scrolls up.
@@ -410,6 +414,8 @@ export function TaskPage() {
         <RunAttempts taskId={task.id} attempts={task.attempts ?? 1} onSet={() => void api.task(task.id).then(setTask)} />
       )}
       <Plan events={events} running={status === "running"} />
+      {/* What a goal's planning run drafts, sized and reworded by the planner once it ends. */}
+      {planner === PLANNER_TASK && <PlanningBoard events={events} />}
       <div ref={tabsTop}>
       <SideScroll chosen={tab}>
       <SegmentedControl

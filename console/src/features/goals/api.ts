@@ -498,6 +498,9 @@ export const goalsApi = {
   askForGoalUpdate: (id: string) => call<{ update: PlannerUpdate | null }>(`/v1/goals/${id}/updates`, { method: "POST" }),
   // A feature goal's plan: read it, save edited drafts as its next version, ask for a new one, approve it.
   goalPlan: (id: string) => call<GoalPlan>(`/v1/goals/${id}/plan`),
+  // One saved version of the plan, each task with the words and size it was saved with.
+  goalPlanVersion: (id: string, version: number) =>
+    call<{ goal_id: string; plan: { version: number; drafts: (PlanDraft & { size?: string })[] } }>(`/v1/goals/${id}/plan/versions/${version}`),
   // The plan's adversarial review: ask for one, send the planner back for what is open, dismiss a finding, and
   // turn the goal's reviews on or off.
   reviewPlan: (id: string) => call<GoalPlan>(`/v1/goals/${id}/plan/review`, { method: "POST" }),

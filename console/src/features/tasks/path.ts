@@ -4,6 +4,7 @@ import { say, sayInline, sayServed, type Served } from "../../said";
 import { provenanceLine } from "./provenanceHeaders";
 import { writingLine } from "./writing";
 import { summaryLine } from "./summaries";
+import { lookedWords, sizedDraft, sizedWords } from "./planning";
 
 // The stages a task passes through, left to right. A step sits in its stage's column, and a step that
 // belongs to an earlier stage than the one before it starts a new row: that is how a loop back shows.
@@ -11,7 +12,9 @@ export const COLUMNS = ["Waiting", "Run", "Pull request", "Review", "Outcome"] a
 
 // outside: a wait on a system outside Muxxy, such as GitHub Actions in an outage (outside.py), which asks nobody.
 // shipped: the release a merge shipped in, which the planner records once the repo publishes it (planner/shipped.py).
-export type StepKind = "wait" | "run" | "review" | "pull_request" | "checks" | "merged" | "merge_checks" | "shipped" | "parked" | "end" | "outside";
+// planning: a planning task's own work, in its run (reading, each task drafted, the summary) and after it (sizing,
+// the writing pass, the plan saved).
+export type StepKind = "wait" | "run" | "review" | "pull_request" | "checks" | "merged" | "merge_checks" | "shipped" | "parked" | "end" | "outside" | "planning";
 export type Tone = "ok" | "bad" | "warn" | "plain";
 
 // One step of a task's path: what it was, how it ended, how long it took and what it cost.
@@ -66,6 +69,7 @@ export function mergeChecksTitle(p: Record<string, any>): string {
 
 // What a step's link opens, as its label says.
 export function linkLabel(step: Pick<Step, "kind">): string {
+  if (step.kind === "planning") return "Open the plan";
   if (step.kind === "checks") return "Open its checks";
   if (step.kind === "shipped") return "Open its release";
   return "Open the pull request";
@@ -223,10 +227,24 @@ export function steps(events: MhEvent[]): Step[] {
     return made;
   };
   const note = (text: string): void => {
-    out.at(-1)?.notes.push(text);
+    // While a planning run drafts, its own steps follow its run's box: what happens to the run is noted on the run.
+    const last = out.at(-1);
+    const target = last?.kind === "planning" && last.column === 1 ? ([...out].reverse().find((s) => s.runId && !s.end) ?? last) : last;
+    target?.notes.push(text);
   };
   // Each merge commit's checks step, by the merge commit: the release it shipped in is drawn right after it.
   const checked = new Map<string, Step>();
+  // A planning run's reads and searches until it drafts its first task, by run; the tasks it drafted; and the
+  // planner's sizing of them once the run ended, with the time of its newest sizing.
+  const looked = new Map<string, { files: number; searches: number; drafted: boolean }>();
+  const draftIds = new Set<string>();
+  let sizing = null as Step | null;
+  // The size each of the run's own tasks was given: a task kept from an earlier version is not the run's.
+  const sizes = new Map<string, string>();
+  let sizedAt = "";
+  const sizingDone = (time: string) => {
+    if (sizing && !sizing.end) sizing.end = sizedAt || time;
+  };
 
   for (const e of [...events].sort((a, b) => a.position - b.position)) {
     const p = e.payload ?? {};
@@ -437,8 +455,63 @@ export function steps(events: MhEvent[]): Step[] {
       case "operator_message":
         note(`${who}: ${p.when === "stop" ? "stop after this turn" : String(p.text ?? "")}`);
         break;
+      case "tool_call": {
+        // What a planning run reads and searches before it drafts a task: its first step, drawn with that task.
+        const seen = looked.get(runId) ?? { files: 0, searches: 0, drafted: false };
+        if (!runId || seen.drafted) break;
+        const tool = String(p.tool ?? "");
+        if (tool === "read") seen.files += 1;
+        else if (tool === "grep" || tool === "find" || tool === "ls") seen.searches += 1;
+        looked.set(runId, seen);
+        break;
+      }
+      case "issue_drafted": {
+        const seen = looked.get(runId) ?? { files: 0, searches: 0, drafted: false };
+        if (!seen.drafted) {
+          add({ key: `read-${runId || e.position}`, kind: "planning", column: 1, title: "Read the repository", detail: lookedWords(seen.files, seen.searches), tone: "plain", start: runs.get(runId)?.start ?? lastEnd(time), end: time });
+          looked.set(runId, { ...seen, drafted: true });
+        }
+        const id = String(p.draft_id ?? "");
+        add({ key: `p${e.position}`, kind: "planning", column: 1, title: draftIds.has(id) ? "Redrafted a task" : "Drafted a task", detail: String(p.title ?? id), tone: "plain", start: lastEnd(time), end: time });
+        draftIds.add(id);
+        break;
+      }
+      case "plan_summarized": {
+        const gaps = Array.isArray(p.gaps) ? p.gaps.map(String) : [];
+        const step = add({ key: `p${e.position}`, kind: "planning", column: 1, title: "Wrote the summary and gaps", detail: gaps.length ? `${gaps.length} ${gaps.length === 1 ? "gap" : "gaps"}` : "No gaps", tone: "plain", start: lastEnd(time), end: time });
+        step.more = [String(p.summary ?? ""), ...gaps.map((g) => `Gap: ${g}`)].filter(Boolean);
+        break;
+      }
+      case "issue_sized": {
+        // Muxxy sizing the tasks the run drafted, once the run ended: one step, counting as it goes.
+        const id = sizedDraft(p.ref);
+        if (!id) break;
+        if (!sizing) sizing = add({ key: `sizing-${e.position}`, kind: "planning", column: 4, title: "Sizing the tasks", detail: "", tone: "plain", start: lastEnd(time), end: null, usd: 0 });
+        sizing.usd = (sizing.usd ?? 0) + Number(p.usd_cost ?? 0);
+        sizedAt = time;
+        if (draftIds.has(id)) sizes.set(id, String(p.size ?? ""));
+        const large = [...sizes.values()].filter((size) => size === "large").length;
+        sizing.detail = sizedWords(sizes.size, draftIds.size, large);
+        if (draftIds.size && sizes.size >= draftIds.size) sizing.end = time;
+        break;
+      }
+      case "plan_saved": {
+        sizingDone(time);
+        const tasks = Number(p.drafts ?? 0);
+        const blocked = Array.isArray(p.invalid) && p.invalid.length > 0;
+        add({
+          key: `p${e.position}`, kind: "planning", column: 4, title: `Plan saved as version ${p.version}`,
+          detail: `${tasks} ${tasks === 1 ? "task" : "tasks"}${blocked ? ". It can't be approved as it is: the plan says why" : ""}`,
+          tone: blocked ? "warn" : "ok", start: time, end: time, url: `/goals/${p.goal_id}?tab=plan`,
+        });
+        break;
+      }
       case "writing_checked":
-        note(writingLine(p));
+        // The writing pass over a plan a planning run wrote: the planner's step after the sizing.
+        if (e.actor === "planner" && !runId && draftIds.size) {
+          sizingDone(time);
+          add({ key: `p${e.position}`, kind: "planning", column: 4, title: "Writing pass", detail: writingLine(p), tone: "plain", start: lastEnd(time), end: time, usd: Number(p.usd_cost ?? 0) });
+        } else note(writingLine(p));
         break;
       case "provenance_added":
         note(provenanceLine(p));
@@ -472,9 +545,11 @@ export function steps(events: MhEvent[]): Step[] {
         break;
     }
   }
-  // A run nothing ended is still going only when it is the newest thing on the path.
+  // A run nothing ended is still going only when it is the newest thing on the path, or when only its own planning
+  // steps (what it read, each task it drafted, its summary) follow it.
   out.forEach((step, i) => {
-    if (!step.end && i < out.length - 1) step.end = out[i + 1].start;
+    const own = step.runId && out.slice(i + 1).every((s) => s.kind === "planning" && s.column === 1);
+    if (!step.end && i < out.length - 1 && !own) step.end = out[i + 1].start;
   });
   const folded = fold(out);
   out.length = 0;
@@ -550,7 +625,8 @@ const WAITS: StepKind[] = ["wait", "parked", "checks", "merge_checks"];
 export function totals(path: Step[], now = Date.now()): { elapsed: number; waited: number; worked: number; checks: number; usd: number; runs: number; rounds: number } {
   const first = path[0];
   const last = path.at(-1);
-  const until = last ? (!last.end ? now : Date.parse(last.end ?? last.start)) : now;
+  // A step still going, the newest or a planning run under its own steps, counts up to now.
+  const until = last ? (path.some((s) => !s.end) ? now : Date.parse(last.end ?? last.start)) : now;
   const elapsed = first ? until - Date.parse(first.start) : 0;
   const waited = path.filter((s) => WAITS.includes(s.kind)).reduce((sum, s) => sum + took(s, now), 0);
   return {
