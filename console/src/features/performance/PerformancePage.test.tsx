@@ -104,7 +104,7 @@ test("an admin sees the AI costs' totals, the chart with its trend, where the mo
   expect(stats.textContent).toContain("$4.00 in the 3 days before");
   expect(stats.textContent).toContain("$105.90");
   expect(stats.textContent).toContain("Rising $0.63 a day");
-  // Performance is the AI costs: the cloud bill is on the sysadmin's Google Cloud page.
+  // Performance is the AI costs: the cloud bill is on the sysadmin's Costs page.
   expect(asked[0]).toMatch(/^\/v1\/costs\?from=\d{4}-\d\d-\d\d&to=\d{4}-\d\d-\d\d&bucket=day&group_by=model&source=model$/);
   // With no range in the address, the page shows the last 7 days.
   const [from, to] = [/from=([\d-]+)/.exec(asked[0])![1], /to=([\d-]+)/.exec(asked[0])![1]];
@@ -190,7 +190,7 @@ test("AI costs are filtered and broken down by the issue's label and by what bec
 
 });
 
-test("the Google Cloud page breaks the cloud bill down by the service billed", async () => {
+test("the cloud costs break the bill down by the service billed", async () => {
   const cloud = { ...COSTS, group_by: "kind", series: [{ key: "Compute Engine", usd: [1, 1.2, 1.1], total: 3.3 }, { key: "Cloud Run", usd: [0.1, 0.1, 0.1], total: 0.3 }], sources: { ...COSTS.sources, cloud: { configured: true, harvested_at: "2026-11-23T10:00:00Z", note: "The Google Cloud bill, by service. It comes from the billing export." } } };
   const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {

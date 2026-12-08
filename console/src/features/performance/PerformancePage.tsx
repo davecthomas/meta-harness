@@ -35,6 +35,11 @@ const BUCKETS = [{ value: "day", label: "Daily" }, { value: "week", label: "Week
 // and a billed service nothing for model calls. Each category's costs are the source of that name.
 type Category = "all" | "ai" | "cloud";
 const SOURCE_OF: Record<Category, string | null> = { all: null, ai: "model", cloud: "cloud" };
+const CATEGORIES: { value: Category; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "ai", label: "AI" },
+  { value: "cloud", label: "Cloud" },
+];
 // Within a category, the dimension each breakdown is. In both kinds the source's item is "kind": for AI the
 // kind of run, for the cloud bill the service billed.
 const BREAKDOWNS: Record<Category, { value: string; label: string; group_by: string }[]> = {
@@ -60,9 +65,13 @@ const FILTERS: Record<Category, { name: CostFilter; label: string }[]> = {
     { name: "repo", label: "Repository" },
     { name: "label", label: "Label" },
     { name: "outcome", label: "Pull request" },
+    // An admin's only: the costs API lists no other user to anyone else.
+    { name: "operator", label: "User" },
   ],
   cloud: [{ name: "kind", label: "Cloud service" }],
 };
+// Every filter's name, so a change of category clears the ones it leaves behind.
+const FILTER_NAMES = [...new Set(Object.values(FILTERS).flat().map((f) => f.name))];
 // What became of a task's pull request: what merged work cost, and what abandoned work cost, are one choice each.
 export const OUTCOME_NAMES: Record<string, string> = {
   merged: "Merged",
@@ -110,7 +119,7 @@ export function costLabel(key: string, costs: Pick<Costs, "labels" | "group_by">
 }
 
 // Performance: the AI costs of the work, with the key numbers, the goals' costs and the similar goals shown.
-// The cloud bill is the deployment's, so it is on the sysadmin's Google Cloud page (CostExplorer, cloud).
+// The cloud bill is the deployment's, so it is on the sysadmin's Costs page, with every user's AI cost.
 export function PerformancePage() {
   usePageTitle("Performance");
   return (
@@ -134,17 +143,16 @@ export function PerformancePage() {
   );
 }
 
-// One cost category's costs over a range: the range and its filters, the totals, the chart, where the money went,
-// and where the figures come from. fixed: which costs, AI or the cloud bill. between: what goes under the
-// filters, for the range they set.
-export function CostExplorer({ fixed, between, beside }: { fixed: "ai" | "cloud"; beside?: (span: { from: string; to: string }, own: boolean) => React.ReactNode; between?: (span: { from: string; to: string }, own: boolean) => React.ReactNode }) {
+// Costs over a range: the range and its filters, the totals, the chart, where the money went, and where the
+// figures come from. fixed: which costs, AI or the cloud bill; without it the person picks All, AI or Cloud, and
+// the URL keeps the pick (the sysadmin's Costs page). between: what goes under the filters, for the range they set.
+export function CostExplorer({ fixed, between, beside }: { fixed?: "ai" | "cloud"; beside?: (span: { from: string; to: string }, own: boolean) => React.ReactNode; between?: (span: { from: string; to: string }, own: boolean) => React.ReactNode }) {
   const [params, setParams] = useSearchParams();
   // The last 7 days unless the URL names another range: the week is what an owner looks at first.
   const range = params.get("range") ?? DEFAULT_RANGE;
   const bucket = params.get("bucket") ?? "day";
-  // A regular user sees only their own AI costs: the category is AI, whatever the URL says.
   const [own, setOwn] = useState(false);
-  const category: Category = fixed;
+  const category: Category = fixed ?? CATEGORIES.find((c) => c.value === params.get("category"))?.value ?? "all";
   const breakdowns = BREAKDOWNS[category];
   const breakdown = breakdowns.find((b) => b.value === params.get("by")) ?? breakdowns[0];
   const by = breakdown.value;
@@ -201,10 +209,13 @@ export function CostExplorer({ fixed, between, beside }: { fixed: "ai" | "cloud"
   const dimension = breakdown.group_by === "kind" ? "kind" : breakdown.group_by;
   const order = costs ? (costs.choices[dimension]?.length ? costs.choices[dimension] : costs.series.map((s) => s.key).sort()) : [];
   const trend = costs?.trend;
-  // The cloud bill that cannot be read: not connected, or every read has failed and nothing was ever read. The
-  // page then says why in place of the numbers, since $0.00 would say the cloud cost nothing.
-  const cloud = category === "cloud" ? costs?.sources.cloud : undefined;
-  const unread = cloud && (!cloud.configured ? cloud.note : cloud.error && (!cloud.harvested_at || Number(costs?.total ?? 0) === 0) ? cloud.error : "") || "";
+  // The cloud bill that cannot be read: not connected, or every read has failed and nothing was ever read. Under
+  // Cloud the page says why in place of the numbers, since $0.00 would say the cloud cost nothing; under All it
+  // says why above them, since their totals leave the bill out.
+  const cloud = category !== "ai" ? costs?.sources.cloud : undefined;
+  const cloudTotal = category === "cloud" ? Number(costs?.total ?? 0) : (costs?.series.find((s) => s.key === "cloud")?.total ?? 0);
+  const cloudUnread = cloud && (!cloud.configured ? cloud.note : cloud.error && (!cloud.harvested_at || cloudTotal === 0) ? cloud.error : "") || "";
+  const unread = category === "cloud" ? cloudUnread : "";
   const per = bucket === "day" ? "day" : bucket;
 
   return (
@@ -223,6 +234,14 @@ export function CostExplorer({ fixed, between, beside }: { fixed: "ai" | "cloud"
       <Paper p="md" mb="lg" withBorder>
         <Stack gap="sm">
           <Group gap="md" align="flex-end" wrap="wrap">
+            {!fixed && (
+              <SegmentedControl
+                aria-label="Cost category"
+                value={category}
+                onChange={(v) => set({ category: v === "all" ? null : v, by: null, ...Object.fromEntries(FILTER_NAMES.map((name) => [name, null])) })}
+                data={CATEGORIES}
+              />
+            )}
             <SideScroll chosen={range}>
               <SegmentedControl aria-label="Range" value={range} onChange={(v) => set({ range: v, ...(v === "custom" ? span : { from: null, to: null }) })} data={RANGES} />
             </SideScroll>
@@ -282,6 +301,12 @@ export function CostExplorer({ fixed, between, beside }: { fixed: "ai" | "cloud"
           <OpenHealthButton mt="xs" />
         </Alert>
       )}
+      {costs && !unread && category === "all" && cloudUnread && (
+        <Alert color="yellow" variant="light" title="These totals leave out the Google Cloud bill" mb="lg" data-testid="cost-unread">
+          <Said raw={cloudUnread} />
+          <OpenHealthButton mt="xs" />
+        </Alert>
+      )}
       {costs && !unread && (
         <>
           <StatGrid data-testid="cost-stats">
@@ -315,7 +340,7 @@ export function CostExplorer({ fixed, between, beside }: { fixed: "ai" | "cloud"
           <Paper p="md" mb="lg" withBorder>
             <Group justify="space-between" mb="xs" wrap="wrap">
               <Text fw={650}>
-                {category === "cloud" ? "Cloud" : "AI"} cost per {per}, by {breakdown.label.toLowerCase()}
+                {category === "cloud" ? "Cloud cost" : category === "ai" ? "AI cost" : "Cost"} per {per}, by {breakdown.label.toLowerCase()}
               </Text>
               <Group gap="md" wrap="wrap" data-testid="cost-legend">
                 {costs.series.map((s) => (
@@ -389,7 +414,7 @@ export function CostExplorer({ fixed, between, beside }: { fixed: "ai" | "cloud"
             <>
               <SectionTitle>Cost sources</SectionTitle>
               <Stack gap={6} mb="lg" data-testid="cost-sources">
-                {Object.entries(costs.sources).filter(([name]) => (name === "model") === (category === "ai")).map(([name, s]) => (
+                {Object.entries(costs.sources).filter(([name]) => category === "all" || (name === "model") === (category === "ai")).map(([name, s]) => (
                   <Text key={name} size="sm">
                     <Text span fw={600}>{NAMES[name] ?? name[0].toUpperCase() + name.slice(1)}</Text>: {s.note}
                     {s.harvested_at && <Text span c="dimmed"> Last read {when(s.harvested_at)}.</Text>}

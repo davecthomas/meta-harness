@@ -95,7 +95,7 @@ Configuration, Issue trackers says which is missing.
 
 ## Cloud costs
 
-The Performance page's Google Cloud costs come from the billing account's
+The Costs page's Google Cloud costs come from the billing account's
 usage cost export in BigQuery (`src/meta_harness/costs/cloud_source.py`).
 The export holds every project on the billing account; the cost service keeps
 the rows of the deployment's own project and runs its queries in that
