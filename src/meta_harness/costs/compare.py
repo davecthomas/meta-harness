@@ -1,16 +1,19 @@
-"""The Costs page's comparison: what the same work would cost on a lab's hosted harness, for an admin.
+"""The Costs page's comparison with other coding harnesses, for an admin: what the same work would have cost on each.
 
-Muxxy pays each model's list price, so a hosted harness charges the same for its Claude calls. A run's calls to
-another lab's model are priced as the Claude model its tier lists first would have charged for the same tokens,
-since a Claude harness runs Claude only. A run with no tier, such as a review, uses the default tier's. A
-planner call made outside a run, such as drafting a goal, records no tokens, so it counts at what it cost.
+Muxxy picks a model for each task. Someone working in another coding harness runs that harness's model for all of
+it. So a harness's cost for a day is every token of the Muxxy runs that ended that day, priced at the harness's
+model through ai-api-unified, plus the planner's model calls that recorded no tokens at what they cost, plus a
+day's share of the harness's seats. Muxxy's cost for a day is its model calls and its Google Cloud bill, as the
+Costs page shows them.
 
-- Muxxy: the model calls and the Google Cloud bill, as the Costs page shows them.
-- Claude Managed Agents: the model calls, and each run's hours at the session-hour price.
-- Claude Enterprise: the model calls, and a seat a month for each user whose work cost something in the range,
-  at least the plan's minimum, prorated to the range's days.
+- Seats: each user whose work cost something in the days, at least the plan's minimum, at the seat's monthly price
+  prorated by day.
+- The days end at the last one the cloud bill covers, so Muxxy's cost always has its cloud bill in it.
+- A model call's input count includes its cached reads, and its cache writes are counted apart. A harness whose
+  model has no price for a cache write bills those tokens as plain input.
 
-The prices are a Configuration kind, so an admin sets the ones their organization pays.
+The harnesses are a Configuration kind (config/other_harnesses.json), so an admin adds one or sets the seat price
+their organization pays. Token prices always come from ai-api-unified.
 """
 
 import json
@@ -30,32 +33,21 @@ from meta_harness.work import Work
 
 log = logging.getLogger(__name__)
 
-KIND = "compare_prices"
-PATH = Path(__file__).resolve().parents[3] / "config" / "compare_prices.json"
-# The registry provider whose models are Claude, and the engine a harness reaches them through.
-ANTHROPIC = "anthropic"
-CLAUDE = ENGINE_FOR_PROVIDER[ANTHROPIC]
+KIND = "other_harnesses"
+PATH = Path(__file__).resolve().parents[3] / "config" / "other_harnesses.json"
+PROVIDER_FOR_ENGINE = {engine: provider for provider, engine in ENGINE_FOR_PROVIDER.items()}
 # The longest range the comparison reads, as the costs page's.
 MAX_DAYS = 400
 MAX_USD = Decimal("100000")
 MAX_SEATS = 1_000_000
-# Each price by its place in the document, as a reason names it: its kind and its published value.
-FIELDS = {
-    "managed_agents.session_hour_usd": "usd",
-    "enterprise.seat_month_usd": "usd",
-    "enterprise.min_seats": "seats",
-}
+MAX_HARNESSES = 8
+MAX_NAME = 40
+DAYS_A_MONTH = Decimal(365) / Decimal(12)
 
 
 def seed() -> dict[str, Any]:
-    """The kind's first version: the published prices, as shipped."""
+    """The kind's first version: Claude Code, Codex and Gemini CLI at their published seat prices, as shipped."""
     return json.loads(PATH.read_text(encoding="utf-8"))
-
-
-def _at(document: dict[str, Any], dotted: str) -> Any:
-    group, _, name = dotted.partition(".")
-    section = document.get(group)
-    return section.get(name) if isinstance(section, dict) else None
 
 
 def _usd(value: Any) -> Decimal | None:
@@ -74,84 +66,119 @@ def _seats(value: Any) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= MAX_SEATS else None
 
 
-def _rule(kind: str) -> str:
-    return f"a dollar amount from 0 to {MAX_USD}" if kind == "usd" else f"a whole number from 1 to {MAX_SEATS}"
+def pricing(model: Any) -> Any:
+    """ai-api-unified's price for a model named `<engine>:<model>`, as the tier editor names one, or None."""
+    engine, _, name = str(model or "").partition(":")
+    provider = PROVIDER_FOR_ENGINE.get(engine)
+    found = get_model_pricing(provider, name) if provider and name else None
+    return found if found is not None and found.token_rates is not None else None
+
+
+def _problems(entry: Any) -> list[tuple[str, str]]:
+    """What is wrong with one harness, as (field, reason)."""
+    if not isinstance(entry, dict):
+        return [("", "needs a name, a model, a seat price and the fewest seats")]
+    found = []
+    name = entry.get("name")
+    if not isinstance(name, str) or not name.strip() or len(name) > MAX_NAME:
+        found.append(("name", f"needs a name of 1 to {MAX_NAME} characters"))
+    if pricing(entry.get("model")) is None:
+        found.append(("model", "needs a model that ai-api-unified has a price for, named engine:model"))
+    if _usd(entry.get("seat_month_usd")) is None:
+        found.append(("seat_month_usd", f"needs a dollar amount from 0 to {MAX_USD}, such as 20.00"))
+    if _seats(entry.get("min_seats")) is None:
+        found.append(("min_seats", f"needs a whole number from 1 to {MAX_SEATS}"))
+    return found
+
+
+def _name(entry: Any) -> str:
+    return str(entry.get("name") or "").strip().lower() if isinstance(entry, dict) else ""
 
 
 def check(document: dict[str, Any], others: dict[str, dict[str, Any]] | None = None) -> list[str]:
-    """The save's check: each price that is missing or not a valid amount, named by its place."""
+    """The save's check: each harness that is missing a name, a priced model, a seat price or the fewest seats,
+    named by its place, such as `harnesses.2.model`."""
+    listed = document.get("harnesses")
+    if not isinstance(listed, list) or not 1 <= len(listed) <= MAX_HARNESSES:
+        return [f"harnesses needs 1 to {MAX_HARNESSES} harnesses to compare Muxxy with"]
     reasons = []
-    for dotted, kind in FIELDS.items():
-        value = _at(document, dotted)
-        if (_usd(value) if kind == "usd" else _seats(value)) is None:
-            reasons.append(f"{dotted} needs {_rule(kind)}, such as {_at(seed(), dotted)}")
+    names = [_name(entry) for entry in listed]
+    for at, entry in enumerate(listed, start=1):
+        for field, reason in _problems(entry):
+            reasons.append(f"harnesses.{at}{'.' + field if field else ''} {reason}")
+        if names[at - 1] and names.index(names[at - 1]) != at - 1:
+            reasons.append(f"harnesses.{at}.name needs a name no other harness has")
     return reasons
 
 
-def prices(document: dict[str, Any] | None = None) -> dict[str, Any]:
-    """The prices in use, by their place. A bad one falls back to the published price, and the service logs it
-    and lists it in what needs the operator (fallback.py), since a wrong comparison costs nothing."""
+def _in_use(entry: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "name": str(entry["name"]).strip(),
+        "plan": str(entry.get("plan") or "").strip(),
+        "model": str(entry["model"]),
+        "seat_month_usd": _usd(entry["seat_month_usd"]) or Decimal(0),
+        "min_seats": int(entry["min_seats"]),
+    }
+
+
+def harnesses(document: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """The harnesses in use. One that is not valid falls back to the shipped one of the same name, or is left out,
+    and the service logs it and lists it in what needs the operator (fallback.py), since a wrong comparison costs
+    nothing."""
     if document is None:
         from meta_harness.config import store as config
 
         document = config.current_document(KIND)
-    published = seed()
-    found: dict[str, Any] = {}
-    for dotted, kind in FIELDS.items():
-        value = _at(document, dotted)
-        good = _usd(value) if kind == "usd" else _seats(value)
-        if good is None:
-            default = _usd(_at(published, dotted)) if kind == "usd" else _seats(_at(published, dotted))
-            key, raw = f"{KIND}.{dotted}", json.dumps(value)
-            if fallback.DEFAULTED.get(key, {}).get("value") != raw[:200]:
-                fallback.defaulted(key, raw, default, _rule(kind))
-            good = default
-        found[dotted] = good
+    shipped = {_name(entry): entry for entry in seed()["harnesses"]}
+    listed = document.get("harnesses")
+    if not isinstance(listed, list):
+        listed = seed()["harnesses"]
+    found = []
+    for at, entry in enumerate(listed, start=1):
+        if not _problems(entry):
+            found.append(_in_use(entry))
+            continue
+        default = shipped.get(_name(entry))
+        key, raw = f"{KIND}.harnesses.{at}", json.dumps(entry)
+        if fallback.DEFAULTED.get(key, {}).get("value") != raw[:200]:
+            fallback.defaulted(key, raw, default["name"] if default else "left out", "a harness with a priced model")
+        if default:
+            found.append(_in_use(default))
     return found
 
 
 def check_settings() -> None:
-    """At startup: records each comparison price that fell back, for the planner's settings report."""
+    """At startup: records each harness that fell back, for the planner's settings report."""
     try:
-        prices()
+        harnesses()
     except Exception as err:  # noqa: BLE001 - an unreadable configuration is reported; the planner still starts
         log.error(
-            "the cost comparison's prices could not be read: %s. Open Configuration, Comparison prices",
+            "the harnesses the costs are compared with could not be read: %s. Open Configuration, Other harnesses",
             err,
             extra={"problem": "setup"},
         )
 
 
-def claude_model(tier: str | None, tiers: dict[str, Any]) -> str | None:
-    """The Claude model a tier lists first, else the default tier's, else None."""
-    by_name = {t.get("name"): t for t in tiers.get("tiers") or [] if isinstance(t, dict)}
-    for name in (tier, tiers.get("default_tier")):
-        for candidate in (by_name.get(name) or {}).get("models") or []:
-            engine, model = model_source.model_of(str(candidate))
-            if engine == CLAUDE:
-                return model
-    return None
-
-
-def as_claude(row: dict[str, Any], model: str) -> Decimal | None:
-    """What a Claude model charges for a row's tokens, or None when its price is unknown. An answer's input
-    count includes its cached tokens, which are priced at the cached rate."""
-    pricing = get_model_pricing(ANTHROPIC, model)
-    if pricing is None or pricing.token_rates is None:
-        return None
+def priced(row: dict[str, Any], model: str) -> Decimal:
+    """What a harness's model charges for a row of tokens. An input count includes its cached reads. A model with
+    no price for a cache write bills those tokens as plain input, as OpenAI and Google do."""
+    price = pricing(model)
+    rates = price.token_rates
     cached = int(row["cached_input_tokens"] or 0)
-    return pricing.compute_token_cost(
-        input_tokens=max(int(row["input_tokens"] or 0) - cached, 0),
+    fresh = max(int(row["input_tokens"] or 0) - cached, 0)
+    written_5m = int(row["cache_write_5m_tokens"] or 0)
+    written_1h = int(row["cache_write_1h_tokens"] or 0)
+    if not rates.cache_write_5m_per_1m:
+        fresh, written_5m = fresh + written_5m, 0
+    if not rates.cache_write_1h_per_1m:
+        fresh, written_1h = fresh + written_1h, 0
+    return price.compute_token_cost(
+        input_tokens=fresh,
         output_tokens=int(row["output_tokens"] or 0),
         cached_input_tokens=cached,
-        cache_write_5m_tokens=int(row["cache_write_5m_tokens"] or 0),
-        cache_write_1h_tokens=int(row["cache_write_1h_tokens"] or 0),
+        cache_write_5m_tokens=written_5m,
+        cache_write_1h_tokens=written_1h,
     )
-
-
-def is_claude(engine: str, model: str) -> bool:
-    """Whether a call ran on a Claude model, through the Claude engine or any other that serves one."""
-    return engine == CLAUDE or get_model_pricing(ANTHROPIC, model) is not None
 
 
 def users(conn: Any, first: date, last: date) -> int:
@@ -162,79 +189,106 @@ def users(conn: Any, first: date, last: date) -> int:
         "WHERE source = 'model' AND operator NOT IN ('', %s) AND day BETWEEN %s AND %s",
         (owners.SYSTEM, first, last),
     ).fetchone()
-    return int(row[0])
+    return int(row[0]) if row else 0
+
+
+def cloud_through(conn: Any) -> date | None:
+    """The last day the cloud bill covers, or None before it has any."""
+    row = conn.execute("SELECT max(day) FROM costs.daily_cost WHERE source = 'cloud'").fetchone()
+    return row[0] if row else None
 
 
 def _money(amount: Decimal | float) -> float:
     return round(float(amount), 2)
 
 
-def compare(conn: Any, first: date, last: date, tiers: dict[str, Any], price: dict[str, Any]) -> dict[str, Any]:
-    """The comparison for the days from first to last: each harness's AI cost, its own charge and its total."""
-    days = (last - first).days + 1
-    ai = store.total(conn, first, last, {"source": ["model"]})
-    cloud = store.total(conn, first, last, {"source": ["cloud"]})
-    paid, repriced = Decimal(0), Decimal(0)
-    for row in run_usage.tokens(conn, first, last):
-        model = None if is_claude(row["engine"], row["model"]) else claude_model(row["tier"], tiers)
-        priced = as_claude(row, model) if model else None
-        if priced is not None:
-            paid += Decimal(row["usd"] or 0)
-            repriced += priced
-    claude_ai = ai - paid + repriced
-    hours = Decimal(str(run_usage.hours(conn, first, last)))
-    sessions = hours * price["managed_agents.session_hour_usd"]
+def compare(conn: Any, first: date, last: date, others: list[dict[str, Any]]) -> dict[str, Any]:
+    """Each day's cost on Muxxy and on each harness for the same work, from first to last, and each harness's
+    total over Muxxy's less one (`more`: 0.62 for 62% more, -0.1 for 10% less)."""
+    days = [first + timedelta(days=n) for n in range((last - first).days + 1)]
+    at = {day: n for n, day in enumerate(days)}
+    model, cloud = [Decimal(0)] * len(days), [Decimal(0)] * len(days)
+    for day, source, usd in store.by_day(conn, first, last, "source", {}):
+        if day in at:
+            (cloud if source == "cloud" else model)[at[day]] += Decimal(usd)
+    used = run_usage.tokens(conn, first, last)
     working = users(conn, first, last)
-    seats = max(working, price["enterprise.min_seats"])
-    seat_cost = seats * price["enterprise.seat_month_usd"] * days * 12 / 365
+    muxxy = [m + c for m, c in zip(model, cloud)]
+    total = sum(muxxy, Decimal(0))
+    found = []
+    for harness in others:
+        daily = list(model)
+        for row in used:
+            if row["day"] in at:
+                daily[at[row["day"]]] += priced(row, harness["model"]) - Decimal(row["usd"] or 0)
+        seats = max(working, harness["min_seats"])
+        seat_day = seats * harness["seat_month_usd"] / DAYS_A_MONTH
+        daily = [max(amount, Decimal(0)) + seat_day for amount in daily]
+        spent = sum(daily, Decimal(0))
+        found.append(
+            {
+                "name": harness["name"],
+                "plan": harness["plan"],
+                "model": model_source.model_of(harness["model"])[1],
+                "seats": seats,
+                "seat_month_usd": str(harness["seat_month_usd"]),
+                "daily": [_money(amount) for amount in daily],
+                "total": _money(spent),
+                "more": round(float(spent / total) - 1, 4) if total > 0 else None,
+            }
+        )
     return {
         "from": first.isoformat(),
         "to": last.isoformat(),
-        "days": days,
-        "muxxy": {"ai": _money(ai), "cloud": _money(cloud), "total": _money(ai + cloud)},
-        "managed_agents": {
-            "ai": _money(claude_ai),
-            "hours": round(float(hours), 1),
-            "sessions": _money(sessions),
-            "total": _money(claude_ai + sessions),
+        "days": [day.isoformat() for day in days],
+        "muxxy": {
+            "daily": [_money(amount) for amount in muxxy],
+            "total": _money(total),
+            "ai": _money(sum(model, Decimal(0))),
+            "cloud": _money(sum(cloud, Decimal(0))),
         },
-        "enterprise": {
-            "ai": _money(claude_ai),
-            "users": working,
-            "seats": seats,
-            "seat_cost": _money(seat_cost),
-            "total": _money(claude_ai + seat_cost),
-        },
-        # The runs' calls to other labs' models: what they cost, and what Claude would have charged for them.
-        "other_models": {"paid": _money(paid), "as_claude": _money(repriced)},
-        "prices": {
-            "session_hour_usd": str(price["managed_agents.session_hour_usd"]),
-            "seat_month_usd": str(price["enterprise.seat_month_usd"]),
-            "min_seats": price["enterprise.min_seats"],
-        },
+        "users": working,
+        "harnesses": found,
     }
 
 
 def register(app: FastAPI, admin: Callable[..., bool], cloud_connected: Callable[[], bool]) -> None:
-    """Adds GET /v1/costs/compare. cloud_connected answers whether the Google Cloud bill is read."""
+    """Adds GET /v1/costs/harnesses. cloud_connected answers whether the Google Cloud bill is read."""
 
-    @app.get("/v1/costs/compare")
-    def costs_compare(
+    @app.get("/v1/costs/harnesses")
+    def costs_against_harnesses(
         start: date | None = Query(default=None, alias="from"),
         end: date | None = Query(default=None, alias="to"),
         is_admin: bool = Depends(admin),
     ) -> dict:
-        """What the work from one day to another cost on Muxxy, and what it would cost on Claude Managed Agents
-        and on Claude Enterprise. Only an admin sees it, since it counts every user's work and the cloud bill."""
+        """What the work from one day to another cost on Muxxy, and what the same work would have cost on each
+        other coding harness. Only an admin sees it, since it counts every user's work and the cloud bill. When
+        the cloud bill is read, the days end at the last one it covers; asked_to is the day asked for, and days
+        is empty when the bill does not reach the first day yet."""
         if not is_admin:
-            raise inbound.NotAllowed("only an admin can see the cost comparison. Ask an admin to open it")
+            raise inbound.NotAllowed(
+                "only an admin can see the comparison with other harnesses. Ask an admin to open it"
+            )
         last = end or datetime.now(UTC).date()
         first = start or last - timedelta(days=29)
         if first > last or (last - first).days > MAX_DAYS:
             raise errors.YoursToFix(f"give a span of 1 to {MAX_DAYS} days")
-        from meta_harness.config import store as config
-
-        tiers = config.current_document("tiers")
-        with Work.for_deployment("an admin's cost comparison").run(), db.session(autocommit=True) as conn:
-            found = compare(conn, first, last, tiers, prices())
-        return {**found, "cloud_connected": cloud_connected()}
+        connected = cloud_connected()
+        with (
+            Work.for_deployment("an admin's comparison with other harnesses").run(),
+            db.session(autocommit=True) as conn,
+        ):
+            through = cloud_through(conn) if connected else None
+            ends = min(last, through) if through else last
+            found = compare(conn, first, ends, harnesses()) if ends >= first else None
+        if found is None:
+            empty = {"daily": [], "total": 0.0, "ai": 0.0, "cloud": 0.0}
+            found = {
+                "from": first.isoformat(),
+                "to": first.isoformat(),
+                "days": [],
+                "muxxy": empty,
+                "users": 0,
+                "harnesses": [],
+            }
+        return {**found, "asked_to": last.isoformat(), "cloud_connected": connected}

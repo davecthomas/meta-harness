@@ -178,10 +178,12 @@ first versions.
   picked, issues go to the sysadmin's own tracker account, matched by email (`settings.match_assignee`). An empty
   project or issue type, no match for the assignee, or a deployment whose own repo is not registered keeps it off
   until set.
-- `compare_prices` holds the prices the Costs page compares Muxxy with (`costs/compare.py`): Claude Managed Agents'
-  price for a session hour, and Claude Enterprise's price for a seat a month and its fewest seats. Its first version
-  is `config/compare_prices.json`, the published prices. A save refuses a missing or bad price. The planner falls
-  back on a bad one, and one it meets at startup is listed in Needs you, since a wrong comparison costs nothing.
+- `other_harnesses` holds the coding harnesses the Costs page compares Muxxy with (`costs/compare.py`), up to eight:
+  each one's name, plan, the model it runs as `<engine>:<model>`, its seat's monthly price and the fewest seats its
+  plan sells. Its first version is `config/other_harnesses.json`: Claude Code, Codex and Gemini CLI at their published
+  seat prices. A save refuses a model ai-api-unified cannot price, a bad price or seat count, and a name used twice.
+  A bad entry read later falls back on the shipped harness of the same name, or is left out, and the planner lists
+  it in Needs you, since a wrong comparison costs nothing.
 
 ## ai-api-unified
 
@@ -2707,19 +2709,26 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   every user's AI cost and the cloud bill, picked as All, AI or Cloud. All breaks the total down by cost category; AI
   has Performance's breakdowns and filters; Cloud breaks the bill down by service. The User filter's choices
   (`choices.operator` on `GET /v1/costs`) go to an admin only. The Google Cloud page links to the Google Cloud console.
-- **Cost comparison:** the Costs page compares the range's cost on Muxxy with what the same work would cost on Claude
-  Managed Agents and on Claude Enterprise (`GET /v1/costs/compare`, `costs/compare.py`, admin only). Muxxy's total
-  is its model calls and the cloud bill. Both Claude totals take the same model calls, with each run's calls to
-  another lab's model priced as the Claude model its tier lists first would charge for the same tokens. A run with
-  no tier of its own, such as a review, takes the default tier's. A planner call made outside a run records no
-  tokens, so it counts at what it cost. Managed Agents adds each run's hours at the session-hour price. Enterprise
-  adds a seat a month for each user whose work cost something in the range, at least the fewest seats, prorated to
-  the range's days. System health's own goals take no seat. The run harvest (`costs/run_usage.py`) reads each run's
-  `run_provenance`, `model_call` and `run_finished` events into `costs.run_span`, its tier and first and last event
-  times, and `costs.run_tokens`, its tokens by model. A run is its run id and its workflow's number, since a task
-  sent back numbers its runs from 1 again. A run counts once it has ended, on the day it ended, as its cost does.
-  The first harvest on a deployment reads a long history, so each harvest reads at most `MAX_PAGES` pages and the
-  next one goes on from there.
+- **Cost comparison:** the Costs page says how much more the range's work would have cost on each other coding
+  harness (`GET /v1/costs/harnesses`, `costs/compare.py`, admin only), as a percent and as a running total by day.
+  Muxxy's cost for a day is its model calls and the cloud bill. A harness runs one model for all the work, so its
+  cost for a day is the tokens of the runs that ended that day at its model's prices from ai-api-unified, the
+  planner's calls that recorded no tokens at what they cost, and a day's share of its seats. Its seats are the users
+  whose work cost something in the range, at least its plan's fewest, at its monthly price over 365/12 days. System
+  health's own goals take no seat. A model call's input count holds its cached reads, and its cache writes are
+  counted apart; a model with no cache-write price bills those as plain input. The days end at the last one the
+  cloud bill covers, so Muxxy's cost always holds its cloud bill. The boxes over the chart pick the harnesses shown,
+  and the URL keeps the pick. The run harvest (`costs/run_usage.py`) reads each run's `run_provenance`,
+  `model_call` and `run_finished` events into `costs.run_span`, its tier and first and last event times, and
+  `costs.run_tokens`, its tokens by model. A run is its run id and its workflow's number, since a task sent back in
+  a workflow from before the run numbering patches numbered its runs from 1 again. A run counts once it has ended,
+  on the day it ended, as its cost does. The first harvest on a deployment reads a long history, so each harvest
+  reads at most `MAX_PAGES` pages and the next one goes on from there.
+- **Cost per delivered task:** `GET /v1/costs` gives `delivered`, the tasks with costs in the range whose pull
+  request merged, and `per_delivered`, the range's total divided by them. The total holds the work that failed or
+  was given up on, so the figure is what a merged change cost. The cost source and kind filters leave the count
+  alone, since the cloud bill names no task. Every figure on the cost pages has an "i" that says what it means, and
+  each section folds away under its title, which the browser keeps per page.
 
 ### Goal page tabs
 

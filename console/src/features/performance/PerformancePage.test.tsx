@@ -16,7 +16,7 @@ const COSTS: Costs = {
   series: [{ key: "model", usd: [0, 3.25, 1.26], total: 4.51 }, { key: "cloud", usd: [0, 4.2, 0], total: 4.2 }],
   totals: [0, 7.45, 1.26],
   trend: { slope: 0.63, start: 2.27, end: 3.53 },
-  total: 8.71, daily_average: 2.9033, previous_total: 4, change_percent: 117.8, projected_month: 105.9,
+  total: 8.71, daily_average: 2.9033, previous_total: 4, change_percent: 117.8, projected_month: 105.9, delivered: 1, per_delivered: 8.71,
   top_tasks: [{ task_id: "t-1", title: "Fix it", usd: 3.25 }],
   labels: {}, choices: { source: ["cloud", "model"], kind: ["planning", "review", "task"], goal: ["g-a"], repo: ["o/r"], model: ["claude-opus-5-5", "claude-sonnet-5"] },
   sources: {

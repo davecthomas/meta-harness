@@ -17,6 +17,10 @@ export interface Costs {
   previous_total: number;
   change_percent: number | null;
   projected_month: number | null;
+  // The tasks with costs in view whose pull request merged, and the total divided among them. Null when the tasks'
+  // outcomes cannot be read, and per_delivered null when none merged.
+  delivered: number | null;
+  per_delivered: number | null;
   top_tasks: { task_id: string; title: string | null; usd: number }[];
   // Names for keys that are ids, such as a goal's title.
   labels: Record<string, string>;

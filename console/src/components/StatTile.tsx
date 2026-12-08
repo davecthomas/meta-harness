@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Card, Group, Text } from "@mantine/core";
+import { LabelTip } from "./ui";
 
 // One number a page leads with: its label, the value, and a note or a link where there is one. Every page's
 // tiles are this one, in a StatGrid, so a value is never cut off: the grid gives each tile room for its value
@@ -17,10 +18,15 @@ export function StatTile(props: {
   to?: string;
   onClick?: () => void;
   link?: string;
+  // What the value means or how it is worked out, shown by an "i" beside the label. A tile with `to` or `onClick`
+  // is a button itself, so it takes no info.
+  info?: string;
 }) {
   const body = (
     <>
-      <Text size="xs" c="dimmed" tt="uppercase" fw={600}>{props.label}</Text>
+      <Text size="xs" c="dimmed" tt="uppercase" fw={600} component="div">
+        {props.info && !props.to && !props.onClick ? <LabelTip label={props.label} info={props.info} named={`About ${props.label}`} /> : props.label}
+      </Text>
       <Group justify="space-between" align="flex-end" mt={6} wrap="wrap" gap="xs">
         <Text fz={28} fw={650} lh={1.1} c={props.alert ? "red" : undefined} style={{ fontVariantNumeric: "tabular-nums", overflowWrap: "anywhere", minWidth: 0 }}>
           {props.value ?? "–"}

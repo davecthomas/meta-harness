@@ -1,4 +1,4 @@
-"""The Costs page's comparison: what Muxxy's work would cost on Claude Managed Agents and on Claude Enterprise.
+"""The Costs page's comparison: what Muxxy's work would have cost on other coding harnesses.
 
 The harvest and the sums run against Postgres with a fake event service: no model, no Google Cloud.
 """
@@ -7,7 +7,6 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
-from ai_api_unified.pricing.pricing_registry import get_model_pricing
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -16,14 +15,8 @@ from meta_harness.costs import compare, run_usage, store
 
 pytestmark = pytest.mark.db
 
-TIERS = {
-    "tiers": [
-        {"name": "standard", "models": ["harness:pi-lean/openai-responses:gpt-5.6-luna", "harness:pi-lean/claude:claude-opus-5-5"]},
-        {"name": "easy", "models": ["harness:pi-lean/claude:claude-sonnet-5-5"]},
-    ],
-    "default_tier": "standard",
-}  # fmt: skip
-PRICES = compare.prices(compare.seed())
+HARNESSES = compare.harnesses(compare.seed())
+CLAUDE_CODE, CODEX, GEMINI_CLI = HARNESSES
 DAY = date(2026, 11, 10)
 
 
@@ -72,7 +65,7 @@ def _call(engine: str, model: str, **tokens) -> dict:
 
 
 def _runs() -> Events:
-    """r-1 runs 90 minutes on gpt-5.6-luna in the standard tier; r-2 runs 30 minutes on Claude Sonnet."""
+    """r-1 runs on gpt-5.6-luna in the standard tier; r-2 runs on Claude Sonnet. Both end on DAY."""
     events = Events()
     events.add("run_provenance", "r-1", "12:00", run_id="r-1", tier="standard")
     luna = _call("openai-responses", "gpt-5.6-luna", input_tokens=600_000, output_tokens=60_000,
@@ -103,91 +96,103 @@ def _costs(conn) -> None:
     )
 
 
-def test_a_runs_tokens_and_span_are_harvested_once(clean):
+def _price(model: str, fresh: int, output: int, cached: int = 0) -> Decimal:
+    return compare.pricing(model).compute_token_cost(
+        input_tokens=fresh, output_tokens=output, cached_input_tokens=cached
+    )
+
+
+def test_a_runs_tokens_are_harvested_once_on_the_day_it_ended(clean):
     events = _runs()
     with db.connect(autocommit=True) as conn:
         assert run_usage.harvest(conn, events) == 7
         assert run_usage.harvest(conn, events) == 0, "an event already counted is not counted again"
-        rows = {(r["tier"], r["model"]): r for r in run_usage.tokens(conn, DAY, DAY)}
-        assert run_usage.hours(conn, DAY, DAY) == pytest.approx(2.0)
-    luna = rows[("standard", "gpt-5.6-luna")]
+        rows = {r["model"]: r for r in run_usage.tokens(conn, DAY, DAY)}
+    luna = rows["gpt-5.6-luna"]
+    assert luna["day"] == DAY
     assert (luna["input_tokens"], luna["cached_input_tokens"], luna["output_tokens"]) == (1_000_000, 400_000, 100_000)
     assert luna["usd"] == Decimal("0.40")
-    assert rows[("easy", "claude-sonnet-5-5")]["usd"] == Decimal("1.00")
+    assert rows["claude-sonnet-5-5"]["usd"] == Decimal("1.00")
 
 
-def test_a_run_on_another_labs_model_is_priced_as_its_tiers_first_claude_model(clean):
+def test_each_harness_runs_the_same_tokens_on_its_own_model_and_adds_its_seats(clean):
     with db.connect(autocommit=True) as conn:
         run_usage.harvest(conn, _runs())
         _costs(conn)
-        found = compare.compare(conn, DAY, DAY, TIERS, PRICES)
-    opus = get_model_pricing("anthropic", "claude-opus-5-5").compute_token_cost(
-        input_tokens=600_000, output_tokens=100_000, cached_input_tokens=400_000
+        found = compare.compare(conn, DAY, DAY, HARNESSES)
+    assert found["muxxy"] == {"daily": [17.0], "total": 17.0, "ai": 12.0, "cloud": 5.0}
+    assert found["days"] == ["2026-11-10"] and found["users"] == 2
+    for harness, entry in zip(HARNESSES, found["harnesses"]):
+        model = harness["model"]
+        tokens = _price(model, 600_000, 100_000, cached=400_000) + _price(model, 1000, 100)
+        # The planner's calls that recorded no tokens (12.00 less the runs' 1.40) count at what they cost.
+        seats = max(2, harness["min_seats"])
+        day = Decimal("10.60") + tokens + seats * harness["seat_month_usd"] * 12 / 365
+        assert entry["name"] == harness["name"] and entry["seats"] == seats
+        assert entry["daily"] == [round(float(day), 2)] and entry["total"] == round(float(day), 2)
+        assert entry["more"] == round(float(day / Decimal("17.0")) - 1, 4)
+    assert [e["seats"] for e in found["harnesses"]] == [20, 2, 2], "two users still pay for Claude's 20 seats"
+
+
+def test_a_model_with_no_cache_write_price_bills_cache_writes_as_input():
+    row = {"input_tokens": 1000, "cached_input_tokens": 200, "output_tokens": 50,
+           "cache_write_5m_tokens": 300, "cache_write_1h_tokens": 0}  # fmt: skip
+    assert compare.priced(row, CODEX["model"]) == _price(CODEX["model"], 1100, 50, cached=200)
+    claude = compare.pricing(CLAUDE_CODE["model"]).compute_token_cost(
+        input_tokens=800, output_tokens=50, cached_input_tokens=200, cache_write_5m_tokens=300
     )
-    claude_ai = Decimal("12.00") - Decimal("0.40") + opus
-    assert found["other_models"] == {"paid": 0.4, "as_claude": round(float(opus), 2)}
-    assert found["muxxy"] == {"ai": 12.0, "cloud": 5.0, "total": 17.0}
-    assert found["managed_agents"]["ai"] == round(float(claude_ai), 2)
-    assert found["managed_agents"]["hours"] == 2.0
-    assert found["managed_agents"]["sessions"] == 0.16
-    assert found["managed_agents"]["total"] == round(float(claude_ai + Decimal("0.16")), 2)
+    assert compare.priced(row, CLAUDE_CODE["model"]) == claude, "Claude prices a cache write on its own"
 
 
-def test_enterprise_bills_at_least_the_minimum_seats_prorated_to_the_range(clean):
-    with db.connect(autocommit=True) as conn:
-        _costs(conn)
-        one_day = compare.compare(conn, DAY, DAY, TIERS, PRICES)["enterprise"]
-        week = compare.compare(conn, date(2026, 11, 4), DAY, TIERS, {**PRICES, "enterprise.min_seats": 1})["enterprise"]
-    assert (one_day["users"], one_day["seats"]) == (2, 20), "two users still pay for the 20-seat minimum"
-    assert one_day["seat_cost"] == round(20 * 20 * 12 / 365, 2)
-    assert (week["seats"], week["seat_cost"]) == (2, round(2 * 20 * 7 * 12 / 365, 2))
-    assert one_day["total"] == round(12.0 + 20 * 20 * 12 / 365, 2), "no run used another lab's model"
-
-
-def test_a_claude_model_comes_from_the_tier_then_the_default_tier():
-    assert compare.claude_model("standard", TIERS) == "claude-opus-5-5"
-    assert compare.claude_model("easy", TIERS) == "claude-sonnet-5-5"
-    assert compare.claude_model("review", TIERS) == "claude-opus-5-5", "a review run has no tier of its own"
-    assert compare.claude_model(None, {"tiers": []}) is None
-
-
-def test_a_bad_price_is_refused_on_save_and_falls_back_when_read(monkeypatch):
-    bad = {"managed_agents": {"session_hour_usd": "-1"}, "enterprise": {"seat_month_usd": "twenty", "min_seats": 0}}
-    reasons = compare.check(bad)
-    assert [r.split(" ")[0] for r in reasons] == [
-        "managed_agents.session_hour_usd",
-        "enterprise.seat_month_usd",
-        "enterprise.min_seats",
+def test_a_harness_is_refused_without_a_priced_model_and_falls_back_when_read(monkeypatch):
+    bad = {
+        "harnesses": [
+            {**compare.seed()["harnesses"][0], "model": "claude:no-such-model"},
+            {**compare.seed()["harnesses"][1], "seat_month_usd": "twenty", "min_seats": 0},
+            {"name": "Codex", "model": "openai-responses:gpt-6-sol", "seat_month_usd": "1", "min_seats": 1},
+            {"name": "Made up", "model": "nope", "seat_month_usd": "1", "min_seats": 1},
+        ]
+    }
+    assert [r.split(" ")[0] for r in compare.check(bad)] == [
+        "harnesses.1.model",
+        "harnesses.2.seat_month_usd",
+        "harnesses.2.min_seats",
+        "harnesses.3.name",
+        "harnesses.4.model",
     ]
+    assert compare.check({"harnesses": []}) == ["harnesses needs 1 to 8 harnesses to compare Muxxy with"]
     assert compare.check(compare.seed()) == []
     monkeypatch.setattr(fallback, "DEFAULTED", {})
-    found = compare.prices(bad)
-    assert found == {
-        "managed_agents.session_hour_usd": Decimal("0.08"),
-        "enterprise.seat_month_usd": Decimal("20.00"),
-        "enterprise.min_seats": 20,
-    }
-    assert set(fallback.DEFAULTED) == {f"compare_prices.{name}" for name in compare.FIELDS}
+    found = compare.harnesses(bad)
+    assert [h["name"] for h in found] == ["Claude Code", "Codex", "Codex"], "Made up has no shipped one to fall back on"
+    assert found[0]["model"] == CLAUDE_CODE["model"]
+    assert set(fallback.DEFAULTED) == {"other_harnesses.harnesses.1", "other_harnesses.harnesses.2",
+                                       "other_harnesses.harnesses.4"}  # fmt: skip
 
 
-def test_only_an_admin_sees_the_comparison(clean):
+def test_only_an_admin_sees_the_comparison_and_it_ends_where_the_cloud_bill_does(clean):
     app = FastAPI()
     said.install_scrubber(app)
     admin = {"yes": True}
     compare.register(app, lambda: admin["yes"], lambda: True)
     with db.connect(autocommit=True) as conn:
         _costs(conn)
+        store.record(conn, [store.Cost(day=date(2026, 11, 11), source="model", item="task", usd=Decimal("1"))])
     with TestClient(app, raise_server_exceptions=False) as client:
-        found = client.get("/v1/costs/compare", params={"from": "2026-11-10", "to": "2026-11-10"})
+        found = client.get("/v1/costs/harnesses", params={"from": "2026-11-10", "to": "2026-11-12"})
         assert found.status_code == 200, found.text
-        assert found.json()["muxxy"]["total"] == 17.0 and found.json()["cloud_connected"] is True
+        body = found.json()
+        assert body["days"] == ["2026-11-10"] and body["to"] == "2026-11-10" and body["asked_to"] == "2026-11-12"
+        assert body["muxxy"]["total"] == 17.0 and body["cloud_connected"] is True
+        early = client.get("/v1/costs/harnesses", params={"from": "2026-11-11", "to": "2026-11-12"}).json()
+        assert early["days"] == [] and early["harnesses"] == [], "the cloud bill does not reach these days yet"
         admin["yes"] = False
-        refused = client.get("/v1/costs/compare")
+        refused = client.get("/v1/costs/harnesses")
         assert refused.status_code == 403 and "only an admin" in refused.text
 
 
-def test_a_task_sent_back_numbers_its_runs_again_and_each_run_keeps_its_own_span(clean):
-    """r-1 runs again in the task's second workflow three days later: its hours and tokens are its own."""
+def test_a_task_sent_back_numbers_its_runs_again_and_each_run_keeps_its_own_tokens(clean):
+    """r-1 runs again in the task's second workflow three days later: its tokens are its own."""
     events = _runs()
     events.add("run_provenance", "r-1", "09:00", day="2026-11-13", run_id="r-1", tier="easy", workflow=2)
     events.add("model_call", "r-1", "09:30", day="2026-11-13",
@@ -196,18 +201,15 @@ def test_a_task_sent_back_numbers_its_runs_again_and_each_run_keeps_its_own_span
     events.add("run_provenance", "r-3", "11:00", day="2026-11-13", run_id="r-3", tier="easy")
     with db.connect(autocommit=True) as conn:
         run_usage.harvest(conn, events)
-        assert run_usage.hours(conn, DAY, DAY) == pytest.approx(2.0), "the first workflow's runs only"
-        assert run_usage.hours(conn, date(2026, 11, 13), date(2026, 11, 13)) == pytest.approx(1.0), (
-            "the second workflow's run, and not r-3, which has not ended"
-        )
+        first = run_usage.tokens(conn, DAY, DAY)
         again = run_usage.tokens(conn, date(2026, 11, 13), date(2026, 11, 13))
-    assert [(r["tier"], r["model"], r["usd"]) for r in again] == [("easy", "claude-sonnet-5-5", Decimal("0.50"))]
-
-
-def test_a_claude_model_through_any_engine_is_not_priced_again_and_system_takes_no_seat(clean):
-    assert compare.is_claude("bedrock", "claude-sonnet-5-5") and not compare.is_claude(
-        "openai-responses", "gpt-5.6-luna"
+    assert sorted(r["model"] for r in first) == ["claude-sonnet-5-5", "gpt-5.6-luna"], "the first workflow's runs"
+    assert [(r["model"], r["usd"]) for r in again] == [("claude-sonnet-5-5", Decimal("0.50"))], (
+        "the second workflow's run, and not r-3, which has not ended"
     )
+
+
+def test_system_healths_own_work_takes_no_seat(clean):
     with db.connect(autocommit=True) as conn:
         store.record(conn, [store.Cost(day=DAY, source="model", item="task", usd=Decimal("1"), operator="system")])
         assert compare.users(conn, DAY, DAY) == 0

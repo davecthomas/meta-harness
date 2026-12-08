@@ -110,9 +110,6 @@ const JOBS: [string, string][] = [
   ["similar_goals", "Find similar goals"],
 ];
 
-// The comparison prices, each by its place in the document (costs/compare.py's FIELDS).
-export const COMPARE_FIELDS = ["managed_agents.session_hour_usd", "enterprise.seat_month_usd", "enterprise.min_seats"];
-
 // The System health settings a refused save's reason can name.
 const SYSTEM_HEALTH_FIELDS = [
   "suggestions", "file_issues", "auto_start", "tracker", "project", "issue_type", "label", "assignee",
@@ -190,9 +187,10 @@ export function reasonTarget(kind: ConfigKind, document: Record<string, any>, re
   if (kind === "system_health") {
     return SYSTEM_HEALTH_FIELDS.find((key) => reason.startsWith(`${key} `)) ?? null;
   }
-  // Comparison prices: each reason starts with the price it is about, as "enterprise.min_seats".
-  if (kind === "compare_prices") {
-    return COMPARE_FIELDS.find((key) => reason.startsWith(`${key} `)) ?? null;
+  // Other harnesses: each reason starts with the harness's place and the field it is about, as
+  // "harnesses.2.model", or the place alone when the whole entry is wrong.
+  if (kind === "other_harnesses") {
+    return reason.match(/^(harnesses\.\d+(\.\w+)?) /)?.[1] ?? null;
   }
   if (reason.startsWith("max_parallel")) return "max_parallel";
   if (reason.startsWith("system_parallel")) return "system_parallel";

@@ -1,10 +1,12 @@
-"""What each run used, harvested from its events, for the Costs page's comparison (compare.py).
+"""What each run used, harvested from its events, for the Costs page's comparison with other coding harnesses
+(compare.py).
 
 A run's `run_provenance` names its tier and its workflow's number, each `model_call` its tokens and what they
-cost, and `run_finished` its end. A run is its run id and its workflow's number, since a task sent back numbers
-its runs from 1 again in a new workflow: a model call or an end belongs to the latest workflow seen for its run
-id, as events are read in the order they were written. A run's span is its first event to its last: the time a
-hosted harness would bill as session time. Each harvest reads the events after the position the last one
+cost, and `run_finished` its end. A run is its run id and its workflow's number, since a task sent back in a
+workflow from before the `retried-runs-number-on` and `parallel-runs-number-on` patches numbered its runs from 1
+again: a model call or an end belongs to the latest workflow seen for its run id, as events are read in the
+order they were written. A run's span is its first event to its last, and it
+counts on the day it ended. Each harvest reads the events after the position the last one
 reached, as the model cost harvest does, and an event is counted once however a harvest ends.
 """
 
@@ -131,22 +133,15 @@ def _between(first: date, last: date) -> tuple[datetime, datetime]:
 ENDED = "s.finished AND s.last_at >= %s AND s.last_at < %s"
 
 
-def hours(conn: psycopg.Connection, first: date, last: date) -> float:
-    """How many hours the runs that ended on the days from first to last ran for, in all."""
-    row = conn.execute(
-        f"SELECT coalesce(sum(extract(epoch FROM s.last_at - s.first_at)), 0) FROM costs.run_span s WHERE {ENDED}",
-        _between(first, last),
-    ).fetchone()
-    return float(row[0]) / 3600 if row else 0.0
-
-
 def tokens(conn: psycopg.Connection, first: date, last: date) -> list[dict[str, Any]]:
-    """The tokens of the runs that ended on the days from first to last, by tier, engine and model."""
+    """The tokens of the runs that ended on the days from first to last, by the day each ended, its engine and
+    its model, with what Muxxy paid for them (usd)."""
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
-            f"SELECT s.tier, t.engine, t.model, {', '.join(f'sum(t.{name}) AS {name}' for name in TOKENS)}, "
-            "sum(t.usd) AS usd FROM costs.run_tokens t JOIN costs.run_span s USING (run_id, workflow) "
-            f"WHERE {ENDED} GROUP BY s.tier, t.engine, t.model",
+            f"SELECT (s.last_at AT TIME ZONE 'UTC')::date AS day, t.engine, t.model, "
+            f"{', '.join(f'sum(t.{name}) AS {name}' for name in TOKENS)}, sum(t.usd) AS usd "
+            "FROM costs.run_tokens t JOIN costs.run_span s USING (run_id, workflow) "
+            f"WHERE {ENDED} GROUP BY 1, t.engine, t.model ORDER BY 1",
             _between(first, last),
         )
         return cur.fetchall()

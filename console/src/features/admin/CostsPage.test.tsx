@@ -2,12 +2,17 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
-import type { CostCompare, Costs } from "../../api";
+import type { Costs, HarnessCompare } from "../../api";
+import { forget } from "../../data";
 import { theme } from "../../theme";
 import { CloudPage } from "./AdminPages";
 import { CostsPage } from "./CostsPage";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  forget();
+  window.localStorage.clear();
+});
 
 const CLOUD_READ = { configured: true, harvested_at: "2026-11-23T10:00:00Z", note: "The Google Cloud bill, by service." };
 
@@ -17,7 +22,7 @@ const ALL: Costs = {
   series: [{ key: "model", usd: [0, 3.25, 1.26], total: 4.51 }, { key: "cloud", usd: [0, 4.2, 0], total: 4.2 }],
   totals: [0, 7.45, 1.26],
   trend: { slope: 0.63, start: 2.27, end: 3.53 },
-  total: 8.71, daily_average: 2.9033, previous_total: 4, change_percent: 117.8, projected_month: 105.9,
+  total: 8.71, daily_average: 2.9033, previous_total: 4, change_percent: 117.8, projected_month: 105.9, delivered: 1, per_delivered: 8.71,
   top_tasks: [{ task_id: "t-1", title: "Fix it", usd: 3.25 }],
   labels: {},
   choices: { source: ["cloud", "model"], kind: ["planning", "task"], goal: ["g-a"], repo: ["o/r"], model: ["claude-sonnet-5"], operator: ["dave@example.com", "pat@example.com"] },
@@ -28,22 +33,25 @@ const ALL: Costs = {
   scope: "all",
 };
 
-const COMPARE: CostCompare = {
-  from: "2026-11-09", to: "2026-11-11", days: 3,
-  muxxy: { ai: 12, cloud: 5, total: 17 },
-  managed_agents: { ai: 16.08, hours: 2, sessions: 0.16, total: 16.24 },
-  enterprise: { ai: 16.08, users: 2, seats: 20, seat_cost: 39.45, total: 55.53 },
-  other_models: { paid: 0.4, as_claude: 4.48 },
-  prices: { session_hour_usd: "0.08", seat_month_usd: "20.00", min_seats: 20 },
+const HARNESSES: HarnessCompare = {
+  from: "2026-11-09", to: "2026-11-10", asked_to: "2026-11-11",
+  days: ["2026-11-09", "2026-11-10"],
+  muxxy: { daily: [0, 17], total: 17, ai: 12, cloud: 5 },
+  users: 2,
+  harnesses: [
+    { name: "Claude Code", plan: "Claude Enterprise", model: "claude-opus-5-5", seats: 20, seat_month_usd: "20.00", daily: [13.15, 36.5], total: 49.65, more: 1.9206 },
+    { name: "Codex", plan: "ChatGPT Enterprise", model: "gpt-6.1-sol", seats: 2, seat_month_usd: "20.00", daily: [1.32, 18.18], total: 19.5, more: 0.1471 },
+    { name: "Gemini CLI", plan: "Gemini Code Assist Enterprise", model: "gemini-3.1-pro-preview", seats: 2, seat_month_usd: "45.00", daily: [2.96, 12.04], total: 15, more: -0.1176 },
+  ],
   cloud_connected: true,
 };
 
 // asked: the cost reads the page made, in order. The comparison's read is answered apart and not listed.
-function show(costs: (url: string) => Costs, path = "/sysadmin/costs") {
+function show(costs: (url: string) => Costs, path = "/sysadmin/costs", harnesses = HARNESSES) {
   const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
     if (url === "/v1/outside") return Promise.resolve(new Response(JSON.stringify({ down: [], checked_at: "" }), { status: 200, headers: { "Content-Type": "application/json" } }));
-    if (url.startsWith("/v1/costs/compare")) return Promise.resolve(new Response(JSON.stringify(COMPARE), { status: 200, headers: { "Content-Type": "application/json" } }));
+    if (url.startsWith("/v1/costs/harnesses")) return Promise.resolve(new Response(JSON.stringify(harnesses), { status: 200, headers: { "Content-Type": "application/json" } }));
     asked.push(url);
     return Promise.resolve(new Response(JSON.stringify(costs(url)), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
@@ -124,15 +132,54 @@ test("the Google Cloud page links to the console and shows no costs", async () =
   expect(screen.queryByTestId("cost-stats")).toBeNull();
 });
 
-test("the Costs page compares Muxxy's total with Claude Managed Agents and Claude Enterprise for the range", async () => {
+test("the Costs page says how much more the same work costs on each other coding harness, to the last day of the cloud bill", async () => {
   show(() => ALL);
-  const rows = await screen.findAllByTestId("compare-row");
-  expect(screen.getByRole("button", { name: "What Claude Enterprise is" })).toBeTruthy();
-  expect(rows.map((r) => r.textContent)).toEqual([
-    "Muxxy$12.00$5.00 for Google Cloud$17.00",
-    "Claude Managed Agents$16.08$0.16 for 2.0 hours of runs$16.24$0.76 less",
-    "Claude Enterprise$16.08$39.45 for 20 seats$55.53$38.53 more",
+  const stats = await screen.findByTestId("harness-stats");
+  expect([...stats.children].map((tile) => tile.textContent)).toEqual([
+    "Muxxy$17.00AI $12.00 and Google Cloud $5.00",
+    "Claude Code192% more$49.65 for the same work",
+    "Codex15% more$19.50 for the same work",
+    "Gemini CLI12% less$15.00 for the same work",
   ]);
-  expect(screen.getByText(/Runs on other labs' models cost \$0\.40\. Claude would charge \$4\.48/)).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Change the prices" }).getAttribute("href")).toBe("/config?kind=compare_prices");
+  expect(screen.getByRole("button", { name: "About Claude Code" })).toBeTruthy();
+  expect(screen.getByText(/Running total, Nov 9 to Nov 10, the last day the Google Cloud bill covers/)).toBeTruthy();
+  const chart = screen.getByTestId("harness-chart");
+  expect([...chart.querySelectorAll("[data-line]")].map((l) => l.getAttribute("data-line"))).toEqual(["Muxxy", "Claude Code", "Codex", "Gemini CLI"]);
+  expect(chart.querySelector('[data-line="Muxxy"]')?.getAttribute("stroke")).toBe("var(--series-1)");
+  expect(screen.getByRole("link", { name: "Change the harnesses" }).getAttribute("href")).toBe("/config?kind=other_harnesses");
+});
+
+test("unticking a harness takes it off the chart and its figure away, and the others keep their colors", async () => {
+  show(() => ALL);
+  await screen.findByTestId("harness-chart");
+  const gemini = () => screen.getByTestId("harness-chart").querySelector('[data-line="Gemini CLI"]')?.getAttribute("stroke");
+  expect(gemini()).toBe("var(--series-4)");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Codex" }));
+  await waitFor(() => expect(screen.getByTestId("harness-stats").textContent).not.toContain("Codex"));
+  const lines = [...screen.getByTestId("harness-chart").querySelectorAll("[data-line]")].map((l) => l.getAttribute("data-line"));
+  expect(lines).toEqual(["Muxxy", "Claude Code", "Gemini CLI"]);
+  expect(gemini()).toBe("var(--series-4)");
+});
+
+test("days the cloud bill does not cover yet show no comparison", async () => {
+  show(() => ALL, "/sysadmin/costs", { ...HARNESSES, days: [], harnesses: [], muxxy: { daily: [], total: 0, ai: 0, cloud: 0 } });
+  expect(await screen.findByText("The Google Cloud bill does not cover these days yet.")).toBeTruthy();
+  expect(screen.queryByTestId("harness-chart")).toBeNull();
+});
+
+test("every figure on the Costs page says what it means, cost per delivered task among them", async () => {
+  show(() => ALL);
+  const stats = await screen.findByTestId("cost-stats");
+  expect(stats.textContent).toContain("Cost per delivered task$8.711 task merged");
+  for (const tile of stats.children) expect(within(tile as HTMLElement).getAllByRole("button", { name: /^About / })).toHaveLength(1);
+});
+
+test("a section folds away under its title, and stays folded the next time the page opens", async () => {
+  show(() => ALL);
+  await screen.findByTestId("cost-breakdown");
+  const title = screen.getByRole("button", { name: "Where the money went" });
+  expect(title.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(title);
+  expect(title.getAttribute("aria-expanded")).toBe("false");
+  expect(window.localStorage.getItem("mh:fold:/sysadmin/costs:cost-breakdown")).toBe("closed");
 });
