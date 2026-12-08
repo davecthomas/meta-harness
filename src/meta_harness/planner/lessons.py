@@ -8,9 +8,10 @@ the repo whose task holds the repo's claim (run_service/guidance.py) is asked to
 is proposed with that task.
 
 The file is the person's. When the repo's AGENTS.md changes, or a task that proposed rules has merged, the same
-pass asks the model which rules the file still says. A rule it says is kept, reworded or not. A rule it no longer
+pass asks the model which rules the file still says. A rule it says is kept, reworded or not. A kept rule it no longer
 says is removed: it never goes to a run again, and the model sees it as removed so it is never learned again. A
-task that ended without merging gives its rules back, for the next coding run.
+rule a merged pull request lacks goes back to waiting, and is removed when a second merged pull request in a row
+lacks it. A task that ended without merging gives its rules back, for the next coding run.
 
 The run service tells the planner the repo's AGENTS.md as each coding run read it, at its base commit, so this
 module reads no file from the code host.
@@ -55,6 +56,8 @@ MAX_ITEMS = 60
 READ_PAGE = 1000
 # What the day's work said: a finding judged or dismissed, a pull request's checks, and a person's message.
 EVIDENCE_TYPES = "finding_resolved,finding_dismissed,pull_request_checks,operator_message"
+# A rule is removed when this many merged pull requests in a row lack it.
+MAX_MISSES = 2
 # A task in one of these has ended without its pull request merging: the rules it proposed go back.
 UNMERGED = ("failed", "canceled")
 
@@ -492,12 +495,23 @@ async def _check_repo(
     with asking.run():
         answer = await ask(work.current(), prompts.render("keep-rules"), _keep_prompt(text, judged), KEEP_SCHEMA)
     said = {n for n in answer.get("said") or [] if isinstance(n, int)}
+    waiting = {r["id"] for r in merged}
     with _session() as conn:
         for rule in judged:
-            status = "kept" if rule["id"] in said else "removed"
-            conn.execute(
-                "UPDATE planner.repo_rule SET status = %s, updated_at = now() WHERE id = %s", (status, rule["id"])
-            )
+            if rule["id"] in said:
+                sql = "UPDATE planner.repo_rule SET status = 'kept', misses = 0, updated_at = now() WHERE id = %s"
+            elif rule["id"] in waiting:
+                # A merged pull request that lacks the rule may only have skipped it: the rule waits for the next
+                # run, and is removed when a second merged pull request lacks it too.
+                sql = (
+                    "UPDATE planner.repo_rule SET misses = misses + 1, updated_at = now(), "
+                    f"status = CASE WHEN misses + 1 >= {MAX_MISSES} THEN 'removed' ELSE 'rule' END, "
+                    f"proposed_task = CASE WHEN misses + 1 >= {MAX_MISSES} THEN proposed_task ELSE NULL END "
+                    "WHERE id = %s"
+                )
+            else:
+                sql = "UPDATE planner.repo_rule SET status = 'removed', updated_at = now() WHERE id = %s"
+            conn.execute(sql, (rule["id"],))
         conn.execute("UPDATE planner.repo_guidance SET checked_blob = %s WHERE repo = %s", (blob, repo))
 
 

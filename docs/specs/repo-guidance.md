@@ -131,7 +131,10 @@ both create the file.
 
 **Kept or taken out.** A person controls the file as they control any change Muxxy makes. After each merge, the
 `lessons` pass reads the merged `AGENTS.md` and says, for each rule Muxxy added, whether the file still says it, so
-a reworded rule counts as kept. Muxxy marks a rule the file no longer says as removed. A removed rule never goes to a run
+a reworded rule counts as kept. Muxxy marks a kept rule the file no longer says as removed. A rule the merged pull request lacks goes back to
+waiting, and the next coding run in the repo is asked to add it, since the run may have skipped it. A count of misses
+in `planner.repo_rule` marks it removed when two merged pull requests in a row lack it, so a rule people take out in
+review stops coming back. A removed rule never goes to a run
 again, and the `lessons` model sees it as removed, so it never returns as a candidate.
 
 ## Cost
