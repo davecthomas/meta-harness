@@ -431,3 +431,18 @@ def test_a_goal_with_no_repo_found_asks_its_owner_to_choose_them():
     # Before the pick, and once repos are set, nothing is asked.
     assert _kinds({**goal, "repo_reasons": None}, [], []) == []
     assert _kinds({**goal, "repos": ["o/r"], "repo_reasons": {"o/r": "why"}}, [], []) == []
+
+
+def test_a_need_is_served_as_one_sentence_and_a_trackers_error_is_its_raw():
+    sentence = "The planner logged a problem."
+    plain = actions.said_of({"what": f"{sentence} Start a goal to fix it."})
+    assert plain["text"] == f"{sentence} Start a goal to fix it."
+    assert plain["raw_by"] == "muxxy"
+    assert set(plain["wordings"].values()) == {plain["text"]}
+
+    need = actions.file_need({"message": "boom", "service": "planner", "filing_error": "tracker said 422."})
+    said = actions.said_of(need)
+    assert said["raw"] == "tracker said 422"
+    assert said["raw_by"] == "outside"
+    assert "tracker said 422" not in said["text"]
+    assert "Muxxy could not file it. File it as an issue" in said["text"]

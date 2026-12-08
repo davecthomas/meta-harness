@@ -3,6 +3,7 @@ import { MantineProvider } from "@mantine/core";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { expect, test, vi } from "vitest";
 import { theme } from "../../theme";
+import { saysOnce } from "../../saysOnce";
 import { githubApi } from "../github/api";
 import { NeedButton, needLink, type Need } from "./needActions";
 
@@ -12,7 +13,7 @@ function Where() {
 }
 
 function show(need: Need, goalId = "", away = false) {
-  render(
+  const { container } = render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
         <NeedButton need={need} planning={false} goalId={goalId} label={null} onDone={() => undefined} away={away} />
@@ -20,6 +21,8 @@ function show(need: Need, goalId = "", away = false) {
       </MemoryRouter>
     </MantineProvider>,
   );
+  // Each need fixture says each sentence once.
+  saysOnce(container);
 }
 
 test("a link to a need opens its goal's page at the need", () => {

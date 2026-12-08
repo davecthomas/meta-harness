@@ -920,6 +920,17 @@ def for_settings(reports: list[dict]) -> list[dict]:
     return found
 
 
+def said_of(need: dict) -> dict:
+    """A need's sentence in `served`'s shape (said.stated), so a page draws it once and keeps under Details only
+    what it leaves out: an outside system's error that the sentence names (a tracker that refused a filing), shown
+    as written. Every other need's text is Muxxy's own, and the page hides the raw."""
+    what = str(need.get("what") or "")
+    error = str(need.get("outside_error") or "")
+    if error and f" Muxxy could not file it: {error}." in what:
+        return plain_words.stated(what.replace(f": {error}.", ".", 1), error, "outside")
+    return plain_words.stated(what)
+
+
 def waits_out(problem: dict, health: "outside.Health | None") -> bool:
     """Whether a reported problem is an outside system's outage, which no sysadmin can fix by reading a log:
     its message names a system that is not Muxxy's own, and that system is down now, has gone quiet since, or
@@ -1128,6 +1139,8 @@ def file_need(problem: dict) -> dict:
     error = str(problem.get("filing_error") or "").strip().rstrip(".")
     failed = f" Muxxy could not file it: {error}." if error else ""
     return {
+        # The tracker's own error, kept apart so the need's sentence (`said_of`) can leave it under Details.
+        "outside_error": error,
         "what": f"{_what_broke(problem)}{failed} File it as an issue so it can be fixed.".strip(),
         "ref": "",
         "action": "file_health_issue",
