@@ -52,7 +52,7 @@ COLUMNS = (
     "acceptance_checks, paths, complexity, max_tier, max_usd, pin, status, status_reason, cancel_requested, owner, "
     "pr_url, head_sha, created_at, updated_at, attempts, waiting_on, retries, resume, review_claimed_by, "
     "status_changed_at, recoveries, spent_carried_usd, drives, name, resume_by, "
-    "stopped_by_switch, restart_retries, reason_kind, reason_facts, reads"
+    "stopped_by_switch, restart_retries, reason_kind, reason_facts, reads, reason_author"
 )
 # A task's short name: at most this many words and characters, so it fits where an id did.
 NAME_WORDS = 4
@@ -266,7 +266,7 @@ def renew(conn: psycopg.Connection, task_id: str, task: NewTask, actor: str) -> 
         if row["stopped_by_switch"] and row["task_type"] != "plan" and row["goal_id"] == task.goal_id:
             return None
         cur.execute(
-            "UPDATE tasks.task SET status = %s, status_reason = %s, reason_kind = NULL, reason_facts = NULL, resume = %s, resume_by = NULL, "
+            "UPDATE tasks.task SET status = %s, status_reason = %s, reason_kind = NULL, reason_facts = NULL, reason_author = NULL, resume = %s, resume_by = NULL, "
             "retries = retries + 1, person_retries = person_retries + 1, "
             "cancel_requested = false, stopped_by_switch = false, waiting_on = NULL, updated_at = now(), "
             "status_changed_at = now(), spent_carried_usd = 0, drives = 0, restart_retries = 0, title = %s, description = %s, acceptance_checks = %s, paths = %s, "
@@ -410,7 +410,7 @@ def set_status(
     that leaves running stops waiting). Returns (task, previous status)."""
     if status not in TRANSITIONS:
         raise TaskError(f"unknown status {status!r}")
-    allowed = {"pr_url", "head_sha", "owner", "waiting_on", "reason_kind", "reason_facts"}
+    allowed = {"pr_url", "head_sha", "owner", "waiting_on", "reason_kind", "reason_facts", "reason_author"}
     if set(fields) - allowed:
         raise TaskError(f"set_status takes only {sorted(allowed)}")
     if fields.get("waiting_on") and fields["waiting_on"] not in WAITING_ON:
@@ -430,6 +430,8 @@ def set_status(
         sets = ["status = %s", "status_reason = %s", "updated_at = now()"]
         # A reason with no kind is cleaned when a person reads it: the kind of an earlier change must not stay.
         fields["reason_kind"] = fields.get("reason_kind") or None
+        # Likewise the author: a later change with none is Muxxy's own.
+        fields["reason_author"] = fields.get("reason_author") or None
         fields["reason_facts"] = (
             Jsonb(fields["reason_facts"]) if fields.get("reason_kind") and fields.get("reason_facts") else None
         )
@@ -457,7 +459,7 @@ def request_cancel(conn: psycopg.Connection, task_id: str, reason: str) -> tuple
         if status in TERMINAL:
             raise TaskError(f"the task is already {status}. Reload the page to see it")
         if status in {"queued", "blocked", "ready", "review_unresolved"}:
-            return set_status(conn, task_id, "canceled", reason)
+            return set_status(conn, task_id, "canceled", reason, reason_author="person")
         cur.execute(
             f"UPDATE tasks.task SET cancel_requested = true, updated_at = now() WHERE id = %s RETURNING {COLUMNS}",
             (task_id,),
@@ -491,7 +493,9 @@ def _jsonable(row: dict) -> dict:
     if "status_reason" in row:
         # What a person reads for the task's last status change: its kind's sentence at every voice, or the
         # reason cleaned (said.py `served`).
-        row["said"] = said.served(row["status_reason"], row.get("reason_kind"), row.get("reason_facts"))
+        row["said"] = said.served(
+            row["status_reason"], row.get("reason_kind"), row.get("reason_facts"), raw_by=row.get("reason_author")
+        )
         said.link_pull(row["said"], row.get("pr_url"))
     if "status" in row:
         # Whether the task has ended, decided here so a page never reads it from the raw status.
@@ -588,7 +592,7 @@ def requeue(
         if complexity:
             what += " with a stronger model"
         cur.execute(
-            "UPDATE tasks.task SET status = 'queued', status_reason = %s, reason_kind = NULL, reason_facts = NULL, resume = %s, resume_by = 'operator', "
+            "UPDATE tasks.task SET status = 'queued', status_reason = %s, reason_kind = NULL, reason_facts = NULL, reason_author = NULL, resume = %s, resume_by = 'operator', "
             "retries = retries + 1, person_retries = person_retries + 1, stopped_by_switch = false, "
             "cancel_requested = false, waiting_on = NULL, max_usd = coalesce(%s, max_usd), updated_at = now(), "
             "status_changed_at = now(), spent_carried_usd = 0, drives = 0, restart_retries = 0, security_fixes = 0, security_fix_subject = NULL, complexity = coalesce(%s, complexity) "
@@ -648,7 +652,7 @@ def drive(
         # A retried task resumes at its pull request when it has one, and starts over when it has none.
         resume = action if action != "retry" else ("review" if row["pr_url"] else None)
         cur.execute(
-            "UPDATE tasks.task SET status = 'queued', status_reason = %s, reason_kind = NULL, reason_facts = NULL, resume = %s, resume_by = 'supervisor', "
+            "UPDATE tasks.task SET status = 'queued', status_reason = %s, reason_kind = NULL, reason_facts = NULL, reason_author = NULL, resume = %s, resume_by = 'supervisor', "
             "retries = retries + 1, "
             "drives = CASE WHEN %s THEN 0 ELSE drives + %s END, "
             "restart_retries = CASE WHEN %s THEN 0 ELSE restart_retries + %s END, cancel_requested = false, waiting_on = NULL, "
@@ -713,7 +717,7 @@ def recover(conn: psycopg.Connection, task_id: str, why: str, spent_usd: Decimal
             reason = f"{why}, so the Task Manager sent it back to the queue (recovery {row['recoveries'] + 1})"
         recovered = 1 if status == "queued" else 0
         cur.execute(
-            "UPDATE tasks.task SET status = %s, status_reason = %s, reason_kind = NULL, reason_facts = NULL, resume = %s, resume_by = NULL, "
+            "UPDATE tasks.task SET status = %s, status_reason = %s, reason_kind = NULL, reason_facts = NULL, reason_author = NULL, resume = %s, resume_by = NULL, "
             "waiting_on = NULL, "
             "retries = retries + %s, recoveries = recoveries + %s, spent_carried_usd = %s, "
             "cancel_requested = false, updated_at = now(), status_changed_at = now() "

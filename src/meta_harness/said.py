@@ -1073,11 +1073,22 @@ def brief(
     return _tone(_sentence(_words(text, WORDS[chosen["detail"]])), chosen["tone"])
 
 
+# Who wrote a served text's raw (the `raw_by` field): Muxxy, an outside system whose error it is, or a person.
+# A record with no mark is read as Muxxy's, which is how it was served before the mark.
+RAW_BY = ("muxxy", "outside", "person")
+
+
+def _author(raw_by: str | None) -> str:
+    """The mark for who wrote a raw: a name `RAW_BY` lacks, or none, is Muxxy."""
+    return raw_by if raw_by in RAW_BY else "muxxy"
+
+
 def served(
     raw: str | None,
     kind: str | None = None,
     facts: dict[str, Any] | None = None,
     autonomy: str | None = None,
+    raw_by: str | None = None,
 ) -> dict[str, Any]:
     """What the task read and a status event carry, so the console draws the server's words at its reader's tone
     and detail: the words at the default setting, `wordings` at every setting by "tone.detail", the kind, and the
@@ -1085,7 +1096,10 @@ def served(
 
     autonomy: the goal's. At Assertive and YOLO (`BRIEF_AT`) the owner asked not to be asked, so the words are one
     sentence (`brief`), and `details` holds the sentences served at the other levels, the cause, for a page to
-    show under Details beside the raw reason. At Chill, Standard or none, it is what it was before autonomy."""
+    show under Details beside the raw reason. At Chill, Standard or none, it is what it was before autonomy.
+
+    raw_by: who wrote the raw, one of `RAW_BY`, so a page hides Muxxy's own reason under Details and shows an
+    outside system's error or a person's words. None is Muxxy."""
     every = {
         f"{tone}.{detail}": say(raw, {"tone": tone, "detail": detail}, kind, facts).text
         for tone in voice_settings.TONES
@@ -1095,6 +1109,7 @@ def served(
     out: dict[str, Any] = {
         "text": text,
         "raw": (raw or "").strip(),
+        "raw_by": _author(raw_by),
         "kind": kind if kind in _KNOWN else None,
         "wordings": every,
         # When what the sentence says happens next is due, for a page to show in the reader's own time.
@@ -1158,20 +1173,29 @@ def held_text(hold: str, voice: dict[str, Any] | None = None) -> str:
     return _tone(text, voice_settings.of({"voice": voice or {}})["tone"])
 
 
-def held_served(raw: str | None, hold: str) -> dict[str, Any] | None:
+def held_served(raw: str | None, hold: str, raw_by: str | None = None) -> dict[str, Any] | None:
     """What an issue's card draws for its hold, in `served`'s shape: the hold's sentence at every voice, and the
-    recorded reason whole as `raw`. A hold `HELD` does not know is the reason cleaned. None when nothing holds it."""
+    recorded reason whole as `raw`, marked by `raw_by` (Muxxy's when none). A hold `HELD` does not know is the reason
+    cleaned. None when nothing holds it."""
     raw = (raw or "").strip()
     if not raw:
         return None
     if hold not in HELD:
-        return {**served(raw), "kind": None}
+        return {**served(raw, raw_by=raw_by), "kind": None}
     every = {
         f"{tone}.{detail}": held_text(hold, {"tone": tone, "detail": detail})
         for tone in voice_settings.TONES
         for detail in voice_settings.DETAILS
     }
-    return {"text": held_text(hold), "raw": raw, "kind": f"held_{hold}", "wordings": every, "until": None, "refs": []}
+    return {
+        "text": held_text(hold),
+        "raw": raw,
+        "raw_by": _author(raw_by),
+        "kind": f"held_{hold}",
+        "wordings": every,
+        "until": None,
+        "refs": [],
+    }
 
 
 # Why the scheduler holds a queued task (scheduler/holds.py kinds), and what a queued task nothing holds waits
@@ -1224,7 +1248,11 @@ def waits_kind(kind: str, detail: dict[str, Any] | None = None, restarting: bool
 
 
 def waits_served(
-    raw: str | None, kind: str, detail: dict[str, Any] | None = None, restarting: bool = False
+    raw: str | None,
+    kind: str,
+    detail: dict[str, Any] | None = None,
+    restarting: bool = False,
+    raw_by: str | None = None,
 ) -> dict[str, Any]:
     """What a page draws for a queued task's wait, in `served`'s shape with `short` beside it: the sentence for its
     kind at every voice, and the scheduler's reason whole as `raw`. A kind `WAITS` lacks is the reason cleaned."""
@@ -1232,7 +1260,7 @@ def waits_served(
     name = waits_kind(kind, detail, restarting)
     known = WAITS.get(name)
     if known is None:
-        return {**served(raw), "kind": None, "short": "waiting"}
+        return {**served(raw, raw_by=raw_by), "kind": None, "short": "waiting"}
     status = str((detail or {}).get("status") or "not active")
 
     def text(tone: str) -> str:
@@ -1243,6 +1271,7 @@ def waits_served(
     return {
         "text": text(voice_settings.of({"voice": {}})["tone"]),
         "raw": raw,
+        "raw_by": _author(raw_by),
         "kind": f"waits_{name}",
         "wordings": every,
         "until": None,
@@ -1291,6 +1320,7 @@ def updates_served(facts: dict[str, Any] | None = None) -> dict[str, dict[str, A
         name: {
             "text": text(kind, default),
             "raw": "",
+            "raw_by": "muxxy",
             "kind": f"updates_{name}",
             "wordings": {
                 f"{tone}.{detail}": text(kind, tone)
@@ -1308,12 +1338,13 @@ def updates_served(facts: dict[str, Any] | None = None) -> dict[str, dict[str, A
 NOT_PLAIN = "What I wrote here did not come out in plain words, so I left it out."
 
 
-def fixed(text: str, raw: str | None = "", kind: str | None = None) -> dict[str, Any]:
+def fixed(text: str, raw: str | None = "", kind: str | None = None, raw_by: str | None = None) -> dict[str, Any]:
     """A sentence this code wrote whole, in the shape `served` gives: the same words at every detail, each tone's
-    contractions, and what the record holds in `raw` for a page to show under Details."""
+    contractions, and what the record holds in `raw` for a page to show under Details, marked by `raw_by`."""
     return {
         "text": text,
         "raw": (raw or "").strip(),
+        "raw_by": _author(raw_by),
         "kind": kind,
         "wordings": {
             f"{tone}.{detail}": _tone(text, tone) for tone in voice_settings.TONES for detail in voice_settings.DETAILS
