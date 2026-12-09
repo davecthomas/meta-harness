@@ -1387,7 +1387,7 @@ operator. With `close_issues`, Muxxy also closes issues the goal created, except
 still open, a stopped running task's included. `POST /v1/goals/{id}/close-left-open` and the list beside it
 (`left-open`) keep to the same rule: such an issue stays open until the sweep records its pull request's end.
 
-A person can delete their canceled goals (`DELETE /v1/goals?status=canceled`, `planner/goal_cleanup.py`). Each one
+A person can delete their canceled goals (`DELETE /v1/goals` with `{goal_ids}` deletes only their canceled goals and answers `{deleted, left}`, `planner/goal_cleanup.py`). Each one
 gets a `deleted_at`, and the goal lists a person reads leave it out (`store.page_goals`, `store.search_goals`). The
 planner's own passes still read it, so its spend still counts on Performance. The console's Undo calls
 `POST /v1/goals/restore`. The left pane reads open goals and the 20 newest past goals apart, with the count of all
@@ -1745,6 +1745,11 @@ All runs in a workflow, including reviews and fixes, share the task's limit. Eac
   earlier spending that was subtracted. If it's too little, the task holds again. A hold for the goal's budget checks
   that budget every five minutes, or at once after a resume. After 24 hours without enough budget, the hold ends. Once
   a hold ends without enough budget, that workflow never holds again.
+- **Messages to a run:** `POST /v1/tasks/{id}/messages` takes `next_turn`, `after_stop` and `stop` only while an agent
+  run is in progress: a `run_prompt` with no `attempt_finished` after it for the same run (`tasks/steering.py`). A
+  running task between runs, such as one waiting for checks, a review or a merge, gets a 422 that says what it waits
+  for. `pause`, `resume` and `choose` do not need a run. A message that lands as a run ends is still dropped, with a
+  log line in the workflow.
 
 ### Publishing
 
