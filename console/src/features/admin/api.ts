@@ -1,4 +1,5 @@
 import { call, query } from "../../client";
+import type { SizeMark } from "../performance/api";
 
 // One log entry, as the Logs page shows it, with the whole Cloud Logging entry.
 export interface LogEntry {
@@ -174,6 +175,8 @@ export interface HarnessCompare {
   users: number;
   harnesses: HarnessCost[];
   cloud_connected: boolean;
+  // The changes of the VM's size in these days, which the running total draws as lines.
+  marks?: SizeMark[];
 }
 
 // The admin feature's calls; src/api.ts spreads them into `api`.

@@ -3,6 +3,9 @@
     GET  /v1/costs            costs over time: buckets, a series per value of a dimension, totals and the trend
     GET  /v1/costs/harnesses  the same work's cost on other coding harnesses (admins, compare.py)
     POST /v1/costs/harvest    harvest every source now (admins)
+    POST /v1/costs/sizes      record a change of the VM's size from before the planner recorded it (admins)
+
+Each answer with days carries `marks`: the changes of the VM's size in them, for the charts' lines (machine.py).
 
 A cost row is recorded by task, so the task's own facts that change after it spent, its issue's labels and
 its pull request's outcome, are not on the row: the planner gives them when costs are asked for (the facts
@@ -33,9 +36,10 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any, Callable
 
 from fastapi import Depends, FastAPI, Query
+from pydantic import BaseModel
 
 from meta_harness import db, fallback
-from meta_harness.costs import cloud_source, compare, model_source, run_usage, series, store
+from meta_harness.costs import cloud_source, compare, machine, model_source, run_usage, series, store
 from meta_harness.work import Work
 from meta_harness import environment
 
@@ -208,6 +212,22 @@ def by_fact(rows: list[tuple[date, str, Any]], facts: dict[str, dict], name: str
     return found
 
 
+class SizeChange(BaseModel):
+    """A change of the VM's size an admin records: when it took effect, the size after and the size before."""
+
+    changed_at: datetime
+    machine_type: str
+    slots: int | None = None
+    from_machine_type: str
+    from_slots: int | None = None
+
+
+def record_size(events: Any) -> None:
+    """Records the VM's size as the planner starts, when it differs from the last recorded (machine.py)."""
+    with Work.for_deployment("the VM's size").run(), db.session(autocommit=True) as conn:
+        machine.record(conn, events, datetime.now(UTC))
+
+
 def _reading(is_admin: bool) -> AbstractContextManager[Any]:
     """An admin's costs are every goal's, read as the deployment past each user's row rules (row_rules.py);
     anyone else's are read as themselves."""
@@ -242,6 +262,34 @@ def register(
                 f"{who} is not an admin, and only an admin may refresh the costs. Ask an admin to do it"
             )
         return {"harvested": harvest_now(force=True)}
+
+    @app.post("/v1/costs/sizes")
+    def add_size(body: SizeChange, who: str = Depends(operator), is_admin: bool = Depends(admin)) -> dict:
+        """Records a change of the VM's size that took effect before the planner recorded sizes, as Google
+        Cloud's audit log shows it, so the cost charts draw its line. Returns the change as a chart's mark."""
+        if not is_admin:
+            raise inbound.NotAllowed(
+                f"{who} is not an admin, and only an admin may record a change of the VM's size. Ask an admin"
+            )
+        at = body.changed_at if body.changed_at.tzinfo else body.changed_at.replace(tzinfo=UTC)
+        if at > datetime.now(UTC):
+            raise errors.YoursToFix(
+                "changed_at is in the future.", "Give the time the VM took its new size, from Google Cloud's audit log"
+            )
+        sizes = [
+            machine.Size(body.machine_type.strip(), body.slots),
+            machine.Size(body.from_machine_type.strip(), body.from_slots),
+        ]
+        if not all(machine.MACHINE_TYPE.fullmatch(size.machine_type) for size in sizes):
+            raise errors.YoursToFix(
+                "a machine type is a Compute Engine name, such as e2-highmem-16.", "Give the names the audit log shows"
+            )
+        if any(size.slots is not None and size.slots < 1 for size in sizes):
+            raise errors.YoursToFix("slots is a positive whole number.", "Give the run slots each size had")
+        with Work.for_deployment("an admin's record of the VM's size").run(), db.session(autocommit=True) as conn:
+            recorded = machine.add(conn, events, sizes[0], at, sizes[1], who)
+            found = machine.marks(conn, at.date(), at.date())
+        return {"recorded": recorded, "marks": found}
 
     @app.get("/v1/costs/goals")
     def goal_costs(
@@ -362,6 +410,7 @@ def register(
             # cloud cost still went to the tasks delivered that day.
             in_view = store.tasks(conn, first, last, {k: v for k, v in filters.items() if k not in ("source", "kind")})
             described = sources(conn) if is_admin else {"model": sources(conn)["model"]}
+            marks = machine.marks(conn, first, last)
         # Within the source and operator in view, never narrowed by their own filter, as the others are.
         choices["label"] = sorted({name for fact in spent for name in fact.get("labels") or []})
         choices["outcome"] = [o for o in OUTCOMES if any(fact.get("outcome") == o for fact in spent)]
@@ -404,6 +453,7 @@ def register(
             "choices": choices,
             "sources": described,
             "scope": "all" if is_admin else "own",
+            "marks": marks,
         }
 
     return harvest_turn
