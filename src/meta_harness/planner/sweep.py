@@ -55,6 +55,11 @@ A met goal moves to `met` and the planner emits `goal_met`. Only an `active`
 goal is checked, so a paused goal, and one saved without starting, is left
 alone.
 
+A goal with a label watch (watch.py) is swept without reading its label: it
+takes in the issues the watch added to it, as issues added by ref are taken
+in. It is never met while it watches. Once it stops watching it is met when
+its work ends, with no look at its label.
+
 A goal with a budget then has its spend looked at (budget_api.check): the
 spend is saved on the goal, `goal_budget_reached` is recorded the first time
 it reaches the budget, and a `block` goal moves to `budget_exhausted` at its
@@ -103,6 +108,7 @@ from meta_harness.planner import (
     store,
     tracker_progress,
     tracker_replies,
+    watch,
 )
 from meta_harness.planner.tracker import Issue, Tracker, outside_author, task_text
 from meta_harness import code_hosts
@@ -189,7 +195,9 @@ async def sweep_goal(
             # A goal with no label lists none by label: listing with no label would list every open issue in
             # the repo. It takes the issues an operator added by ref, and those assigned to the meta-harness
             # in the tracker when the goal asked for them.
-            issues = await tracker.list_open(repo, goal["label"]) if goal["label"] else []
+            # A goal with a watch lists none by label either: the watch adds its label's issues to it.
+            by_label = goal["label"] and not goal.get("watch")
+            issues = await tracker.list_open(repo, goal["label"]) if by_label else []
             issues = await epics.without([*issues, *await tracker.list_assigned(repo)])
         except TrackerError as err:
             result.errors.append(f"{repo}: {err}")
@@ -361,9 +369,14 @@ async def _note_set_aside(goal: dict, tasks: TaskClient, events: Events, result:
 
 
 async def _complete_if_met(goal: dict, tracker: Tracker, tasks: TaskClient, events: Events, result: SweepResult):
-    """Move an active goal to met once every issue it holds is closed and none of its tasks has work left."""
+    """Move an active goal to met once every issue it holds is closed and none of its tasks has work left. A
+    goal that watches its label is never met while it watches. One that stopped watching before any issue came
+    holds none, and is met once none of its tasks has work left: no issue will ever come to it."""
+    if watch.watching(goal):
+        return
     links = await asyncio.to_thread(_links, goal["id"])
-    if goal["status"] != "active" or not issues_done(links, goal):
+    stopped_empty = bool(goal.get("watch")) and not links
+    if goal["status"] != "active" or not (stopped_empty or issues_done(links, goal)):
         return
     left = {link["task_id"] for link in links if link.get("set_aside") and link.get("task_id")}
     try:
@@ -374,8 +387,9 @@ async def _complete_if_met(goal: dict, tracker: Tracker, tasks: TaskClient, even
     if any(task["id"] not in left or task["status"] not in aside.STOPPED for task in unfinished):
         return
     # The label may have picked up an issue since the sweep listed it: look once more before closing the goal.
+    # A goal that stopped watching ends with what it holds.
     by_ref = {link["ref"]: link for link in links}
-    for repo in goal["repos"] if goal["label"] else []:
+    for repo in goal["repos"] if goal["label"] and not goal.get("watch") else []:
         try:
             issues = await epics.without(await goal_tracker(tracker, goal).list_open(repo, goal["label"]))
         except TrackerError as err:
@@ -404,6 +418,8 @@ async def _complete_if_met(goal: dict, tracker: Tracker, tasks: TaskClient, even
         tags={"goal_id": goal["id"]},
     )
     reason = "every issue it holds is closed and none of its tasks has work left"
+    if stopped_empty:
+        reason = "it stopped watching its label before any issue came"
     if count := sum(1 for link in links if link.get("set_aside")):
         reason = f"it finished what it could and set {count} issue{'s' if count != 1 else ''} aside"
     events.emit(

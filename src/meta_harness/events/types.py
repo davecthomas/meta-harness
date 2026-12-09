@@ -1034,6 +1034,15 @@ REGISTRY: list[EventType] = [
         ),
     ),
     EventType("goal_met", 1, _object({"goal_id": {"type": "string"}, "reason": {"type": "string"}}, ["goal_id"])),
+    # A person turned a goal's label watch off (on false) or on again (planner/watch.py). by: who.
+    EventType(
+        "goal_watch_set",
+        1,
+        _object(
+            {"goal_id": {"type": "string"}, "on": {"type": "boolean"}, "by": {"type": "string"}},
+            ["goal_id", "on", "by"],
+        ),
+    ),
     # The console's users: an admin invited one, changed a role, or ended one's access
     EventType(
         "user_invited",
@@ -1761,6 +1770,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "goal_similarity_judged": (),
     "goal_titled": ("goal",),
     "goal_update_written": ("goal",),
+    "goal_watch_set": ("goal",),
     "guardrail_blocked": (),
     "health_goal_started": ("health", "needs"),
     "health_issue_filed": ("health", "needs"),
