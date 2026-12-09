@@ -1349,6 +1349,8 @@ def run_body(request: HarnessRequest, grant_key: str, guidance: str = "") -> dic
         },
         # The grant decides the engine, the model and the spend limit. The harness server sees only the key.
         "grant_key": grant_key,
+        # The candidate model's output limit from config/models.json.
+        "max_output_tokens": routing.output_limit(request.candidate.model),
     }
     if request.thinking:
         body["thinking"] = request.thinking
