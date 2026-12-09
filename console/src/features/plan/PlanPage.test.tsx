@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Goal, GoalPlan as Plan, PlanAsk } from "../../api";
 import { theme } from "../../theme";
+import { saysOnce } from "../../saysOnce";
 import { DecisionBar, Glance, History, ReviewPart, OpenQuestions, SHOWN_BEFORE_COUNTING, WhatChanged } from "./PlanPage";
 
 afterEach(() => {
@@ -442,4 +443,20 @@ test("a yolo plan that holds nothing for its owner draws no decision box, and on
   forgetNeeds();
   shown(<PlanBody goal={goal} onApproved={() => undefined} onChanged={() => undefined} />);
   expect((await screen.findByTestId("plan-decision-says")).textContent).toContain("only you can raise it");
+});
+
+test("a decision box whose ask already says nothing needs you does not say it again", () => {
+  const decision: PlanAsk = { state: "improving", says: "Nothing needs you while a second model checks the plan.", buttons: [], link: { action: "approve_plan", label: "Approve now" } };
+  shown(<DecisionBar decision={decision} busy={false} onAct={() => undefined} />);
+  const bar = screen.getByTestId("plan-decision");
+  saysOnce(bar, { facts: [/nothing (else )?needs you/i] });
+  expect(within(bar).getByTestId("plan-decision-waits").textContent).toBe("Approve now skips the rest of the check.");
+});
+
+test("the decision boxes the page draws say each fact once", () => {
+  for (const decision of [READY, { state: "improving", says: "The planner is revising the plan.", buttons: [] } as PlanAsk]) {
+    const { container, unmount } = shown(<DecisionBar decision={decision} busy={false} onAct={() => undefined} />);
+    saysOnce(container);
+    unmount();
+  }
 });
