@@ -1210,6 +1210,11 @@ it, as it does for issues added by key. Once the goal stops watching, it is met 
 stopped before any issue came is met once none of its tasks has work left. The pass that
 adds each new labeled issue (step 2 of the spec) is not built yet.
 
+A sweep of a watching goal reads from the tracker only the issues that are open or whose task has not ended
+(`sweep._record_closed`), so the sweep does not grow with the goal. The hourly follow-up
+(`sweep.follow_up_goal`) covers an active watching goal too, and refreshes the title and labels of each closed
+issue whose task ended, as it does for a met goal's issues.
+
 A saved change then revises the plan (`planner/goal_changes_apply.py`), by the goal's state. A planning goal with no
 run drafting starts a revising run now, with the change as its note. One with a run drafting starts none, and the
 change waits for that run's plan. An `active` or `stalled` goal does what Plan again with a note does: it goes back to

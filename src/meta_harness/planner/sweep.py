@@ -71,6 +71,9 @@ The planner runs a sweep on every active goal every MH_PLANNER_SWEEP_SECONDS,
 and right after a goal first starts: when it is created, or on its first
 resume when it was saved without starting. Webhooks make it immediate later.
 
+A watching goal's sweep reads from the tracker only the issues that are open or whose task has not ended. Its
+follow-up refreshes the closed issues whose task ended, and does no more.
+
 A goal no sweep covers any more, met, canceled, paused or stalled, is
 followed up every FOLLOW_UP_SECONDS instead (follow_up_goal): the title and
 labels of each issue it holds that has a task are refreshed, and its canceled
@@ -210,7 +213,7 @@ async def sweep_goal(
     await _take_in_added(goal, seen, tracker, tasks, events, result, sizer)
     await _watch_pull_requests(goal, tasks, events, host or code_hosts.of(), result)
     await _watch_canceled_pull_requests(goal, tasks, events, host or code_hosts.of(), result)
-    await _record_closed(goal, seen, tracker, events, result)
+    await _record_closed(goal, seen, tracker, events, result, tasks)
     await _cancel_for_closed_issues(goal, tasks, result)
     await _release_unblocked(goal, tracker, tasks, events, result)
     # Before the replies: an issue held for a person is told the step there.
@@ -226,7 +229,7 @@ async def sweep_goal(
     if result.told or replaced:
         # Telling a tracker done is what closed those issues, so their closing is recorded now, not a sweep
         # later: a goal whose last task just merged is met in this sweep.
-        await _record_closed(goal, seen - set(result.told) - set(replaced), tracker, events, result)
+        await _record_closed(goal, seen - set(result.told) - set(replaced), tracker, events, result, tasks)
     await _note_set_aside(goal, tasks, events, result)
     # A goal with an issue its plan has not decided on yet is not met: the plan decides on it first.
     if not result.errors and not result.unplanned:
@@ -248,6 +251,10 @@ async def follow_up_goal(
     work.current().acting(goal.get("acts_as")).begin()
     tracker = goal_tracker(tracker, goal)
     result = SweepResult(goal["id"])
+    if watch.watching(goal):
+        # Its sweep reads the issues that are open or whose task has not ended: this reads the rest.
+        await _follow_up_ended(goal, tracker, tasks, result)
+        return result
     for link in await asyncio.to_thread(_links, goal["id"]):
         if not link["task_id"]:
             continue
@@ -948,12 +955,50 @@ async def _size(
     return sized.size, record
 
 
-async def _record_closed(goal: dict, seen: set[str], tracker: Tracker, events: Events, result: SweepResult) -> None:
+async def _unended_task_ids(goal: dict, tasks: TaskClient, result: SweepResult) -> set[str] | None:
+    """The ids of the goal's tasks that have not ended, or None when they could not be read."""
+    try:
+        found = await asyncio.to_thread(tasks.list, UNFINISHED_TASK_STATUSES, goal["id"], None)
+    except TaskApiError as err:
+        result.errors.append(f"{goal['id']}: {err}")
+        return None
+    return {task["id"] for task in found}
+
+
+def _ended_and_closed(link: dict, unended: set[str]) -> bool:
+    """Whether a link is a closed issue whose task has ended: nothing in it changes but its labels."""
+    return link["state"] != "open" and bool(link["task_id"]) and link["task_id"] not in unended
+
+
+async def _follow_up_ended(goal: dict, tracker: Tracker, tasks: TaskClient, result: SweepResult) -> None:
+    """Refresh the title and labels of each closed issue of a watching goal whose task ended, which its sweep
+    leaves unread so that the sweep does not grow with the goal."""
+    unended = await _unended_task_ids(goal, tasks, result)
+    if unended is None:
+        return
+    for link in await asyncio.to_thread(_links, goal["id"]):
+        if not _ended_and_closed(link, unended):
+            continue
+        try:
+            issue = await tracker.read(link["ref"])
+        except (TrackerError, ValueError) as err:
+            result.errors.append(f"{link['ref']}: {err}")
+            continue
+        await _refresh(link, issue)
+
+
+async def _record_closed(
+    goal: dict, seen: set[str], tracker: Tracker, events: Events, result: SweepResult, tasks: TaskClient
+) -> None:
     """Record each held issue the label's listing left out that has closed, and refresh the title and labels
     of every one the listing left out: one taken in already, one closed, one an operator added by ref. Costs by
-    label read them (cost_facts.py), so a relabel shows even after the issue was taken in or closed."""
+    label read them (cost_facts.py), so a relabel shows even after the issue was taken in or closed. A
+    watching goal's sweep leaves out the closed issues whose task ended: the follow-up refreshes those."""
+    unended = await _unended_task_ids(goal, tasks, result) if watch.watching(goal) else None
     for link in await asyncio.to_thread(_links, goal["id"]):
         if link["ref"] in seen or (link["state"] != "open" and not link["task_id"]):
+            continue
+        if unended is not None and _ended_and_closed(link, unended):
             continue
         try:
             issue = await tracker.read(link["ref"])
@@ -1340,9 +1385,11 @@ def active_goals() -> list[dict]:
 
 
 def followed_up_goals() -> list[dict]:
-    """The goals a follow-up covers: those no timed sweep does."""
+    """The goals a follow-up covers: those no timed sweep does, and the watching ones, whose sweep leaves out
+    the closed issues whose task ended."""
     with db.session(autocommit=True) as conn:
-        return store.list_goals(conn, FOLLOWED_UP_STATUSES)
+        watching = [g for g in store.list_goals(conn, ["active", "budget_exhausted"]) if watch.watching(g)]
+        return [*store.list_goals(conn, FOLLOWED_UP_STATUSES), *watching]
 
 
 def swept_goals() -> list[dict]:
