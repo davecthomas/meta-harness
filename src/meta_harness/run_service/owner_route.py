@@ -1,6 +1,6 @@
 """Routes a task on its goal's owner's own keys, through the HTTP Gateway's classify-only `POST /v1/route`.
 
-The router's classifiers (OpenAI Decisions, then Jev, then Claude Haiku) are model calls, so they are billed
+The router's classifiers (OpenAI Decisions, then Gemini Decisions, then Claude Haiku) are model calls, so they are billed
 like any other: to the user whose goal the task is for. The worker holds no user's key, so it sends the
 router document to the gateway with the owner's model profile, and the gateway runs the classifiers on that
 profile's keys, TypeSafe's for Jev included (ai-api-unified-http 1.37.0, ai-api-unified 3.45.0). A

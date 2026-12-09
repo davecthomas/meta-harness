@@ -2,7 +2,9 @@
 (docs/technical-design.md). The router itself, and its fallbacks, are ai-api-unified's."""
 
 import asyncio
+import json
 from decimal import Decimal
+from pathlib import Path
 from types import SimpleNamespace
 
 from ai_api_unified.routing.route_decision import AIRouteDecision
@@ -10,6 +12,8 @@ from temporalio.testing import ActivityEnvironment
 
 from meta_harness.run_service import activities, routing, task_activities
 from meta_harness.run_service.shared import Candidate, RouteRecord, RouteRequest, RouteResult
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 class Router:
@@ -65,3 +69,18 @@ def test_a_route_from_before_the_field_reads_back_with_no_classifier():
         classifier_usd="0", config_id=None,
     )  # fmt: skip
     assert route.classifier is None
+
+
+def test_the_shipped_router_falls_back_to_gemini_decisions_then_claude_and_builds_with_no_key(monkeypatch):
+    for name in ("GOOGLE_GEMINI_API_KEY", "GOOGLE_API_KEY", "TYPESAFE_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    document = json.loads((ROOT / "config" / "models.json").read_text())["router"]
+
+    router = routing._versioned_router(-1, json.dumps(document, sort_keys=True))
+
+    classifier = router.config.classifier
+    assert classifier.engine == "openai-decisions"
+    assert [(f.engine, f.model) for f in classifier.fallbacks] == [
+        ("google-gemini-decisions", "gemini-decision-1"),
+        ("claude", "claude-haiku-5-5"),
+    ], "each fallback is on its own provider, so one provider's outage leaves the next to answer"
