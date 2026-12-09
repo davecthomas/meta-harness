@@ -81,7 +81,7 @@ def test_an_issue_link_names_the_issue_its_key_does(typed, scheme, ref):
             "VL-12 is on other.atlassian.net, not this goal's Jira site",
         ),
         ("https://github.com/o/b/pull/12", "github", "o/b#12 is a pull request, not an issue"),
-        ("https://github.com/o/b/issues/12", "jira", "o/b#12 is a github issue"),
+        ("https://github.com/o/b/issues/12", "jira", "o/b#12 is a GitHub issue"),
     ],
 )
 def test_a_link_that_is_not_this_goals_issue_is_refused_with_why(typed, scheme, why):

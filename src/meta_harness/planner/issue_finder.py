@@ -96,7 +96,11 @@ def ref_of(key: str, scheme: str, repos: list[str], project: str, site: str = ""
     number = NUMBER.match(typed)
     if link := _link(typed):
         if link.scheme != scheme:
-            raise ValueError(f"{link.key} is a {link.scheme} issue, not one of this goal's {scheme} issues")
+            title = {"github": "GitHub", "jira": "Jira"}
+            raise ValueError(
+                f"{link.key} is a {title.get(link.scheme, link.scheme)} issue, "
+                f"and this goal's issues are in {title.get(scheme, scheme)}"
+            )
         if link.pull:
             raise ValueError(f"{link.key} is a pull request, not an issue")
         if scheme == "jira":
