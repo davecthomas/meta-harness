@@ -1,5 +1,5 @@
 import { IssueLink } from "../../components/ui";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Alert, Anchor, Button, Group, Paper, Stack, Text, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronRight } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
@@ -8,7 +8,7 @@ import { Said } from "../../components/Said";
 import { errorText, ReadFailed } from "../../components/ReadFailed";
 import { reloadNeeds } from "../overview/needsYou";
 import type { LeftOut } from "./api";
-import { goalChanged } from "./goalSync";
+import { goalChanged, useGoalChanged } from "./goalSync";
 import { NeedButton } from "./needActions";
 
 // A planner's reason as a sentence of its own.
@@ -69,7 +69,11 @@ export function SetAsideIssues({ goalId, issues, ended, onChanged }: { goalId: s
   const [left, setLeft] = useState<LeftOut | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
-  // Read again when the goal's issues or status change: its page reads those on every change to the goal.
+  // Read again when the goal changes, and when what its issues say does. The page reads its issues again every
+  // few seconds and hands down a new list each time, so the list itself says nothing: what it holds does.
+  const [changes, setChanges] = useState(0);
+  useGoalChanged(goalId, () => setChanges((n) => n + 1));
+  const said = useMemo(() => JSON.stringify(issues), [issues]);
   useEffect(() => {
     let current = true;
     api.leftOut(goalId).then(
@@ -77,7 +81,7 @@ export function SetAsideIssues({ goalId, issues, ended, onChanged }: { goalId: s
       (err) => { if (current) setFailed(errorText(err)); },
     );
     return () => { current = false; };
-  }, [goalId, issues, ended]);
+  }, [goalId, said, ended, changes]);
   const plan = left?.plan ?? [];
   const bases = left?.bases ?? [];
   const count = aside.length + plan.length + bases.length;
