@@ -18,6 +18,9 @@ class Events:
     def emit(self, event_type, payload=None, **fields):
         return str(uuid.uuid4())
 
+    def read(self, *args, **filters):
+        return {"events": []}
+
 
 @pytest.fixture(scope="module", autouse=True)
 def migrated():

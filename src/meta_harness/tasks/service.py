@@ -39,6 +39,7 @@ from meta_harness.tasks import (
     questions,
     reviewers,
     reviews,
+    run_times,
     spend,
     steering,
     store,
@@ -493,7 +494,9 @@ def create_app(
             standings = standing.for_tasks(
                 conn, [t["id"] for t in tasks if t["status"] != "closed"], {k: v for k, v in level.items() if v}
             )
+            ran = run_times.for_tasks(events, [t["id"] for t in tasks])
             for task in tasks:
+                task.update(ran[task["id"]])
                 task["held"] = held.get(task["id"])
                 task["starts"] = _starts(task)
                 _at_level(task, level[task["id"]])
