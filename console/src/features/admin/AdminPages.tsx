@@ -5,6 +5,7 @@ import { api, type MhEvent } from "../../api";
 import { DataTable, ErrorAlert, Facts, PageHeader, when, usePageTitle } from "../../components/ui";
 import { Details } from "../../components/Said";
 import { errorText } from "../../components/ReadFailed";
+import { notMoved } from "../../client";
 
 const REPO_URL = "https://github.com/davecthomas/meta-harness";
 
@@ -41,7 +42,7 @@ export function AuditPage() {
   const [events, setEvents] = useState<MhEvent[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    api.recentEvents(AUDITED, 200).then((found) => setEvents([...found].reverse()), (err) => setError(errorText(err)));
+    notMoved(api.recentEvents(AUDITED, 200)).then((found) => setEvents([...found].reverse()), (err) => setError(errorText(err)));
   }, []);
   return (
     <>

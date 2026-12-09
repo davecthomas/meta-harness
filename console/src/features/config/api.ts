@@ -1,4 +1,4 @@
-import { call, query } from "../../client";
+import { call, listed, query, read } from "../../client";
 
 export type ConfigKind = "ai_models" | "tiers" | "profiles" | "repos" | "trackers" | "skills" | "planning" | "task_policy" | "system_health" | "other_harnesses" | "machine_prices";
 
@@ -74,7 +74,7 @@ export const configApi = {
   // max_sandboxes: the most sandboxes the deployment's VM holds, the ceiling on max_parallel; null when unset.
   configKinds: () => call<{ kinds: ConfigSummary[]; source: "db" | "file"; max_sandboxes?: number | null }>("/v1/config"),
   configModels: () =>
-    call<{ models: { name: string; engine: string; model: string; status: string }[] }>("/v1/config/models").then((r) => r.models),
+    read<{ name: string; engine: string; model: string; status: string }[]>("/v1/config/models", { on: ["config"] }, (r: unknown) => listed(r, "models")),
   // The harness images the deployment builds, which a profile's image is picked from; default: the image a
   // profile with no image runs. A 422 says why they cannot be listed.
   configImages: () =>

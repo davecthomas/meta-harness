@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, type GitHubConnection, type UserSettings } from "../../api";
 import { errorText } from "../../components/ReadFailed";
 import { keysApi, type ModelKeys } from "../keys/ModelKeys";
+import { notMoved } from "../../client";
 
 export type StepKey = "github" | "key" | "workspace" | "goal";
 export interface SetupStep {
@@ -43,7 +44,7 @@ async function read(): Promise<Setup> {
     keysApi.mine(),
     api.settings(),
     api.trackers(),
-    api.goals([], 0, 1),
+    notMoved(api.goals([], 0, 1)),
   ]);
   const started = (goals.total ?? 0) > 0;
   const asks = trackers.trackers.find((t) => t.configured && !t.built_in && t.goal_settings.some((s) => s.name === "project"));

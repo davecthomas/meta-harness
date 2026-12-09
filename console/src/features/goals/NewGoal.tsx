@@ -58,6 +58,7 @@ import { AUTONOMY, AutonomyPicker, approvesItself, mergesItself, type Autonomy }
 import { sayEach } from "./sayEach";
 import { DescriptionIssues, useDescriptionKeys, type TakenKeys } from "./DescriptionKeys";
 import { keysInText, withoutKeys } from "./findIssues";
+import { notMoved } from "../../client";
 
 // A new goal, one decision at a time (docs/technical-design.md): where the work comes from, where it
 // is, what the goal is made of, and how it runs. Each panel opens once the one before is answered, and folds to
@@ -259,7 +260,7 @@ export function NewGoal() {
     if (!follow) return;
     let stale = false;
     // The pull requests it merged come from its issues; a goal whose issues cannot be read has none to name.
-    Promise.all([api.goal(follow), api.goalIssues(follow).catch(() => [])]).then(
+    Promise.all([notMoved(api.goal(follow)), api.goalIssues(follow).catch(() => [])]).then(
       ([earlier, issues]) => {
         if (stale) return;
         const name = earlier.title || earlier.statement.slice(0, 80);

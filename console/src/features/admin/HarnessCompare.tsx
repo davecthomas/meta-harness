@@ -46,9 +46,7 @@ function formula(h: HarnessCost): string {
 }
 
 export function HarnessCompare({ from, to, withCloud }: { from: string; to: string; withCloud: boolean }) {
-  const { data: found, error } = useData(`costs-harnesses:${from}:${to}:${withCloud ? "all" : "ai"}`, () =>
-    api.costsHarnesses({ from, to, ...(withCloud ? {} : { source: "model" as const }) }),
-  );
+  const { data: found, error } = useData(api.costsHarnesses({ from, to, ...(withCloud ? {} : { source: "model" as const }) }));
   const [params, setParams] = useSearchParams();
   const title = "Muxxy against other coding harnesses";
   const right = <Anchor component={Link} to="/config?kind=other_harnesses" size="sm">Change the harnesses</Anchor>;

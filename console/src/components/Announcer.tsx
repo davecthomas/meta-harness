@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { VisuallyHidden } from "@mantine/core";
-import { api, goalTitle, type Goal, type Task } from "../api";
+import { api, goalTitle } from "../api";
 import { useData } from "../data";
 import { useNeedsYou } from "../features/overview/needsYou";
 import { statusOf } from "../features/tasks/shownStatus";
@@ -38,8 +38,8 @@ export function changes(before: Seen, now: Seen, names: { needs: Map<string, str
 
 export function Announcer() {
   const { items } = useNeedsYou();
-  const tasks = useData<Task[]>("announcer:tasks", () => api.tasks({}, 0, MOST).then((page) => page.items)).data;
-  const goals = useData<Goal[]>("announcer:goals", () => api.goals([], 0, MOST).then((page) => page.items)).data;
+  const tasks = useData(api.tasks({}, 0, MOST)).data?.items ?? null;
+  const goals = useData(api.goals([], 0, MOST)).data?.items ?? null;
   const last = useRef<Seen | null>(null);
   const [said, setSaid] = useState<{ id: number; text: string }[]>([]);
   const count = useRef(0);

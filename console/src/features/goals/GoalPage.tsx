@@ -19,7 +19,7 @@ import { NoSuchRecord, isNotFound } from "../../components/NoSuchRecord";
 import { WaitsFor } from "./WaitsFor";
 import { GoalStanding } from "./GoalStanding";
 import { HealthProblem } from "./HealthProblem";
-import { goalChanged, useGoalChanged, useGoalStream } from "./goalSync";
+import { goalChanged, useGoalChanged } from "./goalSync";
 import { useGoalNeeds } from "../overview/needsYou";
 import { goalBadge } from "../../components/Outside";
 import { SideScroll } from "../../components/SideScroll";
@@ -29,7 +29,7 @@ import { OPEN_SETTINGS, SHOW_ISSUES } from "./PlannerUpdates";
 import { BudgetAlert, ResumeBudget } from "./budget";
 import { DescriptionField, TitleField } from "./GoalFields";
 import { ErrorAlert, PageHeader, StatusBadge, usePageTitle, usePhone } from "../../components/ui";
-import { afterFailedChange } from "../../client";
+import { afterFailedChange, notMoved } from "../../client";
 import { sayEach } from "./sayEach";
 
 // How often an open goal's page rereads its issues.
@@ -159,12 +159,12 @@ export function GoalPage() {
   // quiet: a timed refresh, which rereads the goal and its tasks but not its label's issues on the code host.
   const load = useCallback(async (quiet = false) => {
     try {
-      const g = await api.goal(goalId).catch((err) => {
+      const g = await notMoved(api.goal(goalId)).catch((err) => {
         if (isNotFound(err)) setMissing(true);
         throw err;
       });
       setGoal(g);
-      const page = await api.tasks({ goalId }, 0, 1000);
+      const page = await notMoved(api.tasks({ goalId }, 0, 1000));
       setTasks(Object.fromEntries(page.items.map((t) => [t.id, t])));
       // A refresh that worked ends the note of one that did not: a passing failure leaves no banner behind.
       setError((now) => (now?.startsWith(REFRESH_FAILED) ? null : now));
@@ -193,7 +193,7 @@ export function GoalPage() {
       setStates(read.states_checked_at ? { at: read.states_checked_at, complete: read.states_complete !== false } : null);
       // What each task's runs spent and the goal's total, from the one place that adds it up: the same read
       // as the goal's Spend window, so the board, the budget line and that window never disagree.
-      const cost = issues.some((i) => i.task_id) ? await api.goalSpend(goalId) : null;
+      const cost = issues.some((i) => i.task_id) ? await notMoved(api.goalSpend(goalId)) : null;
       const spent: Record<string, number> = {};
       for (const task of cost?.tasks ?? []) spent[task.task_id] = Number(task.usd) || 0;
       setProgress(issues);
@@ -223,7 +223,6 @@ export function GoalPage() {
   // reads again together (goalSync.ts): the goal's one stream brings the events of the goal and of its tasks,
   // so the board opens none of its own. The timer under this is the fallback for while the stream is down, and
   // it keeps a running task's latest step. Not while the tab is hidden.
-  useGoalStream(closed ? undefined : goalId);
   useGoalChanged(goalId, () => {
     void load(true);
     void loadProgress();

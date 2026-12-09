@@ -22,6 +22,7 @@ import { AiModelsView } from "./AiModelsView";
 import { useClassifierEngines } from "./ClassifierFields";
 import { TrackersView } from "../trackers/TrackersView";
 import { countChanges, reasonTarget, setIn, shapeProblems } from "./staging";
+import { notMoved } from "../../client";
 
 const ORIGIN_COLORS: Record<string, string> = { seed: "gray", edit: "indigo", rollback: "orange" };
 
@@ -135,7 +136,7 @@ export function KindPanel({ summary, onSaved, maxSandboxes }: { summary: ConfigS
       () => setProfileNames([]),
     );
     api.config("skills").then((k) => setSkillNames(Object.keys(k.document.skills ?? {}).sort()), () => setSkillNames([]));
-    api.configModels().then((m) => setModels(m.map((x) => x.name)), () => setModels([]));
+    notMoved(api.configModels()).then((m) => setModels(m.map((x) => x.name)), () => setModels([]));
   }, [summary.kind]);
 
   const original = current?.document ?? {};

@@ -1,4 +1,4 @@
-import { ApiError } from "../../client";
+import { ApiError, notMoved } from "../../client";
 import { useEffect, useState } from "react";
 import { useWorkChanged } from "../goals/goalSync";
 import { useNavigate } from "react-router-dom";
@@ -113,7 +113,7 @@ export function Activity() {
   useEffect(() => {
     if (!down) return setHeld(new Set());
     let stale = false;
-    api.tasks({ hasIt: "outside" }, 0, 200).then((page) => !stale && setHeld(new Set(page.items.filter((t) => heldBy(t)).map((t) => t.id))), () => undefined);
+    notMoved(api.tasks({ hasIt: "outside" }, 0, 200)).then((page) => !stale && setHeld(new Set(page.items.filter((t) => heldBy(t)).map((t) => t.id))), () => undefined);
     return () => {
       stale = true;
     };

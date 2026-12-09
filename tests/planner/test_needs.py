@@ -140,6 +140,8 @@ RAW_FIELD_RULES_ALLOWED = {
     "features/goals/GoalHistory.tsx": DISPLAY
     + "folds ended goals and finished tasks, and lists moving tasks before waiting ones; which need you is read from the list",
     "features/goals/GoalStanding.tsx": DISPLAY + "draws the served goal.standing.state; reads no status",
+    "features/goals/api.ts": DISPLAY
+    + "which list shows a served goal: the status filter its query sends, so the store moves a row as the service lists it",
     "features/goals/RunningTimer.tsx": DISPLAY + "the timer's label by whether the goal ended or paused",
     "features/goals/sizing.tsx": OTHER + "an HTTP 409, when a split was claimed first and its drafts are kept",
     "features/goals/tabs/OverviewTab.tsx": DISPLAY + "which panels a goal being planned shows",
@@ -151,6 +153,8 @@ RAW_FIELD_RULES_ALLOWED = {
     "features/tasks/Checks.tsx": OTHER + "a code host check's (queued, completed)",
     "features/tasks/Plan.tsx": OTHER + "a step of the agent's own plan",
     "features/tasks/SpendReport.tsx": OTHER + "how a run ended",
+    "features/tasks/api.ts": DISPLAY
+    + "which list shows a served task: the status filter its query sends, so the store moves a row as the service lists it",
     "features/tasks/TaskFailure.tsx": DISPLAY
     + "red for a failed task and orange for an unresolved one, and how a run ended; drawn only for a task nothing holds",
     "features/tasks/TaskManagerPanel.tsx": DISPLAY

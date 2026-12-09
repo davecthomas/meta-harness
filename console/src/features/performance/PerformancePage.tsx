@@ -169,7 +169,7 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
   const users = byUser ? (params.get("user") ?? "").split(",").filter(Boolean) : [];
   const user = users.join(",");
   // Their names, for the chart's title: the list the picker reads, on the sysadmin's page alone.
-  const people = useData(byUser ? "admin-users" : null, adminApi.users);
+  const people = useData(byUser ? adminApi.users() : null);
   const category: Category = fixed ?? (user ? "ai" : CATEGORIES.find((c) => c.value === params.get("category"))?.value ?? DEFAULT_CATEGORY);
   // The category's filters, less the User filter where the picker stands in for it.
   const offered = FILTERS[category].filter((f) => !(byUser && f.name === "operator"));

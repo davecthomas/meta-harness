@@ -2,7 +2,7 @@ import type { Served } from "./said";
 // The console's only way to Muxxy: the /v1 REST API, through the edge (src/meta_harness/edge).
 // In the cloud the edge needs a Google sign-in session (/auth); locally it names the operator itself.
 
-import { ApiError, call, query } from "./client";
+import { ApiError, call, listed, query, read } from "./client";
 import { adminApi } from "./features/admin/api";
 import { performanceApi } from "./features/performance/api";
 import { trackersApi } from "./features/trackers/api";
@@ -379,6 +379,9 @@ export interface KillSwitch {
 // The calls every feature shares; each feature's own calls are in features/<feature>/api.ts.
 // A system outside Muxxy that is down now, from GET /v1/outside. says: one plain sentence on what that means
 // here. held: how many tasks and checks wait for it.
+// How often the outside systems are read again.
+export const OUTSIDE_POLL_MS = 30_000;
+
 export interface OutsideSystem {
   id: string;
   name: string;
@@ -400,8 +403,13 @@ export const api = {
   // A sysadmin switches between the console as a regular user sees it and their own.
   viewAs: (to: "user" | "sysadmin") => call<{ identity: string; view: string }>("/auth/view", { method: "POST", body: JSON.stringify({ as: to }) }),
   // The newest `limit` events of these types, oldest first.
-  recentEvents: (eventTypes: string[], limit: number) =>
-    call<{ events: MhEvent[] }>("/v1/events" + query({ event_type: eventTypes.join(","), limit, before_position: Number.MAX_SAFE_INTEGER })).then((r) => r.events),
+  // every: how often to read them again, for a part that follows runs as they start and end.
+  recentEvents: (eventTypes: string[], limit: number, every?: { ms: number; why: string }) =>
+    read<MhEvent[]>(
+      "/v1/events" + query({ event_type: eventTypes.join(","), limit, before_position: Number.MAX_SAFE_INTEGER }),
+      { on: ["task"], every },
+      (r: unknown) => listed<MhEvent>(r, "events"),
+    ),
   authConfig: () => call<{ google_client_id: string | null; version?: string; commit?: string | null }>("/auth/config"),
   signIn: (credential: string) =>
     call<{ identity: string }>("/auth/google", { method: "POST", body: JSON.stringify({ credential }) }),
@@ -437,9 +445,15 @@ export const api = {
     call<{ goals: { id: string; title: string; status: string }[]; tasks: { id: string; title: string; status: string; shown?: string; ref: string | null }[] }>(
       "/v1/search" + query({ q }),
     ),
-  killSwitch: () => call<KillSwitch>("/v1/kill-switch"),
+  killSwitch: () =>
+    read<KillSwitch>("/v1/kill-switch", { on: ["config"], every: { ms: 15_000, why: "it counts the tasks still running, which no event of the switch says" } }),
   // The outside systems that are down now; an empty list when all is well.
-  outside: () => call<Outside>("/v1/outside"),
+  outside: () =>
+    read<OutsideSystem[]>(
+      "/v1/outside",
+      { on: ["outside"], every: { ms: OUTSIDE_POLL_MS, why: "as before changes were told by kind: whether every outage's start and end sends an event is not yet checked" } },
+      (found: Outside) => (Array.isArray(found?.down) ? found.down.filter((d) => typeof d?.id === "string") : []),
+    ),
   setKillSwitch: (engaged: boolean, reason: string) =>
     call<KillSwitch>("/v1/kill-switch", { method: "POST", body: JSON.stringify({ engaged, reason }) }),
   // stop: the kill switch on. drain: no new task starts, running ones finish. off: neither.

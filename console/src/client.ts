@@ -113,6 +113,76 @@ export async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
+// The kinds of change an event names, in the service's own words (CHANGED in src/meta_harness/events/types.py).
+// tests/events/test_changes.py fails this list when the two differ.
+export const KINDS = ["task", "issue", "goal", "plan", "needs", "spend", "report", "repo", "account", "config", "outside", "users", "health"] as const;
+export type Kind = (typeof KINDS)[number];
+
+// What a task or a goal is on every page: one row, held once (data.ts).
+export type RowKind = "task" | "goal";
+export interface Row {
+  id: string;
+}
+
+// That a read's answer holds a list of rows: which kind, where they are in the answer, and whether a row
+// belongs in this list. One function builds the path's query and `holds` from the same parameters. A list with
+// no `holds` has rows only the service can pick: it shows each row's news, and a change of its kind reads it.
+export interface Rows<T> {
+  kind: RowKind;
+  holds?: (row: any) => boolean;
+  of: (answer: T) => Row[];
+  put: (answer: T, rows: Row[]) => T;
+}
+
+// What makes a read's answer out of date.
+export interface About<T = unknown> {
+  // The kinds of change that do.
+  on: readonly Kind[];
+  // The one goal or task the answer is about, when it is about one: a change that names another leaves it alone.
+  goal?: string;
+  task?: string;
+  // The answer is a task's or a goal's row.
+  row?: RowKind;
+  // The answer holds a list of rows.
+  rows?: Rows<T>;
+  // A pace, only for a read no event describes, with why.
+  every?: { ms: number; why: string };
+  // Read while the tab is out of view too: for what the person is notified of.
+  always?: boolean;
+}
+
+// A read, described once where its path is: what it asks for and what makes the answer out of date. It is no
+// promise, so a page cannot run it. The store runs it (`useData` in data.ts).
+export interface Read<T> {
+  readonly path: string;
+  readonly about: About<T>;
+  // What the page is given, from what the service sent.
+  readonly shape?: (answer: any) => T;
+}
+
+export function read<T>(path: string, about: About<T>, shape?: (answer: any) => T): Read<T> {
+  return { path, about, shape };
+}
+
+// The list an answer holds under `name`, for a read's shape. An answer with none is no answer a page can use:
+// the read fails, and what was shown stays.
+export function listed<T>(answer: unknown, name: string): T[] {
+  const list = (answer as Record<string, unknown> | null)?.[name];
+  if (!Array.isArray(list)) throw new Error(`The answer holds no ${name}.`);
+  return list as T[];
+}
+
+// Runs a described read, for the store and nothing else.
+export function run<T>(described: Read<T>): Promise<T> {
+  return call<unknown>(described.path).then((answer) => (described.shape ? described.shape(answer) : (answer as T)));
+}
+
+// A call site not yet moved to the store runs its read here, and gets the promise it had before. The files that
+// call this are listed in data.test.tsx, and the list only shrinks.
+export function notMoved<T>(described: Read<T>): Promise<T> {
+  return run(described);
+}
+
 export function query(params: Record<string, string | number | undefined | null>): string {
   const pairs = Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== "");
   return pairs.length ? "?" + new URLSearchParams(pairs.map(([k, v]) => [k, String(v)])).toString() : "";

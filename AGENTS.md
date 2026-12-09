@@ -207,11 +207,17 @@ from colliding:
   matches. When the list cannot be read, the field says why and still takes
   a typed value. A new such setting comes with the call that lists its
   choices (for a tracker, the adapter's `choices`).
-- A page loads what it shows with `useData(key, load, every)` (`console/src/data.ts`): every page showing a key
-  shares one copy and one read, a failed read keeps what was shown and gives the reason, and `changed(key)` reads
-  it again for all of them after anything that can change it. A page whose read is bound up with what the person
-  is doing on it keeps its own copy and repeats the read with `useReread`, and a line that counts time uses
-  `useNow` (`console/src/clock.ts`). No page calls `setInterval`: `console/src/data.test.tsx` fails one that does.
+- A read is described once, in its feature's `api.ts`, with `read(path, about)` (`console/src/client.ts`): `about`
+  names the kinds of change that make its answer out of date, the goal or task it is about, and whether it is a
+  task's or a goal's row or a list of them. A pace (`every`) is only for what no event says, with why. A page
+  shows it with `useData(api.member())` (`console/src/data.ts`): every part showing a path shares one copy and
+  one read, and a failed read keeps what was shown and gives the reason. The console's one stream of changes
+  (`console/src/changes.ts`) tells the store what each event changes, and the store reads again only what that
+  touches. A row that arrives shows in every list that holds it. After its own send a page says what changed with
+  `changed({ kinds, goal, task })`. A page whose read is bound up with what the person is doing on it keeps its
+  own copy and repeats the read with `useReread`, and a line that counts time uses `useNow`
+  (`console/src/clock.ts`). No page calls `setInterval`, and the lists in `console/src/data.test.tsx` of files that
+  run a read outside the store (`notMoved`), hear an old signal or keep a pace of their own only shrink.
 - What needs the operator is decided in one place, `src/meta_harness/planner/needs.py`
   (through `planner/actions.py`), and served as `GET /v1/needs`. Every page that
   lists it, counts it or offers a button for it reads that list through

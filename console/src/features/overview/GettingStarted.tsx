@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { Anchor, Button, Group, Paper, Stack, Text, ThemeIcon } from "@mantine/core";
 import { IconCheck } from "@tabler/icons-react";
 import { api } from "../../api";
-import { call } from "../../client";
+import { call, notMoved } from "../../client";
 import { useAdmin } from "../../components/Role";
 import { SubTitle } from "../../components/ui";
 import { SetupReminder } from "../setup/Reminder";
@@ -39,7 +39,7 @@ function DeploymentSteps() {
       api.githubConnection().catch(() => null),
       call<{ enabled?: boolean; deployment_keys?: boolean; keys?: { set: boolean }[] }>("/v1/me/keys").catch(() => null),
     ]);
-    Promise.all([api.repos(), api.trackers(), api.goals([], 0, 1), api.tasks({}, 0, 1), mine]).then(
+    Promise.all([api.repos(), api.trackers(), notMoved(api.goals([], 0, 1)), notMoved(api.tasks({}, 0, 1)), mine]).then(
       ([repos, trackers, goals, tasks, [github, keys]]) => {
         const own: Step[] = [
           ...(github?.enabled

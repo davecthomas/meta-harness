@@ -18,7 +18,7 @@ type Harness = { name?: string; plan?: string; model?: string; seat_month_usd?: 
 const seats = (n: number) => `${n} ${n === 1 ? "seat" : "seats"}`;
 
 export function OtherHarnessesView({ staging: s }: { staging: Staging }) {
-  const { data: catalog, error } = useData("config-models", () => api.configModels());
+  const { data: catalog, error } = useData(api.configModels());
   const models = catalog?.map((m) => m.name);
   const harnesses: Harness[] = Array.isArray(s.document.harnesses) ? s.document.harnesses : [];
   const put = (at: number, change: Harness) => s.stage(["harnesses"], harnesses.map((h, i) => (i === at ? { ...h, ...change } : h)));

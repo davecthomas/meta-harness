@@ -7,6 +7,7 @@ import { api, type ConsoleUser } from "../../api";
 import { DataTable, Empty, ErrorAlert, PageHeader, when, NameCell, usePageTitle } from "../../components/ui";
 import { errorText } from "../../components/ReadFailed";
 import { RowCards } from "../../components/RowCards";
+import { notMoved } from "../../client";
 
 // The console's users, for an admin: invite one, set each one's role, and end one's access. There is always an
 // admin: the last one's row says why it cannot be changed, and the server refuses it too.
@@ -30,7 +31,7 @@ export function UsersPage() {
   const [params, setParams] = useSearchParams();
   const tab = params.get("tab") === "email" ? "email" : "users";
 
-  const load = useCallback(() => api.users().then(setUsers, (err) => setError(errorText(err))), []);
+  const load = useCallback(() => notMoved(api.users()).then(setUsers, (err) => setError(errorText(err))), []);
   // The domains an invite may go to, as the admin types them and as they were last saved.
   const [domains, setDomains] = useState("");
   const [savedDomains, setSavedDomains] = useState<string[]>([]);

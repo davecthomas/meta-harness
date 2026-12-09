@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Anchor, Button, Center, Group, Loader, Paper, Slider, Stack, Text, UnstyledButton } from "@mantine/core";
 import { api, type Scale, type ScaleSize, type SizeRestart } from "../../api";
-import { changed, useData } from "../../data";
+import { readNow, useData } from "../../data";
 import { errorText } from "../../components/ReadFailed";
 import { ErrorAlert, PageHeader, usePageTitle, when } from "../../components/ui";
 import { StatGrid, StatTile } from "../../components/StatTile";
@@ -34,7 +34,7 @@ function waits(size: ScaleSize, busiest: number): string {
 export function ScalePage() {
   usePageTitle("Scale and cost");
   // Read again each minute, so an ask's progress shows as the deploy brings the VM to it.
-  const { data: found, error } = useData("costs-scale", () => api.costsScale(), 60_000);
+  const { data: found, error } = useData(api.costsScale());
   const [picked, setPicked] = useState<number | null>(null);
   if (!found)
     return (
@@ -200,7 +200,7 @@ function RestartBox({ found, size, now }: { found: Scale; size: ScaleSize; now: 
     setFailed(null);
     try {
       setAnswer(await api.costsRestart(size.machine_type));
-      await changed("costs-scale");
+      await readNow(api.costsScale());
     } catch (err) {
       setFailed(errorText(err));
     } finally {

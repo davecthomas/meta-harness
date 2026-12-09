@@ -1,5 +1,7 @@
 import type { Need } from "./needActions";
-import { SAVES_NOTHING, call, query } from "../../client";
+import { SAVES_NOTHING, call, listed, query, read, type Kind, type Read } from "../../client";
+import { rowsAre } from "../../data";
+import { pageWith } from "../tasks/api";
 import { sourceQuery, type IssueSource } from "../trackers/api";
 import type { Diagnosis, Goal, IssueLink, Page } from "../../api";
 import type { Served } from "../../said";
@@ -415,14 +417,21 @@ export interface UnstickLeft { task_id: string; name: string; why: string }
 export interface UnstickPlan { moves: UnstickMove[]; left: UnstickLeft[] }
 export interface UnstickResult { done: UnstickMove[]; failed: (UnstickMove & { why: string })[]; left: UnstickLeft[] }
 
+// What changes a goal's row: its own record, where its tasks and its plan stand, and what it has spent.
+const GOAL_ROW: Kind[] = ["goal", "task", "plan", "spend"];
+
 export const goalsApi = {
-  goals: async (statuses: string[], offset: number, limit: number): Promise<Page<Goal>> => {
-    const r = await call<{ goals: Goal[]; total: number }>(
+  // A goal's row changes with its own record, where its tasks and its plan stand, and what it has spent.
+  goals: (statuses: string[], offset: number, limit: number): Read<Page<Goal>> =>
+    read<Page<Goal>>(
       "/v1/goals" + query({ status: statuses.join(","), offset, limit }),
-    );
-    return { items: r.goals, total: r.total };
-  },
-  goal: (id: string) => call<Goal & { issues: IssueLink[] }>(`/v1/goals/${id}`),
+      {
+        on: GOAL_ROW,
+        rows: { kind: "goal", holds: (goal: Goal) => !statuses.length || statuses.includes(goal.status), of: (page) => page.items, put: pageWith },
+      },
+      (r: { goals: Goal[]; total: number }) => ({ items: listed<Goal>(r, "goals"), total: r.total }),
+    ),
+  goal: (id: string) => read<Goal & { issues: IssueLink[] }>(`/v1/goals/${id}`, { on: [...GOAL_ROW, "issue"], goal: id, row: "goal" }),
   // The system's parallel limit, which a goal inherits and may lower.
   limits: () => call<{ max_parallel: number | null; max_sandboxes: number | null; track_new_tasks?: boolean }>("/v1/limits"),
   createGoal: (body: Record<string, unknown>) => call<Goal>("/v1/goals", { method: "POST", body: JSON.stringify(body) }),
@@ -497,15 +506,16 @@ export const goalsApi = {
       body: JSON.stringify(toUsd === undefined ? {} : { to_usd: toUsd.toFixed(2) }),
     }),
   // Where the goal's money went: each task's spend, and the goal's by kind of run.
-  goalSpend: (id: string) => call<GoalSpend>(`/v1/goals/${id}/spend`),
+  goalSpend: (id: string) => read<GoalSpend>(`/v1/goals/${id}/spend`, { on: ["spend", "task", "goal"], goal: id }),
   // The planner's updates on the goal, newest first; and one written now.
   goalUpdates: (id: string) => call<PlannerUpdatesRead>(`/v1/goals/${id}/updates`),
   askForGoalUpdate: (id: string) => call<{ update: PlannerUpdate | null }>(`/v1/goals/${id}/updates`, { method: "POST" }),
   // A feature goal's plan: read it, save edited drafts as its next version, ask for a new one, approve it.
   goalPlan: (id: string) => call<GoalPlan>(`/v1/goals/${id}/plan`),
   // One saved version of the plan, each task with the words and size it was saved with.
+  // A saved version of a plan never changes.
   goalPlanVersion: (id: string, version: number) =>
-    call<{ goal_id: string; plan: { version: number; drafts: (PlanDraft & { size?: string })[] } }>(`/v1/goals/${id}/plan/versions/${version}`),
+    read<{ goal_id: string; plan: { version: number; drafts: (PlanDraft & { size?: string })[] } }>(`/v1/goals/${id}/plan/versions/${version}`, { on: [] }),
   // The plan's adversarial review: ask for one, send the planner back for what is open, dismiss a finding, and
   // turn the goal's reviews on or off.
   reviewPlan: (id: string) => call<GoalPlan>(`/v1/goals/${id}/plan/review`, { method: "POST" }),
@@ -585,3 +595,5 @@ export const goalsApi = {
   // The same, with the goal's status and when its issues' states were read from GitHub.
   goalIssuesChecked: (id: string) => call<GoalIssues>(`/v1/goals/${id}/issues`),
 };
+
+rowsAre("goal", goalsApi.goal);

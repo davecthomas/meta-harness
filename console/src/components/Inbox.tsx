@@ -11,6 +11,7 @@ import { ActionButton } from "./ActionButton";
 import { AwayNeedButton } from "../features/goals/needActions";
 import { Said } from "./Said";
 import { reviewLink, reviewsInProgress, type ReviewRun } from "../features/tasks/reviewing";
+import { notMoved } from "../client";
 
 // The header's inbox: the count of what needs the operator and the first few, from the same list the
 // Overview shows in full (features/overview/needsYou.ts), so the two never disagree. Below it, and not
@@ -53,7 +54,7 @@ export function Inbox() {
     api.settings().then((s) => (notify.current = s.notifications), () => (notify.current = false));
     const read = async () => {
       try {
-        const [events, running] = await Promise.all([api.recentEvents(["run_prompt", "attempt_finished", "goal_met"], 500), api.tasks({ statuses: ["running"] }, 0, 200)]);
+        const [events, running] = await Promise.all([notMoved(api.recentEvents(["run_prompt", "attempt_finished", "goal_met"], 500)), notMoved(api.tasks({ statuses: ["running"] }, 0, 200))]);
         const byId = new Map(running.items.map((t) => [t.id, t]));
         const met = newlyMet(events, metSeen.current);
         metSeen.current = met.seen;
@@ -66,7 +67,7 @@ export function Inbox() {
     // A met goal the person can read: its title says which. A goal that cannot be read is not theirs to hear of.
     const tellMet = async (id: string) => {
       try {
-        const goal = await goalsApi.goal(id);
+        const goal = await notMoved(goalsApi.goal(id));
         showNotice(`Goal met: ${goalTitle(goal)}`, `goal_met:${id}`, openRef.current, `/goals/${id}`);
       } catch {
         // No notice: the goal is out of reach.

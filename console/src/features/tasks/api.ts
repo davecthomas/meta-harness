@@ -1,4 +1,5 @@
-import { call, query } from "../../client";
+import { call, listed, query, read, type Read, type Rows } from "../../client";
+import { rowsAre } from "../../data";
 import type { MhEvent, Page, Task, TaskStage } from "../../api";
 import type { Served } from "../../said";
 
@@ -140,8 +141,34 @@ export interface SupervisorState {
 }
 
 // The tasks feature's calls; src/api.ts spreads them into `api`.
+// How often a pull request's checks are read again: while one still runs, and once all have ended.
+export const CHECKS_GOING_MS = 5000;
+export const CHECKS_ENDED_MS = 30_000;
+
+// A page's rows, with one dropped or replaced: the total moves with a row that left.
+export function pageWith<T>(page: Page<T>, items: unknown[]): Page<T> {
+  return { items: items as T[], total: page.total - (page.items.length - items.length) };
+}
+
+// That a list of tasks is a list of rows, and which tasks belong in it, from the same parameters as its query.
+// A filter only the service can work out gives no `holds`: that list is read again whenever a task changes.
+function taskRows(params: { statuses?: string[]; stages?: TaskStage[]; goalId?: string; pr?: boolean; waiting?: boolean; hasIt?: string; q?: string }): Rows<Page<Task>> {
+  const of = (page: Page<Task>) => page.items;
+  if (params.waiting !== undefined || params.hasIt !== undefined || params.q) return { kind: "task", of, put: pageWith };
+  return {
+    kind: "task",
+    holds: (task: Task) =>
+      (!params.statuses?.length || params.statuses.includes(task.status)) &&
+      (!params.stages?.length || (!!task.stage && params.stages.includes(task.stage))) &&
+      (!params.goalId || task.goal_id === params.goalId) &&
+      (params.pr === undefined || !!task.pr_url === params.pr),
+    of,
+    put: pageWith,
+  };
+}
+
 export const tasksApi = {
-  tasks: async (
+  tasks: (
     // pr: true for tasks with a pull request, false for tasks without one.
     // waiting: true for tasks waiting on an operator (held for budget).
     // hasIt: only the tasks the supervisor found this owner to have, longest in their situation first.
@@ -149,22 +176,30 @@ export const tasksApi = {
     params: { statuses?: string[]; stages?: TaskStage[]; goalId?: string; pr?: boolean; waiting?: boolean; hasIt?: "operator" | "supervisor" | "workflow" | "scheduler" | "planner" | "outside" },
     offset: number,
     limit: number,
-  ): Promise<Page<Task>> => {
+  ): Read<Page<Task>> => {
     const pr = params.pr === undefined ? undefined : String(params.pr);
-    const r = await call<{ tasks: Task[]; total: number }>(
+    return read<Page<Task>>(
       "/v1/tasks" + query({ status: params.statuses?.join(","), stage: params.stages?.join(","), goal_id: params.goalId, pr, waiting: params.waiting === undefined ? undefined : String(params.waiting), has_it: params.hasIt, offset, limit }),
+      { on: ["task"], goal: params.goalId, rows: taskRows(params) },
+      (r: { tasks: Task[]; total: number }) => ({ items: listed<Task>(r, "tasks"), total: r.total }),
     );
-    return { items: r.tasks, total: r.total };
   },
-  task: (id: string) => call<Task>(`/v1/tasks/${id}`),
+  task: (id: string) => read<Task>(`/v1/tasks/${id}`, { on: ["task"], task: id, row: "task" }),
   // One run's events, oldest first: its turns, for the run's step on the task's path.
   runEvents: (runId: string) =>
     call<{ events: MhEvent[] }>("/v1/events" + query({ run_id: runId, from_position: 0, limit: 5000 })).then((r) => r.events),
   // The supervisor's last pass, how often it runs, and the goals whose latest sweep could not finish.
-  supervisor: () => call<SupervisorState>("/v1/supervisor"),
+  supervisor: () =>
+    read<SupervisorState>("/v1/supervisor", { on: ["health"], every: { ms: 60_000, why: "it says when the Task Manager last made a pass, which moves with no event" } }),
   reviews: (id: string) => call<{ rounds: ReviewRound[] }>(`/v1/tasks/${id}/reviews`).then((r) => r.rounds),
   pullDiff: (taskId: string) => call<PullDiff>(`/v1/pulls/${taskId}/diff`),
-  pullChecks: (taskId: string) => call<PullChecks>(`/v1/pulls/${taskId}/checks`),
+  // going: whether a check still runs, which sets how often the checks are read again.
+  pullChecks: (taskId: string, going = true) =>
+    read<PullChecks>(`/v1/pulls/${taskId}/checks`, {
+      on: ["task"],
+      task: taskId,
+      every: { ms: going ? CHECKS_GOING_MS : CHECKS_ENDED_MS, why: "the checks run on GitHub, and this read is how the page follows them" },
+    }),
   commentOnLines: (taskId: string, body: { path: string; line: number; start_line: number | null; body: string }) =>
     call<{ url: string }>(`/v1/pulls/${taskId}/comments`, { method: "POST", body: JSON.stringify(body) }),
   messageTask: (id: string, text: string, when: "next_turn" | "after_stop" | "stop" | "choose") =>
@@ -207,3 +242,5 @@ export const tasksApi = {
   cancelTask: (id: string) =>
     call<Task>(`/v1/tasks/${id}/cancel`, { method: "POST", body: JSON.stringify({ reason: "canceled from the console" }) }),
 };
+
+rowsAre("task", tasksApi.task);

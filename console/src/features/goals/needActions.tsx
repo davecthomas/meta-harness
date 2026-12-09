@@ -17,6 +17,7 @@ import { HeldActions } from "./sizing";
 import { ActionButton } from "../../components/ActionButton";
 import { goalChanged } from "./goalSync";
 import { reloadNeeds } from "../overview/needsYou";
+import { notMoved } from "../../client";
 
 // The buttons for a need about a task or an issue, from the action the need carries (planner/actions.py decides
 // it from the records): a review no fix settled is merged as is or sent back for another fix right here, a
@@ -51,7 +52,7 @@ export function TaskNeedAction({ taskId, action, onDone }: { taskId: string; act
   useEffect(() => {
     // An answer that comes after the button is gone, or for another task, is dropped.
     let stale = false;
-    tasksApi.task(taskId).then((found) => !stale && setLimit(found.max_usd ?? null), () => !stale && setLimit(null));
+    notMoved(tasksApi.task(taskId)).then((found) => !stale && setLimit(found.max_usd ?? null), () => !stale && setLimit(null));
     return () => {
       stale = true;
     };
