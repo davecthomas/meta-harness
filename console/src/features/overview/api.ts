@@ -33,6 +33,8 @@ export interface WorkReportAnswer {
   coming?: boolean;
   note?: string | null;
   error?: string | null;
+  // The sentence for `error`, with the error as written marked as an outside system's (said.py `fixed`).
+  said?: Served | null;
   // What each goal named in the report needs now, by goal id, read from its records as the report is read:
   // the buttons for its rows.
   actions?: Record<string, GoalAction[]>;
@@ -40,6 +42,8 @@ export interface WorkReportAnswer {
 
 // One thing a goal needs from the operator, as the action a page offers (planner/actions.py).
 export interface GoalAction extends Need {
+  // The need's sentence as served, so a row draws it once and keeps the rest under Details.
+  said?: Partial<Served>;
   goal_id: string;
   label: string;
 }

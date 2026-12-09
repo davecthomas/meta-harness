@@ -489,6 +489,8 @@ def test_the_reports_rows_come_with_what_each_goal_needs_now_read_from_its_recor
         approve["label"],
     )
     assert approve["label"].startswith("meta-harness:goal-")
+    assert approve["said"]["text"] == approve["what"]
+    assert approve["said"]["raw_by"] and approve["said"]["text"]
 
     # The buttons are read as the report is read: approved since, the goal's row offers no approval.
     assert client.post(f"/v1/goals/{drafted['id']}/approve", headers=OPERATOR).status_code == 200
@@ -653,3 +655,13 @@ def test_the_report_prompt_carries_the_spend_and_the_shown_line_agrees(world, mo
     assert '"spent_usd": "2.5"' in gateway.calls[0]["prompt"]
     assert "spent_usd is above 0" in gateway.calls[0]["system_prompt"]
     assert "$2.5" in report["spend"] and "nothing" not in report["spend"].lower()
+
+
+def test_a_report_error_is_served_as_a_sentence_with_the_error_marked_as_an_outside_systems():
+    view = overview.Overview(None, None, None).view(error="the model is down", error_said=overview.REPORT_UNWRITTEN)
+
+    assert view["error"] == "the model is down"
+    assert view["said"]["text"] == overview.REPORT_UNWRITTEN
+    assert view["said"]["raw"] == "the model is down" and view["said"]["raw_by"] == "outside"
+    assert view["said"]["wordings"]["casual.low"] == overview.REPORT_UNWRITTEN
+    assert overview.Overview(None, None, None).view()["said"] is None

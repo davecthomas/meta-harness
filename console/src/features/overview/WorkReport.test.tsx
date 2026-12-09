@@ -5,6 +5,7 @@ import { MantineProvider } from "@mantine/core";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { retries } from "../../client";
+import { saysOnce } from "../../saysOnce";
 import { theme } from "../../theme";
 import { Overview } from "./Overview";
 import { forgetNeeds } from "./needsYou";
@@ -14,6 +15,8 @@ const report = {
   headline: "Two goals are moving.", moving: [{ goal_id: "g-1", goal: "Add exports", what: "A pull request opened." }],
   not_moving: [], needs_you: [], spend: "Spend is within budgets.", finished: "", goals: 2, written_at: "2026-11-09T10:00:00Z",
 };
+// A need's sentence as the planner serves it (said.py `stated`): its raw is Muxxy's own, so a page hides it.
+const stated = (text: string) => ({ text, raw: text, raw_by: "muxxy", kind: null, wordings: { "casual.low": text }, until: null, refs: [] });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 // Stands in for a goal's page: it says where the link led.
@@ -58,6 +61,7 @@ test("the panel shows the report and sends since from the last visit", async () 
   const calls = renderPanel(() => json({ report, written: true }));
   expect(await screen.findByText("Two goals are moving.")).toBeTruthy();
   expect(screen.getByTestId("report-row").textContent).toBe("Add exports: A pull request opened.");
+  saysOnce(screen.getByTestId("work-report"));
   expect(screen.getByTestId("work-report-written").textContent).toContain("Written");
   const url = new URL(calls[0].url, "http://x");
   expect(url.pathname).toBe("/v1/overview/report");
@@ -136,7 +140,7 @@ test("a row that needs the operator says what each step is and carries the butto
   };
   needs.current = [
     { key: "approve_plan:g-2", asks: "Approve the plan", title: "", since: "", goal: "Keep tasks through compaction", what: "The plan is ready, with 16 new tasks. None of its tasks start until you approve it.", ref: "", action: "approve_plan", task_id: "", pr_url: "", goal_id: "g-2", label: "mh:g-2" },
-    { key: "merge:t-1", asks: "Merge", title: "Imports", since: "", goal: "Add imports", what: "Imports: its pull request passed checks and review.", ref: "mh:i-1", action: "merge", task_id: "t-1", pr_url: "https://github.com/o/r/pull/9", goal_id: "g-3", label: "mh:g-3" },
+    { key: "merge:t-1", asks: "Merge", title: "Imports", since: "", goal: "Add imports", what: "Imports: its pull request passed checks and review.", said: stated("Imports: its pull request passed checks and review."), ref: "mh:i-1", action: "merge", task_id: "t-1", pr_url: "https://github.com/o/r/pull/9", goal_id: "g-3", label: "mh:g-3" },
   ];
   const calls = renderPanel((url) =>
     url.startsWith("/v1/tasks/t-1") ? json({ id: "t-1", title: "Imports", status: "ready", pr_url: "https://github.com/o/r/pull/9", max_usd: "5" }) : json({ report: needing, written: true }));
@@ -153,6 +157,9 @@ test("a row that needs the operator says what each step is and carries the butto
   expect(within(approve).getByRole("button", { name: "Approve the plan" })).toBeTruthy();
   expect(await within(rows[1]).findByRole("button", { name: "Merge" })).toBeTruthy();
   expect(within(rows[1]).getByText("Imports: its pull request passed checks and review.")).toBeTruthy();
+  // The need's served sentence is drawn once, and its raw text is not drawn again under Details.
+  expect(within(rows[1]).queryByTestId("said-details")).toBeNull();
+  saysOnce(screen.getByTestId("work-report"));
   // The moving row asks nothing; a goal that needs nothing now gets the way to its page.
   expect(within(rows[2]).queryByTestId("report-actions")).toBeNull();
   expect(within(rows[3]).getByRole("link", { name: "Open the goal" }).getAttribute("href")).toBe("/goals/g-4");
@@ -257,4 +264,12 @@ test("the note and the Written line hold a formatted time, not an ISO one", asyn
   const written = screen.getByTestId("work-report-written").textContent ?? "";
   expect(written).toContain("Dec 3, 2026");
   expect(document.body.textContent).not.toContain("2026-12-03T");
+});
+
+test("a report that could not be written shows its sentence once and the error under Details", async () => {
+  renderPanel(() => json({ report, written: false, error: "GatewayError: 502", said: { ...stated("Muxxy could not write a new report."), raw: "GatewayError: 502", raw_by: "outside" } }));
+  await screen.findByText("Muxxy could not write a new report.");
+  const panel = screen.getByTestId("work-report");
+  expect(within(panel).getByTestId("said-details").textContent).toContain("GatewayError: 502");
+  saysOnce(panel);
 });

@@ -65,7 +65,7 @@ function Items({ title, items, actions, shown, onDone, waits }: { title: string;
                     button that does it, so no button is shown without what it is for. */}
                 {needs.map((need, n) => (
                   <Group key={n} justify="space-between" wrap="wrap" gap="xs" data-testid="report-action">
-                    <Text size="sm" c="dimmed" style={{ flex: "1 1 280px" }}>{need.what}</Text>
+                    <Text size="sm" c="dimmed" component="div" style={{ flex: "1 1 280px" }}><Said served={need.said} raw={need.what} /></Text>
                     <NeedButton need={need} planning={false} goalId={item.goal_id} label={need.label || null} onDone={onDone ?? (() => undefined)} away />
                   </Group>
                 ))}
@@ -195,7 +195,7 @@ export function WorkReport() {
             {report.finished && <Text size="sm">{report.finished}</Text>}
           </>
         )}
-        {found?.error && <div><Text size="xs" c="dimmed" span>Muxxy could not write a new report: </Text><Said raw={found.error} /></div>}
+        {found?.error && (found.said ? <div><Said served={found.said} /></div> : <div><Text size="xs" c="dimmed" span>Muxxy could not write a new report: </Text><Said raw={found.error} /></div>)}
         {found?.note && <Text size="xs" c="dimmed">{found.note}</Text>}
         <form onSubmit={(e) => { e.preventDefault(); void ask(); }}>
           <Group gap="xs" align="flex-end" wrap="nowrap">

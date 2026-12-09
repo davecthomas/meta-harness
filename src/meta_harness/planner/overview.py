@@ -192,6 +192,11 @@ MAX_DETAIL = 300
 MAX_QUESTION = 2000
 
 
+# What a page says in place of the error text, which it keeps under Details.
+REPORT_UNWRITTEN = "Muxxy could not write a new report."
+FACTS_UNREAD = "Muxxy could not read the goals to write a report. It tries again on the next request."
+
+
 class OverviewError(errors.OutsideError, RuntimeError):
     """A report could not be written. The message says why."""
 
@@ -789,14 +794,21 @@ class Overview:
         error: str | None = None,
         stale: bool = False,
         coming: bool = False,
+        error_said: str = "",
     ) -> dict[str, Any]:
-        """stale: the goals have moved since the report was written and no new one could be written yet. Its
+        """error_said: the sentence a page draws for `error`, which it keeps under Details, marked as an outside
+        system's.
+
+        stale: the goals have moved since the report was written and no new one could be written yet. Its
         words are then about how things were, and a page must not show them as how things stand."""
         return {
             "report": self.latest,
             "written": written,
             "note": note,
             "error": error,
+            "said": plain_words.fixed(error_said, error, "overview_failed", "outside")
+            if error and error_said
+            else None,
             "stale": stale,
             "coming": coming,
         }
@@ -843,7 +855,7 @@ class Overview:
             if not goal_id:
                 continue
             try:
-                found[goal_id] = self._needs(goal_id)[1]
+                found[goal_id] = [{**need, "said": actions.said_of(need)} for need in self._needs(goal_id)[1]]
             except Exception as err:  # noqa: BLE001 - a row with no button still reads; the next read tries again
                 log.warning(
                     "the Overview could not read what goal %s needs now: %s", goal_id, err, extra={"problem": "outside"}
@@ -906,7 +918,10 @@ class Overview:
                 extra={"problem": "outside"},
             )
             self._failed(f"the Overview's facts could not be read: {err}")
-            return self.view(error=f"the goals' facts could not be read: {err}. The next request reads them again")
+            return self.view(
+                error=f"the goals' facts could not be read: {err}. The next request reads them again",
+                error_said=FACTS_UNREAD,
+            )
         state = digest(found)
         if before and before.get("digest") == state:
             return self.view()
@@ -934,7 +949,7 @@ class Overview:
                 raise OverviewError("the model wrote an empty report")
         except OverviewError as err:
             self._failed(f"the Overview report could not be written: {err}")
-            return self.view(error=str(err), stale=before is not None)
+            return self.view(error=str(err), stale=before is not None, error_said=REPORT_UNWRITTEN)
         self.failed = None
         written.spend = agreed_spend(written.spend, found)
         passed = await _checked(written)
