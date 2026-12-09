@@ -69,6 +69,10 @@ export function CostUser({ value, onChange, width }: { value: string[]; onChange
       searchable
       clearable
       nothingFoundMessage="No user by that name"
+      // The list is as wide as its longest name, so no email is cut, and the picked users stay on one line, so the
+      // box keeps the height of the controls beside it: the chart's title names them all.
+      comboboxProps={{ width: "max-content", position: "bottom-start" }}
+      styles={{ pillsList: { flexWrap: "nowrap", overflow: "hidden" } }}
       data={userChoices(users.data ?? [], value)}
       value={value}
       onChange={onChange}

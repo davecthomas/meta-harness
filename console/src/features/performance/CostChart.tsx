@@ -46,6 +46,15 @@ export function bucketLabel(iso: string, bucket: string): string {
   return day.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
+// An hour on the axis, in the reader's own time: the day at its midnight, else the hour alone, since the labels
+// around it say the day. Whether an hour is labeled at all: each midnight past two days, and each 6 hours within them.
+export function hourMark(iso: string, n: number): string | null {
+  const at = new Date(iso);
+  if (at.getHours() % (n > 48 ? 24 : 6) !== 0) return null;
+  if (at.getHours() === 0) return at.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return at.toLocaleTimeString("en-US", { hour: "numeric" });
+}
+
 const HEIGHT = 300;
 type View = "area" | "bar" | "table";
 const VIEWS: { value: View; label: string }[] = [
@@ -83,8 +92,9 @@ export function CostChart({ costs, order, label }: { costs: Costs; order: string
   const band = plotW / Math.max(n, 1);
   const bar = Math.max(Math.min(band - 4, 28), 2);
   const x = (i: number) => PAD.left + band * i + band / 2;
-  // About eight date labels, however many buckets; hours are labeled every 6 hours, or each midnight past two days.
-  const every = costs.bucket === "hour" ? (n > 48 ? 24 : 6) : Math.max(1, Math.ceil(n / 8));
+  // About eight date labels, however many buckets; hours by hourMark.
+  const every = Math.max(1, Math.ceil(n / 8));
+  const mark = (b: string, i: number) => (costs.bucket === "hour" ? hourMark(b, n) : i % every === 0 ? bucketLabel(b, costs.bucket) : null);
   const rows = hover === null ? [] : costs.series.filter((s) => s.usd[hover] > 0);
   const tipLeft = hover === null ? 0 : Math.min(Math.max(x(hover) + 12, 0), Math.max(width - 230, 0));
 
@@ -175,8 +185,8 @@ export function CostChart({ costs, order, label }: { costs: Costs; order: string
                 const d = `M${left},${to + h} V${to + r} Q${left},${to} ${left + r},${to} H${left + bar - r} Q${left + bar},${to} ${left + bar},${to + r} V${to + h} Z`;
                 return <path key={s.key} d={d} fill={seriesColor(s.key, order)} data-series={s.key} />;
               })}
-              {i % every === 0 && (
-                <text x={x(i)} y={HEIGHT - 8} textAnchor="middle" fontSize={11} fill="var(--mantine-color-dimmed)">{bucketLabel(b, costs.bucket)}</text>
+              {mark(b, i) && (
+                <text x={x(i)} y={HEIGHT - 8} textAnchor="middle" fontSize={11} fill="var(--mantine-color-dimmed)">{mark(b, i)}</text>
               )}
             </g>
           );
