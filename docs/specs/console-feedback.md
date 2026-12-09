@@ -203,18 +203,25 @@ A task shows in the board, a goal's list, the menu and its own page. The store h
 
 ### 4. One stream, and the service says what changed
 
-- `/v1/events/tail` takes `shown=true`: only events whose type changes something a page shows. Each line then
-  carries `changes`, the kinds from `CHANGES`. This is the served line, and no event's schema changes.
+- `/v1/events/tail` takes `shown=true`: only events whose type changes something a page shows. A line is the
+  event's `position`, `event_id`, `event_type`, `time_utc`, `task_id` and `goal_id`, with `changes`, the kinds
+  from `CHANGES`. `goal_id` is the event's own, or its task's. A line carries no payload, tags or actor. This is
+  the served line, and no event's schema changes.
+- The kinds are `task`, `issue`, `goal`, `plan`, `needs`, `spend`, `report`, `repo`, `account`, `config`,
+  `outside`, `users` and `health` (`CHANGED`).
 - `changes.ts` opens that one stream while a person is signed in. For each event it tells the store the kinds,
   with the event's task and goal. Events that arrive together are told together.
 - The goal's stream goes. A run event that changes nothing reads nothing.
 - `WORK_EVENTS` and the test that holds it equal to `CHANGES` go. The console keeps no list of event types.
-- `CHANGES` covers everything a page shows, settings included. Each event type that now gives no kind is looked
-  at again: `config_changed`, `kill_switch_changed`, `github_connected`, `health_problem_changed`,
-  `outside_observed`, `shipped_version`, `goal_titled`. A send that changes what a page shows emits an event that
-  says so, so another tab hears it.
-- An event reaches each console whose pages show what it changes. The row rules for events are checked for each
-  new kind.
+- `CHANGES` covers everything a page shows, settings included. A type names a kind when a route a page reads
+  answers differently once the event is recorded. A type names none when it is read only as a line of a task's
+  run log, when its only effect on a page is the answer to the request that sent it, or when it is a cost counted
+  at the next harvest. A send that changes what a page shows emits an event that says so, so another tab hears
+  it.
+- An event reaches each console whose pages show what it changes. An event of a goal or a task reaches whoever
+  may see that goal or task (`owners.event_clause`). A person's own account events reach that person (`OWN`).
+  Configuration and outside-system events reach every console (`EVERYONES`): the line carries no payload, so
+  nothing is told but that they changed. `users` and `health` events reach admins.
 - When a stream opens after one ended, the store reads again everything on screen, once.
 - While the stream is down the store reads everything on screen on one pace, and the console's frame says its
   updates run late. No page has a clock of its own for this.
