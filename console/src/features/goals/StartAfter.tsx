@@ -5,12 +5,13 @@ import { MultiSelect, TextInput } from "@mantine/core";
 import { api, goalTitle, type Goal } from "../../api";
 import { errorOpen } from "../../components/ReadFailed";
 import { OPEN_STATUSES, PAGE, offeredFirst } from "./startAfter";
+import { notMoved } from "../../client";
 
 // Every goal that has not ended, read page by page until the total is reached, so an older open goal shows.
 async function openGoals(): Promise<Goal[]> {
   const found: Goal[] = [];
   for (;;) {
-    const page = await api.goals(OPEN_STATUSES, found.length, PAGE);
+    const page = await notMoved(api.goals(OPEN_STATUSES, found.length, PAGE));
     found.push(...page.items);
     if (!page.items.length || found.length >= page.total) return found;
   }

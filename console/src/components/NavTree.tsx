@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { changed, useData } from "../data";
+import type { Page } from "../api";
+import type { Read } from "../client";
+import { READ_AGAIN_MS, readNow, useData } from "../data";
 import { StatusIcon } from "./StatusIcon";
 import { Link, NavLink as RouterLink, useLocation } from "react-router-dom";
 import { ActionIcon, Anchor, Box, Collapse, Group, NavLink, Text } from "@mantine/core";
@@ -7,9 +9,6 @@ import { IconChevronRight } from "@tabler/icons-react";
 
 // The pieces of the left pane's history: rows that link to a page and open to show what is under them, as other
 // agent consoles list their conversations.
-
-// How often an open history list reads its rows again, besides on every page change.
-export const REFRESH_MS = 30_000;
 
 // A small dot in a status's color, with the status as its name for a screen reader and on hover.
 // A row's status: its icon in its color (StatusIcon).
@@ -146,22 +145,25 @@ export function TreeNote({ children, error }: { children: ReactNode; error?: boo
   );
 }
 
-// Rows read by `load`, again on every page change and every REFRESH_MS while shown, so a new task or a status
-// change shows without a reload. A failed read keeps the rows it had and says why.
-export function useRows<T>(load: () => Promise<T[]>, key: string): { rows: T[] | null; error: string | null } {
+// A described page of rows, read again on every page change while shown, so the tree is right as the person
+// moves through it. What changes a row reaches it through the store. A failed read keeps the rows it had and
+// says why. total: how many rows there are in all.
+export function useRows<T>(described: Read<Page<T>>): { rows: T[] | null; total: number; error: string | null } {
   const path = useLocation().pathname;
-  const name = `nav:${key}`;
-  const { data, error } = useData<T[]>(name, load, REFRESH_MS);
+  const { data, error } = useData(described);
   const first = useRef(true);
+  const at = described.path;
+  const latest = useRef(described);
+  latest.current = described;
   useEffect(() => {
     // The first read is the hook's own; each page change after it reads again.
     if (first.current) first.current = false;
-    else void changed(name);
-  }, [name, path]);
-  return { rows: data, error };
+    else void readNow(latest.current);
+  }, [at, path]);
+  return { rows: data?.items ?? null, total: data?.total ?? 0, error };
 }
 
 // What to tell the operator when a history list could not be read.
 export function readFailed(what: string, error: string): string {
-  return `Could not read ${what}: ${error}. It tries again in 30 seconds; reload to try now.`;
+  return `Could not read ${what}: ${error}. It tries again in ${READ_AGAIN_MS / 1000} seconds; reload to try now.`;
 }

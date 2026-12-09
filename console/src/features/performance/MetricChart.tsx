@@ -7,6 +7,7 @@ import { ErrorAlert } from "../../components/ui";
 import { errorText } from "../../components/ReadFailed";
 import { axisTicks, bucketLabel } from "./CostChart";
 import type { MetricSeries, PerformanceSeries } from "./api";
+import { notMoved } from "../../client";
 
 // One big Performance figure over the days in view: its value each day (or week, over a long range), the
 // median beside it where it has one, the whole range's average and median as flat lines, and the trend line
@@ -151,7 +152,7 @@ export function MetricDialog({ figure, from, to, onClose }: { figure: ChartedFig
   const [found, setFound] = useState<PerformanceSeries | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    api.performanceSeries({ from, to, bucket }).then(setFound, (err) => setError(`${errorText(err).replace(/\.$/, "")}. Close this and press the figure again.`));
+    notMoved(api.performanceSeries({ from, to, bucket })).then(setFound, (err) => setError(`${errorText(err).replace(/\.$/, "")}. Close this and press the figure again.`));
   }, [from, to, bucket]);
   const series = found?.metrics[figure.metric];
   return (

@@ -8,6 +8,7 @@ import { Empty } from "../../components/ui";
 import { TipTable } from "./InfoTip";
 import type { Staging } from "./ConfigViews";
 import { RemovedRows, removedEntries } from "./RemovedRows";
+import { notMoved } from "../../client";
 
 // The skills a harness profile's runs may load. An admin imports one from a git repository or from files on
 // their machine, reads all of it, and stages it like any other change; the save makes it a new version.
@@ -57,7 +58,7 @@ function useRegisteredRepos(): Listed {
   const [repos, setRepos] = useState<Listed>(LOADING);
   useEffect(() => {
     let stale = false;
-    api.config("repos").then(
+    notMoved(api.config("repos")).then(
       (r) => !stale && setRepos({ known: Object.keys(r.document.repos ?? {}).sort().map((name) => `https://github.com/${name}`), error: null }),
       (err) => !stale && setRepos({ known: null, error: why(err) }),
     );
@@ -78,7 +79,7 @@ function useSkillSource(url: string, ref: string) {
     let stale = false;
     setPaths(LOADING);
     if (!ref) setRefs({ ...LOADING, fallback: null });
-    api.skillSource(url, ref || undefined).then(
+    notMoved(api.skillSource(url, ref || undefined)).then(
       (r) => {
         if (stale) return;
         if (!ref) setRefs({ known: [...r.branches, ...r.tags], fallback: r.default_branch, error: null });

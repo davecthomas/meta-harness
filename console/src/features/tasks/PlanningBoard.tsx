@@ -15,7 +15,7 @@ export function PlanningBoard({ events }: { events: MhEvent[] }) {
   const plan = saved(events);
   // The words the writing pass gave each task, and every task's size, are in the version Muxxy saved from this run:
   // a task it kept from an earlier run keeps its size there without being sized again.
-  const version = useData(plan ? `plan-version:${plan.goalId}:${plan.version}` : null, () => api.goalPlanVersion(plan!.goalId, plan!.version)).data;
+  const version = useData(plan ? api.goalPlanVersion(plan.goalId, plan.version) : null).data;
   const kept = new Map((version?.plan.drafts ?? []).map((d) => [d.draft_id, d] as const));
   if (!cards.length && !summary) return null;
   return (

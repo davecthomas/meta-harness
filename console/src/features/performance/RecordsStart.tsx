@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Text } from "@mantine/core";
 import { api } from "../../api";
+import { notMoved } from "../../client";
 
 // Beside the range picker: says when the range starts before the first record, since the figures then cover
 // fewer days than the range names. from: the range's first day (YYYY-MM-DD). first_record is from GET /v1/performance.
@@ -10,7 +11,7 @@ export function RecordsStart({ from, to }: { from: string; to: string }) {
   const [first, setFirst] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    api.performance({ from, to }).then(
+    notMoved(api.performance({ from, to })).then(
       (found) => live && setFirst(found.first_record ?? null),
       () => live && setFirst(null),
     );

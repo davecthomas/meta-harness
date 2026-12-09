@@ -6,6 +6,7 @@ import { Link } from "react-router-dom";
 import { api, type TaskSpend } from "../../api";
 import { DataTable, Empty, ErrorAlert } from "../../components/ui";
 import { usd as money } from "../../money";
+import { notMoved } from "../../client";
 
 const KIND_NAMES: Record<string, string> = { task: "the task's own run", review: "review", fix: "fix" };
 
@@ -29,7 +30,7 @@ export function SpendReport({ taskId, status }: { taskId: string; status: string
   const [spend, setSpend] = useState<TaskSpend | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    api.taskSpend(taskId).then(setSpend, (err) => setError(errorText(err)));
+    notMoved(api.taskSpend(taskId)).then(setSpend, (err) => setError(errorText(err)));
   }, [taskId, status]);
 
   if (error) return <ErrorAlert error={error} />;

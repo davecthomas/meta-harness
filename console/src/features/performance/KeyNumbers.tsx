@@ -7,6 +7,7 @@ import { usd } from "../../money";
 import type { Both, Performance } from "./api";
 import { BoardChart, RankCard } from "./Leaderboard";
 import { MetricDialog, type ChartedFigure } from "./MetricChart";
+import { notMoved } from "../../client";
 
 // The Performance page's key numbers, large: what a task, a pull request and a goal cost, and the dollar-hours a
 // successfully completed task takes, each as an average and a median, for the tasks whose last run finished in
@@ -74,7 +75,7 @@ export function KeyNumbers({ from, to }: { from: string; to: string }) {
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     setError(null);
-    api.performance({ from, to }).then(setFound, (err) => setError(errorText(err)));
+    notMoved(api.performance({ from, to })).then(setFound, (err) => setError(errorText(err)));
   }, [from, to]);
   const money = (value: number | null) => (value === null ? "none" : usd(value));
   const tries = (value: number | null) => (value === null ? "none" : value.toFixed(value % 1 ? 1 : 0));

@@ -6,6 +6,7 @@ import { errorText, ReadFailed } from "../../components/ReadFailed";
 import { api } from "../../api";
 import { Said } from "../../components/Said";
 import type { LeftOpen } from "./api";
+import { notMoved } from "../../client";
 
 const SHOWN = 8;
 
@@ -17,7 +18,7 @@ export function LeftOpenIssues({ goalId, tracker, onClosed }: { goalId: string; 
   const [failed, setFailed] = useState<string | null>(null);
   const [kept, setKept] = useState<string[]>([]);
   const load = useCallback(() => {
-    api.leftOpen(goalId).then(
+    notMoved(api.leftOpen(goalId)).then(
       (found) => {
         setIssues(found.issues);
         setFailed(null);

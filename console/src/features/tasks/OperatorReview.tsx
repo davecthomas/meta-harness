@@ -5,6 +5,7 @@ import { IconUserCheck } from "@tabler/icons-react";
 import { api, type ReviewRound, type Task } from "../../api";
 import { PickedName, Unreadable } from "../../components/PickedName";
 import { offers } from "./TaskManagerPanel";
+import { notMoved } from "../../client";
 
 // An operator's own review of a task's pull request, in place of leaving the round to the agent.
 //
@@ -65,7 +66,7 @@ export function OperatorReview({ task, rounds, onChanged }: { task: Task; rounds
   useEffect(() => {
     if (!reading) return;
     let live = true;
-    api.pullDiff(task.id).then(
+    notMoved(api.pullDiff(task.id)).then(
       (diff) => {
         if (!live) return;
         setChanged(diff.files.map((f) => f.path));

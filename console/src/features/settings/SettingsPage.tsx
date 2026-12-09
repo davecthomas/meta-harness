@@ -10,6 +10,7 @@ import { InlineField } from "../../components/InlineField";
 import { AutonomyPicker, autonomyOf, mergesItself } from "../goals/autonomy";
 import { errorText } from "../../components/ReadFailed";
 import { ErrorAlert, Facts, PageHeader, usePageTitle } from "../../components/ui";
+import { notMoved } from "../../client";
 
 const APPEARANCES = [
   { value: "light", label: "Light" },
@@ -54,15 +55,15 @@ export function SettingsPage() {
   const { setColorScheme } = useMantineColorScheme();
 
   useEffect(() => {
-    api.settings().then(
+    notMoved(api.settings()).then(
       (s) => {
         latest.current = s;
         setSettings(s);
       },
       (err) => setError(errorText(err)),
     );
-    api.repos().then((r) => setRepos(r.map((x) => x.name)), () => setRepos([]));
-    api.settingDefaults().then((d) => { defaultsNow.current = d; setDefaults(d); }, () => setDefaults(null));
+    notMoved(api.repos()).then((r) => setRepos(r.map((x) => x.name)), () => setRepos([]));
+    notMoved(api.settingDefaults()).then((d) => { defaultsNow.current = d; setDefaults(d); }, () => setDefaults(null));
   }, []);
 
   const defaultsNow = useRef<SettingDefaults | null>(null);
@@ -73,7 +74,7 @@ export function SettingsPage() {
       try {
         // From the settings as they are now, not as this page loaded them: a page left open saved its old copy
         // over a choice made since, and a user's YOLO went back to Standard (2026-11-29).
-        const now = await api.settings();
+        const now = await notMoved(api.settings());
         const stored = await api.saveSettings(change(now));
         latest.current = stored;
         setSettings(stored);

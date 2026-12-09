@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, type GitHubConnection, type UserSettings } from "../../api";
 import { errorText } from "../../components/ReadFailed";
 import { keysApi, type ModelKeys } from "../keys/ModelKeys";
+import { notMoved } from "../../client";
 
 export type StepKey = "github" | "key" | "workspace" | "goal";
 export interface SetupStep {
@@ -39,11 +40,11 @@ async function read(): Promise<Setup> {
   // A deployment without its own GitHub sign-in or users' keys has no step for it. A failed read is an error,
   // never a step that is left out: setup would then look done when it is not.
   const [github, keys, settings, trackers, goals] = await Promise.all([
-    api.githubConnection(),
+    notMoved(api.githubConnection()),
     keysApi.mine(),
-    api.settings(),
-    api.trackers(),
-    api.goals([], 0, 1),
+    notMoved(api.settings()),
+    notMoved(api.trackers()),
+    notMoved(api.goals([], 0, 1)),
   ]);
   const started = (goals.total ?? 0) > 0;
   const asks = trackers.trackers.find((t) => t.configured && !t.built_in && t.goal_settings.some((s) => s.name === "project"));

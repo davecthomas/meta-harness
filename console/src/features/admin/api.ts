@@ -1,4 +1,4 @@
-import { call, query } from "../../client";
+import { call, listed, query, read } from "../../client";
 import type { SizeMark } from "../performance/api";
 
 // One log entry, as the Logs page shows it, with the whole Cloud Logging entry.
@@ -244,36 +244,41 @@ export interface Scale {
 // The admin feature's calls; src/api.ts spreads them into `api`.
 export const adminApi = {
   // source "model": Muxxy's cost is its AI calls alone, and the days run to the day asked for.
-  costsHarnesses: (span: { from: string; to: string; source?: "model" }) => call<HarnessCompare>("/v1/costs/harnesses" + query(span)),
-  costsScale: () => call<Scale>("/v1/costs/scale"),
+  // What a span of days cost is added up when it is asked for, and no event changes days gone by.
+  costsHarnesses: (span: { from: string; to: string; source?: "model" }) => read<HarnessCompare>("/v1/costs/harnesses" + query(span), { on: [] }),
+  costsScale: () =>
+    read<Scale>("/v1/costs/scale", { on: ["config"], every: { ms: 60_000, why: "so an ask's progress shows as the deploy brings the VM to it" } }),
   costsRestart: (machine_type: string) =>
     call<SizeRestart>("/v1/costs/scale/restart", { method: "POST", body: JSON.stringify({ machine_type }) }),
   // A page of log entries: the newest, or with `page` the next older ones, read with the `start` the first page
   // answered and the same filters. `next` is the token for the next older page, null when none is left.
   logs: (params: { unit?: string; severity?: string; minutes?: number; q?: string; start?: string; end?: string; page?: string }) =>
-    call<{ entries: LogEntry[]; next: string | null; start: string; end: string | null; units: string[] }>("/v1/admin/logs" + query(params)),
+    // The person pages and refreshes the log themselves: no event names a log line.
+    read<{ entries: LogEntry[]; next: string | null; start: string; end: string | null; units: string[] }>("/v1/admin/logs" + query(params), { on: [] }),
   deploys: () =>
-    call<{ version: string; commit: string | null; revision: string | null; project?: string | null; region?: string | null; zone?: string | null }>(
+    read<{ version: string; commit: string | null; revision: string | null; project?: string | null; region?: string | null; zone?: string | null }>(
       "/v1/admin/deploys",
+      { on: [] },
     ),
   // The console's users: list them, invite one, set a role, end one's access.
-  users: () => call<{ users: ConsoleUser[] }>("/v1/admin/users").then((r) => r.users),
+  users: () => read<ConsoleUser[]>("/v1/admin/users", { on: ["users"] }, (r: unknown) => listed<ConsoleUser>(r, "users")),
   // The email domains a user may be invited from: read them, or replace them (at least one).
-  inviteDomains: () => call<{ domains: string[] }>("/v1/admin/invite-domains").then((r) => r.domains),
+  inviteDomains: () => read<string[]>("/v1/admin/invite-domains", { on: ["users"] }, (r: unknown) => listed(r, "domains")),
   setInviteDomains: (domains: string[]) =>
     call<{ domains: string[] }>("/v1/admin/invite-domains", { method: "PUT", body: JSON.stringify({ domains }) }).then((r) => r.domains),
   inviteUser: (email: string, role: string) => call<ConsoleUser>("/v1/admin/users", { method: "POST", body: JSON.stringify({ email, role }) }),
   setUserRole: (email: string, role: string) =>
     call<ConsoleUser>(`/v1/admin/users/${encodeURIComponent(email)}`, { method: "PATCH", body: JSON.stringify({ role }) }),
   deprovisionUser: (email: string) => call<ConsoleUser>(`/v1/admin/users/${encodeURIComponent(email)}`, { method: "DELETE" }),
-  health: () => call<HealthList>("/v1/sysadmin/health"),
+  health: () => read<HealthList>("/v1/sysadmin/health", { on: ["health"] }),
   // Which of the week's defects these lines for a high defect would make high, saving nothing.
   healthPreview: (lines: { per_day: number; spread: number; hours: number }) =>
-    call<{ high: { signature: string; service: string; says: string; high_now: boolean }[]; defects: number; earlier?: number }>(
+    read<{ high: { signature: string; service: string; says: string; high_now: boolean }[]; defects: number; earlier?: number }>(
       `/v1/sysadmin/health-preview?per_day=${lines.per_day}&spread=${lines.spread}&hours=${lines.hours}`,
+      { on: ["health"] },
     ),
   // Who System health's issues go to: the account picked, or the sysadmin's own, matched by email.
-  healthAssignee: () => call<{ account: string; matched: boolean }>("/v1/sysadmin/health-assignee"),
+  healthAssignee: () => read<{ account: string; matched: boolean }>("/v1/sysadmin/health-assignee", { on: ["config"] }),
   dismissProblem: (signature: string, holdFor: string, reason: string) =>
     call<{ signature: string; state: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/dismiss`, { method: "POST", body: JSON.stringify({ for: holdFor, reason }) }),
   undismissProblem: (signature: string) =>
@@ -287,8 +292,8 @@ export const adminApi = {
   // kind null gives the problem's kind back to the rules.
   setProblemKind: (signature: string, kind: string | null) =>
     call<{ signature: string; kind: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/kind`, { method: "PUT", body: JSON.stringify({ kind }) }),
-  reviewers: (days: number) => call<{ since: string; until: string; reviewers: ReviewerRow[] }>("/v1/reviewers" + query({ days })),
+  reviewers: (days: number) => read<{ since: string; until: string; reviewers: ReviewerRow[] }>("/v1/reviewers" + query({ days }), { on: ["task"] }),
   // The names of the checks on the newest commit of a repo's default branch: what its deploy check is picked from.
-  repoChecks: (repo: string) => call<{ repo: string; checks: string[] }>(`/v1/repos/${repo}/checks`),
-  reposAvailable: () => call<{ repos: { name: string; private: boolean }[]; install_urls: string[] }>("/v1/repos/available"),
+  repoChecks: (repo: string) => read<{ repo: string; checks: string[] }>(`/v1/repos/${repo}/checks`, { on: ["repo"] }),
+  reposAvailable: () => read<{ repos: { name: string; private: boolean }[]; install_urls: string[] }>("/v1/repos/available", { on: ["account", "repo"] }),
 };

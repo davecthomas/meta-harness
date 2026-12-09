@@ -14,6 +14,7 @@ import { budgetColor, budgetOf } from "./budget";
 import { budgetLine, costOf, money, sortGoals, totals, usedPercent, type SortKey } from "./goalCost";
 import { RowCards } from "../../components/RowCards";
 import { DataTable, Empty, ErrorAlert, PageHeader, StatusBadge, TitleLink, when, NameCell, usePageTitle } from "../../components/ui";
+import { notMoved } from "../../client";
 
 const FILTERS: Record<string, { label: string; statuses: string[] }> = {
   open: { label: "Open", statuses: ["planning", "active", "paused", "stalled", "budget_exhausted"] },
@@ -64,7 +65,7 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
   const [params, setParams] = useSearchParams();
   const asked = params.get("show");
   const show = FILTERS[asked ?? "open"] ? (asked ?? "open") : "open";
-  const goals = useInfinite((offset, limit) => api.goals(FILTERS[show].statuses, offset, limit), 50, `goals:${show}`);
+  const goals = useInfinite((offset, limit) => notMoved(api.goals(FILTERS[show].statuses, offset, limit)), 50, `goals:${show}`);
   // With nothing open, the page opens on the goals that were met, so it shows something useful.
   useEffect(() => {
     if (!asked && goals.total === 0) setParams({ show: "met" }, { replace: true });

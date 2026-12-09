@@ -7,6 +7,7 @@ import { errorText } from "../../components/ReadFailed";
 import { usd } from "../../money";
 import { candidateName } from "../tasks/path";
 import type { ReviewerRow } from "./api";
+import { notMoved } from "../../client";
 
 // The reviewers set up for pull requests, and what became of the problems each one found (GET /v1/reviewers).
 // A reviewer whose problems are often dismissed or never fixed costs fix runs for nothing, and this is where
@@ -35,7 +36,7 @@ export function ReviewersPage() {
   useEffect(() => {
     setRows(null);
     setError(null);
-    api.reviewers(Number(days)).then((found) => setRows(found.reviewers), (err) => setError(errorText(err)));
+    notMoved(api.reviewers(Number(days))).then((found) => setRows(found.reviewers), (err) => setError(errorText(err)));
   }, [days]);
   return (
     <>

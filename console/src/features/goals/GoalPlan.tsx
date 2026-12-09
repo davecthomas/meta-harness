@@ -7,7 +7,7 @@ import { Alert, Anchor, Badge, Button, Card, Code, Collapse, Group, List, Loader
 import { IconCheck, IconChevronDown, IconChevronRight, IconEdit, IconPlus, IconRefresh, IconTrash } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { api, type Goal, type GoalPlan as Plan, type PlanDraft, type PlanItem } from "../../api";
-import { ApiError } from "../../client";
+import { ApiError, notMoved } from "../../client";
 import { OWN, goalSource, refLabel, trackerTitle } from "../trackers/refs";
 import { SIGNED_ISSUES } from "./provenance";
 import { finder } from "./issueFinder";
@@ -304,7 +304,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
   const [track, setTrack] = useState(true);
   // It starts as the planning configuration says; the operator may choose the other for this plan.
   useEffect(() => {
-    api.limits().then((l) => setTrack(l.track_new_tasks !== false), () => undefined);
+    notMoved(api.limits()).then((l) => setTrack(l.track_new_tasks !== false), () => undefined);
   }, []);
   const [editing, setEditing] = useState<{ draft: PlanDraft; isNew: boolean } | null>(null);
   const [asking, setAsking] = useState<"approve" | "replan" | null>(null);
@@ -316,7 +316,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
 
   const load = useCallback(async () => {
     try {
-      setShown(await api.goalPlan(goal.id));
+      setShown(await notMoved(api.goalPlan(goal.id)));
     } catch (err) {
       setError(errorText(err));
     }
@@ -729,7 +729,7 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
     }
   }
   useEffect(() => {
-    api.goalPlan(goal.id).then(setShown, () => setShown(null));
+    notMoved(api.goalPlan(goal.id)).then(setShown, () => setShown(null));
   }, [goal.id]);
   const replan = shown?.decision?.buttons.find((b) => b.action === "replan") ?? null;
   useEffect(() => {

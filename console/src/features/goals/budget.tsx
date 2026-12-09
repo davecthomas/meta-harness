@@ -6,6 +6,7 @@ import { api, type BudgetAlertServed, type Goal } from "../../api";
 import type { BudgetResume } from "./api";
 import { BudgetEdit, type FieldProps } from "./GoalFields";
 import { InlineEdit, refusal } from "./InlineEdit";
+import { notMoved } from "../../client";
 
 // A goal's budget in the console: where the goal stands against it, the two fields that say what it does when
 // it is reached, the alert for a goal past it, and the one-step Resume that raises it.
@@ -118,7 +119,7 @@ export function ResumeBudget(props: {
     setOpened(true);
     setError(null);
     try {
-      const found = props.goal ?? (await api.goal(props.goalId));
+      const found = props.goal ?? (await notMoved(api.goal(props.goalId)));
       setGoal(found);
       setTo(suggested(found));
     } catch (err) {
@@ -187,7 +188,7 @@ export function RaiseGoalBudget(props: { goalId: string; onResumed?: (answer: Bu
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    api.goal(props.goalId).then(
+    notMoved(api.goal(props.goalId)).then(
       (found) => {
         setGoal(found);
         setTo(Number(found.budget_resume_to ?? Math.ceil(Math.max(spentOf(found), Number(found.max_usd ?? 0)) * 1.5)));

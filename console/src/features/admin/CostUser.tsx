@@ -41,7 +41,7 @@ export function userChoices(users: ConsoleUser[], picked: string[]) {
 }
 
 export function CostUser({ value, onChange, width }: { value: string[]; onChange: (emails: string[]) => void; width: number | string }) {
-  const users = useData("admin-users", adminApi.users);
+  const users = useData(adminApi.users());
   if (users.error && !users.data) {
     return (
       <Stack gap={4} w={width}>

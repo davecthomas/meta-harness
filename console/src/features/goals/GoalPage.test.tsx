@@ -380,7 +380,7 @@ test("the board refreshes by itself: a card with no task shows its issue's title
   }
 });
 
-test("the goal's page opens one stream, the goal's: its board opens none for its tasks", async () => {
+test("the goal's page opens no stream of its own: the console's one stream brings its changes", async () => {
   const opened: string[] = [];
   vi.stubGlobal("EventSource", class { static CLOSED = 2; constructor(url: string) { opened.push(url); } addEventListener() {} close() {} });
   const active = servedGoal({ ...SAVED, status: "active", started_at: "2026-11-08T20:45:00Z" });
@@ -398,10 +398,10 @@ test("the goal's page opens one stream, the goal's: its board opens none for its
   });
   renderAt("/goals/g-1", <GoalPage />);
   await waitFor(() => expect(screen.getByTestId("column-running").textContent).toContain("Crash on save"));
-  await waitFor(() => expect(opened).toHaveLength(1));
-  // A second stream, of the tasks' own events, read the whole page again at a run's model calls and turns.
-  expect(opened[0]).toContain("goal_id=g-1");
-  expect(opened.some((url) => url.includes("task_id="))).toBe(false);
+  await act(() => new Promise((done) => setTimeout(done, 50)));
+  // The console's one stream, opened by its frame, brings the goal's changes (changes.ts). A stream of the
+  // tasks' own events read the whole page again at a run's model calls and turns.
+  expect(opened).toEqual([]);
 });
 
 // The goal page over a goal on `tracker` (none when null) whose issue states were read at a known time.

@@ -9,6 +9,7 @@ import { SizingDoubts, gapText } from "./sizing";
 import { close, index, keyOf, keysIn, linksIn, match } from "./findIssues";
 import { PAUSE_MS, finder, readKeys, useDescriptions, useOpenIssues, type FoundIssue, type FoundKey } from "./issueFinder";
 import { holderLabel, holderName, isSystemHolder } from "./holder";
+import { notMoved } from "../../client";
 
 const PAGE = 50;
 // How many issues the field suggests at once. The table has the rest.
@@ -71,7 +72,7 @@ export function IssuesPicker(props: {
     if (!props.opened || !props.goalId) return;
     let stale = false;
     // The marks only add to the list: when they cannot be read, the picker works as before without them.
-    api.goalIssues(props.goalId).then(
+    notMoved(api.goalIssuesChecked(props.goalId)).then((r) => r.issues).then(
       (found) => !stale && setSized(Object.fromEntries(found.map((i) => [i.ref, i]))),
       () => !stale && setSized({}),
     );
@@ -93,7 +94,7 @@ export function IssuesPicker(props: {
   useEffect(() => {
     if (!props.opened) return;
     if (props.repos.length) setAvailable(props.repos);
-    else api.repos().then((r) => setAvailable(r.map((x) => x.name)), (err) => setError(errorText(err)));
+    else notMoved(api.repos()).then((r) => setAvailable(r.map((x) => x.name)), (err) => setError(errorText(err)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.opened, reposKey]);
 

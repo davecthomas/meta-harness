@@ -6,6 +6,7 @@ import { api, type Task } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import type { WorkflowChange } from "./api";
 import { offers } from "./TaskManagerPanel";
+import { notMoved } from "../../client";
 
 // At the top of the page of a task whose push changes a workflow file: the whole change, with the buttons that
 // push it or end the task. Nothing is approved that is not on the page: the approval names the change by its
@@ -22,7 +23,7 @@ export function WorkflowApproval({ task, onChanged }: { task: Task; onChanged: (
     if (!waits) return;
     let live = true;
     setChange(null);
-    api.workflowChange(task.id).then(
+    notMoved(api.workflowChange(task.id)).then(
       (found) => live && (setChange(found), setError(null)),
       (err) => live && setError(`Muxxy could not read the change: ${errorText(err).replace(/\.$/, "")}. Press Read it again.`),
     );

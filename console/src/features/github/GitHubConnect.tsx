@@ -5,6 +5,7 @@ import { IconBrandGithub } from "@tabler/icons-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, type GitHubConnection, type Reachable } from "../../api";
 import { ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
+import { notMoved } from "../../client";
 
 // Where the operator was when they pressed Connect, kept across the trip to GitHub and back.
 const RETURN_TO = "mh:github-return-to";
@@ -64,7 +65,7 @@ export function GitHubSection() {
   const [error, setError] = useState<Failure | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    api.githubConnection().then(setFound, (err) => setError({ error: failed(err), how: "Reload the page to try again." }));
+    notMoved(api.githubConnection()).then(setFound, (err) => setError({ error: failed(err), how: "Reload the page to try again." }));
   }, []);
   const disconnect = async () => {
     setBusy(true);
@@ -128,7 +129,7 @@ function Owners({ chosen, onSaved }: { chosen: string[]; onSaved: (found: GitHub
     return () => clearTimeout(timer);
   }, [saved]);
   useEffect(() => {
-    api.githubReachable().then(setReach, (err) => setError({ error: failed(err), how: "Reload the page to try again." }));
+    notMoved(api.githubReachable()).then(setReach, (err) => setError({ error: failed(err), how: "Reload the page to try again." }));
   }, []);
   const save = async (owners: string[]) => {
     setSaving(true);
