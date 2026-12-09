@@ -192,6 +192,10 @@ export function reasonTarget(kind: ConfigKind, document: Record<string, any>, re
   if (kind === "other_harnesses") {
     return reason.match(/^(harnesses\.\d+(\.\w+)?) /)?.[1] ?? null;
   }
+  // Machine prices: as other harnesses, "machines.2.usd_per_hour", or the region.
+  if (kind === "machine_prices") {
+    return reason.match(/^(machines\.\d+(\.\w+)?|region) /)?.[1] ?? null;
+  }
   if (reason.startsWith("max_parallel")) return "max_parallel";
   if (reason.startsWith("system_parallel")) return "system_parallel";
   if (reason.startsWith("review.reviewers") || reason.startsWith("reviewer ")) return "reviewers";

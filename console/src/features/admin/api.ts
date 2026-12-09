@@ -179,9 +179,48 @@ export interface HarnessCompare {
   marks?: SizeMark[];
 }
 
+// One machine type on the Scale and cost page (GET /v1/costs/scale, costs/scale.py): its run slots, how many are for
+// users, what Muxxy would cost on it, and how many user tasks would have waited at the week's busiest moment.
+export interface ScaleSize {
+  machine_type: string;
+  vcpus: number;
+  memory_gib: number;
+  usd_per_hour: number;
+  slots: number;
+  user_slots: number;
+  vm_per_day: number;
+  per_day: number;
+  per_month: number;
+  // Null when no task's pull request merged in the days.
+  per_task: number | null;
+  waits: number;
+  current: boolean;
+}
+
+// The model behind the Scale and cost page, from the last 7 days the bill covers: what they cost, everything but the
+// VM as a daily average (other_per_day), the busiest moment, and each machine type, fewest slots first.
+export interface Scale {
+  from: string;
+  to: string;
+  cloud_connected: boolean;
+  ai_usd: number;
+  cloud_usd: number;
+  compute_engine_usd: number;
+  other_per_day: number;
+  delivered: number | null;
+  busiest: { at: string; tasks: number } | null;
+  system_slots: number;
+  current: { machine_type: string; slots: number | null } | null;
+  // Machine types the VM ran on in the days that have no price.
+  unpriced: string[];
+  region: string;
+  sizes: ScaleSize[];
+}
+
 // The admin feature's calls; src/api.ts spreads them into `api`.
 export const adminApi = {
   costsHarnesses: (span: { from: string; to: string }) => call<HarnessCompare>("/v1/costs/harnesses" + query(span)),
+  costsScale: () => call<Scale>("/v1/costs/scale"),
   // A page of log entries: the newest, or with `page` the next older ones, read with the `start` the first page
   // answered and the same filters. `next` is the token for the next older page, null when none is left.
   logs: (params: { unit?: string; severity?: string; minutes?: number; q?: string; start?: string; end?: string; page?: string }) =>
