@@ -27,16 +27,20 @@ def test_a_model_with_no_entry_gets_the_default():
 
 
 # The most output tokens Anthropic's SDK takes in a request without streaming: above it, a reply could run past 10
-# minutes, and the SDK refuses the call. The HTTP Gateway calls Claude without streaming, so every Claude run failed
-# at once with 64,000 (2026-12-09). Raise a Claude limit past this only once the gateway streams Claude calls.
+# minutes, and the SDK refuses the call. The HTTP Gateway pinned at NO_STREAMING called Claude without streaming, so
+# every Claude run failed at once with 64,000 (2026-12-09). From v1.42.3 (ai-api-unified 4.5.1) it streams a Claude
+# call above 16,000, and the VM runs the gateway at the commit deploy/vm/gateway.ref names.
 CLAUDE_UNSTREAMED_MOST = 21_333
+NO_STREAMING = "a62aa957e9b4d9d03f0a6d603af5fa6d5ab9f2f9"
 
 
-def test_every_claude_model_stays_under_the_limit_of_a_request_without_streaming():
+def test_a_claude_limit_past_the_unstreamed_most_runs_on_a_gateway_that_streams():
     document = json.loads((REPO_ROOT / "config" / "models.json").read_text())
     pairs = {m.split("/", 1)[1] for tier in document["router"]["tiers"] for m in tier["models"]}
     claude = {pair.split(":", 1)[1] for pair in pairs if pair.startswith("claude:")}
     claude |= {model for model in LIMITS["models"] if model.startswith("claude-")}
     assert claude
+    pinned = (REPO_ROOT / "deploy" / "vm" / "gateway.ref").read_text().strip()
     for model in claude:
-        assert routing.output_limit(model) <= CLAUDE_UNSTREAMED_MOST, model
+        if routing.output_limit(model) > CLAUDE_UNSTREAMED_MOST:
+            assert pinned != NO_STREAMING, model
