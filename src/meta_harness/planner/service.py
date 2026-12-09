@@ -114,6 +114,7 @@ from meta_harness.planner import (
     repo_health,
     needs,
     next_steps,
+    follow_on,
     overview,
     plan_api,
     planning,
@@ -256,6 +257,9 @@ class GoalIn(BaseModel):
     # True: plan and decompose the work only. Approving the plan creates its issues, and the goal then stops,
     # paused, with nothing built, until Build this plan resumes it. Only for a goal that is planned.
     plan_only: bool | None = None
+    # The goal this one continues, by id (follow_on.py): its page links back, and its planning reads that goal's
+    # record. Set by Add follow-on goal on a goal's Next steps.
+    follows: str | None = Field(default=None, min_length=1, max_length=100)
 
 
 class CancelIn(BaseModel):
@@ -2053,6 +2057,9 @@ def create_app(
         mode_allowed(body.autonomy or ("full" if body.auto_merge else None))
         with app.state.pool.connection() as conn:
             start_after.check(conn, body.start_after, body.start)
+        if body.follows:
+            # A goal the person cannot read is, to them, no goal: this refuses it as a missing one.
+            await asyncio.to_thread(load, body.follows)
         picks_repos = not body.repos
         if picks_repos:
             await repos_may_be_left_out(body)
@@ -2100,7 +2107,7 @@ def create_app(
         loaded = await loaded_spec(body, scheme, names)
         pairs = checked_refs(body.refs, names, scheme, body.tracker_settings)
         fields = {
-            **body.model_dump(exclude={"refs", "autonomy", "spec", "adversarial_review"}),
+            **body.model_dump(exclude={"refs", "autonomy", "spec", "adversarial_review", "follows"}),
             # full is auto_merge on, whichever of the two the caller sent.
             "auto_merge": body.auto_merge if body.autonomy is None else body.autonomy in store.MERGES_ITSELF,
             "tracker": scheme,
@@ -2133,6 +2140,9 @@ def create_app(
         if reviewed:
             await asyncio.to_thread(plan_review.set_enabled, goal["id"], True)
             goal["adversarial_review"] = True
+        if body.follows:
+            # Before its planning task starts, which reads the record of the goal it continues.
+            await asyncio.to_thread(follow_on.record_link, goal["id"], body.follows)
         goals.announce(events, goal, held, who)
         if goal["status"] == "planning":
             # Before the answer goes back, so the goal it shows already names its planning task.

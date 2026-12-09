@@ -33,6 +33,7 @@ from meta_harness.planner import (
     epics,
     filings,
     goal_changes,
+    follow_on,
     planning_spend,
     plans,
     ready,
@@ -200,11 +201,12 @@ def prompt(
     spec: dict[str, Any] | None = None,
     stuck: list[tuple[str, str, str]] | None = None,
     changes: list[dict[str, Any]] | None = None,
+    earlier: prompts.Prompt | None = None,
 ) -> str:
     """What the planning task is asked (config/prompts/plan-goal.txt): the goal, its repos, the specification it
     was created with if it has one, the issues it already has, and the rules for the plan. A replan adds the
     operator's note and the plan it replaces."""
-    return filled(settings(), config_store.budget_policy(), goal, note, previous, issues, spec, stuck, changes)
+    return filled(settings(), config_store.budget_policy(), goal, note, previous, issues, spec, stuck, changes, earlier)
 
 
 def filled(
@@ -217,6 +219,7 @@ def filled(
     spec: dict[str, Any] | None = None,
     stuck: list[tuple[str, str, str]] | None = None,
     changes: list[dict[str, Any]] | None = None,
+    earlier: prompts.Prompt | None = None,
 ) -> str:
     """The planning prompt for a planning configuration and a budget policy (prompt). changes: the goal's
     changes, oldest first, which every run keeps."""
@@ -224,6 +227,8 @@ def filled(
     if changes:
         listed = "\n".join(f"- {c['text']} (asked by {c['by']}, {c['at']})" for c in changes)
         after += "\n\n" + prompts.render("plan-goal-changes", changes=listed).text
+    if earlier:
+        after += "\n\n" + earlier.text
     if note:
         # The note as given, whitespace and all: only the prompt's own ends are trimmed.
         after += "\n\n" + prompts.render("plan-goal-note").text + "\n" + note
@@ -440,6 +445,7 @@ async def start(
                 await asyncio.to_thread(specs.of, goal["id"]),
                 await asyncio.to_thread(stuck_causes.recent, list(goal["repos"])),
                 changes,
+                await asyncio.to_thread(follow_on.block, goal, tasks, events),
             ),
             acceptance_checks=[],
             goal_id=goal["id"],
