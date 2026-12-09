@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Anchor, Button, Group, Paper, Slider, Stack, Text, UnstyledButton } from "@mantine/core";
+import { Anchor, Button, Center, Group, Loader, Paper, Slider, Stack, Text, UnstyledButton } from "@mantine/core";
 import { api, type Scale, type ScaleSize, type SizeRestart } from "../../api";
 import { changed, useData } from "../../data";
 import { errorText } from "../../components/ReadFailed";
@@ -36,12 +36,26 @@ export function ScalePage() {
   // Read again each minute, so an ask's progress shows as the deploy brings the VM to it.
   const { data: found, error } = useData("costs-scale", () => api.costsScale(), 60_000);
   const [picked, setPicked] = useState<number | null>(null);
-  if (!found) return <><PageHeader title="Scale and cost" />{error && <ErrorAlert error={error} />}</>;
+  if (!found)
+    return (
+      <>
+        <PageHeader title="Scale and cost" />
+        {error ? <ErrorAlert error={error} /> : <Center h={240}><Loader /></Center>}
+      </>
+    );
   const sizes = found.sizes;
   const nowAt = sizes.findIndex((s) => s.current);
   const at = picked ?? (nowAt >= 0 ? nowAt : 0);
   const size = sizes[at];
   const now = nowAt >= 0 ? sizes[nowAt] : null;
+  // The slider steps through the run slot counts the sizes give, fewest first. Several machine types can give the
+  // same count: a step picks the one Muxxy runs on, else the cheapest, and the rows pick any of them.
+  const counts = [...new Set(sizes.map((s) => s.slots))];
+  const step = (i: number) => {
+    const same = sizes.map((s, at) => ({ s, at })).filter(({ s }) => s.slots === counts[i]);
+    const kept = same.find(({ s }) => s.current) ?? same.reduce((a, b) => (b.s.per_month < a.s.per_month ? b : a));
+    setPicked(kept.at);
+  };
   const busiest = found.busiest?.tasks ?? 0;
   const widest = Math.max(...sizes.map((s) => s.per_month), 1);
   const other = found.other_per_day * MONTH;
@@ -64,13 +78,13 @@ export function ScalePage() {
             <Slider
               aria-labelledby="run-slots"
               min={0}
-              max={Math.max(sizes.length - 1, 1)}
+              max={Math.max(counts.length - 1, 1)}
               step={1}
-              value={at}
-              onChange={setPicked}
+              value={counts.indexOf(size?.slots ?? counts[0])}
+              onChange={step}
               label={null}
               restrictToMarks
-              marks={sizes.map((s, i) => ({ value: i, label: `${s.slots}${s.current ? " now" : ""}` }))}
+              marks={counts.map((count, i) => ({ value: i, label: `${count}${now?.slots === count ? " now" : ""}` }))}
               mb="lg"
             />
           </Paper>
@@ -80,7 +94,7 @@ export function ScalePage() {
               label="Per month at this size"
               value={dollars(size.per_month)}
               note={now ? fromNow(size.per_month, now.per_month, dollars, "per month") : undefined}
-              info="The last 7 days' AI and Google Cloud cost per day, less the VM, plus this machine's price for a day, times 30.4."
+              info="The last 7 full days' AI and Google Cloud cost per day apart from Compute Engine, plus this machine's price for a day, times 30.4."
             />
             <StatTile
               label="Per task at this size"
@@ -156,9 +170,11 @@ export function ScalePage() {
 
           <Text size="sm" c="dimmed" data-testid="scale-basis">
             From {span}: {found.delivered === null ? "" : `${found.delivered} ${found.delivered === 1 ? "task" : "tasks"} merged, `}
-            {usd(found.ai_usd)} of AI{found.cloud_connected ? ` and ${usd(found.cloud_usd)} of Google Cloud` : ". Google Cloud is not connected, so the model counts AI alone"}.
-            {found.delivered === null && " The merged tasks could not be read."}
-            {found.unpriced.length > 0 && ` ${found.unpriced.join(" and ")} has no price, so its days count no VM cost.`}{" "}
+            {usd(found.ai_usd)} of AI
+            {found.cloud_connected
+              ? ` and ${usd(found.cloud_usd)} of Google Cloud, ${usd(found.compute_engine_usd)} of it Compute Engine`
+              : ". Google Cloud is not connected, so the model counts AI alone"}
+            .{found.delivered === null && " The merged tasks could not be read."}{" "}
             Machine prices for {found.region} come from{" "}
             <Anchor component={Link} to="/config?kind=machine_prices" size="sm">Configuration, Machine prices</Anchor>.
           </Text>

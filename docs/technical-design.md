@@ -2722,8 +2722,9 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   planner's calls that recorded no tokens at what they cost, and a day's share of its seats. Its seats are the users
   whose work cost something in the range, at least its plan's fewest, at its monthly price over 365/12 days. System
   health's own goals take no seat. A model call's input count holds its cached reads, and its cache writes are
-  counted apart; a model with no cache-write price bills those as plain input. The days end at the last one the
-  cloud bill covers, so Muxxy's cost always holds its cloud bill. The boxes over the chart pick the harnesses shown,
+  counted apart; a model with no cache-write price bills those as plain input. The days end at the last full day
+  the cloud bill covers, the day before its newest, since Google Cloud's export goes on adding to its newest day.
+  So Muxxy's cost always holds its whole cloud bill. The boxes over the chart pick the harnesses shown,
   and the URL keeps the pick. The run harvest (`costs/run_usage.py`) reads each run's `run_provenance`,
   `model_call` and `run_finished` events into `costs.run_span`, its tier and first and last event times, and
   `costs.run_tokens`, its tokens by model. A run is its run id and its workflow's number, since a task sent back in
@@ -2746,9 +2747,9 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
 - **Scale and cost:** the sysadmin's Scale and cost page (`console/src/features/admin/ScalePage.tsx`) models what
   Muxxy would cost on each machine type its VM can run on (`GET /v1/costs/scale`, `costs/scale.py`, admin only).
   The machine types, their CPUs, memory and hourly prices are a Configuration kind, `machine_prices`
-  (`config/machine_prices.json`). The model takes the last 7 days the bill covers. Everything but the VM's machine
-  is a daily average: the AI calls and the bill, less the price of the size the VM ran at each day
-  (`costs.machine_size`). A size's cost per day is that average and its machine's price for 24 hours; per month is
+  (`config/machine_prices.json`). The model takes the last 7 full days the bill covers. Everything but the VM is a
+  daily average: the AI calls and the bill apart from Compute Engine. The bill's Compute Engine cost is the VM at
+  the sizes it ran, after Google's discounts, so the price list prices every size alike. A size's cost per day is that average and its machine's price for 24 hours; per month is
   that times 30.4, and per task is the 7 days at that size divided by the tasks whose pull request merged in them.
   A size's run slots come from `capacity.slots` at `KERNEL_SHARE` of its memory, the share the kernel reports of a
   machine type's memory. The task policy's `system_parallel` of them are System health's, and the page says how many

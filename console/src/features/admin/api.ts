@@ -152,7 +152,7 @@ export interface HealthList {
 
 // What the work in a range cost on Muxxy, and what the same work would have cost on each other coding harness
 // (GET /v1/costs/harnesses, costs/compare.py). Every amount is in dollars, and each daily list has one amount for
-// each of `days`. The days end at the last one the cloud bill covers (asked_to is the day asked for), and are
+// each of `days`. The days end at the last full day the cloud bill covers (asked_to is the day asked for), and are
 // empty when it does not reach the first day yet.
 export interface HarnessCost {
   name: string;
@@ -217,8 +217,8 @@ export interface SizeRestart {
   why: string;
 }
 
-// The model behind the Scale and cost page, from the last 7 days the bill covers: what they cost, everything but the
-// VM as a daily average (other_per_day), the busiest moment, and each machine type, fewest slots first.
+// The model behind the Scale and cost page, from the last 7 full days the bill covers: what they cost, everything but
+// the VM as a daily average (other_per_day), the busiest moment, and each machine type, fewest slots first.
 export interface Scale {
   from: string;
   to: string;
@@ -231,8 +231,6 @@ export interface Scale {
   busiest: { at: string; tasks: number } | null;
   system_slots: number;
   current: { machine_type: string; slots: number | null } | null;
-  // Machine types the VM ran on in the days that have no price.
-  unpriced: string[];
   region: string;
   // The newest ask in the days, and how many deploys may try one.
   ask: SizeAsk | null;

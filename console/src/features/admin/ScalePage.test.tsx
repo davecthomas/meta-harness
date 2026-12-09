@@ -21,7 +21,7 @@ const size = (machine_type: string, slots: number, per_month: number, more: Part
 const SCALE: Scale = {
   from: "2026-12-01", to: "2026-12-07", cloud_connected: true, ai_usd: 420, cloud_usd: 364, compute_engine_usd: 350,
   other_per_day: 69.01, delivered: 23, busiest: { at: "2026-12-05T10:00:00+00:00", tasks: 8 }, system_slots: 2,
-  current: { machine_type: "n2-standard-48", slots: 14 }, unpriced: [], region: "us-central1",
+  current: { machine_type: "n2-standard-48", slots: 14 }, region: "us-central1",
   ask: null, max_tries: 3, deploys_url: "https://github.com/octo/muxxy/actions/workflows/deploy.yml",
   sizes: [
     size("e2-highmem-8", 4, 2362, { waits: 6 }),
@@ -57,10 +57,9 @@ test("the page opens on the size Muxxy runs on, and picking a row models another
 });
 
 test("the basis line says what the model is made of, and where the prices are changed", async () => {
-  show({ ...SCALE, unpriced: ["n2-standard-64"] });
+  show();
   const basis = await screen.findByTestId("scale-basis");
-  expect(basis.textContent).toContain("From Dec 1 to Dec 7: 23 tasks merged, $420.00 of AI and $364.00 of Google Cloud.");
-  expect(basis.textContent).toContain("n2-standard-64 has no price");
+  expect(basis.textContent).toContain("From Dec 1 to Dec 7: 23 tasks merged, $420.00 of AI and $364.00 of Google Cloud, $350.00 of it Compute Engine.");
   expect(screen.getByRole("link", { name: "Configuration, Machine prices" }).getAttribute("href")).toBe("/config?kind=machine_prices");
 });
 
@@ -97,6 +96,16 @@ test("an ask whose deploys did not bring the VM to it says so, and the button as
   expect((await screen.findByTestId("scale-restart-failed")).textContent).toBe("The restart on e2-highmem-8 failed in 3 deploys. Deploys on GitHub");
   fireEvent.click(screen.getByRole("button", { pressed: false, name: /4 slots/ }));
   expect((screen.getByRole("button", { name: "Restart with new settings" }) as HTMLButtonElement).disabled).toBe(false);
+});
+
+test("the slider steps through each run slot count once, and a count two machine types share picks the cheaper", async () => {
+  show({ ...SCALE, sizes: [SCALE.sizes[0], size("e2-standard-16", 4, 2500), ...SCALE.sizes.slice(1)] });
+  const thumb = await screen.findByRole("slider");
+  expect(["4", "12", "14 now"].map((label) => screen.getAllByText(label).length)).toEqual([1, 1, 1]);
+  fireEvent.keyDown(thumb, { key: "ArrowLeft" });
+  expect(screen.getByTestId("scale-pick").textContent).toMatch(/^12 on e2-highmem-16/);
+  fireEvent.keyDown(thumb, { key: "ArrowLeft" });
+  expect(screen.getByTestId("scale-pick").textContent).toMatch(/^4 on e2-highmem-8/);
 });
 
 test("a price list problem points at its field", () => {
