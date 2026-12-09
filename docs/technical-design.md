@@ -2195,8 +2195,8 @@ who must act on each task, and acts when its rules allow. Stopped work always ha
   task but smoke starts while both lanes' slots together are in use.
 - **The VM's ceiling:** `MH_MAX_SANDBOXES`, which the VM works out at each boot from its own memory
   (`capacity.py`). It keeps 16 GB for the services. Each run takes its sandbox, at the largest profile's memory cap,
-  and its own Postgres, and one run more is left for a deploy's smoke task. So the machine type is the one edit a
-  resize needs. A save refuses a `max_parallel` that, with `system_parallel` (2 when the policy names none), is above
+  and its own Postgres, and one run more is left for a deploy's smoke task. So the machine type is the one setting
+  a resize changes (VM replacement, below). A save refuses a `max_parallel` that, with `system_parallel` (2 when the policy names none), is above
   the ceiling. A policy the VM outgrew runs at the room the VM has beside `system_parallel`. The scheduler lists it
   in what needs the operator, and sends its settings report again when it fits, so the need goes without a restart.
 - **Goal:** it must be active, except for a planning goal's planning task. It can have its own `max_parallel`.
@@ -2722,8 +2722,9 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   planner's calls that recorded no tokens at what they cost, and a day's share of its seats. Its seats are the users
   whose work cost something in the range, at least its plan's fewest, at its monthly price over 365/12 days. System
   health's own goals take no seat. A model call's input count holds its cached reads, and its cache writes are
-  counted apart; a model with no cache-write price bills those as plain input. The days end at the last one the
-  cloud bill covers, so Muxxy's cost always holds its cloud bill. The boxes over the chart pick the harnesses shown,
+  counted apart; a model with no cache-write price bills those as plain input. The days end at the last full day
+  the cloud bill covers, the day before its newest, since Google Cloud's export goes on adding to its newest day.
+  So Muxxy's cost always holds its whole cloud bill. The boxes over the chart pick the harnesses shown,
   and the URL keeps the pick. The run harvest (`costs/run_usage.py`) reads each run's `run_provenance`,
   `model_call` and `run_finished` events into `costs.run_span`, its tier and first and last event times, and
   `costs.run_tokens`, its tokens by model. A run is its run id and its workflow's number, since a task sent back in
@@ -2746,14 +2747,21 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
 - **Scale and cost:** the sysadmin's Scale and cost page (`console/src/features/admin/ScalePage.tsx`) models what
   Muxxy would cost on each machine type its VM can run on (`GET /v1/costs/scale`, `costs/scale.py`, admin only).
   The machine types, their CPUs, memory and hourly prices are a Configuration kind, `machine_prices`
-  (`config/machine_prices.json`). The model takes the last 7 days the bill covers. Everything but the VM's machine
-  is a daily average: the AI calls and the bill, less the price of the size the VM ran at each day
-  (`costs.machine_size`). A size's cost per day is that average and its machine's price for 24 hours; per month is
+  (`config/machine_prices.json`). The model takes the last 7 full days the bill covers. Everything but the VM is a
+  daily average: the AI calls and the bill apart from Compute Engine. The bill's Compute Engine cost is the VM at
+  the sizes it ran, after Google's discounts, so the price list prices every size alike. A size's cost per day is that average and its machine's price for 24 hours; per month is
   that times 30.4, and per task is the 7 days at that size divided by the tasks whose pull request merged in them.
   A size's run slots come from `capacity.slots` at `KERNEL_SHARE` of its memory, the share the kernel reports of a
   machine type's memory. The task policy's `system_parallel` of them are System health's, and the page says how many
   user tasks would have waited at the busiest moment of the 7 days (`costs.run_span`, System health's own goals left
   out). Picking a size on the slider or in the rows changes nothing on the VM.
+- **Restart with new settings:** the Scale and cost page's button asks the VM to run at the size picked
+  (`POST /v1/costs/scale/restart`, `costs/restart.py`, admin only). The ask is kept in `costs.size_ask`, replacing
+  any open one, and the planner starts a deploy of main with the size as its `machine_type` input, as the GitHub App
+  (`CodeHost.start_workflow`). GitHub cancels a deploy that waits when a newer one queues, so every deploy also
+  applies the open ask (The VM's size, under Deployment). The planner settles the ask as it starts: done on the asked
+  size, failed when three deploys tried it and the VM runs another. Asking for the size the VM runs cancels the open
+  ask. A deploy GitHub would not start leaves the ask for the next deploy, and the page says why.
 
 ### Goal page tabs
 
@@ -3006,6 +3014,13 @@ from before releases runs from the clone again, with its dependencies installed 
 **VM replacement:** a new boot image or disk definition replaces the VM. A new machine type stops and resizes it. The
 deploy first stops new tasks and waits for running ones, up to the longest profile's `max_minutes` plus ten. It then
 continues, even if that interrupts tasks. If it can't reach the VM, it doesn't wait.
+
+**The VM's size:** each deploy plans the VM at a size it works out first. It takes the `machine_type` input of a
+manual Run workflow, else the size an admin asked for with the Scale and cost page's Restart button, else the size
+the VM runs, so a merge never changes it. The release stack's `machine_type` default sizes only the first VM. The
+deploy asks the VM for an admin's ask over IAP SSH (`deploy/vm/size.sh`, `mh deploy size`), which counts one of the
+ask's three tries; a VM it cannot ask keeps its size. When Google Cloud cannot say what size the VM runs, the deploy
+stops before it changes anything.
 
 ### Migrations and running workflows
 
