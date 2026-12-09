@@ -1,5 +1,5 @@
 """A stopped task's sentence says what stopped it, what would let it go on, and what Muxxy does now, and a wait
-names the time Muxxy acts (VL-15038, docs/specs/what-muxxy-says.md)."""
+names the time Muxxy acts (VL-15038, docs/technical-design.md, "What Muxxy says")."""
 
 import dataclasses
 from datetime import UTC, datetime, timedelta

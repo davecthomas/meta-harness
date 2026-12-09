@@ -4,7 +4,7 @@
                               the sysadmin goals' own line (System), and how full the deployment's
                               sandboxes are
 
-The sysadmin console is for the person who runs the deployment (docs/specs/multi-user.md). The edge lets only
+The sysadmin console is for the person who runs the deployment (docs/technical-design.md, "Users"). The edge lets only
 a sysadmin reach these paths, and this service holds the same rule. A user's goals and tasks are counted here
 and never listed: their statements, plans and events stay the user's own.
 """
@@ -111,7 +111,7 @@ def system(conn: Any) -> dict[str, Any]:
 
 def capacity(conn: Any) -> dict[str, Any]:
     """How full the deployment is: the sandboxes in use, the most it runs at once, and the tasks waiting only
-    for a free one. A sysadmin reads from these whether the limit is too low (docs/specs/multi-user.md).
+    for a free one. A sysadmin reads from these whether the limit is too low (docs/technical-design.md, "Users").
 
     sandboxes is None when the deployment sets no ceiling, as on a laptop, or sets one that cannot be read: the
     scheduler reports that setting itself.

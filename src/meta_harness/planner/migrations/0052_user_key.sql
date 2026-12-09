@@ -1,4 +1,4 @@
--- Which model provider keys each user has set (docs/specs/multi-user.md). The key itself is in the secret
+-- Which model provider keys each user has set (docs/technical-design.md, "Users"). The key itself is in the secret
 -- store and nowhere else: this row holds its id there, its last four characters for the user to tell keys
 -- apart, and when it was set.
 CREATE TABLE IF NOT EXISTS planner.user_key (

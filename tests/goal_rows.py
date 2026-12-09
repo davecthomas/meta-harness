@@ -1,7 +1,7 @@
 """A goal row written straight to the database, for a test that needs a goal and none of the planner's API.
 
 One place writes it, so a rule on planner.goal reaches every such test at once: an active goal has an approved
-plan (the goal_active_has_plan constraint, docs/specs/no-plan-no-start.md).
+plan (the goal_active_has_plan constraint, docs/technical-design.md, "Creating a goal").
 """
 
 import uuid

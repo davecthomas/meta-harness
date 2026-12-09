@@ -1,4 +1,4 @@
-"""A console user sees and acts on only the tasks of their own goals (docs/specs/multi-user.md, owners.py)."""
+"""A console user sees and acts on only the tasks of their own goals (docs/technical-design.md, "Users", owners.py)."""
 
 import re
 import uuid

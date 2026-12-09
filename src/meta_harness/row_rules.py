@@ -1,5 +1,4 @@
-"""Which rows of the users' tables a piece of work may read, held by the database (docs/specs/service-classes/
-05-database.md).
+"""Which rows of the users' tables a piece of work may read, held by the database (AGENTS.md).
 
 A console user reads their own goals only, and everything made for them: a goal's tasks, plans, runs, costs and
 the rest (owners.py says who may see a goal). Each connection says who is asking (db.session), and works as the

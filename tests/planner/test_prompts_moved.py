@@ -1,5 +1,5 @@
 """Each planner prompt that moved to config/prompts renders the text the code built before the move
-(docs/specs/prompts-in-one-folder.md, Checks). prompts_before/ holds that text, written from the old code with the
+(docs/technical-design.md, "Prompts in one folder"). prompts_before/ holds that text, written from the old code with the
 inputs in prompt_cases.py."""
 
 import json

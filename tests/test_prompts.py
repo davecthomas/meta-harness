@@ -1,5 +1,5 @@
 """Every prompt Muxxy sends a model is a file in config/prompts, filled by prompts.render
-(docs/specs/prompts-in-one-folder.md)."""
+(docs/technical-design.md, "Prompts in one folder")."""
 
 import ast
 import json
@@ -296,7 +296,7 @@ def _modules() -> list[str]:
 
 def test_a_model_is_asked_only_with_a_prompt_from_the_folder():
     """A module outside NOT_MOVED passes ai.ask the Prompt prompts.render returned, whole, so the call records
-    which prompt it used (docs/specs/prompts-in-one-folder.md, The call records its prompt)."""
+    which prompt it used (docs/technical-design.md, "Prompts in one folder")."""
     callers = [rel for rel in _modules() if rel not in NOT_MOVED and _asks(ast.parse((SRC / rel).read_text()))]
 
     broken = [line for rel in callers for line in _breaks(rel)]

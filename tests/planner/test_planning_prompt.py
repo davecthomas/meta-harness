@@ -1,5 +1,5 @@
 """The planning prompt is config/prompts/plan-goal.txt with its blocks, and says what planning.py said before it
-moved there (docs/specs/prompts-in-one-folder.md, step 2).
+moved there (docs/technical-design.md, "Prompts in one folder").
 
 Each case's text is in tests/planner/planning_prompt/<case>.txt. A change to the prompt on purpose writes the new
 text there too: MH_WRITE_PROMPT_CASES=1 uv run pytest tests/planner/test_planning_prompt.py

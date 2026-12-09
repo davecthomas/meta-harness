@@ -1,5 +1,5 @@
 """The parts of a run's prompt that moved to config/prompts render the text the code built before the move
-(docs/specs/prompts-in-one-folder.md, Checks): the paths and version rules (issue_text.py), the repository's
+(docs/technical-design.md, "Prompts in one folder"): the paths and version rules (issue_text.py), the repository's
 guidance and what a run is asked to write into it (guidance.py), the review and fix parts (activities.py), the
 earlier rounds and the last try (earlier_rounds.py), and the base's failing checks (base_checks.py).
 run_prompt_parts_before.json holds that text, written from the old code with the cases below."""

@@ -1,5 +1,5 @@
 """Each event type declares what it changes of what a page shows, and the console reloads on exactly the types
-that change something (VL-15044, docs/specs/what-muxxy-says.md)."""
+that change something (VL-15044, docs/technical-design.md, "What Muxxy says")."""
 
 import re
 from pathlib import Path

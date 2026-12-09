@@ -1,4 +1,4 @@
-// No page adds a case of what Muxxy may not say (saidRules.ts, docs/specs/what-muxxy-says.md). saidRulesCases.json
+// No page adds a case of what Muxxy may not say (saidRules.ts, docs/technical-design.md, "What Muxxy says"). saidRulesCases.json
 // lists the cases there were on the day this test landed, by file, kind and code. A case the list lacks fails, even
 // in a change that removes another; a listed case that is gone fails until its line is deleted. Nothing is added:
 // draw server text through Said, an error through ErrorAlert or errorText, a name through IssueLink, TaskName or

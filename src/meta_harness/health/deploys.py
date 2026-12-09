@@ -1,4 +1,4 @@
-"""The deploys System health knows of (docs/specs/deploys-disrupt-no-work.md, step 6).
+"""The deploys System health knows of (docs/technical-design.md, "Deploys").
 
 A deploy restarts the services one at a time, and a service that calls another while it restarts may log a
 problem: a refused connection, a cut request. The VM sends a deploy_window event as an update starts and as it ends

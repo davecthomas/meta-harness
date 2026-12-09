@@ -1,5 +1,5 @@
 """Every connection says who is asking, and the database holds each user to their own rows
-(docs/specs/service-classes/05-database.md, row_rules.py).
+(AGENTS.md, row_rules.py).
 
 `db.session(work)` and every connection a service's pool lends tell the database who the work reads as, and work as
 the role the row rules apply to. `db.connect` says nobody and works as the tables' owner: only `db.py` calls it.

@@ -1,4 +1,4 @@
-"""Making a goal: the one way a goal comes to exist (docs/specs/no-plan-no-start.md).
+"""Making a goal: the one way a goal comes to exist (docs/technical-design.md, "Creating a goal").
 
 A person's goal (the create route in service.py) and a sysadmin goal (health/goals.py) are both made here, so
 both start the same way: in planning when started, paused when not. No goal is active before its plan is

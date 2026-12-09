@@ -1,4 +1,4 @@
-"""A run's grant names the model profile of the user whose keys pay for it (docs/specs/multi-user.md)."""
+"""A run's grant names the model profile of the user whose keys pay for it (docs/technical-design.md, "Users")."""
 
 import asyncio
 import json

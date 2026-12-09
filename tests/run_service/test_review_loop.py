@@ -1001,7 +1001,7 @@ async def test_a_review_loop_the_workers_restart_stops_goes_on_where_it_was_and_
 
 async def test_an_activity_a_deploy_stopped_runs_again_and_spends_no_try_of_the_task(env):
     """A deploy restarts the worker on every merge. An activity it cut short runs again once the worker is back,
-    and the task goes on as if nothing happened (docs/specs/deploys-disrupt-no-work.md)."""
+    and the task goes on as if nothing happened (docs/technical-design.md, "Deploys")."""
     script = Script(verdicts=[CLEAN], prepare_restarts=2, auto_merge=True)
 
     result = await _run(env, script, goal_id="g-1")

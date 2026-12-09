@@ -1,4 +1,4 @@
-"""No plan, no start (docs/specs/no-plan-no-start.md): one function makes a goal, the store alone moves a goal to
+"""No plan, no start (docs/technical-design.md, "Creating a goal"): one function makes a goal, the store alone moves a goal to
 active, and one function turns a goal's issue into a task. The code tests fail code that does any of them
 another way; the database tests show each refusal."""
 

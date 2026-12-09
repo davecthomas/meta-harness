@@ -1,4 +1,4 @@
-"""The owner's keys pay for every model call made for their work, in every service (docs/specs/multi-user.md).
+"""The owner's keys pay for every model call made for their work, in every service (docs/technical-design.md, "Users").
 
 A security review found three calls that named no payer, so the deployment's keys paid: the run service's
 writing pass, the planner's task naming and the Task Manager's reading of a failure.

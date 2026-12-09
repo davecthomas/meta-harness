@@ -1,4 +1,4 @@
-"""Every model Muxxy uses, by job: the `ai_models` configuration kind (docs/specs/ai-models.md).
+"""Every model Muxxy uses, by job: the `ai_models` configuration kind (docs/technical-design.md, "Configuration").
 
 Each job is something a person recognizes: planning a goal, sizing an issue, cleaning up text before Muxxy
 posts it. A job's models are a list tried in order. The document holds:
@@ -367,7 +367,7 @@ def check(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[s
 
 def one_provider(router: dict[str, Any], jobs: dict[str, Any]) -> list[str]:
     """What a user with one provider's key would lack: a tier with no model of that provider, or a tier's
-    model that no other model of that provider reviews. Users may set one key only (docs/specs/multi-user.md),
+    model that no other model of that provider reviews. Users may set one key only (docs/technical-design.md, "Users"),
     and a pull request is reviewed by a model other than the one that wrote it."""
     from meta_harness import user_keys
     from meta_harness.run_service import routing

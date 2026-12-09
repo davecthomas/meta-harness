@@ -8,7 +8,7 @@ import { useNeedsYou } from "../features/overview/needsYou";
 import { statusOf } from "../features/tasks/shownStatus";
 import { statusLabel } from "./status";
 
-// The one live region in the app shell (docs/specs/accessibility.md): it says each change in the work to a
+// The one live region in the app shell (docs/technical-design.md, "Accessibility checks and what they leave out"): it says each change in the work to a
 // screen reader, in the words the pages already use. It decides nothing: the needs are the planner's list
 // (features/overview/needsYou.ts), and the tasks and goals follow the change signal every page follows
 // (data.ts), so it has no timer of its own.

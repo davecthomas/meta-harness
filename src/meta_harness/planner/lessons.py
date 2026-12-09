@@ -1,4 +1,4 @@
-"""Rules Muxxy learns about a repo from its work, written into the repo's AGENTS.md (docs/specs/repo-guidance.md,
+"""Rules Muxxy learns about a repo from its work, written into the repo's AGENTS.md (docs/technical-design.md, "Repository guidance",
 Learning rules).
 
 Once a day for each repo, a planner pass reads what the day's work said about it: each review's findings and each

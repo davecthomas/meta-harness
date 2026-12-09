@@ -3,8 +3,7 @@
 ## Why
 
 The plan page groups a plan's tasks by stage only. An operator approving a plan that changes several repos cannot see
-at a glance what each repo gets, and no group says what it may spend (`docs/specs/planner-redesign.md`,
-"Tasks").
+at a glance what each repo gets, and no group says what it may spend.
 
 ## What we want
 

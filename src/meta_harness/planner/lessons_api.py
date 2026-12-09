@@ -1,5 +1,5 @@
 """The routes the run service calls to give a coding run the rules waiting to go into its repo's AGENTS.md
-(planner/lessons.py, docs/specs/repo-guidance.md).
+(planner/lessons.py, docs/technical-design.md, "Repository guidance").
 
     POST /v1/repo-guidance/seen   keep the repo's AGENTS.md as a coding run read it; returns the waiting rules
     POST /v1/repo-guidance/take   propose waiting rules with the task whose run adds them

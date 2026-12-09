@@ -559,7 +559,7 @@ CHANNELS = {
     "outside": _outside_texts,
     "remedy": _remedy_texts,
 }
-# The channels no test can list, each with why, and where its check runs instead (docs/specs/what-muxxy-says.md).
+# The channels no test can list, each with why, and where its check runs instead (docs/technical-design.md, "What Muxxy says").
 UNLISTED = {
     "held and refused reasons as recorded": "written by the sweep from an issue's own words; a page shows them under Details",
     "an API error's detail": "most are f-strings over the request; checked as served, by the services' error handler",

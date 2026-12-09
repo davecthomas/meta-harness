@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useSyncExternalStore } from "react";
 import { errorText } from "./components/ReadFailed";
 
-// How a page loads what it shows (docs/specs/service-classes/12-console-loading.md).
+// How a page loads what it shows (AGENTS.md).
 //
 // A page names its data with a key and says how to read it: `useData("supervisor", api.supervisor)`. Every
 // page showing the same key shares one copy and one read. After anything that can change it, `changed(key)`

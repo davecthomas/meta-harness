@@ -1,4 +1,4 @@
-"""A user's own model provider keys (docs/specs/multi-user.md): set, see and remove them. Never a key back."""
+"""A user's own model provider keys (docs/technical-design.md, "Users"): set, see and remove them. Never a key back."""
 
 import contextvars
 import json

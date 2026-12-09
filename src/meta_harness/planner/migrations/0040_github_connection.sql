@@ -1,6 +1,6 @@
 -- An operator's own GitHub connection: the account they signed in to GitHub with from the console, so a goal can
 -- act with what that operator can already reach there, with no installation by an org owner and no repo
--- registered by an admin (docs/specs/goals-span-repos.md).
+-- registered by an admin (docs/technical-design.md, "Picking repos").
 --
 -- token is the access token, encrypted with the deployment's token key (MH_GITHUB_TOKEN_KEY): never in the
 -- clear here, in a log or in an event. nonce is the one-time value a sign-in in flight must come back with.

@@ -1,5 +1,5 @@
 """The repos a task's runs read besides their own: cloned on the host, mounted read-only at /repos
-(docs/specs/repos-across-an-account.md)."""
+(docs/technical-design.md, "Picking repos")."""
 
 from pathlib import Path
 

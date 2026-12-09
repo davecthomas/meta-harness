@@ -1,4 +1,4 @@
-// The console's half of what Muxxy says (docs/specs/what-muxxy-says.md): the cases a page may not add. A page
+// The console's half of what Muxxy says (docs/technical-design.md, "What Muxxy says"): the cases a page may not add. A page
 // draws server text through Said, an error through ErrorAlert or errorText, a name through IssueLink, TaskName or
 // PrLink, and holds no promise of a time. saidRules.test.ts finds each case in console/src and fails a new one.
 import ts from "typescript";

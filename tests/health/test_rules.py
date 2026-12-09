@@ -107,7 +107,7 @@ def test_a_failure_the_workflow_decided_is_work_and_one_of_no_known_kind_is_left
 def test_a_setup_problem_that_goes_on_stays_setup_and_a_later_code_mistake_is_a_defect():
     """A missing setting a sysadmin has not fixed goes on for days and stays setup: the problem's kind comes from
     its newest line's mark, never from how long it went on. A later line with a code mistake in it marks it a
-    defect, whatever place to fix it the problem was given before (docs/specs/no-plan-no-start.md)."""
+    defect, whatever place to fix it the problem was given before (docs/technical-design.md, "Creating a goal")."""
     every_hour = [seen(hours) for hours in range(0, 72)]
     assert rules.kind("setup", every_hour, outage=False, lines=Lines(), now=NOW) == "setup"
     assert rules.kind("defect", every_hour, outage=False, lines=Lines(), now=NOW) == "defect"

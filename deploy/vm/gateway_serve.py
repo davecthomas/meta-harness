@@ -1,4 +1,4 @@
-"""Serves the HTTP Gateway on a port a second gateway can hold at the same time (docs/specs/deploys-disrupt-no-work.md).
+"""Serves the HTTP Gateway on a port a second gateway can hold at the same time (docs/technical-design.md, "Deploys").
 
 An update starts the new gateway beside the running one (deploy/vm/services.sh, swap_gateway). Both listen with
 SO_REUSEPORT, and the kernel shares new calls between them. Told to stop, the old one closes its socket at once,

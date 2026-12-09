@@ -355,7 +355,7 @@ def test_a_set_aside_issue_s_button_names_what_it_does(fields, label):
 
 
 def test_an_issue_the_approved_plan_does_not_cover_offers_no_run_button():
-    # No plan, no start (docs/specs/no-plan-no-start.md): its card offers Plan again instead.
+    # No plan, no start (docs/technical-design.md, "Creating a goal"): its card offers Plan again instead.
     row = {"set_aside": "why", "held_reason": "it joined the goal after its plan was approved"}
     assert not board.set_aside_retry(row, "active", None)
     assert board.set_aside_retry({**row, "held_reason": "it is a copy of #2"}, "active", None)

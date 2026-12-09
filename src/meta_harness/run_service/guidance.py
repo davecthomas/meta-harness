@@ -1,5 +1,5 @@
 """The repository's guidance a run follows: its AGENTS.md files, read at the task's base commit
-(docs/specs/repo-guidance.md).
+(docs/technical-design.md, "Repository guidance").
 
 A run gets the root AGENTS.md and the AGENTS.md of each folder on the way to the task's paths, its `Paths:` lines.
 A folder with no AGENTS.md gives its CLAUDE.md. The text comes from the commit the task's branch started from, so a

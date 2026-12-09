@@ -1,4 +1,4 @@
-"""Every HTTP call Muxxy makes to another system (docs/specs/service-classes/04-outbound-http.md).
+"""Every HTTP call Muxxy makes to another system (AGENTS.md).
 
 A caller names the system, says where it is and how to sign the call, and gets a `Remote`. A call on it returns
 the answer's data, or raises one error that names the system: `Unreachable` when no answer came, `Refused` when

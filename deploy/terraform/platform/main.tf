@@ -248,7 +248,7 @@ resource "google_project_iam_member" "vm_secrets" {
   }
 }
 
-# Each user's own model provider keys (docs/specs/multi-user.md): the planner writes a user's key as a secret,
+# Each user's own model provider keys (docs/technical-design.md, "Users"): the planner writes a user's key as a secret,
 # and the HTTP Gateway reads it when a run of that user's needs it. Both run on the VM. The grant is held to
 # the secrets whose names start with the gateway's prefix, so it reaches no other secret of the deployment.
 resource "google_project_iam_member" "vm_user_keys" {

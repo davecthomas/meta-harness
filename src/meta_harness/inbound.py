@@ -1,4 +1,4 @@
-"""Who is calling a service's API (docs/specs/service-classes/11-inbound-api.md).
+"""Who is calling a service's API (AGENTS.md).
 
 Every service read its caller in a dependency of its own: the same key lookup, the same refusal of `system`, the
 same naming of the request's `Work`, written four times with small differences. `identify` builds that one

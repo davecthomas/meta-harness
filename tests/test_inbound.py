@@ -1,4 +1,4 @@
-"""A route returns data or raises an error of the family (docs/specs/service-classes/11-inbound-api.md).
+"""A route returns data or raises an error of the family (AGENTS.md).
 
 The error's kind sets the status (errors.py) and one translator answers for every service (said.install_scrubber),
 so a route that builds an `HTTPException` decides again what the error's class already says. No route does:

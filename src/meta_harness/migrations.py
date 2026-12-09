@@ -6,7 +6,7 @@ name. A migration runs once, in file order, in its own transaction, and is
 recorded in `<schema>.schema_migrations`. An advisory lock keeps two `mh migrate`
 runs from applying the same file.
 
-A deploy applies migrations beside the running services (docs/specs/deploys-disrupt-no-work.md). A statement that
+A deploy applies migrations beside the running services (docs/technical-design.md, "Deploys"). A statement that
 needs a lock waits LOCK_TIMEOUT for it at most, so the queries queued behind it never wait longer, and the step is
 tried again, up to LOCK_TRIES times. A migration only adds: tests/test_migrations_only_add.py fails one that drops
 or renames what code still names.

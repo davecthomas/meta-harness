@@ -1,5 +1,5 @@
 """One issue for each thing Muxxy files, however often the work that files it is cut short and tried again
-(docs/specs/deploys-disrupt-no-work.md).
+(docs/technical-design.md, "Deploys").
 
 A deploy restarts the planner while a sweep or an approval runs. A filing cut between the tracker's answer and the
 record of it filed the same issue again on the next try. `once` records the filing's key before it asks the

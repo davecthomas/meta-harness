@@ -1,4 +1,4 @@
--- Deploys disrupt no work (docs/specs/deploys-disrupt-no-work.md).
+-- Deploys disrupt no work (docs/technical-design.md, "Deploys").
 --
 -- An approval a planner restart cut short is carried on by the next planner, as the person who approved it and
 -- with the tracker they chose.

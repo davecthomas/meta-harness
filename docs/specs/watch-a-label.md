@@ -1,7 +1,5 @@
 # A goal that watches a label and fixes each issue that gets it
 
-Status: asked for by the owner on 2026-11-29 (VL-14591). Not built.
-
 ## Why
 
 A team labels issues it wants fixed, such as "security", and wants each one fixed as it comes, with no one

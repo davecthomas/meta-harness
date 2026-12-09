@@ -1,4 +1,4 @@
-"""A console user sees and acts on their own goals only (docs/specs/multi-user.md, src/meta_harness/owners.py)."""
+"""A console user sees and acts on their own goals only (docs/technical-design.md, "Users", src/meta_harness/owners.py)."""
 
 import re
 import uuid

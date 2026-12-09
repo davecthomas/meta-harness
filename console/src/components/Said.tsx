@@ -7,7 +7,7 @@ import { IssueLink, PrLink } from "./ui";
 
 // What a person reads for a status change or a decision: the sentence the server wrote at the reader's voice
 // (said.py `served`), with the text as written one click away. The one place a page draws server text about the
-// state of work: docs/specs/what-muxxy-says.md, and the console's test of new cases (saidRules.test.ts).
+// state of work: docs/technical-design.md, "What Muxxy says", and the console's test of new cases (saidRules.test.ts).
 export function Said({ served, raw, inline = false }: { served?: Partial<Served> | null; raw?: string | null; inline?: boolean }) {
   const { text, refs, cause, rest } = chosen(served, raw);
   if (!text) return null;

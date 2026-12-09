@@ -145,7 +145,7 @@ def test_every_service_installs_both_translators():
 
 
 def test_a_missing_setting_is_setup_with_its_place_and_still_caught_where_its_system_is():
-    """A missing GitHub App grant or Jira project is a setting (docs/specs/no-plan-no-start.md): System health
+    """A missing GitHub App grant or Jira project is a setting (docs/technical-design.md, "Creating a goal"): System health
     shows it as setup with where it is fixed, and every caller of the code host or the tracker still goes on past
     it, since it is a CodeHostError or a TrackerError too."""
     from meta_harness.code_hosts import CodeHostError, GrantMissing

@@ -2604,7 +2604,7 @@ class RunTask:
                         merge_base=merge_base,
                         from_run=from_run,
                         # The repository's guidance goes to every run but the security review, which the change's
-                        # author must never instruct (docs/specs/repo-guidance.md).
+                        # author must never instruct (docs/technical-design.md, "Repository guidance").
                         guidance=gets_guidance(repo, template),
                         adds_guidance=adds_guidance(repo, run_kind, template),
                         reads=self._reads,
