@@ -2,8 +2,10 @@ import { errorText } from "../../components/ReadFailed";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useReread } from "../../data";
 import { useParams, useSearchParams } from "react-router-dom";
-import { ActionIcon, Button, Center, Group, Loader, Menu, Stack, Tabs, Text } from "@mantine/core";
+import { ActionIcon, Center, Group, Loader, Menu, Stack, Tabs, Text } from "@mantine/core";
 import { IconArrowBackUp, IconDownload, IconDots, IconListCheck, IconPlayerPause, IconPlayerPlay, IconX } from "@tabler/icons-react";
+import { ChangeGoal } from "./ChangeGoal";
+import { GoalChanges } from "./GoalChanges";
 import { IssuesPicker } from "./IssuesPicker";
 import { GOAL_TABS, openingTab, type GoalTabProps } from "./tabs";
 import { NeedMark, needTab, useTabNeeds } from "./tabs/needMarks";
@@ -350,7 +352,25 @@ export function GoalPage() {
       });
     }
   }
-  if (open) buttons.push({ key: "add", label: "Add issues", icon: <IconListCheck size={16} />, run: () => setPicking(true), node: <Button key="add" variant="default" leftSection={<IconListCheck size={16} />} onClick={() => setPicking(true)}>Add issues</Button> });
+  if (open) {
+    buttons.push({
+      key: "change",
+      label: "Change goal",
+      icon: <IconListCheck size={16} />,
+      own: true,
+      node: (
+        <ChangeGoal
+          key="change"
+          goalId={goal.id}
+          onAddIssues={() => setPicking(true)}
+          onSaved={(saved) => {
+            setGoal((now) => (now ? { ...now, ...saved, issues: now.issues } : now));
+            goalChanged(goal.id);
+          }}
+        />
+      ),
+    });
+  }
   if (goal.moves?.includes("cancel")) {
     buttons.push({
       key: "cancel",
@@ -450,6 +470,7 @@ export function GoalPage() {
       <BudgetAlert goal={goal} onResumed={() => void act(async () => undefined)} />
       <GoalStanding standing={goal.standing} explained={explained} needs={goalNeeds} />
       <HealthProblem goal={goal} />
+      <GoalChanges changes={goal.changes ?? []} />
       <IssuesPicker
         opened={picking}
         onClose={() => setPicking(false)}
