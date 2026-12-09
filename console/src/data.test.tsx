@@ -32,6 +32,74 @@ test("two pages showing one key share one read, and change together", async () =
   expect(load).toHaveBeenCalledTimes(2);
 });
 
+test("a change heard during a read is followed by one more read, however many are heard", async () => {
+  // Each read answers when the test lets it, with the state the service had when the read left.
+  let state = "old";
+  const answers: (() => void)[] = [];
+  const load = vi.fn(() => {
+    const left = state;
+    return new Promise<string>((done) => answers.push(() => done(left)));
+  });
+  render(<Shows name="a" load={load} />);
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+  await act(async () => answers.shift()!());
+  expect(screen.getByTestId("a").textContent).toBe("old");
+
+  // A read leaves, then the state changes, and the page hears of the change three times before the answer.
+  let landed = false;
+  await act(async () => {
+    void changed("thing");
+    await Promise.resolve();
+  });
+  expect(load).toHaveBeenCalledTimes(2);
+  state = "new";
+  await act(async () => {
+    void changed("thing");
+    void changed("thing");
+    void changed("thing").then(() => (landed = true));
+    await Promise.resolve();
+  });
+  // The read in flight left before the change: its answer is the old state, and it is not the last word.
+  await act(async () => answers.shift()!());
+  expect(screen.getByTestId("a").textContent).toBe("old");
+  expect(landed).toBe(false);
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(3));
+  await act(async () => answers.shift()!());
+  expect(screen.getByTestId("a").textContent).toBe("new");
+  expect(landed).toBe(true);
+  // One more read, not one for each time the change was heard.
+  expect(load).toHaveBeenCalledTimes(3);
+});
+
+test("changes heard in the same turn as a read make no second read", async () => {
+  let n = 0;
+  const load = vi.fn(async () => `read ${++n}`);
+  render(<Shows name="a" load={load} />);
+  await waitFor(() => expect(screen.getByTestId("a").textContent).toBe("read 1"));
+  // Several parts answer one change at once: the read that leaves now sees it.
+  await act(() => Promise.all([changed("thing"), changed("thing"), changed("thing")]));
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(screen.getByTestId("a").textContent).toBe("read 2");
+});
+
+test("a read on its pace during a read makes no second read", async () => {
+  vi.useFakeTimers();
+  const answers: (() => void)[] = [];
+  const load = vi.fn(() => new Promise<string>((done) => answers.push(() => done("read"))));
+  function Paced() {
+    const { data } = useData("paced", load, 1000);
+    return <p>{data ?? "nothing"}</p>;
+  }
+  render(<Paced />);
+  expect(load).toHaveBeenCalledTimes(1);
+  // The pace comes round three times while the first read is still out.
+  await act(() => vi.advanceTimersByTimeAsync(3100));
+  expect(load).toHaveBeenCalledTimes(1);
+  await act(async () => answers.shift()!());
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  expect(load).toHaveBeenCalledTimes(1);
+});
+
 test("a read that fails keeps what was shown and gives the reason", async () => {
   let fail = false;
   const load = async () => {
