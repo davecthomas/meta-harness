@@ -121,13 +121,13 @@ export function OtherHarnessesView({ staging: s }: { staging: Staging }) {
                     min={0}
                     decimalScale={2}
                     prefix="$"
-                    display={<Text size="sm">{h.seat_month_usd ? `$${h.seat_month_usd} a month` : "Not set"}</Text>}
+                    display={<Text size="sm">{h.seat_month_usd ? `$${h.seat_month_usd} per month` : "Not set"}</Text>}
                     changed={changed(s, ["harnesses", at, "seat_month_usd"])}
                     reasons={s.reasons(`${place}.seat_month_usd`)}
                     readOnly={s.readOnly}
                     onCommit={(v) => put(at, { seat_month_usd: v === null ? undefined : v.toFixed(2) })}
                   />,
-                  "What one seat costs each month. The Costs page adds a seat for each user whose work cost something in its days.",
+                  "What one seat costs per month. The Costs page adds a seat for each user whose work cost something in its days.",
                 ],
                 [
                   "Fewest seats",

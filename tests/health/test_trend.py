@@ -16,14 +16,14 @@ def test_the_word_says_whether_it_rises_holds_or_falls() -> None:
     assert (rising["word"], rising["tone"], rising["rates"]) == (
         "Rising",
         "attention",
-        "4 a day a week ago, 36 a day now",
+        "4 per day a week ago, 36 per day now",
     )
     assert trend.of(_line(3, 3), NOW, None)["word"] == "Steady"
     assert trend.of(_line(9, 1), NOW, None)["word"] == "Falling"
-    # None a day becoming one a day is no change worth a word.
+    # None per day becoming one per day is no change worth a word.
     small = trend.of([0] * 4 + [0, 1, 0, 0] * 6, NOW, None)
-    assert (small["word"], small["rates"]) == ("Steady", "under 1 a day all week")
-    assert trend.of(_line(3, 3), NOW, None)["rates"] == "about 18 a day all week"
+    assert (small["word"], small["rates"]) == ("Steady", "under 1 per day all week")
+    assert trend.of(_line(3, 3), NOW, None)["rates"] == "about 18 per day all week"
 
 
 def test_a_problem_first_seen_in_the_last_day_is_new_and_one_gone_quiet_says_so() -> None:
@@ -38,9 +38,9 @@ def test_a_fix_this_week_is_marked_and_says_whether_it_held() -> None:
     fixed = NOW - timedelta(days=3)
     held = trend.of([10] * 16 + [0] * 12, NOW, fixed)
     assert (held["word"], held["fix_at"], held["tone"]) == ("Falling since the fix", 16, "good")
-    assert held["rates"] == "40 a day before, none since"
+    assert held["rates"] == "40 per day before, none since"
     back = trend.of([10] * 16 + [0] * 8 + [8] * 4, NOW, fixed)
-    assert (back["word"], back["rates"]) == ("Back after the fix", "40 a day before, 32 a day now")
+    assert (back["word"], back["rates"]) == ("Back after the fix", "40 per day before, 32 per day now")
     # A fix from before the week is no mark.
     assert trend.of(_line(3, 3), NOW, NOW - timedelta(days=9))["fix_at"] is None
 
