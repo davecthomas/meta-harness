@@ -1479,3 +1479,53 @@ def test_a_steer_message_is_taken_while_a_run_is_in_progress(api, events):
         f"/v1/tasks/{task['id']}/messages", json={"text": "Hi", "when": "next_turn"}, headers=_as(CALLER_KEY)
     )
     assert sent.status_code == 202
+
+
+def _reopen_body(ref: str) -> dict:
+    return _task(external_ref=ref, title="Opened again", description="It broke again.", acceptance_checks=["make"])
+
+
+def test_reopening_a_closed_task_queues_it_with_its_ref_and_keeps_its_history(api, events):
+    task = _ended(api, "ready")
+    events.emit("run_finished", {"turns": 3, "usage": {}}, task_id=task["id"], run_id=f"{task['id']}:run-1")
+    api.post(f"/v1/tasks/{task['id']}/status", json={"status": "closed"}, headers=_as(SERVICE_KEY))
+
+    reopened = api.post(
+        f"/v1/tasks/{task['id']}/reopen", json=_reopen_body(task["external_ref"]), headers=_as(SERVICE_KEY)
+    )
+
+    assert reopened.status_code == 200
+    body = reopened.json()
+    assert (body["id"], body["external_ref"], body["status"]) == (task["id"], task["external_ref"], "queued")
+    assert (body["title"], body["resume"]) == ("Opened again", None)
+    assert body["pr_url"] == "https://github.com/o/r/pull/12", "its earlier pull request stays in its history"
+    assert any(k == "run_finished" and t == task["id"] for k, _, t in _events_of(events)), "its earlier run stays"
+    changed = [p for kind, p, *_ in events.events if kind == "task_status_changed"]
+    assert any(p["from"] == "closed" and p["to"] == "queued" for p in changed)
+
+
+def _events_of(events) -> list:
+    return [(e[0], e[1], e[2].get("task_id")) for e in events.events]
+
+
+def test_only_a_closed_task_is_reopened_and_only_by_a_service(api):
+    running = api.post("/v1/tasks", json=_task(external_ref="r-1"), headers=_as(CALLER_KEY)).json()
+    api.post(f"/v1/tasks/{running['id']}/status", json={"status": "running"}, headers=_as(SERVICE_KEY))
+    queued = api.post("/v1/tasks", json=_task(external_ref="r-2"), headers=_as(CALLER_KEY)).json()
+    canceled = api.post("/v1/tasks", json=_task(external_ref="r-3"), headers=_as(CALLER_KEY)).json()
+    api.post(f"/v1/tasks/{canceled['id']}/cancel", json={"reason": "no"}, headers=_as(SERVICE_KEY))
+
+    for task in (running, queued, canceled):
+        refused = api.post(
+            f"/v1/tasks/{task['id']}/reopen", json=_reopen_body(task["external_ref"]), headers=_as(SERVICE_KEY)
+        )
+        assert refused.status_code == 409, task["id"]
+        assert api.get(f"/v1/tasks/{task['id']}", headers=_as(SERVICE_KEY)).json()["status"] != "queued" or (
+            task is queued
+        )
+    assert api.post(
+        f"/v1/tasks/{queued['id']}/reopen", json=_reopen_body("r-2"), headers=_as(CALLER_KEY)
+    ).status_code in (
+        401,
+        403,
+    )
