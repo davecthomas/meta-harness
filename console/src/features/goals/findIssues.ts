@@ -29,11 +29,55 @@ export function index(issues: FoundIssue[]): Indexed[] {
 // Punctuation that opens or closes a key in a sentence.
 const EDGE = /^[("'[]+|[)"'\].,;:!?]+$/g;
 
-// The keys typed, when every part of the text could be one: VL-12, vl-12, 12, #12, o/r#12. Punctuation around a
-// key is no part of it, so "VL-12:" or "(VL-12)", copied from a sentence, is VL-12.
+// An issue link: the key it names, the link itself, its host, and whether it is a GitHub pull request. The host
+// is kept because a Jira link counts only on the goal's own site, which the service checks.
+export interface Link {
+  key: string;
+  link: string;
+  host: string;
+  github: boolean;
+  pull: boolean;
+}
+
+// What a part of the text says as an issue link: https://site/browse/VL-12 (or a board or search link with
+// selectedIssue=VL-12), https://github.com/o/r/issues/12 or its /pull/12. Null for any other text.
+export function linkOf(part: string): Link | null {
+  if (!/^https?:\/\//i.test(part)) return null;
+  let url: URL;
+  try {
+    url = new URL(part);
+  } catch {
+    return null;
+  }
+  const host = url.hostname.toLowerCase();
+  if (host === "github.com" || host === "www.github.com") {
+    const found = url.pathname.match(/^\/([\w.-]+\/[\w.-]+)\/(issues|pull)\/(\d+)\/?$/);
+    return found ? { key: `${found[1]}#${found[3]}`, link: part, host: "github.com", github: true, pull: found[2] === "pull" } : null;
+  }
+  const jira = /^[A-Za-z][A-Za-z0-9_]+-\d+$/;
+  const selected = url.searchParams.get("selectedIssue") ?? "";
+  const key = url.pathname.match(/^\/browse\/([A-Za-z][A-Za-z0-9_]+-\d+)\/?$/)?.[1] ?? (jira.test(selected) ? selected : "");
+  return key ? { key: key.toUpperCase(), link: part, host, github: false, pull: false } : null;
+}
+
+const partsOf = (text: string) => text.split(/[\s,]+/).map((part) => part.replace(EDGE, "")).filter(Boolean);
+
+// The links among the parts of the text, by the key each names.
+export function linksIn(text: string): Record<string, Link> {
+  const found: Record<string, Link> = {};
+  for (const part of partsOf(text)) {
+    const link = linkOf(part);
+    if (link && !(link.key in found)) found[link.key] = link;
+  }
+  return found;
+}
+
+// The keys typed, when every part of the text could be one: VL-12, vl-12, 12, #12, o/r#12, or a link to an issue,
+// which is read as the key it names. Punctuation around a key is no part of it, so "VL-12:" or "(VL-12)", copied
+// from a sentence, is VL-12.
 const KEY = /^(?:(?:jira:)?[a-z][a-z0-9_]+-\d+|(?:github:)?[\w.-]+\/[\w.-]+#\d+|#?\d+)$/i;
 export function keysIn(text: string): string[] {
-  const parts = text.split(/[\s,]+/).map((part) => part.replace(EDGE, "")).filter(Boolean);
+  const parts = partsOf(text).map((part) => linkOf(part)?.key ?? part);
   return parts.length && parts.every((part) => KEY.test(part)) ? [...new Set(parts)] : [];
 }
 
@@ -55,7 +99,9 @@ export const keysInText = (text: string): string[] => {
 // The text with these keys taken out, and the commas and spaces they leave behind tidied away.
 export function withoutKeys(text: string, keys: string[]): string {
   if (!keys.length) return text;
-  const escaped = keys.map((key) => key.replace(/[.*+?^${}()|[\]\\/#]/g, "\\$&"));
+  // Links go too, but only from a text that is nothing but keys and links: in a sentence a link stays text.
+  const links = keysIn(text).length ? Object.values(linksIn(text)).filter((l) => keys.includes(l.key)).map((l) => l.link) : [];
+  const escaped = [...keys, ...links].map((key) => key.replace(/[.*+?^${}()|[\]\\/#]/g, "\\$&"));
   // A key with the comma that follows it, as in a list of them.
   const key = new RegExp(`(^|[\\s,(\\["'])(?:${escaped.join("|")})(?:[ \\t]*,)?(?=$|[\\s,.;:!?)\\]"'])`, "g");
   return text

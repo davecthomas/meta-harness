@@ -3,7 +3,7 @@ import { ActionIcon, Group, Loader, Stack, Text } from "@mantine/core";
 import { IconX } from "@tabler/icons-react";
 import { IssueLink } from "../../components/ui";
 import type { IssueSource } from "../../api";
-import { keysIn, keysInText } from "./findIssues";
+import { keysIn, keysInText, linksIn } from "./findIssues";
 import { readKeys } from "./issueFinder";
 
 // Issue keys pasted into a new goal's description name the goal's issues: they move into its Issues field,
@@ -37,7 +37,7 @@ export function useDescriptionKeys(props: { repos: string[]; source?: IssueSourc
     keys.forEach((key) => tried.current.add(key));
     setReading(true);
     try {
-      const read = await readKeys(keys, repos, source);
+      const read = await readKeys(keys, repos, source, undefined, linksIn(text));
       setWhy(read.why);
       setTitles((now) => ({ ...now, ...Object.fromEntries(read.taken.map(({ issue }) => [issue.ref, issue.title])) }));
       const held = new Set(latest.current.viaLabel);

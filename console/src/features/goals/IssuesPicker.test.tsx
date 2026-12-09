@@ -5,6 +5,8 @@ import { theme } from "../../theme";
 import { IssuesPicker } from "./IssuesPicker";
 import { forgetIssueLists } from "./issueFinder";
 import { retries } from "../../client";
+import { setTrackers } from "../trackers/refs";
+import type { Trackers } from "../trackers/api";
 
 beforeEach(() => {
   forgetIssueLists();
@@ -45,7 +47,7 @@ test("the picker lists nothing until something is typed, keeps held ones out, an
     </MantineProvider>,
   );
 
-  const field = screen.getByRole("combobox", { name: "Find issues by key or text" });
+  const field = screen.getByRole("combobox", { name: "Find issues by key, link or text" });
   await waitFor(() => expect(asked.some((u) => u.startsWith("/v1/trackers/issues/list"))).toBe(true));
   expect(screen.queryByRole("table")).toBeNull();
   type(field, "save");
@@ -75,7 +77,7 @@ test("issues the goal's label takes show checked and locked, and are not among t
   expect(locked.checked && locked.disabled).toBe(true);
   expect(screen.getByText("via label")).toBeTruthy();
   expect(screen.queryByText("Typo on save")).toBeNull();
-  type(screen.getByRole("combobox", { name: "Find issues by key or text" }), "save");
+  type(screen.getByRole("combobox", { name: "Find issues by key, link or text" }), "save");
   expect(await inTable("Typo on save")).toBeTruthy();
   fireEvent.click(screen.getByRole("checkbox", { name: "Select every issue on this page" }));
   fireEvent.click(screen.getByRole("button", { name: "Use these issues" }));
@@ -107,7 +109,7 @@ function open(onPick: (refs: string[]) => void = () => undefined) {
       <IssuesPicker opened onClose={() => undefined} repos={["o/a"]} source={{ tracker: "jira", settings: { project: "VL" } }} action="Add to goal" onPick={onPick} />
     </MantineProvider>,
   );
-  return screen.getByRole("combobox", { name: "Find issues by key or text" }) as HTMLInputElement;
+  return screen.getByRole("combobox", { name: "Find issues by key, link or text" }) as HTMLInputElement;
 }
 
 
@@ -225,7 +227,7 @@ test("a goal page that rebuilds its lists on a refresh keeps what is typed, and 
     </MantineProvider>
   );
   const { rerender } = render(shown(["jira:VL-1"], ["o/a"]));
-  const field = screen.getByRole("combobox", { name: "Find issues by key or text" }) as HTMLInputElement;
+  const field = screen.getByRole("combobox", { name: "Find issues by key, link or text" }) as HTMLInputElement;
   type(field, "VL-15301");
   expect((await screen.findAllByText("Just made")).length).toBeGreaterThan(0);
   // The goal's page reloads: the same issues and repos, in new lists.
@@ -255,4 +257,59 @@ test("after a pick, no empty box says nothing matches", async () => {
   expect(await screen.findByText("1 selected")).toBeTruthy();
   expect(field.value).toBe("");
   expect(screen.queryByText("No open issue matches.")).toBeNull();
+});
+
+const SITE = "https://example.atlassian.net/browse/";
+const sentToFind = (asked: string[]) => asked.filter((u) => u.includes("/issues/find")).map((u) => new URL(u, "http://x").searchParams.get("keys"));
+
+test("a Jira link to a listed issue picks it at once, with no read", async () => {
+  setTrackers({ trackers: [{ scheme: "jira", title: "Jira", issue_url_prefix: SITE }] } as unknown as Trackers);
+  const asked = serve({ list: { issues: [VL(12, "Listed one")], age_seconds: 0, error: "" } });
+  const field = open();
+  type(field, `${SITE}VL-12`);
+  expect(await inTable("Listed one")).toBeTruthy();
+  expect(sentToFind(asked)).toEqual([]);
+  setTrackers(null);
+});
+
+test("a link to an issue the list lacks is read by itself, as the link", async () => {
+  const link = `${SITE}VL-99?x=1`;
+  const asked = serve({
+    list: { issues: [VL(1, "One")], age_seconds: 0, error: "" },
+    find: () => [{ key: "VL-99", issue: VL(99, "Just made"), why: "" }],
+  });
+  const field = open();
+  type(field, link);
+  expect((await screen.findAllByText("Just made")).length).toBeGreaterThan(0);
+  expect(sentToFind(asked)).toEqual([link]);
+});
+
+test("pasted links are each added", async () => {
+  const asked = serve({
+    list: { issues: [], age_seconds: 0, error: "" },
+    find: () => [
+      { key: "VL-1", issue: VL(1, "One"), why: "" },
+      { key: "VL-2", issue: VL(2, "Two"), why: "" },
+    ],
+  });
+  const field = open();
+  fireEvent.paste(field, { clipboardData: { getData: () => `${SITE}VL-1\n${SITE}VL-2` } });
+  expect(await screen.findByText("2 selected")).toBeTruthy();
+  expect(sentToFind(asked)).toEqual([`${SITE}VL-1,${SITE}VL-2`]);
+});
+
+test("a link to another Jira site and a pull request link each say why", async () => {
+  setTrackers({ trackers: [{ scheme: "jira", title: "Jira", issue_url_prefix: SITE }] } as unknown as Trackers);
+  serve({
+    list: { issues: [VL(12, "Listed one")], age_seconds: 0, error: "" },
+    find: (keys) => [{ key: keys.includes("other") ? "VL-12" : "o/a#5", issue: null, why: keys.includes("other") ? "VL-12 is on other.atlassian.net, not this goal's Jira site" : "o/a#5 is a pull request, not an issue" }],
+  });
+  const field = open();
+  type(field, "https://other.atlassian.net/browse/VL-12");
+  expect(await screen.findByText("VL-12 is on other.atlassian.net, not this goal's Jira site")).toBeTruthy();
+  // The listed VL-12 is of this site: it is not shown for the other site's link.
+  expect(screen.queryByText("Listed one")).toBeNull();
+  type(field, "https://github.com/o/a/pull/5");
+  expect(await screen.findByText("o/a#5 is a pull request, not an issue")).toBeTruthy();
+  setTrackers(null);
 });
