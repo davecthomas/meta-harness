@@ -172,6 +172,8 @@ CAUSES: dict[str, Cause] = {
     "SandboxUnavailable": Cause("wait", "infrastructure", system="sandbox_host"),
     "HarnessUnavailable": Cause("wait", "infrastructure", system="sandbox_host"),
     "ServiceLost": Cause("wait", "infrastructure", system="sandbox_host"),
+    # A run stopped for its disk use: a stronger model or a retry writes as much, so nothing is tried again.
+    "DiskLimit": Cause("none"),
     "GatewayUnavailable": Cause("wait", system="model_gateway"),
     "PlannerUnavailable": Cause("retry"),
     "BudgetUnavailable": Cause("retry"),
