@@ -38,7 +38,7 @@ jobs:
         run: |
           scope=run
           if [ "$EVENT" = pull_request ]; then
-            scope=$(git diff --name-only HEAD^1 HEAD | python3 deploy/checks_scope.py)
+            scope=$(git diff --name-only --no-renames HEAD^1 HEAD | python3 deploy/checks_scope.py)
           fi
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
           echo "the checks: $scope"
