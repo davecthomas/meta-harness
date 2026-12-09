@@ -81,14 +81,13 @@ def row_stage(row: dict, task: dict | None = None) -> str:
         return shown.stage(task_facts(row, task))
     if row.get("state") == "closed" or row.get("pr_state") == "merged":
         return shown.DONE
-    if row.get("pr_url") and row.get("pr_state") != "closed":
+    if pull_request_open(row):
         return shown.REVIEW
     return shown.QUEUED
 
 
-def _pull_request_open(row: dict) -> bool:
-    """Whether the issue has a pull request open, whatever its task's status says: an outside system may hold a
-    task that failed, and its pull request is still in review."""
+def pull_request_open(row: dict) -> bool:
+    """Whether the issue's pull request is open: neither closed nor merged."""
     return bool(row.get("pr_url")) and row.get("pr_state") not in ("closed", "merged")
 
 
@@ -198,7 +197,8 @@ def column(
     stage = row_stage(row)
     if not held and (stage == shown.STOPPED or row.get("refused_reason")):
         return "stopped"
-    if stage == shown.REVIEW or _pull_request_open(row):
+    # A task an outside system holds may have failed while its pull request is still open: it is in review.
+    if stage == shown.REVIEW or (held and pull_request_open(row)):
         return "review"
     if stage == shown.RUNNING and not (paused and row.get("task_reason_kind") == PAUSED_KIND):
         return "running"

@@ -61,8 +61,9 @@ _STAGE_RULES: tuple[tuple[str, tuple[str, ...], bool | None], ...] = (
 )
 # The kinds a running task records while a model works on it: its run, a review, a fix round, a security review or
 # fix, a conflict being resolved, a fix after the merge. The waiting kinds hold for something else: checks, a
-# pause, the default branch, a person. A running task with no kind works: a budget hold that lifts writes none.
-# tests/test_shown.py fails a kind the run workflow writes that is in neither list.
+# pause, the default branch, a person. A running task with no kind works: a budget hold that lifts writes none. A
+# kind in neither list is not work, so a card never says Working for a wait nobody sorted; tests/test_shown.py
+# fails a kind the run workflow writes that is in neither list.
 WORKING_KINDS = (
     "run_started",
     "resumed_with_goal",
@@ -112,9 +113,11 @@ def stage_sql(stages: list[str], alias: str = "") -> str:
 
 
 def working(task: dict[str, Any]) -> bool:
-    """Whether a model works on the task now: it runs, holds for nothing, and its status records no wait."""
+    """Whether a model works on the task now: it runs, holds for nothing, and its status records work or no kind."""
     return (
-        task.get("status") == "running" and not task.get("waiting_on") and task.get("reason_kind") not in WAITING_KINDS
+        task.get("status") == "running"
+        and not task.get("waiting_on")
+        and (not task.get("reason_kind") or task.get("reason_kind") in WORKING_KINDS)
     )
 
 

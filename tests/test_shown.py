@@ -152,6 +152,8 @@ def test_a_model_works_on_a_task_while_it_runs_and_holds_for_nothing():
     assert not shown.working(_task("running", pr_url=PR, reason_kind="merge_checks_waiting"))
     assert not shown.working(_task("running", waiting_on="budget"))
     assert not shown.working(_task("ready", pr_url=PR))
+    # A kind nobody sorted is not work: a card never says Working for a wait.
+    assert not shown.working(_task("running", reason_kind="a_new_wait"))
 
 
 def test_every_kind_the_run_workflow_writes_on_a_running_task_is_working_or_waiting():
@@ -166,28 +168,37 @@ def test_every_kind_the_run_workflow_writes_on_a_running_task_is_working_or_wait
     assert not set(shown.WORKING_KINDS) & set(shown.WAITING_KINDS)
 
 
-# What shows or counts tasks by where they stand reads their stage (shown.stage, a task's `stage`, or the
-# `stage` filter), never their stored status as running: the status is the workflow's state.
-STAGE_READERS = [
-    "src/meta_harness/planner/board.py",
-    "src/meta_harness/planner/sysadmin.py",
-    "src/meta_harness/planner/updates.py",
-    "src/meta_harness/planner/splits.py",
-    "console/src/features/overview/Overview.tsx",
-    "console/src/features/tasks/TasksPage.tsx",
-    "console/src/features/goals/GoalBoard.tsx",
-]
+# What shows or counts tasks by where they stand reads their stage (shown.stage, a task's `stage`, or the `stage`
+# filter), never its stored status as running: the status is the run workflow's state. These files read that state
+# itself, each for what only a live workflow can do.
+WORKFLOW_STATE_READERS = {
+    # A live workflow's controls: steer, cancel, the turn in progress, its plan.
+    "console/src/features/tasks/TaskPage.tsx",
+    # The reviews a live workflow is running now.
+    "console/src/features/tasks/reviewing.tsx",
+    "console/src/components/Inbox.tsx",
+    # A live workflow waiting for an operator to pick an attempt.
+    "src/meta_harness/planner/service.py",
+    # A live workflow held for budget.
+    "src/meta_harness/planner/budget_api.py",
+    # A canceled goal's live workflows, stopped.
+    "src/meta_harness/planner/sweep.py",
+}
 RUNNING_STATUS = re.compile(
-    r"""status\s*(?:===?|!==?)\s*["']running["']|status\s*=\s*'running'|statuses:\s*\[\s*["']running"""
+    r"""status["']?\]?\)?\s*(?:==|!=|===|!==)\s*["']running["']|status\s*=\s*'running'|statuses:\s*\[\s*["']running"""
 )
 
 
 def test_what_shows_tasks_by_where_they_stand_reads_their_stage():
     root = Path(__file__).parents[1]
+    paths = [*sorted((root / "src/meta_harness/planner").rglob("*.py")), *sorted((root / "console/src").rglob("*.ts*"))]
     found = [
-        f"{path}: {line.strip()[:120]}"
-        for path in STAGE_READERS
-        for line in (root / path).read_text().splitlines()
-        if RUNNING_STATUS.search(line) or "AT_WORK" in line
+        f"{rel}: {line.strip()[:120]}"
+        for path in paths
+        if ".test." not in path.name and (rel := str(path.relative_to(root))) not in WORKFLOW_STATE_READERS
+        for line in path.read_text().splitlines()
+        if RUNNING_STATUS.search(line)
     ]
     assert found == []
+    # The list names only files that still read the state.
+    assert all(RUNNING_STATUS.search((root / rel).read_text()) for rel in WORKFLOW_STATE_READERS)
