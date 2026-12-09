@@ -24,6 +24,11 @@ interface Kept {
   load: () => Promise<unknown>;
   watching: Set<() => void>;
   reading: Promise<void> | null;
+  // The one read that follows the read in flight, when a change was heard during it.
+  next: Promise<void> | null;
+  // Whether the read in flight began in this same turn: it has not left yet, so it will see every change
+  // already heard.
+  fresh: boolean;
   timer: ReturnType<typeof setInterval> | undefined;
   every: number;
   // The pace each page showing this asked for. The fastest is the one kept.
@@ -39,15 +44,30 @@ const NOTHING: Data<unknown> = { data: null, error: null, loading: true, readAt:
 function entry(key: string, load: () => Promise<unknown>): Kept {
   let found = kept.get(key);
   if (!found) {
-    found = { shown: NOTHING, load, watching: new Set(), reading: null, timer: undefined, every: 0, paces: new Map(), always: false };
+    found = { shown: NOTHING, load, watching: new Set(), reading: null, next: null, fresh: false, timer: undefined, every: 0, paces: new Map(), always: false };
     kept.set(key, found);
   }
   found.load = load;
   return found;
 }
 
-function read(found: Kept): Promise<void> {
-  found.reading ??= found
+// Reads what `found` holds. Two reads at once are one. changed: something changed, so a read that left earlier
+// may hold the old state: one more read follows it, however many changes are heard meanwhile, and the promise
+// ends with that one.
+function read(found: Kept, changed = false): Promise<void> {
+  if (found.reading && changed && !found.fresh) {
+    found.next ??= found.reading.then(() => {
+      found.next = null;
+      return read(found);
+    });
+    return found.next;
+  }
+  if (found.reading) return found.reading;
+  found.fresh = true;
+  queueMicrotask(() => {
+    found.fresh = false;
+  });
+  found.reading = found
     .load()
     .then(
       (data) => {
@@ -67,14 +87,15 @@ function read(found: Kept): Promise<void> {
 // Reads again, now, everything whose key is `key` or starts with `key` and a colon, for every page showing
 // it. Call it after anything the person does that can change that data.
 export function changed(key: string): Promise<void> {
-  const reads = [...kept].filter(([k, found]) => (k === key || k.startsWith(`${key}:`)) && found.watching.size).map(([, found]) => read(found));
+  const reads = [...kept].filter(([k, found]) => (k === key || k.startsWith(`${key}:`)) && found.watching.size).map(([, found]) => read(found, true));
   return Promise.all(reads).then(() => undefined);
 }
 
 // Reads `key` now with `load`, whether or not a page shows it yet: for a list a change must refresh before the
-// page that shows it is drawn. Two calls at once make one read.
+// page that shows it is drawn. Two calls at once make one read, and a call during a read is answered by a read
+// that began after the call.
 export function readNow<T>(key: string, load: () => Promise<T>): Promise<void> {
-  return read(entry(key, load));
+  return read(entry(key, load), true);
 }
 
 // Shows `data` as what `key` holds, for every page showing it: a change's own answer is the newest reading,
@@ -167,7 +188,7 @@ export function useReread(reread: () => void, every: number, going = true, alway
 // Everything shown reads again the moment anything in the work changes (goals/goalSync.ts), so every page moves
 // together and none waits for its own timer. A tab that comes back into view does the same.
 function readShown(): void {
-  for (const found of kept.values()) if (found.watching.size) void read(found);
+  for (const found of kept.values()) if (found.watching.size) void read(found, true);
 }
 if (typeof window !== "undefined") {
   window.addEventListener("mh:work-changed", readShown);

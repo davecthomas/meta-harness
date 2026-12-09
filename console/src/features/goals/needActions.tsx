@@ -38,7 +38,7 @@ export function GrantGitHub() {
   };
   return (
     <Group gap="xs" wrap="wrap">
-      <Button size="xs" color="teal" leftSection={<IconCheck size={14} />} onClick={go}>Give the permission</Button>
+      <ActionButton size="xs" color="teal" doing="Opening GitHub…" leftSection={<IconCheck size={14} />} run={go}>Give the permission</ActionButton>
       <ErrorAlert error={error} />
     </Group>
   );
@@ -62,6 +62,9 @@ export function TaskNeedAction({ taskId, action, onDone }: { taskId: string; act
       await act();
       setError(null);
       onDone();
+      // The need is settled. Its button stays busy until every page that lists the needs has read them again,
+      // so the press is answered from the click until the need is gone.
+      await reloadNeeds();
     } catch (err) {
       setError(errorText(err));
     }
@@ -79,9 +82,9 @@ export function TaskNeedAction({ taskId, action, onDone }: { taskId: string; act
     />
   );
   const retry = (label: string) => (
-    <Button size="xs" variant="default" leftSection={<IconRefresh size={14} />} onClick={run(() => tasksApi.retryTask(taskId, retryLimit({ max_usd: limit }, false)))}>
+    <ActionButton size="xs" variant="default" doing="Retrying…" leftSection={<IconRefresh size={14} />} run={run(() => tasksApi.retryTask(taskId, retryLimit({ max_usd: limit }, false)))}>
       {label}
-    </Button>
+    </ActionButton>
   );
   let buttons;
   switch (action) {
