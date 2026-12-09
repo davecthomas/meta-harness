@@ -8,7 +8,7 @@ Costs page shows them.
 
 - Seats: each user whose work cost something in the days, at least the plan's minimum, at the seat's monthly price
   prorated by day.
-- The days end at the last one the cloud bill covers, so Muxxy's cost always has its cloud bill in it.
+- The days end at the last full day the cloud bill covers, so Muxxy's cost always has its whole cloud bill in it.
 - A model call's input count includes its cached reads, and its cache writes are counted apart. A harness whose
   model has no price for a cache write bills those tokens as plain input.
 
@@ -193,9 +193,10 @@ def users(conn: Any, first: date, last: date) -> int:
 
 
 def cloud_through(conn: Any) -> date | None:
-    """The last day the cloud bill covers, or None before it has any."""
+    """The last full day the cloud bill covers: the day before the newest it has costs for, since Google Cloud's
+    export goes on adding to its newest day for a day or more. None before the bill has any day."""
     row = conn.execute("SELECT max(day) FROM costs.daily_cost WHERE source = 'cloud'").fetchone()
-    return row[0] if row else None
+    return row[0] - timedelta(days=1) if row and row[0] else None
 
 
 def _money(amount: Decimal | float) -> float:

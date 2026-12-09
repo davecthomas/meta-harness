@@ -4,10 +4,11 @@ run on, and how many runs each holds (docs/technical-design.md, Scale and cost).
     GET /v1/costs/scale   each machine type's run slots and cost, from the last 7 days' costs (admins)
 
 The machine types and their hourly prices are a Configuration kind (config/machine_prices.json), so an admin
-keeps the prices true and adds a type. Everything but the VM is taken as it was in the last 7 days the bill
-covers: the AI calls and the rest of the Google Cloud bill, as a daily average. A size's cost per day is that
-average and its own machine's price for a day. The VM's own share of the bill is the price of the size it ran at
-each day (machine.py), so a resize inside the 7 days moves nothing.
+keeps the prices true and adds a type. Everything but the VM is taken as it was in the last 7 full days the bill
+covers: the AI calls and the Google Cloud bill apart from Compute Engine, as a daily average. A size's cost per day
+is that average and its own machine's price for a day. The bill's Compute Engine cost is the VM at the size it ran
+each day, after any discount Google gave, so the price list prices every size alike and a resize inside the 7 days
+moves nothing.
 
 A size's run slots come from the one rule, capacity.slots, at the memory the kernel gives of the machine's.
 System health keeps the task policy's system_parallel of them, and the rest are for users. The busiest moment of
@@ -38,6 +39,8 @@ MAX_MACHINES = 20
 MAX_USD_PER_HOUR = Decimal("1000")
 MAX_GIB = 12_000
 MAX_VCPUS = 1_000
+# The bill's item for the VM, as Google Cloud's export names the service.
+COMPUTE_ENGINE = "Compute Engine"
 
 
 def seed() -> dict[str, Any]:
@@ -148,27 +151,6 @@ def busiest(conn: psycopg.Connection, first: date, last: date) -> dict[str, Any]
     return {"at": when.replace(minute=0, second=0, microsecond=0).isoformat(), "tasks": most}
 
 
-def _vm_days(
-    conn: psycopg.Connection, first: date, last: date, prices: dict[str, Decimal]
-) -> tuple[Decimal, list[str]]:
-    """What the VM's machine cost on each day from first to last at the price of the size it ran at as each day
-    ended, and the machine types with no price. Before any size is recorded, the VM ran at the first one recorded."""
-    rows = conn.execute("SELECT changed_at, machine_type FROM costs.machine_size ORDER BY changed_at").fetchall()
-    total, unpriced = Decimal(0), []
-    day = first
-    while day <= last:
-        ends = datetime.combine(day + timedelta(days=1), time(), UTC)
-        ran = [name for at, name in rows if at < ends] or [name for _, name in rows[:1]]
-        if ran:
-            price = prices.get(ran[-1])
-            if price is None:
-                unpriced.append(ran[-1])
-            else:
-                total += price * 24
-        day += timedelta(days=1)
-    return total, sorted(set(unpriced))
-
-
 def _sum(conn: psycopg.Connection, source: str, first: date, last: date, item: str | None = None) -> Decimal:
     found = conn.execute(
         "SELECT coalesce(sum(usd), 0) FROM costs.daily_cost WHERE source = %s AND day BETWEEN %s AND %s"
@@ -179,7 +161,7 @@ def _sum(conn: psycopg.Connection, source: str, first: date, last: date, item: s
 
 
 def model(conn: psycopg.Connection, today: date, delivered: Callable[[date, date], int | None]) -> dict[str, Any]:
-    """Each machine type's run slots and cost from the last DAYS days the bill covers, and what that is made of.
+    """Each machine type's run slots and cost from the last DAYS full days the bill covers, and what that is made of.
     delivered gives how many tasks' pull requests merged among the tasks with costs in some days, or None when
     that cannot be read."""
     through = compare.cloud_through(conn)
@@ -189,16 +171,19 @@ def model(conn: psycopg.Connection, today: date, delivered: Callable[[date, date
 
     document = config.current_document(KIND)
     listed = machines(document)
-    prices = {m["machine_type"]: m["usd_per_hour"] for m in listed}
     ai, cloud = _sum(conn, "model", first, last), _sum(conn, "cloud", first, last)
-    vm, unpriced = _vm_days(conn, first, last, prices)
-    # Everything but the VM's machine, per day: the AI calls and the rest of the bill (disks, network, storage).
-    other = max(ai + cloud - vm, Decimal(0)) / DAYS
+    compute = _sum(conn, "cloud", first, last, COMPUTE_ENGINE)
+    # Everything but the VM, per day: the AI calls and the bill apart from Compute Engine.
+    other = (ai + cloud - compute) / DAYS
     tasks = delivered(first, last)
     peak = busiest(conn, first, last)
     kept = _system_slots()
     sandbox = capacity.largest_sandbox_gb(_profiles())
     now = machine.last(conn)
+    from meta_harness.costs import restart
+
+    asked = restart.latest(conn, datetime.combine(first, time(), UTC))
+    repo = restart.own_repo()[0]
     sizes = []
     for entry in listed:
         slots = capacity.slots(entry["memory_gib"] * capacity.KERNEL_SHARE, sandbox)
@@ -227,14 +212,16 @@ def model(conn: psycopg.Connection, today: date, delivered: Callable[[date, date
         "cloud_connected": through is not None,
         "ai_usd": round(float(ai), 2),
         "cloud_usd": round(float(cloud), 2),
-        "compute_engine_usd": round(float(_sum(conn, "cloud", first, last, "Compute Engine")), 2),
+        "compute_engine_usd": round(float(compute), 2),
         "other_per_day": round(float(other), 2),
         "delivered": tasks,
         "busiest": peak,
         "system_slots": kept,
         "current": {"machine_type": now.machine_type, "slots": now.slots} if now else None,
-        "unpriced": unpriced,
         "region": str(document.get("region") or ""),
+        "ask": asked.said() if asked else None,
+        "max_tries": restart.MAX_TRIES,
+        "deploys_url": restart.deploys_url(repo),
         "sizes": sizes,
     }
 

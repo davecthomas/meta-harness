@@ -252,6 +252,9 @@ class CodeHost(Protocol):
     # Re-run a GitHub Actions workflow run's failed jobs, as Re-run failed jobs on GitHub does.
     async def rerun_failed_jobs(self, repo: str, run_id: int) -> None: ...
 
+    # Start a GitHub Actions workflow on a branch with its inputs, as Run workflow on GitHub does.
+    async def start_workflow(self, repo: str, workflow: str, branch: str, inputs: dict[str, str]) -> None: ...
+
     # Every check on a commit (or a branch's newest), for an operator to watch: its name, how it stands, when it
     # started and ended, how long it ran, and where its log is. Commit statuses are included as checks of their
     # own, with no times. The jobs of Dependabot updates are left out, as check_runs does. Read only.
