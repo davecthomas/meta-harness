@@ -58,6 +58,10 @@ YOURS = (
     'Your goal "{title}" already watches {label} in {place}. An issue goes to one goal, so pick another label, '
     "or stop watching on that goal."
 )
+OWN_WORDS = (
+    'A goal that watches a label takes its words from the label. Its title is "{title}". Its statement is '
+    '"{statement}". Leave out the title, and send that statement.'
+)
 ENDED = "The goal has ended, so it cannot watch again. Reopen it first."
 NOT_WATCHING = "This goal watches no label, so there is nothing to turn on or off."
 
@@ -102,6 +106,15 @@ def refuse_new(label: str | None, max_usd: Any, from_text: bool, plan_only: bool
         raise errors.YoursToFix(NO_BUDGET)
     if config_store.budget_policy(fresh=True) == "track":
         raise errors.NotNow(TRACKED)
+
+
+def refuse_text(label: str, given_title: str | None, given_statement: str) -> None:
+    """Refuses a title or statement other than the ones a watching goal takes from its label, so the goal never
+    drops words the person wrote without telling them."""
+    wanted_title, wanted_statement = title(label), statement(label)
+    other_title = given_title is not None and given_title.strip() != wanted_title
+    if other_title or given_statement.strip() != wanted_statement:
+        raise errors.YoursToFix(OWN_WORDS.format(title=wanted_title, statement=wanted_statement))
 
 
 def _project(goal: dict[str, Any]) -> str:

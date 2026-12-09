@@ -54,7 +54,13 @@ def _as(user: str) -> dict:
 
 
 def _watching(api, label: str, headers: dict = OPERATOR, watched: list[str] | None = None, **fields):
-    body = {"statement": "Watch it.", "label": label, "max_usd": "20", "watch": {"repos": watched or []}, **fields}
+    body = {
+        "statement": watch.statement(label),
+        "label": label,
+        "max_usd": "20",
+        "watch": {"repos": watched or []},
+        **fields,
+    }
     return api.post("/v1/goals", json=body, headers=headers)
 
 
@@ -204,6 +210,45 @@ def test_a_watching_goal_stays_active_while_it_watches_and_once_stopped_ends_wit
     swept = _sweep(api, goal)
     assert swept["met"] is True and later not in swept["joined"], "met once its work ends; no later issue"
     assert not any(t["external_ref"] == later for t in tasks.tasks.values())
+
+
+def test_a_watch_stopped_before_any_issue_came_is_met_once_no_task_has_work_left(api, parts):
+    events, tracker, tasks = parts
+    label = _label()
+    goal = _made(api, label, repos=[REPO])
+    assert _sweep(api, goal)["met"] is False, "it waits for its issues while it watches"
+
+    api.post(f"/v1/goals/{goal['id']}/watch", json={"on": False}, headers=OPERATOR)
+    later = tracker.add(REPO, _number(), labels=[label])
+    tasks.create(goal_id=goal["id"], external_ref=f"{goal['id']}:left", title="left")
+    assert _sweep(api, goal)["met"] is False, "a task with work left keeps it open"
+
+    for task in tasks.tasks.values():
+        task["status"] = "closed"
+    swept = _sweep(api, goal)
+    assert swept["met"] is True and later not in swept["joined"]
+    met = [p for t, p in events.events if t == "goal_met" and p["goal_id"] == goal["id"]]
+    assert met == [{"goal_id": goal["id"], "reason": "it stopped watching its label before any issue came"}]
+
+
+def test_a_goal_that_does_not_watch_still_waits_for_its_first_issue(api, parts):
+    goal = api.post("/v1/goals", json={"statement": "Fix.", "repos": [REPO], "label": _label()}, headers=OPERATOR)
+    assert _sweep(api, goal.json())["met"] is False
+
+
+def test_a_watching_goal_refuses_words_other_than_its_own(api):
+    label = _label()
+    wanted = watch.OWN_WORDS.format(title=watch.title(label), statement=watch.statement(label))
+
+    statement = _watching(api, label, statement="Fix the login bugs.")
+    assert statement.status_code == 422 and statement.json()["detail"] == wanted
+    title = _watching(api, label, title="Login bugs")
+    assert title.status_code == 422 and title.json()["detail"] == wanted
+    with db.connect(autocommit=True) as conn:
+        assert conn.execute("SELECT 1 FROM planner.goal WHERE label = %s", (label,)).fetchone() is None
+
+    same = _made(api, label, title=watch.title(label))
+    assert same["title"] == watch.title(label) and same["statement"] == watch.statement(label)
 
 
 def test_a_watch_turns_on_again_only_while_the_goal_is_open_and_its_label_is_free(api, parts):

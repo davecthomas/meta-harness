@@ -263,7 +263,7 @@ class GoalIn(BaseModel):
     # record. Set by Add follow-on goal on a goal's Next steps.
     follows: str | None = Field(default=None, min_length=1, max_length=100)
     # Watch the label: each open issue with it joins the goal as it appears, until the watch stops (watch.py).
-    # Such a goal may name no repo; its title and statement come from its label.
+    # Such a goal may name no repo; its title and statement come from its label, and other words are refused.
     watch: WatchIn | None = None
 
 
@@ -2089,6 +2089,8 @@ def create_app(
         from_text = body.modality in store.PLANNED_MODALITIES or body.spec is not None
         if body.watch is not None:
             watch.refuse_new(body.label, body.max_usd, from_text, bool(body.plan_only))
+            # Its words come from its label: other words the person sent are refused, never dropped.
+            watch.refuse_text(str(body.label), body.title, body.statement)
         # A goal that plans its own issues needs neither: its plan's issues get a label of the goal's own. Nor
         # does one that takes the issues assigned to the meta-harness in its tracker.
         chosen_tracker = body.tracker or tracker_registry.default()

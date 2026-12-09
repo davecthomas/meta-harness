@@ -1183,7 +1183,8 @@ oldest `since` first. `planner.goal.watch` is set by the route below. No pass us
 **Watching a label.** `POST /v1/goals` takes `watch` (`{"repos": [...]}`) for a goal with a label
 (`planner/watch.py`). Such a goal may name no repo, since its repos are the ones its issues are in. The route saves
 `watch` as `{"repos", "since": <now>, "stopped_at": null}`, with the title "Issues labeled <label>" and the
-statement "Fix each open issue labeled <label> as it appears." It refuses a watching goal with no `max_usd`, one
+statement "Fix each open issue labeled <label> as it appears." It refuses a title or statement other than those.
+It refuses a watching goal with no `max_usd`, one
 saved while the budget policy is `track`, and one planned from its description, a specification or Plan only. It
 also refuses one whose label another open goal watches in the same place: the same Jira project, or a GitHub repo
 the two share. A watch with no repo limit covers every GitHub repo. The look reads every goal as
@@ -1195,7 +1196,8 @@ refuses an empty plan for any other goal. `POST /v1/goals/{id}/watch` with `{"on
 `goal_watch_set` (`goal_id`, `on`, `by`). `GET /v1/goals/{id}` serves `watch` with `last`, `{"at", "refs"}`: the
 planner's latest `issue_added` events, those within five minutes of the newest, or null when it took none in. The
 sweep never meets a goal that watches, and reads no label for a goal with `watch`: it takes in the issues added to
-it, as it does for issues added by key. Once the goal stops watching, it is met when its work ends. The pass that
+it, as it does for issues added by key. Once the goal stops watching, it is met when its work ends, and one that
+stopped before any issue came is met once none of its tasks has work left. The pass that
 adds each new labeled issue (step 2 of the spec) is not built yet.
 
 A saved change then revises the plan (`planner/goal_changes_apply.py`), by the goal's state. A planning goal with no

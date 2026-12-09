@@ -370,11 +370,13 @@ async def _note_set_aside(goal: dict, tasks: TaskClient, events: Events, result:
 
 async def _complete_if_met(goal: dict, tracker: Tracker, tasks: TaskClient, events: Events, result: SweepResult):
     """Move an active goal to met once every issue it holds is closed and none of its tasks has work left. A
-    goal that watches its label is never met while it watches."""
+    goal that watches its label is never met while it watches. One that stopped watching before any issue came
+    holds none, and is met once none of its tasks has work left: no issue will ever come to it."""
     if watch.watching(goal):
         return
     links = await asyncio.to_thread(_links, goal["id"])
-    if goal["status"] != "active" or not issues_done(links, goal):
+    stopped_empty = bool(goal.get("watch")) and not links
+    if goal["status"] != "active" or not (stopped_empty or issues_done(links, goal)):
         return
     left = {link["task_id"] for link in links if link.get("set_aside") and link.get("task_id")}
     try:
@@ -416,6 +418,8 @@ async def _complete_if_met(goal: dict, tracker: Tracker, tasks: TaskClient, even
         tags={"goal_id": goal["id"]},
     )
     reason = "every issue it holds is closed and none of its tasks has work left"
+    if stopped_empty:
+        reason = "it stopped watching its label before any issue came"
     if count := sum(1 for link in links if link.get("set_aside")):
         reason = f"it finished what it could and set {count} issue{'s' if count != 1 else ''} aside"
     events.emit(
