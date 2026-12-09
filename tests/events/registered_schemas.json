@@ -3228,6 +3228,77 @@
     ],
     "additionalProperties": true
   },
+  "task_status_changed v4": {
+    "type": "object",
+    "properties": {
+      "from": {
+        "type": "string"
+      },
+      "to": {
+        "type": "string"
+      },
+      "reason": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "reason_kind": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "reason_facts": {
+        "type": [
+          "object",
+          "null"
+        ]
+      },
+      "said": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "raw": {
+            "type": "string"
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "wordings": {
+            "type": "object"
+          }
+        }
+      },
+      "cause": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "next": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "from",
+      "to",
+      "cause",
+      "next"
+    ],
+    "additionalProperties": true
+  },
   "task_standing v5": {
     "type": "object",
     "properties": {
