@@ -148,6 +148,31 @@ def test_status_moves_follow_the_state_machine(api, events):
     assert events.types(task["id"]) == ["task_created", "task_status_changed", "task_status_changed"]
 
 
+def test_failed_status_event_carries_its_diagnosis_and_other_statuses_carry_nulls(api, events):
+    from meta_harness import said
+
+    task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
+    api.post(
+        f"/v1/tasks/{task['id']}/status",
+        json={"status": "running"},
+        headers=_as(SERVICE_KEY),
+    )
+    failed = api.post(
+        f"/v1/tasks/{task['id']}/status",
+        json={"status": "failed", "reason": "pi changed nothing"},
+        headers=_as(SERVICE_KEY),
+    ).json()
+
+    changes = [event for event in events.events if event[0] == "task_status_changed"]
+    running = changes[0]
+    failure = changes[1]
+    assert running[2]["schema_version"] == 4
+    assert (running[1]["cause"], running[1]["next"]) == (None, None)
+    assert failure[2]["schema_version"] == 4
+    assert said.failure(failed) == said.STOPS["no_change"]
+    assert (failure[1]["cause"], failure[1]["next"]) == said.STOPS["no_change"]
+
+
 def test_cancel_ends_a_queued_task_and_flags_a_running_one(api, events):
     queued = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
     canceled = api.post(f"/v1/tasks/{queued['id']}/cancel", headers=_as(CALLER_KEY)).json()

@@ -367,6 +367,7 @@ def create_app(
                         task["status_reason"],
                         extra={"problem": "work"},
                     )
+            cause, next_step = said.failure(task) if task["status"] == "failed" else (None, None)
             events.emit(
                 "task_status_changed",
                 {
@@ -376,11 +377,13 @@ def create_app(
                     "reason_kind": task.get("reason_kind"),
                     "reason_facts": task.get("reason_facts"),
                     "said": task.get("said"),
+                    "cause": cause,
+                    "next": next_step,
                 },
                 task_id=task["id"],
                 actor=actor,
-                # The version that carries the change's kind, its facts and what a person reads (said.py).
-                schema_version=3,
+                # The version that carries the change's kind, facts, reader words and failure diagnosis (said.py).
+                schema_version=4,
             )
 
     @app.get("/health")

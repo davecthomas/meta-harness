@@ -104,6 +104,32 @@ REGISTRY: list[EventType] = [
             ["from", "to"],
         ),
     ),
+    # The same, with the failed task's diagnosed cause and next step. Other status changes carry both as null.
+    EventType(
+        "task_status_changed",
+        4,
+        _object(
+            {
+                "from": {"type": "string"},
+                "to": {"type": "string"},
+                "reason": {"type": ["string", "null"]},
+                "reason_kind": {"type": ["string", "null"]},
+                "reason_facts": {"type": ["object", "null"]},
+                "said": {
+                    "type": ["object", "null"],
+                    "properties": {
+                        "text": {"type": "string"},
+                        "raw": {"type": "string"},
+                        "kind": {"type": ["string", "null"]},
+                        "wordings": {"type": "object"},
+                    },
+                },
+                "cause": {"type": ["string", "null"]},
+                "next": {"type": ["string", "null"]},
+            },
+            ["from", "to", "cause", "next"],
+        ),
+    ),
     EventType("task_cancel_requested", 1, _object({"reason": {"type": "string"}}, ["reason"])),
     # Meta-harness run service: the RunTask workflow's route and run activities
     EventType(
