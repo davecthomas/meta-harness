@@ -426,6 +426,22 @@ async def destroy(run_id: str, ref: str) -> bool:
     return existed
 
 
+async def writable_layer(run_id: str) -> int:
+    """The bytes the run's container has written outside its mounts (Docker's SizeRw).
+
+    Raises:
+        SandboxError: Docker did not answer, or answered with no size.
+    """
+    name = container_name(run_id)
+    code, out, err = await _docker("inspect", "--size", "--format", "{{.SizeRw}}", name)
+    if code != 0:
+        raise SandboxError(f"docker could not measure {name}: {err.strip() or out.strip()}")
+    try:
+        return int(out.strip() or 0)
+    except ValueError as bad:
+        raise SandboxError(f"docker gave no size for {name}: {out.strip()!r}") from bad
+
+
 # How often a run's services are looked at while it runs (lost_service).
 SERVICE_WATCH_SECONDS = fallback.seconds("SERVICE_WATCH_SECONDS", 15.0)
 

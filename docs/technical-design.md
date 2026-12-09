@@ -395,6 +395,15 @@ restarts a stopped proxy by itself: the container runs with `--restart unless-st
 fail only until it is back up. `make down` removes the container, so a stopped local stack stays stopped.
 [Deployment](#deployment) says when an update replaces it.
 
+**Disk limit.** A sandbox has no disk quota: Docker's `--storage-opt size` needs xfs with project quotas, and the VM's
+disks are ext4. Instead, `run_service/disk_watch.py` measures the run's workspace and reads folders, on the data disk,
+and the container's writable layer (Docker's `SizeRw`), on the boot disk. It looks at the same interval as the service
+watch. Either one over `RUN_DISK_LIMIT_GB` (10 by default) stops the run through `/cancel`. The worker removes the
+container and deletes the run's folders, and keeps the harness log. The task fails with `DiskLimit`, which is not a
+next-candidate error, so no other model starts. Its record gives the use and the limit, and says to make the task write
+less or raise the setting. A bad value logs a warning and the default applies. A failed look is logged and tried at the
+next interval. The check runs at intervals, so a run can go over the limit between two looks.
+
 ## Postgres
 
 Postgres is a relational database. It holds the control plane's state: goals, plans, tasks, settings, costs, events
