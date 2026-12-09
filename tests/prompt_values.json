@@ -104,6 +104,8 @@
  "plan-continue": ["plan_summary"],
  "plan-goal-budget-block": ["policy"],
  "plan-goal-budget-track": ["policy"],
+ "plan-goal-changes": ["changes"],
+ "plan-goal-continues": ["record", "statement", "title"],
  "plan-goal-draft": ["draft_id", "repo", "title", "waits"],
  "plan-goal-held": ["paths"],
  "plan-goal-issue-empty": ["ref", "repo", "title"],
