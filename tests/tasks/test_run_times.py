@@ -60,3 +60,18 @@ def test_no_tasks_read_nothing() -> None:
     reads = Reads([])
     assert run_times.for_tasks(reads, []) == {}
     assert reads.calls == 0
+
+
+def test_a_page_of_1000_tasks_keeps_every_events_url_short() -> None:
+    urls: list[str] = []
+
+    class Recording(Reads):
+        def read(self, from_position=0, limit=500, before_position=None, **filters):
+            urls.append(filters["task_id"])
+            return super().read(from_position, limit, before_position, **filters)
+
+    ids = [f"t-{n:012x}" for n in range(1000)]
+    found = run_times.for_tasks(Recording([]), ids)
+    assert len(found) == 1000
+    assert all(len(u.replace(",", "%2C")) < 8000 for u in urls)
+    assert sorted(i for u in urls for i in u.split(",")) == sorted(ids)

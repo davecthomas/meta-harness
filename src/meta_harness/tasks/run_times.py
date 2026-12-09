@@ -3,7 +3,7 @@
 """How long a page of tasks has run: each task's finished run time and the start of the run going now.
 
 A run starts at its `run_prompt` event and ends at its `attempt_finished` event, the pairing
-`tasks/performance.py` uses for hours. One read of the events serves the whole page.
+`tasks/performance.py` uses for hours. One read serves a page of up to IDS_PER_READ tasks; a larger page takes one read per that many, so the URL stays short.
 """
 
 from datetime import datetime
@@ -14,6 +14,7 @@ from meta_harness.tasks import performance
 
 EVENT_TYPES = ("run_prompt", "attempt_finished")
 READ_LIMIT = 5000
+IDS_PER_READ = 200  # keeps the events URL far below the 16 KB the events service accepts
 
 
 def for_tasks(events: Events, task_ids: list[str]) -> dict[str, dict[str, Any]]:
@@ -22,7 +23,10 @@ def for_tasks(events: Events, task_ids: list[str]) -> dict[str, dict[str, Any]]:
     found: dict[str, dict[str, Any]] = {task_id: {"run_seconds": 0.0, "running_since": None} for task_id in task_ids}
     if not task_ids:
         return found
-    recorded = events.read(0, READ_LIMIT, task_id=",".join(task_ids), event_type=",".join(EVENT_TYPES))["events"]
+    recorded: list[dict[str, Any]] = []
+    for start in range(0, len(task_ids), IDS_PER_READ):
+        ids = ",".join(task_ids[start : start + IDS_PER_READ])
+        recorded += events.read(0, READ_LIMIT, task_id=ids, event_type=",".join(EVENT_TYPES))["events"]
     started: dict[tuple[str, str], tuple[datetime, Any]] = {}
     for event in sorted(recorded, key=lambda e: e.get("position", 0)):
         task_id, payload = event.get("task_id"), event.get("payload") or {}
