@@ -136,11 +136,8 @@ def told_for(task: dict, before: str | None = None) -> Told | None:
     if status == "closed":
         return Told("done", DONE, f"Done: the pull request merged.{_where(task)}")
     if status == "failed":
-        return Told(
-            "failed",
-            None,
-            f"The task failed: {plain or 'no reason was recorded'}. An operator can retry it.{_where(task)}",
-        )
+        cause, step = plain_words.failure(task)
+        return Told("failed", None, f"The task failed: {cause} {step}{_where(task)}")
     if status == "canceled":
         return Told("canceled", None, f"The task was canceled: {plain or 'no reason was recorded'}.{_where(task)}")
     return None

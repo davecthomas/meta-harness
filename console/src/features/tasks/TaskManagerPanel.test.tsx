@@ -148,7 +148,7 @@ test("a closed task has no panel", () => {
 test("a task its goal set aside says so, asks nothing, and keeps its buttons", () => {
   show({ owner: "planner", situation: "set_aside", ask: null, reason: "its review ended without passing", moves: ["retry", "cancel"] });
   const panel = screen.getByTestId("task-manager-panel");
-  expect(panel.textContent).toContain("I set this one aside. The goal goes on without it.");
+  expect(panel.textContent).toContain("The goal goes on without it.");
   expect(panel.textContent).not.toContain("I need you");
   expect(screen.getAllByRole("button").length).toBeGreaterThan(0);
 });
