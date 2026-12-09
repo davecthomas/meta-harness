@@ -178,6 +178,23 @@ def deploy_window(state: str, deploy_id: str, commit: str, outcome: str, since: 
     deploys.send(clients.events("deploy"), state, deploy_id, commit, outcome, since)
 
 
+@deploy.command("size")
+def deploy_size() -> None:
+    """Print the machine type an admin asked the VM to run at, and count the deploy's try (costs/restart.py).
+    Prints nothing when no ask is open. The deploy runs it over IAP SSH before it plans the VM (deploy/vm/size.sh)."""
+    from datetime import UTC, datetime
+
+    from meta_harness import db
+    from meta_harness.costs import restart
+    from meta_harness.work import Work
+
+    with (
+        Work.for_deployment("a deploy's read of the size an admin asked for").run(),
+        db.session(autocommit=True) as conn,
+    ):
+        click.echo(restart.for_deploy(conn, datetime.now(UTC)))
+
+
 @deploy.command("smoke")
 def deploy_smoke() -> None:
     """Run one small task through the deployed system, and exit 1 if it does not end closed (smoke.py)."""

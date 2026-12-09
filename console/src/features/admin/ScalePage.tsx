@@ -1,15 +1,16 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Anchor, Group, Paper, Slider, Stack, Text, UnstyledButton } from "@mantine/core";
-import { api, type ScaleSize } from "../../api";
-import { useData } from "../../data";
+import { Anchor, Button, Group, Paper, Slider, Stack, Text, UnstyledButton } from "@mantine/core";
+import { api, type Scale, type ScaleSize, type SizeRestart } from "../../api";
+import { changed, useData } from "../../data";
+import { errorText } from "../../components/ReadFailed";
 import { ErrorAlert, PageHeader, usePageTitle, when } from "../../components/ui";
 import { StatGrid, StatTile } from "../../components/StatTile";
 import { bucketLabel, usd } from "../performance/CostChart";
 
 // Scale and cost: what Muxxy would cost per month and per task on each machine type its VM can run on, and how many
-// runs each holds (GET /v1/costs/scale, costs/scale.py). The slider and the rows pick a size to model, and nothing
-// changes on the VM. The machine types and their prices are a Configuration kind.
+// runs each holds (GET /v1/costs/scale, costs/scale.py). The slider and the rows pick a size to model, and only
+// the Restart button changes the VM (costs/restart.py). The machine types and their prices are a Configuration kind.
 
 const VM_COLOR = "var(--series-1)";
 const OTHER_COLOR = "var(--series-2)";
@@ -32,7 +33,8 @@ function waits(size: ScaleSize, busiest: number): string {
 
 export function ScalePage() {
   usePageTitle("Scale and cost");
-  const { data: found, error } = useData("costs-scale", () => api.costsScale());
+  // Read again each minute, so an ask's progress shows as the deploy brings the VM to it.
+  const { data: found, error } = useData("costs-scale", () => api.costsScale(), 60_000);
   const [picked, setPicked] = useState<number | null>(null);
   if (!found) return <><PageHeader title="Scale and cost" />{error && <ErrorAlert error={error} />}</>;
   const sizes = found.sizes;
@@ -150,6 +152,8 @@ export function ScalePage() {
             </Stack>
           </Paper>
 
+          <RestartBox found={found} size={size} now={now} />
+
           <Text size="sm" c="dimmed" data-testid="scale-basis">
             From {span}: {found.delivered === null ? "" : `${found.delivered} ${found.delivered === 1 ? "task" : "tasks"} merged, `}
             {usd(found.ai_usd)} of AI{found.cloud_connected ? ` and ${usd(found.cloud_usd)} of Google Cloud` : ". Google Cloud is not connected, so the model counts AI alone"}.
@@ -161,6 +165,71 @@ export function ScalePage() {
         </Stack>
       )}
     </>
+  );
+}
+
+// The Restart button and what it says about the size picked: what a restart there does, an ask that waits for a
+// deploy, or one whose deploys did not bring the VM to it.
+function RestartBox({ found, size, now }: { found: Scale; size: ScaleSize; now: ScaleSize | null }) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [answer, setAnswer] = useState<SizeRestart | null>(null);
+  const waiting = found.ask?.outcome === null ? found.ask : null;
+  const gaveUp = found.ask?.outcome === "failed" ? found.ask : null;
+  const isNow = now?.machine_type === size.machine_type;
+  const isAsked = waiting?.machine_type === size.machine_type;
+  const notStarted = isAsked && answer?.ask?.machine_type === size.machine_type && !answer.started ? answer.why : "";
+  const press = async () => {
+    setBusy(true);
+    setFailed(null);
+    try {
+      setAnswer(await api.costsRestart(size.machine_type));
+      await changed("costs-scale");
+    } catch (err) {
+      setFailed(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const restarts = "Running tasks finish first, then Muxxy stops while the VM changes size.";
+  let note = `Moves Muxxy to ${size.machine_type} with ${size.slots} run slots. ${restarts}`;
+  let label = "Restart with new settings";
+  let off = false;
+  if (notStarted) {
+    note = `GitHub did not start a deploy: ${notStarted}. The next deploy restarts Muxxy on ${size.machine_type}.`;
+    label = "Start the deploy again";
+  } else if (isAsked) {
+    note = `Muxxy restarts on ${size.machine_type} at the next deploy. ${restarts}`;
+    label = "Restart asked";
+    off = true;
+  } else if (isNow && waiting) {
+    note = `A restart on ${waiting.machine_type} waits for a deploy.`;
+    label = `Stay on ${size.machine_type}`;
+  } else if (isNow) {
+    note = "Muxxy runs on this size now. Pick another size to model it.";
+    off = true;
+  }
+  const deploys = found.deploys_url && (
+    <Anchor href={found.deploys_url} target="_blank" rel="noreferrer" size="sm">Deploys on GitHub</Anchor>
+  );
+  return (
+    <Paper withBorder p="md" data-testid="scale-restart">
+      {gaveUp && (
+        <Text size="sm" c="red" mb="xs" data-testid="scale-restart-failed">
+          The restart on {gaveUp.machine_type} failed in {gaveUp.tries} deploys. {deploys}
+        </Text>
+      )}
+      <Group justify="space-between" align="center" wrap="wrap" gap="md">
+        <Stack gap={4} style={{ flex: "1 1 20rem" }}>
+          <Text data-testid="scale-restart-note">{note}</Text>
+          {(waiting || notStarted) && deploys}
+          {failed && <Text size="sm" c="red">{failed}</Text>}
+        </Stack>
+        <Button onClick={press} disabled={off} loading={busy}>
+          {label}
+        </Button>
+      </Group>
+    </Paper>
   );
 }
 

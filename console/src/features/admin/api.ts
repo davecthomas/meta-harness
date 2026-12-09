@@ -197,6 +197,26 @@ export interface ScaleSize {
   current: boolean;
 }
 
+// A size an admin asked the VM to run at with the Restart button (costs/restart.py). outcome is null while a deploy
+// has yet to bring the VM there, then done, failed (every try spent), replaced or canceled.
+export interface SizeAsk {
+  asked_at: string;
+  machine_type: string;
+  asked_by: string;
+  tries: number;
+  settled_at: string | null;
+  outcome: "done" | "failed" | "replaced" | "canceled" | null;
+}
+
+// What the Restart button's call did: the ask it recorded and whether GitHub started a deploy for it (why not, when
+// it did not), or the open ask it canceled when the size asked for is the one the VM runs.
+export interface SizeRestart {
+  ask: SizeAsk | null;
+  canceled: SizeAsk | null;
+  started: boolean;
+  why: string;
+}
+
 // The model behind the Scale and cost page, from the last 7 days the bill covers: what they cost, everything but the
 // VM as a daily average (other_per_day), the busiest moment, and each machine type, fewest slots first.
 export interface Scale {
@@ -214,6 +234,11 @@ export interface Scale {
   // Machine types the VM ran on in the days that have no price.
   unpriced: string[];
   region: string;
+  // The newest ask in the days, and how many deploys may try one.
+  ask: SizeAsk | null;
+  max_tries: number;
+  // The deploys of Muxxy's own repo on GitHub; "" when the repo is not known.
+  deploys_url: string;
   sizes: ScaleSize[];
 }
 
@@ -221,6 +246,8 @@ export interface Scale {
 export const adminApi = {
   costsHarnesses: (span: { from: string; to: string }) => call<HarnessCompare>("/v1/costs/harnesses" + query(span)),
   costsScale: () => call<Scale>("/v1/costs/scale"),
+  costsRestart: (machine_type: string) =>
+    call<SizeRestart>("/v1/costs/scale/restart", { method: "POST", body: JSON.stringify({ machine_type }) }),
   // A page of log entries: the newest, or with `page` the next older ones, read with the `start` the first page
   // answered and the same filters. `next` is the token for the next older page, null when none is left.
   logs: (params: { unit?: string; severity?: string; minutes?: number; q?: string; start?: string; end?: string; page?: string }) =>

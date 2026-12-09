@@ -199,6 +199,10 @@ def model(conn: psycopg.Connection, today: date, delivered: Callable[[date, date
     kept = _system_slots()
     sandbox = capacity.largest_sandbox_gb(_profiles())
     now = machine.last(conn)
+    from meta_harness.costs import restart
+
+    asked = restart.latest(conn, datetime.combine(first, time(), UTC))
+    repo = restart.own_repo()[0]
     sizes = []
     for entry in listed:
         slots = capacity.slots(entry["memory_gib"] * capacity.KERNEL_SHARE, sandbox)
@@ -235,6 +239,9 @@ def model(conn: psycopg.Connection, today: date, delivered: Callable[[date, date
         "current": {"machine_type": now.machine_type, "slots": now.slots} if now else None,
         "unpriced": unpriced,
         "region": str(document.get("region") or ""),
+        "ask": asked.said() if asked else None,
+        "max_tries": restart.MAX_TRIES,
+        "deploys_url": restart.deploys_url(repo),
         "sizes": sizes,
     }
 

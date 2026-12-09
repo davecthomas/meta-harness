@@ -22,6 +22,7 @@ const SCALE: Scale = {
   from: "2026-12-01", to: "2026-12-07", cloud_connected: true, ai_usd: 420, cloud_usd: 364, compute_engine_usd: 350,
   other_per_day: 69.01, delivered: 23, busiest: { at: "2026-12-05T10:00:00+00:00", tasks: 8 }, system_slots: 2,
   current: { machine_type: "n2-standard-48", slots: 14 }, unpriced: [], region: "us-central1",
+  ask: null, max_tries: 3, deploys_url: "https://github.com/octo/muxxy/actions/workflows/deploy.yml",
   sizes: [
     size("e2-highmem-8", 4, 2362, { waits: 6 }),
     size("e2-highmem-16", 12, 2625),
@@ -29,10 +30,13 @@ const SCALE: Scale = {
   ],
 };
 
-function show(found: Scale = SCALE) {
-  vi.stubGlobal("fetch", (url: string) =>
-    Promise.resolve(new Response(JSON.stringify(url === "/v1/costs/scale" ? found : {}), { status: 200, headers: { "Content-Type": "application/json" } })),
-  );
+const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
+
+function show(found: Scale = SCALE, restart?: (body: { machine_type: string }) => unknown) {
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url === "/v1/costs/scale/restart" && restart) return json(restart(JSON.parse(String(init?.body))));
+    return json(url === "/v1/costs/scale" ? found : {});
+  });
   render(<MantineProvider theme={theme}><MemoryRouter><ScalePage /></MemoryRouter></MantineProvider>);
 }
 
@@ -58,6 +62,41 @@ test("the basis line says what the model is made of, and where the prices are ch
   expect(basis.textContent).toContain("From Dec 1 to Dec 7: 23 tasks merged, $420.00 of AI and $364.00 of Google Cloud.");
   expect(basis.textContent).toContain("n2-standard-64 has no price");
   expect(screen.getByRole("link", { name: "Configuration, Machine prices" }).getAttribute("href")).toBe("/config?kind=machine_prices");
+});
+
+test("the Restart button is off at the size Muxxy runs, and on another size asks for it and says a deploy brings it", async () => {
+  const asked: string[] = [];
+  const ask = { asked_at: "2026-12-08T12:00:00+00:00", machine_type: "e2-highmem-16", asked_by: "ada", tries: 0, settled_at: null, outcome: null };
+  let found = SCALE;
+  show(SCALE, (body) => {
+    asked.push(body.machine_type);
+    found = { ...SCALE, ask };
+    vi.stubGlobal("fetch", (url: string) => json(url === "/v1/costs/scale" ? found : {}));
+    return { ask, canceled: null, started: true, why: "" };
+  });
+  const button = await screen.findByRole("button", { name: "Restart with new settings" });
+  expect((button as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByTestId("scale-restart-note").textContent).toBe("Muxxy runs on this size now. Pick another size to model it.");
+
+  fireEvent.click(screen.getByRole("button", { pressed: false, name: /12 slots/ }));
+  expect(screen.getByTestId("scale-restart-note").textContent).toContain("Moves Muxxy to e2-highmem-16 with 12 run slots.");
+  fireEvent.click(screen.getByRole("button", { name: "Restart with new settings" }));
+  expect(await screen.findByRole("button", { name: "Restart asked" })).toBeTruthy();
+  expect(asked).toEqual(["e2-highmem-16"]);
+  expect(screen.getByTestId("scale-restart-note").textContent).toContain("Muxxy restarts on e2-highmem-16 at the next deploy.");
+  expect(screen.getByRole("link", { name: "Deploys on GitHub" }).getAttribute("href")).toBe(SCALE.deploys_url);
+
+  // Back on the size it runs, the button keeps it there, which cancels the ask.
+  fireEvent.click(screen.getByRole("button", { pressed: false, name: /14 slots/ }));
+  expect(screen.getByRole("button", { name: "Stay on n2-standard-48" })).toBeTruthy();
+  expect(screen.getByTestId("scale-restart-note").textContent).toBe("A restart on e2-highmem-16 waits for a deploy.");
+});
+
+test("an ask whose deploys did not bring the VM to it says so, and the button asks again", async () => {
+  show({ ...SCALE, ask: { asked_at: "2026-12-08T12:00:00+00:00", machine_type: "e2-highmem-8", asked_by: "ada", tries: 3, settled_at: "2026-12-08T15:00:00+00:00", outcome: "failed" } });
+  expect((await screen.findByTestId("scale-restart-failed")).textContent).toBe("The restart on e2-highmem-8 failed in 3 deploys. Deploys on GitHub");
+  fireEvent.click(screen.getByRole("button", { pressed: false, name: /4 slots/ }));
+  expect((screen.getByRole("button", { name: "Restart with new settings" }) as HTMLButtonElement).disabled).toBe(false);
 });
 
 test("a price list problem points at its field", () => {
