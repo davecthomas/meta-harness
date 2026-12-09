@@ -5,6 +5,7 @@ import { api, type MhEvent } from "../../api";
 import { DataTable, ErrorAlert, Facts, PageHeader, when, usePageTitle } from "../../components/ui";
 import { Details } from "../../components/Said";
 import { errorText } from "../../components/ReadFailed";
+import { notMoved } from "../../client";
 
 const REPO_URL = "https://github.com/davecthomas/meta-harness";
 
@@ -13,7 +14,7 @@ export function DeploysPage() {
   const [deployed, setDeployed] = useState<{ version: string; commit: string | null; revision: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    api.deploys().then(setDeployed, (err) => setError(errorText(err)));
+    notMoved(api.deploys()).then(setDeployed, (err) => setError(errorText(err)));
   }, []);
   return (
     <>
@@ -41,7 +42,7 @@ export function AuditPage() {
   const [events, setEvents] = useState<MhEvent[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    api.recentEvents(AUDITED, 200).then((found) => setEvents([...found].reverse()), (err) => setError(errorText(err)));
+    notMoved(api.recentEvents(AUDITED, 200)).then((found) => setEvents([...found].reverse()), (err) => setError(errorText(err)));
   }, []);
   return (
     <>
@@ -90,7 +91,7 @@ export function CloudPage() {
   // Where the deployment runs, as the edge reports it (deploy/environment.json, through the release stack).
   const [where, setWhere] = useState<{ project: string; region: string | null; zone: string | null } | null>(null);
   useEffect(() => {
-    api.deploys().then(
+    notMoved(api.deploys()).then(
       (d) => setWhere(d.project ? { project: d.project, region: d.region ?? null, zone: d.zone ?? null } : null),
       () => setWhere(null),
     );

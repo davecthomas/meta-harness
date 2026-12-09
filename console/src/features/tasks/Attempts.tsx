@@ -7,6 +7,7 @@ import { api, type AttemptsCompare } from "../../api";
 import { ErrorAlert } from "../../components/ui";
 import { CandidateName, DecisionBadge } from "./words";
 import { ActionButton } from "../../components/ActionButton";
+import { notMoved } from "../../client";
 
 // On a task that has not started: run it as several attempts at once, for an operator to compare and pick one.
 export function RunAttempts({ taskId, attempts, onSet }: { taskId: string; attempts: number; onSet: () => void }) {
@@ -77,7 +78,7 @@ export function CompareAttempts({ taskId }: { taskId: string }) {
   const [picked, setPicked] = useState<number | null>(null);
 
   useEffect(() => {
-    api.attempts(taskId).then(setCompare, (err) => setError(errorText(err)));
+    notMoved(api.attempts(taskId)).then(setCompare, (err) => setError(errorText(err)));
   }, [taskId]);
 
   if (error) return <ErrorAlert error={error} />;

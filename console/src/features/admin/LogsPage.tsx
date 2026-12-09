@@ -6,6 +6,7 @@ import { api, type LogEntry } from "../../api";
 import { Empty, ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
 import { Said } from "../../components/Said";
 import { errorText } from "../../components/ReadFailed";
+import { notMoved } from "../../client";
 
 const CUSTOM = "custom";
 const RANGES = [
@@ -91,7 +92,7 @@ export function LogsPage() {
     if (!filters) return;
     const mine = ++generation.current;
     try {
-      const found = await api.logs(filters);
+      const found = await notMoved(api.logs(filters));
       if (mine !== generation.current) return;
       setShown({ entries: found.entries, next: found.next, start: found.start, end: found.end });
       setUnits(found.units);
@@ -111,7 +112,7 @@ export function LogsPage() {
     if (!filters || !now) return;
     const mine = generation.current;
     try {
-      const found = await api.logs({ ...filters, minutes: undefined, start: now.start, end: now.end ?? undefined });
+      const found = await notMoved(api.logs({ ...filters, minutes: undefined, start: now.start, end: now.end ?? undefined }));
       if (mine !== generation.current) return;
       setShown((was) => was && { ...was, entries: merged(found.entries, was.entries) });
       setError(null);
@@ -128,7 +129,7 @@ export function LogsPage() {
     setReadingOlder(true);
     const mine = generation.current;
     try {
-      const found = await api.logs({ ...filters, minutes: undefined, start: now.start, end: now.end ?? undefined, page: now.next });
+      const found = await notMoved(api.logs({ ...filters, minutes: undefined, start: now.start, end: now.end ?? undefined, page: now.next }));
       if (mine !== generation.current) return;
       setShown((was) => was && { ...was, entries: merged(was.entries, found.entries), next: found.next });
       setEmpties((n) => (found.entries.length ? 0 : n + 1));

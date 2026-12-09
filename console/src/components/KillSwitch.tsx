@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { Alert, Button, Group, Modal, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { IconAlertTriangle, IconHourglass, IconPlayerPlay, IconPlayerStop } from "@tabler/icons-react";
-import { api, type KillSwitch } from "../api";
-import { changed, forget as forgetData, put, useData } from "../data";
+import { api } from "../api";
+import { forget as forgetData, put, readNow, useData } from "../data";
 import { errorMore, errorOpen } from "./ReadFailed";
 import { Details, Said, SaidDetails } from "./Said";
 import { when } from "./ui";
@@ -10,19 +10,15 @@ import { when } from "./ui";
 // The kill switch on every page: a Stop everything button in the header for an admin, and while it is on, or a
 // deploy drains, a banner over every page saying so, with who did it, when and why, and the way back.
 
-// How often the console reads the switch again, so a change made elsewhere shows.
-const REFRESH_MS = 15_000;
-
-// One reading shared by the header button and the banner (data.ts).
-const KEY = "kill-switch";
+// One reading shared by the header button and the banner (data.ts), read again on the pace its description gives.
 // Reads the switch again now: after a change made on the Kill switch page.
 export function read() {
-  void changed(KEY);
+  void readNow(api.killSwitch());
 }
 // Forgets the reading: between tests, which each start with their own switch.
 export const forget = forgetData;
 function useKillSwitch() {
-  const { data: state, error, readAt } = useData<KillSwitch>(KEY, api.killSwitch, REFRESH_MS);
+  const { data: state, error, readAt } = useData(api.killSwitch());
   return { state, error, readAt };
 }
 
@@ -73,7 +69,7 @@ function Confirm(props: { change: Change | null; onClose: () => void }) {
         change === "stop" ? await api.setKillSwitch(true, reasonGiven)
         : change === "lift" ? await api.setKillSwitch(false, reasonGiven)
         : await api.setKillSwitchMode("off", reasonGiven);
-      put(KEY, state);
+      put(api.killSwitch(), state);
       props.onClose();
     } catch (err) {
       setError(`${errorOpen(err)}. Try again; if it keeps failing, Sysadmin, Logs has the warning that says why.`);

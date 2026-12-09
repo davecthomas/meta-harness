@@ -3,6 +3,7 @@ import { ActionIcon, Anchor, CopyButton, Tooltip } from "@mantine/core";
 import { IconCheck, IconCopy } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { api, type Task } from "../api";
+import { notMoved } from "../client";
 
 // A task is called by its short name ("Hint text contrast") wherever a person reads it; its id stays in the
 // address and behind a copy button. A task the planner has not named yet is called by its title.
@@ -15,7 +16,7 @@ const names = new Map<string, Promise<{ name: string; title: string }>>();
 function read(id: string): Promise<{ name: string; title: string }> {
   let found = names.get(id);
   if (!found) {
-    found = api.task(id).then((t) => ({ name: taskName(t), title: t.title }));
+    found = notMoved(api.task(id)).then((t) => ({ name: taskName(t), title: t.title }));
     names.set(id, found);
     // A read that failed is tried again by whoever asks next.
     found.catch(() => names.delete(id));

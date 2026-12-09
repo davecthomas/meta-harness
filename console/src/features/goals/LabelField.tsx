@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Autocomplete, type AutocompleteProps, Group, Loader, Stack, Text } from "@mantine/core";
 import { api, type IssueSource, type LabelCount } from "../../api";
 import { holderName, isSystemHolder, SYSTEM_HOLDER } from "./holder";
+import { notMoved } from "../../client";
 
 // A label for the goal, suggested from the labels on the open issues of the picked repos (every
 // registered repo when none is picked). Each suggestion shows its open-issue count, and is marked when
@@ -22,7 +23,7 @@ export function useLabelSuggestions(repos: string[], source?: IssueSource | null
     setLabels(null);
     setError(null);
     if (source === null) return;
-    api.labels(undefined, source).then(
+    notMoved(api.labels(undefined, source)).then(
       (r) => !stale && setLabels(r.labels),
       (err) => !stale && setError(errorText(err)),
     );

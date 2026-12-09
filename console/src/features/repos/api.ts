@@ -1,4 +1,4 @@
-import { call, query } from "../../client";
+import { query, read } from "../../client";
 
 // One repo's health, from GET /v1/repos/health: how its base stands, how long its checks usually take and which
 // were re-run for failing by chance, the work there, what went live last, and its settings.
@@ -74,6 +74,6 @@ export interface PullRequests {
 }
 
 export const reposApi = {
-  pullRequests: (days = 91) => call<PullRequests>("/v1/activity" + query({ days })),
-  reposHealth: () => call<ReposHealth>("/v1/repos/health"),
+  pullRequests: (days = 91) => read<PullRequests>("/v1/activity" + query({ days }), { on: ["task", "repo"] }),
+  reposHealth: () => read<ReposHealth>("/v1/repos/health", { on: ["repo"] }),
 };

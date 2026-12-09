@@ -15,6 +15,7 @@ import { Empty, ErrorAlert, PageHeader, usePageTitle } from "../../components/ui
 import { useNeededTasks } from "./shownStatus";
 import { TaskList, type TaskRow } from "./TaskList";
 import { ConfirmButton } from "../../components/ConfirmButton";
+import { notMoved } from "../../client";
 
 // Each tab: its key, its label, the stages it shows (the server's, as the goal Board's columns), and whether it
 // lists only the tasks that wait on a person. A task with a pull request, open or merged, is In review until it
@@ -69,7 +70,7 @@ export function TasksPage() {
   const [verdicts, setVerdicts] = useState<Record<string, string>>({});
 
   const tasks = useInfinite(
-    (offset, limit) => api.tasks({ stages: filter[2], hasIt: filter[3] ? "operator" : undefined }, offset, limit),
+    (offset, limit) => notMoved(api.tasks({ stages: filter[2], hasIt: filter[3] ? "operator" : undefined }, offset, limit)),
     tiles ? (picked_size ?? 32) : 50,
     `${filter[0]}:${tiles}:${picked_size ?? "auto"}:${reload}`,
   );
@@ -100,7 +101,7 @@ export function TasksPage() {
     if (!showVerdicts || !reviewed.length) return;
     let stale = false;
     for (const id of reviewed) {
-      api.reviews(id).then(
+      notMoved(api.reviews(id)).then(
         (rounds) => !stale && setVerdicts((v) => ({ ...v, [id]: (rounds ?? []).at(-1)?.verdict ?? "" })),
         () => !stale && setVerdicts((v) => ({ ...v, [id]: "" })),
       );

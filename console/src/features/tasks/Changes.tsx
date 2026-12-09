@@ -4,6 +4,7 @@ import { Badge, Button, Group, NavLink, Paper, ScrollArea, SegmentedControl, Sta
 import { notifications } from "@mantine/notifications";
 import { api, type PullDiff } from "../../api";
 import { ErrorAlert } from "../../components/ui";
+import { notMoved } from "../../client";
 
 // One line of a file's patch, with its line numbers on the old and new side.
 export interface PatchLine {
@@ -50,7 +51,7 @@ export function Changes({ taskId }: { taskId: string }) {
   const [posting, setPosting] = useState(false);
 
   useEffect(() => {
-    api.pullDiff(taskId).then(setDiff, (err) => setError(errorText(err)));
+    notMoved(api.pullDiff(taskId)).then(setDiff, (err) => setError(errorText(err)));
   }, [taskId]);
 
   const files = diff?.files ?? [];

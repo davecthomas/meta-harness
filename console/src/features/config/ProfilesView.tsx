@@ -8,6 +8,7 @@ import { PickedName, Unreadable } from "../../components/PickedName";
 import { TipTable } from "./InfoTip";
 import { changed, Reasons, stageOptional, type Staging } from "./ConfigViews";
 import { RemovedRows, removedEntries } from "./RemovedRows";
+import { notMoved } from "../../client";
 
 // The tools the harness server knows; a profile names some of them.
 const TOOLS = ["read", "write", "edit", "ls", "find", "grep", "bash", "submit_review", "update_plan"];
@@ -35,7 +36,7 @@ function useImages() {
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let stale = false;
-    api.configImages().then(
+    notMoved(api.configImages()).then(
       (r) => {
         if (stale) return;
         setKnown(r.images.map((i) => i.name));
@@ -64,7 +65,7 @@ function usePrograms(wanted: string[]) {
       if (asked.current.has(image)) continue;
       asked.current.add(image);
       const set = (list: ProgramList) => setLists((all) => ({ ...all, [image]: list }));
-      api.configImagePrograms(image || undefined).then(
+      notMoved(api.configImagePrograms(image || undefined)).then(
         (r) => set({ image: r.image, known: r.programs, error: null }),
         (err) => set({ image: image || null, known: null, error: errorText(err) }),
       );

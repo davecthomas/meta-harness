@@ -6,6 +6,7 @@ import { api, type Goal } from "../../api";
 import { ErrorAlert } from "../../components/ui";
 import { ConnectButton } from "../github/GitHubConnect";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
+import { notMoved } from "../../client";
 
 // Whose GitHub access the goal uses, from GET /v1/goals/{id}/acts-as.
 export interface ActsAsShown {
@@ -26,7 +27,7 @@ export function ActsAs({ goal, readOnly }: { goal: Goal; readOnly: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    api.goalActsAs(goal.id).then(setFound, (err) => setError(`${say(err)}. Reload the page to try again.`));
+    notMoved(api.goalActsAs(goal.id)).then(setFound, (err) => setError(`${say(err)}. Reload the page to try again.`));
   }, [goal.id]);
   const take = async () => {
     setBusy(true);

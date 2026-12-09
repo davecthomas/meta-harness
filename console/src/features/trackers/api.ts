@@ -1,4 +1,4 @@
-import { call } from "../../client";
+import { read } from "../../client";
 
 // One setting of a tracker, as its adapter describes it: the console draws its form from these.
 export interface TrackerSetting {
@@ -72,17 +72,14 @@ export interface TrackerChoices {
 }
 
 export const trackersApi = {
-  trackers: () => call<Trackers>("/v1/trackers"),
+  trackers: () => read<Trackers>("/v1/trackers", { on: ["account", "config"] }),
   // What the console offers for one of a tracker's settings: Jira's projects, by name, its issue types, and its
   // status names. group: what a choice belongs to, when the choices come in groups (a status's project).
-  // scope: what the setting belongs to, such as the Jira project whose statuses are asked for.
-  // The same with, for an assignee, who the signed-in user is in the tracker, and who has their email.
+  // scope: what the setting belongs to, such as the Jira project whose statuses are asked for. For an assignee,
+  // also who the signed-in user is in the tracker, and who has their email.
   trackerChoiceList: (scheme: string, setting: string, scope?: Record<string, string>) => {
     const query = scope && Object.keys(scope).length ? `?${new URLSearchParams(scope)}` : "";
-    return call<TrackerChoices>(`/v1/trackers/${scheme}/choices/${setting}${query}`);
-  },
-  trackerChoices: (scheme: string, setting: string, scope?: Record<string, string>) => {
-    const query = scope && Object.keys(scope).length ? `?${new URLSearchParams(scope)}` : "";
-    return call<{ choices: { value: string; label: string }[] }>(`/v1/trackers/${scheme}/choices/${setting}${query}`).then((r) => r.choices);
+    // The tracker's own lists, which no event of Muxxy's names: read when a field asks for them.
+    return read<TrackerChoices>(`/v1/trackers/${scheme}/choices/${setting}${query}`, { on: [] });
   },
 };

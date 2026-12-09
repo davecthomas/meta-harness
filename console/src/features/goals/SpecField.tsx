@@ -4,6 +4,7 @@ import { IconChevronDown, IconChevronRight } from "@tabler/icons-react";
 import { api } from "../../api";
 import { errorText } from "../../components/ReadFailed";
 import { ChoiceField } from "../trackers/GoalTrackerFields";
+import { notMoved } from "../../client";
 
 // The most a specification holds, as the planner accepts it (planner/specs.py).
 export const SPEC_MAX_CHARS = 200_000;
@@ -49,7 +50,7 @@ function RepoFile({ repos, onLoaded }: { repos: string[]; onLoaded: (spec: GoalS
     setError(null);
     if (!repo) return;
     let stale = false;
-    api.specFiles(repo).then(
+    notMoved(api.specFiles(repo)).then(
       (found) => {
         if (stale) return;
         setFiles(found.files.map((f) => f.path));
@@ -67,7 +68,7 @@ function RepoFile({ repos, onLoaded }: { repos: string[]; onLoaded: (spec: GoalS
     setError(null);
     setReading(path);
     try {
-      const found = await api.specFileText(repo, path.trim());
+      const found = await notMoved(api.specFileText(repo, path.trim()));
       onLoaded({ name: found.path, text: found.text });
     } catch (err) {
       setError(errorText(err));

@@ -5,6 +5,7 @@ import { api, type IssueProgress } from "../../api";
 import { errorText, ReadFailed } from "../../components/ReadFailed";
 import { reloadNeeds } from "../overview/needsYou";
 import { goalChanged } from "./goalSync";
+import { notMoved } from "../../client";
 
 // The goal's issues that stay where they are because they are not in the status their project needs. The
 // planner decides which those are (planner/ready.py).
@@ -29,7 +30,7 @@ function ChooseDialog({ goalId, onClose, onDone }: { goalId: string; onClose: ()
   const [saving, setSaving] = useState(false);
   const [included, setIncluded] = useState<string[]>([]);
   useEffect(() => {
-    api.goalIssues(goalId).then((found) => setIssues(notReady(found)), (err) => setFailed(errorText(err)));
+    notMoved(api.goalIssuesChecked(goalId)).then((r) => r.issues).then((found) => setIssues(notReady(found)), (err) => setFailed(errorText(err)));
   }, [goalId]);
 
   async function save() {

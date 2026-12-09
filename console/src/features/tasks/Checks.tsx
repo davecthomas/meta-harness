@@ -2,15 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { Anchor, Badge, Group, Stack, Table, Text } from "@mantine/core";
 import { api, type PullCheck, type PullChecks } from "../../api";
 import { ReadFailed } from "../../components/ReadFailed";
-import { changed, useData } from "../../data";
+import { readNow, useData } from "../../data";
 import { useNow } from "../../clock";
 import { DataTable, Empty } from "../../components/ui";
 import { span } from "./path";
 import { WaitsOnOutside } from "../../components/Outside";
 
 // How often the checks are read again while any is still going, and once they have all ended.
-const GOING_MS = 5000;
-const ENDED_MS = 30_000;
 
 const ended = (check: PullCheck) => check.status === "completed";
 const PASSING = new Set(["success", "neutral", "skipped"]);
@@ -47,18 +45,18 @@ export function checksLine(checks: PullChecks | null, now: number): string {
 // nothing is read (the task has no pull request, or nobody is looking). again: read once more when it changes,
 // such as when the task records a step.
 export function useChecks(taskId: string, active: boolean, again?: unknown): { checks: PullChecks | null; error: string | null } {
-  const key = active ? `checks:${taskId}` : null;
-  const [pace, setPace] = useState(GOING_MS);
-  const { data: checks, error } = useData(key, () => api.pullChecks(taskId), pace);
-  const going = !checks || checks.state === "pending" || checks.state === "none";
-  useEffect(() => setPace(going ? GOING_MS : ENDED_MS), [going]);
+  // Read often while a check runs, and seldom once all have ended: the read's description holds both paces.
+  const [going, setGoing] = useState(true);
+  const { data: checks, error } = useData(active ? api.pullChecks(taskId, going) : null);
+  const runs = !checks || checks.state === "pending" || checks.state === "none";
+  useEffect(() => setGoing(runs), [runs]);
   // Read again when `again` changes. The first read is the store's own, when the part shows.
   const was = useRef(again);
   useEffect(() => {
     if (was.current === again) return;
     was.current = again;
-    if (key) void changed(key);
-  }, [key, again]);
+    if (active) void readNow(api.pullChecks(taskId));
+  }, [active, taskId, again]);
   return { checks, error };
 }
 

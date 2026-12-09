@@ -1,6 +1,6 @@
-"""Each event type declares what it changes of what a page shows (events/types.py CHANGES), and the event
-service sends that with each event to a stream that asks for what changed (docs/technical-design.md, "What Muxxy
-says")."""
+"""Each event type declares what it changes of what a page shows (events/types.py CHANGES), the event service
+sends that with each event to a stream that asks for what changed, and the console knows the same kinds
+(docs/technical-design.md, "What Muxxy says")."""
 
 import re
 from pathlib import Path
@@ -9,7 +9,7 @@ from meta_harness.costs import model_source
 from meta_harness.events.types import CHANGED, CHANGES, EVERYONES, OWN, REGISTRY, naming
 from meta_harness.tasks import run_times, spend
 
-GOAL_SYNC = Path(__file__).resolve().parents[2] / "console/src/features/goals/goalSync.ts"
+CLIENT = Path(__file__).resolve().parents[2] / "console/src/client.ts"
 
 
 def test_every_event_type_declares_what_it_changes():
@@ -66,9 +66,7 @@ def test_a_persons_own_events_and_everyones_name_no_goal():
         assert not {"task", "issue", "goal", "plan"} & set(CHANGES[name]), name
 
 
-def test_the_consoles_work_events_each_change_something():
-    """The console's own list of types goes when it reads `changes` from the stream. Until then each type on it
-    is one that changes something."""
-    source = GOAL_SYNC.read_text()
-    listed = source[source.index("export const WORK_EVENTS = [") : source.index("];", source.index("WORK_EVENTS"))]
-    assert set(re.findall(r'"([a-z_]+)"', listed)) <= set(naming())
+def test_the_console_knows_every_kind_of_change():
+    source = CLIENT.read_text()
+    listed = source[source.index("export const KINDS = [") : source.index("] as const;", source.index("KINDS"))]
+    assert re.findall(r'"([a-z_]+)"', listed) == list(CHANGED)

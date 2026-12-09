@@ -26,7 +26,7 @@ export function supervisorTrouble(state: SupervisorState, now = Date.now()): str
 }
 
 export function SupervisorHealth() {
-  const { data: state, error: failed } = useData<SupervisorState>("supervisor", api.supervisor, 60_000);
+  const { data: state, error: failed } = useData(api.supervisor());
   const down = useOutside();
   // The supervisor is what finds the tasks that need someone: when it cannot be read, the list may be missing some.
   if (failed) return <ReadFailed what="how the Task Manager is doing, so the list below may be missing something" error={failed} />;

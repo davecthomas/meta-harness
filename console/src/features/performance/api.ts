@@ -1,4 +1,4 @@
-import { call, query } from "../../client";
+import { query, read } from "../../client";
 
 // A cost time series, from GET /v1/costs: the buckets, one series per value of the dimension grouped by, the
 // totals, and the trend the server fitted through them.
@@ -137,8 +137,9 @@ export interface GoalCosts {
 
 // The performance feature's calls; src/api.ts spreads them into `api`.
 export const performanceApi = {
-  performance: (span: { from: string; to: string }) => call<Performance>("/v1/performance" + query(span)),
-  performanceSeries: (span: { from: string; to: string; bucket: "day" | "week" }) => call<PerformanceSeries>("/v1/performance/series" + query(span)),
-  goalCosts: (span: { from: string; to: string }) => call<GoalCosts>("/v1/costs/goals" + query(span)),
-  costs: (params: CostQuery) => call<Costs>("/v1/costs" + query(params)),
+  performance: (span: { from: string; to: string }) => read<Performance>("/v1/performance" + query(span), { on: ["task", "spend"] }),
+  performanceSeries: (span: { from: string; to: string; bucket: "day" | "week" }) =>
+    read<PerformanceSeries>("/v1/performance/series" + query(span), { on: ["task", "spend"] }),
+  goalCosts: (span: { from: string; to: string }) => read<GoalCosts>("/v1/costs/goals" + query(span), { on: ["spend"] }),
+  costs: (params: CostQuery) => read<Costs>("/v1/costs" + query(params), { on: ["spend"] }),
 };

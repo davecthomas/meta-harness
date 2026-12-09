@@ -4,6 +4,7 @@ import { Text } from "@mantine/core";
 import { useLocation } from "react-router-dom";
 import { api } from "../api";
 import { anyUnsaved } from "./UnsavedChanges";
+import { notMoved } from "../client";
 
 // A page open across a deploy keeps running the console it loaded, so new buttons and fixes stay out of it: an
 // operator back at a tab left open overnight saw a page that two fixes had already changed. This reads the
@@ -74,7 +75,7 @@ export function NewVersion() {
 
   const look = useCallback(
     () =>
-      api.version().then(
+      notMoved(api.version()).then(
         (running) => {
           if (!running.commit) return;
           if (loaded.current === null) loaded.current = running.commit;

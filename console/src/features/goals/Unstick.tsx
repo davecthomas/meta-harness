@@ -6,6 +6,7 @@ import { Link } from "react-router-dom";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { api } from "../../api";
 import type { UnstickPlan, UnstickResult } from "./api";
+import { notMoved } from "../../client";
 
 const many = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : more}`;
 
@@ -24,7 +25,7 @@ export function UnstickGoal({ goalId, watch, onChanged }: {
 
   useEffect(() => {
     let current = true;
-    api.unstickPlan(goalId)
+    notMoved(api.unstickPlan(goalId))
       .then((read) => { if (current) setPlan(read); })
       // The button is an extra: a goal's page still shows each task's own actions when this cannot be read.
       .catch(() => { if (current) setPlan(null); });
