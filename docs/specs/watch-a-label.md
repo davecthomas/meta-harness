@@ -1,64 +1,252 @@
-# A goal that watches a label and fixes each issue that gets it
+# A goal that watches a label
 
-## Why
+## Requirements
 
-A team labels issues it wants fixed, such as "security", and wants each one fixed as it comes, with no one
-starting a goal for it. Today a goal with a label takes in every open issue that has the label, including one
-that gets the label after the goal started. It still stops in three ways:
+1. A team labels issues as they come up, such as security or deployment issues in Jira. One goal fixes each of
+   them and keeps going until a person stops it.
+2. The goal covers every repo its owner can push to. A person can limit it to repos they pick.
+3. One watch finds the labeled issues of every watching goal and adds each issue to its goal.
+4. Each new issue is planned before it runs, as every issue is. The goal's other work goes on meanwhile.
+5. The goal has a budget per month and never passes it.
+6. The work each pass does for the goal stays the same size as the goal ages.
 
-- It closes once every issue it holds has closed. A label that stays quiet for a day ends the goal.
-- A goal whose label has no issue yet waits for one, then closes after that one.
-- It takes issues in at every sweep. Nothing lets it take them in only overnight.
+## Where things are
+
+- **Finding issues.** Each goal's sweep lists its label once for each of the goal's repos (`sweep.sweep_goal`,
+  `Tracker.list_open(repo, label)`), every `MH_PLANNER_SWEEP_SECONDS`. A label goal saved with no repo is refused
+  (`planner/service.py`, "Pick its repos").
+- **Repos across an account.** A goal planned from a description may name no repo. `repo_pick.pick` then asks a
+  model which of the owner's writable repos it needs, from the accounts the owner chose in Settings
+  (`reach.offered`). A Jira issue names its repo with a `Repo:` line or a `repo:<name>` label
+  (`trackers/jira.py`). One that names none, in a goal with several repos, is held (`no_repo`).
+- **No plan, no start.** An issue becomes a task only once the goal's approved plan decided on it
+  (`store.plan_covers`, `sweep.new_task`). One that joins later is held (`after_plan`). Muxxy presses Plan again
+  itself for a goal that asks nobody (`service.sweep_one`), and any other goal asks its owner.
+- **Plan again stops the queue.** It moves the goal to `planning` (`service.plan_again`). Admission then starts
+  only its planning task (`scheduler/admission.py`, `_goal_hold`), and the sweep covers only `active` and
+  `budget_exhausted` goals (`sweep.swept_goals`). Over thirty checks in the plan steps read the status
+  `planning` to decide what a plan does next.
+- **Planning that Muxxy starts itself** shares one limit, `max_unasked_usd`, counted from the last run a person
+  asked for (`planning_spend.py`).
+- **An empty plan** is refused (`plans.problems`), and a label goal with no open issue goes back to not started
+  (`service.plan_one`).
+- **Met.** The sweep moves a goal to met once every issue it holds is closed (`sweep._complete_if_met`).
+- **Reopened.** An issue the goal fixed that opens again stays closed on its link, and nothing runs:
+  `sweep._retake` takes up only a canceled task.
+- **Budget.** A goal's budget counts everything it ever spent and stops at or below the task policy's
+  `max_goal_usd`: $100, at most $1,000. Three readers each add up every task the goal ever had: admission
+  (`_goal_spend`), the planner's check (`budget_api.figures`) and the run service's hold
+  (`budget_activities._goal_budget`).
+- **Closed issues.** Every sweep reads from the tracker each issue the goal holds that has a task, closed ones
+  included (`sweep._record_closed`).
 
 ## The flow
 
-On New goal, an operator picks the repos and the label, as now, and turns on **Keep watching this label**.
-Then they choose when it takes issues in:
+New goal offers a fourth start, **Watch a label**. The person picks the issue tracker, the label, the autonomy
+level and the budget per month. Repositories starts empty, which means every repo they can push to, and they may
+pick repos to limit the goal. Start makes the goal active at once, with or without open issues.
 
-- **As they come**: at every sweep, as goals do now.
-- **Once a day**: at a time they pick, in their own time zone. An issue labeled at noon waits for the night.
-
-Auto-merge is the goal's switch as it is now. With it on, each fix merges when its checks and review pass.
-With it off, each fix waits as a pull request ready for someone to review and merge.
-
-The goal starts, and stays active with no issues. Its page says what it watches, when it looks next, and what
-it took in last.
+From then on Muxxy adds each open issue with the label to the goal, plans it and runs it. The goal's autonomy
+decides who approves each plan and whether each fix merges, as for any goal. The goal page says what the goal
+watches and what it took in last. **Stop watching** lets the goal finish what it holds and end.
 
 ## What changes
 
-- **A goal is `watching`.** A new field on the goal: `watch`, either off, `always` or a daily time with its
-  time zone. A watching goal is never met: the sweep's met check skips it (`sweep._complete_if_met`).
-- **A daily goal takes in only at its time.** Its sweep still watches its pull requests and tasks at every
-  pass, and takes new issues in once a day, at the first sweep after its time. The issues it took in run at
-  once, as any task does.
-- **No plan.** A watching goal is not planned. Each issue is the work, so it goes straight to a task, sized and
-  split as the sweep does now. The planning setting "Every goal" leaves a watching goal out.
-- **New or edited.** The next intake takes in an issue that gets the label later, as now. When someone reopens
-  an issue the goal fixed, the goal takes it in again, as a new task.
-- **Stop watching.** A button on the goal's page turns `watch` off. The goal then takes nothing new, and the sweep
-  closes it once its work ends, as it does any goal. Cancel stays as it is.
-- **Spend.** A watching goal needs a budget, with "stop at the budget", shipped at $100. When its spend
-  reaches it, the goal stops taking issues in, and the operator's list asks them to raise the budget or stop watching,
-  as a budget stop does now (`planner/needs.py`). The budget counts from the goal's start; a person raises it
-  when they want more.
-- **Trackers.** It works with every tracker that lists open issues by label: GitHub, Jira and Muxxy's own.
+### 1. The watch setting
+
+- A new nullable column, `planner.goal.watch`: null for a goal that does not watch, else
+  `{"repos": [], "since": "<time>", "stopped_at": null}`. `repos` is the limit, and empty means none.
+- `POST /v1/goals` takes `watch` for a goal with a label. Such a goal may name no repo. The goal's own `repos`
+  are the repos it has issues in, and the watch adds to them.
+- The route refuses a watching goal that has no `max_usd`, one saved while the budget policy is `track`, and one
+  whose label another open goal watches in the same Jira project, or in a GitHub account or repo the two share.
+  The row rules hide other people's goals from the person who asks, so the route looks for that other goal as
+  the deployment (`Work.for_deployment`). The refusal names the other goal only when it is the person's own.
+  Another person's goal goes unnamed: "Another person's goal already watches <label> in <place>. An issue goes
+  to one goal, so pick another label, or ask an admin."
+- Starting a watching goal saves an empty plan, approved by the person who started it, and makes the goal
+  active. No planning run starts, and nothing is asked. `plans.py` holds the one function that saves it.
+- Its title is "Issues labeled <label>" and its statement "Fix each open issue labeled <label> as it appears."
+- `POST /v1/goals/{id}/watch` with `{"on": false}` sets `stopped_at`, and with `{"on": true}` clears it while
+  the goal is open, after the same look for another goal that watches the label. A new event type,
+  `goal_watch_set`, records each change with who made it.
+- A goal's read serves `watch` with `last`: when the goal last took issues in, and which.
+- `_complete_if_met` skips a goal that watches. A goal that stopped watching is met once its work ends, with no
+  look at its label.
+- The sweep of a goal with `watch` reads no label. It takes in what the watch added, as it takes in issues
+  added by ref (`sweep._take_in_added`).
+
+### 2. The label watch
+
+A new repeating pass in the planner, `planner/label_watch.py`, started with
+`passes.every("label watch", ...)` every `MH_LABEL_WATCH_SECONDS` (60 seconds, and a bad value falls back to
+60). It is the one reader of a watching goal's label. Each turn, for each goal that watches and has not stopped,
+oldest watch first, as that goal's work (`Work.for_goal`):
+
+1. **Read.** `Tracker.list_labeled(label, repos)`, new on every adapter, returns the open issues with the label.
+   Jira searches the goal's project. GitHub lists the goal's limit of repos. With no limit, it searches the
+   accounts of the repos the owner can push to (`reach.offered`) and keeps only the issues in those repos, so an
+   issue in a repo the owner cannot push to never reaches the goal. Muxxy's own tracker reads its table.
+2. **Route.** By the issue's link (`store.link`):
+   - No link, or a link to a goal that has ended: the issue joins this goal.
+   - A link to another open goal: it stays that goal's. So an issue with two watched labels joins the goal that
+     has watched longest.
+   - This goal's link, dropped: a person removed the issue, or a plan left it out (`store.plan_leave_out`). It
+     stays out. The watch never sends it through `store.add_refs`, which would clear the plan's decision and
+     start another intake for it.
+   - This goal's link, closed: the issue was reopened. Its link goes back to open and loses its plan decision,
+     so it is planned again. When a plan keeps it, a new Task API call, `reopen`, makes its closed task over from
+     the issue's text and sends it back to the queue. `renew` cannot: it takes only a canceled or failed task
+     (`tasks/store.py`, `RENEWABLE`). The task keeps its external ref, so its new pull request closes the issue
+     again, and its earlier runs and pull request stay in its history.
+3. **Give it a repo.**
+   - A GitHub issue is in its own repo.
+   - Any other issue names it, as now (`Repo:` line, `repo:<name>` label), among the repos the owner can push
+     to, or among the goal's limit.
+   - One that names none is given to `repo_pick`, which picks one repo from the issue's title and text. The
+     reason is kept on the link, in a new nullable column `issue_link.repo_reason`, and shown beside the issue.
+   - With no repo picked, or a named repo the owner cannot push to, the issue joins held (`no_repo`), and the
+     reason says which. An issue that names a repo outside the goal's limit is left alone.
+4. **Add.** The repo joins the goal's `repos` through `change_with` when it is new there. The issue joins
+   through `store.add_refs`, with an `issue_added` event from the planner. The goal is then swept at once
+   (`sweep_one`).
+
+Every hold a sweep applies stays as it is: an outsider's issue, a status that is not ready, a copy of earlier
+work.
+
+The watch skips a paused goal and takes its issues in after it resumes. A tracker that cannot be read is retried
+by its transport. A read that still fails is kept with the goal's sweep errors (`service.swept`), nobody is
+asked, and the next turn reads again. One goal's failure never stops the next goal's turn (`passes.part`).
+
+### 3. Intake: new issues are planned while the goal works
+
+An intake is a planning run for an active watching goal. The goal stays `active` throughout, so its queued tasks
+start, its sweep runs and its budget is checked as on any other minute. A watching goal never moves to
+`planning`.
+
+- **One answer.** A new nullable column, `planner.goal.intake_at`, holds when the goal's open intake started.
+  `plan_pass.planning(goal)` is true for a goal whose status is `planning` or that has an open intake. Every plan
+  step asks it in place of the status: `plan_pass.waits_on`, the planner's turn for each plan (`plan_turn` and
+  the list it goes through), `plan_api.py`, `yolo.py`, `actions.py`, `needs.py`, `updates.py`, `suggestions.py`,
+  `plan_view.py` and `plan_review.py`. The `planning` flag the goal's read serves comes from it too. A test
+  fails one of those modules that compares a goal's status with `planning`.
+- **Start.** `service.sweep_one` starts an intake when the sweep of an active watching goal held an issue no
+  plan decided on, the goal has no open intake and no planning task, and it is inside its budget. This holds at
+  every autonomy level. The run plans the goal's open issues that no plan decided on, through `issues_to_plan`,
+  so outsiders' text is withheld as in any plan. It takes at most the planning configuration's `max_issues`,
+  oldest first, and works in the repos those issues name. It uses the `plan-goal` prompt as it is.
+- **While it waits.** Each issue in it is held (`after_plan`) with the reason "Muxxy is planning it." Issues
+  that join while an intake is open go into the next one.
+- **The plan.** The run's result is the goal's next plan version. Review, findings and a suggested fix work as
+  for any plan. Plan again on a watching goal runs the intake again with the person's note, and moves nothing.
+  A plan that leaves out every issue is valid for an intake.
+- **Approval.** At YOLO Muxxy takes the plan's recommended step (`yolo.step`). At every other level the owner
+  approves it from Needs you or the Plan page. Approving applies the plan (`planning.approve`), clears
+  `intake_at` and sweeps the goal. The goal's status does not move.
+- **What planning may spend.** An intake's runs are Muxxy's own. `max_unasked_usd` counts from the start of the
+  open intake, the hourly limit on runs stays (`planning_spend.runaway`), and every run counts against the
+  goal's budget.
+
+### 4. A budget per month
+
+- A watching goal's `max_usd` is its budget per calendar month, in UTC. Its overage and the cap `max_goal_usd`
+  apply to the month.
+- `tasks/spend.py` gains the one sum of a goal's counted spend. Admission, the planner's check and the run
+  service's hold read it in place of their own sums. For a watching goal it counts the runs that ended since
+  the first of the month, and reads only the tasks that ran since then. For every other goal it counts all of
+  them, as now.
+- At its blocking line the goal becomes `budget_exhausted`, as any goal does. Nothing starts, issues still
+  join and wait, and Needs you offers to raise the budget or stop watching. The first check of a new month
+  finds the line above the spend and makes the goal active.
+- Every place that shows the budget of a watching goal says "per month" and shows the month's spend.
+
+### 5. Passes that stay small
+
+- A sweep of a watching goal reads from the tracker only the issues that are open or whose task has not ended.
+  A closed issue whose task ended is refreshed by the hourly follow-up (`sweep.follow_up_goal`), as a met
+  goal's issues are.
+- The budget sum reads the month's tasks (part 4), and an intake reads its own issues and repos (part 3).
+
+### 6. Console
+
+- **New goal.** Its first panel offers Watch a label beside the three starts it has. Panel 2 asks for the
+  issue tracker, and Repositories is optional, with the placeholder "Every repo you can push to". Panel 3 asks
+  for the label, picked from the tracker's labels. Panel 4 asks for autonomy and the budget, labeled "per
+  month", which is required.
+- **Goal page.** One line says what the goal watches, in which repos, and what it took in last, with Stop
+  watching. A goal that stopped shows Watch again while it is open. An active watching goal with no open issue
+  says "Watching <label>. No open issues."
+- **Plans.** The pages that show a plan's state read the `planning` flag the server sends, so an intake shows
+  its plan and its ask as any plan does while the goal's tasks run.
+- **Help** says what a watching goal does.
 
 ## Out of scope
 
-- A schedule other than once a day.
+- Taking issues in only at a set time of day.
 - A query beyond one label, such as a label and a priority.
-- A budget that resets each month.
+- One goal that watches two trackers or two Jira projects.
+
+## Build order
+
+1. **The watch setting** (part 1): the column, the routes, the event, the empty first plan, never met.
+2. **The label watch** (part 2): `list_labeled` on each adapter, the pass, routing, repos, reopened issues.
+3. **One answer for a plan in the making** (part 3, "One answer"): `plan_pass.planning` everywhere, with
+   `intake_at` always null. Nothing a person sees changes.
+4. **Intake** (the rest of part 3).
+5. **A budget per month** (part 4).
+6. **Passes that stay small** (part 5).
+7. **Console** (part 6).
+
+Steps 4 to 6 need step 1. Step 4 also needs steps 2 and 3. Step 7 comes last, so no one can make a watching
+goal before it works.
+
+## Planning it
+
+Plan one task for each step. Split a step only where its parts share no files: step 2 may split by adapter
+once the pass exists. Step 3 changes many files and no behavior, so it is one task, and its test is the one
+that fails a plan step that reads the status.
 
 ## Checks
 
-- A planner test: a watching goal with no issue stays active through a sweep; one with every issue closed
-  stays active; turning watching off lets it be met.
-- A planner test: a daily goal takes a new issue in at the first sweep after its time, and not before, in the
-  goal's time zone; every sweep still watches its pull requests.
-- A planner test: a reopened issue the goal fixed becomes a new task.
-- A planner test: a watching goal is not planned under "Every goal".
-- A planner test: at its budget, a watching goal takes nothing in, and the operator's list says so with a
-  button to raise the budget.
-- A console test: New goal offers Keep watching this label with its two choices, the goal page says what it
-  watches and when it looks next, and Stop watching turns it off.
-- `uv run pytest -q tests/planner` and `npm test` in `console/` pass.
+- A watching goal with no open issue starts active with an empty approved plan, and no planning task starts. A
+  goal that does not watch still gets "The plan has no tasks".
+- A watching goal with no repo saves. One with no budget, one under the `track` policy and one whose label and
+  scope another open goal watches are each refused.
+- When another person's goal watches the label, the refusal comes, and it names no goal. When the person's own
+  goal does, the refusal names it.
+- A watching goal with every issue closed stays active through a sweep. After Stop watching it is met once its
+  work ends, and it takes in no issue labeled later.
+- The watch adds a labeled issue to its goal once, leaves one another open goal holds, and leaves one a person
+  removed.
+- An issue a plan left out stays out while it is open and labeled: no second intake starts for it.
+- With no limit of repos, a GitHub issue in a repo the owner cannot push to never reaches the goal.
+- An issue with two watched labels joins the goal that has watched longer.
+- A Jira issue that names a repo gets it. One that names none gets the picked repo and its reason. One with no
+  pick is held as `no_repo`. The goal's `repos` gain a new repo with a `goal_changed` event.
+- An issue outside the goal's limit of repos is left alone.
+- A reopened issue the goal fixed is planned again. Once a plan keeps it, `reopen` puts its closed task back in
+  the queue with the same external ref, and its earlier pull request stays in its history.
+- A tracker that cannot be read leaves the goal as it was, with the reason among its sweep errors, and the next
+  turn reads again.
+- An issue that joins an active watching goal starts an intake with no press, at Standard and at YOLO. The goal
+  stays `active`, and a queued task of the goal is admitted while the intake's plan waits.
+- At Standard the intake's plan waits in Needs you. At YOLO Muxxy approves it. After approval the issue becomes
+  a task.
+- Two issues that join while an intake is open go into one later intake.
+- An intake's planning run is given the new issues and their repos only.
+- An intake whose plan leaves out every issue can be approved.
+- A watching goal's unasked planning spend counts from its open intake.
+- The test of plan steps fails a module that compares a goal's status with `planning`.
+- A watching goal's counted spend leaves out a run that ended last month. A goal stopped by its budget is
+  active after the first check of the next month. A goal that does not watch counts every run.
+- Admission, the planner's check and the run service's hold return the same spend for one goal.
+- A sweep of a watching goal with 500 closed issues whose tasks ended reads none of them from the tracker.
+- `goal_watch_set` is in `tests/events/registered_schemas.json`.
+- Console: New goal offers Watch a label, saves with Repositories empty, and requires the budget. The goal
+  page shows the watch line, Stop watching turns it off, and Watch again turns it on.
+
+Paths: src/meta_harness/planner, src/meta_harness/trackers, src/meta_harness/tasks, tests/tasks,
+src/meta_harness/scheduler/admission.py, src/meta_harness/run_service/budget_activities.py,
+src/meta_harness/events/types.py, src/meta_harness/environment.py, tests/events/registered_schemas.json,
+tests/planner, tests/trackers, tests/scheduler, tests/run_service, console/src/features/goals,
+console/src/features/help, docs/technical-design.md
