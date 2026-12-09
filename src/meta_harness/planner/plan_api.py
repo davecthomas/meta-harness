@@ -284,7 +284,7 @@ def register(
         for, not only at the next sweep. Sizing a plan's tasks can take a minute, so the answer waits a moment
         for it and then says the planner is still working: the collecting goes on, and the page asks again."""
         goal = load(goal_id)
-        if goal["status"] == "planning" and goal.get("plan_task_id"):
+        if goal["status"] in ("planning", "paused") and goal.get("plan_task_id"):
             collecting = passes.awaited(
                 "plan collecting",
                 planning.collect(goal, tasks, events, sizer=sizer, issues_of=issues_of, complete_of=complete_of),

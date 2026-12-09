@@ -86,6 +86,7 @@ from meta_harness.planner import (
     split_rule,
     close_removed,
     goal_changes,
+    goal_changes_apply,
     goal_cleanup,
     base_fix,
     follow_ups,
@@ -731,6 +732,15 @@ def create_app(
         with app.state.pool.connection() as conn:
             return store.list_goals(conn, ["planning"])
 
+    def paused_drafting() -> list[dict]:
+        """The goals that only planned, paused, with a revising run drafting (a saved change started it)."""
+        with app.state.pool.connection() as conn:
+            return [g for g in store.list_goals(conn, ["paused"]) if g.get("plan_task_id")]
+
+    async def collect_paused(goal: dict) -> None:
+        """Saves a paused goal's revised plan once its run has ended. The goal stays paused."""
+        await planning.collect(goal, tasks, events, sizer=size, issues_of=issues_to_plan, complete_of=must_be_complete)
+
     async def plan_turn(goal: dict) -> None:
         """A planning goal's turn in the planner's pass: the one thing it waits on (plan_pass.waits_on) is
         done, when it is the planner's to do. A goal with no plan gets its first planning run, once its owner
@@ -761,6 +771,7 @@ def create_app(
     async def plans_turn() -> None:
         """Every planning goal's turn (plan_turn), one goal's failure never stopping the next goal's."""
         await each(await listed(planning_goals, "plans"), plan_turn, "turn of its plan")
+        await each(await listed(paused_drafting, "paused plans"), collect_paused, "collecting of its revised plan")
 
     async def follow_up_one(goal: dict) -> SweepResult:
         async with locks.setdefault(goal["id"], asyncio.Lock()):
@@ -2795,7 +2806,9 @@ def create_app(
         sizer=size,
         complete_of=must_be_complete,
     )
-    goal_changes.register(app, operator, load, events)
+    goal_changes.register(
+        app, operator, load, events, goal_changes_apply.applier(load, plan_again, issues_to_plan, tasks, events)
+    )
     budget_api.register(app, operator, load, change_with, events, tasks)
     base_fix.register(app, operator, load, tracker, events)
     repo_health.register(app, operator, tasks, events, usual_seconds, last_deploy, check_names)
