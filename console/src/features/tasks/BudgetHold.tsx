@@ -10,6 +10,7 @@ import { RaiseGoalBudget } from "../goals/budget";
 import type { BudgetResume } from "../goals/api";
 import { useBudgetAnswer } from "./budgetAnswer";
 import { offers } from "./TaskManagerPanel";
+import { notMoved } from "../../client";
 
 const usd = (value: string | number) => `$${Number(value).toFixed(2)}`;
 
@@ -28,7 +29,7 @@ export function BudgetHold({ task, onAnswered }: { task: Task; onAnswered: (task
   const [limit, setLimit] = useState<number | string>(asked ? Number(asked.to_usd) : Math.ceil(current * 1.5) || 10);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const reread = () => void api.task(task.id).then(onAnswered, () => undefined);
+  const reread = () => void notMoved(api.task(task.id)).then(onAnswered, () => undefined);
   const { sent, send } = useBudgetAnswer(task, reread);
   // A raised limit, or a new request, starts the field again from what the hold now asks for.
   const askedTo = asked?.to_usd;

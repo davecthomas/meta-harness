@@ -1,9 +1,8 @@
 import { Anchor, Center, Group, Loader, Progress, Stack, Table, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { api, type GoalSpend as Spent } from "../../api";
-import { changed, useData } from "../../data";
+import { useData } from "../../data";
 import { DataTable, ErrorAlert, StatusBadge } from "../../components/ui";
-import { useGoalChanged } from "./goalSync";
 
 const KINDS: [string, string][] = [["task", "Tasks' own runs"], ["review", "Reviews"], ["fix", "Fixes"]];
 
@@ -11,9 +10,7 @@ const KINDS: [string, string][] = [["task", "Tasks' own runs"], ["review", "Revi
 // to fixes, and each task with what its runs spent, the most expensive first. It reads when the tab opens and
 // again when the goal changes.
 export function GoalSpend({ goalId }: { goalId: string }) {
-  const key = `goal-spend:${goalId}`;
-  const { data: spend, error } = useData(key, () => api.goalSpend(goalId));
-  useGoalChanged(goalId, () => void changed(key));
+  const { data: spend, error } = useData(api.goalSpend(goalId));
   const tasks = spend?.tasks ?? [];
   const total = spend ? Number(spend.usd) : 0;
   const sum = (pick: (task: Spent["tasks"][number]) => number) => tasks.reduce((all, task) => all + pick(task), 0);

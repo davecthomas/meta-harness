@@ -7,6 +7,7 @@ import { api, type Goal, type IssueLink } from "../../api";
 import { errorText } from "../../components/ReadFailed";
 import { reloadNeeds } from "../overview/needsYou";
 import { speaking } from "../speech/SpeakButton";
+import { notMoved } from "../../client";
 
 // The most a described change may hold, as the planner takes it (planner/goal_changes.py MAX_TEXT).
 const MAX_TEXT = 4000;
@@ -34,7 +35,7 @@ export function ChangeGoal({ goalId, onAddIssues, onSaved }: { goalId: string; o
     setOpened(true);
     setError(null);
     // The limit is only for the button's words: a failed read leaves them plain.
-    api.goalPlan(goalId).then((plan) => setLimit(plan.planning_usd ?? null), () => setLimit(null));
+    notMoved(api.goalPlan(goalId)).then((plan) => setLimit(plan.planning_usd ?? null), () => setLimit(null));
   }
 
   async function send() {

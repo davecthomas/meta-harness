@@ -14,6 +14,7 @@ import { BaseBadge } from "./RepoMarker";
 import { useReposHealth } from "./health";
 import { useRepoTabs } from "./tabs";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
+import { notMoved } from "../../client";
 
 // Everything about the repos Muxxy works in, in one place: how each one's own checks and deploy stand (Health),
 // the pull requests Muxxy opened in each (Activity), and the settings Muxxy keeps for it (Settings). Goals stay
@@ -179,7 +180,7 @@ function Settings() {
   const [summary, setSummary] = useState<ConfigSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const reload = useCallback(() => {
-    api.configKinds().then(
+    notMoved(api.configKinds()).then(
       (found) => setSummary(found.kinds.find((k) => k.kind === "repos") ?? null),
       (err) => setError(errorText(err)),
     );

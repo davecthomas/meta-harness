@@ -1,4 +1,4 @@
-import { call } from "../../client";
+import { call, read } from "../../client";
 
 // The signed-in user's own settings, from GET /v1/me/settings.
 export interface UserSettings {
@@ -36,7 +36,7 @@ export interface SettingDefaults {
 
 // The settings feature's calls; src/api.ts spreads them into `api`.
 export const settingsApi = {
-  settings: () => call<UserSettings>("/v1/me/settings"),
-  settingDefaults: () => call<SettingDefaults>("/v1/me/defaults"),
+  settings: () => read<UserSettings>("/v1/me/settings", { on: ["account"] }),
+  settingDefaults: () => read<SettingDefaults>("/v1/me/defaults", { on: ["account", "config"] }),
   saveSettings: (settings: UserSettings) => call<UserSettings>("/v1/me/settings", { method: "PUT", body: JSON.stringify(settings) }),
 };

@@ -1,4 +1,4 @@
-import { ApiError } from "../../client";
+import { ApiError, notMoved } from "../../client";
 import { useEffect, useState } from "react";
 import { useWorkChanged } from "../goals/goalSync";
 import { useNavigate } from "react-router-dom";
@@ -87,7 +87,7 @@ function RepoPullRequests({ repo, prs, held }: { repo: RepoActivity; prs: PullRe
 // During a deploy, a planner from before this tab answers with no repos. That is a failed read: shown as it
 // is, it would say there are no pull requests.
 async function read(): Promise<PullRequests> {
-  const found = await api.pullRequests();
+  const found = await notMoved(api.pullRequests());
   if (!Array.isArray(found.repos)) throw new ApiError(502, "Muxxy is being updated");
   return found;
 }
@@ -113,7 +113,7 @@ export function Activity() {
   useEffect(() => {
     if (!down) return setHeld(new Set());
     let stale = false;
-    api.tasks({ hasIt: "outside" }, 0, 200).then((page) => !stale && setHeld(new Set(page.items.filter((t) => heldBy(t)).map((t) => t.id))), () => undefined);
+    notMoved(api.tasks({ hasIt: "outside" }, 0, 200)).then((page) => !stale && setHeld(new Set(page.items.filter((t) => heldBy(t)).map((t) => t.id))), () => undefined);
     return () => {
       stale = true;
     };

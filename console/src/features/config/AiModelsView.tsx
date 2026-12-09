@@ -10,6 +10,7 @@ import type { ClassifierList } from "./ClassifierFields";
 import { changed, Reasons, type Staging } from "./ConfigViews";
 import { move } from "./staging";
 import { TiersView } from "./TiersView";
+import { notMoved } from "../../client";
 
 // With the value itself first when the list does not name it, so a select can show what the document holds.
 function withValue(options: string[], value: string): string[] {
@@ -139,12 +140,12 @@ export function AiModelsView({ staging: s, profileTools, models, classifiers }: 
   const [failed, setFailed] = useState<string | null>(null);
 
   useEffect(() => {
-    api.aiModels().then(setPage, (err) => setFailed(errorText(err)));
+    notMoved(api.aiModels()).then(setPage, (err) => setFailed(errorText(err)));
   }, []);
 
   const [embedding, setEmbedding] = useState<string[]>([]);
   useEffect(() => {
-    api.configEmbeddingModels().then((m) => setEmbedding(m.map((x) => x.name)), () => setEmbedding([]));
+    notMoved(api.configEmbeddingModels()).then((m) => setEmbedding(m.map((x) => x.name)), () => setEmbedding([]));
   }, []);
   const profiles = Object.keys(profileTools);
   // The router's own staging: its fields are the document's `router` section.

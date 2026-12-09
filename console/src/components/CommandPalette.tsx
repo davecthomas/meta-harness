@@ -6,6 +6,7 @@ import { api } from "../api";
 import { errorText, ReadFailed } from "./ReadFailed";
 import { Said } from "./Said";
 import { statusLabel } from "./status";
+import { notMoved } from "../client";
 
 // One thing the palette can do: open a page, a goal or a task, or run an action.
 export interface Command {
@@ -101,7 +102,7 @@ export function CommandPalette({ admin }: { admin: boolean }) {
     }
     let stale = false;
     const wait = setTimeout(() => {
-      api.search(text).then(
+      notMoved(api.search(text)).then(
         (r) => {
           if (stale) return;
           setSearchFailed(null);

@@ -9,6 +9,7 @@ import { ErrorAlert, LabelTip } from "../../components/ui";
 import { errorText } from "../../components/ReadFailed";
 import { changed, Reasons, stageOptional, type Staging } from "../config/ConfigViews";
 import { OWN } from "./refs";
+import { notMoved } from "../../client";
 
 // The Issue trackers configuration: every tracker the meta-harness supports, as its adapter describes it. One
 // is set up by filling in its settings, and one of those set up is the default, which a new goal uses unless it
@@ -26,7 +27,7 @@ export function TrackersView({ staging: s }: { staging: Staging }) {
   const [supported, setSupported] = useState<Tracker[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    api.trackers().then((found) => setSupported(found.trackers), (err) => setError(errorText(err)));
+    notMoved(api.trackers()).then((found) => setSupported(found.trackers), (err) => setError(errorText(err)));
   }, []);
 
   if (error) return <ErrorAlert error={`The issue trackers could not be loaded: ${error}. Reload the page to try again.`} />;
@@ -180,7 +181,7 @@ function useChoices(scheme: string, setting: string, scope?: Record<string, stri
     let stale = false;
     setKnown(null);
     setError(null);
-    api.trackerChoices(scheme, setting, JSON.parse(asked)).then(
+    notMoved(api.trackerChoiceList(scheme, setting, JSON.parse(asked))).then((r) => r.choices).then(
       (found) => {
         if (stale) return;
         setKnown((found ?? []).map((c) => c.value));

@@ -4,8 +4,8 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
-import { forget } from "../data";
-import { forgetNeeds, reloadNeeds } from "../features/overview/needsYou";
+import { changed, forget } from "../data";
+import { forgetNeeds } from "../features/overview/needsYou";
 import { Announcer } from "./Announcer";
 import { theme } from "../theme";
 
@@ -55,8 +55,8 @@ test("the first reading says nothing; a new need, an ended task and a met goal a
 
   reading = 1;
   await act(async () => {
-    await reloadNeeds();
-    window.dispatchEvent(new Event("mh:work-changed"));
+    // The stream tells the store what changed: the needs, a task and a goal.
+    await changed({ kinds: ["needs", "task", "goal"] });
   });
   await waitFor(() => {
     expect(region.textContent).toContain("New need: Its budget is spent.");

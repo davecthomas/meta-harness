@@ -10,6 +10,7 @@ import { reloadNeeds } from "../overview/needsYou";
 import type { LeftOut } from "./api";
 import { goalChanged, useGoalChanged } from "./goalSync";
 import { NeedButton } from "./needActions";
+import { notMoved } from "../../client";
 
 // A planner's reason as a sentence of its own.
 const sentence = (text: string): string => {
@@ -76,7 +77,7 @@ export function SetAsideIssues({ goalId, issues, ended, onChanged }: { goalId: s
   const said = useMemo(() => JSON.stringify(issues), [issues]);
   useEffect(() => {
     let current = true;
-    api.leftOut(goalId).then(
+    notMoved(api.leftOut(goalId)).then(
       (found) => { if (current) { setLeft(found); setFailed(null); } },
       (err) => { if (current) setFailed(errorText(err)); },
     );

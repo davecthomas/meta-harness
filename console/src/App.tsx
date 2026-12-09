@@ -1,7 +1,7 @@
 import { errorText } from "./components/ReadFailed";
 import { setVoice } from "./said";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { useWorkStream } from "./features/goals/goalSync";
+import { useChanges } from "./changes";
 import { NavLink as RouterLink, Route, Routes, useLocation } from "react-router-dom";
 import {
   ActionIcon,
@@ -28,7 +28,7 @@ import {
 import { useDisclosure, useHotkeys } from "@mantine/hooks";
 import { IconEye, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconMoon, IconPlus, IconSettings, IconSun } from "@tabler/icons-react";
 import { api, ApiError } from "./api";
-import { SIGNED_OUT } from "./client";
+import { SIGNED_OUT, notMoved } from "./client";
 import { SignIn, signOut } from "./features/auth/SignIn";
 import { Inbox } from "./components/Inbox";
 import { FEATURES } from "./features";
@@ -37,6 +37,7 @@ import { AdminMenu } from "./components/AdminMenu";
 import { AdminProvider } from "./components/Role";
 import { loadTrackers } from "./features/trackers/refs";
 import { KillSwitchBanner, KillSwitchButton } from "./components/KillSwitch";
+import { Late } from "./components/Late";
 import { OutsideNotice } from "./components/Outside";
 import { NavResizeHandle, useNavWidth } from "./components/NavResize";
 import { TreeItem } from "./components/NavTree";
@@ -144,10 +145,10 @@ export function App() {
   applyScheme.current = setColorScheme;
   useEffect(() => {
     if (!who) return;
-    api.settings().then((s) => {
+    notMoved(api.settings()).then((s) => {
       applyScheme.current(s.appearance === "system" ? "auto" : s.appearance);
       // What Muxxy says on every page follows this person's voice: their own setting, else the sysadmin's.
-      api.settingDefaults().then(
+      notMoved(api.settingDefaults()).then(
         (d) => setVoice({ tone: s.overrides?.voice?.tone ?? d.voice?.tone, detail: s.overrides?.voice?.detail ?? d.voice?.detail }),
         () => setVoice(s.overrides?.voice),
       );
@@ -155,7 +156,7 @@ export function App() {
   }, [who]);
 
   useEffect(() => {
-    api.me().then(
+    notMoved(api.me()).then(
       async (me) => {
         // The trackers first, so every page can link an issue whichever tracker it is in.
         await loadTrackers();
@@ -187,7 +188,7 @@ export function App() {
     setExpired(false);
     setWho(identity);
     void loadTrackers();
-    api.me().then(
+    notMoved(api.me()).then(
       (me) => {
         setAdmin((me.roles ?? []).includes("admin"));
         setView(me.view ?? null);
@@ -199,8 +200,8 @@ export function App() {
 
   // On a phone, following a link closes the menu: a tab's link changes only the address's query.
   useEffect(close, [location.pathname, location.search, close]);
-  // One stream of everything that changes the work, for every page, while someone is signed in.
-  useWorkStream(who !== null);
+  // One stream of everything that changes what a page shows, while someone is signed in.
+  useChanges(who !== null);
 
   // After every hook: React needs the same hooks on every render.
   if (signIn) return <SignIn onSignedIn={signedIn} expired={expired} />;
@@ -304,6 +305,7 @@ export function App() {
           <Center h={240}><Loader /></Center>
         ) : (
           <AdminProvider value={admin}>
+          <Late />
           <KillSwitchBanner admin={admin} />
           <OutsideNotice />
           <Routes>
@@ -367,7 +369,7 @@ function ColorSchemeToggle() {
   function choose(next: "light" | "dark") {
     setColorScheme(next);
     // Saved on what the settings hold now; a failed save leaves the theme changed for this visit only.
-    api.settings().then((now) => api.saveSettings({ ...now, appearance: next }), () => undefined).catch(() => undefined);
+    notMoved(api.settings()).then((now) => api.saveSettings({ ...now, appearance: next }), () => undefined).catch(() => undefined);
   }
   return (
     <Tooltip label={dark ? "Light theme" : "Dark theme"}>

@@ -163,7 +163,11 @@ What the store does:
 - A touched read on screen is read again. One on no screen is dropped, and read when a part next shows it.
 - A change heard during a read makes one more read when that one ends.
 - A tab out of view notes its changes and reads them when it is looked at.
-- A failed read keeps what was shown and gives the reason, as now.
+- A failed read keeps what was shown and gives the reason, as now. While a part shows it, it is read again 30
+  seconds later, since no change may come to read it sooner.
+- An answer with no list where a list belongs fails the read the same way: the read's shape says so
+  (`listed`).
+- One path is read with one shape. Two members that read one path become one.
 - Reads go out with `cache: "no-store"`, so Chrome sends them together.
 
 ### 2. A task and a goal are each one row
@@ -171,7 +175,10 @@ What the store does:
 A task shows in the board, a goal's list, the menu and its own page. The store holds it once.
 
 - A list's description gives the kind of its rows and `holds(row)`: whether a row belongs in the list. One
-  function builds the query and `holds` from the same parameters.
+  function builds the query and `holds` from the same parameters. A list filtered by what only the service
+  knows (whose move a task is, a search) gives no `holds`: it shows its rows' news, gains none, and is read
+  again on any change of its kind.
+- Rows that arrive in a list are no news of one row: a list never makes another list read again.
 - When a row arrives, the store puts it in every list that has it. A list it no longer belongs in drops it. A
   list it now belongs in, and lacks, is read again: the order and the page are the service's.
 - A row arrives in a send's answer, in a read of the row alone, or in a list.
@@ -224,7 +231,7 @@ A task shows in the board, a goal's list, the menu and its own page. The store h
   may see that goal or task (`owners.event_clause`). A person's own account events reach that person (`OWN`).
   Configuration and outside-system events reach every console (`EVERYONES`): the line carries no payload, so
   nothing is told but that they changed. `users` and `health` events reach admins.
-- When a stream opens after one ended, the store reads again everything on screen, once.
+- When a stream opens, the store reads again everything on screen, once: it may have missed what changed before.
 - While the stream is down the store reads everything on screen on one pace, and the console's frame says its
   updates run late. No page has a clock of its own for this.
 - `GOAL_CHANGED`, `WORK_CHANGED`, `PLAN_CHANGED`, `goalChanged`, `workChanged` and `reloadNeeds` go as their

@@ -14,6 +14,7 @@ import { reloadNeeds, useWaitingNeeds } from "../overview/needsYou";
 import { WaitsOnOutside } from "../../components/Outside";
 import { useGoalChanged } from "./goalSync";
 import { AiTyping } from "../../components/AiWriting";
+import { notMoved } from "../../client";
 
 // The need's shape, its actions and the events a need's button sends live with the buttons (needActions.tsx).
 // They are named here too, for the pages that have always read them from the planner's panel.
@@ -131,7 +132,7 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
   const [earlier, setEarlier] = useState(false);
   const [, setNow] = useState(0);
 
-  const load = useCallback(() => api.goalUpdates(goalId).then(setRead, () => undefined), [goalId]);
+  const load = useCallback(() => notMoved(api.goalUpdates(goalId)).then(setRead, () => undefined), [goalId]);
   // Read again the moment the goal changes, with the rest of its page (goalSync.ts).
   useGoalChanged(goalId, () => void load());
 

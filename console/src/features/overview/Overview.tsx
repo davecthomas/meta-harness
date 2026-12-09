@@ -21,6 +21,7 @@ import { SupervisorHealth } from "./SupervisorHealth";
 import { errorText, ReadFailed } from "../../components/ReadFailed";
 import { Said } from "../../components/Said";
 import { StatGrid, StatTile } from "../../components/StatTile";
+import { notMoved } from "../../client";
 
 // A goal that is open: taking in issues, planning them, or waiting on someone. The same list the Goals page's
 // Open filter uses.
@@ -32,11 +33,11 @@ export function Overview() {
   const [acted, setActed] = useState(0);
   // What needs the operator: the one list, which the header's inbox counts too (needsYou.ts).
   const { items, waiting, error } = useNeedsYou(acted);
-  const goals = useInfinite((offset, limit) => api.goals(OPEN_GOALS, offset, limit), 1, "open-goals");
+  const goals = useInfinite((offset, limit) => notMoved(api.goals(OPEN_GOALS, offset, limit)), 1, "open-goals");
   // Running counts work an agent is doing now: a task held for a budget or a review is the Needs list's, not this
   // tile's, so each task counts once.
-  const running = useInfinite((offset, limit) => api.tasks({ stages: ["running"], waiting: false }, offset, limit), 1, "running");
-  const queued = useInfinite((offset, limit) => api.tasks({ statuses: ["queued", "blocked"] }, offset, limit), 1, "queued");
+  const running = useInfinite((offset, limit) => notMoved(api.tasks({ stages: ["running"], waiting: false }, offset, limit)), 1, "running");
+  const queued = useInfinite((offset, limit) => notMoved(api.tasks({ statuses: ["queued", "blocked"] }, offset, limit)), 1, "queued");
 
   // The counts read again the moment anything in the work changes, with the list and the report (goalSync.ts).
   useWorkChanged(() => {
@@ -157,7 +158,7 @@ export function TodaySpend() {
   const [attempts, setAttempts] = useState<MhEvent[] | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   useEffect(() => {
-    api.recentEvents(["attempt_finished"], 2000).then(setAttempts, (err) => setFailed(errorText(err)));
+    notMoved(api.recentEvents(["attempt_finished"], 2000)).then(setAttempts, (err) => setFailed(errorText(err)));
   }, []);
   if (failed) return <ReadFailed what="today's spend" error={failed} />;
   if (!attempts) return null;

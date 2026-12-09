@@ -9,6 +9,7 @@ import { RowCards } from "../../components/RowCards";
 import { DataTable } from "../../components/ui";
 import { changed, Reasons, type Staging } from "./ConfigViews";
 import { RemovedRows, removedEntries } from "./RemovedRows";
+import { notMoved } from "../../client";
 
 // The repositories goals may change: the one place they are added, removed and edited. A repository is added
 // from those the deployment's GitHub App is installed on. Every change stages, like the other kinds, and is
@@ -28,7 +29,7 @@ function DeployCheck({ name, value, staging: s }: { name: string; value: string;
   const [unread, setUnread] = useState<string | null>(null);
   useEffect(() => {
     if (s.readOnly) return;
-    api.repoChecks(name).then((found) => setChecks(found.checks ?? []), (err) => setUnread(errorText(err)));
+    notMoved(api.repoChecks(name)).then((found) => setChecks(found.checks ?? []), (err) => setUnread(errorText(err)));
   }, [name, s.readOnly]);
   const shared = {
     label: `Deploy job of ${name}`,
@@ -61,7 +62,7 @@ export function ReposView({ staging: s }: { staging: Staging }) {
   const [adding, setAdding] = useState(params.get("add") === "1");
   useEffect(() => {
     if (s.readOnly) return;
-    api.reposAvailable().then(setAvailable, (err) => setUnlisted(errorText(err)));
+    notMoved(api.reposAvailable()).then(setAvailable, (err) => setUnlisted(errorText(err)));
   }, [s.readOnly]);
 
   // The App's repos the registry does not hold yet, staged ones included.

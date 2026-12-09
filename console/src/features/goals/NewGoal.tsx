@@ -58,6 +58,7 @@ import { AUTONOMY, AutonomyPicker, approvesItself, mergesItself, type Autonomy }
 import { sayEach } from "./sayEach";
 import { DescriptionIssues, useDescriptionKeys, type TakenKeys } from "./DescriptionKeys";
 import { keysInText, withoutKeys } from "./findIssues";
+import { notMoved } from "../../client";
 
 // A new goal, one decision at a time (docs/technical-design.md): where the work comes from, where it
 // is, what the goal is made of, and how it runs. Each panel opens once the one before is answered, and folds to
@@ -173,7 +174,7 @@ export function NewGoal() {
   // What the tracker asks of a goal besides its repos, such as the Jira project its issues are in.
   const [trackerSettings, setTrackerSettings] = useState<Record<string, string>>({});
   useEffect(() => {
-    api.trackers().then(
+    notMoved(api.trackers()).then(
       (found) => {
         setTrackersRead(true);
         setTrackers(found.trackers.filter((t) => t.configured));
@@ -224,7 +225,7 @@ export function NewGoal() {
   const [parallel, setParallel] = useState<string | number>("");
   const [systemParallel, setSystemParallel] = useState<number | null>(null);
   useEffect(() => {
-    api.limits().then(
+    notMoved(api.limits()).then(
       (l) => {
         setSystemParallel(l.max_parallel);
       },
@@ -259,7 +260,7 @@ export function NewGoal() {
     if (!follow) return;
     let stale = false;
     // The pull requests it merged come from its issues; a goal whose issues cannot be read has none to name.
-    Promise.all([api.goal(follow), api.goalIssues(follow).catch(() => [])]).then(
+    Promise.all([notMoved(api.goal(follow)), notMoved(api.goalIssuesChecked(follow)).then((r) => r.issues).catch(() => [])]).then(
       ([earlier, issues]) => {
         if (stale) return;
         const name = earlier.title || earlier.statement.slice(0, 80);
@@ -283,7 +284,7 @@ export function NewGoal() {
   }, [follow]);
 
   useEffect(() => {
-    api.goalRepos().then(
+    notMoved(api.goalRepos()).then(
       (r) => {
         const names = r.map((x) => x.name);
         setRepos(names);
@@ -294,7 +295,7 @@ export function NewGoal() {
       (err) => setError(errorText(err)),
     );
     // The form starts from the user's planner defaults, filling only what they haven't touched yet.
-    api.settings().then(
+    notMoved(api.settings()).then(
       (s) => {
         saved.current = s;
         setChosen((now) => (now.length ? now : s.planner.repos));
@@ -322,7 +323,7 @@ export function NewGoal() {
     }
     let stale = false;
     const wait = setTimeout(() => {
-      Promise.all(chosen.map(async (repo) => (await api.labelIssues(repo, name, issueSource)).map((issue) => ({ ...issue, repo })))).then(
+      Promise.all(chosen.map(async (repo) => (await notMoved(api.labelIssues(repo, name, issueSource))).map((issue) => ({ ...issue, repo })))).then(
         (found) => {
           if (stale) return;
           setLabeled(found.flat());
@@ -609,8 +610,8 @@ export function NewGoal() {
       const sameProject = !project || mineFor[tracker]?.project === project;
       if (mine && (mine.planner.autonomy !== autonomy || (mine.planner.plan_review ?? false) !== reviews || (chosen.length > 0 && !sameRepos) || !sameProject)) {
         // Applied to the settings as they are now, so nothing else this form did not choose is put back.
-        void api
-          .settings()
+        void notMoved(api
+          .settings())
           .then((now) => api.saveSettings({ ...now, planner: { ...now.planner, autonomy, plan_review: reviews, auto_merge: mergesItself(autonomy), repos: chosen.length ? chosen : now.planner.repos, tracker_settings: { ...(now.planner.tracker_settings ?? {}), ...(sameProject ? {} : { [tracker]: { ...((now.planner.tracker_settings ?? {})[tracker] ?? {}), project } }) } } }))
           .then((s) => (saved.current = s), () => undefined);
       }

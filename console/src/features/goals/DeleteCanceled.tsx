@@ -16,8 +16,7 @@ export function DeleteCanceled({ ids, titles, onChanged }: { ids: string[]; titl
   // Every list of goals reads again: this page's and the left pane's.
   const reread = () => {
     onChanged();
-    void changed("nav:goals");
-    void changed("nav:goals:past");
+    void changed({ kinds: ["goal"] });
   };
 
   async function undo(ids: string[]) {

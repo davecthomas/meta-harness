@@ -11,6 +11,7 @@ import { adminApi } from "../admin/api";
 import { AUTONOMY, AutonomyPicker, type Autonomy } from "../goals/autonomy";
 import { changed, type Staging } from "./ConfigViews";
 import { setIn } from "./staging";
+import { notMoved, type Answer } from "../../client";
 
 // The label each System health issue gets unless the sysadmin picks another (config/system_health.json).
 export const SHIPPED_LABEL = "muxxy-sysadmin-system-health";
@@ -45,14 +46,14 @@ const ZONES: string[] = Array.from(new Set([SCHEDULE.timezone, ...((Intl as any)
 function HighPreview({ high }: { high?: Record<string, unknown> }) {
   const [per_day, spread, hours] = ["per_day", "spread", "hours"].map((line) => Number(high?.[line]));
   const valid = [per_day, spread, hours].every((n) => Number.isInteger(n) && n >= 1);
-  const [found, setFound] = useState<Awaited<ReturnType<typeof adminApi.healthPreview>> | null>(null);
+  const [found, setFound] = useState<Answer<ReturnType<typeof adminApi.healthPreview>> | null>(null);
   useEffect(() => {
     if (!valid) {
       setFound(null);
       return;
     }
     let stale = false;
-    adminApi.healthPreview({ per_day, spread, hours }).then((r) => !stale && setFound(r), () => !stale && setFound(null));
+    notMoved(adminApi.healthPreview({ per_day, spread, hours })).then((r) => !stale && setFound(r), () => !stale && setFound(null));
     return () => {
       stale = true;
     };
@@ -191,13 +192,13 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
   const level: Autonomy = doc.level in AUTONOMY ? doc.level : "standard";
 
   // The repo Muxxy runs from, as the planner reads it; empty while the registry lacks it.
-  const ownRepo = useList("own_repo", () => adminApi.health().then((r) => (r.repo ? [{ value: r.repo, label: r.repo }] : [])));
+  const ownRepo = useList("own_repo", () => notMoved(adminApi.health()).then((r) => (r.repo ? [{ value: r.repo, label: r.repo }] : [])));
   const repo = ownRepo.choices?.[0]?.value ?? "";
 
   // The trackers set up, each with whether a goal on it names a project (Jira does).
   const [projectTrackers, setProjectTrackers] = useState<string[] | null>(null);
   const trackers = useList("trackers", () =>
-    api.trackers().then((r) => {
+    notMoved(api.trackers()).then((r) => {
       const offered = r.trackers.filter((t) => t.configured || t.built_in);
       setProjectTrackers(offered.filter((t) => t.goal_settings.some((g) => g.name === "project")).map((t) => t.scheme));
       return offered.map((t) => ({ value: t.scheme, label: t.title }));
@@ -205,12 +206,12 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
   );
   // While the trackers cannot be read, a saved project is still shown.
   const takesProject = projectTrackers ? projectTrackers.includes(tracker) : !!project;
-  const projects = useList(takesProject ? `project:${tracker}` : "", () => api.trackerChoices(tracker, "project"));
-  const issueTypes = useList(takesProject && project ? `issue_type:${tracker}:${project}` : "", () => api.trackerChoices(tracker, "issue_type", { project }));
+  const projects = useList(takesProject ? `project:${tracker}` : "", () => notMoved(api.trackerChoiceList(tracker, "project")).then((r) => r.choices));
+  const issueTypes = useList(takesProject && project ? `issue_type:${tracker}:${project}` : "", () => notMoved(api.trackerChoiceList(tracker, "issue_type", { project })).then((r) => r.choices));
   const scope: Record<string, string> = project ? { project } : repo ? { repo } : {};
-  const people = useList(Object.keys(scope).length ? `assignee:${tracker}:${project}:${repo}` : "", () => api.trackerChoices(tracker, "assignee", scope));
+  const people = useList(Object.keys(scope).length ? `assignee:${tracker}:${project}:${repo}` : "", () => notMoved(api.trackerChoiceList(tracker, "assignee", scope)).then((r) => r.choices));
   const labels = useList(`labels:${tracker}:${project}`, () =>
-    api.labels(undefined, { tracker, settings: project ? { project } : undefined }).then((r) =>
+    notMoved(api.labels(undefined, { tracker, settings: project ? { project } : undefined })).then((r) =>
       [...new Set([SHIPPED_LABEL, ...r.labels.map((l) => l.label)])].map((label) => ({ value: label, label })),
     ),
   );
@@ -219,7 +220,7 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
   const [matched, setMatched] = useState<{ account: string; matched: boolean } | null>(null);
   useEffect(() => {
     let stale = false;
-    adminApi.healthAssignee().then((found) => !stale && setMatched(found), () => !stale && setMatched(null));
+    notMoved(adminApi.healthAssignee()).then((found) => !stale && setMatched(found), () => !stale && setMatched(null));
     return () => {
       stale = true;
     };

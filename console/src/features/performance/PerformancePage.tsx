@@ -19,6 +19,7 @@ import { KeyNumbers } from "./KeyNumbers";
 import { RecordsStart } from "./RecordsStart";
 import { CostChart, seriesColor, usd } from "./CostChart";
 import { StatGrid, StatTile } from "../../components/StatTile";
+import { notMoved } from "../../client";
 
 // Performance: what Muxxy costs over time, where the money goes, and where it is heading. An admin
 // sees every cost source; anyone else, the model cost of their own work, and the page says which it is showing.
@@ -169,7 +170,7 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
   const users = byUser ? (params.get("user") ?? "").split(",").filter(Boolean) : [];
   const user = users.join(",");
   // Their names, for the chart's title: the list the picker reads, on the sysadmin's page alone.
-  const people = useData(byUser ? "admin-users" : null, adminApi.users);
+  const people = useData(byUser ? adminApi.users() : null);
   const category: Category = fixed ?? (user ? "ai" : CATEGORIES.find((c) => c.value === params.get("category"))?.value ?? DEFAULT_CATEGORY);
   // The category's filters, less the User filter where the picker stands in for it.
   const offered = FILTERS[category].filter((f) => !(byUser && f.name === "operator"));
@@ -215,7 +216,7 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
   const request = JSON.stringify({ ...span, bucket, group_by: breakdown.group_by, filters, source, user });
   useEffect(() => {
     let live = true;
-    api.costs({ ...span, bucket, group_by: breakdown.group_by, ...filters, ...(source ? { source } : {}), ...(user ? { operator: user } : {}) }).then(
+    notMoved(api.costs({ ...span, bucket, group_by: breakdown.group_by, ...filters, ...(source ? { source } : {}), ...(user ? { operator: user } : {}) })).then(
       (found) => live && (setCosts(found), setError(null), setOwn(found.scope === "own")),
       (err) => live && setError(errorText(err)),
     );

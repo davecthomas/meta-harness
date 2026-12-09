@@ -599,7 +599,7 @@ pages up to date. The console uses the REST API that other callers use.
 
 **Live region.** The app shell draws one polite live region (`console/src/components/Announcer.tsx`, `role="status"`).
 It compares each reading of the needs list (`features/overview/needsYou.ts`), the tasks and the goals (`useData`, read
-again on the work stream's change signal) with the last. It says a new need by its `what`, a task that ended by its status
+again when the stream says they changed) with the last. It says a new need by its `what`, a task that ended by its status
 label (`components/status.ts`) and a goal that was met. The first reading after sign-in says nothing. It decides nothing
 about needs and has no timer.
 
@@ -2946,18 +2946,34 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
   level, or the title "Muxxy" alone.
 - **Choices:** if a service can list valid values, offer that list and refuse unknown names. Mark saved values that no
   longer match. If the list can't be read, say why and allow typing.
-- **Updates:** use the shared signals, so every part that shows the work changes together (`goals/goalSync.ts`).
-  Each event type declares in code what it changes of what a page shows, as kinds (`events/types.py` `CHANGES`,
+- **Updates:** a read is described once, in its feature's `api.ts`, with `read(path, about)` (`client.ts`):
+  the kinds of change that make its answer out of date, the goal or task it is about, and whether it is a task's
+  or a goal's row or a list of them. A pace is only for what no event says, with why. A page shows it with
+  `useData(api.member())` (`data.ts`), which keeps one copy per path for every part showing it. The console opens
+  one stream of changes while someone is signed in (`changes.ts`, `shown=true`) and tells the store each event's
+  kinds, task and goal; events within 150 ms are told together. The store reads again only the reads a change
+  touches: same kind, and the same goal or task when both name one. A change that names a task reads that task's
+  row alone, once, and every list holding it shows the new row; a list it now belongs in and lacks is read again.
+  A row is replaced only by one from a read that began later. A list whose rows only the service can pick (a
+  task's owner, a search) is read again on any change of its kind. A failed read keeps what was shown, says why,
+  and is read again 30 seconds later. A tab out of view notes the changes and reads them when it is looked at,
+  except the needs, which notify. While the stream is down, everything shown is read every 15 seconds, and after
+  5 seconds down the frame says live updates are down (`components/Late.tsx`). A stream that fails is closed and
+  opened again at once with a new ticket, since its ticket lasts minutes and the edge ends a stream after an
+  hour; one that keeps failing waits longer each time. A stream that opens reads everything shown once. A list
+  on its first read, and the lists holding a row whose own read failed, are read again whole. Pages not yet moved run their reads through `notMoved` and hear the old signals
+  (`goals/goalSync.ts`), which the stream still sends for the work's kinds; `data.test.tsx` lists both, and the
+  lists only shrink. Each event type declares in code what it changes of what a page shows, as kinds (`events/types.py` `CHANGES`,
   the kinds in `CHANGED`): a task, an issue, a goal, the plan, the needs, spend, a report, a repo, an account, the
   configuration, an outside system, the users, System health, or nothing. A type names a kind when a route a page
   reads answers differently once the event is recorded. `GET /v1/events/tail?shown=true` sends only the events
   that change something. Each line is the event's position, type, time, task and goal with `changes`, and it
   carries no payload, so a console can be told of a change it may not read. A person's own account events reach
   that person, and configuration and outside-system events reach every console (`OWN`, `EVERYONES`,
-  `owners.event_clause`). Every other event reaches whoever could already read it. The console's `WORK_EVENTS`
-  holds only types that change something, and `tests/events/test_changes.py` fails one that does not. A run's own events (`RUN_EVENTS`: a turn, a model
-  call, a tool call) set off no read on a goal's page, which opens one stream, the goal's. A change heard while a read is in flight is followed by one
-  more read, since the first may hold the old state (`data.ts`). Reads skip the browser's cache, which would send
+  `owners.event_clause`). Every other event reaches whoever could already read it. The console's kinds
+  (`client.ts` `KINDS`) are the service's, and `tests/events/test_changes.py` fails the two when they differ. A
+  run's own events (a turn, a model call, a tool call) change nothing, so they read nothing. A change heard while a
+  read is in flight is followed by one more read, since the first may hold the old state (`data.ts`). Reads skip the browser's cache, which would send
   identical ones one at a time (`client.ts`). A standing older than its task's last status change
   offers no ranked move and asks nothing until the Task Manager's next pass (`moves.behind`).
 - **Text:** a page draws server text about the state of work through `Said` (`components/Said.tsx`), at the reader's

@@ -6,6 +6,7 @@ import { api } from "../api";
 import { TAGLINE } from "../brand/Splash";
 import lockup from "../brand/muxxy-lockup.svg";
 import { LOGO_HEIGHT } from "../brand/sizes";
+import { notMoved } from "../client";
 
 // The lockup's height in the footer: the header's, so the brand is one size wherever it is shown. At 32 and
 // then 38 its name was still too small to read in either theme. The footer once showed a 20-pixel symbol.
@@ -45,7 +46,7 @@ export function Footer({ version = true, running }: { version?: boolean; running
 function VersionTag() {
   const [running, setRunning] = useState<Running | null>(null);
   useEffect(() => {
-    api.version().then(setRunning, () => setRunning(null));
+    notMoved(api.version()).then(setRunning, () => setRunning(null));
   }, []);
   return running ? <VersionText running={running} /> : null;
 }
