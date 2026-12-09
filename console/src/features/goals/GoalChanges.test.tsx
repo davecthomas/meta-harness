@@ -14,7 +14,7 @@ test("a change no plan has taken in waits for the planning run, and a taken one 
     { text: "Drop the footer", by: "sam", at: "2026-11-09T20:40:00Z", plan_version: null },
   ]} />);
   const text = screen.getByTestId("goal-changes").textContent ?? "";
-  expect(text).toContain("Taken in by plan version 2");
+  expect(text).toContain("Plan version 2 took it in");
   expect(text).toContain("Waiting for the planning run");
   expect(text.indexOf("dark theme")).toBeLessThan(text.indexOf("footer"));
 });

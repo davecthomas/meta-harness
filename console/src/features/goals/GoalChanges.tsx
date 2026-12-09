@@ -15,7 +15,7 @@ export function GoalChanges({ changes }: { changes: GoalChange[] }) {
           <Text size="sm" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{change.text}</Text>
           <Text size="xs" c="dimmed">
             {change.by}, {when(change.at)}.{" "}
-            {change.plan_version === null ? "Waiting for the planning run" : `Taken in by plan version ${change.plan_version}`}
+            {change.plan_version === null ? "Waiting for the planning run" : `Plan version ${change.plan_version} took it in`}
           </Text>
         </Stack>
       ))}
