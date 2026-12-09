@@ -1145,7 +1145,18 @@ new plan returns an `active` goal to `planning`, so no coding task starts until 
 characters), or with a note on Plan again. Both go through `goal_changes.add` (`planner/goal_changes.py`), which appends
 `{"text", "by", "at", "plan_version"}` to the nullable column `planner.goal.changes` and emits `goal_change_asked`.
 `plan_version` stays null until a plan takes the change in. A met or canceled goal refuses a change with "reopen it
-first" (409). `GET /v1/goals/{id}` returns `changes`, oldest first. Saving a change starts no planning run.
+first" (409). `GET /v1/goals/{id}` returns `changes`, oldest first.
+
+A saved change then revises the plan (`planner/goal_changes_apply.py`), by the goal's state. A planning goal with no
+run drafting starts a revising run now, with the change as its note. One with a run drafting starts none, and the
+change waits for that run's plan. An `active` or `stalled` goal does what Plan again with a note does: it goes back to
+planning, running tasks go on, nothing new starts until the revised plan is approved. A paused goal that only planned
+gets a revising run and stays paused (the planner's pass saves that plan, `service.collect_paused`). Any other goal
+only keeps the change. The run spends from the goal's planning budget, as Plan again does. A revising run's input
+marks each task `[not started]`, `[running]` or `[done]` on its heading line (`planning.draft_heading`,
+`planning.with_states`). Every planning run gets all the goal's changes, oldest first, after the goal's text
+(`plan-goal-changes`, `planning.filled`), so a later Plan again cannot undo one. A plan version saved from a run that
+took changes in sets their `plan_version`, and its note lists them (`goal_changes.pending`, `mark`).
 
 **The planner's pass.** Each pass gives every planning goal one turn (`service.plan_turn`). The goal waits on one
 thing, read from its records by `plan_pass.waits_on`:

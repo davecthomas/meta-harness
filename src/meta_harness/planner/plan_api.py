@@ -28,6 +28,7 @@ from meta_harness.planner import (
     actions,
     enrich,
     goal_changes,
+    goal_changes_apply,
     plan_review,
     plan_view,
     planning,
@@ -284,7 +285,7 @@ def register(
         for, not only at the next sweep. Sizing a plan's tasks can take a minute, so the answer waits a moment
         for it and then says the planner is still working: the collecting goes on, and the page asks again."""
         goal = load(goal_id)
-        if goal["status"] == "planning" and goal.get("plan_task_id"):
+        if goal["status"] in ("planning", "paused") and goal.get("plan_task_id"):
             collecting = passes.awaited(
                 "plan collecting",
                 planning.collect(goal, tasks, events, sizer=sizer, issues_of=issues_of, complete_of=complete_of),
@@ -314,21 +315,11 @@ def register(
         go on, the issues no task has started on are planned again, and nothing new starts until the new plan
         is approved."""
         goal = load(goal_id)
-        # A goal under way goes back to planning first. If its run then does not start, it goes back to work under
-        # the plan it has: a goal in planning whose old plan stands gets no run of its own (plan_pass).
-        moved = goal["status"] in ("active", "stalled") and bool(goal.get("plan_approved_at"))
-        if goal["status"] in ("active", "stalled"):
-            goal = await plan_again(goal_id, who)
-        elif goal["status"] != "planning":
+        if goal["status"] not in ("active", "stalled", "planning"):
             raise errors.NotNow(
                 f"this goal cannot be planned again: it is {goal['status']}. Reload the page to see what it can do now"
             )
-        if goal.get("plan_task_id"):
-            raise errors.NotNow("a planning task is already drafting this goal's plan: wait for it, then look again")
         note = (body.note.strip() if body else "") or None
-        if note:
-            # A note is a described change: it is saved on the goal as one, as POST /changes saves it.
-            await asyncio.to_thread(goal_changes.add, goal_id, note, who, events)
 
         def answered() -> None:
             # An answer to a question about a task that loosens a guard (the Plan page sends "About <gap>:
@@ -342,17 +333,27 @@ def register(
                     if note and note.startswith(f"About {gap}:"):
                         plans.dismiss_gap(conn, goal_id, latest["version"], gap, who)
 
-        try:
+        async def before_start() -> None:
+            if load(goal_id).get("plan_task_id"):
+                raise errors.NotNow(
+                    "a planning task is already drafting this goal's plan: wait for it, then look again"
+                )
+            if note:
+                # A note is a described change: it is saved on the goal as one, as POST /changes saves it.
+                await asyncio.to_thread(goal_changes.add, goal_id, note, who, events)
             await asyncio.to_thread(answered)
-            # A person pressed Plan again, or Muxxy did for a goal that asks nobody: its own run, held to what
-            # planning may spend on the goal without asking.
-            await planning.start(
-                goal, tasks, events, who, note=note, issues=await issues_of(goal), unasked=who == plan_review.PLANNER
-            )
-        except Exception:
-            if moved and not load(goal_id).get("plan_task_id"):
-                await plan_again(goal_id, who, back=True)
-            raise
+
+        await goal_changes_apply.revise(
+            goal,
+            who,
+            note,
+            plan_again=plan_again,
+            load=load,
+            tasks=tasks,
+            events=events,
+            issues_of=issues_of,
+            before_start=before_start,
+        )
         return await asyncio.to_thread(shown, load(goal_id))
 
     @app.post("/v1/goals/{goal_id}/suggestion/accept")

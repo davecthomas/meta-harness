@@ -8,10 +8,12 @@ Each change is `{"text", "by", "at", "plan_version"}` in `planner.goal.changes`,
 null until a plan takes the change in. Plan again with a note saves the note the same way (plan_api.replan).
 """
 
+import asyncio
 import json
 from datetime import UTC, datetime
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 
+import psycopg
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
@@ -63,13 +65,54 @@ def add(goal_id: str, text: str, who: str, events: Any) -> dict:
     return change
 
 
-def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], dict], events: Any) -> None:
-    """Adds the route. load(goal_id) reads the goal."""
+def pending(conn: psycopg.Connection, goal_id: str) -> list[dict]:
+    """The changes no plan has taken in that were asked before the goal's planning run started: the ones that
+    run's prompt held. A change asked while it drafted waits for the next run."""
+    row = conn.execute("SELECT changes, plan_asked_at FROM planner.goal WHERE id = %s", (goal_id,)).fetchone()
+    if row is None:
+        return []
+    asked = row[1]
+    return [
+        c
+        for c in row[0] or []
+        if c.get("plan_version") is None and (asked is None or datetime.fromisoformat(c["at"]) <= asked)
+    ]
+
+
+def note_of(taken: list[dict]) -> str | None:
+    """The note of a plan version that took changes in: what they asked, oldest first."""
+    return "Changes asked for: " + "; ".join(c["text"] for c in taken) if taken else None
+
+
+def mark(conn: psycopg.Connection, goal_id: str, taken: list[dict], version: int) -> None:
+    """Sets plan_version on the changes a saved plan version took in (from `pending`)."""
+    if not taken:
+        return
+    keys = {(c["at"], c["text"]) for c in taken}
+    with conn.transaction():
+        row = conn.execute("SELECT changes FROM planner.goal WHERE id = %s FOR UPDATE", (goal_id,)).fetchone()
+        changes = [
+            {**c, "plan_version": version} if (c["at"], c["text"]) in keys and c.get("plan_version") is None else c
+            for c in (row[0] if row else None) or []
+        ]
+        conn.execute("UPDATE planner.goal SET changes = %s::jsonb WHERE id = %s", (json.dumps(changes), goal_id))
+
+
+def register(
+    app: FastAPI,
+    operator: Callable[..., str],
+    load: Callable[[str], dict],
+    events: Any,
+    apply: Callable[[str, str, str], Awaitable[None]],
+) -> None:
+    """Adds the route. load(goal_id) reads the goal. apply(goal_id, who, text) lets the saved change revise the plan
+    (goal_changes_apply.py)."""
 
     @app.post("/v1/goals/{goal_id}/changes")
-    def ask(goal_id: str, body: ChangeIn, who: str = Depends(operator)) -> dict:
-        """Save a described change on the goal and return the goal, with its changes."""
-        add(goal_id, body.text, who, events)
-        goal = load(goal_id)
-        goal["changes"] = changes_of(goal_id)
+    async def ask(goal_id: str, body: ChangeIn, who: str = Depends(operator)) -> dict:
+        """Save a described change on the goal, let it revise the plan, and return the goal, with its changes."""
+        change = await asyncio.to_thread(add, goal_id, body.text, who, events)
+        await apply(goal_id, who, change["text"])
+        goal = await asyncio.to_thread(load, goal_id)
+        goal["changes"] = await asyncio.to_thread(changes_of, goal_id)
         return goal
