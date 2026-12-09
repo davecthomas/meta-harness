@@ -2182,6 +2182,10 @@ writing-pass rewrites, and embeddings. Muxxy records no cost for embeddings.
 
 `tasks/performance.py` defines the cost measures.
 
+`GET /v1/tasks` gives each task `run_seconds`, the total time of its finished runs (0 for a task that never ran),
+and `running_since`, the start of the run going now or null. A run starts at its `run_prompt` event and ends at
+its `attempt_finished` event. `tasks/run_times.py` reads both event types for the whole page in one events read.
+
 ## Scheduling and supervision
 
 The scheduler starts queued tasks when limits allow. The supervisor, called the Task Manager in the console, records
