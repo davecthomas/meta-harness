@@ -343,7 +343,7 @@ jobs:
           size=${GIVEN:-${asked:-$runs}}
           echo "machine_type=$size" >>"$GITHUB_OUTPUT"
           if [ -z "$runs" ]; then
-            echo "there is no VM yet: the first one takes ${size:-the release stack's default size}"
+            echo "there is no VM yet: the first one takes ${size:-the default size of the release stack}"
           elif [ "$size" != "$runs" ]; then
             echo "the VM moves from $runs to $size"
           else
