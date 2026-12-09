@@ -574,7 +574,7 @@ def create_app(
         to compare and pick one."""
         with app.state.pool.connection() as conn:
             visible(store.get(conn, task_id), who)
-            return store.set_attempts(conn, task_id, body.count)
+            return rows(conn, [store.set_attempts(conn, task_id, body.count)])[0]
 
     @app.post("/v1/tasks/{task_id}/messages", status_code=202)
     def message(task_id: str, body: MessageIn, who: Caller = Depends(caller)) -> dict:

@@ -89,6 +89,7 @@ def test_a_persons_send_answers_with_the_tasks_row_so_a_page_reads_nothing_again
         "a raised limit": (_held(api), "budget", {"action": "raise", "max_usd": "15"}),
         "a review claimed": (_claimable(api), "review/claim", None),
         "a review given back": (claimed, "review/release", None),
+        "attempts": (api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json(), "attempts", {"count": 2}),
     }
     for what, (task, path, body) in sends.items():
         sent = api.post(f"/v1/tasks/{task['id']}/{path}", json=body, headers=_as(CALLER_KEY))

@@ -649,8 +649,8 @@ nor waiting, and a page that reads a task's status as `running` to place it.
 stored record: `rows` in `tasks/service.py` adds its hold, its standing with its moves, its stage, its run times and
 whether it can be cleared. `GET /v1/tasks` and `GET /v1/tasks/{id}` both serve that row. The task's own read adds
 `retry`, which only its page shows. A person's send on a task answers with the row as it then stands: cancel, retry,
-restart, merge, clear, a budget answer, a review claimed, released, decided or sent on, a dismissed finding and an
-approved workflow change. `rows` in `planner/service.py` builds a goal's row: its standing, its cost and its moves.
+restart, merge, clear, a budget answer, a count of attempts, a review claimed, released, decided or sent on, a
+dismissed finding and an approved workflow change. `rows` in `planner/service.py` builds a goal's row: its standing, its cost and its moves.
 `GET /v1/goals` and `GET /v1/goals/{id}` both serve it, and a goal read alone reads only its own open tasks for its
 standing. `tests/tasks/test_task_rows.py` and `tests/planner/test_goal_rows.py` fail a field one route serves and the
 other lacks.
