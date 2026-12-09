@@ -299,22 +299,14 @@ DEFAULT_SYSTEM_PARALLEL = 2
 
 
 def system_parallel(document: dict[str, Any]) -> int:
-    """The task slots the task policy keeps for sysadmin goals' tasks: its `system_parallel` when it names one.
-
-    A policy saved before the setting existed names none. It gets the default, or fewer when the VM has no room
-    beside its max_parallel (never below 0), so such a policy never stops the scheduler on an upgrade. A value
+    """The task slots the task policy keeps for sysadmin goals' tasks: its `system_parallel` when it names one, else
+    the default. A policy saved before the setting existed names none, and keeps the default even when the VM has
+    no room beside its max_parallel: users' tasks then run on the room left (store.max_parallel). A value
     check_task_policy refuses answers the same way."""
     found = document.get("system_parallel")
     if isinstance(found, int) and not isinstance(found, bool) and found >= 0:
         return found
-    try:
-        ceiling = sandbox_ceiling()
-    except ConfigError:
-        ceiling = None
-    parallel = document.get("max_parallel")
-    if ceiling is None or isinstance(parallel, bool) or not isinstance(parallel, int):
-        return DEFAULT_SYSTEM_PARALLEL
-    return max(0, min(DEFAULT_SYSTEM_PARALLEL, ceiling - parallel))
+    return DEFAULT_SYSTEM_PARALLEL
 
 
 # The turns a task may use across all its runs, by its issue's size, before the Task Manager stops sending it
@@ -356,13 +348,19 @@ def remedy_tries(document: dict[str, Any], name: str) -> int:
     return found if isinstance(found, int) and not isinstance(found, bool) else REMEDY_TRIES[name]
 
 
-def check_task_policy(document: dict[str, Any], others: dict[str, dict[str, Any]] | None = None) -> list[str]:
-    """Problems with a task policy. Reviewer pairs are checked against the profiles when others holds them."""
+def check_task_policy(
+    document: dict[str, Any], others: dict[str, dict[str, Any]] | None = None, *, fits_vm: bool = True
+) -> list[str]:
+    """Problems with a task policy. Reviewer pairs are checked against the profiles when others holds them.
+
+    fits_vm False leaves out whether max_parallel and system_parallel fit the VM: a save refuses a policy the VM
+    cannot hold, but one saved before the VM shrank runs at the room the VM has (store.max_parallel)."""
     reasons = []
     parallel = document.get("max_parallel")
-    # Checked only when saved: a policy from before the setting has room for what it can hold (system_parallel).
-    system = document.get("system_parallel")
-    if system is not None and (isinstance(system, bool) or not isinstance(system, int) or system < 0):
+    # A policy from before the setting keeps the default slots, so it must leave room for them too.
+    saved = document.get("system_parallel") is not None
+    system = document["system_parallel"] if saved else DEFAULT_SYSTEM_PARALLEL
+    if saved and (isinstance(system, bool) or not isinstance(system, int) or system < 0):
         reasons.append(
             "system_parallel must be a whole number, 0 or more: the task slots kept for system health's goals "
             "(0 turns them off)"
@@ -372,7 +370,7 @@ def check_task_policy(document: dict[str, Any], others: dict[str, dict[str, Any]
         reasons.append("max_parallel must be a positive whole number: the most tasks that run at once")
     else:
         try:
-            ceiling = sandbox_ceiling()
+            ceiling = sandbox_ceiling() if fits_vm else None
         except ConfigError as err:
             ceiling = None
             reasons += err.reasons

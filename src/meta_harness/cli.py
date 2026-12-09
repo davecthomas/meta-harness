@@ -297,6 +297,7 @@ def _report_settings(events_client, service: str) -> None:
         events_client.emit("settings_checked", fallback.checked(service))
     except Exception as err:  # noqa: BLE001 - the report is a notice; the service still starts
         logging.getLogger("meta_harness.settings").warning("could not record %s's settings: %s", service, err)
+    fallback.install_resend(lambda: events_client.emit("settings_checked", fallback.checked(service)))
 
 
 @planner.command("serve")
@@ -541,7 +542,7 @@ def _admission():
 
     # A task policy the scheduler would refuse stops it here, with the setting's name.
     try:
-        store.max_parallel()
+        store.max_parallel(report=True)
         store.system_parallel()
     except ConfigError as err:
         raise click.ClickException(str(err)) from err
@@ -550,7 +551,7 @@ def _admission():
         clients.planner(),
         clients.events("scheduler"),
         start_run_task,
-        max_running=store.max_parallel,
+        max_running=lambda: store.max_parallel(report=True),
         system_running=store.system_parallel,
         schedule=health_schedule.current,
         cancel=cancel_run_task,
