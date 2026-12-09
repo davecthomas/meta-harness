@@ -53,6 +53,70 @@ def test_a_key_that_could_be_no_one_issue_is_refused_with_what_to_type(typed, sc
         ref_of(typed, scheme, repos, project)
 
 
+SITE = "https://example.atlassian.net/browse/"
+
+
+@pytest.mark.parametrize(
+    "typed, scheme, ref",
+    [
+        ("https://example.atlassian.net/browse/VL-12", "jira", "jira:VL-12"),
+        ("https://example.atlassian.net/browse/vl-12/", "jira", "jira:VL-12"),
+        ("https://example.atlassian.net/browse/VL-12?focusedId=3", "jira", "jira:VL-12"),
+        ("https://example.atlassian.net/jira/software/projects/VL/boards/1?selectedIssue=VL-12", "jira", "jira:VL-12"),
+        ("https://github.com/o/b/issues/12", "github", "github:o/b#12"),
+        ("https://github.com/o/b/issues/12/", "github", "github:o/b#12"),
+        ("https://github.com/o/b/issues/12?x=1#issuecomment-5", "github", "github:o/b#12"),
+    ],
+)
+def test_an_issue_link_names_the_issue_its_key_does(typed, scheme, ref):
+    assert ref_of(typed, scheme, ["o/a"], "VL", SITE) == ref
+
+
+@pytest.mark.parametrize(
+    "typed, scheme, why",
+    [
+        (
+            "https://other.atlassian.net/browse/VL-12",
+            "jira",
+            "VL-12 is on other.atlassian.net, not this goal's Jira site",
+        ),
+        ("https://github.com/o/b/pull/12", "github", "o/b#12 is a pull request, not an issue"),
+        ("https://github.com/o/b/issues/12", "jira", "o/b#12 is a github issue"),
+    ],
+)
+def test_a_link_that_is_not_this_goals_issue_is_refused_with_why(typed, scheme, why):
+    with pytest.raises(ValueError, match=why):
+        ref_of(typed, scheme, ["o/a"], "VL", SITE)
+
+
+def test_a_link_names_its_issue_by_key_in_what_find_returns(world, monkeypatch):  # noqa: F811
+    client, github, jira, _, _ = world
+    n = _number()
+    closed = jira.add_key(f"VL-{n}", [])
+    jira.issues[closed].state = "closed"
+
+    async def one(ref) -> Issue:
+        return jira.issues[ref]
+
+    monkeypatch.setattr(jira, "read", one)
+    monkeypatch.setattr(jira, "repo_of", lambda ref: REPO, raising=False)
+    monkeypatch.setattr(jira, "issue_url_prefix", lambda: SITE, raising=False)
+    keys = f"{SITE}VL-{n} https://other.atlassian.net/browse/VL-{n + 1}"
+
+    found = _get(client, "find", keys=keys, **VL).json()["found"]
+
+    assert [row["key"] for row in found] == [f"VL-{n}", f"VL-{n + 1}"]
+    assert found[0]["why"] == f"VL-{n} is closed"
+    assert found[1]["why"] == f"VL-{n + 1} is on other.atlassian.net, not this goal's Jira site"
+
+    [row] = _get(client, "find", keys="https://github.com/o/b/pull/3", repos=REPO, tracker="github").json()["found"]
+    assert row["key"] == "o/b#3" and row["why"] == "o/b#3 is a pull request, not an issue"
+    [row] = _get(client, "find", keys="https://github.com/o/secret/issues/3", repos=REPO, tracker="github").json()[
+        "found"
+    ]
+    assert row["key"] == "o/secret#3" and "not one of these repos" in row["why"]
+
+
 def test_the_list_reads_no_description_says_its_age_and_who_holds_each(world, monkeypatch):  # noqa: F811
     client, _, jira, _, _ = world
     held, free = jira.add_key(f"VL-{_number()}", []), f"jira:VL-{_number()}"
