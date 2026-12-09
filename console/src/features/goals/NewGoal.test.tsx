@@ -551,7 +551,9 @@ function keyed(issues: Record<string, { title: string; why?: string } | null>) {
   const extra = (url: string, init?: RequestInit) => {
     if (url.startsWith("/v1/trackers/issues/find")) {
       const keys = new URL(url, "http://x").searchParams.get("keys")!.split(",");
-      const found = keys.map((key) => {
+      const found = keys.map((sent) => {
+        // The service names an issue by its key, whether it was sent as a key or a link.
+        const key = sent.replace(/^.*\/browse\//, "").replace(/\/$/, "");
         const known = issues[key];
         const n = Number(key.replace(/\D/g, ""));
         const issue = known ? { ref: `jira:${key}`, number: n, title: known.title, labels: [], status: "To Do", repo: "", updated_at: "", held_by: null } : null;
@@ -607,6 +609,21 @@ test("a description of only keys puts the issues in the Issues field and drafts 
   // The drafted title stands: no title is written again from the drafted description.
   expect(keys.titles).toEqual([]);
   expect(created[0]).toMatchObject({ title: "Fix three bugs", refs: ["jira:VL-1", "jira:VL-2", "jira:VL-3"] });
+});
+
+test("a description of only issue links adds both issues and leaves no URL behind", async () => {
+  const keys = keyed({ "VL-1": { title: "Timer stops" }, "VL-2": { title: "Export breaks" } });
+  const created: Record<string, unknown>[] = [];
+  stub(created, [], keys.extra);
+  await toDescribe();
+  paste("https://example.atlassian.net/browse/VL-1\nhttps://example.atlassian.net/browse/VL-2/");
+
+  const field = await screen.findByTestId("description-issues");
+  await waitFor(() => expect(within(field).getByText(/Export breaks/)).toBeTruthy());
+  expect(within(field).getByText(/Timer stops/)).toBeTruthy();
+  expect(description().value).toBe("");
+  await waitFor(() => expect(keys.drafts).toHaveLength(1));
+  expect(keys.drafts[0].refs).toEqual(["jira:VL-1", "jira:VL-2"]);
 });
 
 test("a sentence with two keys keeps the sentence, and the title is written from it without them", async () => {
