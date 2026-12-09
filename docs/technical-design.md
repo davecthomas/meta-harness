@@ -1056,7 +1056,7 @@ pressed, and leaving with answers given asks first.
 3. What the goal is made of: a label with its open issues listed, issues picked by hand, or the tracker's assigned
    issues; a spec from a repo file, a tracker issue or an upload (`SpecField.tsx`); or the description. A goal can be
    set to plan only. A tracker with parents offers to create an epic for the planned issues.
-4. How it runs: the autonomy level (the user's last choice), adversarial plan review and the budget
+4. How it runs: the autonomy level (the user's last choice), adversarial plan review (the user's last choice) and the budget
    (the user's planner default). More holds priority, parallel tasks, allowed overage (10%, once there is a
    budget) and, for a spec or a description, the label for the issues it creates.
 
@@ -1222,8 +1222,9 @@ reviews in an hour (`planning_spend.runaway`). The next is refused with what to 
 
 ### Reviewing the plan
 
-A second model can review a plan before approval (`planner/plan_review.py`). By default, review is on for goals
-created at `ask` or `yolo`.
+A second model can review a plan before approval (`planner/plan_review.py`). New goal's switch starts off and then keeps each
+person's last choice in their settings (`planner.plan_review`). A request that leaves `adversarial_review` out uses
+the creator's saved choice, whatever the autonomy.
 
 - The reviewer is the first configured candidate from a different model family than the planner. With none, there is
   no review. Its instructions are the shipped, locked skill `adversarial-plan-review`, never a saved copy.

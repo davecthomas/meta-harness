@@ -45,12 +45,18 @@ ORDER = {
 ADVICE = {"path": None, "blocking": False, "body": "[check] No task tests an export end to end. Change: Add one."}
 
 
-def test_a_goal_that_asks_before_each_step_has_its_plans_reviewed_unless_it_says_otherwise(world):  # noqa: F811
+def test_a_goals_plan_review_follows_its_creators_saved_choice_never_the_autonomy(world):  # noqa: F811
     client, *_ = world
-    assert _feature(client, autonomy="ask")["adversarial_review"] is True
-    assert _feature(client)["adversarial_review"] is False
-    assert _feature(client, autonomy="ask", adversarial_review=False)["adversarial_review"] is False
-    assert _feature(client, adversarial_review=True)["adversarial_review"] is True
+    for autonomy in ("ask", "standard", "full"):
+        assert _feature(client, autonomy=autonomy)["adversarial_review"] is False
+    mine = client.get("/v1/me/settings", headers=OPERATOR).json()
+    mine["planner"].update(plan_review=True, repos=[])
+    assert client.put("/v1/me/settings", json=mine, headers=OPERATOR).status_code == 200
+    for autonomy in ("ask", "full"):
+        assert _feature(client, autonomy=autonomy)["adversarial_review"] is True
+    assert _feature(client, adversarial_review=False)["adversarial_review"] is False
+    mine["planner"]["plan_review"] = False
+    assert client.put("/v1/me/settings", json=mine, headers=OPERATOR).status_code == 200
     off = _feature(client)
     turned = client.put(f"/v1/goals/{off['id']}/plan/review-setting", json={"on": True}, headers=OPERATOR)
     assert turned.status_code == 200 and turned.json()["adversarial_review"] is True
@@ -61,6 +67,7 @@ def test_a_review_task_reads_every_other_repo_of_the_goal(world):  # noqa: F811
     goal = _feature(
         client,
         autonomy="ask",
+        adversarial_review=True,
         repos=["davecthomas/meta-harness", "davecthomas/ai-api-unified", "davecthomas/ai-api-unified-http"],
     )
     _planned(client, events, tasks, goal, [draft("store")])
@@ -104,7 +111,7 @@ def test_a_reviews_findings_are_read_from_what_the_review_tool_records():
 
 def test_a_settled_plan_is_reviewed_revised_for_what_blocks_and_looked_at_again(world):  # noqa: F811
     client, events, _, tasks = world
-    goal = _feature(client, autonomy="ask")
+    goal = _feature(client, autonomy="ask", adversarial_review=True)
     _planned(client, events, tasks, goal, [draft("store"), draft("api")])
 
     task = _review(client, tasks, events, goal)
@@ -169,7 +176,7 @@ def test_a_settled_plan_is_reviewed_revised_for_what_blocks_and_looked_at_again(
 
 def test_what_the_review_leaves_open_is_the_operators_to_fix_approve_or_dismiss(world):  # noqa: F811
     client, events, _, tasks = world
-    goal = _feature(client, autonomy="ask")
+    goal = _feature(client, autonomy="ask", adversarial_review=True)
     _planned(client, events, tasks, goal, [draft("store"), draft("api")])
     first = _review(client, tasks, events, goal)
     _ends(client, tasks, events, goal, first, {"verdict": "changes", "summary": "", "findings": [ORDER]})
@@ -228,7 +235,7 @@ def test_what_the_review_leaves_open_is_the_operators_to_fix_approve_or_dismiss(
 
 def test_the_sound_part_becomes_the_next_version_with_no_problem_open_and_no_new_review(world):  # noqa: F811
     client, events, _, tasks = world
-    goal = _feature(client, autonomy="ask")
+    goal = _feature(client, autonomy="ask", adversarial_review=True)
     _planned(client, events, tasks, goal, [draft("store"), draft("api", ("store",)), draft("docs")])
     first = _review(client, tasks, events, goal)
     risk = {"path": "store", "blocking": True, "body": "[risk] It drops a column. Change: Keep it."}
@@ -256,7 +263,7 @@ def test_the_sound_part_becomes_the_next_version_with_no_problem_open_and_no_new
 
 def test_a_review_that_ends_with_nothing_recorded_is_never_a_clean_one(world):  # noqa: F811
     client, events, _, tasks = world
-    goal = _feature(client, autonomy="ask")
+    goal = _feature(client, autonomy="ask", adversarial_review=True)
     _planned(client, events, tasks, goal, [draft("store")])
     task = _review(client, tasks, events, goal)
 
@@ -286,7 +293,7 @@ def test_a_goal_without_review_gets_none_and_one_can_still_be_asked_for(world): 
 
 def test_with_no_reviewer_of_another_family_the_plan_is_not_reviewed_and_says_what_to_do(world, monkeypatch):  # noqa: F811
     client, events, _, tasks = world
-    goal = _feature(client, autonomy="ask")
+    goal = _feature(client, autonomy="ask", adversarial_review=True)
     _planned(client, events, tasks, goal, [draft("store")])
     monkeypatch.setattr(plan_review, "reviewers", lambda: ["harness:pi-review/claude:claude-opus-5-5"])
 
@@ -304,7 +311,7 @@ def test_the_review_button_shows_the_cap_the_review_runs_under(world, monkeypatc
     if review_max:
         config["adversarial_review"] = {"max_usd": review_max}
     monkeypatch.setattr(planning, "settings", lambda: config)
-    goal = _feature(client, autonomy="ask")
+    goal = _feature(client, autonomy="ask", adversarial_review=True)
     _planned(client, events, tasks, goal, [draft("store")])
 
     shown = _plan(client, goal)["review_usd"]
@@ -351,7 +358,7 @@ def test_a_plan_is_marked_while_its_review_runs_so_nothing_asks_for_its_approval
 
 def test_cancel_ends_a_running_review_and_keeps_the_findings_it_recorded(world):  # noqa: F811
     client, events, _, tasks = world
-    goal = _feature(client, autonomy="ask")
+    goal = _feature(client, autonomy="ask", adversarial_review=True)
     _planned(client, events, tasks, goal, [draft("store"), draft("api")])
     task = _review(client, tasks, events, goal)
     events.emit(
@@ -373,7 +380,7 @@ def test_cancel_ends_a_running_review_and_keeps_the_findings_it_recorded(world):
 
 def test_cancel_with_no_running_review_returns_none_and_cancels_nothing(world):  # noqa: F811
     client, events, _, tasks = world
-    goal = _feature(client, autonomy="ask")
+    goal = _feature(client, autonomy="ask", adversarial_review=True)
     _planned(client, events, tasks, goal, [draft("store")])
     task = _review(client, tasks, events, goal)
     _ends(client, tasks, events, goal, task, {"verdict": "clean", "summary": "", "findings": []})
@@ -384,7 +391,7 @@ def test_cancel_with_no_running_review_returns_none_and_cancels_nothing(world): 
 
 def test_a_review_canceled_before_it_submitted_anything_reads_canceled_with_no_findings(world):  # noqa: F811
     client, events, _, tasks = world
-    goal = _feature(client, autonomy="ask")
+    goal = _feature(client, autonomy="ask", adversarial_review=True)
     _planned(client, events, tasks, goal, [draft("store")])
     task = _review(client, tasks, events, goal)
 
@@ -397,7 +404,7 @@ def test_a_review_canceled_before_it_submitted_anything_reads_canceled_with_no_f
 
 def test_collect_reads_a_canceled_review_with_findings_as_canceled_and_does_not_revise(world):  # noqa: F811
     client, events, _, tasks = world
-    goal = _feature(client, autonomy="ask")
+    goal = _feature(client, autonomy="ask", adversarial_review=True)
     _planned(client, events, tasks, goal, [draft("store"), draft("api")])
     task = _review(client, tasks, events, goal)
 
@@ -411,7 +418,7 @@ def test_collect_reads_a_canceled_review_with_findings_as_canceled_and_does_not_
 
 def test_approving_while_a_review_runs_cancels_it_keeps_its_findings_and_approves(world):  # noqa: F811
     client, events, _, tasks = world
-    goal = _feature(client, autonomy="ask")
+    goal = _feature(client, autonomy="ask", adversarial_review=True)
     _planned(client, events, tasks, goal, [draft("store"), draft("api")])
     task = _review(client, tasks, events, goal)
     events.emit(
@@ -431,7 +438,7 @@ def test_approving_while_a_review_runs_cancels_it_keeps_its_findings_and_approve
 
 def test_approving_goes_on_when_the_review_cannot_be_canceled(world, monkeypatch):  # noqa: F811
     client, events, _, tasks = world
-    goal = _feature(client, autonomy="ask")
+    goal = _feature(client, autonomy="ask", adversarial_review=True)
     _planned(client, events, tasks, goal, [draft("store")])
     _review(client, tasks, events, goal)
 
@@ -448,7 +455,7 @@ def test_approving_goes_on_when_the_review_cannot_be_canceled(world, monkeypatch
 
 def test_saving_an_edit_while_a_review_runs_cancels_it_and_offers_another(world):  # noqa: F811
     client, events, _, tasks = world
-    goal = _feature(client, autonomy="ask")
+    goal = _feature(client, autonomy="ask", adversarial_review=True)
     plan = _planned(client, events, tasks, goal, [draft("store"), draft("api")])["plan"]
     task = _review(client, tasks, events, goal)
 
@@ -465,7 +472,7 @@ def test_saving_an_edit_while_a_review_runs_cancels_it_and_offers_another(world)
 
 def test_planning_again_while_a_review_runs_leaves_it_running(world):  # noqa: F811
     client, events, _, tasks = world
-    goal = _feature(client, autonomy="ask")
+    goal = _feature(client, autonomy="ask", adversarial_review=True)
     _planned(client, events, tasks, goal, [draft("store")])
     task = _review(client, tasks, events, goal)
     before = tasks.tasks[task["id"]]["status"]
@@ -481,7 +488,7 @@ def test_planning_again_while_a_review_runs_leaves_it_running(world):  # noqa: F
 def test_an_approval_refused_leaves_the_running_review_alone(world):  # noqa: F811
     """A second press while an approval runs, and a plan that cannot be approved, used to end the review."""
     client, events, _, tasks = world
-    goal = _feature(client, autonomy="ask")
+    goal = _feature(client, autonomy="ask", adversarial_review=True)
     _planned(client, events, tasks, goal, [draft("store")])
     task = _review(client, tasks, events, goal)
 
@@ -511,7 +518,7 @@ def test_a_version_just_saved_asks_nothing_while_its_review_is_about_to_start(wo
     from meta_harness.planner import needs
 
     client, events, _, tasks = world
-    goal = _feature(client, autonomy="ask")
+    goal = _feature(client, autonomy="ask", adversarial_review=True)
     shown = _planned(client, events, tasks, goal, [draft("store")])
     goal = _goal(client, goal)
 
@@ -552,7 +559,7 @@ def test_an_approval_left_by_a_stopped_planner_is_let_go_when_the_planner_starts
     from fastapi.testclient import TestClient
 
     client, events, _, tasks = world
-    goal = _feature(client, autonomy="ask")
+    goal = _feature(client, autonomy="ask", adversarial_review=True)
     _planned(client, events, tasks, goal, [draft("store")])
     with db.connect(autocommit=True) as conn:
         assert plans.claim_approval(conn, goal["id"]), "the stopped planner's approval"
