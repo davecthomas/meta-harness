@@ -147,7 +147,8 @@ An API module describes each read and each send once. The store runs reads, `use
   - `goal` or `task`: the one goal or task the answer is about, when it is about one. A change that names
     another leaves it alone.
   - `row` or `rows`: that the answer is a task's or a goal's row, or a list of them (part 2).
-  - `every`: a pace, only for a read that no event describes. The description says why.
+  - `every`: a pace, only for a read that no event describes, or one that run events move about once a
+    second, such as a running task's latest step. The description says why.
 - `useData(description)` gives what `useData` gives now, with `refreshing`: true while the read runs again
   after a change. One shared component shows it on a part when it lasts over 0.3 seconds.
 - A read with a question in it (choices as a person types, similar goals) is a read like any other. Its
@@ -294,9 +295,10 @@ A task shows in the board, a goal's list, the menu and its own page. The store h
 
 ## Build order
 
-1. **Stop the repeated reads.** The goal's stream asks only for the types in `WORK_EVENTS`. A change during a
-   read makes one more read. Reads go out with `cache: "no-store"`. Paths: `console/src/features/goals`,
-   `console/src/data.ts`, `console/src/client.ts`.
+1. **Stop the repeated reads.** A run's own events on the goal's stream read nothing. A change during a read
+   makes one more read. Reads go out with `cache: "no-store"`. A need's button is busy from the press until the
+   needs have been read again. Paths: `console/src/features/goals`, `console/src/features/overview`,
+   `console/src/features/tasks`, `console/src/data.ts`, `console/src/client.ts`.
 2. **What changed, from the service** (part 4): `shown` and `changes` on the tail, and `CHANGES` for settings.
    Paths: `src/meta_harness/events`, `tests/events`.
 3. **One row builder** for a task and one for a goal (part 2). Paths: `src/meta_harness/tasks`,

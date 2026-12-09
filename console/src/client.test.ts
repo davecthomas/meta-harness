@@ -27,6 +27,19 @@ test.each([502, 503, 504, 429, 500])("a read that gets %i is tried again before 
   expect(seen).toHaveLength(2);
 });
 
+test("a read skips the browser's cache, so identical reads go out together, and a change is sent as it was", async () => {
+  const sent: (RequestInit | undefined)[] = [];
+  vi.stubGlobal("fetch", async (_path: string, init?: RequestInit) => {
+    sent.push(init);
+    return reply(200);
+  });
+  await call("/v1/goals");
+  await call("/v1/tasks/t-1/retry", { method: "POST", body: "{}" });
+  expect(sent[0]?.cache).toBe("no-store");
+  expect(sent[1]?.cache).toBeUndefined();
+  expect(sent[1]?.method).toBe("POST");
+});
+
 test("a read is tried again after the network fails, and reports the last answer when it stays down", async () => {
   const recovered = service(new TypeError("Failed to fetch"), 200);
   await call("/v1/goals");

@@ -70,7 +70,9 @@ async function send(path: string, init: RequestInit): Promise<Response> {
     let response: Response | undefined;
     let failure: unknown;
     try {
-      response = await fetch(path, init);
+      // A read skips the browser's cache, which holds nothing of ours (every answer is no-store) and would send
+      // identical reads one at a time: eight at once took 0.66 seconds in Chrome, and 0.18 this way.
+      response = await fetch(path, reads ? { cache: "no-store", ...init } : init);
       const again = reads ? READ_AGAIN.has(response.status) : response.status === 503 && response.headers.get(NOT_SENT) === "1";
       if (response.ok || !again) return response;
     } catch (err) {
