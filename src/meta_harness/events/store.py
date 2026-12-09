@@ -8,7 +8,7 @@ import json
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import Any, LiteralString, cast
 
 import jsonschema
 import psycopg
@@ -26,6 +26,14 @@ COLUMNS = (
 )
 # Filters `tail` and `read` accept, each a column.
 FILTER_COLUMNS = ("run_id", "task_id", "event_type", "source")
+# What a reader of what changed is sent of an event: where it is in the stream, its type and time, and the task
+# and the goal it is about. A run's event names its task and not the goal, so the goal is read from the task.
+# No payload, tags or actor: the reader acts on the kinds alone, so it may be told of events it could not read.
+CHANGED_COLUMNS = (
+    "position, event_id, event_type, time_utc, task_id, "
+    "COALESCE(NULLIF(tags->>'goal_id', ''), NULLIF(payload->>'goal_id', ''), "
+    "(SELECT goal_id FROM tasks.task WHERE id = events.event.task_id)) AS goal_id"
+)
 
 
 class RejectedEvent(errors.YoursToFix, ValueError):
@@ -136,13 +144,20 @@ def append(conn: psycopg.Connection, events: list[NewEvent]) -> list[int]:
     return positions
 
 
-def _where(filters: dict[str, str]) -> tuple[str, list[Any]]:
-    """A filter value with commas matches any of its parts, so one tail can follow many tasks."""
-    clauses, params = [], []
-    # A console user reads the events of their own goals only (owners.py).
-    if mine := owners.event_clause():
+def _where(filters: dict[str, str], changed: bool = False) -> tuple[str, list[Any]]:
+    """A filter value with commas matches any of its parts, so one tail can follow many tasks. changed: only the
+    events that change something a page shows, for a reader that is sent no payload."""
+    clauses: list[str] = []
+    params: list[Any] = []
+    # A console user reads the events of their own goals only (owners.py). One that is sent no payload is also
+    # told of a change to their own account, and of a change every console shows.
+    told = (types.naming(*types.OWN), types.naming(*types.EVERYONES)) if changed else ((), ())
+    if mine := owners.event_clause(*told):
         clauses.append(mine[0])
         params += mine[1]
+    if changed:
+        clauses.append("event_type = ANY(%s)")
+        params.append(types.naming())
     for column, value in filters.items():
         if column == "goal_id":
             # An event is a goal's when its tags or its payload name the goal, or it is about one of the goal's
@@ -169,6 +184,21 @@ def _where(filters: dict[str, str]) -> tuple[str, list[Any]]:
             clauses.append(f"{column} = %s")
             params.append(value)
     return ("".join(f" AND {c}" for c in clauses), params)
+
+
+def changed(conn: psycopg.Connection, filters: dict[str, str], from_position: int, limit: int) -> list[dict[str, Any]]:
+    """What changed after from_position, in position order: each event that changes something a page shows, as
+    its position, type, time, task and goal, with `changes`, the kinds its type names (types.CHANGES). It carries
+    nothing else of the event, so a console user is told of every change their pages show, whoever made it."""
+    where, params = _where(filters, changed=True)
+    # Fixed text: _where builds its clauses from fixed text and the columns FILTER_COLUMNS allows.
+    query = cast(
+        LiteralString,
+        f"SELECT {CHANGED_COLUMNS} FROM events.event WHERE position > %s{where} ORDER BY position LIMIT %s",
+    )
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(query, [from_position, *params, limit])
+        return [{**_jsonable(row), "changes": list(types.CHANGES[row["event_type"]])} for row in cur.fetchall()]
 
 
 def read(

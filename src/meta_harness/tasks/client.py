@@ -57,6 +57,10 @@ class TaskClient:
         body = {"max_usd": max_usd} | ({"complexity": complexity} if complexity else {})
         return self._call("POST", f"/v1/tasks/{task_id}/retry", actor=actor, json=body)
 
+    def reopen(self, task_id: str, task: dict) -> dict:
+        """Put a closed task back in the queue from its issue's current text. The task keeps its id and ref."""
+        return self._call("POST", f"/v1/tasks/{task_id}/reopen", json=task)
+
     def merge(self, task_id: str, actor: str | None = None) -> dict:
         """Ask for a ready or review_unresolved task's pull request to be merged, as an operator's Merge does."""
         return self._call("POST", f"/v1/tasks/{task_id}/merge", actor=actor)

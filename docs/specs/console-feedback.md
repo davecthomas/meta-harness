@@ -163,7 +163,11 @@ What the store does:
 - A touched read on screen is read again. One on no screen is dropped, and read when a part next shows it.
 - A change heard during a read makes one more read when that one ends.
 - A tab out of view notes its changes and reads them when it is looked at.
-- A failed read keeps what was shown and gives the reason, as now.
+- A failed read keeps what was shown and gives the reason, as now. While a part shows it, it is read again 30
+  seconds later, since no change may come to read it sooner.
+- An answer with no list where a list belongs fails the read the same way: the read's shape says so
+  (`listed`).
+- One path is read with one shape. Two members that read one path become one.
 - Reads go out with `cache: "no-store"`, so Chrome sends them together.
 
 ### 2. A task and a goal are each one row
@@ -171,7 +175,10 @@ What the store does:
 A task shows in the board, a goal's list, the menu and its own page. The store holds it once.
 
 - A list's description gives the kind of its rows and `holds(row)`: whether a row belongs in the list. One
-  function builds the query and `holds` from the same parameters.
+  function builds the query and `holds` from the same parameters. A list filtered by what only the service
+  knows (whose move a task is, a search) gives no `holds`: it shows its rows' news, gains none, and is read
+  again on any change of its kind.
+- Rows that arrive in a list are no news of one row: a list never makes another list read again.
 - When a row arrives, the store puts it in every list that has it. A list it no longer belongs in drops it. A
   list it now belongs in, and lacks, is read again: the order and the page are the service's.
 - A row arrives in a send's answer, in a read of the row alone, or in a list.
@@ -182,6 +189,8 @@ A task shows in the board, a goal's list, the menu and its own page. The store h
   the part that lists them.
 - On the service, one function builds a task's row and one a goal's. The list and the single route both serve
   it. What only the task's or goal's own page shows is read apart from the row.
+- A person's send on a task answers with the task's row. A send on a goal answers with what the send did, and
+  names `goal` in its `changes`: the goal's row is then read once.
 
 ### 3. A send is described once and run one way
 
@@ -203,19 +212,26 @@ A task shows in the board, a goal's list, the menu and its own page. The store h
 
 ### 4. One stream, and the service says what changed
 
-- `/v1/events/tail` takes `shown=true`: only events whose type changes something a page shows. Each line then
-  carries `changes`, the kinds from `CHANGES`. This is the served line, and no event's schema changes.
+- `/v1/events/tail` takes `shown=true`: only events whose type changes something a page shows. A line is the
+  event's `position`, `event_id`, `event_type`, `time_utc`, `task_id` and `goal_id`, with `changes`, the kinds
+  from `CHANGES`. `goal_id` is the event's own, or its task's. A line carries no payload, tags or actor. This is
+  the served line, and no event's schema changes.
+- The kinds are `task`, `issue`, `goal`, `plan`, `needs`, `spend`, `report`, `repo`, `account`, `config`,
+  `outside`, `users` and `health` (`CHANGED`).
 - `changes.ts` opens that one stream while a person is signed in. For each event it tells the store the kinds,
   with the event's task and goal. Events that arrive together are told together.
 - The goal's stream goes. A run event that changes nothing reads nothing.
 - `WORK_EVENTS` and the test that holds it equal to `CHANGES` go. The console keeps no list of event types.
-- `CHANGES` covers everything a page shows, settings included. Each event type that now gives no kind is looked
-  at again: `config_changed`, `kill_switch_changed`, `github_connected`, `health_problem_changed`,
-  `outside_observed`, `shipped_version`, `goal_titled`. A send that changes what a page shows emits an event that
-  says so, so another tab hears it.
-- An event reaches each console whose pages show what it changes. The row rules for events are checked for each
-  new kind.
-- When a stream opens after one ended, the store reads again everything on screen, once.
+- `CHANGES` covers everything a page shows, settings included. A type names a kind when a route a page reads
+  answers differently once the event is recorded. A type names none when it is read only as a line of a task's
+  run log, when its only effect on a page is the answer to the request that sent it, or when it is a cost counted
+  at the next harvest. A send that changes what a page shows emits an event that says so, so another tab hears
+  it.
+- An event reaches each console whose pages show what it changes. An event of a goal or a task reaches whoever
+  may see that goal or task (`owners.event_clause`). A person's own account events reach that person (`OWN`).
+  Configuration and outside-system events reach every console (`EVERYONES`): the line carries no payload, so
+  nothing is told but that they changed. `users` and `health` events reach admins.
+- When a stream opens, the store reads again everything on screen, once: it may have missed what changed before.
 - While the stream is down the store reads everything on screen on one pace, and the console's frame says its
   updates run late. No page has a clock of its own for this.
 - `GOAL_CHANGED`, `WORK_CHANGED`, `PLAN_CHANGED`, `goalChanged`, `workChanged` and `reloadNeeds` go as their
@@ -279,7 +295,8 @@ A task shows in the board, a goal's list, the menu and its own page. The store h
 ### Performance
 
 - Count reads before and after each part, from the edge's log, and put both numbers in the pull request.
-- A change to one task costs one read of one row, 0.016 seconds at the service.
+- A change to one task costs one read of one row: about 0.02 seconds at the service, 0.012 for the task and
+  0.008 for its run times, each measured alone.
 - No part reads a list to learn one row.
 - An answer that holds the new state is shown. It is never read again to confirm it.
 - A read sends nothing the page does not show: open goals without ended ones, a page of a long list.
