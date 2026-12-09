@@ -148,6 +148,31 @@ def test_tail_keeps_going_across_an_event_service_restart(run_id):
     producer.close()
 
 
+def test_a_stream_asked_for_what_changed_sends_only_that_and_one_not_asked_is_as_before(run_id):
+    """`shown=true` on the tail: the events that change something a page shows, each with its kinds."""
+    with _Server() as server:
+        told: list[dict] = []
+        every: list[str] = []
+
+        def follow(into: list, pick, **asked: str) -> None:
+            for event in EventClient(server.url).tail(run_id=run_id, **asked):
+                into.append(pick(event))
+
+        threading.Thread(target=follow, args=(told, lambda e: e), kwargs={"shown": "true"}, daemon=True).start()
+        threading.Thread(target=follow, args=(every, lambda e: e["event_type"]), daemon=True).start()
+        time.sleep(0.5)
+        producer = EventClient(server.url, source="test")
+        producer.emit("debug_ping", {"n": 1}, run_id=run_id)
+        producer.emit("kill_switch_changed", {"engaged": True, "reason": "a test"}, run_id=run_id)
+        producer.emit("tool_call", {}, run_id=run_id)
+        assert producer.flush(10)
+        _wait_for(lambda: len(every) == 3 and len(told) == 1)
+        producer.close()
+    assert every == ["debug_ping", "kill_switch_changed", "tool_call"]
+    assert told[0]["event_type"] == "kill_switch_changed" and told[0]["changes"] == ["config"]
+    assert "payload" not in told[0] and "payload" in store.COLUMNS
+
+
 # Helpers
 
 

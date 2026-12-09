@@ -2942,9 +2942,15 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
 - **Choices:** if a service can list valid values, offer that list and refuse unknown names. Mark saved values that no
   longer match. If the list can't be read, say why and allow typing.
 - **Updates:** use the shared signals, so every part that shows the work changes together (`goals/goalSync.ts`).
-  Each event type declares in code what it changes: a task, an issue, a goal, the plan, the needs, or nothing
-  (`events/types.py` `CHANGES`). `WORK_EVENTS` is every type that declares something, and
-  `tests/events/test_changes.py` fails the two when they differ. A run's own events (`RUN_EVENTS`: a turn, a model
+  Each event type declares in code what it changes of what a page shows, as kinds (`events/types.py` `CHANGES`,
+  the kinds in `CHANGED`): a task, an issue, a goal, the plan, the needs, spend, a report, a repo, an account, the
+  configuration, an outside system, the users, System health, or nothing. A type names a kind when a route a page
+  reads answers differently once the event is recorded. `GET /v1/events/tail?shown=true` sends only the events
+  that change something. Each line is the event's position, type, time, task and goal with `changes`, and it
+  carries no payload, so a console can be told of a change it may not read. A person's own account events reach
+  that person, and configuration and outside-system events reach every console (`OWN`, `EVERYONES`,
+  `owners.event_clause`). Every other event reaches whoever could already read it. The console's `WORK_EVENTS`
+  holds only types that change something, and `tests/events/test_changes.py` fails one that does not. A run's own events (`RUN_EVENTS`: a turn, a model
   call, a tool call) set off no read on a goal's page, which opens one stream, the goal's. A change heard while a read is in flight is followed by one
   more read, since the first may hold the old state (`data.ts`). Reads skip the browser's cache, which would send
   identical ones one at a time (`client.ts`). A standing older than its task's last status change

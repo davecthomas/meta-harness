@@ -3,7 +3,8 @@
     POST /v1/events               append a batch; 422 names a rejected event, which the producer must not retry
     GET  /v1/events               read events after from_position, filtered, paged
     GET  /v1/events/tail          the same filter as a live stream of server-sent events, resumable
-                                  from any position with from_position or Last-Event-ID
+                                  from any position with from_position or Last-Event-ID. With shown=true,
+                                  only what changed something a page shows, each with the kinds it changed
     GET  /health
 
 After an append commits, Postgres NOTIFY wakes every tail handler, which fetches
@@ -186,10 +187,13 @@ def create_app(database_url: str | None = None, service_keys: dict[str, str] | N
         source: str | None = None,
         goal_id: str | None = None,
         from_position: int = 0,
+        shown: bool = False,
         who: str = Depends(service),
     ) -> StreamingResponse:
         """goal_id: only a goal's events, or several goals' with commas. from_position below 0 starts at the
-        newest event, for a page that wants what happens from now on."""
+        newest event, for a page that wants what happens from now on. shown: only the events that change
+        something a page shows, each as its position, type, time, task and goal with `changes`, the kinds it
+        changed (store.changed)."""
         last_event_id = request.headers.get("last-event-id")
         cursor = int(last_event_id) if last_event_id and last_event_id.isdigit() else from_position
         if cursor < 0:
@@ -199,7 +203,7 @@ def create_app(database_url: str | None = None, service_keys: dict[str, str] | N
         return StreamingResponse(
             # The stream outlives this handler: it is told who it reads for, and does not rely on the request's
             # own context still holding.
-            _tail(app, request, filters, cursor, owners.asking(), owners.asking_admin()),
+            _tail(app, request, filters, cursor, owners.asking(), owners.asking_admin(), shown),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache"},
         )
@@ -208,14 +212,21 @@ def create_app(database_url: str | None = None, service_keys: dict[str, str] | N
 
 
 async def _tail(
-    app: FastAPI, request: Request, filters: dict[str, str], cursor: int, user: str | None = None, admin: bool = False
+    app: FastAPI,
+    request: Request,
+    filters: dict[str, str],
+    cursor: int,
+    user: str | None = None,
+    admin: bool = False,
+    shown: bool = False,
 ):
     """Server-sent events: each event once, in position order, then new ones as they commit. user: the console
-    user the stream is for, who gets the events of their own goals; None for a service's own."""
+    user the stream is for, who gets the events of their own goals; None for a service's own. shown: what
+    changed, in place of the events themselves."""
 
     def fetch(after: int, limit: int) -> list[dict[str, Any]]:
         with work.current().seen_by(user, admin).run(), app.state.pool.connection() as conn:
-            return store.read(conn, filters, after, limit)
+            return (store.changed if shown else store.read)(conn, filters, after, limit)
 
     sent: dict[str, int] = {}
     floor = cursor
