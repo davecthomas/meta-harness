@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Alert, Anchor, Button, Center, Group, Loader, MultiSelect, NativeSelect, Paper, SegmentedControl, SimpleGrid, Stack, Table, Text, TextInput } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
-import { IconTrendingDown, IconTrendingUp } from "@tabler/icons-react";
+import { IconArrowRight, IconTrendingDown, IconTrendingUp } from "@tabler/icons-react";
 import { api, type CostFilter, type Costs } from "../../api";
 import { SimilarShown } from "./SimilarShown";
 import { DataTable, Empty, ErrorAlert, FoldSection, PageHeader, when, usePageTitle } from "../../components/ui";
@@ -34,6 +34,8 @@ const BUCKETS = [{ value: "day", label: "Daily" }, { value: "week", label: "Week
 // has its own breakdowns and filters, since a model, a goal or a kind of run means nothing for the cloud bill,
 // and a billed service nothing for model calls. Each category's costs are the source of that name.
 export type Category = "all" | "ai" | "cloud";
+// Each filter's width: room for its name or a value, so several sit in one row.
+const FILTER_WIDTH = 132;
 const DEFAULT_CATEGORY: Category = "ai";
 const SOURCE_OF: Record<Category, string | null> = { all: null, ai: "model", cloud: "cloud" };
 const CATEGORIES: { value: Category; label: string }[] = [
@@ -235,11 +237,12 @@ export function CostExplorer({ fixed, between, beside, after }: { fixed?: "ai" |
           This page shows what the model calls cost for the goals you created. An admin sees every goal&apos;s cost.
         </Alert>
       )}
-      <Paper p="md" mb="lg" withBorder>
-        <Stack gap="sm">
-          <Group gap="md" align="flex-end" wrap="wrap">
+      <Paper p="sm" mb="lg" withBorder>
+        <Stack gap="xs">
+          <Group gap="xs" align="flex-end" wrap="wrap">
             {!fixed && (
               <SegmentedControl
+                size="xs"
                 aria-label="Cost category"
                 value={category}
                 onChange={(v) => set({ category: v === DEFAULT_CATEGORY ? null : v, by: null, ...Object.fromEntries(FILTER_NAMES.map((name) => [name, null])) })}
@@ -247,28 +250,33 @@ export function CostExplorer({ fixed, between, beside, after }: { fixed?: "ai" |
               />
             )}
             <SideScroll chosen={range}>
-              <SegmentedControl aria-label="Range" value={range} onChange={(v) => set({ range: v, ...(v === "custom" ? span : { from: null, to: null }) })} data={RANGES} />
+              <SegmentedControl size="xs" aria-label="Range" value={range} onChange={(v) => set({ range: v, ...(v === "custom" ? span : { from: null, to: null }) })} data={RANGES} />
             </SideScroll>
             {beside?.(span, own)}
             {custom && (
               <>
-                <TextInput type="date" label="From" value={span.from} max={span.to} onChange={(e) => set({ from: e.currentTarget.value })} />
-                <TextInput type="date" label="To" value={span.to} min={span.from} onChange={(e) => set({ to: e.currentTarget.value })} />
+                <TextInput size="xs" type="date" aria-label="From" value={span.from} max={span.to} onChange={(e) => set({ from: e.currentTarget.value })} />
+                <TextInput size="xs" type="date" aria-label="To" value={span.to} min={span.from} onChange={(e) => set({ to: e.currentTarget.value })} />
               </>
             )}
-            <SegmentedControl aria-label="Show costs per day, week or month" value={bucket} onChange={(v) => set({ bucket: v })} data={BUCKETS} />
+            <SegmentedControl size="xs" aria-label="Show costs per day, week or month" value={bucket} onChange={(v) => set({ bucket: v })} data={BUCKETS} />
           </Group>
-          <Group gap="md" align="flex-end" wrap="wrap">
+          {/* Each filter says its name inside its field until a value is picked, so no row of labels takes room. */}
+          <Group gap="xs" align="center" wrap="wrap">
             {breakdowns.length > 1 ? (
-              <NativeSelect label="Break down by" data={breakdowns} value={by} onChange={(e) => set({ by: e.currentTarget.value })} />
+              <NativeSelect
+                size="xs"
+                w={phone ? "100%" : FILTER_WIDTH}
+                aria-label="Break down by"
+                data={breakdowns.map((b) => ({ value: b.value, label: `By ${b.label.toLowerCase()}` }))}
+                value={by}
+                onChange={(e) => set({ by: e.currentTarget.value })}
+              />
             ) : (
-              <Stack gap={4}>
-                <Text size="sm" fw={500}>Broken down by</Text>
-                <Text size="sm" c="dimmed" h={36} style={{ display: "flex", alignItems: "center" }}>{breakdown.label}</Text>
-              </Stack>
+              <Text size="xs" c="dimmed">By {breakdown.label.toLowerCase()}</Text>
             )}
             {costs && phone && shown.length > 0 && (
-              <Button variant="default" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((o) => !o)}>
+              <Button size="xs" variant="default" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((o) => !o)}>
                 Filters{setCount > 0 ? ` (${setCount})` : ""}
               </Button>
             )}
@@ -277,10 +285,11 @@ export function CostExplorer({ fixed, between, beside, after }: { fixed?: "ai" |
                 .map((f) => (
                   <MultiSelect
                     key={f.name}
-                    label={f.label}
-                    placeholder="All"
+                    size="xs"
+                    aria-label={f.label}
+                    placeholder={f.label}
                     clearable
-                    w={phone ? "100%" : 190}
+                    w={phone ? "100%" : FILTER_WIDTH}
                     data={[...new Set([...(costs.choices[f.name] ?? []), ...(filters[f.name] ?? "").split(",").filter(Boolean)])].map((value) => ({
                       value,
                       label:
@@ -317,7 +326,12 @@ export function CostExplorer({ fixed, between, beside, after }: { fixed?: "ai" |
             <StatTile
               label="Total"
               value={usd(costs.total)}
-              note={`${costs.from} to ${costs.to}`}
+              note={
+                <>
+                  <Rate value={costs.rates?.total} per={per} />
+                  <span style={{ display: "block" }}>{`${costs.from} to ${costs.to}`}</span>
+                </>
+              }
               info="Everything spent in these days, in the category and filters chosen above."
             />
             <StatTile
@@ -329,11 +343,21 @@ export function CostExplorer({ fixed, between, beside, after }: { fixed?: "ai" |
                   ? "The tasks' pull requests cannot be read now"
                   : costs.delivered === 0
                     ? "No task with costs in these days has a merged pull request"
-                    : `${costs.delivered} ${costs.delivered === 1 ? "task" : "tasks"} merged`
+                    : (
+                      <>
+                        <Rate value={costs.rates?.per_delivered} per={per} />
+                        <span style={{ display: "block" }}>{`${costs.delivered} ${costs.delivered === 1 ? "task" : "tasks"} merged`}</span>
+                      </>
+                    )
               }
-              info="The total divided by the tasks that spent in these days and whose pull request merged. The total includes failed and stopped work."
+              info="The total divided by the tasks that spent in these days and whose pull request merged. The total includes failed and stopped work. The arrow follows the line that best fits each day's cost per merged task."
             />
-            <StatTile label="Daily average" value={usd(costs.daily_average)} info="The total divided by the number of days." />
+            <StatTile
+              label="Daily average"
+              value={usd(costs.daily_average)}
+              note={<Rate value={costs.rates?.daily_average} per={per} />}
+              info="The total divided by the number of days. The arrow says how fast it moves at the trend."
+            />
             <StatTile
               label={`Change from the ${spanDays(costs)} days before`}
               value={costs.change_percent === null ? "–" : `${costs.change_percent > 0 ? "+" : ""}${costs.change_percent}%`}
@@ -349,15 +373,8 @@ export function CostExplorer({ fixed, between, beside, after }: { fixed?: "ai" |
               label="Per month at this trend"
               value={costs.projected_month === null ? "–" : usd(costs.projected_month)}
               explains={!trend}
-              note={
-                trend ? (
-                  <Group gap={4} component="span">
-                    {trend.slope >= 0 ? <IconTrendingUp size={14} /> : <IconTrendingDown size={14} />}
-                    {trend.slope >= 0 ? "Rising" : "Falling"} {usd(Math.abs(trend.slope))} per {per}
-                  </Group>
-                ) : `Needs at least two ${per}s to show a trend`
-              }
-              info="The trend line's last value, as an amount per day, times 30. The trend line is the straight line that fits the chart's totals best."
+              note={trend ? <Rate value={costs.rates?.projected_month} per={per} /> : `Needs at least two ${per}s to show a trend`}
+              info="The trend line's last value, as an amount per day, times 30. The trend line is the straight line that fits the chart's totals best. The arrow says how fast this figure moves at the trend."
             />
           </StatGrid>
 
@@ -448,5 +465,22 @@ export function CostExplorer({ fixed, between, beside, after }: { fixed?: "ai" |
       )}
       {after?.(span, own, category)}
     </>
+  );
+}
+
+// Where a figure is heading: an arrow and how fast it moves per bucket (the server's rates). A rising cost is red and
+// a falling one green; less than half a cent either way is flat.
+export function Rate({ value, per }: { value: number | null | undefined; per: string }) {
+  if (value === null || value === undefined) return null;
+  const flat = Math.abs(value) < 0.005;
+  const heading = flat ? "flat" : value > 0 ? "rising" : "falling";
+  const Icon = flat ? IconArrowRight : value > 0 ? IconTrendingUp : IconTrendingDown;
+  return (
+    <Group gap={4} component="span" wrap="nowrap" data-rate={heading}>
+      <Text span c={flat ? "dimmed" : value > 0 ? "red" : "teal"} style={{ display: "inline-flex" }} aria-hidden>
+        <Icon size={16} stroke={2.25} />
+      </Text>
+      {flat ? "Flat" : `${value > 0 ? "Rising" : "Falling"} ${usd(Math.abs(value))} per ${per}`}
+    </Group>
   );
 }

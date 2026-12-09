@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from meta_harness.config import kinds
 from meta_harness.config import store as config_store
-from meta_harness.planner import plan_review, store, yolo
+from meta_harness.planner import store, yolo
 from meta_harness.planner.service import create_app
 
 from .test_planner import OPERATOR, REPO, Events, FakeTasks, FakeTracker, _label, _no_title, migrated, registry  # noqa: F401
@@ -163,11 +163,6 @@ def test_the_sysadmin_offers_every_level_but_yolo_until_the_task_policy_names_th
         assert any(
             "autonomy_modes must be a list" in r for r in kinds.check_task_policy({**policy, "autonomy_modes": bad})
         )
-
-
-def test_a_yolo_goals_plan_is_reviewed_unless_its_creator_says_otherwise():
-    assert plan_review.default_for("yolo") and plan_review.default_for("ask")
-    assert not plan_review.default_for("full") and not plan_review.default_for(None)
 
 
 @db_test

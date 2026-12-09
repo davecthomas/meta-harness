@@ -70,13 +70,6 @@ def set_enabled(goal_id: str, on: bool) -> None:
         conn.execute("UPDATE planner.goal SET adversarial_review = %s, updated_at = now() WHERE id = %s", (on, goal_id))
 
 
-def default_for(autonomy: str | None) -> bool:
-    """Whether a new goal's plans are reviewed when its creator did not say: yes for a goal that asks before
-    each step, whose operator chose care over speed, and for a yolo goal, whose plan nobody reads before it is
-    approved. A review costs a planning run or two and some minutes."""
-    return autonomy in ("ask", "yolo")
-
-
 def engine_of(candidate: str) -> str:
     """A candidate's model family: the engine in harness:<profile>/<engine>:<model>."""
     return str(candidate).partition("/")[2].partition(":")[0]

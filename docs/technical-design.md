@@ -1056,7 +1056,7 @@ pressed, and leaving with answers given asks first.
 3. What the goal is made of: a label with its open issues listed, issues picked by hand, or the tracker's assigned
    issues; a spec from a repo file, a tracker issue or an upload (`SpecField.tsx`); or the description. A goal can be
    set to plan only. A tracker with parents offers to create an epic for the planned issues.
-4. How it runs: the autonomy level (the user's last choice), adversarial plan review and the budget
+4. How it runs: the autonomy level (the user's last choice), adversarial plan review (the user's last choice) and the budget
    (the user's planner default). More holds priority, parallel tasks, allowed overage (10%, once there is a
    budget) and, for a spec or a description, the label for the issues it creates.
 
@@ -1222,8 +1222,9 @@ reviews in an hour (`planning_spend.runaway`). The next is refused with what to 
 
 ### Reviewing the plan
 
-A second model can review a plan before approval (`planner/plan_review.py`). By default, review is on for goals
-created at `ask` or `yolo`.
+A second model can review a plan before approval (`planner/plan_review.py`). New goal's switch starts off and then keeps each
+person's last choice in their settings (`planner.plan_review`). A request that leaves `adversarial_review` out uses
+the creator's saved choice, whatever the autonomy.
 
 - The reviewer is the first configured candidate from a different model family than the planner. With none, there is
   no review. Its instructions are the shipped, locked skill `adversarial-plan-review`, never a saved copy.
@@ -2801,6 +2802,14 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   alone, since the cloud bill names no task. Every figure on the cost pages has an "i" that says what it means, and
   each section folds away under its title, which the browser keeps per page. A section marked `folded` starts folded
   until the person opens it.
+- **Where each cost figure is heading:** each dollar figure on the cost pages has an arrow and the rate it moves at
+  per bucket, red when rising and green when falling (`rates` on `GET /v1/costs`, `series.rates`). The rates come
+  from the trend line through the buckets' totals. The total moves by the slope times the buckets, as the range slides
+  on by one; the daily average moves by that over the days; the month at the trend moves by the slope times 30 over
+  the bucket's days. The cost per delivered task moves at the slope through each bucket's cost per merged task, over
+  the buckets with one. Under half a cent either way reads Flat.
+- **Cost chart views:** the cost chart opens as stacked areas, and the buttons under it switch to stacked bars or a
+  table; the browser keeps the pick. The filters name themselves inside their fields, which leaves out a row of labels.
 - **VM size changes:** both cost charts draw a line at each change of the VM's size, labeled with the new size
   ("e2-highmem-16, 12 slots"); hovering or focusing the line shows the change. `costs.machine_size` holds each size
   and when it took effect (`costs/machine.py`). A resize stops and starts the VM, so as the planner starts it reads

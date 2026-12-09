@@ -6,7 +6,7 @@ import type { Costs } from "../../api";
 import { theme } from "../../theme";
 import { axisTicks, bucketLabel, seriesColor } from "./CostChart";
 import { composition } from "./GoalCosts";
-import { CostExplorer, PerformancePage, costLabel, rangeDays } from "./PerformancePage";
+import { CostExplorer, PerformancePage, Rate, costLabel, rangeDays } from "./PerformancePage";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -17,6 +17,7 @@ const COSTS: Costs = {
   totals: [0, 7.45, 1.26],
   trend: { slope: 0.63, start: 2.27, end: 3.53 },
   total: 8.71, daily_average: 2.9033, previous_total: 4, change_percent: 117.8, projected_month: 105.9, delivered: 1, per_delivered: 8.71,
+  rates: { total: 1.89, daily_average: 0.63, projected_month: 18.9, per_delivered: -0.4 },
   top_tasks: [{ task_id: "t-1", title: "Fix it", usd: 3.25 }],
   labels: {}, choices: { source: ["cloud", "model"], kind: ["planning", "review", "task"], goal: ["g-a"], repo: ["o/r"], model: ["claude-opus-5-5", "claude-sonnet-5"] },
   sources: {
@@ -103,7 +104,13 @@ test("an admin sees the AI costs' totals, the chart with its trend, where the mo
   expect(stats.textContent).toContain("+117.8%");
   expect(stats.textContent).toContain("$4.00 in the 3 days before");
   expect(stats.textContent).toContain("$105.90");
+  // Each dollar figure says which way it is heading and how fast.
+  expect(stats.textContent).toContain("Rising $1.89 per day");
   expect(stats.textContent).toContain("Rising $0.63 per day");
+  expect(stats.textContent).toContain("Rising $18.90 per day");
+  expect(stats.textContent).toContain("Falling $0.40 per day");
+  expect(stats.querySelectorAll('[data-rate="rising"]').length).toBe(3);
+  expect(stats.querySelectorAll('[data-rate="falling"]').length).toBe(1);
   // Performance is the AI costs: the cloud bill is on the sysadmin's Costs page.
   expect(asked[0]).toMatch(/^\/v1\/costs\?from=\d{4}-\d\d-\d\d&to=\d{4}-\d\d-\d\d&bucket=day&group_by=model&source=model$/);
   // With no range in the address, the page shows the last 7 days.
@@ -111,9 +118,20 @@ test("an admin sees the AI costs' totals, the chart with its trend, where the mo
   expect((Date.parse(to) - Date.parse(from)) / 86_400_000).toBe(6);
   expect(screen.getByRole("radio", { name: "7 days" }).getAttribute("aria-checked") ?? (screen.getByRole("radio", { name: "7 days" }) as HTMLInputElement).checked.toString()).toBe("true");
 
+  // The chart opens as stacked areas, a band per series; Bars draws a segment per series in each day, and Table
+  // the numbers. The browser keeps the pick.
   const chart = screen.getByTestId("cost-chart");
-  expect(chart.querySelectorAll("path[data-series]").length).toBe(3);
+  expect(chart.getAttribute("data-view")).toBe("area");
+  expect(chart.querySelectorAll("path[data-series]").length).toBe(2);
   expect(screen.getByTestId("trend-line")).toBeTruthy();
+  fireEvent.click(screen.getByRole("radio", { name: "Bars" }));
+  expect(screen.getByTestId("cost-chart").getAttribute("data-view")).toBe("bar");
+  expect(screen.getByTestId("cost-chart").querySelectorAll("path[data-series]").length).toBe(3);
+  fireEvent.click(screen.getByRole("radio", { name: "Table" }));
+  expect(screen.queryByTestId("cost-chart")).toBeNull();
+  expect(screen.getByTestId("chart-table").textContent).toContain("Total");
+  expect(window.localStorage.getItem("mh:cost-chart-view")).toBe("table");
+  fireEvent.click(screen.getByRole("radio", { name: "Area" }));
   expect(screen.getByTestId("cost-legend").textContent).toBe("AICloudTrend");
   const breakdown = screen.getByTestId("cost-breakdown").textContent ?? "";
   expect(breakdown).toContain("AI$4.51 52%");
@@ -126,7 +144,7 @@ test("an admin sees the AI costs' totals, the chart with its trend, where the mo
   expect(screen.queryByTestId("own-scope")).toBeNull();
 
   // Hovering a bucket lists every series in it.
-  fireEvent.pointerEnter(chart.querySelectorAll("rect")[1]);
+  fireEvent.pointerEnter(screen.getByTestId("cost-chart").querySelectorAll("rect")[1]);
   const tip = await screen.findByRole("tooltip");
   expect(tip.textContent).toContain("Nov 10");
   expect(tip.textContent).toContain("$7.45Total");
@@ -141,10 +159,10 @@ test("Performance has AI's breakdowns and filters, and no switch to the cloud bi
   expect(asked[0]).toContain("goal=g-a");
   expect(asked[0]).toContain("source=model");
   const breakdowns = [...(screen.getByLabelText("Break down by") as HTMLSelectElement).options].map((o) => o.textContent);
-  expect(breakdowns).toEqual(["Model", "Run type", "Goal", "Repository", "User", "Label", "Pull request outcome"]);
+  expect(breakdowns).toEqual(["By model", "By run type", "By goal", "By repository", "By user", "By label", "By pull request outcome"]);
   expect(screen.queryByText("Kind of work")).toBeNull();
   // A filter with a value stays, so it can be cleared, though it has one choice.
-  expect(screen.getAllByText("Goal").some((e) => e.tagName === "LABEL")).toBe(true);
+  expect(screen.getAllByLabelText("Goal").some((e) => e.tagName === "INPUT")).toBe(true);
 
   expect(screen.queryByRole("radio", { name: "Cloud" })).toBeNull();
   expect(screen.queryByRole("radio", { name: "All costs" })).toBeNull();
@@ -183,8 +201,8 @@ test("AI costs are filtered and broken down by the issue's label and by what bec
   expect(asked[0]).toContain("outcome=merged%2Cclosed");
   expect(breakdown.textContent).toContain("Merged$3.25");
   expect(breakdown.textContent).toContain("Closed without merging$1.25");
-  expect(screen.getAllByText("Label").some((e) => e.tagName === "LABEL")).toBe(true);
-  expect(screen.getAllByText("Pull request").some((e) => e.tagName === "LABEL")).toBe(true);
+  expect(screen.getAllByLabelText("Label").some((e) => e.tagName === "INPUT")).toBe(true);
+  expect(screen.getAllByLabelText("Pull request").some((e) => e.tagName === "INPUT")).toBe(true);
   expect(costLabel("", { labels: {}, group_by: "label" })).toBe("No label");
   expect(costLabel("none", { labels: {}, group_by: "outcome" })).toBe("No pull request");
 
@@ -321,4 +339,12 @@ test("a cloud bill read before, whose last read failed, keeps its numbers", asyn
   showCloud({ configured: true, harvested_at: "2026-11-23T10:00:00Z", error: "the billing query did not finish in time", note: "The Google Cloud bill, by service." }, 8.71);
   expect(await screen.findByTestId("cost-stats")).toBeTruthy();
   expect(screen.queryByTestId("cost-unread")).toBeNull();
+});
+
+test("a rate under half a cent either way reads flat, and no rate draws nothing", () => {
+  const drawn = (value: number | null) =>
+    render(<MantineProvider theme={theme}><Rate value={value} per="week" /></MantineProvider>).container.querySelector("[data-rate]")?.textContent ?? "";
+  expect(drawn(0.004)).toBe("Flat");
+  expect(drawn(-2.5)).toBe("Falling $2.50 per week");
+  expect(drawn(null)).toBe("");
 });

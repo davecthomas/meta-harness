@@ -429,13 +429,17 @@ def register(
             spent = [known[t] for t in store.values(conn, "task", filters) if t in known] if known else []
             # The cost source and kind leave the tasks counted alone: the cloud bill names no task, and a day's
             # cloud cost still went to the tasks delivered that day.
-            in_view = store.tasks(conn, first, last, {k: v for k, v in filters.items() if k not in ("source", "kind")})
+            task_filters = {k: v for k, v in filters.items() if k not in ("source", "kind")}
+            in_view = store.tasks(conn, first, last, task_filters)
+            task_days = store.by_day(conn, first, last, "task", task_filters) if known else []
             described = sources(conn) if is_admin else {"model": sources(conn)["model"]}
             marks = machine.marks(conn, first, last)
         # Within the source and operator in view, never narrowed by their own filter, as the others are.
         choices["label"] = sorted({name for fact in spent for name in fact.get("labels") or []})
         choices["outcome"] = [o for o in OUTCOMES if any(fact.get("outcome") == o for fact in spent)]
-        delivered = sum(1 for task_id in in_view if (known.get(task_id) or {}).get("outcome") == "merged")
+        merged = {task_id for task_id, fact in known.items() if fact.get("outcome") == "merged"}
+        delivered = sum(1 for task_id in in_view if task_id in merged)
+        by_bucket = series.delivered_by_bucket(task_days, merged, first, last, bucket)
         labels: dict[str, str] = {}
         for key in (
             {s["key"] for s in built["series"]} | set(choices["goal"]) if group_by == "goal" else set(choices["goal"])
@@ -469,6 +473,8 @@ def register(
             # outcomes could not be read, or none merged.
             "delivered": delivered if known else None,
             "per_delivered": round(total / delivered, 2) if known and delivered else None,
+            # How fast each figure above moves per bucket at the trend, positive when it rises (series.rates).
+            "rates": series.rates(built["totals"], by_bucket, days, bucket),
             "top_tasks": top_tasks,
             "labels": labels,
             "choices": choices,

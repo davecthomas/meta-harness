@@ -1,13 +1,16 @@
 import { useState } from "react";
+import { SegmentedControl } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
-import { ChartTable } from "../../components/ChartTable";
+import { NumbersTable } from "../../components/ChartTable";
 import type { Costs } from "./api";
 import { SizeMarks, markPlace } from "./SizeMarks";
 
-// Cost over time: one stacked column per bucket, a segment per series, and the trend line through the totals.
-// One axis. Thin columns with a gap in the surface color between segments, rounded at the top; a recessive
-// grid; a tooltip for the hovered bucket that lists every series. The legend and the breakdown list beside the
-// chart carry the same figures as text, so nothing is read from color alone.
+// Cost over time, as stacked areas (the default), stacked columns or a table, picked by the buttons under it; the
+// browser keeps the pick. Areas: a band per series, stacked, with a line in the surface color along each band's top.
+// Columns: one per bucket, a segment per series, a gap in the surface color between segments, rounded at the top.
+// Either way one axis, the trend line through the totals, a recessive grid, and a tooltip for the hovered bucket
+// that lists every series. The legend and the breakdown list beside the chart carry the same figures as text, so
+// nothing is read from color alone. One bucket has no area to draw, so it shows as a column.
 
 // What is folded together has no identity: a neutral. The series colors are the console's palette (styles.css).
 export const OTHER_COLOR = "var(--mantine-color-gray-5)";
@@ -39,14 +42,32 @@ export function bucketLabel(iso: string, bucket: string): string {
 }
 
 const HEIGHT = 300;
+type View = "area" | "bar" | "table";
+const VIEWS: { value: View; label: string }[] = [
+  { value: "area", label: "Area" },
+  { value: "bar", label: "Bars" },
+  { value: "table", label: "Table" },
+];
+const VIEW_KEY = "mh:cost-chart-view";
+
+function keptView(): View {
+  const kept = window.localStorage.getItem(VIEW_KEY);
+  return VIEWS.some((v) => v.value === kept) ? (kept as View) : "area";
+}
 const PAD = { top: 12, right: 12, bottom: 28, left: 52 };
 const GAP = 2;
 
 export function CostChart({ costs, order, label }: { costs: Costs; order: string[]; label: (key: string) => string }) {
   const { ref, width: measured } = useElementSize();
   const [hover, setHover] = useState<number | null>(null);
+  const [view, setView] = useState<View>(keptView);
+  const pick = (next: string) => {
+    window.localStorage.setItem(VIEW_KEY, next);
+    setView(next as View);
+  };
   const width = measured || 800;
   const n = costs.buckets.length;
+  const areas = view === "area" && n > 1;
   const plotW = Math.max(width - PAD.left - PAD.right, 10);
   const plotH = HEIGHT - PAD.top - PAD.bottom;
   const peak = Math.max(...costs.totals, costs.trend ? Math.max(costs.trend.start, costs.trend.end) : 0, 0);
@@ -63,9 +84,33 @@ export function CostChart({ costs, order, label }: { costs: Costs; order: string
 
   const lastAt = n - 1;
   const latest = n === 0 ? "" : `, latest ${costs.bucket} ${bucketLabel(costs.buckets[lastAt], costs.bucket)} ${usd(costs.totals[lastAt])}`;
+  // Each series' stacked edges at every bucket: where its band starts and ends, the first series at the bottom.
+  const stacked = costs.series.map(() => ({ low: [] as number[], high: [] as number[] }));
+  costs.buckets.forEach((_, i) => {
+    let base = 0;
+    costs.series.forEach((s, at) => {
+      stacked[at].low.push(base);
+      base += Math.max(s.usd[i], 0);
+      stacked[at].high.push(base);
+    });
+  });
+  const edge = (values: number[]) => values.map((v, i) => `${x(i)},${y(v)}`);
+  const views = (
+    <SegmentedControl size="xs" mt="xs" aria-label="Show the costs as" value={view} onChange={pick} data={VIEWS} data-testid="cost-chart-view" />
+  );
+  const columns = [costs.bucket === "month" ? "Month" : costs.bucket === "week" ? "Week from" : "Day", ...costs.series.map((s) => label(s.key)), "Total"];
+  const rowsOf = costs.buckets.map((b, i) => [bucketLabel(b, costs.bucket), ...costs.series.map((s) => usd(s.usd[i])), usd(costs.totals[i])]);
+  if (view === "table") {
+    return (
+      <div>
+        <NumbersTable caption={`Cost per ${costs.bucket} from ${costs.from} to ${costs.to}`} columns={columns} rows={rowsOf} />
+        {views}
+      </div>
+    );
+  }
   return (
     <div>
-    <div ref={ref} style={{ position: "relative" }} data-testid="cost-chart">
+    <div ref={ref} style={{ position: "relative" }} data-testid="cost-chart" data-view={areas ? "area" : "bar"}>
       <svg width={width} height={HEIGHT} role="img" aria-label={`Cost per ${costs.bucket} from ${costs.from} to ${costs.to}, ${usd(costs.total)} in all${latest}`}>
         {ticks.map((t) => (
           <g key={t}>
@@ -75,11 +120,26 @@ export function CostChart({ costs, order, label }: { costs: Costs; order: string
             </text>
           </g>
         ))}
+        {areas &&
+          costs.series.map((s, at) => (
+            <g key={s.key}>
+              <path
+                d={`M${edge(stacked[at].high).join(" L")} L${edge(stacked[at].low).reverse().join(" L")} Z`}
+                fill={seriesColor(s.key, order)}
+                data-series={s.key}
+              />
+              {/* A line in the surface color along the band's top, so neighboring bands stay apart. */}
+              <polyline points={edge(stacked[at].high).join(" ")} fill="none" stroke="var(--mantine-color-body)" strokeWidth={1.5} strokeLinejoin="round" />
+            </g>
+          ))}
+        {areas && hover !== null && (
+          <line x1={x(hover)} x2={x(hover)} y1={PAD.top} y2={PAD.top + plotH} stroke="var(--mantine-color-text)" strokeWidth={1} opacity={0.6} />
+        )}
         {costs.buckets.map((b, i) => {
           let base = 0;
-          const shown = costs.series.filter((s) => s.usd[i] > 0);
+          const shown = areas ? [] : costs.series.filter((s) => s.usd[i] > 0);
           return (
-            <g key={b} opacity={hover === null || hover === i ? 1 : 0.55}>
+            <g key={b} opacity={areas || hover === null || hover === i ? 1 : 0.55}>
               {shown.map((s, at) => {
                 const from = y(base);
                 base += s.usd[i];
@@ -176,11 +236,7 @@ export function CostChart({ costs, order, label }: { costs: Costs; order: string
         </div>
       )}
     </div>
-    <ChartTable
-      caption={`Cost per ${costs.bucket} from ${costs.from} to ${costs.to}`}
-      columns={[costs.bucket === "month" ? "Month" : costs.bucket === "week" ? "Week from" : "Day", ...costs.series.map((s) => label(s.key)), "Total"]}
-      rows={costs.buckets.map((b, i) => [bucketLabel(b, costs.bucket), ...costs.series.map((s) => usd(s.usd[i])), usd(costs.totals[i])])}
-    />
+    {views}
     </div>
   );
 }

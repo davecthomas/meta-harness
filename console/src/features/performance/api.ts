@@ -21,6 +21,8 @@ export interface Costs {
   // outcomes cannot be read, and per_delivered null when none merged.
   delivered: number | null;
   per_delivered: number | null;
+  // How fast each figure moves per bucket at the trend, positive when it rises; null with too little to fit a line.
+  rates?: { total: number | null; daily_average: number | null; projected_month: number | null; per_delivered: number | null };
   top_tasks: { task_id: string; title: string | null; usd: number }[];
   // Names for keys that are ids, such as a goal's title.
   labels: Record<string, string>;
