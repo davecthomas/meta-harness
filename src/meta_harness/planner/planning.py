@@ -32,6 +32,7 @@ from meta_harness.planner import (
     draft_sizes,
     epics,
     filings,
+    goal_changes,
     follow_on,
     planning_spend,
     plans,
@@ -199,12 +200,13 @@ def prompt(
     issues: list[Issue] | None = None,
     spec: dict[str, Any] | None = None,
     stuck: list[tuple[str, str, str]] | None = None,
+    changes: list[dict[str, Any]] | None = None,
     earlier: prompts.Prompt | None = None,
 ) -> str:
     """What the planning task is asked (config/prompts/plan-goal.txt): the goal, its repos, the specification it
     was created with if it has one, the issues it already has, and the rules for the plan. A replan adds the
     operator's note and the plan it replaces."""
-    return filled(settings(), config_store.budget_policy(), goal, note, previous, issues, spec, stuck, earlier)
+    return filled(settings(), config_store.budget_policy(), goal, note, previous, issues, spec, stuck, changes, earlier)
 
 
 def filled(
@@ -216,10 +218,15 @@ def filled(
     issues: list[Issue] | None = None,
     spec: dict[str, Any] | None = None,
     stuck: list[tuple[str, str, str]] | None = None,
+    changes: list[dict[str, Any]] | None = None,
     earlier: prompts.Prompt | None = None,
 ) -> str:
-    """The planning prompt for a planning configuration and a budget policy (prompt)."""
+    """The planning prompt for a planning configuration and a budget policy (prompt). changes: the goal's
+    changes, oldest first, which every run keeps."""
     after = ""
+    if changes:
+        listed = "\n".join(f"- {c['text']} (asked by {c['by']}, {c['at']})" for c in changes)
+        after += "\n\n" + prompts.render("plan-goal-changes", changes=listed).text
     if earlier:
         after += "\n\n" + earlier.text
     if note:
@@ -303,7 +310,8 @@ def questions(budget_policy: str) -> str:
 
 def draft_heading(draft: dict[str, Any]) -> str:
     """A plan's task as a heading line, as a revising run and the plan's reviewer read it: its draft_id, repo,
-    title and what it waits for (config/prompts/plan-goal-draft.txt)."""
+    title and what it waits for (config/prompts/plan-goal-draft.txt). A draft with a `state` (not started,
+    running or done) has it at the end of the line."""
     waits = (
         prompts.render("plan-goal-waits", refs=", ".join(draft["depends_on"])).text if draft.get("depends_on") else ""
     )
@@ -312,8 +320,25 @@ def draft_heading(draft: dict[str, Any]) -> str:
         draft_id=draft["draft_id"],
         repo=draft["repo"],
         title=task_text(draft["title"]),
-        waits=f" {waits}" if waits else "",
+        waits=(f" {waits}" if waits else "") + (f" [{draft['state']}]" if draft.get("state") else ""),
     ).text
+
+
+def with_states(goal_id: str, latest: dict[str, Any]) -> list[dict[str, Any]]:
+    """The plan's drafts, each marked not started, running or done, for a run that revises the plan: a task a
+    run is on is not to be rewritten under it. A draft with no issue, or an issue no task has taken, is not
+    started; one whose issue is closed is done."""
+    with db.session(autocommit=True) as conn:
+        links = {link["ref"]: link for link in store.links(conn, goal_id)}
+    marked = []
+    for draft in latest["drafts"]:
+        link = links.get((latest.get("created") or {}).get(draft["draft_id"]))
+        if link is None or not link.get("task_id"):
+            state = "not started"
+        else:
+            state = "running" if link["state"] == "open" else "done"
+        marked.append({**draft, "state": state})
+    return marked
 
 
 def revising(previous: list[dict[str, Any]]) -> str:
@@ -395,7 +420,12 @@ async def start(
             return plans.latest(conn, goal["id"])
 
     latest = await asyncio.to_thread(previous)
-    before = latest["drafts"] if revised(latest) else None
+    before = (
+        await asyncio.to_thread(with_states, goal["id"], latest)
+        if latest is not None and latest.get("drafts")
+        else None
+    )
+    changes = await asyncio.to_thread(goal_changes.changes_of, goal["id"])
     number = (latest["version"] if latest else 0) + 1
     try:
         task = await asyncio.to_thread(
@@ -414,6 +444,7 @@ async def start(
                 issues,
                 await asyncio.to_thread(specs.of, goal["id"]),
                 await asyncio.to_thread(stuck_causes.recent, list(goal["repos"])),
+                changes,
                 await asyncio.to_thread(follow_on.block, goal, tasks, events),
             ),
             acceptance_checks=[],
@@ -433,7 +464,7 @@ async def start(
                 goal["id"],
                 task["id"],
                 [plans.clean_issue(vars(i)) for i in issues or []],
-                base_version=latest["version"] if before else None,
+                base_version=latest["version"] if before and revised(latest) else None,
             )
 
     if record:
@@ -605,6 +636,7 @@ async def _collect(
         with db.session(autocommit=True) as conn:
             if plans.from_task(conn, goal["id"], task_id):
                 return None
+            taken = goal_changes.pending(conn, goal["id"])
             plan = plans.save(
                 conn,
                 goal["id"],
@@ -613,6 +645,7 @@ async def _collect(
                 "planned",
                 "planner",
                 task_id=task_id,
+                note=goal_changes.note_of(taken),
                 items=items,
                 summary=summary,
                 gaps=gaps,
@@ -621,6 +654,7 @@ async def _collect(
                 stopped_at=stopped,
                 invalid_facts=invalid_facts,
             )
+            goal_changes.mark(conn, goal["id"], taken, plan["version"])
             plans.set_plan_task(conn, goal["id"], None)
             return plan
 
