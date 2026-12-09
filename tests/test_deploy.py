@@ -113,6 +113,33 @@ def test_every_postgres_image_is_pinned_to_one_multi_platform_digest():
     assert len({match["digest"] for _, match in refs}) == 1, [match[0] for _, match in refs]
 
 
+def test_every_shell_script_a_workflow_or_the_vm_runs_parses():
+    """A quote left open in one step stopped every deploy until it was fixed, and only a run on main found it.
+    Each workflow step that runs in bash, and each shell script in the repo, must parse."""
+    import yaml
+
+    scripts = {}
+    for workflow in sorted(WORKFLOWS.glob("*.yml")):
+        found = yaml.safe_load(workflow.read_text())
+        for name, job in (found.get("jobs") or {}).items():
+            for at, step in enumerate(job.get("steps") or []):
+                shell = step.get("shell") or job.get("defaults", {}).get("run", {}).get("shell") or "bash"
+                if "run" in step and shell.split()[0] == "bash":
+                    # An expression is filled in before bash reads the step, so it stands for a plain word here.
+                    run = re.sub(r"\$\{\{.*?\}\}", "X", step["run"], flags=re.S)
+                    scripts[f"{workflow.name} {name} {step.get('name', at)}"] = run
+    files = subprocess.run(["git", "ls-files", "*.sh"], cwd=ROOT, capture_output=True, text=True, check=True)
+    for path in files.stdout.split():
+        scripts[path] = (ROOT / path).read_text()
+    assert len(scripts) > 50, "the workflows were not read"
+    broken = {}
+    for where, script in scripts.items():
+        checked = subprocess.run(["bash", "-n"], input=script, capture_output=True, text=True)
+        if checked.returncode:
+            broken[where] = checked.stderr.strip()
+    assert broken == {}
+
+
 def test_the_deploy_workflow_waits_for_every_check_main_runs():
     """A renamed CI job would leave the deploy waiting for a check that never comes."""
     jobs = set()
