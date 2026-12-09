@@ -75,3 +75,14 @@ def test_at_yolo_the_plan_without_the_change_is_never_approved(world, monkeypatc
     after = client.get(f"/v1/goals/{goal['id']}", headers={"Authorization": "Bearer op-key"}).json()
     assert after["status"] == "planning" and after["plan_task_id"]
     assert "plan_approved" not in events.types()
+
+
+def test_a_change_to_a_paused_drafting_goal_starts_no_run_when_the_plan_is_saved(world):
+    client, events, tasks = world
+    goal = _feature(client)
+    assert client.post(f"/v1/goals/{goal['id']}/pause", headers={"Authorization": "Bearer op-key"}).status_code == 200
+    _ask(client, goal["id"], "Also export to CSV.")
+
+    _planned(client, events, tasks, goal, [draft("api")])
+
+    assert len(_plans(tasks, goal["id"])) == 1

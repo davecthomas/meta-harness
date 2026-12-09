@@ -33,6 +33,7 @@ from meta_harness.planner import (
     epics,
     filings,
     goal_changes,
+    goal_moves,
     follow_on,
     planning_spend,
     plans,
@@ -720,7 +721,10 @@ async def _collect(
 async def revise_for_waiting(goal: dict, plan: dict, tasks: TaskClient, events: Events, issues_of: Any) -> bool:
     """Starts one revising run for the changes saved while the run that wrote `plan` drafted. Its note holds every
     one, oldest first. It starts before any review or approval, at every autonomy level, since the goal then
-    waits on a planning task. Returns whether a run started. A change saved while that run drafts waits again."""
+    waits on a planning task. Returns whether a run started. A change saved while that run drafts waits again. A paused goal gets no run unless it only planned, as in goal_changes_apply: no task of a paused
+    goal starts."""
+    if goal.get("status") == "paused" and not goal_moves.planned_only(goal):
+        return False
     waiting = [c for c in await asyncio.to_thread(goal_changes.changes_of, goal["id"]) if c.get("plan_version") is None]
     if not waiting:
         return False
