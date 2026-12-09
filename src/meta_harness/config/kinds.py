@@ -356,8 +356,13 @@ def remedy_tries(document: dict[str, Any], name: str) -> int:
     return found if isinstance(found, int) and not isinstance(found, bool) else REMEDY_TRIES[name]
 
 
-def check_task_policy(document: dict[str, Any], others: dict[str, dict[str, Any]] | None = None) -> list[str]:
-    """Problems with a task policy. Reviewer pairs are checked against the profiles when others holds them."""
+def check_task_policy(
+    document: dict[str, Any], others: dict[str, dict[str, Any]] | None = None, *, fits_vm: bool = True
+) -> list[str]:
+    """Problems with a task policy. Reviewer pairs are checked against the profiles when others holds them.
+
+    fits_vm False leaves out whether max_parallel and system_parallel fit the VM: a save refuses a policy the VM
+    cannot hold, but one saved before the VM shrank runs at the room the VM has (store.max_parallel)."""
     reasons = []
     parallel = document.get("max_parallel")
     # Checked only when saved: a policy from before the setting has room for what it can hold (system_parallel).
@@ -372,7 +377,7 @@ def check_task_policy(document: dict[str, Any], others: dict[str, dict[str, Any]
         reasons.append("max_parallel must be a positive whole number: the most tasks that run at once")
     else:
         try:
-            ceiling = sandbox_ceiling()
+            ceiling = sandbox_ceiling() if fits_vm else None
         except ConfigError as err:
             ceiling = None
             reasons += err.reasons

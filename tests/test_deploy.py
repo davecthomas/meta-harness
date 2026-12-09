@@ -263,35 +263,24 @@ def test_the_platform_stack_lets_the_deploy_account_apply_it():
         assert f'"{role}"' in platform, role
 
 
-# Memory in GB of the machine types the deployment's VM may be. A type not listed fails the check below,
-# so a new one is added here with its memory.
-MACHINE_MEMORY_GB = {"e2-standard-8": 32, "e2-standard-16": 64, "e2-standard-32": 128, "n2-standard-48": 192}
-# What the VM keeps for Postgres, Temporal, Redis, the HTTP Gateway, the egress proxy and the services.
-CONTROL_PLANE_GB = 16
-
-
-def test_the_vm_holds_every_sandbox_the_running_limit_allows():
-    """MH_MAX_SANDBOXES runs and a deploy's smoke task, which runs whatever else is running, each a sandbox at the
-    largest profile's memory cap and its own database, plus the control plane, fit the VM, so raising the limit,
-    a profile's memory or the database's without a bigger VM fails here, not on the VM."""
-    from meta_harness.run_service import sandbox
-
+def test_the_vm_works_out_its_run_slots_from_its_own_memory():
+    """The machine type in variables.tf is the one edit a resize needs: boot writes MH_MAX_SANDBOXES from
+    capacity.py's rule, and no file names a count of runs that would go stale when the machine changes."""
+    boot = (ROOT / "deploy" / "vm" / "boot.sh").read_text()
+    assert 'slots=$(sudo -u mh python3 -I "$MH/src/meta_harness/capacity.py")' in boot
+    assert 'echo "MH_MAX_SANDBOXES=$slots"' in boot
+    assert not re.search(r"MH_MAX_SANDBOXES=\d", boot), "boot works the count out, it does not write one down"
     variables = (ROOT / "deploy" / "terraform" / "release" / "variables.tf").read_text()
-    machine = re.search(r'variable "machine_type" \{.*?default\s*=\s*"([^"]+)"', variables, re.S)[1]
-    running = int(re.search(r'echo "MH_MAX_SANDBOXES=(\d+)"', (ROOT / "deploy" / "vm" / "boot.sh").read_text())[1])
-    profiles = json.loads((ROOT / "config" / "harness_profiles.json").read_text())["profiles"].values()
-    largest = max(p.get("resources", {}).get("memory_gb", 4) for p in profiles)
+    comment = re.search(r'variable "machine_type" \{(.*?)default', variables, re.S)[1]
+    assert "capacity.py" in comment and not re.search(r"\b\d+ runs\b", comment)
 
-    assert machine in MACHINE_MEMORY_GB, f"add {machine}'s memory to MACHINE_MEMORY_GB"
-    database = int(sandbox.DATABASE_MEMORY.removesuffix("g"))
-    with_smoke = running + 1
-    assert with_smoke * (largest + database) + CONTROL_PLANE_GB <= MACHINE_MEMORY_GB[machine], (machine, running)
-    assert machine == "n2-standard-48", "the VM holds 14 tasks and smoke (docs/technical-design.md, Capacity)"
-    assert running == 14, "the deployment runs 12 users' tasks and 2 system health tasks at once (2026-12-04)"
-    policy = json.loads((ROOT / "config" / "task_policy.json").read_text())
-    assert policy["max_parallel"] + policy["system_parallel"] <= running, (
-        "the shipped task policy runs no more tasks, users' and system health's together, than the VM holds"
-    )
+
+def test_capacity_runs_on_the_systems_python_alone():
+    """Boot runs capacity.py with the system's Python before any release is installed, so it imports nothing
+    outside the standard library."""
+    source = (ROOT / "src" / "meta_harness" / "capacity.py").read_text()
+    imported = set(re.findall(r"^(?:from|import) (\w+)", source, re.M))
+    assert imported <= {"__future__", "json", "math", "sys", "pathlib", "typing"}, imported
 
 
 def test_terraform_init_is_tried_again_after_a_passing_storage_error():

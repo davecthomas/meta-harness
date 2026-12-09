@@ -18,15 +18,13 @@ variable "edge_image" {
 }
 
 variable "machine_type" {
-  # 48 vCPU and 192 GB: room for 14 runs and a deploy's smoke task, each a sandbox at its profile's cap of 6 GB
-  # and the run's own Postgres at 2 GB (sandbox.DATABASE_MEMORY), 120 GB at most, and 16 GB for Postgres,
-  # Temporal, Redis, the HTTP Gateway, the egress proxy and the services. MH_MAX_SANDBOXES (deploy/vm/boot.sh)
-  # is 14: the task policy's max_parallel 12 and the 2 slots kept for system health (system_parallel).
-  # A run's vCPU are a cap, not a reservation, and an agent spends most of a run waiting on its model, so the
-  # runs share 48 vCPU and slow down, not fail, when several test at once. Raised from e2-standard-32 for the
-  # task slots kept for system health (docs/technical-design.md, 2026-12-04). tests/test_deploy.py checks
-  # this sum. A change here stops the VM, changes it and starts it again (allow_stopping_for_update). The deploy
-  # first waits up to the longest profile's minutes plus ten for running tasks to end, then stops the rest.
+  # The VM's size, and the only edit a resize needs: at boot the VM works out how many runs it holds from its own
+  # memory (src/meta_harness/capacity.py) and the scheduler admits no more. A run's vCPU are a cap, not a
+  # reservation, and an agent spends most of a run waiting on its model, so runs share the vCPU and slow down,
+  # not fail, when several test at once. Lowered from n2-standard-48 on 2026-12-08: in the week before, no run
+  # went in 143 of 168 hours and the most at once was 8. A change here stops the VM, changes it and starts it
+  # again (allow_stopping_for_update). The deploy first waits up to the longest profile's minutes plus ten for
+  # running tasks to end, then stops the rest.
   type    = string
-  default = "n2-standard-48"
+  default = "e2-highmem-16"
 }

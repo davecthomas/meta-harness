@@ -2189,10 +2189,13 @@ who must act on each task, and acts when its rules allow. Stopped work always ha
   (`admission.fair_order`), so one user's queue of twenty does not delay another's one. Both lanes share the path
   locks. A task whose goal cannot be read waits (`goal_unread`), and a running one counts against both lanes. No
   task but smoke starts while both lanes' slots together are in use.
-- **The VM's ceiling:** `max_parallel`, and with it a saved `system_parallel`, above `MH_MAX_SANDBOXES` (14 in
-  production) is refused at save, and stops the scheduler from starting or fails its pass. A policy saved before
-  `system_parallel` existed gets 2 slots, or the room `max_parallel` leaves under the ceiling, never below 0. Fewer
-  than 2 is a setting that fell back (`fallback.py`), listed in what needs the operator.
+- **The VM's ceiling:** `MH_MAX_SANDBOXES`, which the VM works out at each boot from its own memory
+  (`capacity.py`). It keeps 16 GB for the services. Each run takes its sandbox, at the largest profile's memory cap,
+  and its own Postgres, and one run more is left for a deploy's smoke task. So the machine type is the one edit a
+  resize needs. A save refuses a `max_parallel`, or one with `system_parallel`, above the ceiling. A policy the VM
+  outgrew runs at the room the VM has beside `system_parallel`, and what needs the operator lists it until it fits.
+  A policy saved before `system_parallel` existed gets 2 slots, or the room `max_parallel` leaves under the ceiling,
+  never below 0. Fewer than 2 is a setting that fell back (`fallback.py`), listed in what needs the operator.
 - **Goal:** it must be active, except for a planning goal's planning task. It can have its own `max_parallel`.
 - **Budget:** goal spending plus reserved budget must be below any blocking line.
 - **Dependencies:** a task stays `blocked` until they close.

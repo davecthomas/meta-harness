@@ -1,0 +1,50 @@
+"""The rule that works out how many runs a machine holds (src/meta_harness/capacity.py)."""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+from meta_harness import capacity
+from meta_harness.run_service import sandbox
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_a_machine_holds_what_its_memory_leaves_after_the_services_less_one_for_smoke():
+    # A 128 GB machine reports a little less in MemTotal: 16 for the services, then 13 runs at 6 GB and 2 GB,
+    # one of them smoke.
+    assert capacity.slots(125.3, 6) == 12
+    # The n2-standard-48 it replaced reports about 188 GiB.
+    assert capacity.slots(188.0, 6) == 20
+    assert capacity.slots(16, 6) == 0
+    assert capacity.slots(8, 6) == 0
+
+
+def test_the_rule_takes_the_largest_profile_cap_and_the_sandboxes_own_limits():
+    profiles = {"lean": {"resources": {"memory_gb": 6}}, "plain": {}, "big": {"resources": {"memory_gb": 10}}}
+    assert capacity.largest_sandbox_gb(profiles) == 10
+    assert capacity.largest_sandbox_gb({"plain": {}}) == capacity.SANDBOX_GB
+    assert sandbox.DATABASE_MEMORY == f"{capacity.DATABASE_GB}g"
+    assert sandbox.Resources().memory_gb == capacity.SANDBOX_GB
+
+
+def test_the_machines_memory_is_read_from_memtotal():
+    meminfo = "MemTotal:       131386028 kB\nMemFree:        1000 kB\n"
+    assert round(capacity.machine_gib(meminfo), 1) == 125.3
+
+
+def test_run_as_a_script_it_prints_this_machines_slots():
+    """boot.sh runs it this way, with the system's Python, isolated from the folder it sits in."""
+    printed = subprocess.run(
+        [sys.executable, "-I", str(ROOT / "src" / "meta_harness" / "capacity.py")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if not Path("/proc/meminfo").exists():
+        assert printed.returncode != 0
+        return
+    profiles = json.loads((ROOT / "config" / "harness_profiles.json").read_text())["profiles"]
+    memory = capacity.machine_gib(Path("/proc/meminfo").read_text())
+    assert printed.stdout.strip() == str(capacity.slots(memory, capacity.largest_sandbox_gb(profiles)))
