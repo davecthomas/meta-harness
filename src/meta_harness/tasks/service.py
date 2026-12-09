@@ -393,9 +393,8 @@ def create_app(
             conn.execute("SELECT 1")
         return {"status": "ok"}
 
-    @app.post("/v1/tasks", status_code=201)
-    def submit(body: TaskIn, response: Response, who: Caller = Depends(caller)) -> dict:
-        within_ceiling(body.max_usd)
+    def check_repos(body: TaskIn) -> None:
+        """Refuse a local repo or read that is not approved, and a read that has no checkout folder of its own."""
         # The run service clones and pushes to a local repo on its host, so only a vouched-for path is taken. A
         # repo the task reads is cloned the same way, under the same rules.
         for name in [body.repo, *body.reads]:
@@ -411,6 +410,11 @@ def create_app(
                 )
             if (other := where.setdefault(name.lower(), read)) != read:
                 raise errors.YoursToFix(f"{other} and {read} would be read in the same folder: name one of them")
+
+    @app.post("/v1/tasks", status_code=201)
+    def submit(body: TaskIn, response: Response, who: Caller = Depends(caller)) -> dict:
+        within_ceiling(body.max_usd)
+        check_repos(body)
         if not who.service:
             # A caller's key is not the planner's. It names a repo only from the registry, the deployment's own
             # list of where it works, and it puts no task into a goal: a goal's budget and limits are its own.
@@ -469,6 +473,17 @@ def create_app(
         else:
             response.status_code = 200
         return task
+
+    @app.post("/v1/tasks/{task_id}/reopen")
+    def reopen(task_id: str, body: TaskIn, who: Caller = Depends(service_only)) -> dict:
+        """Put a closed task back in the queue from its issue's current text, as the planner does when a watched
+        issue is opened again. The task keeps its id and external ref. 409 for a task that is not closed."""
+        within_ceiling(body.max_usd)
+        check_repos(body)
+        with app.state.pool.connection() as conn:
+            task, previous = store.reopen(conn, task_id, store.NewTask(**body.model_dump()), who.actor)
+        emit_status(task, previous, who.actor)
+        return row(task)
 
     def rows(conn: psycopg.Connection, tasks: list[dict]) -> list[dict]:
         """Each task as every page shows it, from its stored row. The list and the task's own read both serve
