@@ -161,19 +161,22 @@ def _column(row: dict, *others: dict, needs: tuple = ()) -> str:
     return _place([row, *others], needs=needs)[row["ref"]]["column"]
 
 
-def test_a_task_still_running_after_its_merge_stays_running_until_it_ends_and_then_counts_as_done():
+def test_a_merged_task_is_in_review_until_it_ends_and_then_counts_as_done():
+    """2026-12-09 a task whose pull request merged showed under Running while the merge commit's checks ran. A task
+    with a pull request, open or merged, is in review until it ends; a fix round for failed checks too."""
     for state in ("open", "closed"):
-        assert _column(_merged(state=state)) == "running"
+        assert _column(_merged(state=state)) == "review"
         assert _column(_merged(state=state, task_status="closed")) == "done"
     failed = {"head_sha": "a", "state": "failed", "failed": ["deploy"]}
-    assert _column(_merged(checks=failed)) == "running"
+    assert _column(_merged(checks=failed)) == "review"
     assert _column(_merged(task_status="failed", checks=failed)) == "stopped"
-    assert _column(_merged(task_status="taken_over")) == "running"
+    assert _column(_merged(task_status="taken_over")) == "review"
+    assert _place([_merged()])["github:o/r#1"]["says"] == "Merged: waiting for the checks on the default branch"
     assert _column(_merged(task_status="review_unresolved")) == "stopped"
 
 
 def test_a_merged_issue_is_in_needs_attention_only_when_the_list_of_needs_asks():
-    assert _column(_merged(task_waiting_on="budget")) == "running"
+    assert _column(_merged(task_waiting_on="budget")) == "review"
     need = {"ref": "", "task_id": "t-1", "action": "raise_budget", "asks": "Raise the budget"}
     assert _column(_merged(task_waiting_on="budget"), needs=(need,)) == "attention"
 
@@ -189,7 +192,7 @@ def test_an_issue_with_no_task_is_done_when_closed_or_merged_and_a_hand_merge_af
 
 def test_a_split_issue_is_not_done_while_one_of_its_parts_still_works_after_its_merge():
     split = {"split_into": ["github:o/r#11", "github:o/r#12"], "was_split": True, "replaced": True}
-    assert _column(_row(**split), _merged(11), _merged(12, task_status="closed")) == "running"
+    assert _column(_row(**split), _merged(11), _merged(12, task_status="closed")) == "review"
     assert _column(_row(**split), _merged(11, task_status="closed"), _merged(12, task_status="closed")) == "done"
 
 
@@ -214,11 +217,15 @@ def _closed(n: int) -> dict:
 
 
 def test_an_open_split_issue_stands_where_its_parts_do_and_runs_only_while_a_part_runs():
-    """2026-12-05 a paused goal showed split issues under Running whose parts only waited: nothing ran."""
+    """2026-12-05 a paused goal showed split issues under Running whose parts only waited: nothing ran. 2026-12-09
+    one whose part was in review showed as Running and Working."""
     assert _column(_split(1, 11, 12), _part(11, None), _part(12, "queued")) == "queued"
     assert _column(_split(1, 11, 12), _part(11, "running"), _part(12, "queued")) == "running"
     opened = _part(11, "queued", pr_url=PR, pr_state="open")
-    assert _column(_split(1, 11, 12), opened, _part(12, "queued")) == "running"
+    assert _column(_split(1, 11, 12), opened, _part(12, "queued")) == "review"
+    reviewed = _part(11, "running", pr_url=PR, pr_state="open")
+    assert _column(_split(1, 11, 12), reviewed, _part(12, "queued")) == "review"
+    assert _column(_split(1, 11, 12), reviewed, _part(12, "running")) == "running"
     assert _column(_split(1, 11, 12), _closed(11), _part(12, "queued")) == "queued"
     assert _column(_split(1, 11, 12), _part(11, "failed"), _part(12, "queued")) == "stopped"
     assert _column(_split(1, 11, 12), _part(11, "failed"), _part(12, "running")) == "running"

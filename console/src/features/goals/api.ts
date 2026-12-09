@@ -294,6 +294,7 @@ export interface IssueProgress {
   // what removing it does, whether a set-aside issue offers its button and what it says, and where work found already done is.
   column?: BoardColumn;
   says?: string;
+  // A model works on its task now (shown.working): its run, a review or a fix round, in Running or In review.
   at_work?: boolean;
   split_in_place?: boolean;
   // For a split issue whose part needs a person: that part's ref, whose need its card offers.

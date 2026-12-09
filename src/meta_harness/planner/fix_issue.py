@@ -27,6 +27,7 @@ writes the issue clears it. A draft the model cannot give answers 502, and nothi
 Environment: GATEWAY_URL and GATEWAY_API_KEY, the HTTP Gateway the meta-harness calls.
 """
 
+from meta_harness import shown
 from meta_harness import inbound
 import asyncio
 import json
@@ -61,8 +62,6 @@ HEADINGS = {
     "paths": ("Paths", "More paths"),
     "testable_outcome": ("Outcome", "Outcome"),
 }
-# A task in one of these has ended; any other status means its run has the issue's text already.
-TASK_ENDED = ("closed", "failed", "canceled")
 MAX_CHECKS = 10
 MAX_PATHS = 20
 # The most paths of the goal's other issues shown to the model.
@@ -317,7 +316,7 @@ def register(
             if err.status == 404:
                 return None
             raise errors.OutsideError(f"could not read task {task_id}: {err}. Try again") from err
-        if task.get("status") in TASK_ENDED:
+        if task.get("status") in shown.OVER:
             return None
         return (
             f"{link['ref']}'s task {task_id} is {task.get('status')}, and its run has the issue's text already, "

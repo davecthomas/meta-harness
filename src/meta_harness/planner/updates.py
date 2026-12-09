@@ -30,7 +30,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness.config import ai_models
-from meta_harness import db, outbound
+from meta_harness import db, outbound, shown
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import actions, assignees, drafting, goal_moves, planning, plans, ready, splits, store
 from meta_harness.planner import voice, yolo
@@ -215,13 +215,21 @@ def stage(link: dict, task: dict | None, auto_merge: bool) -> str:
         return f"waits on the operator: {task['waiting_on']}"
     if status == "queued":
         return "queued: it starts when its turn comes. Nothing is needed from the operator"
-    if status == "running":
-        if task.get("pr_url"):
-            return (
-                "its pull request is open, and Muxxy is running its checks and its own review. "
-                "Nothing is needed from the operator yet"
-            )
+    if status == "taken_over":
+        return "a person took over the work from the agent. Nothing is needed from the operator"
+    where = shown.stage(task)
+    if where == shown.RUNNING:
         return "an agent is writing the change. Nothing is needed from the operator"
+    if where == shown.REVIEW and shown.of_task(task) == "merged":
+        return (
+            "its pull request merged, and Muxxy waits for the checks on the default branch. "
+            "Nothing is needed from the operator"
+        )
+    if where == shown.REVIEW and status != "ready":
+        return (
+            "its pull request is open, and Muxxy is running its checks and its own review. "
+            "Nothing is needed from the operator yet"
+        )
     if status == "ready":
         if failures.of(task).unreviewed:
             return "no model could review its pull request. It waits on the operator to review and merge it"

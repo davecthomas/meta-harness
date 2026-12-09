@@ -202,6 +202,9 @@ export interface BudgetRequest {
   running?: number;
 }
 
+// Where a task's change stands, as the server decides it (src/meta_harness/shown.py STAGES).
+export type TaskStage = "queued" | "running" | "review" | "done" | "stopped";
+
 export interface Task {
   id: string;
   external_ref: string;
@@ -232,6 +235,13 @@ export interface Task {
   waiting_on?: string | null;
   // The one status every page shows for it (src/meta_harness/shown.py): its review, hold and goal's pause included.
   shown?: string;
+  // Where its change stands (shown.py STAGES): the Board's column and the Tasks page's tab. A task with a pull
+  // request, open or merged, is in review until it ends.
+  stage?: TaskStage;
+  // A model works on it now: its run, a review or a fix round, in whichever stage it is.
+  working?: boolean;
+  // Its run ended at its pull request, so Clear takes it off the lists.
+  clearable?: boolean;
   // What a task held for budget asks for, as numbers; null for any other task and for a hold with no amounts.
   budget_request?: BudgetRequest | null;
   // The operator who took the task's review over; the round waits for their verdict. Null: no one has.

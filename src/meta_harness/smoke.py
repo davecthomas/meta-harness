@@ -24,6 +24,7 @@ import uuid
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable
+from meta_harness import shown
 from meta_harness import clients, environment
 
 PROMPT = "Create a file named smoke.txt containing exactly one line: ok. Then stop."
@@ -31,7 +32,7 @@ PROMPT = "Create a file named smoke.txt containing exactly one line: ok. Then st
 SPEND_LIMIT_USD = Decimal("0.25")
 WAIT_SECONDS = 600
 POLL_SECONDS = 5
-ENDED = {"closed", "failed", "canceled", "ready", "review_unresolved"}
+ENDED = set(shown.RUN_ENDED)
 
 
 def scratch_repo(path: Path) -> Path:

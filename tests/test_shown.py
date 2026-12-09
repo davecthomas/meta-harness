@@ -83,3 +83,111 @@ def test_a_pause_tells_every_page_that_the_goals_tasks_and_issues_changed():
     from meta_harness.events.types import CHANGES
 
     assert {"goal", "task", "issue", "needs"} <= set(CHANGES["goal_changed"])
+
+
+# --- A task's stage and whether a model works on it (shown.stage, shown.working) ---------------------------------
+
+PR = "https://github.com/o/r/pull/7"
+SRC = Path(__file__).parents[1] / "src/meta_harness"
+
+
+@pytest.mark.parametrize(
+    "task,expected",
+    [
+        (_task("queued"), "queued"),
+        (_task("blocked"), "queued"),
+        (_task("running"), "running"),
+        (_task("taken_over"), "running"),
+        # 2026-12-09: a task with a pull request, open or merged, showed under Running. It is in review until it
+        # ends: through a fix round, the merge, and the wait for the merge commit's checks.
+        (_task("running", pr_url=PR), "review"),
+        (_task("running", pr_url=PR, reason_kind="fixing_findings"), "review"),
+        (_task("running", pr_url=PR, reason_kind="merge_checks_waiting"), "review"),
+        (_task("running", pr_url=PR, reason_kind="merge_checks_fixing"), "review"),
+        (_task("taken_over", pr_url=PR), "review"),
+        (_task("queued", pr_url=PR), "review"),
+        (_task("ready", pr_url=PR), "review"),
+        (_task("closed", pr_url=PR), "done"),
+        (_task("failed", pr_url=PR), "stopped"),
+        (_task("canceled"), "stopped"),
+        (_task("review_unresolved", pr_url=PR), "stopped"),
+    ],
+)
+def test_a_tasks_stage_follows_its_change(task, expected):
+    assert shown.stage(task) == expected
+
+
+def test_every_task_status_has_a_stage_in_the_table():
+    from meta_harness.tasks import store
+
+    staged = {status for _, statuses, _ in shown._STAGE_RULES for status in statuses}
+    assert set(store.TRANSITIONS) == staged
+
+
+def test_the_stage_filter_matches_the_stage_for_every_status(conn):
+    """The SQL the task list filters by is built from the same table as `stage`, so they never disagree."""
+    from meta_harness.tasks import store
+
+    cases = [(status, pr) for status in store.TRANSITIONS for pr in (None, PR)]
+    for name in shown.STAGES:
+        rows = conn.execute(
+            f"SELECT status, pr_url FROM (VALUES {', '.join(['(%s, %s)'] * len(cases))}) AS task(status, pr_url) "
+            f"WHERE {shown.stage_sql([name], 'task')}",
+            [value for case in cases for value in case],
+        ).fetchall()
+        expected = {(s, p) for s, p in cases if shown.stage({"status": s, "pr_url": p}) == name}
+        assert set(rows) == expected, name
+    with pytest.raises(ValueError):
+        shown.stage_sql(["in_progress"])
+
+
+def test_a_model_works_on_a_task_while_it_runs_and_holds_for_nothing():
+    assert shown.working(_task("running", reason_kind="run_started"))
+    # A fix round works, and stays in review.
+    fixing = _task("running", pr_url=PR, reason_kind="fixing_findings")
+    assert shown.working(fixing) and shown.stage(fixing) == "review"
+    # A budget hold that lifts writes no kind, and the run goes on.
+    assert shown.working(_task("running"))
+    assert not shown.working(_task("running", pr_url=PR, reason_kind="waiting_for_checks"))
+    assert not shown.working(_task("running", pr_url=PR, reason_kind="merge_checks_waiting"))
+    assert not shown.working(_task("running", waiting_on="budget"))
+    assert not shown.working(_task("ready", pr_url=PR))
+
+
+def test_every_kind_the_run_workflow_writes_on_a_running_task_is_working_or_waiting():
+    """A new kind is sorted when it is written, so a card never shows a wait as work or work as a wait."""
+    source = (SRC / "run_service/workflows.py").read_text()
+    kinds = set()
+    for call in re.finditer(r'_task_status\(\s*"running".*?\)\n', source, re.S):
+        if kind := re.search(r"kind=(.*?)(?:,\s*facts=|,\s*$|\)\s*$)", call.group(0), re.S | re.M):
+            kinds |= set(re.findall(r'"([a-z_]+)"', kind.group(1)))
+    assert {"run_started", "waiting_for_checks", "merge_checks_waiting", "fixing_findings"} <= kinds
+    assert kinds - set(shown.WORKING_KINDS) - set(shown.WAITING_KINDS) == set()
+    assert not set(shown.WORKING_KINDS) & set(shown.WAITING_KINDS)
+
+
+# What shows or counts tasks by where they stand reads their stage (shown.stage, a task's `stage`, or the
+# `stage` filter), never their stored status as running: the status is the workflow's state.
+STAGE_READERS = [
+    "src/meta_harness/planner/board.py",
+    "src/meta_harness/planner/sysadmin.py",
+    "src/meta_harness/planner/updates.py",
+    "src/meta_harness/planner/splits.py",
+    "console/src/features/overview/Overview.tsx",
+    "console/src/features/tasks/TasksPage.tsx",
+    "console/src/features/goals/GoalBoard.tsx",
+]
+RUNNING_STATUS = re.compile(
+    r"""status\s*(?:===?|!==?)\s*["']running["']|status\s*=\s*'running'|statuses:\s*\[\s*["']running"""
+)
+
+
+def test_what_shows_tasks_by_where_they_stand_reads_their_stage():
+    root = Path(__file__).parents[1]
+    found = [
+        f"{path}: {line.strip()[:120]}"
+        for path in STAGE_READERS
+        for line in (root / path).read_text().splitlines()
+        if RUNNING_STATUS.search(line) or "AT_WORK" in line
+    ]
+    assert found == []

@@ -31,16 +31,8 @@ from meta_harness.planner import goal_moves, splits
 from meta_harness.run_service.shared import ALREADY_DONE_REASON
 from meta_harness.supervisor import failures
 
-COLUMNS = ("queued", "running", "review", "done", "attention", "stopped")
-# A task at work: its run is going.
-AT_WORK = ("running", "taken_over")
-# A task that ended without its work done, which a card says as stopped when nobody is asked about it.
-STOPPED = ("failed", "review_unresolved", "canceled")
-# The task statuses the planner counts as ended (fix_issue.TASK_ENDED): only then does a change to the issue
-# reach a run.
-TASK_ENDED = ("closed", "failed", "canceled")
-# A task that has not ended: removing its issue cancels it.
-LIVE = ("queued", "blocked", "running", "taken_over", "ready", "review_unresolved")
+# The Board's columns: a task's stage (shown.STAGES), and Needs attention for what the list of needs asks about.
+COLUMNS = (shown.QUEUED, shown.RUNNING, shown.REVIEW, shown.DONE, "attention", shown.STOPPED)
 # How a task's status is named in a sentence (the console's statusLabel, lowercased).
 STATUS_WORDS = {"closed": "done", "failed": "failed", "canceled": "canceled"}
 # The goal statuses under which a set-aside issue can be tried again: an active goal takes it back, and a met
@@ -68,8 +60,36 @@ def replaced(row: dict) -> bool:
         return False
     if row.get("task_waiting_on") or row.get("refused_reason"):
         return True
-    status = row.get("task_status") or ""
-    return not (status in AT_WORK or status == "ready")
+    return row_stage(row) not in (shown.RUNNING, shown.REVIEW)
+
+
+def task_facts(row: dict, task: dict | None = None) -> dict:
+    """The issue's task as the stage and the shown status read it: the task the Task API served, or the fields of
+    it the issue's row carries."""
+    return task or {
+        "status": row.get("task_status"),
+        "reason_kind": row.get("task_reason_kind"),
+        "pr_url": row.get("pr_url"),
+        "waiting_on": row.get("task_waiting_on"),
+    }
+
+
+def row_stage(row: dict, task: dict | None = None) -> str:
+    """Where the issue's own work stands (shown.STAGES): its task's stage, and for an issue with no task, In review
+    while a pull request is open for it, Done once closed or merged, else Queued."""
+    if task or row.get("task_id") or row.get("task_status"):
+        return shown.stage(task_facts(row, task))
+    if row.get("state") == "closed" or row.get("pr_state") == "merged":
+        return shown.DONE
+    if row.get("pr_url") and row.get("pr_state") != "closed":
+        return shown.REVIEW
+    return shown.QUEUED
+
+
+def _pull_request_open(row: dict) -> bool:
+    """Whether the issue has a pull request open, whatever its task's status says: an outside system may hold a
+    task that failed, and its pull request is still in review."""
+    return bool(row.get("pr_url")) and row.get("pr_state") not in ("closed", "merged")
 
 
 def finished(row: dict) -> bool:
@@ -96,19 +116,6 @@ def _over(ref: str, by_ref: dict[str, dict], path: frozenset[str]) -> bool:
     return all(_over(p, by_ref, path | {ref}) for p in parts) if parts else finished(row)
 
 
-def _at_work(ref: str, by_ref: dict[str, dict], seen: set[str]) -> bool:
-    row = by_ref.get(ref)
-    if row is None or ref in seen:
-        return False
-    seen.add(ref)
-    parts = in_place(row)
-    if parts:
-        return any(_at_work(p, by_ref, seen) for p in parts)
-    if finished(row):
-        return False
-    return (row.get("task_status") or "") in AT_WORK or bool(row.get("pr_url") and row.get("pr_state") != "closed")
-
-
 def _leaves(ref: str, by_ref: dict[str, dict], path: frozenset[str]) -> list[dict]:
     """The parts that do an open split issue's work, through any split again, each once. A cycle adds nothing."""
     row = by_ref.get(ref)
@@ -126,21 +133,23 @@ def _leaves(ref: str, by_ref: dict[str, dict], path: frozenset[str]) -> list[dic
 
 def parts_of(row: dict, by_ref: dict[str, dict], needed: set[str]) -> dict[str, list[str]]:
     """How an open split issue's parts stand, by the refs in each state: done, needs (the list of needs asks
-    about it), at work, stopped and waiting (not started yet)."""
-    states: dict[str, list[str]] = {"done": [], "needs": [], "at_work": [], "stopped": [], "waiting": []}
+    about it), at work (Running), in review, stopped and waiting (not started yet). Each part's stage decides,
+    as its own card's column does."""
+    states: dict[str, list[str]] = {
+        "done": [], "needs": [], "at_work": [], "in_review": [], "stopped": [], "waiting": []
+    }  # fmt: skip
+    by_stage = {shown.RUNNING: "at_work", shown.REVIEW: "in_review", shown.STOPPED: "stopped"}
     for part in row.get("split_into") or []:
         for leaf in _leaves(part, by_ref, frozenset({row["ref"]})):
-            ref, status = leaf["ref"], leaf.get("task_status") or ""
+            ref = leaf["ref"]
             if finished(leaf):
                 state = "done"
             elif ref in needed:
                 state = "needs"
-            elif _at_work(ref, by_ref, {row["ref"]}):
-                state = "at_work"
-            elif status in STOPPED or leaf.get("refused_reason"):
+            elif leaf.get("refused_reason"):
                 state = "stopped"
             else:
-                state = "waiting"
+                state = by_stage.get(row_stage(leaf), "waiting")
             if ref not in states[state]:
                 states[state].append(ref)
     return states
@@ -148,20 +157,24 @@ def parts_of(row: dict, by_ref: dict[str, dict], needed: set[str]) -> dict[str, 
 
 def split_column(row: dict, by_ref: dict[str, dict], needed: set[str] | None = None) -> str:
     """Where an open split issue stands, from its parts. Done once every part is done, Needs attention while a
-    part needs a person, Stopped when a part stopped and none is at work, Running while a part (or its own task)
-    is at work, else Queued: its parts that are left wait their turn, and none of them runs. A split issue whose
-    parts only waited used to show as Running, in a paused goal too, where nothing could start."""
+    part needs a person, Stopped when a part stopped and none is running or in review, Running while a part (or
+    its own task) runs, In review while one is in review, else Queued: its parts that are left wait their turn,
+    and none of them runs. A split issue whose parts only waited used to show as Running, in a paused goal too,
+    where nothing could start; one whose parts were in review did too."""
     states = parts_of(row, by_ref, needed or set())
+    own = row_stage(row) if row.get("task_id") or row.get("task_status") else None
     if not any(states.values()):
         return "running"
-    if not any(states[s] for s in ("needs", "at_work", "stopped", "waiting")):
+    if not any(states[s] for s in ("needs", "at_work", "in_review", "stopped", "waiting")):
         return "done"
     if states["needs"]:
         return "attention"
-    if states["stopped"] and not states["at_work"]:
+    if states["stopped"] and not (states["at_work"] or states["in_review"]):
         return "stopped"
-    if states["at_work"] or (row.get("task_status") or "") in AT_WORK:
+    if states["at_work"] or own == shown.RUNNING:
         return "running"
+    if states["in_review"] or own == shown.REVIEW:
+        return "review"
     return "queued"
 
 
@@ -182,12 +195,12 @@ def column(
         return split_column(row, by_ref, needed)
     if finished(row):
         return "done"
-    status = row.get("task_status") or ""
-    if not held and (status in STOPPED or row.get("refused_reason")):
+    stage = row_stage(row)
+    if not held and (stage == shown.STOPPED or row.get("refused_reason")):
         return "stopped"
-    if row.get("pr_url") and row.get("pr_state") not in ("closed", "merged"):
+    if stage == shown.REVIEW or _pull_request_open(row):
         return "review"
-    if status in AT_WORK and not (paused and row.get("task_reason_kind") == PAUSED_KIND):
+    if stage == shown.RUNNING and not (paused and row.get("task_reason_kind") == PAUSED_KIND):
         return "running"
     return "queued"
 
@@ -269,6 +282,8 @@ def says(
         return f"Checks failed. Muxxy is {doing}" if doing else "Checks failed"
     if where == "running":
         return "Running now"
+    if where == "review" and row.get("pr_state") == "merged":
+        return "Merged: waiting for the checks on the default branch"
     if where == "review":
         url = row.get("pr_url") or ""
         return f"In review: pull request #{url.rstrip('/').split('/')[-1]}" if url else "In review"
@@ -287,6 +302,7 @@ def split_says(states: dict[str, list[str]], paused: bool = False) -> str:
         said.append(f"{len(states['needs'])} needs you ({', '.join(_short(r) for r in states['needs'])})")
     for state, words in (
         ("at_work", "at work"),
+        ("in_review", "in review"),
         ("stopped", "stopped"),
         ("waiting", "paused with the goal" if paused else "waiting to start"),
     ):
@@ -301,6 +317,7 @@ _SPLIT_SHOWN = {
     "attention": "needs_you",
     "stopped": "failed",
     "running": "running",
+    "review": "in_review",
     "queued": "queued",
 }
 
@@ -331,13 +348,7 @@ def shown_of(
         return _SPLIT_SHOWN.get(where, where)
     if task or row.get("task_status"):
         # Worked out here with the goal's status as the planner has it now, by the rule the Task API uses.
-        facts = task or {
-            "status": row.get("task_status"),
-            "reason_kind": row.get("task_reason_kind"),
-            "pr_url": row.get("pr_url"),
-            "waiting_on": row.get("task_waiting_on"),
-        }
-        return shown.of_task(facts, goal_status)
+        return shown.of_task(task_facts(row, task), goal_status)
     if finished(row):
         return "closed"
     if row.get("refused_reason"):
@@ -356,7 +367,7 @@ def fix_offer(row: dict, held: str | None) -> tuple[bool, str | None]:
     if not (row.get("missing") or row.get("doubts")):
         return False, None
     status = row.get("task_status")
-    if row.get("task_id") and status and status not in TASK_ENDED:
+    if row.get("task_id") and status and status not in shown.OVER:
         words = status.replace("_", " ")
         return True, (
             f"Its task is {words} and has already read the issue. If you accept a draft now, Muxxy saves it for the "
@@ -371,7 +382,7 @@ def remove_effect(row: dict, task: dict | None) -> dict[str, Any]:
     status = (task or {}).get("status") or row.get("task_status")
     if not row.get("task_id") or not status:
         return {"text": "It has no task yet, so nothing is stopped.", "leaves_pull_request": False}
-    if status not in LIVE:
+    if status in shown.OVER:
         ended = STATUS_WORDS.get(status, status.replace("_", " "))
         return {"text": f"Its task already ended ({ended}), so nothing is stopped.", "leaves_pull_request": False}
     if row.get("pr_url") or (task or {}).get("pr_url"):
@@ -380,7 +391,7 @@ def remove_effect(row: dict, task: dict | None) -> dict[str, Any]:
             "to merge or close there.",
             "leaves_pull_request": True,
         }
-    if status == "running":
+    if row_stage(row, task) == shown.RUNNING:
         return {
             "text": "Its task is running: the run is stopped and the task canceled. No pull request was opened.",
             "leaves_pull_request": False,
@@ -456,7 +467,9 @@ def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) ->
                     open_split and status_now == "paused" and where == "running" and not (states or {}).get("at_work")
                 )
                 else "paused_with_goal",
-                "at_work": where == "running" and (row.get("task_status") or "") in AT_WORK,
+                # A model works on its task now: its run, a review or a fix round (shown.working), in whichever
+                # column its stage puts it. Its card shows the live line, and the goal page streams it.
+                "at_work": shown.working(task_facts(row, task)) if (task or row.get("task_status")) else False,
                 "split_in_place": replaced(row),
                 "held_by_system": system,
                 "fixable": fixable,

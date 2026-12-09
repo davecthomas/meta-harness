@@ -757,3 +757,15 @@ def test_a_goal_at_its_update_limit_is_logged_as_a_setting_to_change_not_an_erro
     assert limit and all(r.levelno == logging.WARNING and r.problem == "setup" for r in limit)
     assert "Raise Most updates a goal may have" in limit[0].getMessage()
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR and goal["id"] in r.getMessage()]
+
+
+def test_where_an_issue_stands_follows_its_tasks_stage():
+    """2026-12-09 a merged task's update said its pull request was open, and the Board showed it Running."""
+    link = {"state": "open"}
+    pr = "https://github.com/o/r/pull/7"
+    assert updates.stage(link, {"status": "running"}, False).startswith("an agent is writing the change")
+    assert updates.stage(link, {"status": "running", "pr_url": pr}, False).startswith("its pull request is open")
+    merged = {"status": "running", "pr_url": pr, "reason_kind": "merge_checks_waiting"}
+    assert updates.stage(link, merged, False).startswith("its pull request merged")
+    assert updates.stage(link, {"status": "taken_over"}, False).startswith("a person took over")
+    assert updates.stage(link, {"status": "ready", "pr_url": pr}, True).startswith("its pull request passed review")

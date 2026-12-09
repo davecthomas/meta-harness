@@ -1,4 +1,4 @@
-"""The one status a task shows, on every page.
+"""The one status a task shows on every page, its stage, and whether a model works on it now.
 
 A task's stored status says little alone: a running task may be in review, held for budget, or finishing its
 step because its goal was paused. Each page once worked the label out by its own rule, so a paused goal's
@@ -21,8 +21,12 @@ PAUSED_KIND = "paused_with_goal"
 # The kinds recorded for a running task after its pull request merged: it waits for the default branch's checks,
 # or a fix runs for ones that failed there.
 AFTER_MERGE = ("merge_checks_waiting", "merge_checks_fixing")
-# Statuses of a task that is over, which nothing else changes the look of.
+# Statuses of a task that is over: nothing moves it on by itself, a cancel has nothing to stop, and a change to its
+# issue reaches no run. Nothing else changes how it looks.
 OVER = ("closed", "canceled", "failed")
+# Statuses of a task whose workflow has ended: it is over, or it stopped at its pull request (ready, or its review
+# left unresolved), so nothing runs for it until someone acts.
+RUN_ENDED = (*OVER, "ready", "review_unresolved")
 # What a running task that holds waits for, by its `waiting_on`. A budget hold has two: Muxxy raising it, or a person.
 WAITS = {"review": "review_window", "operator_review": "person_reviewing", "workflow_change": "needs_approval"}
 
@@ -37,6 +41,81 @@ NAMES = (
     "in_review",
     *WAITS.values(),
 )
+
+
+# A task's stage: where its change stands, which the goal Board's columns, the Tasks page's tabs and every count of
+# tasks by stage read. One table, read in order, decides it from the task's status and whether it has a pull
+# request (True: it has one, False: it has none, None: either), so `stage` and `stage_sql` cannot disagree. A task
+# with a pull request, open or merged, is in review until it closes: a fix round is part of its review, and the
+# wait for the merge commit's checks too. The stored status is the workflow's state, which the scheduler, the
+# Task Manager and the run service read; nothing that shows a task reads it as a stage.
+QUEUED, RUNNING, REVIEW, DONE, STOPPED = "queued", "running", "review", "done", "stopped"
+STAGES = (QUEUED, RUNNING, REVIEW, DONE, STOPPED)
+_STAGE_RULES: tuple[tuple[str, tuple[str, ...], bool | None], ...] = (
+    (QUEUED, ("queued", "blocked"), False),
+    (RUNNING, ("running", "taken_over"), False),
+    (REVIEW, ("queued", "blocked", "running", "taken_over"), True),
+    (REVIEW, ("ready",), None),
+    (DONE, ("closed",), None),
+    (STOPPED, ("failed", "canceled", "review_unresolved"), None),
+)
+# The kinds a running task records while a model works on it: its run, a review, a fix round, a security review or
+# fix, a conflict being resolved, a fix after the merge. The waiting kinds hold for something else: checks, a
+# pause, the default branch, a person. A running task with no kind works: a budget hold that lifts writes none.
+# tests/test_shown.py fails a kind the run workflow writes that is in neither list.
+WORKING_KINDS = (
+    "run_started",
+    "resumed_with_goal",
+    "reviewing",
+    "fixing_checks",
+    "fixing_findings",
+    "fixing_security",
+    "security_checking",
+    "security_fixing",
+    "resolving_conflict",
+    "merge_checks_fixing",
+)
+WAITING_KINDS = (
+    "paused_with_goal",
+    "waiting_for_checks",
+    "merge_checks_waiting",
+    "waiting_for_base",
+    "back_to_review",
+    "conflict_resolved",
+    "attempts_to_pick",
+)
+
+
+def stage(task: dict[str, Any]) -> str:
+    """Where the task's change stands (STAGES), from its status and whether it has a pull request."""
+    status, has_pr = str(task.get("status") or ""), bool(task.get("pr_url"))
+    for name, statuses, pr in _STAGE_RULES:
+        if status in statuses and (pr is None or pr == has_pr):
+            return name
+    return QUEUED
+
+
+def stage_sql(stages: list[str], alias: str = "") -> str:
+    """A SQL condition true for a task in any of these stages, from the same table as `stage`. alias: the task
+    table's name in the query, such as "task"."""
+    column = f"{alias}." if alias else ""
+    unknown = set(stages) - set(STAGES)
+    if unknown:
+        raise ValueError(f"no stage named {', '.join(sorted(unknown))}")
+    rules = []
+    for name, statuses, pr in _STAGE_RULES:
+        if name in stages:
+            listed = ", ".join(f"'{s}'" for s in statuses)
+            has = "" if pr is None else f" AND {column}pr_url IS {'NOT ' if pr else ''}NULL"
+            rules.append(f"({column}status IN ({listed}){has})")
+    return f"({' OR '.join(rules)})" if rules else "false"
+
+
+def working(task: dict[str, Any]) -> bool:
+    """Whether a model works on the task now: it runs, holds for nothing, and its status records no wait."""
+    return (
+        task.get("status") == "running" and not task.get("waiting_on") and task.get("reason_kind") not in WAITING_KINDS
+    )
 
 
 def held_outside(task: dict[str, Any]) -> bool:
@@ -116,7 +195,10 @@ def goal_autonomies(conn: psycopg.Connection, goal_ids: list[str]) -> dict[str, 
 
 
 def mark(conn: psycopg.Connection, tasks: list[dict[str, Any]]) -> None:
-    """Give each task its `shown`. Call it last: it reads the task's `held`, `standing` and `budget_request`."""
+    """Give each task its `shown`, `stage` and `working`. Call it last: it reads the task's `held`, `standing` and
+    `budget_request`."""
     goals = goal_statuses(conn, [str(task.get("goal_id") or "") for task in tasks])
     for task in tasks:
         task["shown"] = of_task(task, goals.get(str(task.get("goal_id") or "")))
+        task["stage"] = stage(task)
+        task["working"] = working(task)

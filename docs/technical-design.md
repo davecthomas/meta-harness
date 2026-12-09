@@ -634,17 +634,28 @@ drawing at rest is the symbol. Its eyes follow the pointer, and a click near it 
 plays each time its screen opens, and draws only while it is on screen and its tab is showing. With reduced motion on,
 nothing moves. The sign-in card works from the first paint.
 
+**Where a task stands.** One table in `src/meta_harness/shown.py` gives each task a stage from its status and
+whether it has a pull request. Queued is `queued` or `blocked` with no pull request. Running is `running` or
+`taken_over` with none. In review is any of those with a pull request, open or merged, and `ready`. Done is `closed`,
+and Stopped is `failed`, `canceled` or `review_unresolved`. A fix round stays In review. `shown.working` says a model
+works on the task now: it runs, holds for nothing, and its kind is no wait (`WAITING_KINDS`). The Task API serves both
+on each task, with `clearable`, and filters by `stage`; the SQL is built from the same table. The goal Board's columns,
+its cards' Working line (`at_work`), the Tasks page's tabs, the Overview's Running count and the sysadmin's running
+counts all read the stage. The stored status is the run workflow's state, and the scheduler, the supervisor and the run
+service read it. `tests/test_shown.py` fails a status with no stage, a kind the workflow writes that is neither working
+nor waiting, and a page that reads a task's status as `running` to place it.
+
 **When an issue is Done.** A goal's Board, Graph, progress bar, count of finished issues and split issues all use one
 rule (`finished` in `console/src/features/goals/splits.ts`). An issue with a task is Done only when the task has ended
-as done. After its pull request merges, a task that is `running` or `taken_over` stays in Running while it waits for the
-merge commit's checks or fixes them. An issue is in Needs attention only when `GET /v1/needs` asks about it, by its
+as done. After its pull request merges, the task stays In review while it waits for the merge commit's checks or fixes
+them. An issue is in Needs attention only when `GET /v1/needs` asks about it, by its
 ref or its task. Its card and the Graph show that need's button (`needOf` in `GoalBoard.tsx`). A task that failed or
 was canceled, with no need, is in Stopped, which shows only when it has a card. An issue with no task is Done
 when it is closed or its pull request has merged. A card offers no Fix with AI once its pull request has merged.
 
 **A split issue** stands where its parts do (`split_column` in `planner/board.py`). It is Done once every part is
-done, in Needs attention while a part needs a person, Stopped when a part stopped and none is at work, Running while a
-part is at work, and Queued while its parts that are left only wait. In a paused goal its line says those parts are
+done, in Needs attention while a part needs a person, Stopped when a part stopped and none is running or in review,
+Running while a part runs, In review while a part is in review, and Queued while its parts that are left only wait. In a paused goal its line says those parts are
 paused with the goal, and a task that holds for the pause is Queued, never Running. A paused goal's Board names its
 Running column Paused: it holds only runs finishing their step. Every unfinished card in a paused goal is labeled
 Paused, or Pausing while its run finishes its step (`shown_of` in `planner/board.py`). Its card says how its parts stand and names each that needs you. It offers that part's

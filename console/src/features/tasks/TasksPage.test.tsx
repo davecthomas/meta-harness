@@ -25,6 +25,9 @@ const IN_REVIEW = {
   status: "running",
   // What the Task API serves for a working task with a pull request open (src/meta_harness/shown.py).
   shown: "in_review",
+  stage: "review",
+  working: false,
+  clearable: false,
   pr_url: "https://github.com/o/r/pull/104",
   external_ref: "github:o/r#55",
   status_reason: "its pull request is open, waiting for its checks",
@@ -32,7 +35,11 @@ const IN_REVIEW = {
   updated_at: "2026-11-08T20:50:00Z",
 };
 
-const UNRESOLVED = { ...IN_REVIEW, id: "t-2", title: "Fix the crash", status: "review_unresolved", shown: "review_unresolved", pr_url: "https://github.com/o/r/pull/105" };
+const UNRESOLVED = { ...IN_REVIEW, id: "t-2", title: "Fix the crash", status: "review_unresolved", shown: "review_unresolved", stage: "stopped", clearable: true, pr_url: "https://github.com/o/r/pull/105" };
+// Its run ended at its pull request, which passed review: In review, and Clear takes it off the lists.
+const READY = { ...IN_REVIEW, id: "t-4", title: "Ship the fix", status: "ready", shown: "ready", clearable: true, pr_url: "https://github.com/o/r/pull/106" };
+// An agent writing the change, with no pull request yet: the only kind of task under Running.
+const WRITING = { ...IN_REVIEW, id: "t-5", title: "Write the parser", shown: "running", stage: "running", working: true, pr_url: null };
 
 function renderAt(path: string, asked: string[], posted: string[] = []) {
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
@@ -42,8 +49,7 @@ function renderAt(path: string, asked: string[], posted: string[] = []) {
       posted.push(url);
       return respond({ ...UNRESOLVED, status: "canceled" });
     }
-    const running = url.includes("status=running");
-    const found = running ? [IN_REVIEW] : url.includes("review_unresolved") ? [UNRESOLVED] : [];
+    const found = url.includes("stage=running") ? [WRITING] : url.includes("stage=review") ? [IN_REVIEW, READY] : url.includes("stage=done%2Cstopped") ? [UNRESOLVED] : [];
     return respond({ tasks: found, total: found.length });
   });
   return render(
@@ -55,33 +61,37 @@ function renderAt(path: string, asked: string[], posted: string[] = []) {
   );
 }
 
-test("Running lists every task a workflow is working on, a running one with a pull request as in review", async () => {
+test("Running lists the tasks whose agent is writing the change, by the server's stage", async () => {
   const asked: string[] = [];
   renderAt("/tasks?show=running&view=list", asked);
 
-  expect((await screen.findAllByText("Add a root README")).length).toBeGreaterThan(0);
-  expect(screen.getAllByText("In review")).toBeTruthy();
-  const listed = asked.find((url) => url.includes("/v1/tasks?status="))!;
-  expect(listed).toContain("status=running%2Ctaken_over");
-  expect(listed).not.toContain("pr=");
-  expect(screen.getAllByRole("link", { name: "#104" })[0].getAttribute("href")).toBe("https://github.com/o/r/pull/104");
+  expect((await screen.findAllByText("Write the parser")).length).toBeGreaterThan(0);
+  // 2026-12-09: a task with a pull request listed under Running. It is In review until it ends.
+  expect(screen.queryByText("Add a root README")).toBeNull();
+  const listed = asked.find((url) => url.includes("/v1/tasks?stage="))!;
+  expect(listed).toContain("stage=running");
+  expect(listed).not.toContain("status=");
 });
 
-test("Pull request open lists the tasks waiting on someone, and clears the ones picked", async () => {
+test("In review lists every task with a pull request, and clears the ones whose run ended", async () => {
   const asked: string[] = [];
   const posted: string[] = [];
-  renderAt("/tasks?show=ready&view=list", asked, posted);
+  renderAt("/tasks?show=review&view=list", asked, posted);
 
-  expect((await screen.findAllByText("Fix the crash")).length).toBeGreaterThan(0);
-  expect(asked.find((url) => url.includes("/v1/tasks?status="))).toContain("status=ready%2Creview_unresolved");
-  fireEvent.click(screen.getAllByRole("checkbox", { name: "Clear Fix the crash" })[0]);
+  expect((await screen.findAllByText("Ship the fix")).length).toBeGreaterThan(0);
+  expect(screen.getAllByText("Add a root README").length).toBeGreaterThan(0);
+  expect(asked.find((url) => url.includes("/v1/tasks?stage="))).toContain("stage=review");
+  expect(screen.getAllByRole("link", { name: "#104" })[0].getAttribute("href")).toBe("https://github.com/o/r/pull/104");
+  // Only a task whose run ended at its pull request can be cleared.
+  expect(screen.queryAllByRole("checkbox", { name: "Clear Add a root README" })).toEqual([]);
+  fireEvent.click(screen.getAllByRole("checkbox", { name: "Clear Ship the fix" })[0]);
   // Clearing asks first, saying what happens to each task, and clears only from its dialog.
   fireEvent.click(screen.getByRole("button", { name: "Clear selected (1)" }));
   expect(await screen.findByText(/It marks a task done if its pull request merged, and cancels any other/)).toBeTruthy();
   expect(posted).toEqual([]);
   fireEvent.click(screen.getByRole("button", { name: "Clear 1" }));
 
-  await waitFor(() => expect(posted).toEqual(["/v1/tasks/t-2/clear"]));
+  await waitFor(() => expect(posted).toEqual(["/v1/tasks/t-4/clear"]));
 });
 
 test("Auto picks 1 up for one running task, 4 up for a few and 16 up beyond", async () => {
@@ -96,14 +106,14 @@ test("with one task running, the terminal view opens 1 up, shown as Auto", async
   expect(document.querySelector(".tiles.up-1")).toBeTruthy();
 });
 
-test("Pull request open shows each task's latest review verdict", async () => {
+test("In review shows each task's latest review verdict", async () => {
   vi.stubGlobal("fetch", (url: string) => {
-    if (url === "/v1/tasks/t-2/reviews") return respond({ rounds: [{ round: 1, verdict: "changes" }, { round: 2, verdict: "clean" }] });
-    return respond({ tasks: url.includes("review_unresolved") ? [UNRESOLVED] : [], total: 1 });
+    if (url === "/v1/tasks/t-4/reviews") return respond({ rounds: [{ round: 1, verdict: "changes" }, { round: 2, verdict: "clean" }] });
+    return respond({ tasks: url.includes("stage=review") ? [READY] : [], total: 1 });
   });
   render(
     <MantineProvider theme={theme}>
-      <MemoryRouter initialEntries={["/tasks?show=ready&view=list"]}>
+      <MemoryRouter initialEntries={["/tasks?show=review&view=list"]}>
         <TasksPage />
       </MemoryRouter>
     </MantineProvider>,
@@ -114,7 +124,7 @@ test("Pull request open shows each task's latest review verdict", async () => {
 test("at phone width, view=tiles shows the list and no tile grid or view picker", async () => {
   vi.mocked(useMediaQuery).mockReturnValue(false);
   renderAt("/tasks?show=running&view=tiles", []);
-  expect((await screen.findAllByText("Add a root README")).length).toBeGreaterThan(0);
+  expect((await screen.findAllByText("Write the parser")).length).toBeGreaterThan(0);
   expect(document.querySelector(".tiles")).toBeNull();
   expect(screen.queryByText("List")).toBeNull();
 });
@@ -128,7 +138,7 @@ test("at desktop width, view=tiles shows the tiles", async () => {
 
 test("at phone width, each task has a card with its status, repo, issue, pull request and updated time", async () => {
   vi.mocked(useMediaQuery).mockReturnValue(false);
-  renderAt("/tasks?show=running&view=list", []);
+  renderAt("/tasks?show=review&view=list", []);
   const card = await screen.findByTestId("card-t-1");
   const c = within(card);
   expect(c.getByRole("link", { name: /Add a root README/ }).getAttribute("href")).toBe("/tasks/t-1");
@@ -140,9 +150,9 @@ test("at phone width, each task has a card with its status, repo, issue, pull re
   expect(c.queryByText("Why it is waiting")).toBeNull();
 });
 
-test("the card keeps the clear checkbox on Pull request open", async () => {
+test("the card keeps the clear checkbox on Ended, for a task whose review was left unresolved", async () => {
   vi.mocked(useMediaQuery).mockReturnValue(false);
-  renderAt("/tasks?show=ready&view=list", []);
+  renderAt("/tasks?show=ended&view=list", []);
   const card = await screen.findByTestId("card-t-2");
   expect(within(card).getByRole("checkbox", { name: "Clear Fix the crash" })).toBeTruthy();
 });
