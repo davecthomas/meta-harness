@@ -1065,6 +1065,17 @@ class GitHub:
         """Re-run a GitHub Actions workflow run's failed jobs, as Re-run failed jobs on GitHub does."""
         await self._github(repo, WRITE_ACTIONS, "POST", f"/repos/{repo}/actions/runs/{run_id}/rerun-failed-jobs")
 
+    async def start_workflow(self, repo: str, workflow: str, branch: str, inputs: dict[str, str]) -> None:
+        """Start a GitHub Actions workflow on a branch with its inputs, as Run workflow on GitHub does. The
+        workflow is its file's name, such as deploy.yml, and it must take workflow_dispatch."""
+        await self._github(
+            repo,
+            WRITE_ACTIONS,
+            "POST",
+            f"/repos/{repo}/actions/workflows/{workflow}/dispatches",
+            json={"ref": branch, "inputs": inputs},
+        )
+
     async def check_details(self, repo: str, ref: str) -> list[dict[str, Any]]:
         """Every check on a commit (or a branch's newest), for an operator to watch: its name, how it stands, when it
         started and ended, how long it ran, and where its log is. Commit statuses are included as checks of their

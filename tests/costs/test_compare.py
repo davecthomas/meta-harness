@@ -171,13 +171,20 @@ def test_a_harness_is_refused_without_a_priced_model_and_falls_back_when_read(mo
 
 
 def test_only_an_admin_sees_the_comparison_and_it_ends_where_the_cloud_bill_does(clean):
+    """The comparison ends at the bill's last full day: Nov 11's bill is still coming in, so Nov 10."""
     app = FastAPI()
     said.install_scrubber(app)
     admin = {"yes": True}
     compare.register(app, lambda: admin["yes"], lambda: True)
     with db.connect(autocommit=True) as conn:
         _costs(conn)
-        store.record(conn, [store.Cost(day=date(2026, 11, 11), source="model", item="task", usd=Decimal("1"))])
+        store.record(
+            conn,
+            [
+                store.Cost(day=date(2026, 11, 11), source="model", item="task", usd=Decimal("1")),
+                store.Cost(day=date(2026, 11, 11), source="cloud", item="Compute Engine", usd=Decimal("2")),
+            ],
+        )
     with TestClient(app, raise_server_exceptions=False) as client:
         found = client.get("/v1/costs/harnesses", params={"from": "2026-11-10", "to": "2026-11-12"})
         assert found.status_code == 200, found.text
