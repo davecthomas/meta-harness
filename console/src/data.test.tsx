@@ -136,3 +136,11 @@ test("only data.ts reads on a timer", () => {
   );
   expect([...found], "read it with useData, or reread it with useReread (data.ts)").toEqual([]);
 });
+
+test("only TaskList draws a table of tasks", () => {
+  const found = Object.entries(sources)
+    .filter(([path, text]) => !/\.test\./.test(path) && /head=\{\[[^\]]*"Task"[^\]]*"Pull request"/.test(text))
+    .map(([path]) => path.replace("/src/", ""))
+    .filter((path) => path !== "features/tasks/TaskList.tsx");
+  expect(found, "draw the list with TaskList (features/tasks/TaskList.tsx), and add a column there").toEqual([]);
+});

@@ -218,7 +218,7 @@ test("a row with a task opens the task, and its links open GitHub instead", asyn
   expect((await screen.findAllByText("$1.25")).length).toBeGreaterThan(0);
   fireEvent.click(screen.getByText("Table"));
   expect((await screen.findByTestId("issue-row-github:o/r#8")).getAttribute("role")).toBeNull();
-  fireEvent.click(screen.getByText("#9"));
+  fireEvent.click(screen.getAllByText("#9")[0]);
   expect(screen.queryByText("task page")).toBeNull();
 
   fireEvent.keyDown(screen.getByRole("link", { name: "Open task Fix the crash" }), { key: "Enter" });
