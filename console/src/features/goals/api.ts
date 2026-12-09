@@ -2,6 +2,7 @@ import type { Need } from "./needActions";
 import { SAVES_NOTHING, call, listed, query, read, type Kind, type Read } from "../../client";
 import { rowsAre } from "../../data";
 import { pageWith } from "../tasks/api";
+import { OPEN_STATUSES } from "./startAfter";
 import { sourceQuery, type IssueSource } from "../trackers/api";
 import type { Diagnosis, Goal, IssueLink, Page } from "../../api";
 import type { Served } from "../../said";
@@ -419,6 +420,8 @@ export interface UnstickResult { done: UnstickMove[]; failed: (UnstickMove & { w
 
 // What changes a goal's row: its own record, where its tasks and its plan stand, and what it has spent.
 const GOAL_ROW: Kind[] = ["goal", "task", "plan", "spend"];
+// How many open goals the one read of them holds.
+const OPEN_MOST = 200;
 
 export const goalsApi = {
   // A goal's row changes with its own record, where its tasks and its plan stand, and what it has spent.
@@ -431,6 +434,8 @@ export const goalsApi = {
       },
       (r: { goals: Goal[]; total: number }) => ({ items: listed<Goal>(r, "goals"), total: r.total }),
     ),
+  // The goals that have not ended: one read for every part that shows them, each picking its own.
+  openGoals: (): Read<Page<Goal>> => goalsApi.goals(OPEN_STATUSES, 0, OPEN_MOST),
   goal: (id: string) => read<Goal & { issues: IssueLink[] }>(`/v1/goals/${id}`, { on: [...GOAL_ROW, "issue"], goal: id, row: "goal" }),
   // The system's parallel limit, which a goal inherits and may lower.
   limits: () => read<{ max_parallel: number | null; max_sandboxes: number | null; track_new_tasks?: boolean }>("/v1/limits", { on: ["config"] }),

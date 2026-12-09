@@ -73,7 +73,6 @@ export interface NeedsYouItem {
 }
 
 // The goals read beside the list, to draw more about an item, and how often the list is read again.
-export const NEEDS_YOU_GOALS = ["planning", "active", "budget_exhausted", "stalled"];
 export const NEEDS_YOU_POLL_MS = 30_000;
 const MOST = 200;
 
@@ -138,7 +137,7 @@ const NEEDS = read<NeedsServed>(
 );
 // Only for what a row draws: a failed read of either leaves the rows plainer, not missing.
 const needTasks = () => api.tasks({ hasIt: "operator" }, 0, MOST);
-const needGoals = () => api.goals(NEEDS_YOU_GOALS, 0, MOST);
+const needGoals = () => api.openGoals();
 
 // Reads the list again now, for every page showing it. Called after anything the operator does that can
 // change what needs them, so each place that shows it changes at once and together.

@@ -1,6 +1,9 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { KINDS, read, retries, type Read, type Rows } from "./client";
+import { Refreshing, REFRESHING_AFTER_MS } from "./components/Refreshing";
+import { MantineProvider } from "@mantine/core";
+import { theme } from "./theme";
 import { changed, DOWN_MS, forget, LATE_AFTER_MS, put, putRow, READ_AGAIN_MS, readNow, rowsAre, streamIs, useData, useLate, useReread } from "./data";
 
 // What the service answers at each path, and every path asked for, in order.
@@ -56,6 +59,32 @@ test("two parts showing one read share one read, and change together", async () 
   expect(text("a")).toBe('"two"');
   expect(text("b")).toBe('"two"');
   expect(times("/settings")).toBe(2);
+});
+
+test("eight parts showing one read make one request", async () => {
+  answers.set("/settings", () => "s");
+  render(<>{Array.from({ length: 8 }, (_, i) => <Shows key={i} name={`p${i}`} of={read<string>("/settings", { on: ["config"] })} />)}</>);
+  await waitFor(() => expect(text("p7")).toBe('"s"'));
+  expect(times("/settings")).toBe(1);
+});
+
+test("a page cannot run a described read itself", () => {
+  // @ts-expect-error A description is no promise: only the store runs it (useData).
+  expect(() => SETTINGS.then(() => undefined)).toThrow();
+});
+
+test("a part shows that it is being read again once that takes a moment", async () => {
+  vi.useFakeTimers();
+  const marker = (on: boolean) => <MantineProvider theme={theme} env="test"><Refreshing on={on} /></MantineProvider>;
+  const { rerender } = render(marker(false));
+  expect(screen.queryByTestId("refreshing")).toBeNull();
+  rerender(marker(true));
+  await act(() => vi.advanceTimersByTimeAsync(REFRESHING_AFTER_MS - 50));
+  expect(screen.queryByTestId("refreshing")).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(screen.getByTestId("refreshing")).toBeTruthy();
+  rerender(marker(false));
+  expect(screen.queryByTestId("refreshing")).toBeNull();
 });
 
 test("a change reads only what its kinds touch, and nothing no part shows", async () => {
