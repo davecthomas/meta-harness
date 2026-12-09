@@ -188,16 +188,17 @@ def register(app: FastAPI, operator: Callable[..., str], admin: Callable[..., bo
         with Work.for_deployment("an admin's restart of the VM at a new size").run():
             now = datetime.now(UTC)
 
-            def record() -> tuple[Ask | None, bool]:
+            def record() -> tuple[Ask | None, Ask | None]:
+                """The new ask, or none and the open ask it canceled when the VM runs the size asked for."""
                 with db.session(autocommit=True) as conn:
                     runs = machine.last(conn)
                     if runs and runs.machine_type == name:
-                        return cancel(conn, now), False
-                    return ask(conn, name, who, now), True
+                        return None, cancel(conn, now)
+                    return ask(conn, name, who, now), None
 
-            asked, start = await asyncio.to_thread(record)
-            if not start:
-                return {"ask": None, "canceled": asked.said() if asked else None, "started": False, "why": ""}
+            asked, canceled = await asyncio.to_thread(record)
+            if asked is None:
+                return {"ask": None, "canceled": canceled.said() if canceled else None, "started": False, "why": ""}
             try:
                 await code_hosts.of().start_workflow(repo, WORKFLOW, BRANCH, {"machine_type": name})
             except code_hosts.CodeHostError as err:
