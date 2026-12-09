@@ -734,7 +734,7 @@ def create_app(
 
     def planning_goals() -> list[dict]:
         with app.state.pool.connection() as conn:
-            return store.list_goals(conn, ["planning"])
+            return [g for g in store.list_goals(conn, ["planning"]) if plan_pass.planning(g)]
 
     def paused_drafting() -> list[dict]:
         """The goals that only planned, paused, with a revising run drafting (a saved change started it)."""
@@ -2199,7 +2199,7 @@ def create_app(
                 of_goal = by_goal.get(goal["id"], [])
                 # Whether its plan waits on the operator comes from the one list of what does (needs.py), so
                 # the goal's badge and the Overview's Needs you say the same.
-                waits = goal["status"] == "planning" and needs.plan_waits(needs.of_goal(goal, of_goal))
+                waits = plan_pass.planning(goal) and needs.plan_waits(needs.of_goal(goal, of_goal))
                 goal["standing"] = goal_standing(goal["status"], of_goal, refused, plan_waits=waits)
 
     # For each goal no sweep covers: when its issues' states were last read from the tracker, and whether
@@ -2257,7 +2257,7 @@ def create_app(
         goal["awaited"] = said.awaited(
             (goal["sweep"] or {}).get("at"),
             interval,
-            planning=goal.get("status") == "planning",
+            planning=plan_pass.planning(goal),
             plan_only=bool(goal.get("plan_only")),
             approves_itself=goal.get("autonomy") == yolo.YOLO,
         )

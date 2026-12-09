@@ -32,7 +32,7 @@ from meta_harness import charter
 from meta_harness import prompts
 from meta_harness import outbound
 from meta_harness.outbound import rules as writing_rules
-from meta_harness.planner import planning, plans, split_rule, updates, voice
+from meta_harness.planner import plan_pass, planning, plans, split_rule, updates, voice
 from meta_harness import errors
 from meta_harness import ai, work
 
@@ -185,7 +185,7 @@ async def maybe_start(
         SuggestionError: The model call or the planning task could not be made. Nothing is retried for this
             version: the plan stands, and the operator can still ask for a new one.
     """
-    if not enabled() or goal["status"] != "planning" or plan["source"] != "planned":
+    if not enabled() or not plan_pass.planning(goal) or plan["source"] != "planned":
         return None
     if plan["invalid"] or not plan.get("gaps"):
         return None
@@ -293,7 +293,7 @@ async def collect(goal: dict, tasks: Any, events: Any) -> dict | None:
 def _untouched(goal: dict, version: int) -> bool:
     """Whether the plan is still the one the planner wrote at that version: no operator has edited it or
     dismissed one of its gaps, and no planning task is writing another."""
-    if goal.get("plan_task_id") or goal["status"] != "planning":
+    if goal.get("plan_task_id") or not plan_pass.planning(goal):
         return False
     with db.session(autocommit=True) as conn:
         latest = plans.latest(conn, goal["id"])

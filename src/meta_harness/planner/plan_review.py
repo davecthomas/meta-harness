@@ -35,7 +35,7 @@ from psycopg.types.json import Jsonb
 from meta_harness import db, goal_repos, outbound, prompts, said
 from meta_harness.config import skills as shipped_skills
 from meta_harness.config import store as config_store
-from meta_harness.planner import planning, plans, specs
+from meta_harness.planner import plan_pass, planning, plans, specs
 from meta_harness.planner.tracker import task_text
 from meta_harness import errors
 
@@ -444,7 +444,7 @@ def _settled(goal: dict, plan: dict | None) -> bool:
     another."""
     return bool(
         plan
-        and goal["status"] == "planning"
+        and plan_pass.planning(goal)
         and not goal.get("plan_task_id")
         and not plan.get("invalid")
         and not plan.get("stopped_at")
