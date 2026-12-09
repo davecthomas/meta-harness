@@ -414,7 +414,7 @@ update_services() {
   # Units start from this commit's release from here on. Not before the migrations: a unit that crashed and
   # restarted then would run code a rollback does not restart.
   use_release "$REL"
-  if changed images samples/temporal-run-task/Makefile samples/temporal-run-task/egress-proxy deploy/vm/units/mh-images.service; then
+  if changed images/harness-pi samples/temporal-run-task/Makefile samples/temporal-run-task/egress-proxy deploy/vm/units/mh-images.service; then
     log "the sandbox images changed: rebuilding (running sandboxes keep their images)"
     restart mh-images
   fi
