@@ -59,7 +59,7 @@ async def test_a_workspace_over_the_limit_stops_the_run(runs, monkeypatch):
     why = await _watch(posted)
 
     assert posted == ["/cancel"]
-    assert "workspace" in why and "limit of 1 GB" in why
+    assert "its files" in why and "limit of 1 GB" in why
 
 
 async def test_a_container_over_the_limit_stops_the_run(runs, monkeypatch):

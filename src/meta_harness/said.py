@@ -443,7 +443,7 @@ KINDS: dict[str, Kind] = {
         "A system the task's run needs stopped answering.", "The Task Manager retries it once that system is back."
     ),
     "run_disk_limit": Kind(
-        "The task's run was stopped because it wrote more to disk than one run may.",
+        "Muxxy stopped the task's run because it wrote more to disk than one run may.",
         "Edit the issue so the task writes less, or ask a sysadmin to raise RUN_DISK_LIMIT_GB, then retry the task.",
     ),
     "goal_budget_ended": Kind(

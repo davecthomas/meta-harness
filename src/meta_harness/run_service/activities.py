@@ -468,8 +468,8 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
                 freed = disk_watch.free(ref, run_id)
                 print(f"{tag} {over}. Removed its container and {freed} bytes of its folders", flush=True)
                 raise ApplicationError(
-                    f"the run was stopped because {over}. Its sandbox and folders are removed, and no other model "
-                    "starts. Make the task write less, or raise RUN_DISK_LIMIT_GB",
+                    f"Muxxy stopped the run because {over}. It removed the run's sandbox and folders and starts no "
+                    "other model. Make the task write less, or raise RUN_DISK_LIMIT_GB",
                     type=disk_watch.DISK_LIMIT,
                     non_retryable=True,
                 )

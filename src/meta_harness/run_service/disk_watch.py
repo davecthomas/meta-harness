@@ -55,7 +55,7 @@ async def used(ref: str, run_id: str) -> tuple[int, int]:
 
 def over(files: int, layer: int, limit: int) -> str:
     """Why the run is over its limit, or "" while it is under: what was used, where, and the limit."""
-    for size, where in ((files, "its workspace and reads folders"), (layer, "what its container wrote")):
+    for size, where in ((files, "its files and the repos it reads"), (layer, "what its container wrote")):
         if size > limit:
             return f"{where} hold {size / GB:.1f} GB, over the limit of {limit / GB:g} GB"
     return ""
