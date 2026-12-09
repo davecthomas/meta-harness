@@ -8,9 +8,9 @@ import { changed } from "../../data";
 
 const NOTICE = "deleted-goals";
 
-// On the Goals page's Canceled list: deletes the person's canceled goals at once, then offers Undo for a while,
+// On the Goals page's Canceled list: deletes the canceled goals the person checked, then offers Undo for a while,
 // so the lists a person reads hold the goals that matter. Their spend still counts on Performance.
-export function DeleteCanceled({ count, onChanged }: { count: number; onChanged: () => void }) {
+export function DeleteCanceled({ ids, onChanged }: { ids: string[]; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Every list of goals reads again: this page's and the left pane's.
@@ -34,8 +34,11 @@ export function DeleteCanceled({ count, onChanged }: { count: number; onChanged:
     setBusy(true);
     setError(null);
     try {
-      const { deleted } = await api.deleteCanceledGoals();
+      const { deleted, left } = await api.deleteCanceledGoals(ids);
       reread();
+      const kept = Object.entries(left ?? {});
+      if (kept.length) setError(`${kept.length} ${kept.length === 1 ? "goal was" : "goals were"} not deleted: ${kept.map(([id, why]) => `${id}, ${why}`).join("; ")}.`);
+      if (!deleted.length) return;
       notifications.show({
         id: NOTICE,
         color: "blue",
@@ -48,7 +51,7 @@ export function DeleteCanceled({ count, onChanged }: { count: number; onChanged:
         ),
       });
     } catch (err) {
-      setError(`The canceled goals were not deleted: ${errorText(err)}. Press the button again.`);
+      setError(`The goals were not deleted: ${errorText(err)}. Press the button again.`);
     } finally {
       setBusy(false);
     }
@@ -56,8 +59,8 @@ export function DeleteCanceled({ count, onChanged }: { count: number; onChanged:
 
   return (
     <>
-      <Button size="xs" variant="default" color="red" leftSection={<IconTrash size={14} />} loading={busy} disabled={!count} onClick={() => void remove()}>
-        Delete canceled goals ({count})
+      <Button size="xs" variant="default" color="red" leftSection={<IconTrash size={14} />} loading={busy} disabled={!ids.length} onClick={() => void remove()}>
+        Delete {ids.length} {ids.length === 1 ? "goal" : "goals"}
       </Button>
       {error && <Alert color="red" variant="light" mt="xs">{error}</Alert>}
     </>

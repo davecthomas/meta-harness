@@ -190,12 +190,12 @@ export function when(iso: string): string {
 }
 
 // A table in a bordered, scrolling container, with the header row given as labels.
-export function DataTable(props: { head: string[]; children: ReactNode; minWidth?: number }) {
+export function DataTable(props: { head: ReactNode[]; children: ReactNode; minWidth?: number }) {
   return (
     <Table.ScrollContainer minWidth={props.minWidth ?? 720} type="native">
       <Table withTableBorder>
         <Table.Thead>
-          <Table.Tr>{props.head.map((h) => <Table.Th key={h}>{h}</Table.Th>)}</Table.Tr>
+          <Table.Tr>{props.head.map((h, i) => <Table.Th key={i}>{h}</Table.Th>)}</Table.Tr>
         </Table.Thead>
         <Table.Tbody>{props.children}</Table.Tbody>
       </Table>
