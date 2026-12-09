@@ -604,10 +604,12 @@ def _checked_policy() -> dict[str, Any]:
     return policy
 
 
-def max_parallel() -> int:
+def max_parallel(*, report: bool = False) -> int:
     """The most users' tasks that run at once: the task policy's max_parallel, or the room the VM leaves beside
-    system_parallel when that is less, as after the VM shrank. The scheduler then runs on that room, and what
-    needs the operator lists the setting until it fits, so a smaller VM never stops the scheduler.
+    system_parallel when that is less, as after the VM shrank. So a smaller VM never stops the scheduler.
+
+    report True, for the scheduler: a policy over the room is logged and listed in what needs the operator until it
+    fits (fallback.note). Other readers, such as the planner's goal limits, leave report False.
 
     Raises:
         ConfigError: The task policy is one the save check would refuse for another reason, or MH_MAX_SANDBOXES
@@ -615,13 +617,13 @@ def max_parallel() -> int:
     """
     asked = int(_checked_policy()["max_parallel"])
     ceiling = sandbox_ceiling()
-    if ceiling is None:
+    room = None if ceiling is None else max(0, ceiling - system_parallel())
+    if room is None or asked <= room:
+        if report:
+            _fits_the_vm()
         return asked
-    room = max(0, ceiling - system_parallel())
-    if asked <= room:
-        _fits_the_vm()
-        return asked
-    _more_than_the_vm(asked, room)
+    if report:
+        _more_than_the_vm(asked, room)
     return room
 
 
@@ -643,14 +645,17 @@ MORE_THAN_THE_VM = "task_policy.max_parallel"
 
 def _more_than_the_vm(asked: int, room: int) -> None:
     """Records that the task policy asks for more tasks at once than the VM has room for beside the System health
-    slots, as after the VM shrank: the scheduler runs on the room, logs the error once for each pair of numbers
-    and lists it in what needs the operator (fallback.py)."""
+    slots, as after the VM shrank: the scheduler runs on the room, and logs the error and lists it in what needs
+    the operator once for each pair of numbers (fallback.note)."""
     from meta_harness import fallback
 
-    found = fallback.DEFAULTED.get(MORE_THAN_THE_VM)
-    if found and (found["value"], found["default"]) == (str(asked), str(room)):
+    if room:
+        fix = f"Set Parallel tasks in the task policy (Configuration) to {room} or fewer"
+    else:
+        fix = "Lower System health tasks in the task policy (Configuration), or give the VM more memory"
+    entry = {"setting": MORE_THAN_THE_VM, "value": str(asked), "default": str(room), "fix": fix}
+    if not fallback.note(MORE_THAN_THE_VM, entry):
         return
-    fix = f"Set Parallel tasks in the task policy (Configuration) to {room} or fewer"
     # A setting the VM outgrew is the sysadmin's to fix, not a defect (docs/technical-design.md).
     log.error(
         "the task policy asks for %d tasks at once, more than the %d this VM has room for beside System health's: "
@@ -661,12 +666,6 @@ def _more_than_the_vm(asked: int, room: int) -> None:
         fix,
         extra={"problem": "setup"},
     )
-    fallback.DEFAULTED[MORE_THAN_THE_VM] = {
-        "setting": MORE_THAN_THE_VM,
-        "value": str(asked),
-        "default": str(room),
-        "fix": fix,
-    }
 
 
 def _fits_the_vm() -> None:
@@ -674,4 +673,4 @@ def _fits_the_vm() -> None:
     stops listing it without a restart."""
     from meta_harness import fallback
 
-    fallback.DEFAULTED.pop(MORE_THAN_THE_VM, None)
+    fallback.clear(MORE_THAN_THE_VM)

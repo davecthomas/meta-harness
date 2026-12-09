@@ -257,7 +257,7 @@ umask 077
   # The most runs at once, worked out from this VM's memory by the one rule (src/meta_harness/capacity.py), so the
   # machine type in deploy/terraform/release/variables.tf is the only edit a resize needs. capacity.py is a file a
   # task's pull request can change, so it runs as mh, and what it prints is used only when it is a number.
-  slots=$(sudo -u mh python3 -I "$MH/src/meta_harness/capacity.py")
+  slots=$(sudo -u mh python3 -I "$MH/src/meta_harness/capacity.py" || true)
   if ! [[ "$slots" =~ ^[1-9][0-9]*$ ]]; then
     log "capacity.py printed '$slots', not how many runs this VM holds. Pick a machine type with more memory in deploy/terraform/release/variables.tf, or fix capacity.py." >&2
     false

@@ -9,13 +9,50 @@ whose default could cost money, widen access or hide a mistake still stops its s
 
 import logging
 import math
-from typing import Any
+from typing import Any, Callable
 from meta_harness import environment
 
 log = logging.getLogger("meta_harness.settings")
 
 # This process's settings that fell back to their default, by name: what its startup event reports.
 DEFAULTED: dict[str, dict[str, str]] = {}
+# Sends this process's report again (checked), for a setting read while the service runs; None until the service
+# installs it at startup.
+_resend: Callable[[], object] | None = None
+
+
+def install_resend(resend: Callable[[], object]) -> None:
+    """How this process sends its `settings_checked` report again, so what needs the operator follows a setting
+    read while the service runs, such as the task policy against the VM's room."""
+    global _resend
+    _resend = resend
+
+
+def note(name: str, entry: dict[str, str]) -> bool:
+    """Record a setting the service runs on a default for, read while it runs, and send the report again when the
+    record changed. True when it changed, so the caller logs it once."""
+    if DEFAULTED.get(name) == entry:
+        return False
+    DEFAULTED[name] = entry
+    _send_again()
+    return True
+
+
+def clear(name: str) -> None:
+    """Drop a setting's record once it is fixed, and send the report again, so it leaves what needs the operator
+    without a restart."""
+    if DEFAULTED.pop(name, None) is not None:
+        _send_again()
+
+
+def _send_again() -> None:
+    """Send the report again when the service installed how. One that cannot be sent is logged; the service runs."""
+    if _resend is None:
+        return
+    try:
+        _resend()
+    except Exception as err:  # noqa: BLE001 - the report is a notice; the service keeps running
+        log.warning("could not send the settings report again: %s", err, extra={"problem": "outside"})
 
 
 def defaulted(name: str, raw: str, default: Any, rule: str) -> Any:

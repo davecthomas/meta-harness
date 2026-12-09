@@ -267,7 +267,8 @@ def test_the_vm_works_out_its_run_slots_from_its_own_memory():
     """The machine type in variables.tf is the one edit a resize needs: boot writes MH_MAX_SANDBOXES from
     capacity.py's rule, and no file names a count of runs that would go stale when the machine changes."""
     boot = (ROOT / "deploy" / "vm" / "boot.sh").read_text()
-    assert 'slots=$(sudo -u mh python3 -I "$MH/src/meta_harness/capacity.py")' in boot
+    # A run that fails falls through to the check below, whose message names what to do.
+    assert 'slots=$(sudo -u mh python3 -I "$MH/src/meta_harness/capacity.py" || true)' in boot
     assert 'echo "MH_MAX_SANDBOXES=$slots"' in boot
     assert not re.search(r"MH_MAX_SANDBOXES=\d", boot), "boot works the count out, it does not write one down"
     variables = (ROOT / "deploy" / "terraform" / "release" / "variables.tf").read_text()

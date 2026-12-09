@@ -357,9 +357,10 @@ def check_task_policy(
     cannot hold, but one saved before the VM shrank runs at the room the VM has (store.max_parallel)."""
     reasons = []
     parallel = document.get("max_parallel")
-    # Checked only when saved: a policy from before the setting has room for what it can hold (system_parallel).
-    system = document.get("system_parallel")
-    if system is not None and (isinstance(system, bool) or not isinstance(system, int) or system < 0):
+    # A policy from before the setting keeps the default slots, so it must leave room for them too.
+    saved = document.get("system_parallel") is not None
+    system = document["system_parallel"] if saved else DEFAULT_SYSTEM_PARALLEL
+    if saved and (isinstance(system, bool) or not isinstance(system, int) or system < 0):
         reasons.append(
             "system_parallel must be a whole number, 0 or more: the task slots kept for system health's goals "
             "(0 turns them off)"
