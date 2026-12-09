@@ -1723,27 +1723,34 @@ def by_key() -> dict[tuple[str, int], EventType]:
     return {(t.name, t.schema_version): t for t in REGISTRY}
 
 
-# What each event type changes of what a page shows, declared in code (VL-15044): a task's sentence, an issue's,
-# a goal's, the plan's, the needs, or nothing. The console reloads what an event's type declares, and its
-# WORK_EVENTS (goalSync.ts) is every type that declares something; tests/events/test_changes.py holds both.
+# What each event type changes of what a page shows, declared in code: the kinds in CHANGED, or nothing. This is
+# the one place that says it. The event service sends the kinds with each event to a stream that asks for what
+# changed (`/v1/events/tail?shown=true`), and a reader acts on them and keeps no list of types of its own.
+#
+# A type names a kind when a route a page reads answers differently once the event is recorded: the route reads
+# events of that type, or the code that sends the event has just written what the route reads. A type read only
+# as a line of a task's own run log names none: that log is a stream of its own on the task's page. Neither does
+# a type whose only effect on a page is the answer to the request that sent it, or a cost counted at the next
+# harvest. tests/events/test_changes.py holds the declarations.
 CHANGES: dict[str, tuple[str, ...]] = {
-    "attempt_chosen": (),
-    "attempt_finished": (),
+    "attempt_chosen": ("task",),
+    # A run's end: the task's row carries its run times (tasks/run_times.py), and its cost is the task's spend.
+    "attempt_finished": ("task", "spend"),
     "base_brought_in": ("task",),
-    "base_check_ran": (),
-    "base_fix_started": (),
+    "base_check_ran": ("repo",),
+    "base_fix_started": ("repo", "needs"),
     "budget_decision": ("task", "needs"),
     "budget_hold": ("task", "needs"),
     "compacted": (),
-    "config_changed": (),
+    "config_changed": ("config",),
     "debug_ping": (),
     "failure_diagnosed": (),
     "file_changed": (),
-    "finding_dismissed": (),
-    "finding_resolved": (),
+    "finding_dismissed": ("task",),
+    "finding_resolved": ("task",),
     "follow_ups_filed": (),
-    "github_connected": (),
-    "github_disconnected": (),
+    "github_connected": ("account", "needs"),
+    "github_disconnected": ("account", "needs"),
     "goal_acts_as_changed": ("goal",),
     "goal_budget_reached": ("goal", "needs"),
     # A pause or a resume changes what every task and issue of the goal shows (shown.py), not the goal alone.
@@ -1752,22 +1759,22 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "goal_drafted": (),
     "goal_met": ("goal", "needs"),
     "goal_similarity_judged": (),
-    "goal_titled": (),
+    "goal_titled": ("goal",),
     "goal_update_written": ("goal",),
     "guardrail_blocked": (),
-    "health_goal_started": (),
-    "health_issue_filed": (),
-    "health_problem_changed": (),
-    "invite_domains_changed": (),
-    "invite_email_changed": (),
+    "health_goal_started": ("health", "needs"),
+    "health_issue_filed": ("health", "needs"),
+    "health_problem_changed": ("health", "needs"),
+    "invite_domains_changed": ("users",),
+    "invite_email_changed": ("users",),
     "issue_added": ("issue", "needs"),
-    "issue_assigned": (),
+    "issue_assigned": ("issue",),
     "issue_closed": ("issue", "needs"),
     "issue_drafted": (),
     "issue_dropped": ("issue", "needs"),
     "issue_fix_drafted": (),
     "issue_joined": ("issue", "needs"),
-    "issue_not_assigned": (),
+    "issue_not_assigned": ("issue",),
     "issue_not_ready": ("issue", "needs"),
     "issue_parent_refused": (),
     "issue_planned": (),
@@ -1778,73 +1785,74 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "issue_split": ("issue", "needs"),
     "issue_split_undone": ("issue", "needs"),
     "issue_statuses_chosen": ("issue", "needs"),
-    "kill_switch_changed": (),
-    "merge_checks": (),
+    "kill_switch_changed": ("config",),
+    "merge_checks": ("repo",),
     "model_call": (),
     "model_text": (),
-    "narrative_written": (),
-    "next_steps_written": (),
-    "operator_message": (),
+    "narrative_written": ("report",),
+    "next_steps_written": ("goal",),
+    "operator_message": ("task",),
     "operator_message_delivered": (),
     "operator_review_claimed": ("task", "needs"),
     "operator_review_released": ("task", "needs"),
     "operator_review_submitted": ("task", "needs"),
-    "outside_observed": (),
+    "outside_observed": ("outside", "needs"),
     "overview_question_answered": (),
-    "overview_report_written": (),
+    "overview_report_written": ("report",),
     "plan_approval_started": ("plan", "needs"),
     "plan_approval_stopped": ("plan", "needs"),
     "plan_approved": ("plan", "goal", "needs"),
     "plan_findings_settled": ("plan", "needs"),
     "plan_fix_accepted": ("plan", "needs"),
     "plan_fix_dismissed": ("plan", "needs"),
-    "plan_fixes_assessed": (),
-    "goal_change_asked": (),
-    "plan_gap_dismissed": (),
+    "plan_fixes_assessed": ("plan", "needs"),
+    "goal_change_asked": ("goal",),
+    "plan_gap_dismissed": ("plan", "needs"),
     "plan_requested": ("plan", "needs"),
     "plan_review_finished": ("plan", "needs"),
     "plan_review_started": ("plan", "needs"),
     "plan_saved": ("plan", "needs"),
-    "plan_step_taken": (),
+    "plan_step_taken": ("plan",),
     "plan_summarized": (),
     "plan_updated": ("plan", "needs"),
     "provenance_added": (),
-    "public_page_changed": (),
+    "public_page_changed": ("config",),
     "pull_request_checks": ("task",),
-    "pull_request_checks_restarted": (),
+    "pull_request_checks_restarted": ("task",),
     "pull_request_closed": ("task", "issue"),
-    "pull_request_commented": (),
+    "pull_request_commented": ("task",),
     "pull_request_merged": ("task", "issue", "needs"),
     "pull_request_opened": ("task", "issue"),
     "pull_request_reviewed": ("task",),
-    "pull_request_summary": (),
+    "pull_request_summary": ("task", "issue"),
     "remedy_applied": ("task", "needs"),
     "review_hold": ("task", "needs"),
     "review_proceeded": ("task", "needs"),
-    "review_submitted": (),
-    "run_finished": (),
+    "review_submitted": ("task",),
+    "run_finished": ("spend",),
     "run_guidance": (),
-    "run_prompt": (),
+    # A run's start: the task's row carries its run times (tasks/run_times.py).
+    "run_prompt": ("task",),
     "run_provenance": (),
     "run_service_lost": ("task", "needs"),
     "security_alert_filed": (),
-    "security_reviewed": (),
-    "deploy_window": (),
-    "machine_size_changed": (),
-    "service_problem": (),
-    "settings_checked": (),
+    "security_reviewed": ("task",),
+    "deploy_window": ("health",),
+    "machine_size_changed": ("config",),
+    "service_problem": ("health", "needs"),
+    "settings_checked": ("needs",),
     "shipped_version": (),
-    "split_drafted": (),
+    "split_drafted": ("issue",),
     "task_admitted": (),
     "task_cancel_requested": ("task",),
     "task_created": ("task", "issue"),
     "task_driven": ("task", "needs"),
     "task_held": ("task", "needs"),
-    "task_names_written": (),
-    "task_question_answered": (),
-    "task_question_asked": (),
+    "task_names_written": ("task",),
+    "task_question_answered": ("task",),
+    "task_question_asked": ("task",),
     "task_recovered": ("task", "needs"),
-    "task_restarted": (),
+    "task_restarted": ("task", "needs"),
     "task_retried": ("task", "needs"),
     "task_routed": (),
     "task_standing": ("task", "needs"),
@@ -1856,17 +1864,51 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "tool_result": (),
     "turn_finished": (),
     "turn_started": (),
-    "user_deprovisioned": (),
-    "user_invited": (),
-    "user_key_removed": (),
-    "user_key_set": (),
-    "user_role_changed": (),
-    "user_settings_changed": (),
-    "user_tracker_removed": (),
-    "user_tracker_set": (),
+    "user_deprovisioned": ("users",),
+    "user_invited": ("users",),
+    "user_key_removed": ("account", "needs"),
+    "user_key_set": ("account", "needs"),
+    "user_role_changed": ("users",),
+    "user_settings_changed": ("account", "needs"),
+    "user_tracker_removed": ("account",),
+    "user_tracker_set": ("account",),
     "workflow_change_approved": ("task", "needs"),
     "workflow_change_held": ("task", "needs"),
-    "writing_checked": (),
+    "writing_checked": ("spend",),
 }
-# The things a declaration may name.
-CHANGED = ("task", "issue", "goal", "plan", "needs")
+# The things a declaration may name: what a page's read shows.
+CHANGED = (
+    # The work: a task, a goal's issue, a goal, its plan, and what needs the operator.
+    "task",
+    "issue",
+    "goal",
+    "plan",
+    "needs",
+    # What a task's runs and the writing passes on its posts cost, and so what its goal has spent
+    # (tasks/spend.py).
+    "spend",
+    # What Muxxy wrote for a reader about the work: the Overview's report, a narrative.
+    "report",
+    # A repo's base branch and its checks.
+    "repo",
+    # The signed-in person's own settings, keys and connections.
+    "account",
+    # The deployment's configuration, its switches, its size and its public pages.
+    "config",
+    # Which systems outside Muxxy are down.
+    "outside",
+    # Who may sign in.
+    "users",
+    # System health's problems and what it did about them.
+    "health",
+)
+# The kinds every console shows, whoever owns the work. An event that names one reaches every stream that asks
+# for what changed, which is sent no payload (owners.event_clause).
+EVERYONES = ("config", "outside")
+# The kinds that are a person's own. An event that names one reaches the person who did it.
+OWN = ("account",)
+
+
+def naming(*kinds: str) -> list[str]:
+    """The event types that change one of these kinds, or with no kind named, the types that change anything."""
+    return sorted(name for name, changes in CHANGES.items() if (set(changes) & set(kinds) if kinds else changes))

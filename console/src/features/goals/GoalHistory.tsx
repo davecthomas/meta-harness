@@ -16,7 +16,6 @@ const PAST_SHOWN = 20;
 const ENDED = new Set(["met", "canceled"]);
 // Read apart: the open goals, and only the newest past ones with how many there are in all, so the pane stays a
 // few dozen rows and its count is true however many goals have ended.
-const OPEN = ["planning", "active", "paused", "stalled", "budget_exhausted"];
 const PAST = [...ENDED];
 
 // A goal System health started to fix one of Muxxy's own defects (the planner's sysadmin audience). The left
@@ -29,7 +28,7 @@ export const SystemHealthGoals = () => <GoalList system />;
 
 // One list for both sections, so a goal and its tasks look and act the same in each.
 function GoalList({ system = false }: { system?: boolean }) {
-  const { rows: open, error } = useRows(api.goals(OPEN, 0, MOST));
+  const { rows: open, error } = useRows(api.openGoals());
   // Its newest goals and the count of them all.
   const { rows: pastRead, total: pastCount } = useRows(api.goals(PAST, 0, PAST_SHOWN));
   if (!open) return <TreeNote error={!!error}>{error ? readFailed("the goals", error) : "Loading…"}</TreeNote>;

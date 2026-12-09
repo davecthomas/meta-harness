@@ -599,7 +599,7 @@ pages up to date. The console uses the REST API that other callers use.
 
 **Live region.** The app shell draws one polite live region (`console/src/components/Announcer.tsx`, `role="status"`).
 It compares each reading of the needs list (`features/overview/needsYou.ts`), the tasks and the goals (`useData`, read
-again on the work stream's change signal) with the last. It says a new need by its `what`, a task that ended by its status
+again when the stream says they changed) with the last. It says a new need by its `what`, a task that ended by its status
 label (`components/status.ts`) and a goal that was met. The first reading after sign-in says nothing. It decides nothing
 about needs and has no timer.
 
@@ -644,6 +644,16 @@ its cards' Working line (`at_work`), the Tasks page's tabs, the Overview's Runni
 counts all read the stage. The stored status is the run workflow's state, and the scheduler, the supervisor and the run
 service read it. `tests/test_shown.py` fails a status with no stage, a kind the workflow writes that is neither working
 nor waiting, and a page that reads a task's status as `running` to place it.
+
+**One row for a task, one for a goal.** Every page shows a task the same way, so one function builds its row from its
+stored record: `rows` in `tasks/service.py` adds its hold, its standing with its moves, its stage, its run times and
+whether it can be cleared. `GET /v1/tasks` and `GET /v1/tasks/{id}` both serve that row. The task's own read adds
+`retry`, which only its page shows. A person's send on a task answers with the row as it then stands: cancel, retry,
+restart, merge, clear, a budget answer, a count of attempts, a review claimed, released, decided or sent on, a
+dismissed finding and an approved workflow change. `rows` in `planner/service.py` builds a goal's row: its standing, its cost and its moves.
+`GET /v1/goals` and `GET /v1/goals/{id}` both serve it, and a goal read alone reads only its own open tasks for its
+standing. `tests/tasks/test_task_rows.py` and `tests/planner/test_goal_rows.py` fail a field one route serves and the
+other lacks.
 
 **When an issue is Done.** A goal's Board, Graph, progress bar, count of finished issues and split issues all use one
 rule, served as each issue's column (`finished` in `planner/board.py`). An issue with a task is Done only when the task has ended
@@ -1399,6 +1409,12 @@ Submitting a canceled or failed task's issue again remakes the task from the cur
 spending starts again at zero.** Sweeps also remake canceled tasks of open issues in active goals. If the kill switch
 stopped a task or its pull request closed unmerged, only a person can retry it, unless another goal takes its issue.
 [Scheduling and supervision](#scheduling-and-supervision) covers failed tasks.
+
+A closed task whose issue is opened again is reopened (`tasks.store.reopen`, `POST /v1/tasks/{id}/reopen`, for
+control-plane services only). Where renew takes a canceled or failed task, reopen takes only a closed one. It sets the
+task's fields from the issue's current text and sends it to `queued` for a new first run. The task keeps its id and
+external ref, so its new pull request closes the issue again. Its earlier runs, events and pull request stay in its
+history. A task in any other status is refused with 409. Spending starts again at zero, as for renew.
 
 ### Following the work
 
@@ -2244,9 +2260,10 @@ writing-pass rewrites, and embeddings. Muxxy records no cost for embeddings.
 
 `tasks/performance.py` defines the cost measures.
 
-`GET /v1/tasks` gives each task `run_seconds`, the total time of its finished runs (0 for a task that never ran),
-and `running_since`, the start of the run going now or null. A run starts at its `run_prompt` event and ends at
-its `attempt_finished` event. `tasks/run_times.py` reads both event types for the whole page in one events read.
+A task's row carries `run_seconds`, the total time of its finished runs (0 for a task that never ran), and
+`running_since`, the start of the run going now or null. A run starts at its `run_prompt` event and ends at its
+`attempt_finished` event. `tasks/run_times.py` reads both event types for the whole page in one events read. When
+the event service does not answer, both are null: the task is still shown, and a send that worked still answers.
 
 ## Scheduling and supervision
 
@@ -2903,12 +2920,32 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
   level, or the title "Muxxy" alone.
 - **Choices:** if a service can list valid values, offer that list and refuse unknown names. Mark saved values that no
   longer match. If the list can't be read, say why and allow typing.
-- **Updates:** use the shared signals, so every part that shows the work changes together (`goals/goalSync.ts`).
-  Each event type declares in code what it changes: a task, an issue, a goal, the plan, the needs, or nothing
-  (`events/types.py` `CHANGES`). `WORK_EVENTS` is every type that declares something, and
-  `tests/events/test_changes.py` fails the two when they differ. A run's own events (`RUN_EVENTS`: a turn, a model
-  call, a tool call) set off no read on a goal's page, which opens one stream, the goal's. A change heard while a read is in flight is followed by one
-  more read, since the first may hold the old state (`data.ts`). Reads skip the browser's cache, which would send
+- **Updates:** a read is described once, in its feature's `api.ts`, with `read(path, about)` (`client.ts`):
+  the kinds of change that make its answer out of date, the goal or task it is about, and whether it is a task's
+  or a goal's row or a list of them. A pace is only for what no event says, with why. A page shows it with
+  `useData(api.member())` (`data.ts`), which keeps one copy per path for every part showing it. The console opens
+  one stream of changes while someone is signed in (`changes.ts`, `shown=true`) and tells the store each event's
+  kinds, task and goal; events within 150 ms are told together. The store reads again only the reads a change
+  touches: same kind, and the same goal or task when both name one. A change that names a task reads that task's
+  row alone, once, and every list holding it shows the new row; a list it now belongs in and lacks is read again.
+  A row is replaced only by one from a read that began later. A list whose rows only the service can pick (a
+  task's owner, a search) is read again on any change of its kind. A failed read keeps what was shown, says why,
+  and is read again 30 seconds later. A tab out of view notes the changes and reads them when it is looked at,
+  except the needs, which notify. While the stream is down, everything shown is read every 15 seconds, and after
+  5 seconds down the frame says live updates are down (`components/Late.tsx`). A stream that opens reads
+  everything shown once. Pages not yet moved run their reads through `notMoved` and hear the old signals
+  (`goals/goalSync.ts`), which the stream still sends for the work's kinds; `data.test.tsx` lists both, and the
+  lists only shrink. Each event type declares in code what it changes of what a page shows, as kinds (`events/types.py` `CHANGES`,
+  the kinds in `CHANGED`): a task, an issue, a goal, the plan, the needs, spend, a report, a repo, an account, the
+  configuration, an outside system, the users, System health, or nothing. A type names a kind when a route a page
+  reads answers differently once the event is recorded. `GET /v1/events/tail?shown=true` sends only the events
+  that change something. Each line is the event's position, type, time, task and goal with `changes`, and it
+  carries no payload, so a console can be told of a change it may not read. A person's own account events reach
+  that person, and configuration and outside-system events reach every console (`OWN`, `EVERYONES`,
+  `owners.event_clause`). Every other event reaches whoever could already read it. The console's kinds
+  (`client.ts` `KINDS`) are the service's, and `tests/events/test_changes.py` fails the two when they differ. A
+  run's own events (a turn, a model call, a tool call) change nothing, so they read nothing. A change heard while a
+  read is in flight is followed by one more read, since the first may hold the old state (`data.ts`). Reads skip the browser's cache, which would send
   identical ones one at a time (`client.ts`). A standing older than its task's last status change
   offers no ranked move and asks nothing until the Task Manager's next pass (`moves.behind`).
 - **Text:** a page draws server text about the state of work through `Said` (`components/Said.tsx`), at the reader's
