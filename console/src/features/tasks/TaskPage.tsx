@@ -408,11 +408,12 @@ export function TaskPage() {
           </div>
         )}
       </Paper>
-      {status === "running" && (runInProgress(events) ? <SteerBox taskId={task.id} events={events} /> : newestStep && (
+      {status === "running" && !runInProgress(events) && newestStep && (
         <Paper withBorder p="sm" mb="md" data-testid="between-runs">
           <Text size="sm">The task is at this step: {newestStep.title}</Text>
         </Paper>
-      ))}
+      )}
+      {status === "running" && <SteerBox taskId={task.id} events={events} between={!runInProgress(events)} />}
       {/* Several attempts at once is a choice made before a task's first run, not one it can take with a pull request open. */}
       {["queued", "blocked"].includes(status) && !task.pr_url && (
         <RunAttempts taskId={task.id} attempts={task.attempts ?? 1} onSet={() => void api.task(task.id).then(setTask)} />

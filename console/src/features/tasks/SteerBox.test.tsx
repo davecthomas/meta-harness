@@ -58,3 +58,30 @@ test("Send shows the message under the typing marker, then the agent's answer", 
   expect(screen.queryByTestId("ai-typing")).toBeNull();
   expect(screen.getByTestId("steer-sent").textContent).toContain("Use the helper.");
 });
+
+test("a question asked between runs shows the typing marker, then Muxxy's answer", async () => {
+  let reply: (r: Response) => void = () => {};
+  const posted: { url: string; body: unknown }[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    posted.push({ url, body: JSON.parse(String(init?.body)) });
+    return new Promise<Response>((resolve) => (reply = resolve));
+  });
+  const done = [ev(1, "run_prompt"), ev(2, "attempt_finished")];
+  render(
+    <MantineProvider theme={theme}>
+      <Notifications />
+      <SteerBox taskId="t-1" events={done} between />
+    </MantineProvider>,
+  );
+  fireEvent.change(screen.getByLabelText("Question about the task"), { target: { value: "What is it waiting for?" } });
+  fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+  await screen.findByTestId("ai-typing");
+  expect(screen.getByTestId("ask-asked").textContent).toContain("What is it waiting for?");
+  expect(screen.queryByTestId("ask-answer")).toBeNull();
+  expect(posted).toHaveLength(1);
+  expect(posted[0].url).toContain("/v1/tasks/t-1/questions");
+  expect(posted[0].body).toEqual({ question: "What is it waiting for?" });
+  reply(new Response(JSON.stringify({ question: "What is it waiting for?", answer: "The checks on its pull request.", in_record: true }), { status: 200, headers: { "Content-Type": "application/json" } }));
+  await waitFor(() => expect(screen.getByTestId("ask-answer").textContent).toBe("The checks on its pull request."));
+  expect(screen.queryByTestId("ai-typing")).toBeNull();
+});

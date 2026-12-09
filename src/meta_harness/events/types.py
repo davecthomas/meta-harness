@@ -1283,6 +1283,23 @@ REGISTRY: list[EventType] = [
             ["message_id", "text", "when"],
         ),
     ),
+    # An operator's question about a task between its runs, and Muxxy's answer from the task's record
+    # (tasks/questions.py): the answer, the one model call and what it cost.
+    EventType("task_question_asked", 1, _object({"question": {"type": "string"}}, ["question"])),
+    EventType(
+        "task_question_answered",
+        1,
+        _object(
+            {
+                "question": {"type": "string"},
+                "answer": {"type": "string"},
+                "in_record": {"type": "boolean"},
+                "model": {"type": "string"},
+                "usd_cost": {"type": "string"},
+            },
+            ["question", "answer", "model", "usd_cost"],
+        ),
+    ),
     EventType(
         "attempt_chosen",
         1,
@@ -1798,6 +1815,8 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "task_driven": ("task", "needs"),
     "task_held": ("task", "needs"),
     "task_names_written": (),
+    "task_question_answered": (),
+    "task_question_asked": (),
     "task_recovered": ("task", "needs"),
     "task_restarted": (),
     "task_retried": ("task", "needs"),

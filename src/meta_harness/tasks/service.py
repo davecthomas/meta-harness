@@ -36,6 +36,7 @@ from meta_harness.supervisor import moves, standing
 from meta_harness.tasks import (
     leaderboard,
     performance,
+    questions,
     reviewers,
     reviews,
     run_times,
@@ -582,6 +583,8 @@ def create_app(
                 actor=who.actor,
             )
         return {"message_id": queued["id"], "when": queued["deliver"]}
+
+    questions.routes(app, events, caller, visible)
 
     def requeue(task_id: str, action: str, max_usd: Decimal | None, who: Caller, complexity: str | None = None) -> dict:
         # These are a person's moves: they start a new count of what the task spent, and a person's merge is
