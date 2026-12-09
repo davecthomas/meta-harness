@@ -166,8 +166,7 @@ export async function readInforms(keys: string[]): Promise<void> {
     // Not kept: they are listed again by the read below, and opening one again marks it again.
     for (const key of keys) readHere.delete(key);
   }
-  // A read begun before the write would list them again: the one that counts starts after it.
-  await reloadNeeds();
+  // A read begun before the write would list them again: the store answers with one that began after it.
   await reloadNeeds();
 }
 
