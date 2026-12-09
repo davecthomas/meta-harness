@@ -29,6 +29,7 @@ from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
 from meta_harness import auth, db, github_user, outside, owners
+from meta_harness import said as plain_words
 from meta_harness.planner import actions, budget, goal_moves, informs, plans, start_after, store
 from meta_harness.supervisor import failures
 
@@ -286,7 +287,7 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
     found = one_each(found)
     seen: set[str] = set()
     apart = [item for item in held if not (item["key"] in seen or seen.add(item["key"]))]
-    return [{**need, "key": _key(need)} for need in found], apart
+    return [{**need, "key": _key(need), "said": actions.said_of(need)} for need in found], apart
 
 
 def one_each(found: list[dict]) -> list[dict]:
@@ -355,7 +356,9 @@ def informing(events: Any, who: str) -> list[dict]:
     if events is None or not owners.asking_admin():
         return []
     try:
-        found = informs.gather(events, who.strip().lower())
+        found = [
+            {**item, "said": plain_words.stated(item["what"])} for item in informs.gather(events, who.strip().lower())
+        ]
     except Exception as err:  # noqa: BLE001 - the needs are still the answer
         if not _informs_down.is_set():
             _informs_down.set()

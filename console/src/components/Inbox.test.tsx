@@ -5,6 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { NEEDS_YOU_POLL_MS, forgetNeeds, reloadNeeds } from "../features/overview/needsYou";
 import { Inbox } from "./Inbox";
 import { theme } from "../theme";
+import { saysOnce } from "../saysOnce";
 
 // The Inbox lists what Muxxy did on its own below the needs: a link, no button, not counted, gone once opened.
 
@@ -61,6 +62,7 @@ test("items that inform are listed below the needs, link to what they are about,
   expect(marked).toEqual([["health_goal_started:8"]]);
   expect(screen.getByTestId("inbox-informs-health_issue_filed:7")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Needs you, 1 items" })).toBeTruthy();
+  saysOnce(screen.getByTestId("inbox-task-t-1"));
 
   // A middle click, which opens it in another tab, marks it read too.
   fireEvent(screen.getByRole("link", { name: "could not write the update" }), new MouseEvent("auxclick", { bubbles: true, button: 1 }));
@@ -322,4 +324,41 @@ test("with the switch off or no permission, a met goal shows nothing", async () 
     cleanup();
   }
   Shown.permission = "granted";
+});
+
+test("a need says its sentence once, and an outside system's error stays under Details", async () => {
+  const error = "GitHub PUT /repos/o/r/issues answered 422: validation failed";
+  const filing = {
+    ...need,
+    key: "file_health_issue:p-1",
+    what: "The planner logged a problem. Muxxy could not file it. File it as an issue so it can be fixed.",
+    said: {
+      text: "The planner logged a problem. Muxxy could not file it. File it as an issue so it can be fixed.",
+      raw: error,
+      raw_by: "outside",
+      kind: null,
+      wordings: { "casual.low": "The planner logged a problem. Muxxy could not file it. File it as an issue so it can be fixed." },
+    },
+    task_id: "",
+    action: "file_health_issue",
+    asks: "File an issue",
+    title: "planner: write failed",
+  };
+  const plain = { ...need, key: "merge:t-2", task_id: "t-2", what: "Its checks passed.", said: { text: "Its checks passed.", raw: "Its checks passed.", raw_by: "muxxy", kind: null, wordings: { "casual.low": "Its checks passed." } } };
+  serve((url) => (url === "/v1/needs" ? respond({ needs: [filing, plain], count: 2, waiting: [], informs: [] }) : url.startsWith("/v1/me") ? respond({ notifications: false }) : undefined));
+  render(
+    <MantineProvider theme={theme} env="test">
+      <MemoryRouter>
+        <Inbox />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Needs you, 2 items" }));
+  const row = await screen.findByTestId("inbox-file_health_issue:p-1");
+  saysOnce(row);
+  expect(row.textContent).toContain(error);
+  expect(row.querySelector("details")?.textContent).toContain(error);
+  const other = screen.getByTestId("inbox-task-t-2");
+  saysOnce(other);
+  expect(other.querySelector("details")).toBeNull();
 });

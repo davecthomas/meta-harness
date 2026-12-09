@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { api, type Goal, type Task } from "../../api";
 import { call } from "../../client";
 import { forget, put, readNow, shown, useData } from "../../data";
+import type { Served } from "../../said";
 import { needLink, type Need } from "../goals/needActions";
 
 // What needs the operator, as one list with one count, decided in one place: the planner's GET /v1/needs
@@ -27,6 +28,8 @@ export interface ServerNeed extends Need {
   goal_id: string;
   goal: string;
   label: string;
+  // The need's sentence as the planner serves it, with who wrote its raw: what a row draws in place of `what`.
+  said?: Partial<Served>;
   // On a need in the served `waiting` list: the outside system that holds what it is about.
   held_by?: string;
 }
@@ -38,6 +41,7 @@ export interface InformItem {
   kind: string;
   title: string;
   what: string;
+  said?: Partial<Served>;
   to: string;
   href: string;
   at: string;
@@ -52,6 +56,8 @@ export interface NeedsYouItem {
   to: string;
   // Why it is here and what to do, as a sentence or two.
   detail: string;
+  // The served sentence for `detail`, so a row draws it once and keeps the rest under Details.
+  said?: Partial<Served>;
   // A page outside the console that settles it, such as the pull request to merge.
   href?: string;
   hrefLabel?: string;
@@ -85,6 +91,7 @@ function item(need: ServerNeed, tasks: Map<string, Task>, goals: Map<string, Goa
     // A need about a goal opens its page at the need, in the tab it belongs to.
     to: need.task_id ? `/tasks/${need.task_id}` : need.goal_id && need.action ? needLink(need.goal_id, need.action) : `/goals/${need.goal_id}`,
     detail: need.what,
+    said: need.said,
     href: pr,
     hrefLabel: pr ? "Open the pull request" : undefined,
     task,

@@ -168,7 +168,7 @@ function Item({ item }: { item: NeedsYouItem }) {
       <Anchor component={Link} to={item.to} size="sm" fw={500}>
         {item.action}: {item.title}
       </Anchor>
-      <Text size="sm" c="dimmed"><Said raw={item.detail} /></Text>
+      <Text size="sm" c="dimmed"><Said served={item.said} raw={item.detail} /></Text>
       {item.href && <Anchor href={item.href} target="_blank" size="xs">{item.hrefLabel ?? "Open"}</Anchor>}
       {/* The button that does what the need asks, as the Overview's row has it. */}
       <Group gap="xs"><AwayNeedButton need={item.need} onDone={() => void reloadNeeds()} /></Group>
@@ -187,7 +187,7 @@ function Inform({ item }: { item: InformItem }) {
       ) : (
         <Anchor component={Link} to={item.to} size="sm" onClick={opened} onAuxClick={opened}>{item.title}</Anchor>
       )}
-      <Text size="sm" c="dimmed"><Said raw={item.what} /></Text>
+      <Text size="sm" c="dimmed"><Said served={item.said} raw={item.what} /></Text>
     </Stack>
   );
 }

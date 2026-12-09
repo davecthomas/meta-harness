@@ -1173,6 +1173,22 @@ def held_text(hold: str, voice: dict[str, Any] | None = None) -> str:
     return _tone(text, voice_settings.of({"voice": voice or {}})["tone"])
 
 
+def stated(text: str, raw: str | None = None, raw_by: str | None = None) -> dict[str, Any]:
+    """A sentence Muxxy already wrote for a person (a need's, an inform's), in `served`'s shape: the text as it is
+    at every voice, so nothing cuts or cleans it, and `raw` beside it, marked by `raw_by` (Muxxy's when none). A
+    page hides a raw Muxxy wrote and shows an outside system's error under Details. `raw` is the text when none."""
+    text = (text or "").strip()
+    return {
+        "text": text,
+        "raw": (raw or text).strip(),
+        "raw_by": _author(raw_by),
+        "kind": None,
+        "wordings": {f"{tone}.{detail}": text for tone in voice_settings.TONES for detail in voice_settings.DETAILS},
+        "until": None,
+        "refs": [],
+    }
+
+
 def held_served(raw: str | None, hold: str, raw_by: str | None = None) -> dict[str, Any] | None:
     """What an issue's card draws for its hold, in `served`'s shape: the hold's sentence at every voice, and the
     recorded reason whole as `raw`, marked by `raw_by` (Muxxy's when none). A hold `HELD` does not know is the reason
