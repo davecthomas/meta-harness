@@ -67,7 +67,7 @@ test("the steps are one list by default: the earlier try is closed and named, an
   expect(within(list).queryByText(/Earlier try failed/)).toBeNull();
   expect(within(list).queryByText("Now")).toBeNull();
   // The step and its owner are the standing's, drawn under the steps.
-  expect(within(list).getByTestId("standing-step").textContent).toBe("Running: The workflow");
+  expect(within(list).getByTestId("standing-step").textContent).toBe("2.8. Running: The workflow");
   // The standing sentence is drawn once across the summary and the list.
   expect(screen.getByTestId("path-summary").textContent).toBe("");
   expect(standingOnce()).toBe(1);
@@ -107,4 +107,28 @@ test("the summary is the standing's step, and an ended task says its outcome in 
   expect(summary(path, { ...STANDING, over: true })).toBe("Closed: merged.");
   expect(summary([])).toBe("Nothing has happened yet.");
   expect(summary(steps(RETRIED()), STANDING)).toBe("Running: The workflow");
+});
+
+const numbersIn = (list: HTMLElement): string[] => within(list).getAllByTestId("step-number").map((e) => (e.textContent ?? "").trim());
+
+test("a task with one try numbers its steps 1, 2, 3 and the waiting step takes the next number", () => {
+  const events = RETRIED().filter((e) => e.run_id !== "t:run-1").slice(0, 0);
+  const one = [ev("task_created", { status: "queued" }), ev("task_admitted", {}, 3), ev("task_status_changed", { from: "queued", to: "running" }), ...run(1, "task", "complex", 60)];
+  void events;
+  show(one, STANDING);
+  const list = screen.getByTestId("step-list");
+  const got = numbersIn(list);
+  expect(got.slice(0, 3)).toEqual(["1.", "2.", "3."]);
+  expect(got.at(-1)).toBe(`${got.length}.`);
+  expect(list.tagName).toBe("OL");
+});
+
+test("with two tries, the second try's steps are 2.1, 2.2 and the first try's are 1.1, 1.2 once opened", () => {
+  show(RETRIED(), STANDING);
+  const list = screen.getByTestId("step-list");
+  const second = numbersIn(list);
+  expect(second.slice(0, 2)).toEqual(["2.1.", "2.2."]);
+  fireEvent.click(within(list).getByTestId("try-1"));
+  expect(numbersIn(list).slice(0, 2)).toEqual(["1.1.", "1.2."]);
+  expect(numbersIn(list).at(-1)).toMatch(/^2\.\d+\.$/);
 });
