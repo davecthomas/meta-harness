@@ -295,6 +295,56 @@ def renew(conn: psycopg.Connection, task_id: str, task: NewTask, actor: str) -> 
         return _jsonable(cur.fetchone()), row["status"]
 
 
+# The status a task ends in when its issue is closed: its pull request merged, or its work was covered.
+REOPENABLE = ("closed",)
+
+
+def reopen(conn: psycopg.Connection, task_id: str, task: NewTask, actor: str) -> tuple[dict, str]:
+    """Put a closed task back in the queue from what its issue says now, because the issue was opened again.
+
+    The task keeps its id and external ref, so its new pull request closes the issue again. Its earlier runs,
+    events and pull request stay in its history. It starts a new first run, not a resume at the old review,
+    since that pull request has merged. Returns (task, previous status). Raises TaskError for a task in any
+    other status, and NotFound for no such task."""
+    status = "blocked" if task.depends_on else "queued"
+    with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT status FROM tasks.task WHERE id = %s FOR UPDATE", (task_id,))
+        row = cur.fetchone()
+        if row is None:
+            raise NotFound(task_id)
+        if row["status"] not in REOPENABLE:
+            raise TaskError(f"reopen takes only a closed task, and this one is {row['status']}")
+        cur.execute(
+            "UPDATE tasks.task SET status = %s, status_reason = %s, reason_kind = NULL, reason_facts = NULL, reason_author = NULL, resume = NULL, resume_by = NULL, "
+            "retries = retries + 1, person_retries = person_retries + 1, "
+            "cancel_requested = false, stopped_by_switch = false, waiting_on = NULL, updated_at = now(), "
+            "status_changed_at = now(), spent_carried_usd = 0, drives = 0, restart_retries = 0, title = %s, description = %s, acceptance_checks = %s, paths = %s, "
+            "goal_id = %s, repo = %s, task_type = %s, priority = %s, complexity = coalesce(%s, complexity), "
+            "max_usd = coalesce(%s, max_usd), depends_on = %s, reads = %s "
+            f"WHERE id = %s RETURNING {COLUMNS}",
+            (
+                status,
+                f"{actor} reopened it: its issue was opened again",
+                task.title,
+                task.description,
+                Jsonb(task.acceptance_checks),
+                task.paths or [],
+                task.goal_id,
+                task.repo,
+                task.task_type,
+                task.priority,
+                task.complexity,
+                task.max_usd,
+                task.depends_on or [],
+                task.reads or [],
+                task_id,
+            ),
+        )
+        updated = cur.fetchone()
+        assert updated is not None
+        return _jsonable(updated), row["status"]
+
+
 def get(conn: psycopg.Connection, task_id: str) -> dict:
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(f"SELECT {COLUMNS} FROM tasks.task WHERE id = %s", (task_id,))
