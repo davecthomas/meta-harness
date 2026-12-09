@@ -855,7 +855,7 @@ class Overview:
             if not goal_id:
                 continue
             try:
-                found[goal_id] = self._needs(goal_id)[1]
+                found[goal_id] = [{**need, "said": actions.said_of(need)} for need in self._needs(goal_id)[1]]
             except Exception as err:  # noqa: BLE001 - a row with no button still reads; the next read tries again
                 log.warning(
                     "the Overview could not read what goal %s needs now: %s", goal_id, err, extra={"problem": "outside"}

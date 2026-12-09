@@ -489,6 +489,8 @@ def test_the_reports_rows_come_with_what_each_goal_needs_now_read_from_its_recor
         approve["label"],
     )
     assert approve["label"].startswith("meta-harness:goal-")
+    assert approve["said"]["text"] == approve["what"]
+    assert approve["said"]["raw_by"] and approve["said"]["text"]
 
     # The buttons are read as the report is read: approved since, the goal's row offers no approval.
     assert client.post(f"/v1/goals/{drafted['id']}/approve", headers=OPERATOR).status_code == 200
