@@ -11,12 +11,13 @@ import { AssigneeField, AutonomyEdit, LabelEdit, ParallelEdit, ParentField, Prio
 import { api, trackerTitle, type Goal } from "../../../api";
 import { Facts, when } from "../../../components/ui";
 import type { GoalTabProps } from "./types";
+import { notMoved } from "../../../client";
 
 // The goal's settings, open: what it takes in, who works it, its budget and when it ran.
 export function SettingsTab({ goal, open, saveField }: GoalTabProps) {
   const [systemParallel, setSystemParallel] = useState<number | null>(null);
   useEffect(() => {
-    api.limits().then((l) => setSystemParallel(l.max_parallel), () => setSystemParallel(null));
+    notMoved(api.limits()).then((l) => setSystemParallel(l.max_parallel), () => setSystemParallel(null));
   }, []);
   const editable = { goal, readOnly: !open, save: saveField };
   return (

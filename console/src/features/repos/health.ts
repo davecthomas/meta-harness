@@ -3,6 +3,7 @@ import { api, type RepoHealth, type ReposHealth } from "../../api";
 import { useWorkChanged } from "../goals/goalSync";
 import { heldBy } from "../../components/Outside";
 import { errorText } from "../../components/ReadFailed";
+import { notMoved } from "../../client";
 
 // Every repo's health, read once and shared by whatever shows it: the Repos page, the sidebar's count and the
 // marker beside a repo. It is read again when the work changes (goalSync's WORK_CHANGED), so they move together.
@@ -11,7 +12,7 @@ let reading: Promise<ReposHealth> | null = null;
 const HEARD = "mh:repos-health";
 
 function read(): Promise<ReposHealth> {
-  reading ??= api.reposHealth().then(
+  reading ??= notMoved(api.reposHealth()).then(
     (found) => {
       // An answer that is not the health list (an older planner during a deploy) is read as no repos.
       const repos = Array.isArray(found?.repos) ? found.repos.filter((r) => typeof r?.repo === "string") : [];

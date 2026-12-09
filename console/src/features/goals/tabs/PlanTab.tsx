@@ -9,6 +9,7 @@ import { goalChanged } from "../goalSync";
 import { Empty, ErrorAlert } from "../../../components/ui";
 import { errorText } from "../../../components/ReadFailed";
 import type { GoalTabProps } from "./types";
+import { notMoved } from "../../../client";
 
 // The plan: laid out for its decision while the goal is planned, and as approved after that. A need about the
 // plan opens here (goal-plan).
@@ -26,7 +27,7 @@ function PlanParts({ goal, load, loadProgress, reload }: GoalTabProps) {
   const [shown, setShown] = useState<Plan | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    api.goalPlan(goal.id).then(
+    notMoved(api.goalPlan(goal.id)).then(
       (found) => { setShown(found); setError(null); },
       (err) => { setShown(null); setError(`Could not read the plan: ${errorText(err)}. Reload the page to try again.`); },
     );

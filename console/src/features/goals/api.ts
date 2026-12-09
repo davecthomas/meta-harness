@@ -1,5 +1,8 @@
 import type { Need } from "./needActions";
-import { SAVES_NOTHING, call, query } from "../../client";
+import { SAVES_NOTHING, call, listed, query, read, type Kind, type Read } from "../../client";
+import { rowsAre } from "../../data";
+import { pageWith } from "../tasks/api";
+import { OPEN_STATUSES } from "./startAfter";
 import { sourceQuery, type IssueSource } from "../trackers/api";
 import type { Diagnosis, Goal, IssueLink, Page } from "../../api";
 import type { Served } from "../../said";
@@ -415,21 +418,33 @@ export interface UnstickLeft { task_id: string; name: string; why: string }
 export interface UnstickPlan { moves: UnstickMove[]; left: UnstickLeft[] }
 export interface UnstickResult { done: UnstickMove[]; failed: (UnstickMove & { why: string })[]; left: UnstickLeft[] }
 
+// What changes a goal's row: its own record, where its tasks, issues and plan stand, and what it has spent. Its
+// standing counts the issues the planner refused.
+const GOAL_ROW: Kind[] = ["goal", "task", "issue", "plan", "spend"];
+// How many open goals the one read of them holds.
+const OPEN_MOST = 200;
+
 export const goalsApi = {
-  goals: async (statuses: string[], offset: number, limit: number): Promise<Page<Goal>> => {
-    const r = await call<{ goals: Goal[]; total: number }>(
+  // A goal's row changes with its own record, where its tasks and its plan stand, and what it has spent.
+  goals: (statuses: string[], offset: number, limit: number): Read<Page<Goal>> =>
+    read<Page<Goal>>(
       "/v1/goals" + query({ status: statuses.join(","), offset, limit }),
-    );
-    return { items: r.goals, total: r.total };
-  },
-  goal: (id: string) => call<Goal & { issues: IssueLink[] }>(`/v1/goals/${id}`),
+      {
+        on: GOAL_ROW,
+        rows: { kind: "goal", holds: (goal: Goal) => !statuses.length || statuses.includes(goal.status), of: (page) => page.items, put: pageWith },
+      },
+      (r: { goals: Goal[]; total: number }) => ({ items: listed<Goal>(r, "goals"), total: r.total }),
+    ),
+  // The goals that have not ended: one read for every part that shows them, each picking its own.
+  openGoals: (): Read<Page<Goal>> => goalsApi.goals(OPEN_STATUSES, 0, OPEN_MOST),
+  goal: (id: string) => read<Goal & { issues: IssueLink[] }>(`/v1/goals/${id}`, { on: GOAL_ROW, goal: id, row: "goal" }),
   // The system's parallel limit, which a goal inherits and may lower.
-  limits: () => call<{ max_parallel: number | null; max_sandboxes: number | null; track_new_tasks?: boolean }>("/v1/limits"),
+  limits: () => read<{ max_parallel: number | null; max_sandboxes: number | null; track_new_tasks?: boolean }>("/v1/limits", { on: ["config"] }),
   createGoal: (body: Record<string, unknown>) => call<Goal>("/v1/goals", { method: "POST", body: JSON.stringify(body) }),
   // Goals from labels: every label on the registered repos' open issues, a label's issues, and a drafted goal.
   // source, here and below: which tracker's issues, and what it asks of a goal; the default tracker's when left out.
   labels: (repo?: string, source?: IssueSource) =>
-    call<{ repos: string[]; labels: LabelCount[] }>("/v1/labels" + query({ repo, ...sourceQuery(source) })),
+    read<{ repos: string[]; labels: LabelCount[] }>("/v1/labels" + query({ repo, ...sourceQuery(source) }), { on: ["issue", "repo"] }),
   // Remove an issue from its goal. force: also when its task has a pull request open, which is left open.
   removeIssue: (goalId: string, ref: string, force = false) =>
     call<{ dropped: string; task_canceled: string | null }>(
@@ -451,7 +466,7 @@ export const goalsApi = {
   changeGoal: (goalId: string, text: string) =>
     call<Goal & { issues: IssueLink[] }>(`/v1/goals/${goalId}/changes`, { method: "POST", body: JSON.stringify({ text }) }),
   labelIssues: (repo: string, label: string, source?: IssueSource) =>
-    call<{ issues: LabelIssue[] }>(`/v1/repos/${repo}/issues` + query({ label, ...sourceQuery(source) })).then((r) => r.issues),
+    read<LabelIssue[]>(`/v1/repos/${repo}/issues` + query({ label, ...sourceQuery(source) }), { on: ["issue"] }, (r: unknown) => listed(r, "issues")),
   // The title a goal with this description would get, saved nowhere: the New goal page shows it as its title.
   goalTitle: (statement: string) => call<{ title: string }>("/v1/goals/title", { method: "POST", body: JSON.stringify({ statement }), headers: SAVES_NOTHING }),
   // The GitHub permission the goal's issues need before it starts, from their Paths: Need objects, none when it is there.
@@ -478,9 +493,9 @@ export const goalsApi = {
       body: JSON.stringify({ close_issues: closeIssues }),
     }),
   // What canceling the goal would do to its tasks, by the rule the cancel applies.
-  cancelEffects: (id: string) => call<CancelEffects>(`/v1/goals/${id}/cancel-effects`),
+  cancelEffects: (id: string) => read<CancelEffects>(`/v1/goals/${id}/cancel-effects`, { on: ["task", "goal"], goal: id }),
   // What an ended goal left open: the open issues it created, and closing them as not planned.
-  leftOpen: (id: string) => call<{ issues: LeftOpen[] }>(`/v1/goals/${id}/left-open`),
+  leftOpen: (id: string) => read<{ issues: LeftOpen[] }>(`/v1/goals/${id}/left-open`, { on: ["issue", "goal"], goal: id }),
   closeLeftOpen: (id: string) => call<{ closed: string[]; errors: string[] }>(`/v1/goals/${id}/close-left-open`, { method: "POST" }),
   goalAction: (id: string, action: "pause" | "resume" | "cancel" | "complete" | "reopen" | "sweep") =>
     call<unknown>(`/v1/goals/${id}/${action}`, { method: "POST" }),
@@ -497,15 +512,16 @@ export const goalsApi = {
       body: JSON.stringify(toUsd === undefined ? {} : { to_usd: toUsd.toFixed(2) }),
     }),
   // Where the goal's money went: each task's spend, and the goal's by kind of run.
-  goalSpend: (id: string) => call<GoalSpend>(`/v1/goals/${id}/spend`),
+  goalSpend: (id: string) => read<GoalSpend>(`/v1/goals/${id}/spend`, { on: ["spend", "task", "goal"], goal: id }),
   // The planner's updates on the goal, newest first; and one written now.
-  goalUpdates: (id: string) => call<PlannerUpdatesRead>(`/v1/goals/${id}/updates`),
+  goalUpdates: (id: string) => read<PlannerUpdatesRead>(`/v1/goals/${id}/updates`, { on: ["goal"], goal: id }),
   askForGoalUpdate: (id: string) => call<{ update: PlannerUpdate | null }>(`/v1/goals/${id}/updates`, { method: "POST" }),
   // A feature goal's plan: read it, save edited drafts as its next version, ask for a new one, approve it.
-  goalPlan: (id: string) => call<GoalPlan>(`/v1/goals/${id}/plan`),
+  goalPlan: (id: string) => read<GoalPlan>(`/v1/goals/${id}/plan`, { on: ["plan", "goal", "issue"], goal: id }),
   // One saved version of the plan, each task with the words and size it was saved with.
+  // A saved version of a plan never changes.
   goalPlanVersion: (id: string, version: number) =>
-    call<{ goal_id: string; plan: { version: number; drafts: (PlanDraft & { size?: string })[] } }>(`/v1/goals/${id}/plan/versions/${version}`),
+    read<{ goal_id: string; plan: { version: number; drafts: (PlanDraft & { size?: string })[] } }>(`/v1/goals/${id}/plan/versions/${version}`, { on: [] }),
   // The plan's adversarial review: ask for one, send the planner back for what is open, dismiss a finding, and
   // turn the goal's reviews on or off.
   reviewPlan: (id: string) => call<GoalPlan>(`/v1/goals/${id}/plan/review`, { method: "POST" }),
@@ -515,15 +531,16 @@ export const goalsApi = {
     call<GoalPlan>(`/v1/goals/${id}/plan/gaps/dismiss`, { method: "POST", body: JSON.stringify({ version, gap }) }),
   dismissPlanFinding: (id: string, finding: string) => call<GoalPlan>(`/v1/goals/${id}/plan/review/findings/${encodeURIComponent(finding)}/dismiss`, { method: "POST" }),
   setPlanReview: (id: string, on: boolean) => call<Goal>(`/v1/goals/${id}/plan/review-setting`, { method: "PUT", body: JSON.stringify({ on }) }),
-  planVersions: (id: string) => call<{ versions: PlanVersion[] }>(`/v1/goals/${id}/plan/versions`),
+  planVersions: (id: string) => read<{ versions: PlanVersion[] }>(`/v1/goals/${id}/plan/versions`, { on: ["plan"], goal: id }),
   // The specification a goal was planned from: its name and text.
   // A repo's Markdown and text files, the likeliest specifications first. complete: false when there are more.
-  specFiles: (repo: string) => call<{ files: { path: string }[]; complete: boolean }>(`/v1/repos/${repo}/spec-files`),
+  specFiles: (repo: string) => read<{ files: { path: string }[]; complete: boolean }>(`/v1/repos/${repo}/spec-files`, { on: [] }),
   // One of them, read as a specification's name and text.
-  specFileText: (repo: string, path: string) => call<{ path: string; name: string; text: string }>(`/v1/repos/${repo}/spec-files/text?path=${encodeURIComponent(path)}`),
-  goalSpec: (id: string) => call<{ name: string; text: string }>(`/v1/goals/${id}/spec`),
+  specFileText: (repo: string, path: string) =>
+    read<{ path: string; name: string; text: string }>(`/v1/repos/${repo}/spec-files/text?path=${encodeURIComponent(path)}`, { on: [] }),
+  goalSpec: (id: string) => read<{ name: string; text: string }>(`/v1/goals/${id}/spec`, { on: [] }),
   // What getting the goal's stuck tasks moving would do, and doing it: each takes its recommended step.
-  unstickPlan: (id: string) => call<UnstickPlan>(`/v1/goals/${id}/unstick`),
+  unstickPlan: (id: string) => read<UnstickPlan>(`/v1/goals/${id}/unstick`, { on: ["task", "goal"], goal: id }),
   unstick: (id: string) => call<UnstickResult>(`/v1/goals/${id}/unstick`, { method: "POST" }),
   // items: the decisions on the goal's issues; left out, those of the version before stay.
   savePlan: (id: string, drafts: PlanDraft[], items?: PlanItem[]) =>
@@ -546,7 +563,7 @@ export const goalsApi = {
   chooseStatuses: (id: string, include: string[], leave_out: string[]) =>
     call<{ planned: boolean }>(`/v1/goals/${id}/issues/statuses`, { method: "POST", body: JSON.stringify({ include, leave_out }) }),
   // What the goal goes on without beside its issues: parts of its plan, and default branches not repaired.
-  leftOut: (id: string) => call<LeftOut>(`/v1/goals/${id}/left-out`),
+  leftOut: (id: string) => read<LeftOut>(`/v1/goals/${id}/left-out`, { on: ["issue", "plan", "goal"], goal: id }),
   // Work again on an issue the goal set aside. A met goal is reopened.
   retrySetAside: (id: string, ref: string) =>
     call<{ did: string; reopened: boolean }>(`/v1/goals/${id}/set-aside/retry`, { method: "POST", body: JSON.stringify({ ref }) }),
@@ -580,8 +597,9 @@ export const goalsApi = {
     }),
   fixAccept: (id: string, ref: string, parts: { part: IssueGap; text: string }[]) =>
     call<FixAccepted>(`/v1/goals/${id}/issues/fix-accept`, { method: "POST", body: JSON.stringify({ ref, parts }) }),
-  // Each of a goal's issues with its task's status and its pull request's state and checks.
-  goalIssues: (id: string) => call<{ issues: IssueProgress[] }>(`/v1/goals/${id}/issues`).then((r) => r.issues),
-  // The same, with the goal's status and when its issues' states were read from GitHub.
-  goalIssuesChecked: (id: string) => call<GoalIssues>(`/v1/goals/${id}/issues`),
+  // Each of a goal's issues with its task's status and its pull request's state and checks, with the goal's
+  // status and when its issues' states were read from GitHub.
+  goalIssuesChecked: (id: string) => read<GoalIssues>(`/v1/goals/${id}/issues`, { on: ["issue", "task", "goal"], goal: id }),
 };
+
+rowsAre("goal", goalsApi.goal);

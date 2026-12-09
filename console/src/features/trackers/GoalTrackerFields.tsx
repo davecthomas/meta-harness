@@ -3,6 +3,7 @@ import { NativeSelect, Select, Stack, Switch, Text, TextInput } from "@mantine/c
 import { api, type Tracker, type TrackerChoices } from "../../api";
 import { errorText } from "../../components/ReadFailed";
 import { NewGoalAssignee } from "./NewGoalAssignee";
+import { notMoved } from "../../client";
 
 // The New goal form's part about where the goal's issues are: which tracker, when more than one is set up, and
 // what that tracker asks of a goal, drawn from what its adapter says it needs (Jira: the project). A goal uses
@@ -145,7 +146,7 @@ export function ChoiceField(props: {
     setChoices(null);
     setError(null);
     if (props.waiting) return;
-    api.trackerChoiceList(props.scheme, props.name, JSON.parse(scope)).then(
+    notMoved(api.trackerChoiceList(props.scheme, props.name, JSON.parse(scope))).then(
       (found) => {
         if (stale) return;
         setChoices(found.choices);

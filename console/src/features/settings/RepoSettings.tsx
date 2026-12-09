@@ -4,6 +4,7 @@ import { api, type UserSettings } from "../../api";
 import { InlineField } from "../../components/InlineField";
 import { errorText } from "../../components/ReadFailed";
 import { Facts } from "../../components/ui";
+import { notMoved } from "../../client";
 
 type Mine = NonNullable<UserSettings["overrides"]["repos"]>[string];
 
@@ -16,7 +17,7 @@ function DeployCheck({ repo, value, fallback, onCommit }: { repo: string; value:
   useEffect(() => {
     setChecks(null);
     setUnread(null);
-    api.repoChecks(repo).then((found) => setChecks(found.checks ?? []), (err) => setUnread(errorText(err)));
+    notMoved(api.repoChecks(repo)).then((found) => setChecks(found.checks ?? []), (err) => setUnread(errorText(err)));
   }, [repo]);
   const shared = { label: `Deploy job of ${repo}`, empty: fallback ? `${fallback}, the default` : "None, the default", showSaved: true };
   if (checks === null) {

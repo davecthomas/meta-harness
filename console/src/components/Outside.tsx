@@ -1,7 +1,7 @@
 import { Alert, Anchor, Stack, Text } from "@mantine/core";
 import { IconCloudOff } from "@tabler/icons-react";
 import { api, goalStatus, type Goal, type OutsideSystem } from "../api";
-import { changed, forget as forgetData, useData } from "../data";
+import { forget as forgetData, readNow, useData } from "../data";
 import { say } from "../said";
 import { when } from "./ui";
 
@@ -13,17 +13,15 @@ import { when } from "./ui";
 // "outside" and the system, a goal's standing names the system, a repo's health names what held its base. Every
 // page asks heldBy for that and draws WaitsOnOutside. No page works it out from a status or a reason's text.
 
-export const OUTSIDE_POLL_MS = 30_000;
+export { OUTSIDE_POLL_MS } from "../api";
 
 // One reading shared by the notice and every page that names a system (data.ts): read again on a timer, and
 // kept when a read fails. With none yet, nothing is down.
-const KEY = "outside";
 const NONE: OutsideSystem[] = [];
-const load = () => api.outside().then((found) => (Array.isArray(found?.down) ? found.down.filter((d) => typeof d?.id === "string") : NONE));
 
 // Reads which systems are down now, for every page showing them.
 export function readOutside(): Promise<void> {
-  return changed(KEY);
+  return readNow(api.outside());
 }
 
 // Forgets the reading: between tests, which each start with their own.
@@ -31,7 +29,7 @@ export const forgetOutside = forgetData;
 
 // The systems that are down now, for a component.
 export function useOutside(): OutsideSystem[] {
-  return useData<OutsideSystem[]>(KEY, load, OUTSIDE_POLL_MS).data ?? NONE;
+  return useData(api.outside()).data ?? NONE;
 }
 
 // A held thing whose system the services did not name.

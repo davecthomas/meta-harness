@@ -14,6 +14,7 @@ import { AiTyping } from "../../components/AiWriting";
 import { Said } from "../../components/Said";
 import { errorText } from "../../components/ReadFailed";
 import type { GoalAction, ReportItem, SuggestedAction, WorkAnswer, WorkReportAnswer } from "./api";
+import { notMoved } from "../../client";
 
 const VISIT_KEY = "mh:overview:last-visit";
 // How often the open page asks for a newer report.
@@ -123,7 +124,7 @@ export function WorkReport() {
   const live = useRef(true);
   const read = useCallback(
     () =>
-      api.overviewReport(since.current).then(
+      notMoved(api.overviewReport(since.current)).then(
         (got) => { if (live.current) { setFound(got); setFailed(null); } },
         (err) => { if (live.current) setFailed(errorMessage(err)); },
       ),

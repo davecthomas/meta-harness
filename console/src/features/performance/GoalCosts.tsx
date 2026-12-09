@@ -8,6 +8,7 @@ import { errorText } from "../../components/ReadFailed";
 import { usd } from "../../money";
 import { seriesColor } from "./CostChart";
 import type { GoalCosts as Found } from "./api";
+import { notMoved } from "../../client";
 
 // Goal Cost Composition: of what a goal costs, the share that goes to each stage of its work, averaged over the
 // completed goals in the days in view (GET /v1/costs/goals). A ring shows the shares, beside the average dollars
@@ -51,7 +52,7 @@ export function GoalCosts({ from, to }: { from: string; to: string }) {
   const [listed, setListed] = useState(false);
   useEffect(() => {
     setError(null);
-    api.goalCosts({ from, to }).then(setFound, (err) => setError(errorText(err)));
+    notMoved(api.goalCosts({ from, to })).then(setFound, (err) => setError(errorText(err)));
   }, [from, to]);
   if (error) return <ErrorAlert error={error} />;
   if (!found || !found.goals.length) return null;

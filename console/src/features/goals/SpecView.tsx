@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Anchor, Code, Loader, Modal, ScrollArea, Text } from "@mantine/core";
 import { api } from "../../api";
 import { errorText } from "../../components/ReadFailed";
+import { notMoved } from "../../client";
 
 // The specification a goal was planned from, on the goal's page: its name, and its text when asked for.
 export function SpecView({ goalId, spec }: { goalId: string; spec: { name: string; chars: number } }) {
@@ -13,7 +14,7 @@ export function SpecView({ goalId, spec }: { goalId: string; spec: { name: strin
     setOpened(true);
     if (text !== null) return;
     setError(null);
-    api.goalSpec(goalId).then(
+    notMoved(api.goalSpec(goalId)).then(
       (read) => setText(read.text),
       (err) => setError(`The specification could not be read: ${errorText(err)}. Close this and open it again.`),
     );

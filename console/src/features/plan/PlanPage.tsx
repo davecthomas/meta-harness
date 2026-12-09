@@ -11,8 +11,9 @@ import { EVENT_BY_DO } from "../goals/needActions";
 import { ChooseIssues } from "../goals/NotReady";
 import { reloadNeeds } from "../overview/needsYou";
 import { OWN, trackerTitle } from "../trackers/refs";
-import { useGoalChanged, useGoalStream } from "../goals/goalSync";
+import { useGoalChanged } from "../goals/goalSync";
 import { ActionButton } from "../../components/ActionButton";
+import { notMoved } from "../../client";
 
 // The plan's page. A plan is what the operator decides on before any work starts, so it has a page of its own,
 // laid out for that decision: what is being asked, with its buttons; a few figures; what changed and why, as
@@ -464,7 +465,7 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
   const [busy, setBusy] = useState(false);
   const [track, setTrack] = useState(true);
   useEffect(() => {
-    api.limits().then((l) => setTrack(l.track_new_tasks !== false), () => undefined);
+    notMoved(api.limits()).then((l) => setTrack(l.track_new_tasks !== false), () => undefined);
   }, []);
   const shown = useCallback((found: Plan | null) => {
     setPlan(found);
@@ -478,7 +479,7 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
   // and again whenever the goal changes. While it is, the plan's section reads it too, and keeps it current.
   const [read, setRead] = useState(false);
   useEffect(() => {
-    api.goalPlan(goalId).then(shown, (err) => {
+    notMoved(api.goalPlan(goalId)).then(shown, (err) => {
       shown(null);
       setError(`${errorText(err)}. Reload the page to try again.`);
     }).finally(() => setRead(true));
@@ -700,13 +701,12 @@ export function PlanPage() {
   const [plan, setPlan] = useState<Plan | null>(null);
   usePageTitle(goal ? `${goal.title || goal.statement} \u00b7 Plan` : "Plan");
   // The plan's page follows the goal as the goal's page does (goalSync.ts).
-  useGoalStream(goalId || undefined);
   const [versions, setVersions] = useState<PlanVersion[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      setGoal(await api.goal(goalId));
+      setGoal(await notMoved(api.goal(goalId)));
       setError(null);
     } catch (err) {
       setError(`${errorText(err)}. Reload the page to try again.`);
@@ -719,7 +719,7 @@ export function PlanPage() {
   const version = plan?.plan?.version;
   useEffect(() => {
     if (!goalId) return;
-    api.planVersions(goalId).then((found) => setVersions(found.versions), () => setVersions([]));
+    notMoved(api.planVersions(goalId)).then((found) => setVersions(found.versions), () => setVersions([]));
   }, [goalId, version]);
 
   if (!goal) return error ? <><PageHeader title="Plan" /><ErrorAlert error={error} /></> : <Loader />;

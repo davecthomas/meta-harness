@@ -16,7 +16,6 @@ const PAST_SHOWN = 20;
 const ENDED = new Set(["met", "canceled"]);
 // Read apart: the open goals, and only the newest past ones with how many there are in all, so the pane stays a
 // few dozen rows and its count is true however many goals have ended.
-const OPEN = ["planning", "active", "paused", "stalled", "budget_exhausted"];
 const PAST = [...ENDED];
 
 // A goal System health started to fix one of Muxxy's own defects (the planner's sysadmin audience). The left
@@ -29,14 +28,14 @@ export const SystemHealthGoals = () => <GoalList system />;
 
 // One list for both sections, so a goal and its tasks look and act the same in each.
 function GoalList({ system = false }: { system?: boolean }) {
-  const { rows: open, error } = useRows(() => api.goals(OPEN, 0, MOST).then((page) => page.items), "goals");
-  // One page in a list of one, as useRows reads lists: its newest goals and the count of them all.
-  const { rows: pastRead } = useRows(() => api.goals(PAST, 0, PAST_SHOWN).then((page) => [page]), "goals:past");
+  const { rows: open, error } = useRows(api.openGoals());
+  // Its newest goals and the count of them all.
+  const { rows: pastRead, total: pastCount } = useRows(api.goals(PAST, 0, PAST_SHOWN));
   if (!open) return <TreeNote error={!!error}>{error ? readFailed("the goals", error) : "Loading…"}</TreeNote>;
   const mine = (g: Goal) => forSystemHealth(g) === system;
   const current = open.filter(mine);
-  const past = (pastRead?.[0]?.items ?? []).filter(mine);
-  const pastTotal = pastRead?.[0]?.total ?? past.length;
+  const past = (pastRead ?? []).filter(mine);
+  const pastTotal = pastRead ? pastCount : past.length;
   const base = system ? SYSTEM_GOALS : "/goals";
   if (system && !current.length && !past.length) return <TreeNote>None yet</TreeNote>;
   return (
@@ -94,7 +93,7 @@ const waiting = (t: Task) => {
 };
 
 function GoalTasks({ goalId }: { goalId: string }) {
-  const { rows, error } = useRows(() => api.tasks({ goalId }, 0, MOST).then((page) => page.items), `goal-tasks:${goalId}`);
+  const { rows, error } = useRows(api.tasks({ goalId }, 0, MOST));
   const needed = useNeededTasks();
   if (!rows) return <TreeNote error={!!error}>{error ? readFailed("its tasks", error) : "Loading…"}</TreeNote>;
   const tasks = rows

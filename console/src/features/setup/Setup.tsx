@@ -10,6 +10,7 @@ import { RepoPick } from "../goals/RepoPick";
 import { ModelKeysSection } from "../keys/ModelKeys";
 import { AccountChoice, TrackerChoice } from "../settings/TrackerDefaults";
 import { finishLater, useSetup, type Place, type Setup as Found, type SetupStep, type StepKey } from "./state";
+import { notMoved } from "../../client";
 
 // What a goal can start from, each with the New goal address that has it chosen.
 export const STARTS = [
@@ -65,7 +66,7 @@ function WorkspaceStep({ found, place, onChanged }: { found: Found; place: Place
   const planner = found.settings.planner;
   const [repos, setRepos] = useState(planner.repos);
   useEffect(() => {
-    api.goalRepos().then((all) => setOffered(all.map((repo) => repo.name)), (err) => {
+    notMoved(api.goalRepos()).then((all) => setOffered(all.map((repo) => repo.name)), (err) => {
       setOffered([]);
       setFailed(errorText(err));
     });
@@ -74,7 +75,7 @@ function WorkspaceStep({ found, place, onChanged }: { found: Found; place: Place
   // From the settings as they are now, so nothing saved elsewhere meanwhile is put back. Null when it saved.
   async function save(change: (planner: UserSettings["planner"]) => UserSettings["planner"]): Promise<string | null> {
     try {
-      const now = await api.settings();
+      const now = await notMoved(api.settings());
       await api.saveSettings({ ...now, planner: change(now.planner) });
       await onChanged();
       return null;

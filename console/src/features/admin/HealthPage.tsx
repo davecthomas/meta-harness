@@ -10,6 +10,7 @@ import type { HealthList, HealthProblem } from "./api";
 import { HealthCard, KINDS, Named } from "./HealthCard";
 import { HealthFilters } from "./HealthFilters";
 import { counts, DEFAULTS, isDefault, quietShown, readFilters, shown, writeFilters, type Filters } from "./healthQuery";
+import { notMoved } from "../../client";
 
 // The sysadmin's Health page (docs/technical-design.md): each problem the services logged in the last week,
 // by kind, in the planner's order (defects first, dismissed last, high before normal), as a card each. A log line is a fact about the deployment, so it
@@ -30,7 +31,7 @@ export function HealthPage() {
 
   const load = useCallback(async () => {
     try {
-      setList(await api.health());
+      setList(await notMoved(api.health()));
       setError(null);
     } catch (err) {
       setError(errorText(err));
@@ -44,7 +45,7 @@ export function HealthPage() {
 
   useEffect(() => {
     void load();
-    api.version().then((v) => setCommit(v.commit), () => setCommit(null));
+    notMoved(api.version()).then((v) => setCommit(v.commit), () => setCommit(null));
   }, [load]);
 
   // The kinds in the planner's section order, defects first, then any other kind it serves.
