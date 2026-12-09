@@ -3636,5 +3636,39 @@
       "commit"
     ],
     "additionalProperties": true
+  },
+  "machine_size_changed v1": {
+    "type": "object",
+    "properties": {
+      "changed_at": {
+        "type": "string"
+      },
+      "machine_type": {
+        "type": "string"
+      },
+      "slots": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "from_machine_type": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "from_slots": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "changed_at",
+      "machine_type"
+    ],
+    "additionalProperties": true
   }
 }

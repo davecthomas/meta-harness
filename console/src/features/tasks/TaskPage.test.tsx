@@ -21,10 +21,10 @@ const standing = (over: object) => ({
   ...over,
 });
 
-function open(task: object) {
+function open(task: object, events: object[] = []) {
   vi.stubGlobal("EventSource", class { static CLOSED = 2; addEventListener() {} close() {} });
   vi.stubGlobal("fetch", (url: string) => {
-    const body = url === "/v1/tasks/t" ? task : url.startsWith("/v1/events") ? { events: [], latest_position: 0 } : { base: "", ticket: null, rounds: [], events: [] };
+    const body = url === "/v1/tasks/t" ? task : url.startsWith("/v1/events") ? { events, latest_position: events.length } : { base: "", ticket: null, rounds: [], events: [] };
     return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
   render(
@@ -70,4 +70,16 @@ test("a task the Task Manager owns shows its card and no failure box", async () 
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByText(/What to do/)).toBeNull();
   expect(retries()).toHaveLength(0);
+});
+
+test("a running task whose run has finished shows no Steer box and says what it waits for", async () => {
+  const at = (position: number, event_type: string, payload: object) => ({ position, event_id: `e${position}`, event_type, time_utc: "2026-11-26T09:00:00Z", source: "s", actor: null, run_id: "t:run-1", task_id: "t", payload });
+  open({ ...BASE, status: "running", pr_url: "https://github.com/o/r/pull/1", status_reason: "" }, [
+    at(1, "run_prompt", { kind: "task", prompt: "x" }),
+    at(2, "attempt_finished", { attempt: 1, decision: "finished", spent_usd: 0 }),
+    at(3, "pull_request_checks", { state: "pending", failed: [] }),
+  ]);
+  const panel = await screen.findByTestId("between-runs");
+  expect(panel.textContent).toContain("Checks running");
+  expect(screen.queryByLabelText("Message to the agent")).toBeNull();
 });

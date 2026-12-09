@@ -1,17 +1,38 @@
 import { speaking } from "../speech/SpeakButton";
 import { errorText } from "../../components/ReadFailed";
 import { useState } from "react";
-import { Button, Group, Paper, Stack, Textarea } from "@mantine/core";
+import { Button, Group, Paper, Stack, Text, Textarea } from "@mantine/core";
 import { IconPlayerStop, IconSend } from "@tabler/icons-react";
 import { notifications } from "@mantine/notifications";
-import { api } from "../../api";
+import { api, type MhEvent } from "../../api";
+import { AiTyping } from "../../components/AiWriting";
 import { ErrorAlert, SubTitle } from "../../components/ui";
+
+// Whether an agent run is going: the newest run_prompt has no attempt_finished after it.
+export function runInProgress(events: MhEvent[]): boolean {
+  let prompt = -1;
+  let finished = -1;
+  for (const e of events) {
+    if (e.event_type === "run_prompt") prompt = Math.max(prompt, e.position);
+    else if (e.event_type === "attempt_finished") finished = Math.max(finished, e.position);
+  }
+  return prompt >= 0 && finished < prompt;
+}
+
+// The agent's answer to a sent message: the first turn_finished with text after the message's event.
+function answerTo(events: MhEvent[], text: string, after: number): string | null {
+  const sent = events.find((e) => e.event_type === "operator_message" && e.position > after && e.payload?.text === text);
+  if (!sent) return null;
+  const turn = events.find((e) => e.event_type === "turn_finished" && e.position > sent.position && e.payload?.text);
+  return turn ? String(turn.payload.text) : null;
+}
 
 // Steer a running task: a message the agent reads at its next turn, or one it gets when it would stop, or stop
 // the run after the turn in progress, keeping its work. Each is recorded with the operator as actor.
-export function SteerBox({ taskId }: { taskId: string }) {
+export function SteerBox({ taskId, events }: { taskId: string; events: MhEvent[] }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
+  const [sent, setSent] = useState<{ text: string; after: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function send(when: "next_turn" | "after_stop" | "stop") {
@@ -24,6 +45,7 @@ export function SteerBox({ taskId }: { taskId: string }) {
         title: when === "stop" ? "Stopping after this turn" : "Message sent",
         message: when === "stop" ? "The run ends after this turn and keeps its work." : when === "next_turn" ? "The agent reads it at its next turn." : "The agent gets it when it would otherwise stop.",
       });
+      if (when === "next_turn") setSent({ text: text.trim(), after: Math.max(0, ...events.map((e) => e.position)) });
       if (when !== "stop") setText("");
     } catch (err) {
       setError(errorText(err));
@@ -32,11 +54,19 @@ export function SteerBox({ taskId }: { taskId: string }) {
     }
   }
 
+  const answer = sent ? answerTo(events, sent.text, sent.after) : null;
+
   return (
     <Paper withBorder p="sm" mb="md">
       <Stack gap="xs">
         <SubTitle>Steer the run</SubTitle>
         <ErrorAlert error={error} />
+        {sent && (
+          <Stack gap={4} data-testid="steer-sent">
+            <Text size="sm">{sent.text}</Text>
+            {answer === null ? <AiTyping>The agent answers at its next turn</AiTyping> : <Text size="sm" data-testid="steer-answer">{answer}</Text>}
+          </Stack>
+        )}
         <Textarea aria-label="Message to the agent" placeholder="A message for the agent" autosize minRows={2} value={text} onChange={(e) => setText(e.currentTarget.value)} {...speaking(text, setText)} />
         <Group justify="space-between">
           <Group gap="xs">
