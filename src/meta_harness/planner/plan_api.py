@@ -27,6 +27,7 @@ from meta_harness.config import store as config_store
 from meta_harness.planner import (
     actions,
     enrich,
+    goal_changes,
     plan_review,
     plan_view,
     planning,
@@ -325,6 +326,9 @@ def register(
         if goal.get("plan_task_id"):
             raise errors.NotNow("a planning task is already drafting this goal's plan: wait for it, then look again")
         note = (body.note.strip() if body else "") or None
+        if note:
+            # A note is a described change: it is saved on the goal as one, as POST /changes saves it.
+            await asyncio.to_thread(goal_changes.add, goal_id, note, who, events)
 
         def answered() -> None:
             # An answer to a question about a task that loosens a guard (the Plan page sends "About <gap>:

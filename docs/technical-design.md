@@ -1141,6 +1141,12 @@ sizing them, the writing pass), and the Plan tab's decision says it in place of 
 Needs you show only that. While a new version is being written, the last version's reasons are hidden. The planner gets at most `resize_rounds` runs (two by default) to fix sizing problems. Asking for a
 new plan returns an `active` goal to `planning`, so no coding task starts until it's approved.
 
+**Goal changes.** A person describes a change to a goal with `POST /v1/goals/{id}/changes` (`{"text"}`, up to 4000
+characters), or with a note on Plan again. Both go through `goal_changes.add` (`planner/goal_changes.py`), which appends
+`{"text", "by", "at", "plan_version"}` to the nullable column `planner.goal.changes` and emits `goal_change_asked`.
+`plan_version` stays null until a plan takes the change in. A met or canceled goal refuses a change with "reopen it
+first" (409). `GET /v1/goals/{id}` returns `changes`, oldest first. Saving a change starts no planning run.
+
 **The planner's pass.** Each pass gives every planning goal one turn (`service.plan_turn`). The goal waits on one
 thing, read from its records by `plan_pass.waits_on`:
 
@@ -2545,6 +2551,13 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   handler wrapped as an outage or a fault (`raise ... from err`) still decides (`errors.deciding`): the API, the
   activity and System health read the setting, never "try again". `tests/test_errors.py` fails a class outside the
   family.
+- **A failed activity:** `run_service/errors_interceptor.py` logs each failed attempt once. The line names the
+  activity, the workflow id (the task id for RunTask), the try against the retry policy's limit, and the error. An
+  attempt Temporal will try again is a warning that says it "will retry", so it is not reported. A final or
+  non-retryable failure is an error that takes the mark of its error, else `work`. A family error's line gives no
+  mark of its own, so its kind decides, and a person's refusal is never reported. A cancelled activity logs no
+  failure. The SDK's own line for the same failure (`temporalio.activity`, "Completing activity as failed") names
+  no activity, task or cause, so `problems.SAID_AGAIN` stops `problems.py` from reporting it.
 - **System health** (`health/`): version 2 of `service_problem` also says where the
   problem was logged, what its log call says it means (`extra={"problem": "setup"}`) and the tasks and goals it named.
   Version 5 lets that mark say `outside`.
@@ -3151,7 +3164,7 @@ name used more than once in the code has its module beside it.
 | `Seen` | none (dataclass) | Records one give-up or success of an outside system. |
 | `State` | none (dataclass) | Says whether one outside system is down, since when, and when it recovered. |
 | `System` | none (dataclass) | Names one outside system, what it holds up and its status page. |
-| `Reporter` | `logging.Handler` | Sends reportable log records as `service_problem` events. |
+| `Reporter` | `logging.Handler` | Sends reportable log records as `service_problem` events. A library line that Muxxy's code logs again with its cause (`problems.SAID_AGAIN`) is not sent. |
 | `RetryTransport` | `httpx.BaseTransport` | Retries transient failures of synchronous HTTP clients. |
 | `Settings` | none (dataclass) | Holds the GitHub user connection's client credentials and token key. |
 
