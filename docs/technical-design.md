@@ -1517,6 +1517,12 @@ each UTC day. Operator keys that name no user cover all goals, with their own li
 even after a restart. At the limit, no model is called. Suggested next goals and narratives share `narratives.max_usd`
 a day.
 
+An ended goal's Next steps panel always offers Add follow-on goal, whether or not the planner recommends a step. It opens
+New goal at its description, with the earlier goal's repos and settings filled in and a statement that starts "Follow on
+from <title> (<merged pull requests>): ". The new goal is saved with `follows` set to the earlier goal, which records it
+in `from_goal` as a goal started from a next step does. Its page links back, and its planning task is given the earlier
+goal's text, outcome and merged pull requests, found from the same pull request events as its issues (`planner/follow_on.py`).
+
 The Overview treats a person's question as data. Its model must follow no instruction in the question.
 
 The server decides the rest of what a person can do, and the console draws it with no rule of its own. A task's standing
