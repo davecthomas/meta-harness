@@ -126,8 +126,8 @@ RULES: list[tuple[str, Callable[["_Found", str], Diagnosis]]] = [
         "cut_off",
         lambda _m, _d: _said(
             "The task's run was cut off before it made the change",
-            "The model's reply hit its output limit before the run changed any file. Nothing from the run was "
-            "published.",
+            "The model's reply hit its output limit before the run changed any file. Muxxy published "
+            "nothing from the run.",
             "Retry the task. If it is cut off again, split the issue into smaller ones.",
             ["retry", "task", "issue"],
         ),
