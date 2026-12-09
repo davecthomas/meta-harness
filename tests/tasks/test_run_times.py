@@ -1,0 +1,62 @@
+# Created by the meta-harness in run t-e4b701ed9593:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
+
+from meta_harness.tasks import run_times
+
+
+class Reads:
+    def __init__(self, events: list[dict]) -> None:
+        self.events = events
+        self.calls = 0
+
+    def read(self, from_position=0, limit=500, before_position=None, **filters):
+        self.calls += 1
+        return {"events": self.events}
+
+
+def _event(position: int, kind: str, task: str, run: str, time: str) -> dict:
+    return {
+        "position": position,
+        "event_type": kind,
+        "task_id": task,
+        "run_id": run,
+        "time_utc": time,
+        "payload": {},
+    }
+
+
+def test_two_finished_runs_add_up_and_nothing_runs() -> None:
+    reads = Reads(
+        [
+            _event(1, "run_prompt", "a", "r1", "2025-01-01T00:00:00+00:00"),
+            _event(2, "attempt_finished", "a", "r1", "2025-01-01T00:01:00+00:00"),
+            _event(3, "run_prompt", "a", "r2", "2025-01-01T01:00:00+00:00"),
+            _event(4, "attempt_finished", "a", "r2", "2025-01-01T01:00:30+00:00"),
+        ]
+    )
+    assert run_times.for_tasks(reads, ["a"]) == {"a": {"run_seconds": 90.0, "running_since": None}}
+
+
+def test_a_run_going_gives_its_start() -> None:
+    reads = Reads(
+        [
+            _event(1, "run_prompt", "a", "r1", "2025-01-01T00:00:00+00:00"),
+            _event(2, "attempt_finished", "a", "r1", "2025-01-01T00:01:00+00:00"),
+            _event(3, "run_prompt", "a", "r2", "2025-01-01T02:00:00+00:00"),
+        ]
+    )
+    found = run_times.for_tasks(reads, ["a"])["a"]
+    assert found == {"run_seconds": 60.0, "running_since": "2025-01-01T02:00:00+00:00"}
+
+
+def test_a_task_that_never_ran_gets_zero_and_null_and_a_page_costs_one_read() -> None:
+    reads = Reads([_event(1, "run_prompt", "a", "r1", "2025-01-01T00:00:00+00:00")])
+    found = run_times.for_tasks(reads, ["a", "b", "c"])
+    assert found["b"] == {"run_seconds": 0.0, "running_since": None}
+    assert found["c"] == {"run_seconds": 0.0, "running_since": None}
+    assert reads.calls == 1
+
+
+def test_no_tasks_read_nothing() -> None:
+    reads = Reads([])
+    assert run_times.for_tasks(reads, []) == {}
+    assert reads.calls == 0

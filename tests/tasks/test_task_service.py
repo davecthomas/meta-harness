@@ -1406,3 +1406,20 @@ def test_a_task_of_an_assertive_goal_reads_one_sentence_with_the_full_ones_for_d
     assert reads["g-brief"]["autonomy"] == "full" and reads["g-brief"]["details"]["text"]
     assert len(reads["g-brief"]["text"]) <= len(reads["g-brief"]["details"]["text"])
     assert "details" not in reads["g-plain"] and "autonomy" not in reads["g-plain"]
+
+
+def test_the_list_gives_run_times_from_one_events_read(api, events) -> None:
+    ids = [api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()["id"] for _ in range(2)]
+    reads: list[dict] = []
+    original = events.read
+
+    def counted(*args, **filters):
+        reads.append(filters)
+        return original(*args, **filters)
+
+    events.read = counted
+    listed = api.get("/v1/tasks", headers=_as(CALLER_KEY)).json()["tasks"]
+    mine = [t for t in listed if t["id"] in ids]
+    assert len(mine) == 2
+    assert all(t["run_seconds"] == 0 and t["running_since"] is None for t in mine)
+    assert len(reads) == 1

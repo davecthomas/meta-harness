@@ -33,7 +33,7 @@ from meta_harness import auth, budget_request, db, local_repos, owners, prompts
 from meta_harness import code_hosts
 from meta_harness.scheduler import holds
 from meta_harness.supervisor import moves, standing
-from meta_harness.tasks import leaderboard, performance, reviewers, reviews, spend, store, workflow_changes
+from meta_harness.tasks import leaderboard, performance, reviewers, reviews, run_times, spend, store, workflow_changes
 from meta_harness.said import capped
 from meta_harness.events.client import Events
 
@@ -483,7 +483,9 @@ def create_app(
             standings = standing.for_tasks(
                 conn, [t["id"] for t in tasks if t["status"] != "closed"], {k: v for k, v in level.items() if v}
             )
+            ran = run_times.for_tasks(events, [t["id"] for t in tasks])
             for task in tasks:
+                task.update(ran[task["id"]])
                 task["held"] = held.get(task["id"])
                 task["starts"] = _starts(task)
                 _at_level(task, level[task["id"]])

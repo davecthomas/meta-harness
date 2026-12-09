@@ -209,6 +209,10 @@ export interface Task {
   acceptance_checks: string[];
   created_at: string;
   updated_at: string;
+  // Seconds the task's finished runs took in all (0 for one that never ran), from its events.
+  run_seconds?: number;
+  // When the run going now started; null when none is going.
+  running_since?: string | null;
   // Attempts the task's first run makes at once, for an operator to pick one.
   attempts?: number;
   // The task's spend limit for all its runs, when it has its own.
