@@ -49,6 +49,36 @@ def test_the_trend_is_the_least_squares_line_through_the_buckets_totals():
     assert series.trend([7.0]) is None, "one bucket has no trend"
 
 
+def test_each_figure_moves_at_its_own_rate_from_the_trend():
+    """Daily totals 10, 12, 14, 16: the trend rises $2 a day. Two tasks merged on day 0 and one on day 2."""
+    found = series.rates([10.0, 12.0, 14.0, 16.0], [2, 0, 1, 0], 4, "day")
+    # The 4-day total moves by 4 buckets of $2; the daily average by that over 4 days; the month by $2 times 30.
+    assert found["total"] == 8.0 and found["daily_average"] == 2.0 and found["projected_month"] == 60.0
+    # Cost per merged task: $5 on day 0 and $14 on day 2, the days with one: $4.50 a day.
+    assert found["per_delivered"] == 4.5
+    weekly = series.rates([70.0, 56.0], [3, 3], 14, "week")
+    assert weekly["total"] == -28.0 and weekly["daily_average"] == -2.0 and weekly["projected_month"] == -60.0
+    assert series.rates([5.0], [1], 1, "day") == {
+        "total": None,
+        "daily_average": None,
+        "projected_month": None,
+        "per_delivered": None,
+    }, "one bucket has no trend"
+    assert series.rates([5.0, 6.0], [1, 0], 2, "day")["per_delivered"] is None, "one bucket with a merged task"
+
+
+def test_each_bucket_counts_its_merged_tasks_once():
+    day = date(2026, 11, 9)
+    rows = [
+        (day, "t-1", Decimal(1)),
+        (day, "t-1", Decimal(2)),
+        (day, "t-2", Decimal(1)),
+        (date(2026, 11, 10), "t-1", Decimal(1)),
+    ]
+    assert series.delivered_by_bucket(rows, {"t-1"}, day, date(2026, 11, 10), "day") == [1, 1]
+    assert series.delivered_by_bucket(rows, {"t-1"}, day, date(2026, 11, 10), "week") == [1]
+
+
 def test_a_series_per_value_dearest_first_with_the_rest_folded_into_other():
     rows = [(date(2026, 11, 9), f"m{n}", Decimal(n + 1)) for n in range(9)]
     rows.append((date(2026, 11, 10), "m8", Decimal("0.5")))
@@ -749,6 +779,7 @@ def test_cost_per_delivered_task_divides_everything_spent_among_the_tasks_whose_
     assert (cloud["delivered"], cloud["per_delivered"]) == (1, 4.2), "the cloud bill, shared by the task delivered"
     open_only = by_facts.get("/v1/costs", params={**SPAN, "outcome": "open"}).json()
     assert open_only["delivered"] == 0 and open_only["per_delivered"] is None
+    assert set(everything["rates"]) == {"total", "daily_average", "projected_month", "per_delivered"}
 
 
 def test_a_breakdown_by_label_shares_a_tasks_cost_among_its_labels_so_the_series_add_up(by_facts):
