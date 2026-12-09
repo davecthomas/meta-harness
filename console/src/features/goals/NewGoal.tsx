@@ -103,7 +103,7 @@ export function LabelIssues({ label, issues }: { label: string; issues: LabeledI
 // One panel of the flow: its number and question, and once answered and closed, its answer with a pencil.
 function Panel(props: { n: number; question: string; answer: string; open: boolean; done: boolean; onEdit: () => void; children: ReactNode }) {
   return (
-    <Paper withBorder p="lg" radius="md" maw={960} data-testid={`step-${props.n}`} data-open={props.open || undefined}>
+    <Paper withBorder p={props.done && !props.open ? "sm" : "lg"} radius="md" maw={960} data-testid={`step-${props.n}`} data-open={props.open || undefined}>
       <Group justify="space-between" wrap="nowrap" align="center">
         <Group gap="sm" wrap="nowrap">
           <Badge size="lg" circle variant={props.done && !props.open ? "light" : "filled"} color={props.done && !props.open ? "teal" : undefined}>
@@ -393,6 +393,11 @@ export function NewGoal() {
 
   // Issues write the title and description as soon as they are chosen, here in the step that chooses them, and
   // again when the choice changes. What the operator wrote is kept, even when they write it while a draft runs.
+  // What More holds, and while it is closed, each of its settings that is not at its default.
+  const moreHolds = `budget, plan review, priority, parallel tasks, overage${source !== "issues" ? ", label" : ""}`;
+  const moreChanged = [budget !== "" && `Budget $${budget}`, reviews && "plan review on"].filter(Boolean).join(" \u00b7 ");
+  const moreLine = !more && moreChanged ? moreChanged : moreHolds;
+
   // A label with no free issue, such as one half typed, has nothing to write from. One whose issues could not be
   // read here (labeled is null) may have some: the planner reads them itself.
   const draftReady = readable && chosen.length > 0 && (label.trim() ? labeledFor === selection && (labeled === null || viaLabel.length > 0) : refs.length > 0);
@@ -766,7 +771,7 @@ export function NewGoal() {
       </Group>
       {unsaved.element}
       <form onSubmit={submit}>
-        <Stack gap="md">
+        <Stack gap="sm">
           <Panel n={1} question="What does the goal start from?" answer={sourceAnswer} open={open(1)} done={!!source} onEdit={() => go(1)}>
             <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="md">
               {SOURCES.map((s) => {
@@ -886,35 +891,47 @@ export function NewGoal() {
                 <Text size="sm" fw={500} mb={4}>How much Muxxy does without asking</Text>
                 <AutonomyPicker label="How much Muxxy does without asking" value={autonomy} onChange={setAutonomy} />
               </div>
-              <Switch
-                label="Adversarial plan review"
-                description="A second model looks for problems in the plan before you approve it, and the planner fixes the serious ones. This can add up to three more paid planning runs."
-                checked={reviews}
-                onChange={(event) => { reviewTouched.current = true; setReviews(event.currentTarget.checked); }}
-                data-testid="new-goal-plan-review"
-              />
               <StartAfter repos={chosen} value={startAfter} onChange={setStartAfter} onNames={setStartNames} />
               {waits && <Text size="sm" data-testid="starts-when">{startsWhen(startAfter.map((id) => startNames[id] ?? id))}</Text>}
-              <NumberInput
-                label="Budget"
-                description="Leave empty for no budget: each task still stops at its own spend limit."
-                prefix="$"
-                min={0}
-                decimalScale={2}
-                maw={260}
-                value={budget}
-                onChange={setBudget}
-              />
               <div>
                 <UnstyledButton onClick={() => setMore((now) => !now)} aria-expanded={more} data-testid="more-settings">
                   <Group gap={6}>
                     {more ? <IconChevronDown size={16} /> : <IconChevronRight size={16} />}
                     <Text size="sm" fw={500}>More</Text>
-                    <Text size="sm" c="dimmed">priority, parallel tasks, overage{source !== "issues" ? ", label" : ""}</Text>
+                    <Text size="sm" c="dimmed" data-testid="more-line">{moreLine}</Text>
                   </Group>
                 </UnstyledButton>
                 <Collapse expanded={more}>
-                  <Stack gap="md" mt="sm">
+                  {more && <Stack gap="md" mt="sm">
+                    <Switch
+                      label="Adversarial plan review"
+                      description="A second model looks for problems in the plan before you approve it, and the planner fixes the serious ones. This can add up to three more paid planning runs."
+                      checked={reviews}
+                      onChange={(event) => { reviewTouched.current = true; setReviews(event.currentTarget.checked); }}
+                      data-testid="new-goal-plan-review"
+                    />
+                    <NumberInput
+                      label="Budget"
+                      description="Leave empty for no budget: each task still stops at its own spend limit."
+                      prefix="$"
+                      min={0}
+                      decimalScale={2}
+                      maw={260}
+                      value={budget}
+                      onChange={setBudget}
+                    />
+                    {budget !== "" && (
+                      <NumberInput
+                        label="Allowed overage"
+                        description="How far over budget the goal may run before stopping. 0 stops exactly at the budget."
+                        suffix="%"
+                        min={0}
+                        allowDecimal={false}
+                        maw={260}
+                        value={overage}
+                        onChange={setOverage}
+                      />
+                    )}
                     <Group grow align="flex-start">
                       <NumberInput label="Priority" description="A goal with a higher number runs first." value={priority} onChange={setPriority} />
                       <NumberInput
@@ -928,18 +945,6 @@ export function NewGoal() {
                         onChange={setParallel}
                       />
                     </Group>
-                    {budget !== "" && (
-                      <NumberInput
-                        label="Allowed overage"
-                        description="How far over budget the goal may run before stopping. 0 stops exactly at the budget."
-                        suffix="%"
-                        min={0}
-                        allowDecimal={false}
-                        maw={260}
-                        value={overage}
-                        onChange={setOverage}
-                      />
-                    )}
                     {source !== "issues" && !untracked && (
                       <LabelField
                         value={label}
@@ -950,7 +955,7 @@ export function NewGoal() {
                         fieldProps={{ description: "Optional. If you leave it empty, the goal gets its own label for the issues it creates." }}
                       />
                     )}
-                  </Stack>
+                  </Stack>}
                 </Collapse>
               </div>
             </Panel>
