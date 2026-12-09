@@ -33,7 +33,7 @@ from meta_harness import auth, budget_request, db, local_repos, owners, prompts
 from meta_harness import code_hosts
 from meta_harness.scheduler import holds
 from meta_harness.supervisor import moves, standing
-from meta_harness.tasks import leaderboard, performance, reviewers, reviews, spend, store, workflow_changes
+from meta_harness.tasks import leaderboard, performance, reviewers, reviews, spend, steering, store, workflow_changes
 from meta_harness.said import capped
 from meta_harness.events.client import Events
 
@@ -552,6 +552,8 @@ def create_app(
             task = visible(store.get(conn, task_id), who)
             if body.when == "choose":
                 _choosable(task, int(body.text.strip()))
+            ran = events.read(0, 5000, task_id=task_id, event_type=",".join(steering.EVENT_TYPES))["events"]
+            steering.refuse_without_run(task, body.when, ran)
             queued = store.add_message(conn, task_id, body.text.strip(), body.when, who.actor)
         if queued["deliver"] == "choose":
             events.emit(
