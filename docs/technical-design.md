@@ -1147,6 +1147,12 @@ sizing them, the writing pass), and the Plan tab's decision says it in place of 
 Needs you show only that. While a new version is being written, the last version's reasons are hidden. The planner gets at most `resize_rounds` runs (two by default) to fix sizing problems. Asking for a
 new plan returns an `active` goal to `planning`, so no coding task starts until it's approved.
 
+**Goal changes.** A person describes a change to a goal with `POST /v1/goals/{id}/changes` (`{"text"}`, up to 4000
+characters), or with a note on Plan again. Both go through `goal_changes.add` (`planner/goal_changes.py`), which appends
+`{"text", "by", "at", "plan_version"}` to the nullable column `planner.goal.changes` and emits `goal_change_asked`.
+`plan_version` stays null until a plan takes the change in. A met or canceled goal refuses a change with "reopen it
+first" (409). `GET /v1/goals/{id}` returns `changes`, oldest first. Saving a change starts no planning run.
+
 **The planner's pass.** Each pass gives every planning goal one turn (`service.plan_turn`). The goal waits on one
 thing, read from its records by `plan_pass.waits_on`:
 

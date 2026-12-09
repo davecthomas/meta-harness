@@ -1493,6 +1493,13 @@ REGISTRY: list[EventType] = [
             ["repo", "commit", "command", "passed"],
         ),
     ),
+    # A person described a change to a goal (planner/goal_changes.py): saved on the goal, oldest first, and
+    # taken in by a plan later. The actor is the person.
+    EventType(
+        "goal_change_asked",
+        1,
+        _object({"goal_id": {"type": "string"}, "text": {"type": "string"}}, ["goal_id", "text"]),
+    ),
     # An operator said one of a plan version's open questions (gaps) is not a problem (planner/plan_api.py).
     # The gap leaves that version's gaps. The actor is the operator.
     EventType(
@@ -1766,6 +1773,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "plan_fix_accepted": ("plan", "needs"),
     "plan_fix_dismissed": ("plan", "needs"),
     "plan_fixes_assessed": (),
+    "goal_change_asked": (),
     "plan_gap_dismissed": (),
     "plan_requested": ("plan", "needs"),
     "plan_review_finished": ("plan", "needs"),
