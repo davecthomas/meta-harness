@@ -55,6 +55,10 @@ RECORDED = {
         "run_ended_for_good",
         "run 1 on harness:pi/claude:opus ended for good: ended ERROR (server_shutdown): None",
     ),
+    "cut_off": (
+        "run_ended_for_good",
+        "run 1 on harness:pi/claude:opus ended for good: ended ERROR (cut_off): None",
+    ),
     "every_candidate_failed": ("every_candidate_failed", "every candidate failed (3 runs)"),
     "no_attempt_finished": ("no_attempt_finished", "none of the 3 attempts finished"),
     "nothing_changed": ("nothing_changed", "pi changed nothing"),

@@ -192,6 +192,8 @@ CAUSES: dict[str, Cause] = {
     "every_candidate_failed": Cause("wait", "model", system="model_provider"),
     "no_attempt_finished": Cause("wait", "model", system="model_provider"),
     "nothing_changed": Cause("none", "no_change"),
+    # The model's replies hit the output limit before it made the change: another try may do the same.
+    "cut_off": Cause("none", "cut_off"),
     # The agent's blocked tool ended the run: the sandbox, its profile or a missing permission stopped the work.
     # A stronger model or a split meets the same wall, so a person is asked at every level of autonomy.
     "sandbox_blocked": Cause("ask", permission="sandbox"),
@@ -244,6 +246,7 @@ DIAGNOSES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("grant_refused", re.compile(r"refused the run grant \((\d+)\)")),
     ("config", re.compile(r"HarnessConfigError")),
     ("spend_limit", re.compile(r"spent its (\$[0-9.,]+) spend limit|spend_limit")),
+    ("cut_off", re.compile(r"\(cut_off\)")),
     ("no_change", re.compile(r"pi changed nothing")),
     (
         "limit",

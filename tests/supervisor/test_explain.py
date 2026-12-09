@@ -88,3 +88,18 @@ def test_an_issue_the_planner_refused_says_why():
 def test_one_run_is_named_only_when_a_rule_knows_it():
     assert explain.named("every candidate failed") == "Every model tried for the task failed"
     assert explain.named("something odd") is None
+
+
+def test_a_cut_off_run_is_diagnosed_cut_off_not_no_change():
+    reason = "run 1 on harness:pi/claude:opus ended for good: ended ERROR (cut_off): the reply hit its limit"
+    by_words = explain.diagnose({"status": "failed", "status_reason": reason})
+    by_cause = explain.diagnose(
+        {
+            "status": "failed",
+            "status_reason": "ended with nothing to read; pi changed nothing",
+            "reason_kind": "run_ended_for_good",
+            "reason_facts": {"cause": "cut_off"},
+        }
+    )
+    for found in (by_words, by_cause):
+        assert found["kind"] == "cut_off" and found["remedies"] == ["retry", "task", "issue"]

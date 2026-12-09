@@ -405,6 +405,7 @@ DIAGNOSED = {
     "grant_refused": "refused the run grant (403)",
     "config": "HarnessConfigError: the profile names no model",
     "spend_limit": "the task spent its $5.00 spend limit after 3 runs",
+    "cut_off": "run 1 on a candidate ended for good: ended ERROR (cut_off): the reply hit its limit",
     "no_change": "pi changed nothing",
     "limit": "the run ended (max_turns)",
     "model": "every candidate failed after 3 runs",
