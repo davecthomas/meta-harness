@@ -44,7 +44,7 @@ export function runningTime(t: { run_seconds?: number; running_since?: string | 
   return total > 0 || !Number.isNaN(since) ? formatRunning(total) : "–";
 }
 
-const isRunning = (t?: Task | null) => t?.status === "running" || t?.status === "taken_over";
+const isRunning = (t?: Task | null) => !!t?.running_since;
 
 // Every list of tasks in the console, drawn once: a column added here shows on every page. A page picks the
 // optional columns and fills the two slots: select, a leading cell (clearing), and actions, a trailing one.
