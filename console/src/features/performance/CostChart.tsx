@@ -10,7 +10,11 @@ import { SizeMarks, markPlace } from "./SizeMarks";
 // Columns: one per bucket, a segment per series, a gap in the surface color between segments, rounded at the top.
 // Either way one axis, the trend line through the totals, a recessive grid, and a tooltip for the hovered bucket
 // that lists every series. The legend and the breakdown list beside the chart carry the same figures as text, so
-// nothing is read from color alone. One bucket has no area to draw, so it shows as a column.
+// nothing is read from color alone. One bucket has no area to draw, so it shows as a column. The Day view's areas
+// follow the server's hourly line where it gives one: at each hour, what the 24 hours up to it cost, so the line
+// moves through the day and still meets each day's figure at the day's column.
+
+const HOUR_MS = 60 * 60 * 1000;
 
 // What is folded together has no identity: a neutral. The series colors are the console's palette (styles.css).
 export const OTHER_COLOR = "var(--mantine-color-gray-5)";
@@ -36,6 +40,7 @@ export function axisTicks(max: number): number[] {
 }
 
 export function bucketLabel(iso: string, bucket: string): string {
+  if (bucket === "hour") return new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric" });
   const day = new Date(`${iso}T00:00:00`);
   if (bucket === "month") return day.toLocaleDateString("en-US", { month: "short", year: "numeric" });
   return day.toLocaleDateString("en-US", { month: "short", day: "numeric" });
@@ -70,15 +75,16 @@ export function CostChart({ costs, order, label }: { costs: Costs; order: string
   const areas = view === "area" && n > 1;
   const plotW = Math.max(width - PAD.left - PAD.right, 10);
   const plotH = HEIGHT - PAD.top - PAD.bottom;
-  const peak = Math.max(...costs.totals, costs.trend ? Math.max(costs.trend.start, costs.trend.end) : 0, 0);
+  const line = costs.bucket === "day" ? costs.hourly : null;
+  const peak = Math.max(...costs.totals, ...(line?.totals ?? []), costs.trend ? Math.max(costs.trend.start, costs.trend.end) : 0, 0);
   const ticks = axisTicks(peak);
   const top = ticks[ticks.length - 1];
   const y = (v: number) => PAD.top + plotH - (Math.max(v, 0) / top) * plotH;
   const band = plotW / Math.max(n, 1);
   const bar = Math.max(Math.min(band - 4, 28), 2);
   const x = (i: number) => PAD.left + band * i + band / 2;
-  // About eight date labels, however many buckets.
-  const every = Math.max(1, Math.ceil(n / 8));
+  // About eight date labels, however many buckets; hours are labeled every 6 hours, or each midnight past two days.
+  const every = costs.bucket === "hour" ? (n > 48 ? 24 : 6) : Math.max(1, Math.ceil(n / 8));
   const rows = hover === null ? [] : costs.series.filter((s) => s.usd[hover] > 0);
   const tipLeft = hover === null ? 0 : Math.min(Math.max(x(hover) + 12, 0), Math.max(width - 230, 0));
 
@@ -94,11 +100,28 @@ export function CostChart({ costs, order, label }: { costs: Costs; order: string
       stacked[at].high.push(base);
     });
   });
-  const edge = (values: number[]) => values.map((v, i) => `${x(i)},${y(v)}`);
+  // Where an hour of the line falls: its end, in days from the first day's start, so the last hour of a day (its
+  // whole day's cost) sits on that day's column. The hours before the first column's half-day are left out.
+  const startMs = Date.parse(`${costs.from}T00:00:00Z`);
+  const lineX = line ? line.hours.map((h) => PAD.left + band * ((Date.parse(h) + HOUR_MS - startMs) / (24 * HOUR_MS) - 0.5)) : [];
+  const lineAt = lineX.flatMap((at, k) => (at >= PAD.left ? [k] : []));
+  const lineStacked = costs.series.map(() => ({ low: [] as number[], high: [] as number[] }));
+  if (line) {
+    lineAt.forEach((k) => {
+      let base = 0;
+      costs.series.forEach((s, at) => {
+        lineStacked[at].low.push(base);
+        base += Math.max(line.series.find((l) => l.key === s.key)?.usd[k] ?? 0, 0);
+        lineStacked[at].high.push(base);
+      });
+    });
+  }
+  const edge = (values: number[]) => values.map((v, i) => `${line ? lineX[lineAt[i]] : x(i)},${y(v)}`);
+  const bands = line ? lineStacked : stacked;
   const views = (
     <SegmentedControl size="xs" mt="xs" aria-label="Show the costs as" value={view} onChange={pick} data={VIEWS} data-testid="cost-chart-view" />
   );
-  const columns = [costs.bucket === "month" ? "Month" : costs.bucket === "week" ? "Week from" : "Day", ...costs.series.map((s) => label(s.key)), "Total"];
+  const columns = [costs.bucket === "month" ? "Month" : costs.bucket === "week" ? "Week from" : costs.bucket === "hour" ? "Hour" : "Day", ...costs.series.map((s) => label(s.key)), "Total"];
   const rowsOf = costs.buckets.map((b, i) => [bucketLabel(b, costs.bucket), ...costs.series.map((s) => usd(s.usd[i])), usd(costs.totals[i])]);
   if (view === "table") {
     return (
@@ -124,12 +147,12 @@ export function CostChart({ costs, order, label }: { costs: Costs; order: string
           costs.series.map((s, at) => (
             <g key={s.key}>
               <path
-                d={`M${edge(stacked[at].high).join(" L")} L${edge(stacked[at].low).reverse().join(" L")} Z`}
+                d={`M${edge(bands[at].high).join(" L")} L${edge(bands[at].low).reverse().join(" L")} Z`}
                 fill={seriesColor(s.key, order)}
                 data-series={s.key}
               />
               {/* A line in the surface color along the band's top, so neighboring bands stay apart. */}
-              <polyline points={edge(stacked[at].high).join(" ")} fill="none" stroke="var(--mantine-color-body)" strokeWidth={1.5} strokeLinejoin="round" />
+              <polyline points={edge(bands[at].high).join(" ")} fill="none" stroke="var(--mantine-color-body)" strokeWidth={1.5} strokeLinejoin="round" />
             </g>
           ))}
         {areas && hover !== null && (

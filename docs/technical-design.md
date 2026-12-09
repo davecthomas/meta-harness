@@ -2788,6 +2788,13 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   exports elsewhere shares a view of the deployment's costs instead (`deploy/README.md`, Cloud costs). A bad value,
   or an export named with no `MH_PROJECT`, stops the planner at startup. While no read of the bill has succeeded,
   the Costs page says why in place of the cloud numbers.
+- **Costs by the hour:** model costs are kept by the hour too (`costs.hourly_cost`), filled by a harvest of the
+  same events under its own position (`model_source.HOURS`). It began at the first event, so the hours of costs
+  counted before the table existed are there. The cloud bill has days alone. `GET /v1/costs?bucket=hour` gives AI
+  costs by the hour over 7 days at most, and refuses more, or the cloud bill, with what to pick instead. For AI costs
+  per day over a month at most, `hourly` gives the line at every hour: what the 24 hours up to each hour's end cost
+  (`series.trailing`). The chart draws the Day view's areas through it, so the line moves through the day and meets
+  each day's own figure at that day's column. The Hourly button is on for AI over 7 days at most.
 - **Kept until the next harvest:** only a harvest writes the cost store, so `GET /v1/costs` and `GET /v1/costs/goals`
   keep each answer, by what was asked and whose costs it shows, until the next harvest or a recorded VM size
   (`Kept` in `costs/api.py`). The tasks' labels, outcomes and titles (`planner/cost_facts.py`) take seconds to

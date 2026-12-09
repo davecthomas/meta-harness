@@ -348,3 +348,45 @@ test("a rate under half a cent either way reads flat, and no rate draws nothing"
   expect(drawn(-2.5)).toBe("Falling $2.50 per week");
   expect(drawn(null)).toBe("");
 });
+
+// Three days of AI costs with the server's hourly line: at each hour, what the 24 hours up to its end cost.
+function withHourlyLine(): Costs {
+  const hours = Array.from({ length: 72 }, (_, k) => new Date(Date.UTC(2026, 10, 9, k)).toISOString().replace(".000Z", "+00:00"));
+  const spentAt = (k: number) => (k >= 36 ? 3.25 : 0) - (k >= 60 ? 3.25 : 0) + (k >= 60 ? 1.26 : 0);
+  return {
+    ...COSTS,
+    group_by: "model",
+    series: [{ key: "claude-sonnet-5", usd: [0, 3.25, 1.26], total: 4.51 }],
+    totals: [0, 3.25, 1.26],
+    hourly: { hours, series: [{ key: "claude-sonnet-5", usd: hours.map((_, k) => spentAt(k)) }], totals: hours.map((_, k) => spentAt(k)) },
+  };
+}
+
+test("the Day view draws its areas through the hourly line, a point every hour", async () => {
+  show(withHourlyLine(), "/performance?range=7");
+  const chart = await screen.findByTestId("cost-chart");
+  const band = chart.querySelector('path[data-series="claude-sonnet-5"]')!;
+  // The top edge and the floor, one point per hour from the first day's middle on: well past a point per day.
+  expect(band.getAttribute("d")!.split("L").length).toBeGreaterThan(100);
+});
+
+test("the Hourly view is offered for AI costs over 7 days at most", async () => {
+  const asked = show(COSTS, "/performance?range=7");
+  await screen.findByTestId("cost-stats");
+  const hourly = screen.getByRole("radio", { name: "Hourly" }) as HTMLInputElement;
+  expect(hourly.disabled).toBe(false);
+  fireEvent.click(hourly);
+  await waitFor(() => expect(asked[asked.length - 1]).toContain("bucket=hour"));
+
+  // 30 days is past the Hour view: a link to it shows the costs per day, and the button is off.
+  const longer = show(COSTS, "/performance?range=30&bucket=hour");
+  await waitFor(() => expect(longer.length).toBeGreaterThan(0));
+  expect(longer[0]).toContain("bucket=day");
+  expect(screen.getAllByRole("radio", { name: "Hourly" }).some((r) => (r as HTMLInputElement).disabled)).toBe(true);
+});
+
+test("an hour's label says its day and its hour", () => {
+  const label = bucketLabel("2026-11-10T15:00:00+00:00", "hour");
+  expect(label).toMatch(/Nov 1[01]/);
+  expect(label).toMatch(/(AM|PM)/);
+});

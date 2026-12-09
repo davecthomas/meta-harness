@@ -32,6 +32,7 @@ TASK = "tasks.task"
 # The tables whose rows belong to a goal, by their goal_id. A row of no goal is shown to every reader, as before.
 BY_GOAL = (
     "costs.daily_cost",
+    "costs.hourly_cost",
     "planner.base_fix",
     "planner.filing",
     "planner.goal_embedding",

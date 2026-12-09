@@ -1,21 +1,26 @@
 """A time series of costs, as the Performance page draws it: buckets, one series per value, and the trend.
 
-Nothing here reads anything: it turns each day's cost per value into buckets of a day, a week or a month, keeps
-the most expensive values as series and folds the rest into "other", and fits a straight line through the buckets'
-totals, so every client draws the same trend.
+Nothing here reads anything: it turns each day's cost per value into buckets of a day, a week or a month, or each
+hour's into hours, keeps the most expensive values as series and folds the rest into "other", and fits a straight
+line through the buckets' totals, so every client draws the same trend. For the Day view's line it also gives, at
+every hour, what the 24 hours up to its end cost (trailing): still a day's cost, at 24 points a day.
 """
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-BUCKETS = ("day", "week", "month")
+BUCKETS = ("hour", "day", "week", "month")
+HOUR = timedelta(hours=1)
 # The most series a chart shows; the rest are one series, OTHER.
 MAX_SERIES = 7
 OTHER = "other"
 
 
 def bucket_start(day: date, bucket: str) -> date:
-    """The first day of the bucket a day falls in: itself, its Monday, or the first of its month."""
+    """The first day of the bucket a day falls in: itself, its Monday, or the first of its month. In hours, the
+    start of the hour a time falls in."""
+    if bucket == "hour" and isinstance(day, datetime):
+        return day.replace(minute=0, second=0, microsecond=0)
     if bucket == "week":
         return day - timedelta(days=day.weekday())
     if bucket == "month":
@@ -30,6 +35,8 @@ def buckets(first: date, last: date, bucket: str) -> list[date]:
         found.append(day)
         if bucket == "month":
             day = (day.replace(day=28) + timedelta(days=4)).replace(day=1)
+        elif bucket == "hour":
+            day += HOUR
         else:
             day += timedelta(days=7 if bucket == "week" else 1)
     return found
@@ -58,7 +65,7 @@ def slope(points: list[tuple[int, float]]) -> float | None:
     return sum((x - mean_x) * (y - mean_y) for x, y in points) / spread
 
 
-DAYS_IN = {"day": 1, "week": 7, "month": 30}
+DAYS_IN = {"hour": 1 / 24, "day": 1, "week": 7, "month": 30}
 
 
 def rates(totals: list[float], delivered: list[int], days: int, bucket: str) -> dict[str, float | None]:
@@ -116,3 +123,29 @@ def build(rows: list[tuple[date, str, Decimal]], first: date, last: date, bucket
         "totals": [round(t, 4) for t in totals],
         "trend": trend(totals),
     }
+
+
+def trailing(rows: list[tuple[datetime, str, Decimal]], first: datetime, last: datetime, kept: list[str]) -> dict:
+    """At every hour from first to last, what each series cost in the 24 hours up to the hour's end, and their
+    total, from rows of (hour, value, cost) that start 23 hours before first. kept: the series' keys, as build gave
+    them; a value it folded counts under "other"."""
+    hours = [first + HOUR * n for n in range(int((last - first) / HOUR) + 1)]
+    shown = set(kept)
+    by_hour: dict[str, dict[datetime, Decimal]] = {key: {} for key in kept}
+    for hour, key, usd in rows:
+        key = key or ""
+        key = key if key in shown else OTHER
+        if key in by_hour:
+            by_hour[key][hour] = by_hour[key].get(hour, Decimal(0)) + usd
+    series = []
+    for key in kept:
+        spent = by_hour[key]
+        # The 24 hours before first; each step adds its hour and drops the one a day before it.
+        window = sum((spent.get(first - HOUR * back, Decimal(0)) for back in range(1, 25)), Decimal(0))
+        found = []
+        for hour in hours:
+            window += spent.get(hour, Decimal(0)) - spent.get(hour - HOUR * 24, Decimal(0))
+            found.append(round(float(window), 4))
+        series.append({"key": key, "usd": found})
+    totals = [round(sum(s["usd"][n] for s in series), 4) for n in range(len(hours))]
+    return {"hours": [hour.isoformat() for hour in hours], "series": series, "totals": totals}

@@ -5,7 +5,8 @@ import { call, query } from "../../client";
 export interface Costs {
   from: string;
   to: string;
-  bucket: "day" | "week" | "month";
+  // hour: a bucket per hour, for AI costs over 7 days at most; each bucket is then a full time, not a day.
+  bucket: "hour" | "day" | "week" | "month";
   group_by: string;
   buckets: string[];
   series: { key: string; usd: number[]; total: number }[];
@@ -33,6 +34,9 @@ export interface Costs {
   scope: "all" | "own";
   // The changes of the VM's size in these days, which the chart draws as lines. Absent from a server before them.
   marks?: SizeMark[];
+  // The Day view's line at every hour, for AI costs over a month at most: what the 24 hours up to each hour's end
+  // cost, per series in the order of series. Null otherwise, and absent from a server before it.
+  hourly?: { hours: string[]; series: { key: string; usd: number[] }[]; totals: number[] } | null;
 }
 
 // A change of the VM's size (costs/machine.py): when it took effect, the new size, the label a chart's line shows
