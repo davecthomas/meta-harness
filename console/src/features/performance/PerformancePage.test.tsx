@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Costs } from "../../api";
 import { theme } from "../../theme";
-import { axisTicks, bucketLabel, seriesColor } from "./CostChart";
+import { axisTicks, bucketLabel, hourMark, seriesColor } from "./CostChart";
 import { composition } from "./GoalCosts";
 import { CostExplorer, PerformancePage, Rate, costLabel, rangeDays } from "./PerformancePage";
 
@@ -389,4 +389,12 @@ test("an hour's label says its day and its hour", () => {
   const label = bucketLabel("2026-11-10T15:00:00+00:00", "hour");
   expect(label).toMatch(/Nov 1[01]/);
   expect(label).toMatch(/(AM|PM)/);
+});
+
+test("the hour axis marks each local midnight with its day, and the hours between within two days", () => {
+  const at = (h: number) => new Date(2026, 10, 10, h).toISOString();
+  expect(hourMark(at(0), 72)).toBe("Nov 10");
+  expect(hourMark(at(6), 72)).toBeNull();
+  expect(hourMark(at(6), 48)).toBe("6 AM");
+  expect(hourMark(at(7), 48)).toBeNull();
 });
