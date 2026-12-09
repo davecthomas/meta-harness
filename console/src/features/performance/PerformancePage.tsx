@@ -1,4 +1,7 @@
 import { OpenHealthButton } from "../admin/OpenHealthButton";
+import { CostUser, whose } from "../admin/CostUser";
+import { adminApi } from "../admin/api";
+import { useData } from "../../data";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Alert, Anchor, Button, Center, Group, Loader, MultiSelect, NativeSelect, Paper, SegmentedControl, SimpleGrid, Stack, Table, Text, TextInput } from "@mantine/core";
@@ -152,15 +155,24 @@ export function PerformancePage() {
 // figures come from. fixed: which costs, AI or the cloud bill; without it the person picks All, AI or Cloud, and
 // the URL keeps the pick (the sysadmin's Costs page). It opens on AI, so its totals compare with what AI costs
 // elsewhere until the person adds the cloud bill. between: what goes under the filters, and after: what goes at
-// the bottom of the page, each for the range and the category they set.
+// the bottom of the page, each for the range and the category they set. byUser: a picker of the registered users
+// beside the category, whose pick narrows every figure to that user's work. The cloud bill belongs to no user, so a
+// picked user's costs are AI costs, and the picker stands in for the User filter.
 type Slot = (span: { from: string; to: string }, own: boolean, category: Category) => React.ReactNode;
-export function CostExplorer({ fixed, between, beside, after }: { fixed?: "ai" | "cloud"; beside?: (span: { from: string; to: string }, own: boolean) => React.ReactNode; between?: Slot; after?: Slot }) {
+export function CostExplorer({ fixed, between, beside, after, byUser = false }: { fixed?: "ai" | "cloud"; beside?: (span: { from: string; to: string }, own: boolean) => React.ReactNode; between?: Slot; after?: Slot; byUser?: boolean }) {
   const [params, setParams] = useSearchParams();
   // The last 7 days unless the URL names another range: the week is what an owner looks at first.
   const range = params.get("range") ?? DEFAULT_RANGE;
   const asked = params.get("bucket") ?? "day";
   const [own, setOwn] = useState(false);
-  const category: Category = fixed ?? CATEGORIES.find((c) => c.value === params.get("category"))?.value ?? DEFAULT_CATEGORY;
+  // The picked users, from the URL's comma-separated list; none is all users.
+  const users = byUser ? (params.get("user") ?? "").split(",").filter(Boolean) : [];
+  const user = users.join(",");
+  // Their names, for the chart's title: the list the picker reads, on the sysadmin's page alone.
+  const people = useData(byUser ? "admin-users" : null, adminApi.users);
+  const category: Category = fixed ?? (user ? "ai" : CATEGORIES.find((c) => c.value === params.get("category"))?.value ?? DEFAULT_CATEGORY);
+  // The category's filters, less the User filter where the picker stands in for it.
+  const offered = FILTERS[category].filter((f) => !(byUser && f.name === "operator"));
   const breakdowns = BREAKDOWNS[category];
   const breakdown = breakdowns.find((b) => b.value === params.get("by")) ?? breakdowns[0];
   const by = breakdown.value;
@@ -174,8 +186,10 @@ export function CostExplorer({ fixed, between, beside, after }: { fixed?: "ai" |
   );
   // Only the category's own filters apply: one left in the URL from another category would hide its costs.
   const filters = useMemo(
-    () => Object.fromEntries(FILTERS[category].flatMap((f) => (params.get(f.name) ? [[f.name, params.get(f.name)!]] : []))),
-    [params, category],
+    () => Object.fromEntries(offered.flatMap((f) => (params.get(f.name) ? [[f.name, params.get(f.name)!]] : []))),
+    // offered follows from category and byUser.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [params, category, byUser],
   );
   // Hours only for AI costs over a week at most; a link to the Hour view of more falls back to days.
   const hoursOffered = category === "ai" && (Date.parse(span.to) - Date.parse(span.from)) / 86_400_000 < HOUR_VIEW_DAYS;
@@ -198,10 +212,10 @@ export function CostExplorer({ fixed, between, beside, after }: { fixed?: "ai" |
   };
 
   const source = SOURCE_OF[category];
-  const request = JSON.stringify({ ...span, bucket, group_by: breakdown.group_by, filters, source });
+  const request = JSON.stringify({ ...span, bucket, group_by: breakdown.group_by, filters, source, user });
   useEffect(() => {
     let live = true;
-    api.costs({ ...span, bucket, group_by: breakdown.group_by, ...filters, ...(source ? { source } : {}) }).then(
+    api.costs({ ...span, bucket, group_by: breakdown.group_by, ...filters, ...(source ? { source } : {}), ...(user ? { operator: user } : {}) }).then(
       (found) => live && (setCosts(found), setError(null), setOwn(found.scope === "own")),
       (err) => live && setError(errorText(err)),
     );
@@ -213,7 +227,7 @@ export function CostExplorer({ fixed, between, beside, after }: { fixed?: "ai" |
   }, [request]);
 
   // A filter with a value always shows, so it can be cleared; one with a single choice has nothing to pick.
-  const shown = costs ? FILTERS[category].filter((f) => filters[f.name] || (costs.choices[f.name]?.length ?? 0) > 1) : [];
+  const shown = costs ? offered.filter((f) => filters[f.name] || (costs.choices[f.name]?.length ?? 0) > 1) : [];
   const setCount = Object.keys(filters).length;
   const label = (key: string) => (costs ? costLabel(key, costs, category) : key);
   // A series' color is its place among every value its dimension takes, so filtering never repaints the rest.
@@ -251,7 +265,14 @@ export function CostExplorer({ fixed, between, beside, after }: { fixed?: "ai" |
                 aria-label="Cost category"
                 value={category}
                 onChange={(v) => set({ category: v === DEFAULT_CATEGORY ? null : v, by: null, ...Object.fromEntries(FILTER_NAMES.map((name) => [name, null])) })}
-                data={CATEGORIES}
+                data={CATEGORIES.map((c) => ({ ...c, disabled: Boolean(user) && c.value !== "ai" }))}
+              />
+            )}
+            {byUser && !own && (
+              <CostUser
+                value={users}
+                width={phone ? "100%" : 220}
+                onChange={(emails) => set({ user: emails.join(",") || null, ...(emails.length ? { category: null, operator: null } : {}) })}
               />
             )}
             <SideScroll chosen={range}>
@@ -383,7 +404,7 @@ export function CostExplorer({ fixed, between, beside, after }: { fixed?: "ai" |
             />
           </StatGrid>
 
-          <FoldSection id="cost-chart" title={`${category === "cloud" ? "Cloud cost" : category === "ai" ? "AI cost" : "Cost"} per ${per}, by ${breakdown.label.toLowerCase()}`}>
+          <FoldSection id="cost-chart" title={`${category === "cloud" ? "Cloud cost" : category === "ai" ? "AI cost" : "Cost"} per ${per}, by ${breakdown.label.toLowerCase()}${byUser && !own && category === "ai" ? `, for ${whose(users, people.data ?? undefined)}` : ""}`}>
           <Paper p="md" mb="lg" withBorder>
             <Group justify="flex-end" mb="xs" wrap="wrap">
               <Group gap="md" wrap="wrap" data-testid="cost-legend">

@@ -132,6 +132,7 @@ RAW_FIELD_RULES_ALLOWED = {
     "components/Outside.tsx": DISPLAY
     + "the one helper every page asks what an outside system holds; it reads the served standing.owner and no status",
     "components/StatusIcon.tsx": DISPLAY + "which status's icon turns",
+    "features/admin/CostUser.tsx": OTHER + "a user's account: the Costs page's picker lists removed users last",
     "features/admin/UserStatsPage.tsx": OTHER + "a user's account",
     "features/admin/UsersPage.tsx": OTHER + "a user's account",
     "features/goals/GoalFailures.tsx": DISPLAY

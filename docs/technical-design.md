@@ -2804,8 +2804,16 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   anyone else. The sysadmin's Costs page (`console/src/features/admin/CostsPage.tsx`) shows what Muxxy costs in all,
   every user's AI cost and the cloud bill, picked as All, AI or Cloud. It opens on AI, and the URL keeps a pick of All
   or Cloud. All breaks the total down by cost category; AI
-  has Performance's breakdowns and filters; Cloud breaks the bill down by service. The User filter's choices
-  (`choices.operator` on `GET /v1/costs`) go to an admin only. The Google Cloud page links to the Google Cloud console.
+  has Performance's breakdowns and filters; Cloud breaks the bill down by service. Beside the category, a picker of
+  the registered users (`GET /v1/admin/users`, `CostUser.tsx`) narrows every figure to the picked users' work
+  (`operator=<email>,<email>`), a user who has spent nothing included, with the removed users listed last. With none
+  picked it shows all users. The cloud bill belongs to no user, so picked users' costs are AI costs, the picker stands
+  in for AI's User filter, and the AI chart's title names whose costs it shows. The URL keeps the pick. A cost
+  no person's email names is the sysadmin's or Muxxy's (`payer_of`, `costs/api.py`): a System health goal Muxxy
+  starts is owned by `system` and is the sysadmin's; the rest, such as a deploy's smoke task or planning of no goal,
+  is Muxxy's own. A breakdown by user, the user filter and the picker show them as Sysadmin and Muxxy. A goal a
+  sysadmin starts carries their email, and is theirs. On Performance the User filter's choices (`choices.operator` on `GET /v1/costs`) go to an admin
+  only. The Google Cloud page links to the Google Cloud console.
 - **Cost comparison:** the Costs page says how much more the range's work would have cost on each other coding
   harness (`GET /v1/costs/harnesses`, `costs/compare.py`, admin only), as a percent and as a running total by day.
   Its section is the last on the page and starts folded. It follows the page's pick. Under AI, Muxxy's cost for a day is its model calls (`source=model`), so it compares

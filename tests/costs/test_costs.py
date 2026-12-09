@@ -1018,3 +1018,41 @@ def test_the_smoke_tasks_local_repo_is_no_repository_on_the_performance_page(api
     assert smoke not in [s["key"] for s in seen["series"]]
     filtered = api.get("/v1/costs", params={**SPAN, "repo": "o/r"}, headers=OPERATOR).json()
     assert filtered["total"] > 0
+
+
+def test_a_cost_no_person_named_is_the_sysadmins_for_a_system_health_goal_and_otherwise_muxxys(clean, monkeypatch):
+    from fastapi import FastAPI
+
+    monkeypatch.delenv(cloud_source.SETTING, raising=False)
+    events = _events()
+    events.add("attempt_finished", {"spent_usd": "0.30", "candidate": "x/claude:m"}, task_id="t-9")  # a smoke task
+    events.add("attempt_finished", {"spent_usd": "0.40", "candidate": "x/claude:m"}, task_id="t-8")  # System health
+    events.add("goal_titled", {"model": "claude:m", "usd_cost": "0.20"}, actor="planner")  # no goal
+    tasks = {
+        **TASKS,
+        "t-9": {"id": "t-9", "title": "Deploy smoke task", "repo": "o/r", "task_type": "bug", "caller": "service"},
+        "t-8": {"id": "t-8", "title": "Fix", "goal_id": "g-h", "repo": "o/r", "task_type": "bug", "caller": "planner"},
+    }
+    goals = {
+        **GOALS,
+        "g-h": {"id": "g-h", "created_by": "system", "title": "Health", "statement": "x", "repos": ["o/r"]},
+    }
+    with db.connect(autocommit=True) as conn:
+        model_source.harvest(conn, events, tasks.get, goals.get)
+    app = FastAPI()
+    plain_words.install_scrubber(app)
+    costs_api.register(app, lambda: "dave@example.com", lambda: True, Events(), Tasks(tasks), goals.get, lambda: FACTS)
+    with TestClient(app) as client:
+        found = client.get("/v1/costs", params={**SPAN, "source": "model", "group_by": "operator"}).json()
+        assert {s["key"]: s["total"] for s in found["series"]} == {
+            "dave@example.com": 3.26,
+            "pat@example.com": 1.25,
+            "muxxy": 0.5,
+            "sysadmin": 0.4,
+        }
+        assert found["choices"]["operator"] == ["dave@example.com", "muxxy", "pat@example.com", "sysadmin"]
+        assert found["labels"]["muxxy"] == "Muxxy" and found["labels"]["sysadmin"] == "Sysadmin"
+        dave = client.get("/v1/costs", params={**SPAN, "source": "model", "operator": "dave@example.com"}).json()
+        assert dave["total"] == 3.26, "a person's costs are their own work alone"
+        picked = client.get("/v1/costs", params={**SPAN, "source": "model", "operator": "muxxy,sysadmin"}).json()
+        assert picked["total"] == 0.9

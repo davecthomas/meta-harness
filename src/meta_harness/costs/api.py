@@ -32,6 +32,7 @@ does, until the cost service has a process of its own.
 """
 
 from meta_harness import inbound
+from meta_harness import owners
 from meta_harness import errors
 import asyncio
 import logging
@@ -228,6 +229,33 @@ def by_fact(rows: Sequence[tuple[At, str, Any]], facts: dict[str, dict], name: s
         keys = (fact.get("labels") or [""]) if name == "label" else [fact.get("outcome") or ""]
         found.extend((day, key, usd / len(keys)) for key in keys)
     return found
+
+
+# Whose a cost is when no person's email names it. A System health goal Muxxy starts is owned by `system`, and is
+# the sysadmin's. Every other cost that names no person (a deploy's smoke task, planning or a writing pass of no
+# goal) is Muxxy's own. A breakdown by user, the user filter and the users offered show these two in place of the
+# names the costs were recorded under. A goal a sysadmin starts carries their email, and is theirs.
+SYSADMIN = "sysadmin"
+MUXXY = "muxxy"
+PAYER_NAMES = {SYSADMIN: "Sysadmin", MUXXY: "Muxxy"}
+
+
+def payer_of(operator: str) -> str:
+    """Whose a cost recorded under this user is: the person's email, the sysadmin's, or Muxxy's own."""
+    if "@" in operator:
+        return operator
+    return SYSADMIN if owners.is_system(operator) else MUXXY
+
+
+def by_payer(rows: list[tuple[Any, str, Any]]) -> list[tuple[Any, str, Any]]:
+    """Rows of cost per user, with the costs that name no person under the sysadmin or Muxxy."""
+    return [(at, payer_of(key), usd) for at, key, usd in rows]
+
+
+def recorded_as(picked: list[str], recorded: list[str]) -> list[str]:
+    """The users the costs of the picked payers were recorded under: a person as themselves, the sysadmin and
+    Muxxy as each name of theirs among the recorded ones, the empty one included."""
+    return sorted({p for p in picked if "@" in p} | {u for u in ["", *recorded] if payer_of(u) in picked})
 
 
 class Kept:
@@ -539,9 +567,12 @@ def register(
         def by_hour(conn: Any, since: datetime, dimension: str, within: dict[str, list[str]]) -> list:
             if dimension in TASK_FACTS:
                 return by_fact(store.by_hour(conn, since, end, "task", within), known, dimension)
-            return store.by_hour(conn, since, end, dimension, within)
+            rows = store.by_hour(conn, since, end, dimension, within)
+            return by_payer(rows) if dimension == "operator" else rows
 
         with _reading(is_admin), db.session(autocommit=True) as conn:
+            if is_admin and "operator" in filters:
+                filters["operator"] = recorded_as(filters["operator"], store.values(conn, "operator", {}))
             if bucket == "hour":
                 built = series.build(by_hour(conn, start, group_by, filters), start, end, bucket)
             else:
@@ -549,6 +580,7 @@ def register(
                     rows = by_fact(store.by_day(conn, first, last, "task", filters), known, group_by)
                 else:
                     rows = store.by_day(conn, first, last, group_by, filters)
+                    rows = by_payer(rows) if group_by == "operator" else rows
                 built = series.build(rows, first, last, bucket)
             # The Day view's line, at every hour: what the 24 hours up to it cost, through each day's own figure.
             hourly = (
@@ -566,7 +598,8 @@ def register(
             costliest = store.top(conn, first, last, "task", filters, TOP_TASKS)
             choices = {name: store.values(conn, name, filters) for name in ("source", "kind", "goal", "repo", "model")}
             # The users whose work cost something, for an admin only: anyone else sees their own work alone.
-            choices["operator"] = store.values(conn, "operator", filters) if is_admin else []
+            users = store.values(conn, "operator", filters) if is_admin else []
+            choices["operator"] = sorted({payer_of(u) for u in users})
             spent = [known[t] for t in store.values(conn, "task", filters) if t in known] if known else []
             # The cost source and kind leave the tasks counted alone: the cloud bill names no task, and a day's
             # cloud cost still went to the tasks delivered that day.
@@ -590,7 +623,11 @@ def register(
             if bucket == "hour"
             else series.delivered_by_bucket(task_days, merged, first, last, bucket)
         )
-        labels: dict[str, str] = {}
+        labels: dict[str, str] = {
+            key: name
+            for key, name in PAYER_NAMES.items()
+            if key in choices["operator"] or (group_by == "operator" and key in {s["key"] for s in built["series"]})
+        }
         for key in (
             {s["key"] for s in built["series"]} | set(choices["goal"]) if group_by == "goal" else set(choices["goal"])
         ):

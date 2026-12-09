@@ -46,6 +46,14 @@ const HARNESSES: HarnessCompare = {
   cloud_connected: true,
 };
 
+// The console's users, as GET /v1/admin/users lists them: Sam has spent nothing yet, and Lee was removed.
+const USERS = [
+  { email: "dave@example.com", role: "admin", status: "active", invited_by: "", first_name: "Dave", invited_at: "2026-11-01T00:00:00Z", last_sign_in_at: null },
+  { email: "pat@example.com", role: "user", status: "active", invited_by: "dave@example.com", first_name: null, invited_at: "2026-11-02T00:00:00Z", last_sign_in_at: null },
+  { email: "sam@example.com", role: "user", status: "invited", invited_by: "dave@example.com", first_name: null, invited_at: "2026-11-03T00:00:00Z", last_sign_in_at: null },
+  { email: "lee@example.com", role: "user", status: "deprovisioned", invited_by: "dave@example.com", first_name: "Lee", invited_at: "2026-11-04T00:00:00Z", last_sign_in_at: null },
+];
+
 // asked: the cost reads the page made, in order. The comparison's reads are answered apart and listed in compared.
 let compared: string[] = [];
 function show(costs: (url: string) => Costs, path = "/sysadmin/costs", harnesses: HarnessCompare | ((url: string) => HarnessCompare) = HARNESSES) {
@@ -53,6 +61,7 @@ function show(costs: (url: string) => Costs, path = "/sysadmin/costs", harnesses
   compared = [];
   vi.stubGlobal("fetch", (url: string) => {
     if (url === "/v1/outside") return Promise.resolve(new Response(JSON.stringify({ down: [], checked_at: "" }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    if (url === "/v1/admin/users") return Promise.resolve(new Response(JSON.stringify({ users: USERS }), { status: 200, headers: { "Content-Type": "application/json" } }));
     if (url.startsWith("/v1/costs/harnesses")) {
       compared.push(url);
       const found = typeof harnesses === "function" ? harnesses(url) : harnesses;
@@ -100,7 +109,7 @@ test("All shows every cost, AI and the cloud bill, split by cost category", asyn
   expect(sources).toContain("The Google Cloud bill");
 });
 
-test("Cloud breaks the bill down by service, and AI offers every user as a filter", async () => {
+test("Cloud breaks the bill down by service", async () => {
   const asked = show((url) =>
     url.includes("source=cloud")
       ? { ...ALL, group_by: "kind", total: 4.2, series: [{ key: "Compute Engine", usd: [0, 4, 0], total: 4 }, { key: "Cloud Run", usd: [0, 0.2, 0], total: 0.2 }] }
@@ -114,16 +123,58 @@ test("Cloud breaks the bill down by service, and AI offers every user as a filte
   expect(asked[asked.length - 1]).toContain("group_by=kind");
   await waitFor(() => expect(screen.getByTestId("cost-breakdown").textContent).toContain("Compute Engine$4.00"));
   expect(screen.getByText("Cloud cost per day, by cloud service")).toBeTruthy();
+});
 
-  fireEvent.click(screen.getByRole("radio", { name: "AI" }));
-  await waitFor(() => expect(asked[asked.length - 1]).toContain("source=model"));
-  await waitFor(() => expect(screen.getAllByLabelText("User").some((e) => e.tagName === "INPUT")).toBe(true));
-  const user = screen.getAllByLabelText("User").find((e) => e.tagName === "INPUT")!;
-  fireEvent.focus(user);
-  fireEvent.click(user);
-  await waitFor(() => expect(screen.getAllByRole("option", { hidden: true }).map((o) => o.textContent)).toContain("pat@example.com"));
-  fireEvent.click(screen.getByRole("option", { name: "pat@example.com", hidden: true }));
-  await waitFor(() => expect(asked[asked.length - 1]).toContain("operator=pat%40example.com"));
+test("the sysadmin picks registered users, and every figure is their AI cost, under a title that names them", async () => {
+  const asked = show(() => ALL, "/sysadmin/costs?category=cloud");
+  await screen.findByTestId("cost-breakdown");
+  const picker = await waitFor(() => screen.getAllByLabelText("Users").find((e) => e.tagName === "INPUT")!);
+  expect((picker as HTMLInputElement).placeholder).toBe("All users");
+  fireEvent.focus(picker);
+  fireEvent.click(picker);
+  // Every registered user, one who has spent nothing included, with the removed ones last.
+  const listed = () => within(document.getElementById(picker.getAttribute("aria-controls")!)!).getAllByRole("option", { hidden: true });
+  await waitFor(() =>
+    expect(listed().map((o) => o.textContent)).toEqual([
+      "Dave (dave@example.com)",
+      "pat@example.com",
+      "sam@example.com",
+      "Sysadmin",
+      "Muxxy",
+      "Lee (lee@example.com)",
+    ]),
+  );
+  fireEvent.click(screen.getByRole("option", { name: "sam@example.com", hidden: true }));
+  await waitFor(() => expect(asked[asked.length - 1]).toContain("operator=sam%40example.com"));
+  // The cloud bill belongs to no user: a picked user's costs are AI costs.
+  expect(asked[asked.length - 1]).toContain("source=model");
+  expect((screen.getByRole("radio", { name: "Cloud" }) as HTMLInputElement).disabled).toBe(true);
+  expect((screen.getByRole("radio", { name: "All" }) as HTMLInputElement).disabled).toBe(true);
+  await waitFor(() => expect(screen.getByText("AI cost per day, by model, for sam@example.com")).toBeTruthy());
+
+  fireEvent.click(picker);
+  fireEvent.click(await screen.findByRole("option", { name: "Dave (dave@example.com)", hidden: true }));
+  await waitFor(() => expect(asked[asked.length - 1]).toContain("operator=sam%40example.com%2Cdave%40example.com"));
+  await waitFor(() => expect(screen.getByText("AI cost per day, by model, for sam@example.com and Dave")).toBeTruthy());
+
+  // The sysadmin's work and Muxxy's own are picked beside the users, and named in the title.
+  fireEvent.click(picker);
+  fireEvent.click(await screen.findByRole("option", { name: "Muxxy", hidden: true }));
+  await waitFor(() => expect(asked[asked.length - 1]).toContain("%2Cmuxxy"));
+  await waitFor(() => expect(screen.getByText("AI cost per day, by model, for sam@example.com, Dave and Muxxy")).toBeTruthy());
+});
+
+test("with no user picked the title says all users", async () => {
+  show(() => ALL, "/sysadmin/costs?category=ai");
+  await screen.findByTestId("cost-breakdown");
+  await waitFor(() => expect(screen.getByText(/AI cost per day, by .*, for all users/)).toBeTruthy());
+});
+
+test("a picked user is kept in the URL, and an email no longer registered is marked", async () => {
+  const asked = show(() => ALL, "/sysadmin/costs?user=gone%40example.com");
+  await screen.findByTestId("cost-breakdown");
+  expect(asked[0]).toContain("operator=gone%40example.com");
+  await waitFor(() => expect(screen.getByText("Not a user now: gone@example.com")).toBeTruthy());
 });
 
 test("a change of category clears the breakdown and filters of the one left", async () => {
