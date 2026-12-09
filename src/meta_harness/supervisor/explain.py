@@ -122,6 +122,16 @@ RULES: list[tuple[str, Callable[["_Found", str], Diagnosis]]] = [
             ["retry_more", "task"],
         ),
     ),
+    (
+        "cut_off",
+        lambda _m, _d: _said(
+            "The task's run was cut off before it made the change",
+            "The model's reply hit its output limit before the run changed any file. Nothing from the run was "
+            "published.",
+            "Retry the task. If it is cut off again, split the issue into smaller ones.",
+            ["retry", "task", "issue"],
+        ),
+    ),
     ("no_change", _no_change),
     (
         "limit",
@@ -187,7 +197,7 @@ FAILED = ("failed", "review_unresolved")
 
 # The diagnoses whose words need nothing from the reason: a recorded cause that names one gets it whatever the
 # reason says.
-WORDLESS = ("config", "no_change", "limit", "model", "infrastructure", "clean_conflict", "no_verdict")
+WORDLESS = ("config", "cut_off", "no_change", "limit", "model", "infrastructure", "clean_conflict", "no_verdict")
 
 
 def of_reason(reason: str | None, unresolved: bool = False, diagnosis: str = "") -> Diagnosis:

@@ -371,3 +371,9 @@ def test_raw_by_marks_who_wrote_the_raw_in_every_served_shape() -> None:
     assert said.fixed("Done.", "why")["raw_by"] == "muxxy"
     assert said.fixed("Done.", "their words", raw_by="person")["raw_by"] == "person"
     assert said.fixed("Done.", "503", raw_by="outside")["raw_by"] == "outside"
+
+
+def test_the_cut_off_stop_has_its_sentence_and_next_step() -> None:
+    sentence, step = said.STOPS["cut_off"]
+    assert sentence == "The task's run was cut off: the model's reply hit its output limit before it made the change."
+    assert step == "Retry it. If it is cut off again, split the issue."

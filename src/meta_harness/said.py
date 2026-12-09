@@ -743,6 +743,10 @@ _OUTSIDE = frozenset(outside.says(system) for system in outside.SYSTEMS)
 # What stopped a task that failed on its own work, by its diagnosis (supervisor/explain.py), and what would let it
 # go on. The last is a stop Muxxy could not name.
 STOPS: dict[str, tuple[str, str]] = {
+    "cut_off": (
+        "The task's run was cut off: the model's reply hit its output limit before it made the change.",
+        "Retry it. If it is cut off again, split the issue.",
+    ),
     "no_change": (
         "The task's run changed no files.",
         "Say in the issue what to change, with the file when you know it, then retry it.",
