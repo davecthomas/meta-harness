@@ -313,7 +313,7 @@ def reopen(conn: psycopg.Connection, task_id: str, task: NewTask, actor: str) ->
         if row is None:
             raise NotFound(task_id)
         if row["status"] not in REOPENABLE:
-            raise TaskError(f"a {row['status']} task is not reopened: only a closed one is")
+            raise TaskError(f"reopen takes only a closed task, and this one is {row['status']}")
         cur.execute(
             "UPDATE tasks.task SET status = %s, status_reason = %s, reason_kind = NULL, reason_facts = NULL, reason_author = NULL, resume = NULL, resume_by = NULL, "
             "retries = retries + 1, person_retries = person_retries + 1, "
