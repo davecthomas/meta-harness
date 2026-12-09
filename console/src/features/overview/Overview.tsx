@@ -133,7 +133,7 @@ function NeedsYouRow({ item, onActed }: { item: NeedsYouItem; onActed: () => voi
             <Badge color="red" variant="light" tt="none" miw="max-content">{item.action}</Badge>
             <TitleLink to={item.to} title={item.title} id={(task ?? goal)?.id ?? ""} />
           </Group>
-          <div><Said raw={item.detail} /></div>
+          <div><Said served={item.said} raw={item.detail} /></div>
           <Group gap="md">
             {task && <IssueLink issueRef={task.external_ref} />}
             {task?.pr_url && <PrLink url={task.pr_url} />}
