@@ -5,6 +5,7 @@
     POST /v1/costs/harvest    harvest every source now (admins)
     POST /v1/costs/sizes      record a change of the VM's size from before the planner recorded it (admins)
     GET  /v1/costs/scale      each machine type's run slots and cost, for the Scale and cost page (admins, scale.py)
+    POST /v1/costs/scale/restart  ask the VM to run at a machine type, and start a deploy (admins, restart.py)
 
 Each answer with days carries `marks`: the changes of the VM's size in them, for the charts' lines (machine.py).
 
@@ -40,7 +41,7 @@ from fastapi import Depends, FastAPI, Query
 from pydantic import BaseModel
 
 from meta_harness import db, fallback
-from meta_harness.costs import cloud_source, compare, machine, model_source, run_usage, scale, series, store
+from meta_harness.costs import cloud_source, compare, machine, model_source, restart, run_usage, scale, series, store
 from meta_harness.work import Work
 from meta_harness import environment
 
@@ -224,9 +225,13 @@ class SizeChange(BaseModel):
 
 
 def record_size(events: Any) -> None:
-    """Records the VM's size as the planner starts, when it differs from the last recorded (machine.py)."""
+    """Records the VM's size as the planner starts, when it differs from the last recorded (machine.py), and
+    settles the size an admin asked for (restart.py)."""
     with Work.for_deployment("the VM's size").run(), db.session(autocommit=True) as conn:
-        machine.record(conn, events, datetime.now(UTC))
+        now = datetime.now(UTC)
+        machine.record(conn, events, now)
+        if runs := machine.last(conn):
+            restart.settle(conn, runs.machine_type, now)
 
 
 def _reading(is_admin: bool) -> AbstractContextManager[Any]:
@@ -263,6 +268,7 @@ def register(
         return sum(1 for task_id in in_view if (known.get(task_id) or {}).get("outcome") == "merged")
 
     scale.register(app, admin, delivered)
+    restart.register(app, operator, admin)
 
     def harvest_now(force: bool = False) -> dict[str, Any]:
         return harvest_all(events, tasks, goal, warned, force=force)

@@ -40,7 +40,7 @@ def test_every_unit_runs_muxxy_from_the_running_release():
 
 
 def test_the_scripts_a_deploy_runs_over_ssh_use_the_running_release():
-    for script in ("drain.sh", "smoke.sh"):
+    for script in ("drain.sh", "smoke.sh", "size.sh"):
         text = (ROOT / "deploy" / "vm" / script).read_text()
         assert "cd /opt/meta-harness-current 2>/dev/null || cd /opt/meta-harness" in text, script
 
@@ -298,7 +298,7 @@ def test_terraform_init_is_tried_again_after_a_passing_storage_error():
 def test_each_plan_is_tried_again_when_reading_the_state_fails():
     """A deploy failed once on 'error loading state: Failed to open state file at gs://...'."""
     deploy = (WORKFLOWS / "deploy.yml").read_text()
-    assert deploy.count("for try in 1 2 3; do") == 5, "init and plan in both stacks, and the edge's plan"
+    assert deploy.count("for try in 1 2 3; do") == 6, "init and plan in both stacks, the edge's plan, the VM's size"
 
 
 def test_a_deploy_blocked_by_a_failed_check_opens_an_issue_that_names_the_check():
@@ -327,6 +327,21 @@ def test_a_deploy_that_replaces_the_vm_drains_running_tasks_first():
     assert "$GITHUB_STEP_SUMMARY" in deploy[drain:apply], "tasks interrupted past the ceiling are named"
     boot = (ROOT / "deploy" / "vm" / "boot.sh").read_text()
     assert 'drain.sh" off' in boot, "the new VM's boot ends the drain"
+
+
+def test_a_deploy_keeps_the_vms_size_unless_an_admin_asked_for_another():
+    """A merge once could move the VM back to the release stack's default size. Each deploy now plans the VM at the
+    size given to it, else the one an admin asked for on the Scale and cost page, else the one it runs."""
+    deploy = (WORKFLOWS / "deploy.yml").read_text()
+    size, plan = deploy.index("name: work out the VM's size"), deploy.index("name: plan the VM's move to the commit")
+    assert size < plan
+    step = deploy[size:plan]
+    assert "GIVEN: ${{ inputs.machine_type }}" in step, "the input is read from the environment, never the script"
+    assert "deploy/vm/size.sh" in step and "machineType.basename()" in step
+    assert "size=${GIVEN:-${asked:-$runs}}" in step
+    assert deploy.count('[ -n "$MACHINE_TYPE" ] && sizing=(-var "machine_type=$MACHINE_TYPE")') == 2, "both plans"
+    assert deploy.count('"${sizing[@]}" && break') == 2
+    assert "machine_type:" in deploy[: deploy.index("concurrency:")], "Run workflow takes a machine type"
 
 
 # The deployment's settings are local (git-ignored): the repo is public. The example stands in where the real
