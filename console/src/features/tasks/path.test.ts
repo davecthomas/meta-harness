@@ -306,9 +306,30 @@ test("a failed try that Muxxy ran again is an earlier try, and only the last end
   expect(path.some((s) => s.title === "Failed")).toBe(false);
 });
 
-test("a task that fails for good shows Failed as its outcome", () => {
-  const path = steps([...START(), ...run(1, "task", "complex", 60, "0.50"), ev("task_status_changed", { from: "running", to: "failed", reason: "no change" }, 5)]);
-  expect(path.at(-1)).toMatchObject({ title: "Failed", tone: "bad" });
+test("a task that fails for good shows the v4 cause and next step", () => {
+  const path = steps([...START(), ...run(1, "task", "complex", 60, "0.50"), ev("task_status_changed", {
+    from: "running", to: "failed", reason: "old reason", cause: "The run changed no files", next: "Muxxy will ask you what to do",
+  }, 5)]);
+  expect(path.at(-1)).toMatchObject({ title: "Failed", tone: "bad", detail: "The run changed no files. Muxxy will ask you what to do" });
+});
+
+test("an earlier try keeps its cause and names the later tier when the events provide it", () => {
+  const path = steps([
+    ...START(), ...run(1, "task", "standard", 60, "0.50"),
+    ev("task_status_changed", { from: "running", to: "failed", reason: "old reason", cause: "The run changed no files", next: "Muxxy will ask you what to do" }, 5),
+    ev("task_retried", { action: "retry" }, 50, { actor: "supervisor" }),
+    ev("task_status_changed", { from: "failed", to: "queued" }),
+    ev("task_status_changed", { from: "queued", to: "running" }, 5),
+    ...run(2, "task", "complex", 60, "0.90"),
+  ]);
+  expect(path.find((s) => s.title === "Earlier try failed")).toMatchObject({
+    detail: "The run changed no files. Muxxy ran it again on the complex tier.",
+  });
+});
+
+test("a pre-v4 failed event still shows its reason", () => {
+  const path = steps([...START(), ...run(1, "task", "complex", 60, "0.50"), ev("task_status_changed", { from: "running", to: "failed", reason: "old reason" }, 5)]);
+  expect(path.at(-1)).toMatchObject({ title: "Failed", tone: "bad", detail: "old reason" });
 });
 
 test("a step never shows what was written for the log: the words are plain, and the log's text is kept for Details", () => {

@@ -194,6 +194,9 @@ export function steps(events: MhEvent[]): Step[] {
   let wait = null as Step | null;
   // The step of the task's last failure, until it runs again.
   let ended = null as Step | null;
+  let endedNext = "";
+  let earlier = null as Step | null;
+  let earlierCanNameTier = false;
   let pull = "";
   const endWait = (time: string) => {
     if (wait && !wait.end) wait.end = time;
@@ -275,18 +278,26 @@ export function steps(events: MhEvent[]): Step[] {
       case "task_status_changed": {
         const to = String(p.to);
         const reason = moneyText(String(p.reason ?? ""));
+        const cause = moneyText(String(p.cause ?? "")) || reason;
+        const next = moneyText(String(p.next ?? ""));
         // A task that failed and then runs again was retried: its failure was an earlier try's, and is no outcome.
         if (ended && !ENDS[to]) {
-          Object.assign(ended, { title: "Earlier try failed", tone: "warn", detail: [ended.detail, "Muxxy ran it again."].filter(Boolean).join(". ") });
+          const causeOnly = endedNext ? ended.detail.replace(`. ${endedNext}`, "") : ended.detail;
+          earlierCanNameTier = !!endedNext;
+          Object.assign(ended, { title: "Earlier try failed", tone: "warn", detail: [causeOnly, "Muxxy ran it again."].filter(Boolean).join(". ") });
+          earlier = ended;
           ended = null;
+          endedNext = "";
         }
         if (to === "running") endWait(time);
         else if (to === "queued" && p.from === "blocked") waitFor({ key: `p${e.position}`, column: 0, title: "Queued", detail: "The issues it waited for are closed", tone: "plain", start: time });
         else if (to === "queued") queuedAgain(time, `p${e.position}`, "Queued again", reason);
         else if (to === "blocked") waitFor({ key: `p${e.position}`, column: 0, title: "Blocked", detail: reason, tone: "plain", start: time });
         else if (ENDS[to]) {
-          const end = add({ key: `p${e.position}`, kind: "end", column: 4, title: ENDS[to][0], detail: reason, tone: ENDS[to][1], start: time, end: time });
+          const end = add({ key: `p${e.position}`, kind: "end", column: 4, title: ENDS[to][0], detail: to === "failed" ? cause : reason, tone: ENDS[to][1], start: time, end: time });
           ended = to === "failed" ? end : null;
+          endedNext = to === "failed" ? next : "";
+          if (ended && endedNext) ended.detail = [ended.detail, endedNext].filter(Boolean).join(". ");
         }
         else waitFor({ key: `p${e.position}`, column: 4, title: `${PARKED[to] ?? to}${to === "ready" && pullNumber(pull) ? ` pull request #${pullNumber(pull)}` : ""}`, detail: reason, tone: "warn", start: time, url: pull || undefined }, "parked");
         break;
@@ -373,6 +384,10 @@ export function steps(events: MhEvent[]): Step[] {
         step.candidate = String(p.candidate ?? "");
         step.usd = Number(p.spent_usd) || step.usd;
         step.end = time;
+        if (earlier && earlierCanNameTier && p.tier) {
+          earlier.detail = `${earlier.detail.replace(/\. Muxxy ran it again\.$/, "")}. Muxxy ran it again on the ${p.tier} tier.`;
+          earlier = null;
+        }
         const finished = p.decision === "finished";
         if (step.tone === "plain") step.tone = finished ? "ok" : "bad";
         if (!finished) step.detail = moneyText(String(written)) + (p.decision === "next_candidate" ? ". The next model takes over" : "");
