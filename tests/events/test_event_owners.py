@@ -123,3 +123,88 @@ def test_a_health_problem_change_with_no_goal_is_a_sysadmins_alone():
             "health_problem_changed"
         ]
         assert http.get(f"/v1/events?run_id={run}", headers=_for(_user("ana"))).json()["events"] == []
+
+
+# What changed: the stream a console asks for with shown=true (store.changed).
+
+LINE = {"position", "event_id", "event_type", "time_utc", "task_id", "goal_id", "changes"}
+
+
+def _goal_with_a_task(owner: str) -> tuple[str, str]:
+    goal, task = f"g-{uuid.uuid4().hex[:12]}", f"t-{uuid.uuid4().hex[:12]}"
+    with db.connect(autocommit=True) as conn:
+        goal_rows.insert(conn, owner, goal_id=goal)
+        conn.execute(
+            "INSERT INTO tasks.task (id, caller, external_ref, repo, task_type, goal_id, priority, title, "
+            "description, acceptance_checks, status) VALUES (%s, 'planner', %s, 'davecthomas/meta-harness', 'bug', "
+            "%s, 0, 'A task', 'Do it.', '[]', 'queued')",
+            (task, f"ref-{uuid.uuid4().hex[:8]}", goal),
+        )
+    return goal, task
+
+
+def _record(*events: dict) -> None:
+    with TestClient(create_app(service_keys=KEYS), headers=AUTH) as http:
+        assert http.post("/v1/events", json={"events": list(events)}).status_code == 200
+
+
+def _changed(run: str, user: str | None = None, admin: bool = False) -> list[dict]:
+    with db.connect(autocommit=True) as conn, work.current().seen_by(user, admin).run():
+        return store.changed(conn, {"run_id": run}, 0, 100)
+
+
+def _read(run: str, user: str | None = None, admin: bool = False) -> list[dict]:
+    with db.connect(autocommit=True) as conn, work.current().seen_by(user, admin).run():
+        return store.read(conn, {"run_id": run}, 0, 100)
+
+
+def test_what_changed_is_each_event_that_changes_something_with_its_kinds_its_task_and_its_goal():
+    ana, run = _user("ana"), f"run-{uuid.uuid4().hex[:8]}"
+    goal, task = _goal_with_a_task(ana)
+    _record(
+        new_event("plan_fix_dismissed", "test", {"goal_id": goal}, run_id=run, tags={"goal_id": goal}),
+        # A run's own events name their task and not its goal.
+        new_event("tool_call", "test", {}, run_id=run, task_id=task),
+        new_event("task_unblocked", "test", {"ref": "mh:i-1"}, run_id=run, task_id=task),
+        new_event("debug_ping", "test", {"n": 1}, run_id=run, tags={"goal_id": goal}),
+    )
+    told = _changed(run)
+    assert [(line["event_type"], line["changes"]) for line in told] == [
+        ("plan_fix_dismissed", ["plan", "needs"]),
+        ("task_unblocked", ["task"]),
+    ], "a tool call and a ping change nothing a page shows"
+    assert [(line["task_id"], line["goal_id"]) for line in told] == [(None, goal), (task, goal)], (
+        "an event that names only its task is told with the task's goal"
+    )
+    assert all(set(line) == LINE for line in told), "no payload, tags or actor"
+    assert _changed(run, ana) == told
+    assert _changed(run, _user("bo")) == []
+
+
+def test_a_change_to_a_persons_own_account_reaches_that_person():
+    ana, run = _user("ana"), f"run-{uuid.uuid4().hex[:8]}"
+    _record(new_event("github_disconnected", "test", {}, run_id=run, actor=ana))
+    assert [(line["event_type"], line["changes"]) for line in _changed(run, ana)] == [
+        ("github_disconnected", ["account", "needs"])
+    ]
+    assert _changed(run, _user("bo")) == [], "another person's account is not theirs"
+    assert _read(run, ana) == [], "the event itself is still no console user's to read"
+
+
+def test_a_change_every_console_shows_reaches_every_user_and_tells_them_nothing_else():
+    bo, run = _user("bo"), f"run-{uuid.uuid4().hex[:8]}"
+    saved = {"kind": "limits", "version": 7, "origin": "console", "note": "the admin's own words"}
+    _record(new_event("config_changed", "test", saved, run_id=run, actor=_user("admin")))
+    told = _changed(run, bo)
+    assert [(line["event_type"], line["changes"]) for line in told] == [("config_changed", ["config"])]
+    assert set(told[0]) == LINE and "the admin's own words" not in str(told)
+    assert _read(run, bo) == [], "the event, with its note, is an admin's alone"
+    assert [e["payload"]["note"] for e in _read(run, _user("root"), admin=True)] == ["the admin's own words"]
+
+
+def test_what_only_a_sysadmin_sees_is_told_to_a_sysadmin_alone():
+    run = f"run-{uuid.uuid4().hex[:8]}"
+    moved = {"signature": "meta_harness.planner:abc", "state": "filed", "from": "fixing", "reason": "x"}
+    _record(new_event("health_problem_changed", "test", moved, run_id=run))
+    assert [line["changes"] for line in _changed(run, _user("root"), admin=True)] == [["health", "needs"]]
+    assert _changed(run, _user("ana")) == []

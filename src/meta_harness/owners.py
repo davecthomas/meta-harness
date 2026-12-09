@@ -20,6 +20,7 @@ follows from them.
 """
 
 from contextvars import ContextVar
+from collections.abc import Sequence
 from typing import Any
 
 _asking: ContextVar[str | None] = ContextVar("mh_asking", default=None)
@@ -151,7 +152,7 @@ def goal_clause(column: str = "goal_id") -> tuple[str, list[str]] | None:
     return f"{column} IN ({_my_goals()})", [user]
 
 
-def event_clause() -> tuple[str, list[str]] | None:
+def event_clause(own: Sequence[str] = (), everyones: Sequence[str] = ()) -> tuple[str, list[Any]] | None:
     """A SQL condition and its values that hold events to those whoever is asking may see. None for a service's
     own work, which reads every event.
 
@@ -159,7 +160,11 @@ def event_clause() -> tuple[str, list[str]] | None:
 
     An event is a console user's when it is about one of their goals (its tags or its payload name the goal,
     or it is about one of the goal's tasks), or its payload names them as its owner, as their Overview report
-    does. An event about no goal, such as a change of configuration, is no console user's."""
+    does. An event about no goal, such as a change of configuration, is no console user's.
+
+    A reader that is sent no payload, only that something changed, is told of more (events/store.py). own: the
+    event types that are a person's own, which reach the person who did them, as a change to their settings does.
+    everyones: the event types every console user is told of, as a change of configuration is."""
     user = asking()
     if user is None:
         return None
@@ -168,12 +173,19 @@ def event_clause() -> tuple[str, list[str]] | None:
         f"tags->>'goal_id' IN ({goals}) OR payload->>'goal_id' IN ({goals}) "
         f"OR task_id IN (SELECT id FROM tasks.task WHERE goal_id IN ({goals})) OR payload->>'owner' = %s"
     )
+    values: list[Any] = [user, user, user, user]
     if _admin.get():
         # The deployment's own: about no goal and nobody's, and about no task or a task of no goal.
         nobodys = "tags->>'goal_id' IS NULL AND payload->>'goal_id' IS NULL AND payload->>'owner' IS NULL"
         loose = "task_id IS NULL OR task_id IN (SELECT id FROM tasks.task WHERE goal_id IS NULL)"
         mine += f" OR ({nobodys} AND ({loose}))"
-    return f"({mine})", [user, user, user, user]
+    if own:
+        mine += " OR (lower(actor) = %s AND event_type = ANY(%s))"
+        values += [user, list(own)]
+    if everyones:
+        mine += " OR event_type = ANY(%s)"
+        values.append(list(everyones))
+    return f"({mine})", values
 
 
 def sees_goal(conn: Any, goal_id: str | None) -> bool:
