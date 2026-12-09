@@ -812,3 +812,50 @@ test("when the open goals cannot be read, Start after says why and takes a typed
   expect(await screen.findByText("Goal page")).toBeTruthy();
   expect(created[0]).toMatchObject({ start: true, start_after: ["g-typed"] });
 });
+
+test("a follow-on goal opens at Describe with the earlier goal's repos and settings, and names it when saved", async () => {
+  const created: Record<string, unknown>[] = [];
+  stub(created, [], (url) =>
+    url === "/v1/goals/g-0/issues"
+      ? respond({
+          issues: [
+            { ref: "github:o/a#1", pr_url: "https://github.com/o/a/pull/7", pr_state: "merged" },
+            { ref: "github:o/a#2", pr_url: "https://github.com/o/a/pull/8", pr_state: "open" },
+          ],
+        })
+      : url === "/v1/goals/g-0"
+      ? respond({
+          id: "g-0", title: "Hourly billing export", statement: "Read the export hourly.", repos: ["o/a"], status: "met",
+          tracker: "github", tracker_settings: {}, max_usd: "40", budget_overage_percent: 20, max_parallel: 2, priority: 3, autonomy: "full",
+        })
+      : null,
+  );
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={["/goals/new?step=3&from=describe&follow=g-0"]}>
+        <Routes>
+          <Route path="/goals/new" element={<NewGoal />} />
+          <Route path="/goals/:goalId" element={<p>Goal page</p>} />
+        </Routes>
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+
+  const description = (await screen.findByTestId("description")) as HTMLTextAreaElement;
+  await waitFor(() => expect(description.value).toBe("Follow on from Hourly billing export (https://github.com/o/a/pull/7): "));
+  fireEvent.change(description, { target: { value: `${description.value}Read it every 30 minutes.` } });
+  await next(3);
+  fireEvent.click(await screen.findByRole("button", { name: "Save and plan" }));
+
+  expect(await screen.findByText("Goal page")).toBeTruthy();
+  expect(created[0]).toMatchObject({
+    statement: "Follow on from Hourly billing export (https://github.com/o/a/pull/7): Read it every 30 minutes.",
+    repos: ["o/a"],
+    follows: "g-0",
+    max_usd: "40",
+    budget_overage_percent: 20,
+    max_parallel: 2,
+    priority: 3,
+    autonomy: "full",
+  });
+});

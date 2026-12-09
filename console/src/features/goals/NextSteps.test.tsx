@@ -88,10 +88,24 @@ test("a goal being planned says only where it came from", async () => {
   expect(screen.queryByRole("button")).toBeNull();
 });
 
-test("nothing is shown when next steps are turned off and there are none", async () => {
-  const asked = show(() => read({ enabled: false }), { ended: true });
+test("a met goal with no recommended step still offers a follow-on goal", async () => {
+  show(() => read({ written_at: "2026-11-23T10:00:00Z" }), { ended: true });
+
+  expect(await screen.findByTestId("next-steps-none")).toBeTruthy();
+  const link = screen.getByRole("link", { name: "Add follow-on goal" });
+  expect(link.getAttribute("href")).toBe("/goals/new?step=3&from=describe&follow=g-1");
+});
+
+test("a follow-on goal is offered when next steps are turned off", async () => {
+  show(() => read({ enabled: false }), { ended: true });
+
+  expect((await screen.findByRole("link", { name: "Add follow-on goal" })).getAttribute("href")).toContain("follow=g-1");
+});
+
+test("a goal that is still running offers no follow-on goal", async () => {
+  const asked = show(() => read({ enabled: false }), { ended: false });
   await waitFor(() => expect(asked.length).toBe(1));
-  expect(screen.queryByTestId("next-steps")).toBeNull();
+  expect(screen.queryByRole("link", { name: "Add follow-on goal" })).toBeNull();
 });
 
 test("under a goal that approves its own plan, a goal started here is said to approve its plan itself", async () => {
