@@ -1,0 +1,55 @@
+// Created by the meta-harness in run t-36100aebb33f:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
+
+import { render, screen } from "@testing-library/react";
+import { MantineProvider } from "@mantine/core";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { retries } from "../../client";
+import { saysOnce } from "../../saysOnce";
+import { theme } from "../../theme";
+import { Overview } from "./Overview";
+import { forgetNeeds } from "./needsYou";
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const SAYS = "The plan is ready, with 3 new tasks. None of its tasks start until you approve it.";
+
+beforeEach(() => { window.localStorage.clear(); retries.baseMs = 0; });
+afterEach(() => { vi.unstubAllGlobals(); retries.baseMs = 400; forgetNeeds(); });
+
+function served(text: string, raw: string, raw_by: string) {
+  const wordings = Object.fromEntries(["casual", "balanced", "formal"].flatMap((t) => ["low", "medium", "high"].map((d) => [`${t}.${d}`, text])));
+  return { text, raw, raw_by, kind: null, wordings, until: null, refs: [] };
+}
+
+function draw(extra: Record<string, unknown> = {}) {
+  const need = {
+    key: "approve_plan:g-1", action: "approve_plan", ref: "", task_id: "", pr_url: "", asks: "Approve the plan", title: "", since: "",
+    goal_id: "g-1", goal: "Add exports", label: "", what: SAYS, said: served(SAYS, SAYS, "muxxy"),
+  };
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.startsWith("/v1/needs")) return Promise.resolve(json({ needs: [need], count: 1 }));
+    if (url.startsWith("/v1/overview/report")) return Promise.resolve(json({ report: null, written: false, ...extra }));
+    if (url.startsWith("/v1/supervisor")) return Promise.resolve(json({ every_seconds: 60, last_pass: null }));
+    if (url.startsWith("/v1/goals") || url.startsWith("/v1/tasks")) return Promise.resolve(json({ goals: [], tasks: [], total: 0 }));
+    return Promise.resolve(json({ detail: "not here" }, 404));
+  });
+  render(<MantineProvider theme={theme}><MemoryRouter><Overview /></MemoryRouter></MantineProvider>);
+}
+
+test("a need whose detail repeats its sentence shows the fact once, with no Details control", async () => {
+  draw();
+  const row = await screen.findByTestId("needs-you-approve_plan:g-1");
+  expect(row.textContent).toContain(SAYS);
+  expect(row.querySelector("[data-testid=said-details]")).toBeNull();
+  saysOnce(row);
+  // Each card of the page, since the stat tiles repeat a count of 0 by design.
+  saysOnce(screen.getByTestId("needs-you-list"));
+});
+
+test("a report that could not be written says so once and keeps the error under Details", async () => {
+  draw({ error: "GatewayError: 502 bad gateway", said: served("Muxxy could not write a new report.", "GatewayError: 502 bad gateway", "outside") });
+  await screen.findByText("Muxxy could not write a new report.");
+  const details = screen.getByTestId("said-details");
+  expect(details.textContent).toContain("GatewayError: 502 bad gateway");
+  saysOnce(screen.getByTestId("work-report"));
+});
