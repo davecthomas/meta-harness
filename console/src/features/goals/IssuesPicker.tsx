@@ -6,7 +6,7 @@ import { ErrorAlert } from "../../components/ui";
 import { errorText } from "../../components/ReadFailed";
 import { FixIssue, fixable, withSizing } from "./FixIssue";
 import { SizingDoubts, gapText } from "./sizing";
-import { close, index, keyOf, keysIn, match } from "./findIssues";
+import { close, index, keyOf, keysIn, linksIn, match } from "./findIssues";
 import { PAUSE_MS, finder, readKeys, useDescriptions, useOpenIssues, type FoundIssue, type FoundKey } from "./issueFinder";
 import { holderLabel, holderName, isSystemHolder } from "./holder";
 
@@ -32,7 +32,7 @@ function MarkedRow(props: { goalId: string; issue: IssueProgress; onFixed: (sizi
   );
 }
 
-// Open issues to add to a goal, found by key or text: the field suggests them as they are typed, and each one
+// Open issues to add to a goal, found by key, link or text: the field suggests them as they are typed, and each one
 // picked is a chip in it. It lists only what the person asks for: a tracker holds thousands of issues that have
 // nothing to do with the goal. With nothing typed, the table holds the goal's own issues, what is picked and what
 // the goal's label takes; with text typed, what matches it. An issue a goal already holds can't be picked. The list is read once
@@ -103,6 +103,7 @@ export function IssuesPicker(props: {
   const { list, failed, again } = useOpenIssues(props.opened, available, props.source);
   const typed = text.trim();
   const keys = useMemo(() => keysIn(typed), [typed]);
+  const links = useMemo(() => linksIn(typed), [typed]);
   // A key is in no description worth searching for.
   const described = useDescriptions(props.opened, keys.length ? "" : typed, available, props.source);
 
@@ -114,17 +115,28 @@ export function IssuesPicker(props: {
   }, [list, byKey]);
   // One key typed with punctuation around it, such as "VL-12:", is looked for as the key alone.
   const asked = keys.length === 1 ? keys[0] : typed;
-  const matched = useMemo(() => match(indexed, asked), [indexed, asked]);
+  // A link is asked of the service as the link, which tells it the site: a key on another site is another issue.
+  const link = keys.length === 1 ? links[asked] : undefined;
+  const sent = link?.link ?? asked;
+  const matched = useMemo(() => {
+    const found = match(indexed, asked);
+    if (!link) return found;
+    // The list shows a link's issue only when it is of the link's own site, and never for a pull request. The
+    // service's own answer to the link settles it too.
+    const confirmed = looked?.text === sent ? looked.found.filter((f) => f.issue && !f.why).map((f) => f.issue!.ref) : [];
+    const site = (ref: string) => (link.github ? ref.startsWith("github:") : new URL(issueUrl(ref) ?? "http://none").hostname.toLowerCase() === link.host);
+    return link.pull ? [] : found.filter((i) => confirmed.includes(i.ref) || site(i.ref));
+  }, [indexed, asked, link, looked, sent]);
   const full = keys.length === 1 && (!/^\d+$/.test(asked) || !matched.length);
   const listed = full && matched.some((i) => keyOf(i.ref).toLowerCase() === asked.toLowerCase() || String(i.number) === asked.replace(/^#/, ""));
-  const lookUp = props.opened && available.length > 0 && (list !== null || failed !== "") && full && !listed && looked?.text !== asked;
+  const lookUp = props.opened && available.length > 0 && (list !== null || failed !== "") && full && !listed && looked?.text !== sent;
   useEffect(() => {
     if (!lookUp) return;
     let stale = false;
     const pause = setTimeout(() => {
-      finder.find([asked], available, props.source).then(
-        ({ found }) => !stale && keep(found, asked),
-        (err) => !stale && setLooked({ text: asked, found: [{ key: asked, issue: null, why: errorText(err) }] }),
+      finder.find([sent], available, props.source).then(
+        ({ found }) => !stale && keep(found, sent),
+        (err) => !stale && setLooked({ text: sent, found: [{ key: asked, issue: null, why: errorText(err) }] }),
       );
     }, PAUSE_MS);
     return () => {
@@ -132,7 +144,7 @@ export function IssuesPicker(props: {
       clearTimeout(pause);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lookUp, asked]);
+  }, [lookUp, sent]);
 
   function keep(found: FoundKey[], asked?: string) {
     const usable = found.filter((f) => f.issue && !f.why).map((f) => f.issue!);
@@ -188,11 +200,11 @@ export function IssuesPicker(props: {
     if (added.length) setText("");
   }
 
-  async function addKeys(pasted: string[]) {
+  async function addKeys(pasted: string[], pastedLinks: Record<string, { link: string }>) {
     setAdding(true);
     setRefused([]);
     try {
-      const { found, taken, why } = await readKeys(pasted, available, props.source, props.goalId);
+      const { found, taken, why } = await readKeys(pasted, available, props.source, props.goalId, pastedLinks);
       keep(found);
       taken.filter(({ issue }) => !labeled.has(issue.ref)).forEach(({ issue }) => toggle(issue.ref, true));
       setRefused(why);
@@ -201,7 +213,7 @@ export function IssuesPicker(props: {
     }
   }
 
-  const lookedWhy = looked?.text === typed ? looked.found.map((f) => f.why).filter(Boolean) : [];
+  const lookedWhy = looked?.text === sent ? looked.found.map((f) => f.why).filter(Boolean) : [];
   const loading = !list && !failed && available.length > 0;
   const busyFinding = loading || adding || described.searching || lookUp;
 
@@ -222,7 +234,7 @@ export function IssuesPicker(props: {
       <Stack gap="sm">
         <ErrorAlert error={error} />
         <MultiSelect
-          label="Find issues by key or text"
+          label="Find issues by key, link or text"
           data={[...choices.values()]}
           // What matches is worked out above, best first.
           filter={() => suggestedRows.length && near ? [{ group: "Close matches", items: suggestedRows.map(option) }] : suggestedRows.map(option)}
@@ -241,10 +253,11 @@ export function IssuesPicker(props: {
             leaving.current = false;
           }}
           onPaste={(e) => {
-            const pasted = keysIn(e.clipboardData.getData("text"));
+            const clip = e.clipboardData.getData("text");
+            const pasted = keysIn(clip);
             if (pasted.length < 2) return;
             e.preventDefault();
-            void addKeys(pasted);
+            void addKeys(pasted, linksIn(clip));
           }}
           renderOption={({ option: { value } }) => {
             const row = byRef.get(value);

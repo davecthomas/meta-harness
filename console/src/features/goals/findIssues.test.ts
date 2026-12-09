@@ -51,6 +51,31 @@ test("text is keys only when every part is one", () => {
   expect(keysIn("(VL-1), VL-2.")).toEqual(["VL-1", "VL-2"]);
 });
 
+test("an issue link is read as the key it names", () => {
+  expect(keysIn("https://example.atlassian.net/browse/VL-12")).toEqual(["VL-12"]);
+  expect(keysIn("https://example.atlassian.net/browse/vl-12/?focusedId=5")).toEqual(["VL-12"]);
+  expect(keysIn("https://example.atlassian.net/jira/software/projects/VL/boards/1?selectedIssue=VL-12")).toEqual(["VL-12"]);
+  expect(keysIn("https://github.com/o/r/issues/12")).toEqual(["o/r#12"]);
+  expect(keysIn("https://github.com/o/r/issues/12/?x=1#issuecomment-3")).toEqual(["o/r#12"]);
+  expect(keysIn("https://github.com/o/r/pull/12")).toEqual(["o/r#12"]);
+  // Copied from a sentence, and mixed with keys.
+  expect(keysIn("(https://example.atlassian.net/browse/VL-12).")).toEqual(["VL-12"]);
+  expect(keysIn("see: https://github.com/o/r/issues/3,")).toEqual([]);
+  expect(keysIn("https://github.com/o/r/issues/3, VL-1\nhttps://example.atlassian.net/browse/VL-2;")).toEqual(["o/r#3", "VL-1", "VL-2"]);
+  // Not issues.
+  expect(keysIn("https://example.com/about")).toEqual([]);
+  expect(keysIn("https://github.com/o/r")).toEqual([]);
+});
+
+test("links go out of a description of nothing else, and stay in a sentence", () => {
+  const links = "https://example.atlassian.net/browse/VL-1 https://github.com/o/r/issues/2";
+  expect(keysInText(links)).toEqual(["VL-1", "o/r#2"]);
+  expect(withoutKeys(links, ["VL-1", "o/r#2"])).toBe("");
+  const sentence = "Fix https://example.atlassian.net/browse/VL-1 soon";
+  expect(keysInText(sentence)).toEqual([]);
+  expect(withoutKeys(sentence, ["VL-1"])).toBe(sentence);
+});
+
 test("keys among words are full keys: never a bare number, and a Jira key in capitals", () => {
   expect(keysAmong("Fix the 3 bugs in VL-1 and (o/r#4), see VL-2.")).toEqual(["VL-1", "o/r#4", "VL-2"]);
   expect(keysAmong("Use utf-8 for #12 and covid-19 notes")).toEqual([]);
