@@ -1,0 +1,13 @@
+{
+  "region": "us-central1",
+  "machines": [
+    {"machine_type": "e2-highmem-8", "vcpus": 8, "memory_gib": 64, "usd_per_hour": "0.3616"},
+    {"machine_type": "e2-standard-16", "vcpus": 16, "memory_gib": 64, "usd_per_hour": "0.5360"},
+    {"machine_type": "e2-highmem-16", "vcpus": 16, "memory_gib": 128, "usd_per_hour": "0.7231"},
+    {"machine_type": "e2-standard-32", "vcpus": 32, "memory_gib": 128, "usd_per_hour": "1.0721"},
+    {"machine_type": "n2-highmem-16", "vcpus": 16, "memory_gib": 128, "usd_per_hour": "1.0481"},
+    {"machine_type": "n2-standard-48", "vcpus": 48, "memory_gib": 192, "usd_per_hour": "2.3308"},
+    {"machine_type": "n2-highmem-32", "vcpus": 32, "memory_gib": 256, "usd_per_hour": "2.0962"},
+    {"machine_type": "n2-highmem-48", "vcpus": 48, "memory_gib": 384, "usd_per_hour": "3.1443"}
+  ]
+}
