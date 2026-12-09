@@ -1,0 +1,253 @@
+"""The Scale and cost page's model: what Muxxy would cost per month and per task on each machine type it may
+run on, and how many runs each holds (docs/technical-design.md, Scale and cost).
+
+    GET /v1/costs/scale   each machine type's run slots and cost, from the last 7 days' costs (admins)
+
+The machine types and their hourly prices are a Configuration kind (config/machine_prices.json), so an admin
+keeps the prices true and adds a type. Everything but the VM is taken as it was in the last 7 days the bill
+covers: the AI calls and the rest of the Google Cloud bill, as a daily average. A size's cost per day is that
+average and its own machine's price for a day. The VM's own share of the bill is the price of the size it ran at
+each day (machine.py), so a resize inside the 7 days moves nothing.
+
+A size's run slots come from the one rule, capacity.slots, at the memory the kernel gives of the machine's.
+System health keeps the task policy's system_parallel of them, and the rest are for users. The busiest moment of
+the 7 days, the most user tasks that ran at once, says how many would have waited at each size.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Any, Callable
+
+import psycopg
+from fastapi import Depends, FastAPI
+
+from meta_harness import capacity, db, inbound, owners
+from meta_harness.costs import compare, machine
+from meta_harness.work import Work
+
+KIND = "machine_prices"
+PATH = Path(__file__).resolve().parents[3] / "config" / "machine_prices.json"
+DAYS = 7
+# A month's days, for a cost per month from a cost per day.
+DAYS_A_MONTH = Decimal("30.4")
+MAX_MACHINES = 20
+MAX_USD_PER_HOUR = Decimal("1000")
+MAX_GIB = 12_000
+MAX_VCPUS = 1_000
+
+
+def seed() -> dict[str, Any]:
+    """The kind's first version, as shipped: the machine types Muxxy's VM can run on, with hourly prices."""
+    return json.loads(PATH.read_text(encoding="utf-8"))
+
+
+def _price(value: Any) -> Decimal | None:
+    """An hourly price above 0 and at most MAX_USD_PER_HOUR, or None."""
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return None
+    try:
+        amount = Decimal(str(value).strip())
+    except InvalidOperation:
+        return None
+    return amount if amount.is_finite() and 0 < amount <= MAX_USD_PER_HOUR else None
+
+
+def _whole(value: Any, most: int) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != int(value):
+        return None
+    return int(value) if 1 <= value <= most else None
+
+
+def check(document: dict[str, Any], others: dict[str, dict[str, Any]] | None = None) -> list[str]:
+    """The save's check: each machine that is missing a known name, its CPUs, its memory or its price, named by its
+    place, such as `machines.2.usd_per_hour`."""
+    reasons = []
+    if not isinstance(document.get("region"), str) or not document["region"].strip():
+        reasons.append("region needs the Google Cloud region the prices are for, such as us-central1")
+    listed = document.get("machines")
+    if not isinstance(listed, list) or not 1 <= len(listed) <= MAX_MACHINES:
+        return [*reasons, f"machines needs 1 to {MAX_MACHINES} machine types"]
+    seen: set[str] = set()
+    for at, entry in enumerate(listed, start=1):
+        place = f"machines.{at}"
+        if not isinstance(entry, dict):
+            reasons.append(f"{place} needs a machine type, its CPUs, its memory and its price per hour")
+            continue
+        name = str(entry.get("machine_type") or "").strip()
+        if not machine.MACHINE_TYPE.fullmatch(name):
+            reasons.append(f"{place}.machine_type needs a Compute Engine machine type, such as e2-highmem-16")
+        elif name in seen:
+            reasons.append(f"{place}.machine_type needs a machine type no other entry has")
+        seen.add(name)
+        if _whole(entry.get("vcpus"), MAX_VCPUS) is None:
+            reasons.append(f"{place}.vcpus needs the machine's CPUs, a whole number from 1 to {MAX_VCPUS}")
+        if _whole(entry.get("memory_gib"), MAX_GIB) is None:
+            reasons.append(f"{place}.memory_gib needs the machine's memory in GiB, a whole number from 1 to {MAX_GIB}")
+        if _price(entry.get("usd_per_hour")) is None:
+            reasons.append(f"{place}.usd_per_hour needs the machine's price per hour in dollars, above 0")
+    return reasons
+
+
+def machines(document: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """The machine types and their prices, as saved. The save's check keeps a saved list valid, so an entry that is
+    not is left out."""
+    if document is None:
+        from meta_harness.config import store as config
+
+        document = config.current_document(KIND)
+    found = []
+    for entry in document.get("machines") or []:
+        if not isinstance(entry, dict):
+            continue
+        price, memory = _price(entry.get("usd_per_hour")), _whole(entry.get("memory_gib"), MAX_GIB)
+        vcpus, name = _whole(entry.get("vcpus"), MAX_VCPUS), str(entry.get("machine_type") or "").strip()
+        if price is not None and memory is not None and vcpus is not None and machine.MACHINE_TYPE.fullmatch(name):
+            found.append({"machine_type": name, "vcpus": vcpus, "memory_gib": memory, "usd_per_hour": price})
+    return found
+
+
+def _profiles() -> dict[str, Any]:
+    from meta_harness.run_service import routing
+
+    return routing.profiles()
+
+
+def _system_slots() -> int:
+    """The run slots the task policy keeps for System health's goals."""
+    from meta_harness.config import store as config
+
+    kept = config.current_document("task_policy").get("system_parallel", 0)
+    return kept if isinstance(kept, int) and not isinstance(kept, bool) and kept >= 0 else 0
+
+
+def busiest(conn: psycopg.Connection, first: date, last: date) -> dict[str, Any] | None:
+    """The most user tasks that ran at once from the start of one day to the end of another, and the hour it
+    happened in; None when none ran. System health's own goals are left out, since slots of their own run them."""
+    start = datetime.combine(first, time(), UTC)
+    end = datetime.combine(last + timedelta(days=1), time(), UTC)
+    rows = conn.execute(
+        "SELECT s.first_at, s.last_at FROM costs.run_span s "
+        "LEFT JOIN tasks.task t ON t.id = split_part(s.run_id, ':', 1) "
+        "LEFT JOIN planner.goal g ON g.id = t.goal_id "
+        "WHERE s.last_at >= %s AND s.first_at < %s AND coalesce(g.created_by, '') <> %s",
+        (start, end, owners.SYSTEM),
+    ).fetchall()
+    # Each run's start and end, an end before a start at the same moment, so two runs that meet never count as two.
+    moments = sorted([(max(a, start), 1) for a, _ in rows] + [(min(b, end), -1) for _, b in rows])
+    running, most, when = 0, 0, None
+    for at, step in moments:
+        running += step
+        if running > most:
+            most, when = running, at
+    if when is None:
+        return None
+    return {"at": when.replace(minute=0, second=0, microsecond=0).isoformat(), "tasks": most}
+
+
+def _vm_days(
+    conn: psycopg.Connection, first: date, last: date, prices: dict[str, Decimal]
+) -> tuple[Decimal, list[str]]:
+    """What the VM's machine cost on each day from first to last at the price of the size it ran at as each day
+    ended, and the machine types with no price. Before any size is recorded, the VM ran at the first one recorded."""
+    rows = conn.execute("SELECT changed_at, machine_type FROM costs.machine_size ORDER BY changed_at").fetchall()
+    total, unpriced = Decimal(0), []
+    day = first
+    while day <= last:
+        ends = datetime.combine(day + timedelta(days=1), time(), UTC)
+        ran = [name for at, name in rows if at < ends] or [name for _, name in rows[:1]]
+        if ran:
+            price = prices.get(ran[-1])
+            if price is None:
+                unpriced.append(ran[-1])
+            else:
+                total += price * 24
+        day += timedelta(days=1)
+    return total, sorted(set(unpriced))
+
+
+def _sum(conn: psycopg.Connection, source: str, first: date, last: date, item: str | None = None) -> Decimal:
+    found = conn.execute(
+        "SELECT coalesce(sum(usd), 0) FROM costs.daily_cost WHERE source = %s AND day BETWEEN %s AND %s"
+        + (" AND item = %s" if item else ""),
+        (source, first, last, *([item] if item else [])),
+    ).fetchone()
+    return Decimal(found[0]) if found else Decimal(0)
+
+
+def model(conn: psycopg.Connection, today: date, delivered: Callable[[date, date], int | None]) -> dict[str, Any]:
+    """Each machine type's run slots and cost from the last DAYS days the bill covers, and what that is made of.
+    delivered gives how many tasks' pull requests merged among the tasks with costs in some days, or None when
+    that cannot be read."""
+    through = compare.cloud_through(conn)
+    last = min(today - timedelta(days=1), through) if through else today - timedelta(days=1)
+    first = last - timedelta(days=DAYS - 1)
+    from meta_harness.config import store as config
+
+    document = config.current_document(KIND)
+    listed = machines(document)
+    prices = {m["machine_type"]: m["usd_per_hour"] for m in listed}
+    ai, cloud = _sum(conn, "model", first, last), _sum(conn, "cloud", first, last)
+    vm, unpriced = _vm_days(conn, first, last, prices)
+    # Everything but the VM's machine, per day: the AI calls and the rest of the bill (disks, network, storage).
+    other = max(ai + cloud - vm, Decimal(0)) / DAYS
+    tasks = delivered(first, last)
+    peak = busiest(conn, first, last)
+    kept = _system_slots()
+    sandbox = capacity.largest_sandbox_gb(_profiles())
+    now = machine.last(conn)
+    sizes = []
+    for entry in listed:
+        slots = capacity.slots(entry["memory_gib"] * capacity.KERNEL_SHARE, sandbox)
+        for_users = max(slots - kept, 0)
+        per_day = other + entry["usd_per_hour"] * 24
+        sizes.append(
+            {
+                "machine_type": entry["machine_type"],
+                "vcpus": entry["vcpus"],
+                "memory_gib": entry["memory_gib"],
+                "usd_per_hour": float(entry["usd_per_hour"]),
+                "slots": slots,
+                "user_slots": for_users,
+                "vm_per_day": round(float(entry["usd_per_hour"] * 24), 2),
+                "per_day": round(float(per_day), 2),
+                "per_month": round(float(per_day * DAYS_A_MONTH), 2),
+                "per_task": round(float(per_day * DAYS / tasks), 2) if tasks else None,
+                "waits": max(peak["tasks"] - for_users, 0) if peak else 0,
+                "current": bool(now and now.machine_type == entry["machine_type"]),
+            }
+        )
+    sizes.sort(key=lambda s: (s["slots"], s["per_month"]))
+    return {
+        "from": first.isoformat(),
+        "to": last.isoformat(),
+        "cloud_connected": through is not None,
+        "ai_usd": round(float(ai), 2),
+        "cloud_usd": round(float(cloud), 2),
+        "compute_engine_usd": round(float(_sum(conn, "cloud", first, last, "Compute Engine")), 2),
+        "other_per_day": round(float(other), 2),
+        "delivered": tasks,
+        "busiest": peak,
+        "system_slots": kept,
+        "current": {"machine_type": now.machine_type, "slots": now.slots} if now else None,
+        "unpriced": unpriced,
+        "region": str(document.get("region") or ""),
+        "sizes": sizes,
+    }
+
+
+def register(app: FastAPI, admin: Callable[..., bool], delivered: Callable[[date, date], int | None]) -> None:
+    """Adds GET /v1/costs/scale. delivered counts the merged tasks among those with costs in some days."""
+
+    @app.get("/v1/costs/scale")
+    def scale(is_admin: bool = Depends(admin)) -> dict:
+        """Each machine type Muxxy may run on: its run slots, how many are for users, and what Muxxy would cost
+        per day, per month and per task on it, from the last 7 days' costs. Only an admin sees it, since it counts
+        every user's work and the cloud bill."""
+        if not is_admin:
+            raise inbound.NotAllowed("only an admin can see what each machine size would cost. Ask an admin")
+        with Work.for_deployment("an admin's model of each machine size").run(), db.session(autocommit=True) as conn:
+            return model(conn, datetime.now(UTC).date(), delivered)

@@ -184,6 +184,10 @@ first versions.
   seat prices. A save refuses a model ai-api-unified cannot price, a bad price or seat count, and a name used twice.
   A bad entry read later falls back on the shipped harness of the same name, or is left out, and the planner lists
   it in Needs you, since a wrong comparison costs nothing.
+- `machine_prices` holds the machine types the Scale and cost page models (`costs/scale.py`), up to twenty, and the
+  region their prices are for: each one's machine type, CPUs, memory in GiB and price per hour. Its first version is
+  `config/machine_prices.json`, on-demand prices in us-central1. A save refuses a name that is not a Compute Engine
+  machine type, a name used twice, and a count or price outside its range.
 
 ## ai-api-unified
 
@@ -2743,6 +2747,17 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   nothing is recorded. An admin records a change from before this record began with `POST /v1/costs/sizes`, with
   its time from Google Cloud's audit log. `GET /v1/costs` and `GET /v1/costs/harnesses` give the changes in their
   days as `marks`.
+- **Scale and cost:** the sysadmin's Scale and cost page (`console/src/features/admin/ScalePage.tsx`) models what
+  Muxxy would cost on each machine type its VM can run on (`GET /v1/costs/scale`, `costs/scale.py`, admin only).
+  The machine types, their CPUs, memory and hourly prices are a Configuration kind, `machine_prices`
+  (`config/machine_prices.json`). The model takes the last 7 days the bill covers. Everything but the VM's machine
+  is a daily average: the AI calls and the bill, less the price of the size the VM ran at each day
+  (`costs.machine_size`). A size's cost per day is that average and its machine's price for 24 hours; per month is
+  that times 30.4, and per task is the 7 days at that size divided by the tasks whose pull request merged in them.
+  A size's run slots come from `capacity.slots` at `KERNEL_SHARE` of its memory, the share the kernel reports of a
+  machine type's memory. The task policy's `system_parallel` of them are System health's, and the page says how many
+  user tasks would have waited at the busiest moment of the 7 days (`costs.run_span`, System health's own goals left
+  out). Picking a size on the slider or in the rows changes nothing on the VM.
 
 ### Goal page tabs
 
