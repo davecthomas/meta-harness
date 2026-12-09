@@ -24,6 +24,8 @@ class PlannerDefaults(BaseModel):
     # How much a new goal does without asking, as last chosen on New goal: ask, standard or full. None: not
     # chosen yet, so full when auto_merge is on, else standard.
     autonomy: Literal["ask", "standard", "full", "yolo"] | None = None
+    # Whether a new goal starts with adversarial plan review on, as last chosen on New goal.
+    plan_review: bool = False
     # What this user's new goal starts with for a tracker, by the tracker's scheme, in place of the sysadmin's
     # default: for Jira, their own project. Every user shares the one Jira site the sysadmin set up.
     tracker_settings: dict[str, dict[str, str]] = Field(default_factory=dict, max_length=10)

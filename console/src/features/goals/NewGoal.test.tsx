@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, RouterProvider, Routes, createMemoryRouter } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
@@ -409,6 +409,35 @@ test("the autonomy chosen last time is where a new goal starts, and this goal's 
   expect(await screen.findByText("Goal page")).toBeTruthy();
   expect(created[0]).toMatchObject({ autonomy: "full" });
   await waitFor(() => expect(put[0]).toMatchObject({ planner: { autonomy: "full", auto_merge: true } }));
+});
+
+test("adversarial plan review starts off and then keeps the last choice", async () => {
+  let mine: Record<string, unknown> = { planner: { repos: [], modality: "fix", latitude: null, max_usd: null, auto_merge: false }, appearance: "system", notifications: false };
+  const created: Record<string, unknown>[] = [];
+  stub(created, [], (url, init) => {
+    if (url !== "/v1/me/settings") return null;
+    if (init?.method === "PUT") mine = JSON.parse(String(init.body));
+    return respond(mine);
+  });
+  const create = async (turn: boolean | null) => {
+    show();
+    await pick("describe");
+    await screen.findByRole("checkbox", { name: "o/a", checked: true });
+    await next(2);
+    fireEvent.change(screen.getByTestId("description"), { target: { value: "Add CSV export" } });
+    await next(3);
+    const box = (await screen.findByTestId("new-goal-plan-review")) as HTMLInputElement;
+    await waitFor(() => expect(box.checked).toBe(turn === null ? false : !turn));
+    if (turn !== null) fireEvent.click(box);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Goal page")).toBeTruthy();
+    await waitFor(() => expect((mine.planner as { plan_review?: boolean }).plan_review ?? false).toBe(turn ?? false));
+    cleanup();
+  };
+  await create(true);
+  expect(created[0]).toMatchObject({ adversarial_review: true });
+  await create(false);
+  expect(created[1]).toMatchObject({ adversarial_review: false });
 });
 
 test.each([

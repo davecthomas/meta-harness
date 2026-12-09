@@ -226,7 +226,7 @@ class GoalIn(BaseModel):
     # is on, else standard.
     autonomy: Literal["ask", "standard", "full", "yolo"] | None = None
     # Whether a second model reviews the goal's plans before the operator approves them (plan_review.py). Left
-    # out: yes for a goal whose autonomy is ask.
+    # out: the creator's saved choice from New goal, else off.
     adversarial_review: bool | None = None
     max_usd: Decimal | None = Field(default=None, gt=0)
     # What the budget does when it is reached, and how far past it a block goal may go, in percent (budget.py).
@@ -1624,6 +1624,11 @@ def create_app(
             ],
         }
 
+    def saved_review(who: str) -> bool:
+        """The adversarial plan review choice the user last made on New goal."""
+        with app.state.pool.connection() as conn:
+            return settings.read(conn, who).planner.plan_review
+
     @app.get("/v1/me/settings")
     def my_settings(who: str = Depends(operator)) -> dict:
         """The signed-in user's own settings, or the defaults when they have saved none."""
@@ -2136,7 +2141,7 @@ def create_app(
             goal["acts_as"] = who
         reviewed = body.adversarial_review
         if reviewed is None:
-            reviewed = plan_review.default_for(body.autonomy)
+            reviewed = await asyncio.to_thread(saved_review, who)
         if reviewed:
             await asyncio.to_thread(plan_review.set_enabled, goal["id"], True)
             goal["adversarial_review"] = True
@@ -2630,10 +2635,6 @@ def create_app(
             "plans_every_goal": True,
             # Where a plan's new tasks go unless the operator says otherwise at approval.
             "track_new_tasks": planning.tracks_new_tasks(),
-            # Whether a new goal's plans are reviewed unless its creator says otherwise, by autonomy level.
-            "plan_review_default": {
-                level: plan_review.default_for(level) for level in ("ask", "standard", "full", "yolo")
-            },
         }
 
     def tell_running(goal_id: str, when: str, who: str) -> None:
