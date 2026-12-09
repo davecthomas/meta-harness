@@ -426,6 +426,7 @@ test("adversarial plan review starts off and then keeps the last choice", async 
     await next(2);
     fireEvent.change(screen.getByTestId("description"), { target: { value: "Add CSV export" } });
     await next(3);
+    fireEvent.click(await screen.findByTestId("more-settings"));
     const box = (await screen.findByTestId("new-goal-plan-review")) as HTMLInputElement;
     await waitFor(() => expect(box.checked).toBe(turn === null ? false : !turn));
     if (turn !== null) fireEvent.click(box);
@@ -904,4 +905,34 @@ test("a follow-on goal opens at Describe with the earlier goal's repos and setti
     priority: 3,
     autonomy: "full",
   });
+});
+
+test("Budget and Adversarial plan review sit in More, and its closed line shows what is not at its default", async () => {
+  stub([]);
+  show();
+  await pick("describe");
+  await screen.findByRole("checkbox", { name: "o/a", checked: true });
+  await next(2);
+  fireEvent.change(screen.getByTestId("description"), { target: { value: "Add CSV export" } });
+  await next(3);
+  const more = await screen.findByTestId("more-settings");
+  expect(screen.queryByTestId("new-goal-plan-review")).toBeNull();
+  expect(screen.queryByLabelText("Budget")).toBeNull();
+  expect(screen.getByTestId("more-line").textContent).toBe("budget, plan review, priority, parallel tasks, overage, label");
+  fireEvent.click(more);
+  fireEvent.change(await screen.findByLabelText("Budget"), { target: { value: "25" } });
+  fireEvent.click(screen.getByTestId("new-goal-plan-review"));
+  expect(await screen.findByLabelText("Allowed overage")).toBeTruthy();
+  fireEvent.click(more);
+  expect(screen.getByTestId("more-line").textContent).toBe("Budget $25 · plan review on");
+});
+
+test("a closed, answered step is compact and an open step has the full padding", async () => {
+  stub([]);
+  show();
+  await pick("describe");
+  await screen.findByRole("checkbox", { name: "o/a", checked: true });
+  await next(2);
+  expect(screen.getByTestId("step-1").style.padding).toBe("var(--mantine-spacing-sm)");
+  expect(screen.getByTestId("step-3").style.padding).toBe("var(--mantine-spacing-lg)");
 });

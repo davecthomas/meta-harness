@@ -210,9 +210,9 @@ export const TOPICS: Topic[] = [
         items: [
           ["Description", "For issues or a spec, read what Muxxy wrote here and edit it. After you edit it, Muxxy keeps your text if you change your choice in step 3. For your own description, go back to step 3 to edit it."],
           ["How much Muxxy does without asking", "Choose a [level](#autonomy)."],
-          ["Adversarial plan review", "A second model [looks for problems in the plan](#plans). It starts on for Chill and off for the other levels. You see it when the goal will have a plan."],
-          ["Budget", "This is optional. [Budgets and spending](#spend-limits) says what happens when it is empty."],
-          ["More", "Priority orders your own goals: one with a higher number starts its tasks first. Parallel tasks can lower how many of the goal's tasks run at once. If you set a budget, you can change Allowed overage. If a spec or description goal has an issue tracker, you can choose a Label for its new issues."],
+          ["Adversarial plan review", "In More. A second model [looks for problems in the plan](#plans). It starts on for Chill and off for the other levels."],
+          ["Budget", "In More. This is optional. [Budgets and spending](#spend-limits) says what happens when it is empty."],
+          ["More", "Holds the settings most goals leave alone. When it is closed, its line shows any you changed, such as the budget or plan review. Priority orders your own goals: one with a higher number starts its tasks first. Parallel tasks can lower how many of the goal's tasks run at once. If you set a budget, you can change Allowed overage. If a spec or description goal has an issue tracker, you can choose a Label for its new issues."],
         ],
       },
       { kind: "text", text: "When the goal takes only the issues assigned to Muxxy, Muxxy writes the description when you press Continue. The description says that the goal runs those issues." },
