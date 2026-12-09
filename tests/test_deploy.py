@@ -253,8 +253,14 @@ def test_an_update_keeps_the_databases_running_and_restarts_services_one_at_a_ti
     assert "for unit in mh-events mh-tasks mh-planner mh-scheduler mh-worker; do" in update
     assert 'restart "$unit"' in update
     # A gateway or egress restart disturbs running sandbox model calls, so each restarts only when it changed.
-    assert "if changed images/harness-pi samples/temporal-run-task/Makefile samples/temporal-run-task/egress-proxy deploy/vm/units/mh-images.service" in update
-    assert "if changed samples/temporal-run-task/egress-proxy samples/temporal-run-task/Makefile deploy/vm/units/mh-egress.service" in update
+    assert (
+        "if changed images/harness-pi samples/temporal-run-task/Makefile samples/temporal-run-task/egress-proxy deploy/vm/units/mh-images.service"
+        in update
+    )
+    assert (
+        "if changed samples/temporal-run-task/egress-proxy samples/temporal-run-task/Makefile deploy/vm/units/mh-egress.service"
+        in update
+    )
     assert "verify_egress" in update
     assert 'if gateway_changed; then\n    swap_gateway "$GW_REL"' in update
     startup = (ROOT / "deploy" / "vm" / "startup.sh").read_text()
