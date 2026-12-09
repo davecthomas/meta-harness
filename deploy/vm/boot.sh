@@ -254,9 +254,15 @@ umask 077
   version=$(sudo -u mh python3 "$MH/src/meta_harness/versioning.py" 2>/dev/null || true)
   [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || version=$(head -n 1 "$MH/VERSION" | tr -cd '0-9.')
   echo "MH_VERSION=$version"
-  # The most per-run sandboxes the VM holds, 14: the task policy's max_parallel 12 and the 2 slots kept for system health (system_parallel). The VM also
-  # holds a deploy's smoke task beside them (deploy/terraform/release/variables.tf, tests/test_deploy.py).
-  echo "MH_MAX_SANDBOXES=14"
+  # The most runs at once, worked out from this VM's memory by the one rule (src/meta_harness/capacity.py), so the
+  # machine type in deploy/terraform/release/variables.tf is the only edit a resize needs. capacity.py is a file a
+  # task's pull request can change, so it runs as mh, and what it prints is used only when it is a number.
+  slots=$(sudo -u mh python3 -I "$MH/src/meta_harness/capacity.py" || true)
+  if ! [[ "$slots" =~ ^[1-9][0-9]*$ ]]; then
+    log "capacity.py printed '$slots', not how many runs this VM holds. Pick a machine type with more memory in deploy/terraform/release/variables.tf, or fix capacity.py." >&2
+    false
+  fi
+  echo "MH_MAX_SANDBOXES=$slots"
   # Every run gets a Postgres beside its sandbox, for its task's tests, unless its harness profile says otherwise.
   echo "MH_SANDBOX_SERVICES=postgres"
   # Each into a variable first: echo "NAME=$(secret NAME)" succeeds whatever the read did, and wrote an

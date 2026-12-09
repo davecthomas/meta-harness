@@ -2177,7 +2177,7 @@ who must act on each task, and acts when its rules allow. Stopped work always ha
 `scheduler/admission.py` checks every `MH_ADMISSION_SECONDS` (3) and saves why each task waits.
 
 - **Kill switch:** `stop` and `drain` block new tasks.
-- **Global limit:** `max_parallel` (12 as shipped) limits running users' tasks, but smoke tasks are exempt. A task
+- **Global limit:** `max_parallel` (10 as shipped) limits running users' tasks, but smoke tasks are exempt. A task
   waiting for it has the hold `system_parallel`, a name older than the system slots.
 - **System slots:** a sysadmin goal's task (`audience` sysadmin) runs only in the task policy's `system_parallel`
   slots (2 as shipped, 0 turns them off), and every other task only in the `max_parallel` slots. A user's task never takes a
@@ -2189,10 +2189,12 @@ who must act on each task, and acts when its rules allow. Stopped work always ha
   (`admission.fair_order`), so one user's queue of twenty does not delay another's one. Both lanes share the path
   locks. A task whose goal cannot be read waits (`goal_unread`), and a running one counts against both lanes. No
   task but smoke starts while both lanes' slots together are in use.
-- **The VM's ceiling:** `max_parallel`, and with it a saved `system_parallel`, above `MH_MAX_SANDBOXES` (14 in
-  production) is refused at save, and stops the scheduler from starting or fails its pass. A policy saved before
-  `system_parallel` existed gets 2 slots, or the room `max_parallel` leaves under the ceiling, never below 0. Fewer
-  than 2 is a setting that fell back (`fallback.py`), listed in what needs the operator.
+- **The VM's ceiling:** `MH_MAX_SANDBOXES`, which the VM works out at each boot from its own memory
+  (`capacity.py`). It keeps 16 GB for the services. Each run takes its sandbox, at the largest profile's memory cap,
+  and its own Postgres, and one run more is left for a deploy's smoke task. So the machine type is the one edit a
+  resize needs. A save refuses a `max_parallel` that, with `system_parallel` (2 when the policy names none), is above
+  the ceiling. A policy the VM outgrew runs at the room the VM has beside `system_parallel`. The scheduler lists it
+  in what needs the operator, and sends its settings report again when it fits, so the need goes without a restart.
 - **Goal:** it must be active, except for a planning goal's planning task. It can have its own `max_parallel`.
 - **Budget:** goal spending plus reserved budget must be below any blocking line.
 - **Dependencies:** a task stays `blocked` until they close.

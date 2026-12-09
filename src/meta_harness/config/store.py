@@ -15,7 +15,7 @@ from psycopg.types.json import Jsonb
 
 from meta_harness import db, errors
 from meta_harness.config.kinds import KINDS, ConfigError, check_size_limits, check_task_policy
-from meta_harness.config.kinds import DEFAULT_SYSTEM_PARALLEL, SANDBOXES_ENV
+from meta_harness.config.kinds import sandbox_ceiling
 from meta_harness.config.kinds import system_parallel as kinds_system_parallel
 from meta_harness import environment
 
@@ -591,56 +591,86 @@ def max_usd_for_size(size: str | None) -> str | None:
     return str(overrides.size_limit(size, limits[size], task_spend_ceiling()))
 
 
-def max_parallel() -> int:
-    """The most tasks that run at once: the task policy's max_parallel.
+def _checked_policy() -> dict[str, Any]:
+    """The active task policy, once it passes every check but whether it fits the VM.
 
     Raises:
-        ConfigError: The task policy is one the save check would refuse, such as more than the VM holds.
+        ConfigError: The task policy is one the save check would refuse for another reason.
     """
     policy = current_document("task_policy")
-    reasons = KINDS["task_policy"].check(policy, None)
+    reasons = check_task_policy(policy, None, fits_vm=False)
     if reasons:
         raise ConfigError([f"task_policy: {r}" for r in reasons])
-    return int(policy["max_parallel"])
+    return policy
+
+
+def max_parallel(*, report: bool = False) -> int:
+    """The most users' tasks that run at once: the task policy's max_parallel, or the room the VM leaves beside
+    system_parallel when that is less, as after the VM shrank. So a smaller VM never stops the scheduler.
+
+    report True, for the scheduler: a policy over the room is logged and listed in what needs the operator until it
+    fits (fallback.note). Other readers, such as the planner's goal limits, leave report False.
+
+    Raises:
+        ConfigError: The task policy is one the save check would refuse for another reason, or MH_MAX_SANDBOXES
+            is not a positive whole number.
+    """
+    asked = int(_checked_policy()["max_parallel"])
+    ceiling = sandbox_ceiling()
+    room = None if ceiling is None else max(0, ceiling - system_parallel())
+    if room is None or asked <= room:
+        if report:
+            _fits_the_vm()
+        return asked
+    if report:
+        _more_than_the_vm(asked, room)
+    return room
 
 
 def system_parallel() -> int:
-    """The task slots kept for sysadmin goals' tasks, beyond max_parallel: the task policy's system_parallel.
+    """The task slots kept for sysadmin goals' tasks, beyond max_parallel: the task policy's system_parallel, and
+    never more than the VM holds.
 
     Raises:
-        ConfigError: The task policy is one the save check would refuse, such as more than the VM holds.
+        ConfigError: The task policy is one the save check would refuse for another reason, or MH_MAX_SANDBOXES
+            is not a positive whole number.
     """
-    policy = current_document("task_policy")
-    reasons = check_task_policy(policy)
-    if reasons:
-        raise ConfigError([f"task_policy: {r}" for r in reasons])
-    slots = kinds_system_parallel(policy)
-    if "system_parallel" not in policy and slots < DEFAULT_SYSTEM_PARALLEL:
-        _fewer_system_slots(slots)
-    return slots
+    slots = kinds_system_parallel(_checked_policy())
+    ceiling = sandbox_ceiling()
+    return slots if ceiling is None else min(slots, ceiling)
 
 
-def _fewer_system_slots(slots: int) -> None:
-    """Records, once per process, that a task policy saved before system_parallel existed gets fewer than the
-    default slots, because its max_parallel leaves no more room on the VM: the scheduler runs on it, logs the
-    error and lists it in what needs the operator (fallback.py)."""
+MORE_THAN_THE_VM = "task_policy.max_parallel"
+
+
+def _more_than_the_vm(asked: int, room: int) -> None:
+    """Records that the task policy asks for more tasks at once than the VM has room for beside the System health
+    slots, as after the VM shrank: the scheduler runs on the room, and logs the error and lists it in what needs
+    the operator once for each pair of numbers (fallback.note)."""
     from meta_harness import fallback
 
-    name = "task_policy.system_parallel"
-    if name in fallback.DEFAULTED:
+    if room:
+        fix = f"Set Parallel tasks in the task policy (Configuration) to {room} or fewer"
+    else:
+        fix = "Lower System health tasks in the task policy (Configuration), or give the VM more memory"
+    entry = {"setting": MORE_THAN_THE_VM, "value": str(asked), "default": str(room), "fix": fix}
+    if not fallback.note(MORE_THAN_THE_VM, entry):
         return
-    fix = (
-        f"Set System health tasks in the task policy (Configuration), lowering Parallel tasks so the two fit "
-        f"{SANDBOXES_ENV}, then restart the scheduler"
-    )
-    # A setting left out is the sysadmin's to fix, not a defect (docs/technical-design.md).
+    # A setting the VM outgrew is the sysadmin's to fix, not a defect (docs/technical-design.md).
     log.error(
-        "the task policy names no system_parallel and its max_parallel leaves room for %d of the %d system health "
-        "task slots: using %d. %s",
-        slots,
-        DEFAULT_SYSTEM_PARALLEL,
-        slots,
+        "the task policy asks for %d tasks at once, more than the %d this VM has room for beside System health's: "
+        "running %d. %s",
+        asked,
+        room,
+        room,
         fix,
         extra={"problem": "setup"},
     )
-    fallback.DEFAULTED[name] = {"setting": name, "value": "(not set)", "default": str(slots), "fix": fix}
+
+
+def _fits_the_vm() -> None:
+    """Drops the record _more_than_the_vm made once the task policy fits the VM again, so what needs the operator
+    stops listing it without a restart."""
+    from meta_harness import fallback
+
+    fallback.clear(MORE_THAN_THE_VM)

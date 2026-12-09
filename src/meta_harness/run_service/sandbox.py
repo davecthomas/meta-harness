@@ -40,7 +40,7 @@ from pathlib import Path
 
 import httpx
 
-from meta_harness import fallback
+from meta_harness import capacity, fallback
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import errors
 from meta_harness import environment
@@ -147,7 +147,7 @@ class Resources:
     """What one per-run sandbox may use, from its harness profile's `resources`."""
 
     cpus: float = 2
-    memory_gb: float = 4
+    memory_gb: float = capacity.SANDBOX_GB
 
     @classmethod
     def from_profile(cls, profile: dict) -> "Resources":
@@ -162,8 +162,9 @@ PIDS_LIMIT = 4096
 # Its data is in memory and goes with the run. The image is pulled when the machine does not have it.
 DATABASE_IMAGE = environment.MH_SANDBOX_POSTGRES_IMAGE()
 DATABASE_USER = "mh"
-# What a run's database may use. Its data is in memory, so this is its disk too.
-DATABASE_CPUS, DATABASE_MEMORY = "2", "2g"
+# What a run's database may use. Its data is in memory, so this is its disk too. Its memory is part of the rule
+# that works out how many runs the machine holds (capacity.py).
+DATABASE_CPUS, DATABASE_MEMORY = "2", f"{capacity.DATABASE_GB}g"
 DATABASE_READY_SECONDS = fallback.seconds("SANDBOX_DATABASE_READY_SECONDS", 60.0)
 SERVICES = ("postgres",)
 
