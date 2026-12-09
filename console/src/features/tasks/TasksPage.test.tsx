@@ -132,7 +132,7 @@ test("at phone width, each task has a card with its status, repo, issue, pull re
   const card = await screen.findByTestId("card-t-1");
   const c = within(card);
   expect(c.getByRole("link", { name: /Add a root README/ }).getAttribute("href")).toBe("/tasks/t-1");
-  for (const label of ["Status", "Repo", "Issue", "Pull request", "Updated"]) expect(c.getByText(label)).toBeTruthy();
+  for (const label of ["Status", "Repo", "Pull request", "Running time", "Updated"]) expect(c.getByText(label)).toBeTruthy();
   expect(c.getByText("In review")).toBeTruthy();
   expect(c.getByText("o/r")).toBeTruthy();
   expect(c.getByRole("link", { name: "#104" }).getAttribute("href")).toBe("https://github.com/o/r/pull/104");
