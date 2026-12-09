@@ -6,6 +6,7 @@ its own with a hook in it. The host's commit and push must never run what pi
 wrote. These tests plant exactly that and publish.
 """
 
+import asyncio
 import shutil
 import stat
 import subprocess
@@ -337,6 +338,65 @@ async def test_a_runs_workspace_diff_counts_changed_and_new_files_against_its_cl
     # Reading a run's work writes nothing there: the planner's user may read the run's directories only.
     assert (git_dir / "index").read_bytes() == index_before
     assert (await code_hosts.github.workspace_diff("t-1", "t-1:run-9"))["missing"] is True
+
+
+def _big_workspace(tmp_path, monkeypatch, files):
+    import subprocess
+
+    from meta_harness.run_service import sandbox
+
+    monkeypatch.setattr(sandbox, "RUNS_DIR", tmp_path)
+    workspace, git_dir = sandbox.workspace_for("t-1", "t-1:run-2"), sandbox.git_dir_for("t-1", "t-1:run-2")
+    workspace.mkdir(parents=True)
+    git = ["git", f"--git-dir={git_dir}", f"--work-tree={workspace}", "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(["git", "init", "-q", f"--separate-git-dir={git_dir}", str(workspace)], check=True)
+    (workspace / "base.txt").write_text("x\n")
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-qm", "base"], check=True)
+    for name, text in files.items():
+        (workspace / name).write_text(text)
+
+
+async def test_a_workspace_diff_over_the_limit_reads_a_bounded_amount_and_stops_git(tmp_path, monkeypatch):
+    from meta_harness import code_hosts
+    from meta_harness.code_hosts import github
+
+    _big_workspace(tmp_path, monkeypatch, {"huge.txt": "line of text\n" * 200_000})
+    processes, reads = [], []
+    real = asyncio.create_subprocess_exec
+
+    async def spy(*args, **kwargs):
+        process = await real(*args, **kwargs)
+        if "diff" in args and "--numstat" not in args:
+            processes.append(process)
+            inner = process.stdout.read
+
+            async def counting(n):
+                data = await inner(n)
+                reads.append(len(data))
+                return data
+
+            process.stdout.read = counting
+        return process
+
+    monkeypatch.setattr(github.asyncio, "create_subprocess_exec", spy)
+    diff = await code_hosts.github.workspace_diff("t-1", "t-1:run-2")
+
+    assert diff["patch_cut"] is True and diff["files_cut"] is False
+    assert len(diff["patch"]) == github.DIFF_CHARS
+    assert sum(reads) <= github.DIFF_CHARS + 1
+    assert processes and processes[0].returncode is not None
+
+
+async def test_a_workspace_diff_caps_its_file_list(tmp_path, monkeypatch):
+    from meta_harness import code_hosts
+    from meta_harness.code_hosts import github
+
+    monkeypatch.setattr(github, "NUMSTAT_FILES", 3)
+    _big_workspace(tmp_path, monkeypatch, {f"f{i}.txt": "x\n" for i in range(5)})
+    diff = await code_hosts.github.workspace_diff("t-1", "t-1:run-2")
+
+    assert len(diff["files"]) == 3 and diff["files_cut"] is True and diff["patch_cut"] is False
 
 
 async def test_a_pull_request_s_description_is_read_from_github_or_from_a_local_record(monkeypatch, tmp_path):
