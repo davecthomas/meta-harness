@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Alert, Anchor, Badge, Button, Collapse, Group, Loader, Paper, Stack, Text } from "@mantine/core";
-import { IconArrowRight, IconBulb } from "@tabler/icons-react";
+import { IconArrowRight, IconBulb, IconPlus } from "@tabler/icons-react";
 import { Link, useNavigate } from "react-router-dom";
 import { call } from "../../client";
 import { VoiceMark } from "../../components/Voice";
@@ -31,6 +31,11 @@ export interface NextStepsRead {
   stale: boolean;
   why: string;
   writing: boolean;
+}
+
+// New goal at its description, filled in from the goal it follows on from (NewGoal reads `follow`).
+export function followOnAddress(goalId: string): string {
+  return `/goals/new?step=3&from=describe&follow=${encodeURIComponent(goalId)}`;
 }
 
 // How often the page asks again while the steps are being written.
@@ -130,13 +135,14 @@ export function NextSteps({ goalId, ended, planning = false, watch = "", autonom
   if (!read && !error) return null;
   // An answer that is not the steps (a page over an API that does not serve them) shows nothing.
   if (read && !Array.isArray(read.steps)) return null;
-  if (read && !read.enabled && !read.continues && !read.steps.length) return null;
+  // An ended goal always offers a follow-on goal, so its panel shows with no step to recommend.
+  if (read && !ended && !read.enabled && !read.continues && !read.steps.length) return null;
   const steps = read?.steps ?? [];
   const writing = !!read?.writing;
   const written = !!read?.written_at;
   const continues = read?.continues && (
     <Text size="sm" data-testid="next-steps-continues">
-      This goal was started from a next step of <Anchor component={Link} to={`/goals/${read.continues.id}`}>{read.continues.title}</Anchor>.
+      This goal continues <Anchor component={Link} to={`/goals/${read.continues.id}`}>{read.continues.title}</Anchor>.
     </Text>
   );
   if (planning) return continues ? <Paper withBorder p="sm" mb="md" data-testid="next-steps">{continues}</Paper> : null;
@@ -174,6 +180,11 @@ export function NextSteps({ goalId, ended, planning = false, watch = "", autonom
         {!ended && !asked && read?.enabled && (
           <Button size="xs" variant="default" color="teal" style={{ flexShrink: 0 }} leftSection={<IconBulb size={14} />} onClick={() => setAsked(true)}>
             Suggest again
+          </Button>
+        )}
+        {ended && (
+          <Button component={Link} to={followOnAddress(goalId)} size="xs" variant="default" color="teal" style={{ flexShrink: 0 }} leftSection={<IconPlus size={14} />}>
+            Add follow-on goal
           </Button>
         )}
       </Group>

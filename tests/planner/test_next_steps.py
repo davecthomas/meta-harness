@@ -230,3 +230,50 @@ def test_what_a_goal_left_for_later_is_where_next_steps_come_from_and_a_new_prom
     # Once for each prompt, however the reads fall: a read that gathered its facts while the writing ended
     # used to start the same writing again, and pay for it.
     assert len(writer.calls) == 2 and writer.calls[1][0].text.endswith("A change.")
+
+
+def test_a_follow_on_goal_names_the_goal_it_continues_and_its_planning_reads_that_goals_record(world):
+    client, events, tasks, writer = world
+    goal = _feature(client, max_usd="40")
+    tasks.tasks["t-merged"] = {
+        "id": "t-merged",
+        "external_ref": "m",
+        "goal_id": goal["id"],
+        # Canceled, then merged by hand: the pull request's events say it merged, as the goal's issues do.
+        "status": "canceled",
+        "pr_url": "https://github.com/o/r/pull/7",
+    }
+    events.emit("pull_request_merged", {"pr_url": "https://github.com/o/r/pull/7"}, task_id="t-merged")
+    tasks.tasks["t-open"] = {
+        "id": "t-open",
+        "external_ref": "o",
+        "goal_id": goal["id"],
+        "status": "ready",
+        "pr_url": "https://github.com/o/r/pull/8",
+    }
+
+    made = client.post(
+        "/v1/goals",
+        json={
+            "statement": "Follow on from it: read every 30 minutes.",
+            "repos": goal["repos"],
+            "modality": "feature",
+            "follows": goal["id"],
+        },
+        headers=OPERATOR,
+    )
+
+    assert made.status_code == 200 or made.status_code == 201, made.text
+    new = made.json()
+    shown = client.get(f"/v1/goals/{new['id']}/next-steps?write=false", headers=OPERATOR).json()
+    assert shown["continues"] == {"id": goal["id"], "title": goal["title"] or goal["statement"][:80]}
+    ask = next(t for t in tasks.tasks.values() if t.get("goal_id") == new["id"])["description"]
+    assert "follows on from an earlier goal" in ask
+    assert "https://github.com/o/r/pull/7" in ask and "pull/8" not in ask
+
+    missing = client.post(
+        "/v1/goals",
+        json={"statement": "x", "repos": goal["repos"], "modality": "feature", "follows": "nosuchgoal"},
+        headers=OPERATOR,
+    )
+    assert missing.status_code == 404
