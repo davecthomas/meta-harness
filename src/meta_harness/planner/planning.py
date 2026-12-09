@@ -85,6 +85,8 @@ PROMPTS = (
     "plan-goal-budget-block",
     "plan-goal-note",
     "plan-goal-revising",
+    "plan-goal-changes",
+    "plan-goal-continues",
     "plan-goal-draft",
     "plan-goal-waits",
     "plan-continue",
