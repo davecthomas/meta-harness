@@ -16,6 +16,8 @@ import { DataTable, Empty, ErrorAlert, IssueLink, PageHeader, PrLink, StatusBadg
 import { statusOf, useNeededTasks } from "./shownStatus";
 import { RowCards } from "../../components/RowCards";
 import { ConfirmButton } from "../../components/ConfirmButton";
+import { useNow } from "../../clock";
+import { formatRunning } from "../goals/RunningTimer";
 
 // Each tab: its key, its label, the statuses it shows, whether the tasks have a pull request, and whether it
 // lists only the tasks that wait on a person. "Running" is every task whose workflow is working on it, first
@@ -141,6 +143,8 @@ export function TasksPage() {
   const row = useRowKeys(tiles ? 0 : tasks.items.length, (i) => navigate(`/tasks/${tasks.items[i].id}`));
 
   const waiting = filter[0] === "waiting";
+  // One clock for every row, ticking only while a listed task is running.
+  const now = useNow(tasks.items.some((t) => !!t.running_since));
   // What each column shows for a task, for the table's cells and the phone's cards alike.
   function taskCells(t: (typeof tasks.items)[number]) {
     return {
@@ -159,6 +163,7 @@ export function TasksPage() {
       // A planner task works for its goal, and its ref is Muxxy's own: no issue to show.
       issue: t.task_type === "plan" ? null : <IssueLink issueRef={t.external_ref} />,
       pr: t.pr_url ? <PrLink url={t.pr_url} /> : null,
+      ran: <Text size="sm">{runningTime(t, now)}</Text>,
       updated: <Text size="sm" c="dimmed">{when(t.updated_at)}</Text>,
     };
   }
@@ -235,7 +240,7 @@ export function TasksPage() {
         tasks.items.length > 0 && (
           <RowCards
             table={
-              <DataTable head={[...(clearable ? [""] : []), "Task", "Status", ...(waiting ? ["Why it is waiting"] : []), "Repo", "Issue", "Pull request", "Updated"]}>
+              <DataTable head={[...(clearable ? [""] : []), "Task", "Status", ...(waiting ? ["Why it is waiting"] : []), "Repo", "Issue", "Pull request", "Running time", "Updated"]}>
                 {tasks.items.map((t, i) => {
                   const c = taskCells(t);
                   return (
@@ -247,6 +252,7 @@ export function TasksPage() {
                       <Table.Td>{c.repo}</Table.Td>
                       <Table.Td>{c.issue}</Table.Td>
                       <Table.Td>{c.pr}</Table.Td>
+                      <Table.Td>{c.ran}</Table.Td>
                       <Table.Td>{c.updated}</Table.Td>
                     </Table.Tr>
                   );
@@ -265,6 +271,7 @@ export function TasksPage() {
                   ["Repo", c.repo],
                   ["Issue", c.issue],
                   ["Pull request", c.pr],
+                  ["Running time", c.ran],
                   ["Updated", c.updated],
                 ],
                 actions: clearable ? clearBox(t) : undefined,
@@ -283,4 +290,12 @@ export function TasksPage() {
 // The tile size Auto picks from how many tasks there are: one fills the page, a few share it.
 export function autoSize(count: number): TileSize {
   return count <= 1 ? 1 : count <= 4 ? 4 : 16;
+}
+
+// The time a task has run: its finished runs plus the run going now. A dash when it never ran.
+export function runningTime(t: { run_seconds?: number; running_since?: string | null }, now: number): string {
+  const since = t.running_since ? Date.parse(t.running_since) : NaN;
+  const live = Number.isNaN(since) ? 0 : Math.max(0, now - since) / 1000;
+  const total = (t.run_seconds ?? 0) + live;
+  return total > 0 || !Number.isNaN(since) ? formatRunning(total) : "–";
 }
