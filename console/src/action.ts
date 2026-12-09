@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { afterFailedChange, ApiError, transmit, type Send } from "./client";
+import { afterFailedChange, refused, transmit, type Send } from "./client";
 import { errorMore, errorText } from "./components/ReadFailed";
 import { sent, unanswered } from "./data";
 
@@ -32,11 +32,6 @@ export interface Action {
   act: (handler: (run: Run) => Promise<unknown> | unknown) => Promise<boolean>;
   clear: () => void;
 }
-
-// A refusal: the service answered no, so nothing changed. A timeout and a server's failure may come after the
-// work was done.
-const saysNo = (code: number) => code >= 400 && code < 500 && code !== 408;
-const refused = (err: unknown) => err instanceof ApiError && saysNo(err.status);
 
 export const NOTHING_CHANGED = "Nothing changed.";
 export const CHECK_FIRST = "No answer came back, so Muxxy may have made the change anyway. The page now shows where things stand: check it before you try again.";

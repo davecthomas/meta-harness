@@ -31,9 +31,14 @@ export function conflicted(err: unknown): err is ApiError {
   return err instanceof ApiError && err.status === 409;
 }
 
+// A refusal: the service answered no, so nothing changed. A timeout and a server's failure may come after the
+// work was done.
+export function refused(err: unknown): boolean {
+  return err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408;
+}
+
 export function afterFailedChange(err: unknown): string {
-  const refused = err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408;
-  return refused
+  return refused(err)
     ? "Nothing changed."
     : "No answer came back, so Muxxy may have made the change anyway. Reload the page to check before you try again.";
 }
