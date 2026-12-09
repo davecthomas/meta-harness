@@ -362,15 +362,18 @@ def wiki(text: str) -> str:
                 stack = []
             out.append(_wiki_inline(line))
     if fence:
-        out.append("{code}")
+        # A fence Markdown leaves open is closed at the end of its last line, where `markdown` knows it was open.
+        out[max(i for i, line in enumerate(out) if line)] += "{code}"
     return "\n".join(out)
 
 
 def _in_markdown(text: str) -> bool:
     """Whether a description is in Markdown, as Muxxy wrote before it wrote wiki markup: it has a line or a span
     `wiki` never writes. A `##` heading that starts a block is one; a `##` list item follows its parent. In a
-    description with nothing only wiki markup has, a `#` line alone in its block, with no numbered or nested item
-    beside it, is a Markdown heading, such as `# Acceptance checks`: `wiki` writes one only for a list of one item."""
+    description with nothing only wiki markup has, a `#` line with no numbered or nested item beside it is a
+    Markdown heading, such as `# Acceptance checks`, when it starts its block or a `*` item follows it: `wiki`
+    writes one only for a list of one item, and a `*` item after it only for a bullet list that follows a numbered
+    one with no line between."""
     # Code is left out, and a mark put in its place keeps the text around it apart.
     plain = re.sub(r"\{\{.+?\}\}", "\x00", WIKI_CODE.sub("\x00", text))
     if MD_ONLY.search(plain):
@@ -385,10 +388,13 @@ def _in_markdown(text: str) -> bool:
     rows = plain.split("\n")
     filled = [i for i, line in enumerate(rows) if line.strip()]
     for n, i in enumerate(filled):
-        if not re.match(r"#[ \t]+\S", rows[i]) or (i and rows[i - 1].strip()):
+        if not re.match(r"#[ \t]+\S", rows[i]):
             continue
         near = [rows[filled[k]] for k in (n - 1, n + 1) if 0 <= k < len(filled)]
-        if not any(WIKI_NEAR_ITEM.match(line) for line in near):
+        if any(WIKI_NEAR_ITEM.match(line) for line in near):
+            continue
+        bullet = n + 1 < len(filled) and re.match(r"\*[ \t]", rows[filled[n + 1]])
+        if not (i and rows[i - 1].strip()) or bullet:
             return True
     return False
 
@@ -420,7 +426,9 @@ def _from_wiki(text: str) -> str:
 
     def block(m: re.Match) -> str:
         lang = m[2] if m[2] and re.fullmatch(r"[\w+#.-]+", m[2]) else ""
-        return _keep(kept, f"```{lang}{m[3]}{'```' if m[4] else ''}")
+        # The closing tag `wiki` adds to a fence Markdown left open: on the last line, with only blank lines after.
+        opened = (not m[3] or m[3].startswith("\n") and not m[3].endswith("\n")) and not m.string[m.end() :].strip("\n")
+        return _keep(kept, f"```{lang}{m[3]}{'```' if m[4] and not opened else ''}")
 
     out: list[str] = []
     # Each list level's kind and the number its last item had.

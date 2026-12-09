@@ -519,6 +519,10 @@ SPLIT_PART = (
             "{code:bash}\nnpm test -- TasksPage\n## not a heading\n{code}",
         ),
         ("```\na *b* [c]\n```", "{code}\na *b* [c]\n{code}"),
+        # A fence left open runs to the end, and reads back still open.
+        ("Run:\n\n```bash\nnpm test -- TasksPage", "Run:\n\n{code:bash}\nnpm test -- TasksPage{code}"),
+        ("```\nls\n\n", "{code}\nls{code}\n\n"),
+        ("```", "{code}{code}"),
         ("- a\n  - b\n    - c\n- d", "* a\n** b\n*** c\n* d"),
         ("1. a\n2. b\n   1. c\n   2. d\n3. e", "# a\n# b\n## c\n## d\n# e"),
         ("- a\n  1. b\n  2. c\n- d", "* a\n*# b\n*# c\n* d"),
@@ -562,10 +566,12 @@ def test_a_body_muxxy_wrote_in_markdown_still_reads_the_same():
         "Do *it*.\n\n## Acceptance checks\n\n* `make test`\n1. one\n\n```bash\nls\n```\n\nPaths: console",
         "Fix it.\n\n# Acceptance checks\n\n* make test",
         "# Change\n\nRemove it.\n\n# Acceptance checks\n* make test\n* make lint",
+        "Fix it.\n# Acceptance checks\n* make test",
     ]
     for body in bodies:
         assert markdown(body) == body
     assert acceptance_checks(markdown("Fix it.\n\n# Acceptance checks\n\n* make test")) == ["make test"]
+    assert acceptance_checks(markdown("Fix it.\n# Acceptance checks\n* make test")) == ["make test"]
     # A section the adapter added before reads as it always did.
     assert (
         markdown(f"{SPLIT_PART}\n\nh2. Accepted draft\n\nKeep it.") == f"{SPLIT_PART}\n\n## Accepted draft\n\nKeep it."
