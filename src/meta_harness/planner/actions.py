@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 from meta_harness import github_user, outside
 from meta_harness import said as plain_words
 from meta_harness.health import destination
-from meta_harness.planner import aside, goal_moves, person_steps, plans, ready, splits, yolo
+from meta_harness.planner import aside, goal_moves, person_steps, plan_pass, plans, ready, splits, yolo
 from meta_harness import code_hosts
 from meta_harness.supervisor import failures, moves
 from meta_harness.supervisor.goals import COUNTS_AS
@@ -177,7 +177,7 @@ def actionable(
     shared: the refs of the issues a need of their own kind answers once, such as the GitHub permission."""
     by_ref = {link["ref"]: link for link in links}
     by_id = {task["id"]: task for task in tasks}
-    planning = goal["status"] == "planning"
+    planning = plan_pass.planning(goal)
     replanning = planning and bool(goal.get("plan_task_id"))
     of_plan = (
         "fix_plan"
@@ -355,7 +355,7 @@ def _drafting_note(goal: dict, plan: dict | None) -> str:
 def _first_stage_starts(goal: dict) -> str:
     """When the tasks of a plan's first stage start, for the line beside that stage: a YOLO goal's plan is
     approved by Muxxy, so nothing there waits on the person. Empty once the goal is no longer planning."""
-    if goal["status"] != "planning":
+    if not plan_pass.planning(goal):
         # The plan is decided, or never will be: no stage waits on an approval.
         return ""
     if goal.get("autonomy") == "yolo" and yolo.allowed():
@@ -367,7 +367,7 @@ def _around(
     goal: dict, plan: dict | None, review: dict | None, review_usd: object, planning_usd: object, decision: dict
 ) -> dict:
     """What a page draws beside the decision's sentence and buttons (plan_decision)."""
-    planning = goal["status"] == "planning"
+    planning = plan_pass.planning(goal)
     findings = (review or {}).get("findings") or []
     grouped = {
         "blocking": [f.get("id") for f in findings if f.get("status") == "open" and f.get("severity") == "blocking"],
@@ -438,7 +438,7 @@ def _decision(
 
     While a review runs the decision has a link (Approve now): a way through that is not the recommended
     course. The console draws it as a plain button beside the others, never the filled one."""
-    if plan is not None and plan.get("approving") and goal["status"] == "planning":
+    if plan is not None and plan.get("approving") and plan_pass.planning(goal):
         # An approval is running: it writes each new task, which takes minutes. Nothing is asked meanwhile, so
         # no button is offered that would be refused.
         made, drafts = len(plan.get("created") or {}), len(plan.get("drafts") or [])
@@ -458,14 +458,14 @@ def _decision(
                 "says": "Some issues aren't ready. Planning starts after you choose which of them to include.",
                 "buttons": [],
             }
-        if goal["status"] == "planning" and not goal.get("plan_task_id"):
+        if plan_pass.planning(goal) and not goal.get("plan_task_id"):
             # Its planning task could not start; the planner starts it on its next pass (plan_pass.py).
             return {
                 "state": "waiting",
                 "says": "Muxxy is starting the planner task. The plan appears here once it is written.",
                 "buttons": [],
             }
-        if goal["status"] == "planning":
+        if plan_pass.planning(goal):
             # Planning was asked for, and its task has not started yet: it waits its turn, for a sandbox say.
             return {
                 "state": "waiting",
@@ -474,7 +474,7 @@ def _decision(
             }
         return {"state": "none", "says": "This goal has no plan.", "buttons": []}
     tasks = len(plan.get("drafts") or [])
-    if goal["status"] != "planning":
+    if not plan_pass.planning(goal):
         # A goal canceled or paused while it was planning never had its plan approved, and the page said it had.
         if goal["status"] in ("canceled", "paused") and not goal.get("plan_approved_at"):
             ended = "was canceled" if goal["status"] == "canceled" else "has not started"
@@ -488,12 +488,7 @@ def _decision(
             "says": says or f"The planner is revising the plan. It has {_count(tasks, 'task')} so far.",
             "buttons": [],
         }
-    if (
-        goal["status"] == "planning"
-        and not plan.get("invalid")
-        and not plan.get("stopped_at")
-        and plans.guard_gaps(plan)
-    ):
+    if plan_pass.planning(goal) and not plan.get("invalid") and not plan.get("stopped_at") and plans.guard_gaps(plan):
         # Asked at every autonomy, YOLO too: Muxxy takes no step on the plan until a person answers.
         return {
             "state": "asks",
@@ -589,7 +584,7 @@ def _decision(
             ],
         }
     says = f"{_count(tasks, 'task')} in {_count(repos, 'repo')}." if repos else f"{_count(tasks, 'task')}."
-    if plan.get("review_unfinished") and goal["status"] == "planning":
+    if plan.get("review_unfinished") and plan_pass.planning(goal):
         # The goal has its plans reviewed and this version was not: its review did not start, failed or was
         # canceled. Reviewing it is the recommended step, and approving it unreviewed stays open.
         this = review if review and review.get("version") == plan.get("version") else None
@@ -654,7 +649,7 @@ def for_goal(
     # Stopped by its budget, or past it and still running: either way the budget is the operator's to raise.
     if goal["status"] == "budget_exhausted" or goal.get("budget_state") in ("blocked", "over"):
         wanted.append({"what": "", "ref": "", "action": "raise_budget"})
-    if goal["status"] == "planning" and plan is not None:
+    if plan_pass.planning(goal) and plan is not None:
         # `actionable` turns this into the plan's fix when it cannot be approved, and drops it while the
         # planner writes a new version.
         wanted.append({"what": "", "ref": "", "action": "approve_plan"})
@@ -705,7 +700,11 @@ def for_goal(
     if stuck := stuck_awaited(goal, awaited or []):
         found.insert(0, {"what": waits_said(goal, stuck), "ref": "", "action": "resume", "task_id": "", "pr_url": ""})
     # Muxxy asked a model for the goal's repos and none of the owner's listed repos fit (repo_pick.py).
-    if not goal.get("repos") and goal.get("repo_reasons") == {} and goal["status"] in ("planning", "active", "paused"):
+    if (
+        not goal.get("repos")
+        and goal.get("repo_reasons") == {}
+        and (plan_pass.planning(goal) or goal["status"] in ("active", "paused"))
+    ):
         found.insert(0, {"what": "", "ref": "", "action": "no_repo_found", "task_id": "", "pr_url": ""})
     # One decision on a plan at a time: while the planner's fix waits, approving would approve the plan
     # without it. The fix is decided first, and the approval is offered on the version that follows.
@@ -809,7 +808,7 @@ def statuses_said(links: list[dict], goal: dict, plan: dict | None) -> str:
     one = len(links) == 1
     found = f"{_count(len(links), 'issue')} {'is' if one else 'are'}n't in {' or '.join(needs)}."
     ask = "Choose whether to include it anyway" if one else "Choose which of them to include anyway"
-    if goal["status"] == "planning" and plan is None and not goal.get("plan_task_id"):
+    if plan_pass.planning(goal) and plan is None and not goal.get("plan_task_id"):
         return f"{found} {ask}. Planning starts after you choose."
     return f"{found} {ask}."
 
@@ -1481,7 +1480,7 @@ def suggested(wanted: str, goal: dict, needs: list[dict]) -> list[dict]:
     page, named for what the answer said to look at."""
     look = {"action": "open_goal", "says": "goal", "what": "", "ref": "", "task_id": "", "pr_url": ""}
     look |= {"goal_id": goal["id"], "label": goal.get("label") or ""}
-    if wanted == "open_plan" and goal["status"] == "planning":
+    if wanted == "open_plan" and plan_pass.planning(goal):
         return [{**look, "says": "plan"}]
     if wanted == "next_steps" and goal["status"] in ("met", "canceled"):
         return [{**look, "says": "next_steps"}]

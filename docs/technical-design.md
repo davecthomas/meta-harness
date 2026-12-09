@@ -2918,7 +2918,7 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
   Each event type declares in code what it changes: a task, an issue, a goal, the plan, the needs, or nothing
   (`events/types.py` `CHANGES`). `WORK_EVENTS` is every type that declares something, and
   `tests/events/test_changes.py` fails the two when they differ. A run's own events (`RUN_EVENTS`: a turn, a model
-  call, a tool call) set off no read on a goal's page. A change heard while a read is in flight is followed by one
+  call, a tool call) set off no read on a goal's page, which opens one stream, the goal's. A change heard while a read is in flight is followed by one
   more read, since the first may hold the old state (`data.ts`). Reads skip the browser's cache, which would send
   identical ones one at a time (`client.ts`). A standing older than its task's last status change
   offers no ranked move and asks nothing until the Task Manager's next pass (`moves.behind`).

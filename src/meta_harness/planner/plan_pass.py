@@ -22,6 +22,7 @@ from meta_harness import db, work
 from meta_harness.planner import plan_review, plans, ready
 
 NOT_PLANNING = ""
+PLANNING_STATUS = "planning"
 FIRST_RUN, CHOICE, DRAFT, APPROVING = "first_run", "choice", "draft", "approving"
 REVIEWING, REVIEW_DUE, DECISION = "reviewing", "review_due", "decision"
 # Every state a planning goal rests in, for the test that leaves each one alone and finds nothing started.
@@ -30,11 +31,17 @@ STATES = (FIRST_RUN, CHOICE, DRAFT, APPROVING, REVIEWING, REVIEW_DUE, DECISION)
 STARTS_FIRST_RUN = (FIRST_RUN, CHOICE)
 
 
+def planning(goal: dict) -> bool:
+    """Whether the goal's plan is being made: its status is planning, or an intake is open on it. The one
+    question every plan step asks in place of the goal's status."""
+    return goal.get("status") == PLANNING_STATUS or bool(goal.get("intake_at"))
+
+
 def waits_on(goal: dict, plan: dict | None, review: str, choosing: bool, approving: bool = False) -> str:
     """What the goal waits on, from its records. plan: its newest version, or None. review: where that
     version's review stands (plan_review.standing). choosing: its owner has yet to choose among issues that
     are not ready. approving: an approval of the plan is running."""
-    if goal.get("status") != "planning":
+    if not planning(goal):
         return NOT_PLANNING
     if goal.get("plan_task_id"):
         return DRAFT
@@ -51,7 +58,7 @@ def waits_on(goal: dict, plan: dict | None, review: str, choosing: bool, approvi
 
 def now(goal: dict) -> str:
     """What the goal waits on now (waits_on), read from its records."""
-    if goal.get("status") != "planning":
+    if not planning(goal):
         return NOT_PLANNING
     if goal.get("plan_task_id"):
         return DRAFT

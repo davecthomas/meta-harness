@@ -1,10 +1,11 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import type { IssueProgress } from "../../api";
 import { theme } from "../../theme";
 import { leftUnfinished } from "./GoalFailures";
+import { goalChanged } from "./goalSync";
 import { SetAsideIssues } from "./SetAside";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -121,4 +122,29 @@ test("a held issue's row says the planner's sentence, which names the button bes
   expect(screen.queryByText(/Run anyway/)).toBeNull();
   const button = screen.getByRole("button", { name: "Add to plan: Late one" });
   expect(button.style.flexShrink).toBe("0");
+});
+
+test("what was left out is read once for a change, however often the page hands down its issues again", async () => {
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", (url: string) => {
+    asked.push(url);
+    return Promise.resolve(new Response(JSON.stringify(url.endsWith("/left-out") ? { plan: [], bases: [] } : { needs: [], informs: [] }), { status: 200, headers: { "Content-Type": "application/json" } }));
+  });
+  const reads = () => asked.filter((url) => url === "/v1/goals/g-1/left-out").length;
+  const part = (issues: IssueProgress[]) => <MantineProvider theme={theme}><MemoryRouter><SetAsideIssues goalId="g-1" issues={issues} ended={false} onChanged={() => {}} /></MemoryRouter></MantineProvider>;
+  const { rerender } = render(part([STUCK, COPY]));
+  await waitFor(() => expect(reads()).toBe(1));
+  // The page reads its issues every few seconds: a new list each time, saying what the last one said.
+  for (let n = 0; n < 5; n++) rerender(part([{ ...STUCK }, { ...COPY }]));
+  await act(async () => {});
+  expect(reads()).toBe(1);
+  // An issue's task ends: the list says something new.
+  rerender(part([{ ...STUCK, task_status: "merged" }, { ...COPY }]));
+  await waitFor(() => expect(reads()).toBe(2));
+  // The goal changes with its issues as they were, as when its plan leaves one out.
+  act(() => goalChanged("g-1"));
+  await waitFor(() => expect(reads()).toBe(3));
+  act(() => goalChanged("g-2"));
+  await act(async () => {});
+  expect(reads()).toBe(3);
 });
