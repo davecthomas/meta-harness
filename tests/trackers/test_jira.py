@@ -6,6 +6,7 @@ import json
 import httpx
 import pytest
 
+from meta_harness.issue_text import acceptance_checks
 from meta_harness.trackers import DONE, IN_PROGRESS, IN_REVIEW, TODO, Source, TrackerError, TrackerSettingError
 from meta_harness.trackers.jira import JiraTracker, Site, check_goal, markdown, repo_for, wiki
 
@@ -521,7 +522,13 @@ SPLIT_PART = (
         ("- a\n  - b\n    - c\n- d", "* a\n** b\n*** c\n* d"),
         ("1. a\n2. b\n   1. c\n   2. d\n3. e", "# a\n# b\n## c\n## d\n# e"),
         ("- a\n  1. b\n  2. c\n- d", "* a\n*# b\n*# c\n* d"),
-        ("Steps:\n\n1. one\n\nThen text.\n\n1. again", "Steps:\n\n# one\n\nThen text.\n\n# again"),
+        (
+            "Steps:\n\n1. one\n2. two\n\nThen text.\n\n1. again\n2. more",
+            "Steps:\n\n# one\n# two\n\nThen text.\n\n# again\n# more",
+        ),
+        ("Steps:\n1. one", "Steps:\n# one"),
+        ("## Steps\n\n1. one\n\nThen text.", "h2. Steps\n\n# one\n\nThen text."),
+        ("Use {code} here.\n\n## Acceptance checks", "Use \\{code} here.\n\nh2. Acceptance checks"),
         ("Text **bold** and **`code`**.", "Text *bold* and *{{code}}*."),
         ("See [the docs](https://example.com/a_b--c).", "See [the docs|https://example.com/a_b--c]."),
         ("See https://example.com/a--b_c_ now.", "See https://example.com/a--b_c_ now."),
@@ -542,15 +549,23 @@ def test_markdown_is_written_in_wiki_markup_and_reads_back_the_same(text, writte
     assert markdown(written) == text
 
 
+def test_an_escaped_code_tag_leaves_the_checks_after_it():
+    body = "Use {code} here.\n\n## Acceptance checks\n\n- `make test`"
+    assert acceptance_checks(markdown(wiki(body))) == ["make test"]
+
+
 def test_a_body_muxxy_wrote_in_markdown_still_reads_the_same():
     """An issue written before wiki(): its `##` headings stay headings, and nothing else in it changes."""
     bodies = [
         SPLIT_PART,
         "## Change\n\nRemove the button.\n\n## Why\n\nIt is unused.",
         "Do *it*.\n\n## Acceptance checks\n\n* `make test`\n1. one\n\n```bash\nls\n```\n\nPaths: console",
+        "Fix it.\n\n# Acceptance checks\n\n* make test",
+        "# Change\n\nRemove it.\n\n# Acceptance checks\n* make test\n* make lint",
     ]
     for body in bodies:
         assert markdown(body) == body
+    assert acceptance_checks(markdown("Fix it.\n\n# Acceptance checks\n\n* make test")) == ["make test"]
     # A section the adapter added before reads as it always did.
     assert (
         markdown(f"{SPLIT_PART}\n\nh2. Accepted draft\n\nKeep it.") == f"{SPLIT_PART}\n\n## Accepted draft\n\nKeep it."

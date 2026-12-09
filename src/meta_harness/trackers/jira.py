@@ -263,7 +263,8 @@ WIKI_DASHES = re.compile(r"(?<!\\)-{2,}")
 WIKI_OPENER = re.compile(r"(?<![^\W_])(?<!\\)[-*_+^~](?=\S)")
 # What markdown() takes back out: each escape wiki() writes, and the closing brackets.
 WIKI_ESCAPE = re.compile(r"\\(\\|[-{}\[\]|*_+^~])")
-WIKI_CODE = re.compile(r"(?<!\{)\{(code|noformat)(?::([^}\n]*))?\}(?!\})(.*?)(\{\1\}|\Z)", re.DOTALL)
+# A code block's opening tag; one wiki() escaped is text.
+WIKI_CODE = re.compile(r"(?<![{\\])\{(code|noformat)(?::([^}\n]*))?\}(?!\})(.*?)(\{\1\}|\Z)", re.DOTALL)
 WIKI_HEADING = re.compile(r"^h([1-6])\.[ \t]+(.*)$")
 WIKI_ITEM = re.compile(r"^([*#]+)[ \t]+(.*)$")
 WIKI_INLINE = re.compile(r"\{\{(?P<code>.+?)\}\}|(?<!\\)\[(?P<text>(?:\\.|[^\]|\\\n])+)\|(?P<url>[^\]\s|]+)\]")
@@ -277,6 +278,13 @@ MD_ONLY = re.compile(
     r"|^[ \t]*(?:[-+]|\d+[.)])[ \t]+\S",
     re.MULTILINE,
 )
+# What only wiki markup has: a heading, code, a link or an escape wiki() writes.
+WIKI_SIGN = re.compile(
+    r"^h[1-6]\.[ \t]|\{\{.+?\}\}|(?<![{\\])\{(?:code|noformat)[:}]|(?<!\\)\[[^\]\n|]+\|[^\]\s|]+\]|\\[-{}\[\]|*_+^~]",
+    re.MULTILINE,
+)
+# A list item that ties a `#` line beside it to its list: a numbered item, or a nested one.
+WIKI_NEAR_ITEM = re.compile(r"(?:#|[*#]{2,})[ \t]")
 KEPT = re.compile(r"\x00(\d+)\x00")
 
 
@@ -360,7 +368,9 @@ def wiki(text: str) -> str:
 
 def _in_markdown(text: str) -> bool:
     """Whether a description is in Markdown, as Muxxy wrote before it wrote wiki markup: it has a line or a span
-    `wiki` never writes. A `##` heading that starts a block is one; a `##` list item follows its parent."""
+    `wiki` never writes. A `##` heading that starts a block is one; a `##` list item follows its parent. In a
+    description with nothing only wiki markup has, a `#` line alone in its block, with no numbered or nested item
+    beside it, is a Markdown heading, such as `# Acceptance checks`: `wiki` writes one only for a list of one item."""
     # Code is left out, and a mark put in its place keeps the text around it apart.
     plain = re.sub(r"\{\{.+?\}\}", "\x00", WIKI_CODE.sub("\x00", text))
     if MD_ONLY.search(plain):
@@ -370,6 +380,16 @@ def _in_markdown(text: str) -> bool:
         if re.match(r"#{2,6}[ \t]+\S", line) and not WIKI_ITEM.match(previous):
             return True
         previous = line if line.strip() else previous
+    if WIKI_SIGN.search(text):
+        return False
+    rows = plain.split("\n")
+    filled = [i for i, line in enumerate(rows) if line.strip()]
+    for n, i in enumerate(filled):
+        if not re.match(r"#[ \t]+\S", rows[i]) or (i and rows[i - 1].strip()):
+            continue
+        near = [rows[filled[k]] for k in (n - 1, n + 1) if 0 <= k < len(filled)]
+        if not any(WIKI_NEAR_ITEM.match(line) for line in near):
+            return True
     return False
 
 
