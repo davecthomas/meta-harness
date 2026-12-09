@@ -23,7 +23,9 @@ the goal's repos is held until it does.
 
 Calls sign in as one Jira account: MH_JIRA_EMAIL and MH_JIRA_TOKEN, an API token of that account. They use
 REST API version 2, whose descriptions and comments are text (wiki markup), which is what the planner reads an
-issue's `## Acceptance checks`, `Paths:` and `Depends on:` lines from.
+issue's `## Acceptance checks`, `Paths:` and `Depends on:` lines from. Muxxy writes Markdown, so every description
+and comment it sends goes through `wiki`, and `markdown` reads it back as the same Markdown. A description Muxxy
+wrote in Markdown, before it wrote wiki markup, reads as it always did.
 
 A status name or issue type the site lacks is caught in two places, and saving the configuration is neither: it
 makes no call to Jira. The console refuses the name at entry, where it offers `choices`. The adapter reports it
@@ -239,9 +241,228 @@ def repo_for(repos: tuple[str, ...], body: str, labels: list[str]) -> str:
     return ""
 
 
+# Muxxy writes Markdown and Jira's REST API v2 takes wiki markup: `wiki` turns the one into the other, and
+# `markdown` turns it back, so the planner reads what was written.
+
+# A Markdown fence that opens or closes a code block, with its language.
+MD_FENCE = re.compile(r"^[ \t]*(?P<fence>`{3,}|~{3,})[ \t]*(?P<lang>[^`\s]*)[^`]*$")
+MD_HEADING = re.compile(r"^(#{1,6})[ \t]+(.*?)[ \t]*$")
+MD_ITEM = re.compile(r"^(?P<indent>[ \t]*)(?P<mark>[-*+]|\d+[.)])[ \t]+(?P<text>.*)$")
+# Inline code, a link and a bare address: wiki() writes each in wiki markup and escapes nothing inside it.
+MD_INLINE = re.compile(
+    r"(?<!`)(?P<ticks>`+)(?!`)(?P<code>.+?)(?<!`)(?P=ticks)(?!`)"
+    r"|\[(?P<text>[^\]\n]+)\]\((?P<url>[^)\s]+)\)"
+    r"|(?P<bare>\bhttps?://[^\s<>]+)"
+)
+MD_BOLD = re.compile(r"\*\*(?=\S)(.+?)(?<=\S)\*\*")
+# What wiki markup reads as formatting wherever it is: a macro, a link or a mention, a table cell.
+WIKI_ALWAYS = re.compile(r"(?<!\\)[{\[|]")
+# Two or three hyphens are a dash.
+WIKI_DASHES = re.compile(r"(?<!\\)-{2,}")
+# What starts an effect (bold, italic, struck, underlined, raised, lowered) after no letter or digit.
+WIKI_OPENER = re.compile(r"(?<![^\W_])(?<!\\)[-*_+^~](?=\S)")
+# What markdown() takes back out: each escape wiki() writes, and the closing brackets.
+WIKI_ESCAPE = re.compile(r"\\(\\|[-{}\[\]|*_+^~])")
+# A code block's opening tag; one wiki() escaped is text.
+WIKI_CODE = re.compile(r"(?<![{\\])\{(code|noformat)(?::([^}\n]*))?\}(?!\})(.*?)(\{\1\}|\Z)", re.DOTALL)
+WIKI_HEADING = re.compile(r"^h([1-6])\.[ \t]+(.*)$")
+WIKI_ITEM = re.compile(r"^([*#]+)[ \t]+(.*)$")
+WIKI_INLINE = re.compile(r"\{\{(?P<code>.+?)\}\}|(?<!\\)\[(?P<text>(?:\\.|[^\]|\\\n])+)\|(?P<url>[^\]\s|]+)\]")
+WIKI_BOLD = re.compile(r"(?<![^\W_])(?<!\\)\*(?![\s*])((?:\\.|[^*\\\n])+?)(?<![\s\\])\*(?![^\W_])")
+# A line or a span wiki() never writes: a description that has one is in Markdown, as Muxxy wrote before.
+MD_ONLY = re.compile(
+    r"^[ \t]*(?:```|~~~)"
+    r"|`+[^`\n]+`+"
+    r"|(?<![\\*])\*\*[^\s*]"
+    r"|(?<!\\)\[[^\]\n]+\]\([^)\s]+\)"
+    r"|^[ \t]*(?:[-+]|\d+[.)])[ \t]+\S",
+    re.MULTILINE,
+)
+# What only wiki markup has: a heading, code, a link or an escape wiki() writes.
+WIKI_SIGN = re.compile(
+    r"^h[1-6]\.[ \t]|\{\{.+?\}\}|(?<![{\\])\{(?:code|noformat)[:}]|(?<!\\)\[[^\]\n|]+\|[^\]\s|]+\]|\\[-{}\[\]|*_+^~]",
+    re.MULTILINE,
+)
+# A list item that ties a `#` line beside it to its list: a numbered item, or a nested one.
+WIKI_NEAR_ITEM = re.compile(r"(?:#|[*#]{2,})[ \t]")
+KEPT = re.compile(r"\x00(\d+)\x00")
+
+
+def _keep(kept: list[str], text: str) -> str:
+    """A placeholder for text that is already converted, so no later step changes it."""
+    kept.append(text)
+    return f"\x00{len(kept) - 1}\x00"
+
+
+def _restore(text: str, kept: list[str]) -> str:
+    """The text with each placeholder `_keep` made put back."""
+    return KEPT.sub(lambda m: kept[int(m[1])] if int(m[1]) < len(kept) else m[0], text)
+
+
+def _wiki_inline(text: str) -> str:
+    """One line of Markdown in wiki markup: code, links and bold converted, and the rest escaped so it shows as
+    written."""
+    kept: list[str] = []
+
+    def convert(m: re.Match) -> str:
+        if m["ticks"]:
+            code = m["code"]
+            # Markdown pads code that starts or ends with a backtick with one space on each side.
+            if len(m["ticks"]) > 1 and len(code) > 2 and code[0] == code[-1] == " " and code.strip():
+                code = code[1:-1]
+            return _keep(kept, "{{" + code + "}}")
+        if m["url"]:
+            return _keep(kept, f"[{_wiki_inline(m['text'])}|{m['url']}]")
+        return _keep(kept, m["bare"])
+
+    text = MD_INLINE.sub(convert, text)
+    # Bold's own stars are kept apart from the stars escaped in its words.
+    text = MD_BOLD.sub(lambda m: "\x01" + m[1].replace("*", "\\*") + "\x01", text)
+    text = WIKI_ALWAYS.sub(r"\\\g<0>", text)
+    text = WIKI_DASHES.sub(lambda m: "\\-" * len(m[0]), text)
+    text = WIKI_OPENER.sub(r"\\\g<0>", text)
+    return _restore(text.replace("\x01", "*"), kept)
+
+
+def wiki(text: str) -> str:
+    """Muxxy's Markdown in Jira's wiki markup, for a description or a comment, so people see it as written:
+    headings, lists, code, bold and links converted, and text that wiki markup would read as formatting escaped.
+    `markdown` reads it back as the same Markdown."""
+    out: list[str] = []
+    fence = ""
+    stack: list[tuple[int, str]] = []
+    for line in text.split("\n"):
+        if fence:
+            closing = MD_FENCE.match(line)
+            if closing and not closing["lang"] and closing["fence"].startswith(fence):
+                fence = ""
+                out.append("{code}")
+            else:
+                out.append(line)
+            continue
+        opening, heading, item = MD_FENCE.match(line), MD_HEADING.match(line), MD_ITEM.match(line)
+        if opening:
+            fence, stack = opening["fence"], []
+            out.append(f"{{code:{opening['lang']}}}" if opening["lang"] else "{code}")
+        elif heading:
+            stack = []
+            out.append(f"h{len(heading[1])}. {_wiki_inline(heading[2])}")
+        elif item:
+            indent = len(item["indent"].expandtabs(4))
+            kind = "#" if item["mark"][0].isdigit() else "*"
+            while stack and stack[-1][0] > indent:
+                stack.pop()
+            if stack and stack[-1][0] == indent:
+                stack[-1] = (indent, kind)
+            else:
+                stack.append((indent, kind))
+            out.append(f"{''.join(k for _, k in stack)} {_wiki_inline(item['text'])}")
+        else:
+            if line.strip() and not line[0].isspace():
+                stack = []
+            out.append(_wiki_inline(line))
+    if fence:
+        # A fence Markdown leaves open is closed at the end of its last line, where `markdown` knows it was open.
+        out[max(i for i, line in enumerate(out) if line)] += "{code}"
+    return "\n".join(out)
+
+
+def _in_markdown(text: str) -> bool:
+    """Whether a description is in Markdown, as Muxxy wrote before it wrote wiki markup: it has a line or a span
+    `wiki` never writes. A `##` heading that starts a block is one; a `##` list item follows its parent. In a
+    description with nothing only wiki markup has, a `#` line with no numbered or nested item beside it is a
+    Markdown heading, such as `# Acceptance checks`, when it starts its block or a `*` item follows it: `wiki`
+    writes one only for a list of one item, and a `*` item after it only for a bullet list that follows a numbered
+    one with no line between."""
+    # Code is left out, and a mark put in its place keeps the text around it apart.
+    plain = re.sub(r"\{\{.+?\}\}", "\x00", WIKI_CODE.sub("\x00", text))
+    if MD_ONLY.search(plain):
+        return True
+    previous = ""
+    for line in plain.split("\n"):
+        if re.match(r"#{2,6}[ \t]+\S", line) and not WIKI_ITEM.match(previous):
+            return True
+        previous = line if line.strip() else previous
+    if WIKI_SIGN.search(text):
+        return False
+    rows = plain.split("\n")
+    filled = [i for i, line in enumerate(rows) if line.strip()]
+    for n, i in enumerate(filled):
+        if not re.match(r"#[ \t]+\S", rows[i]):
+            continue
+        near = [rows[filled[k]] for k in (n - 1, n + 1) if 0 <= k < len(filled)]
+        if any(WIKI_NEAR_ITEM.match(line) for line in near):
+            continue
+        bullet = n + 1 < len(filled) and re.match(r"\*[ \t]", rows[filled[n + 1]])
+        if not (i and rows[i - 1].strip()) or bullet:
+            return True
+    return False
+
+
+def _code_span(code: str) -> str:
+    """Inline code in Markdown, fenced by more backticks than it holds."""
+    if "`" not in code:
+        return f"`{code}`"
+    ticks = "`" * (max(len(run) for run in re.findall("`+", code)) + 1)
+    return f"{ticks} {code} {ticks}"
+
+
+def _md_inline(text: str, kept: list[str]) -> str:
+    """One line of wiki markup in Markdown: code, links and bold converted, and wiki()'s escapes taken out."""
+
+    def convert(m: re.Match) -> str:
+        if m["code"] is not None:
+            return _keep(kept, _code_span(m["code"]))
+        return _keep(kept, f"[{_restore(_md_inline(m['text'], kept), kept)}]({m['url']})")
+
+    text = WIKI_INLINE.sub(convert, text)
+    text = WIKI_BOLD.sub(r"**\1**", text)
+    return WIKI_ESCAPE.sub(lambda m: m[0] if m[1] == "\\" else m[1], text)
+
+
+def _from_wiki(text: str) -> str:
+    """A description in wiki markup as Markdown: what `wiki` writes, and Jira's own headings and code."""
+    kept: list[str] = []
+
+    def block(m: re.Match) -> str:
+        lang = m[2] if m[2] and re.fullmatch(r"[\w+#.-]+", m[2]) else ""
+        # The closing tag `wiki` adds to a fence Markdown left open: on the last line, with only blank lines after.
+        opened = (not m[3] or m[3].startswith("\n") and not m[3].endswith("\n")) and not m.string[m.end() :].strip("\n")
+        return _keep(kept, f"```{lang}{m[3]}{'```' if m[4] and not opened else ''}")
+
+    out: list[str] = []
+    # Each list level's kind and the number its last item had.
+    levels: list[tuple[str, int]] = []
+    for line in WIKI_CODE.sub(block, text).split("\n"):
+        heading, item = WIKI_HEADING.match(line), WIKI_ITEM.match(line)
+        if heading:
+            levels = []
+            line = f"{'#' * int(heading[1])} {_md_inline(heading[2], kept)}"
+        elif item:
+            depth, kind = len(item[1]), item[1][-1]
+            same = len(levels) >= depth and levels[depth - 1][0] == kind
+            number = levels[depth - 1][1] + 1 if same else 1
+            levels = levels[: depth - 1] + [(k, 1) for k in item[1][len(levels) : depth - 1]] + [(kind, number)]
+            # A nested item is indented to its parent's text.
+            indent = sum(2 if k == "*" else len(str(n)) + 2 for k, n in levels[:-1])
+            mark = "-" if kind == "*" else f"{number}."
+            line = f"{' ' * indent}{mark} {_md_inline(item[2], kept)}"
+        else:
+            if line.strip() and not line[0].isspace():
+                levels = []
+            line = _md_inline(line, kept)
+        out.append(line)
+    return _restore("\n".join(out), kept)
+
+
 def markdown(text: str) -> str:
-    """A Jira description as the planner reads issue bodies: headings as `#` lines, code in backticks."""
-    text = re.sub(r"^h([1-6])\.\s+", lambda m: "#" * int(m[1]) + " ", text or "", flags=re.MULTILINE)
+    """A Jira description as the planner reads issue bodies, in Markdown: what `wiki` wrote reads back as it was
+    before. A description Muxxy wrote in Markdown, before it wrote wiki markup, reads as it always did: its
+    `h2.` headings as `##` lines and its `{{code}}` in backticks, the rest left alone."""
+    text = text or ""
+    if not _in_markdown(text):
+        return _from_wiki(text)
+    text = re.sub(r"^h([1-6])\.\s+", lambda m: "#" * int(m[1]) + " ", text, flags=re.MULTILINE)
     text = re.sub(r"\{\{(.+?)\}\}", r"`\1`", text)
     return re.sub(r"\{(?:code|noformat)(?::[^}]*)?\}", "```", text)
 
@@ -612,7 +833,7 @@ class JiraTracker:
         fields = {
             "project": {"key": self._project()},
             "summary": title,
-            "description": f"{body.rstrip()}\n\nRepo: {repo}\n" if several else body,
+            "description": f"{wiki(body).rstrip()}\n\nRepo: {repo}\n" if several else wiki(body),
             "issuetype": {"name": kind},
             "labels": list(dict.fromkeys([*labels, self.label()])),
         }
@@ -658,7 +879,7 @@ class JiraTracker:
         fields = {
             "project": {"key": self._project()},
             "summary": title,
-            "description": body,
+            "description": wiki(body),
             "issuetype": {"name": kind},
             "labels": list(dict.fromkeys([*labels, self.label()])),
         }
@@ -681,14 +902,15 @@ class JiraTracker:
         outbound.require(body, "a comment on an issue", outbound.JIRA)
         key = parse_ref(ref)
         await self.mark(ref)
-        made = await self._call("POST", f"/issue/{key}/comment", json={"body": body})
+        made = await self._call("POST", f"/issue/{key}/comment", json={"body": wiki(body)})
         return f"{self._site().site}/browse/{key}?focusedCommentId={made['id']}" if made.get("id") else ""
 
     async def add_section(self, ref: str, heading: str, text: str) -> None:
         """Adds an `h2.` section to the end of the issue's description, keeping what the description says. The
-        description is read as Jira holds it, in wiki markup, so the earlier text is written back unchanged. A
-        description whose headings, read back as Markdown, have the heading already is refused before anything
-        is written."""
+        description is read as Jira holds it, in wiki markup, so the earlier text is written back unchanged. The
+        text goes in wiki markup, or in Markdown when Muxxy wrote the description in Markdown before, so the
+        description stays in one markup. A description whose headings, read back as Markdown, have the heading
+        already is refused before anything is written."""
         outbound.require(heading, "a section's heading", outbound.JIRA, title=True)
         outbound.require(text, "a section of an issue's description", outbound.JIRA)
         key = parse_ref(ref)
@@ -696,7 +918,7 @@ class JiraTracker:
         earlier = (now.get("fields") or {}).get("description") or ""
         # Its headings as the planner reads them (`h2.` as `##`); a heading it has already is refused.
         check_section(ref, markdown(earlier), heading)
-        description = with_section(earlier, heading, text, mark="h2.")
+        description = with_section(earlier, heading, text if _in_markdown(earlier) else wiki(text), mark="h2.")
         await self.mark(ref)
         await self._call("PUT", f"/issue/{key}", json={"fields": {"description": description}})
         # What was read before holds the old description.

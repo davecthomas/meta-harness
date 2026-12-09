@@ -3796,5 +3796,25 @@
       "machine_type"
     ],
     "additionalProperties": true
+  },
+  "goal_watch_set v1": {
+    "type": "object",
+    "properties": {
+      "goal_id": {
+        "type": "string"
+      },
+      "on": {
+        "type": "boolean"
+      },
+      "by": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "goal_id",
+      "on",
+      "by"
+    ],
+    "additionalProperties": true
   }
 }
