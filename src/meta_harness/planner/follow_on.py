@@ -11,7 +11,7 @@ builds on that work and does not repeat it.
 from typing import Any
 
 from meta_harness import db, prompts
-from meta_harness.planner import store
+from meta_harness.planner import progress, store
 
 # How much of the earlier goal's statement the planning run is given.
 STATEMENT_CHARS = 1500
@@ -19,15 +19,26 @@ STATEMENT_CHARS = 1500
 MAX_PULL_REQUESTS = 30
 
 
-def merged(tasks: Any, goal_id: str) -> list[str]:
-    """The pull requests the goal's tasks merged. The Task API closes a task only when its pull request merges."""
-    found = [t["pr_url"] for t in tasks.list(None, goal_id, None) if t.get("pr_url") and t.get("status") == "closed"]
-    return list(dict.fromkeys(found))[:MAX_PULL_REQUESTS]
+def merged(tasks: Any, events: Any, goal_id: str) -> list[str]:
+    """The pull requests the goal's tasks merged, by the same per-task state the goal's issues show
+    (progress.pull_request_view), so the record and the console agree."""
+    found = tasks.list(None, goal_id, None)
+    ids = [t["id"] for t in found]
+    recorded = progress.pull_request_events(events, ids) if ids else []
+    by_task: dict[str, list[dict]] = {}
+    for event in recorded:
+        by_task.setdefault(event.get("task_id") or "", []).append(event)
+    urls = []
+    for task in found:
+        view = progress.pull_request_view(task, by_task.get(task["id"], []))
+        if view["pr_url"] and view["pr_state"] == "merged":
+            urls.append(view["pr_url"])
+    return list(dict.fromkeys(urls))[:MAX_PULL_REQUESTS]
 
 
-def record(goal: dict, tasks: Any) -> str:
+def record(goal: dict, tasks: Any, events: Any) -> str:
     """The earlier goal's record: how it ended, and the pull requests it merged."""
-    urls = merged(tasks, goal["id"])
+    urls = merged(tasks, events, goal["id"])
     lines = [f"Outcome: the goal is {goal['status']}."]
     lines.append("Merged pull requests:" if urls else "It merged no pull requests.")
     lines.extend(f"- {url}" for url in urls)
@@ -40,7 +51,7 @@ def record_link(goal_id: str, from_goal: str) -> None:
         conn.execute("UPDATE planner.goal SET from_goal = %s WHERE id = %s", (from_goal, goal_id))
 
 
-def block(goal: dict, tasks: Any) -> prompts.Prompt | None:
+def block(goal: dict, tasks: Any, events: Any) -> prompts.Prompt | None:
     """The planning prompt's part about the goal this one continues, or None when it continues none or the
     earlier goal can no longer be read."""
     with db.session(autocommit=True) as conn:
@@ -55,5 +66,5 @@ def block(goal: dict, tasks: Any) -> prompts.Prompt | None:
         "plan-goal-continues",
         title=earlier.get("title") or earlier["statement"][:80],
         statement=earlier["statement"][:STATEMENT_CHARS],
-        record=record(earlier, tasks),
+        record=record(earlier, tasks, events),
     )

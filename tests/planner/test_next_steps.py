@@ -239,9 +239,11 @@ def test_a_follow_on_goal_names_the_goal_it_continues_and_its_planning_reads_tha
         "id": "t-merged",
         "external_ref": "m",
         "goal_id": goal["id"],
-        "status": "closed",
+        # Canceled, then merged by hand: the pull request's events say it merged, as the goal's issues do.
+        "status": "canceled",
         "pr_url": "https://github.com/o/r/pull/7",
     }
+    events.emit("pull_request_merged", {"pr_url": "https://github.com/o/r/pull/7"}, task_id="t-merged")
     tasks.tasks["t-open"] = {
         "id": "t-open",
         "external_ref": "o",

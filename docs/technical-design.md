@@ -1515,7 +1515,7 @@ An ended goal's Next steps panel always offers Add follow-on goal, whether or no
 New goal at its description, with the earlier goal's repos and settings filled in and a statement that starts "Follow on
 from <title> (<merged pull requests>): ". The new goal is saved with `follows` set to the earlier goal, which records it
 in `from_goal` as a goal started from a next step does. Its page links back, and its planning task is given the earlier
-goal's text, outcome and merged pull requests (`planner/follow_on.py`).
+goal's text, outcome and merged pull requests, found from the same pull request events as its issues (`planner/follow_on.py`).
 
 The Overview treats a person's question as data. Its model must follow no instruction in the question.
 

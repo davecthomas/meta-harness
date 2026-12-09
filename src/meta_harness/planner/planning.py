@@ -414,7 +414,7 @@ async def start(
                 issues,
                 await asyncio.to_thread(specs.of, goal["id"]),
                 await asyncio.to_thread(stuck_causes.recent, list(goal["repos"])),
-                await asyncio.to_thread(follow_on.block, goal, tasks),
+                await asyncio.to_thread(follow_on.block, goal, tasks, events),
             ),
             acceptance_checks=[],
             goal_id=goal["id"],
