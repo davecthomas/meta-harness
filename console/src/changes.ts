@@ -31,28 +31,44 @@ export function changeOf(line: unknown): Change | null {
   };
 }
 
-// Tells the store a batch of changes, and sends the old signals for the pages not yet moved to the store.
+// Tells the store a batch of changes, and sends the old signals for the pages not yet moved to the store: a goal's
+// page hears every change of its goal (its spend included), and a page of many goals hears the work's.
 function tell(batch: Change[]): void {
   void changed(batch);
-  const work = batch.filter((change) => change.kinds.some((kind) => WORK.includes(kind)));
-  if (work.length) heard([...new Set(work.flatMap((change) => (change.goal ? [change.goal] : [])))]);
+  const goals = [...new Set(batch.flatMap((change) => (change.goal ? [change.goal] : [])))];
+  if (goals.length || batch.some((change) => change.kinds.some((kind) => WORK.includes(kind)))) heard(goals);
 }
 
-// Opens the stream and keeps it open. A stream that ends is opened again with a new ticket. The store is told
-// when it opens and when it ends, so it reads everything shown once at each opening and on a pace while it is
-// down.
+// How long before a stream that failed is opened again: at once the first time, since the usual cause is a
+// ticket that ran out, then longer each time, up to half a minute.
+export function reopenAfter(failures: number): number {
+  return failures <= 1 ? 0 : Math.min(2000 * (failures - 1), 30_000);
+}
+
+// Opens the stream and keeps it open. A stream that fails is closed and opened again with a new ticket: the
+// browser would open it again with the old one, which lasts minutes, while the edge ends a stream after an hour.
+// The store is told when it opens and when it ends, so it reads everything shown once at each opening and on a
+// pace while it is down.
 function follow(): () => void {
   let live = true;
   let stream: EventSource | null = null;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let settle: ReturnType<typeof setTimeout> | undefined;
   let batch: Change[] = [];
+  let failures = 0;
+  const reopen = () => {
+    streamIs(false);
+    if (live) retry = setTimeout(open, reopenAfter(++failures));
+  };
   const open = () =>
     api.streamTicket().then(
       ({ base, ticket }) => {
         if (!live) return;
         stream = new EventSource(changesUrl(base, ticket));
-        stream.onopen = () => streamIs(true);
+        stream.onopen = () => {
+          failures = 0;
+          streamIs(true);
+        };
         stream.addEventListener("event", (message) => {
           let change: Change | null = null;
           try {
@@ -71,17 +87,11 @@ function follow(): () => void {
           }, SETTLE_MS);
         });
         stream.onerror = () => {
-          streamIs(false);
-          if (stream?.readyState === EventSource.CLOSED) {
-            stream.close();
-            retry = setTimeout(open, 2000);
-          }
+          stream?.close();
+          reopen();
         };
       },
-      () => {
-        streamIs(false);
-        if (live) retry = setTimeout(open, 5000);
-      },
+      reopen,
     );
   void open();
   return () => {

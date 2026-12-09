@@ -418,8 +418,9 @@ export interface UnstickLeft { task_id: string; name: string; why: string }
 export interface UnstickPlan { moves: UnstickMove[]; left: UnstickLeft[] }
 export interface UnstickResult { done: UnstickMove[]; failed: (UnstickMove & { why: string })[]; left: UnstickLeft[] }
 
-// What changes a goal's row: its own record, where its tasks and its plan stand, and what it has spent.
-const GOAL_ROW: Kind[] = ["goal", "task", "plan", "spend"];
+// What changes a goal's row: its own record, where its tasks, issues and plan stand, and what it has spent. Its
+// standing counts the issues the planner refused.
+const GOAL_ROW: Kind[] = ["goal", "task", "issue", "plan", "spend"];
 // How many open goals the one read of them holds.
 const OPEN_MOST = 200;
 
@@ -436,7 +437,7 @@ export const goalsApi = {
     ),
   // The goals that have not ended: one read for every part that shows them, each picking its own.
   openGoals: (): Read<Page<Goal>> => goalsApi.goals(OPEN_STATUSES, 0, OPEN_MOST),
-  goal: (id: string) => read<Goal & { issues: IssueLink[] }>(`/v1/goals/${id}`, { on: [...GOAL_ROW, "issue"], goal: id, row: "goal" }),
+  goal: (id: string) => read<Goal & { issues: IssueLink[] }>(`/v1/goals/${id}`, { on: GOAL_ROW, goal: id, row: "goal" }),
   // The system's parallel limit, which a goal inherits and may lower.
   limits: () => read<{ max_parallel: number | null; max_sandboxes: number | null; track_new_tasks?: boolean }>("/v1/limits", { on: ["config"] }),
   createGoal: (body: Record<string, unknown>) => call<Goal>("/v1/goals", { method: "POST", body: JSON.stringify(body) }),

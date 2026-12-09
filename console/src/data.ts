@@ -43,6 +43,8 @@ interface Kept {
   timer: ReturnType<typeof setInterval> | undefined;
   // The read that follows a failed one.
   again: ReturnType<typeof setTimeout> | undefined;
+  // When a send's answer was put in: a read that began before it holds an older state, and is not shown.
+  putAt?: number;
   every: number;
   // The pace each part showing this asked for. The fastest is the one kept.
   paces: Map<string, number>;
@@ -65,9 +67,19 @@ export function rowsAre(kind: RowKind, described: (id: string) => Read<any>): vo
   alone[kind] = described;
 }
 
+// How many reads the store keeps. Past it, the oldest that no part shows and no read is under way for go: a
+// tab left open for days would otherwise keep every task it ever read alone.
+const MOST_KEPT = 400;
+
 function entry(described: Read<any>): Kept {
   let found = kept.get(described.path);
   if (!found) {
+    if (kept.size >= MOST_KEPT) {
+      for (const [path, old] of kept) {
+        if (kept.size < MOST_KEPT * 0.8) break;
+        if (!old.watching.size && !old.reading) drop(path, old);
+      }
+    }
     found = { read: described, shown: NOTHING, watching: new Set(), reading: null, next: null, fresh: false, timer: undefined, again: undefined, every: 0, paces: new Map(), subscribe: undefined };
     kept.set(described.path, found);
   }
@@ -128,6 +140,12 @@ function arrived(kind: RowKind, row: Row, at: number, from: Kept | null, told: S
 // What `found` now shows: `data`, from a read that began at `at` or an answer put in then. A row the store
 // holds from a later read stays as it is, and every row this brings goes to the other reads holding it.
 function land(found: Kept, data: unknown, at: number): void {
+  if (found.putAt !== undefined && at < found.putAt) {
+    // A send's answer, put in after this read left, is newer than what it brings.
+    found.shown = { ...found.shown, loading: false, refreshing: false };
+    for (const tell of found.watching) tell();
+    return;
+  }
   const about = found.read.about as About<any>;
   const told = new Set<Kept>([found]);
   const lacking = new Set<Kept>();
@@ -192,6 +210,8 @@ function read(found: Kept, changed = false): Promise<void> {
         if (found.watching.size && (!hidden() || found.read.about.always)) void read(found);
       }, READ_AGAIN_MS);
       for (const tell of found.watching) tell();
+      // A row read alone for the lists that hold it: those lists, which parts show, are read whole instead.
+      if (!found.watching.size) for (const list of holding(found)) void read(list, true);
     })
     .finally(() => {
       found.reading = null;
@@ -199,12 +219,26 @@ function read(found: Kept, changed = false): Promise<void> {
   return found.reading;
 }
 
+// The lists that parts show and that hold the row a read alone is for.
+function holding(found: Kept): Kept[] {
+  const kind = found.read.about.row;
+  const one = kind && alone[kind];
+  if (!one) return [];
+  return [...kept.values()].filter((list) => {
+    const about = list.read.about;
+    if (about.rows?.kind !== kind || !list.watching.size || list.shown.data === null) return false;
+    return about.rows.of(list.shown.data).some((row) => one(row.id).path === found.read.path);
+  });
+}
+
 // Whether a change touches a read: the read is `on` one of the change's kinds, and they name the same goal or
 // task, or one of them names none. "read": read it again. A set of ids: the read is a list of rows and the
 // change names one of them, so that row is read alone and the list is left as it is. The row's arrival then
 // moves it into or out of each list (`arrived`). A row that changes because another did has an event of its
 // own: the scheduler records `task_held` for each task whose hold changes.
-function touches(about: About<any>, changes: readonly Change[]): "read" | Set<string> | null {
+// first: the read has no answer yet. A list on its first read may have left before the change, and a row read
+// alone would not put a row the list lacks into it, so the list is read again whole.
+function touches(about: About<any>, changes: readonly Change[], first = false): "read" | Set<string> | null {
   let ids: Set<string> | null = null;
   for (const change of changes) {
     if (about.goal && change.goal && about.goal !== change.goal) continue;
@@ -212,7 +246,7 @@ function touches(about: About<any>, changes: readonly Change[]): "read" | Set<st
     if (!change.kinds.some((kind) => about.on.includes(kind))) continue;
     const kind = about.rows?.kind;
     const id = kind === "task" ? change.task : kind === "goal" ? change.goal : null;
-    if (!kind || !id || !alone[kind] || !about.rows?.holds) return "read";
+    if (!kind || !id || !alone[kind] || !about.rows?.holds || first) return "read";
     (ids ??= new Set()).add(id);
   }
   return ids;
@@ -234,7 +268,7 @@ export function changed(what: Change | readonly Change[]): Promise<void> {
   const reads: Promise<void>[] = [];
   const single = new Map<string, Read<any>>();
   for (const [path, found] of [...kept]) {
-    const how = touches(found.read.about, changes);
+    const how = touches(found.read.about, changes, found.shown.data === null);
     if (!how) continue;
     if (!found.watching.size) drop(path, found);
     else if (away && !found.read.about.always) continue;
@@ -255,7 +289,9 @@ export function readNow<T>(described: Read<T>): Promise<void> {
 // no second read follows it.
 export function put<T>(described: Read<T>, data: T): void {
   const found = kept.get(described.path);
-  if (found) land(found, data, ++began);
+  if (!found) return;
+  found.putAt = ++began;
+  land(found, data, found.putAt);
 }
 
 // Shows a row that came in a send's answer, in every read that holds it.
