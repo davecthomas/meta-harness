@@ -1,5 +1,5 @@
 import { call, query } from "../../client";
-import type { MhEvent, Page, Task } from "../../api";
+import type { MhEvent, Page, Task, TaskStage } from "../../api";
 import type { Served } from "../../said";
 
 // One review round on a task's pull request, from GET /v1/tasks/{id}/reviews.
@@ -145,13 +145,14 @@ export const tasksApi = {
     // pr: true for tasks with a pull request, false for tasks without one.
     // waiting: true for tasks waiting on an operator (held for budget).
     // hasIt: only the tasks the supervisor found this owner to have, longest in their situation first.
-    params: { statuses?: string[]; goalId?: string; pr?: boolean; waiting?: boolean; hasIt?: "operator" | "supervisor" | "workflow" | "scheduler" | "planner" | "outside" },
+    // stages: only tasks in these stages (shown.py), as the Board's columns and the Tasks page's tabs read them.
+    params: { statuses?: string[]; stages?: TaskStage[]; goalId?: string; pr?: boolean; waiting?: boolean; hasIt?: "operator" | "supervisor" | "workflow" | "scheduler" | "planner" | "outside" },
     offset: number,
     limit: number,
   ): Promise<Page<Task>> => {
     const pr = params.pr === undefined ? undefined : String(params.pr);
     const r = await call<{ tasks: Task[]; total: number }>(
-      "/v1/tasks" + query({ status: params.statuses?.join(","), goal_id: params.goalId, pr, waiting: params.waiting === undefined ? undefined : String(params.waiting), has_it: params.hasIt, offset, limit }),
+      "/v1/tasks" + query({ status: params.statuses?.join(","), stage: params.stages?.join(","), goal_id: params.goalId, pr, waiting: params.waiting === undefined ? undefined : String(params.waiting), has_it: params.hasIt, offset, limit }),
     );
     return { items: r.tasks, total: r.total };
   },

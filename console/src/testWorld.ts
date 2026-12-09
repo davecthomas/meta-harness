@@ -23,7 +23,7 @@ const SYSTEM = "actions";
 
 export const ROUTES = FEATURES.flatMap((f) => f.routes).map((r) => r.path);
 // More views of those routes: the tabs and filters that list the same work another way.
-export const VIEWS = ["/tasks?show=ready", "/tasks?show=ended", "/tasks?show=all", "/tasks?show=all&view=tiles", "/tasks/t-2", "/tasks/t-2?tab=checks", "/goals?show=all", "/repos?tab=activity"];
+export const VIEWS = ["/tasks?show=review", "/tasks?show=ended", "/tasks?show=all", "/tasks?show=all&view=tiles", "/tasks/t-2", "/tasks/t-2?tab=checks", "/goals?show=all", "/repos?tab=activity"];
 // A route with a parameter is drawn for the fixture it names.
 const PARAMS: Record<string, string> = { goalId: "g-1", taskId: "t-1", slug: "stuck-tasks", page: "users" };
 export const at = (path: string) => path.replace(/:(\w+)/g, (_, name: string) => PARAMS[name] ?? `missing-${name}`);

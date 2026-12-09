@@ -22,6 +22,7 @@ from typing import Any
 
 import httpx
 
+from meta_harness import shown
 from meta_harness import outbound
 from meta_harness import charter
 from meta_harness import prompts
@@ -183,13 +184,6 @@ def replaced_done(link: dict, by_ref: dict[str, dict]) -> bool:
     return is_replaced(link) and all((by_ref.get(p) or {}).get("state") == "closed" for p in link["split_into"])
 
 
-# A part's task statuses while its work is under way: a run going, or a pull request waiting. A part in one of
-# these keeps its split from being undone, since taking it back would throw that work away.
-PART_AT_WORK = ("running", "taken_over", "ready", "review_unresolved")
-# A part's task statuses that have not ended: one queued or blocked with a pull request has work done too.
-PART_LIVE = ("queued", "blocked", *PART_AT_WORK)
-
-
 def part_stands(part: dict) -> str:
     """How one part of a split issue stands for an undo of the split, from its row as the Board has it (task_status,
     pr_url, state, replaced): done (its work is finished and stays), at_work (its run or pull request is under
@@ -200,8 +194,12 @@ def part_stands(part: dict) -> str:
 
     if board.finished(part):
         return "done"
+    # Its run is going or it is in review, or it has a pull request with work in it: taking it back would throw
+    # that work away.
     status = part.get("task_status") or ""
-    if status in PART_AT_WORK or (status in PART_LIVE and part.get("pr_url")):
+    if board.row_stage(part) in (shown.RUNNING, shown.REVIEW) or (
+        status and status not in shown.OVER and part.get("pr_url")
+    ):
         return "at_work"
     if part.get("replaced") and part.get("state") != "closed":
         return "split"
