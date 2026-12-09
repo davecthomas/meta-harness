@@ -4,6 +4,7 @@
     GET  /v1/costs/harnesses  the same work's cost on other coding harnesses (admins, compare.py)
     POST /v1/costs/harvest    harvest every source now (admins)
     POST /v1/costs/sizes      record a change of the VM's size from before the planner recorded it (admins)
+    GET  /v1/costs/scale      each machine type's run slots and cost, for the Scale and cost page (admins, scale.py)
 
 Each answer with days carries `marks`: the changes of the VM's size in them, for the charts' lines (machine.py).
 
@@ -39,7 +40,7 @@ from fastapi import Depends, FastAPI, Query
 from pydantic import BaseModel
 
 from meta_harness import db, fallback
-from meta_harness.costs import cloud_source, compare, machine, model_source, run_usage, series, store
+from meta_harness.costs import cloud_source, compare, machine, model_source, run_usage, scale, series, store
 from meta_harness.work import Work
 from meta_harness import environment
 
@@ -248,6 +249,20 @@ def register(
 
     warned: dict[str, tuple[str, float]] = {}
     compare.register(app, admin, lambda: bool(environment.MH_BILLING_EXPORT_TABLE().strip()))
+
+    def delivered(first: date, last: date) -> int | None:
+        """The tasks with costs from first to last whose pull request merged; None when the tasks' outcomes
+        cannot be read."""
+        try:
+            known = facts()
+        except Exception as err:  # noqa: BLE001 - without them the cost per task is left out, and the rest stands
+            log.warning("could not read the tasks' outcomes: %s", err, extra={"problem": "outside"})
+            return None
+        with Work.for_deployment("an admin's model of each machine size").run(), db.session(autocommit=True) as conn:
+            in_view = store.tasks(conn, first, last, {})
+        return sum(1 for task_id in in_view if (known.get(task_id) or {}).get("outcome") == "merged")
+
+    scale.register(app, admin, delivered)
 
     def harvest_now(force: bool = False) -> dict[str, Any]:
         return harvest_all(events, tasks, goal, warned, force=force)

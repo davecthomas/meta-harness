@@ -81,6 +81,7 @@ def test_every_kind_is_seeded_from_its_file_on_first_read(client):
         "task_policy",
         "system_health",
         "other_harnesses",
+        "machine_prices",
     ]
     assert all(k["version"] == 1 and k["edited_by"] == "seed" for k in listed)
     assert client.get("/v1/config/tiers").json()["document"] == TIERS

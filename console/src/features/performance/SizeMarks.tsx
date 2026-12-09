@@ -2,7 +2,8 @@ import { when } from "../../components/ui";
 import type { SizeMark } from "./api";
 
 // A line on a cost chart at each change of the VM's size (GET /v1/costs `marks`, costs/machine.py), labeled at
-// the top with the new size and, on hover or focus, the change. Both the Cost per day chart and the running total
+// the top with the new size and, on hover or focus, the change. The labels sit in rows above the lines, so no line
+// runs through another mark's label. Both the Cost per day chart and the running total
 // beside other harnesses draw them, so a jump in cost can be read against the size that caused it.
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -65,6 +66,7 @@ export function SizeMarks({
     rowEnds[row] = from + wide;
     return { ...m, flip, row };
   });
+  const lineTop = top + rowEnds.length * ROW_PX + 2;
   return (
     <g data-testid="size-marks">
       {labeled.map(({ mark, at, text, flip, row }) => {
@@ -72,7 +74,7 @@ export function SizeMarks({
         return (
           <g key={mark.at} data-mark={mark.machine_type} tabIndex={0} aria-label={said} style={{ outline: "none" }}>
             <title>{said}</title>
-            <line x1={at} x2={at} y1={top} y2={bottom} stroke="var(--mantine-color-text)" strokeWidth={2} />
+            <line x1={at} x2={at} y1={lineTop} y2={bottom} stroke="var(--mantine-color-text)" strokeWidth={2} />
             <text
               x={flip ? at - 4 : at + 4}
               y={top + 10 + row * ROW_PX}
@@ -86,7 +88,7 @@ export function SizeMarks({
               {text}
             </text>
             {/* Wider than the line, so it is easy to point at. */}
-            <line x1={at} x2={at} y1={top} y2={bottom} stroke="transparent" strokeWidth={14} />
+            <line x1={at} x2={at} y1={lineTop} y2={bottom} stroke="transparent" strokeWidth={14} />
           </g>
         );
       })}
