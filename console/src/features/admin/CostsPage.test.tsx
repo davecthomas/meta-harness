@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
@@ -159,7 +159,13 @@ test("the Google Cloud page links to the console and shows no costs", async () =
   expect(screen.queryByTestId("cost-stats")).toBeNull();
 });
 
+// The comparison starts folded: a test of what it shows starts from a person who opened it before.
+function openCompare() {
+  window.localStorage.setItem("mh:fold:/sysadmin/costs:costs-harnesses", "open");
+}
+
 test("under All, the Costs page says how much more the same work costs on each other coding harness, to the last day of the cloud bill", async () => {
+  openCompare();
   show(() => ALL, "/sysadmin/costs?category=all");
   const stats = await screen.findByTestId("harness-stats");
   expect([...stats.children].map((tile) => tile.textContent)).toEqual([
@@ -177,6 +183,7 @@ test("under All, the Costs page says how much more the same work costs on each o
 });
 
 test("unticking a harness takes it off the chart and its figure away, and the others keep their colors", async () => {
+  openCompare();
   show(() => ALL);
   await screen.findByTestId("harness-chart");
   const gemini = () => screen.getByTestId("harness-chart").querySelector('[data-line="Gemini CLI"]')?.getAttribute("stroke");
@@ -214,6 +221,22 @@ test("every figure on the Costs page says what it means, cost per delivered task
   const stats = await screen.findByTestId("cost-stats");
   expect(stats.textContent).toContain("Cost per delivered task$8.711 task merged");
   for (const tile of stats.children) expect(within(tile as HTMLElement).getAllByRole("button", { name: /^About / })).toHaveLength(1);
+});
+
+test("the comparison is the last section on the page, starts folded, and stays open once opened", async () => {
+  show(() => ALL);
+  const compare = await screen.findByTestId("harness-compare");
+  const sources = await screen.findByTestId("cost-sources");
+  expect(sources.compareDocumentPosition(compare) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const title = within(compare).getByRole("button", { name: "Muxxy against other coding harnesses" });
+  expect(title.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(title);
+  expect(title.getAttribute("aria-expanded")).toBe("true");
+  expect(window.localStorage.getItem("mh:fold:/sysadmin/costs:costs-harnesses")).toBe("open");
+  cleanup();
+  show(() => ALL);
+  const again = await screen.findByTestId("harness-compare");
+  expect(within(again).getByRole("button", { name: "Muxxy against other coding harnesses" }).getAttribute("aria-expanded")).toBe("true");
 });
 
 test("a section folds away under its title, and stays folded the next time the page opens", async () => {
