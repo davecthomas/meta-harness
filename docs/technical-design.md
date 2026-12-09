@@ -1734,6 +1734,11 @@ All runs in a workflow, including reviews and fixes, share the task's limit. Eac
   earlier spending that was subtracted. If it's too little, the task holds again. A hold for the goal's budget checks
   that budget every five minutes, or at once after a resume. After 24 hours without enough budget, the hold ends. Once
   a hold ends without enough budget, that workflow never holds again.
+- **Messages to a run:** `POST /v1/tasks/{id}/messages` takes `next_turn`, `after_stop` and `stop` only while an agent
+  run is in progress: a `run_prompt` with no `attempt_finished` after it for the same run (`tasks/steering.py`). A
+  running task between runs, such as one waiting for checks, a review or a merge, gets a 422 that says what it waits
+  for. `pause`, `resume` and `choose` do not need a run. A message that lands as a run ends is still dropped, with a
+  log line in the workflow.
 
 ### Publishing
 
