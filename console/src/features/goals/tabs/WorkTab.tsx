@@ -1,9 +1,10 @@
 // Created by the meta-harness in run t-0dc1dc0e11de:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import { statusOf, useNeededTasks } from "../../tasks/shownStatus";
+import { useNeededTasks } from "../../tasks/shownStatus";
+import { TaskList } from "../../tasks/TaskList";
 import { withTasks } from "../issueTasks";
 import { type ReactNode, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { Alert, Anchor, Badge, Button, Group, SegmentedControl, Stack, Table, Text } from "@mantine/core";
 import { reloadNeeds, useNeedsYou } from "../../overview/needsYou";
 import { Said } from "../../../components/Said";
@@ -20,8 +21,8 @@ import { RemoveIssue } from "../RemoveIssue";
 import { UndoSplit, UndoSplits } from "../UndoSplit";
 import { SplitNote } from "../SplitNote";
 import { originals } from "../splits";
-import { issueUrl, trackerTitle } from "../../../api";
-import { DataTable, Empty, IssueLink, PrLink, ScrollFold, SectionTitle, StatusBadge, when } from "../../../components/ui";
+import { trackerTitle } from "../../../api";
+import { DataTable, Empty, IssueLink, ScrollFold, SectionTitle, when } from "../../../components/ui";
 import { useInfinite } from "../../../hooks";
 import { useNow } from "../../../clock";
 import type { GoalTabProps } from "./types";
@@ -46,7 +47,6 @@ function ListBox({ count, split, children }: { count: number; split: number; chi
 // The goal's work: what is stuck, failed or set aside, how far it has come, and its issues as a board, graph or table.
 export function WorkTab(props: GoalTabProps) {
   const { goal, tasks, open, status, spend, taskSteps, waiting, states, refreshed, refreshError, reload, showSpend } = props;
-  const navigate = useNavigate();
   const needed = useNeededTasks();
   // Every row with its task, so the board, the graph and the table open the task, not the tracker.
   const progress = useMemo(() => withTasks(props.progress, tasks), [props.progress, tasks]);
@@ -172,68 +172,36 @@ export function WorkTab(props: GoalTabProps) {
           {open && <UndoSplits goalId={goal.id} issues={working} onChanged={() => reload()} />}
         </>
       ) : issues.length ? (
-        <DataTable head={["Task", "Issue state", "Task status", "Pull request", "Waits on", ""]}>
-          {shown.items.map((i) => {
-            const task = i.task_id ? tasks[i.task_id] : undefined;
+        <TaskList
+          needed={needed}
+          columns={{ issueState: true, waitsOn: true }}
+          rows={shown.items.map((i) => {
             const read = byRef.get(i.ref);
-            const to = i.task_id ? `/tasks/${i.task_id}` : null;
-            // The task's title, else the progress read's, else the label queue's, which has it before progress loads.
-            const title = task?.title || read?.title || waiting?.find((w) => w.ref === i.ref)?.title;
-            // A row with a task opens it: a click, Enter, or Ctrl- or Cmd-click for a new tab, as a link does.
-            const open = (newTab: boolean) => {
-              if (!to) return;
-              if (newTab) window.open(to, "_blank", "noopener");
-              else navigate(to);
+            return {
+              key: i.ref,
+              testId: `issue-row-${i.ref}`,
+              task: i.task_id ? tasks[i.task_id] : undefined,
+              // The task's title, else the progress read's, else the label queue's, which has it before progress loads.
+              title: read?.title || waiting?.find((w) => w.ref === i.ref)?.title,
+              issueRef: i.ref,
+              issueState: i.state,
+              shown: read?.shown ?? undefined,
+              refusedReason: i.refused_reason,
+              dependsOn: i.depends_on,
+              wasSplit: !!read?.was_split,
+              note: read && <SplitNote issue={read} from={splitFrom.get(i.ref)} />,
             };
-            const running = task?.status === "running" || task?.status === "taken_over";
-            return (
-              <Table.Tr
-                key={i.ref}
-                data-testid={`issue-row-${i.ref}`}
-                role={to ? "link" : undefined}
-                tabIndex={to ? 0 : undefined}
-                aria-label={to ? `Open task ${task?.title ?? i.task_id}` : undefined}
-                onClick={to ? (e) => open(e.ctrlKey || e.metaKey) : undefined}
-                onKeyDown={to ? (e) => e.key === "Enter" && open(e.ctrlKey || e.metaKey) : undefined}
-                style={{
-                  cursor: to ? "pointer" : "default",
-                  boxShadow: running ? "inset 3px 0 0 var(--mantine-color-teal-6)" : undefined,
-                }}
-              >
-                <Table.Td maw={420}>
-                  {title ? (
-                    !to && issueUrl(i.ref) ? (
-                      <Anchor href={issueUrl(i.ref)!} target="_blank" fw={500} size="sm" onClick={(e) => e.stopPropagation()}>{title}</Anchor>
-                    ) : (
-                      <Text fw={500} size="sm">{title}</Text>
-                    )
-                  ) : null}
-                  {!i.task_id && !read?.was_split && <Text size="sm" c="dimmed">No task</Text>}
-                  {/* The issue link opens GitHub, not the task. */}
-                  <span role="presentation" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}><IssueLink issueRef={i.ref} /></span>
-                  {read && <SplitNote issue={read} from={splitFrom.get(i.ref)} />}
-                </Table.Td>
-                <Table.Td><Text size="sm">{i.state}</Text></Table.Td>
-                <Table.Td>
-                  {/* A task an outside system holds says that, whatever its own status (components/Outside.tsx). */}
-                  {read?.shown ? <StatusBadge status={read.shown} /> : task ? <StatusBadge status={statusOf(task, needed)} /> : i.refused_reason && <StatusBadge status="refused" />}
-                  {i.refused_reason && <Text size="sm" c="dimmed" mt={4} component="div"><Said raw={i.refused_reason} /></Text>}
-                </Table.Td>
-                <Table.Td onClick={(e) => e.stopPropagation()}>
-                  {task?.pr_url && <PrLink url={task.pr_url} />}
-                </Table.Td>
-                {/* Each issue it waits on, as a link to it in its tracker: it opens there, not the task. */}
-                <Table.Td onClick={(e) => e.stopPropagation()} data-testid="waits-on">
-                  <Stack gap={2}>{i.depends_on.map((d) => <IssueLink key={d} issueRef={d} />)}</Stack>
-                </Table.Td>
-                <Table.Td>
-                  {!goal.ended && read && <UndoSplit goalId={goal.id} issue={read} onChanged={() => reload()} />}
-                  {!goal.ended && <RemoveIssue goalId={goal.id} issueRef={i.ref} effect={byRef.get(i.ref)?.remove_effect} onRemoved={() => reload()} />}
-                </Table.Td>
-              </Table.Tr>
-            );
           })}
-        </DataTable>
+          actions={(row) => {
+            const read = byRef.get(row.key);
+            return (
+              <>
+                {!goal.ended && read && <UndoSplit goalId={goal.id} issue={read} onChanged={() => reload()} />}
+                {!goal.ended && <RemoveIssue goalId={goal.id} issueRef={row.key} effect={read?.remove_effect} onRemoved={() => reload()} />}
+              </>
+            );
+          }}
+        />
       ) : status === "not_started" ? (
         <Empty>No tasks yet. They appear when the goal starts.</Empty>
       ) : goal.status === "planning" ? (
