@@ -438,8 +438,9 @@ export const goalsApi = {
   // Close an issue the goal removed, as won't do, the way its tracker closes one (planner/close_removed.py).
   closeRemovedIssue: (goalId: string, ref: string) =>
     call<{ ref: string; closed: boolean }>(`/v1/goals/${goalId}/issues/${ref.replace("#", "%23")}/close`, { method: "POST" }),
-  // Deletes the person's own canceled goals, and brings them back for Undo (planner/goal_cleanup.py).
-  deleteCanceledGoals: () => call<{ deleted: string[] }>("/v1/goals?status=canceled", { method: "DELETE" }),
+  // Deletes the canceled goals picked, and brings them back for Undo (planner/goal_cleanup.py). left: the reason for each id kept.
+  deleteCanceledGoals: (goalIds: string[]) =>
+    call<{ deleted: string[]; left: Record<string, string> }>("/v1/goals", { method: "DELETE", body: JSON.stringify({ goal_ids: goalIds }) }),
   restoreGoals: (goalIds: string[]) =>
     call<{ restored: string[] }>("/v1/goals/restore", { method: "POST", body: JSON.stringify({ goal_ids: goalIds }) }),
   addIssues: (goalId: string, refs: string[]) =>
