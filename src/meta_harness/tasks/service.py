@@ -469,6 +469,16 @@ def create_app(
             response.status_code = 200
         return task
 
+    @app.post("/v1/tasks/{task_id}/reopen")
+    def reopen(task_id: str, body: TaskIn, who: Caller = Depends(service_only)) -> dict:
+        """Put a closed task back in the queue from its issue's current text, as the planner does when a watched
+        issue is opened again. The task keeps its id and external ref. 409 for a task that is not closed."""
+        within_ceiling(body.max_usd)
+        with app.state.pool.connection() as conn:
+            task, previous = store.reopen(conn, task_id, store.NewTask(**body.model_dump()), who.actor)
+        emit_status(task, previous, who.actor)
+        return task
+
     @app.get("/v1/tasks")
     def find_or_list(
         external_ref: str | None = None,

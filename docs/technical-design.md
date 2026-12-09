@@ -1394,6 +1394,12 @@ spending starts again at zero.** Sweeps also remake canceled tasks of open issue
 stopped a task or its pull request closed unmerged, only a person can retry it, unless another goal takes its issue.
 [Scheduling and supervision](#scheduling-and-supervision) covers failed tasks.
 
+A closed task whose issue is opened again is reopened (`tasks.store.reopen`, `POST /v1/tasks/{id}/reopen`, for
+control-plane services only). Where renew takes a canceled or failed task, reopen takes only a closed one. It sets the
+task's fields from the issue's current text and sends it to `queued` for a new first run. The task keeps its id and
+external ref, so its new pull request closes the issue again. Its earlier runs, events and pull request stay in its
+history. A task in any other status is refused with 409. Spending starts again at zero, as for renew.
+
 ### Following the work
 
 Sweeps cover `active` and `budget_exhausted` goals every `MH_PLANNER_SWEEP_SECONDS` (60).
