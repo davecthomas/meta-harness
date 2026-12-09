@@ -7,6 +7,7 @@ import type { BudgetResume } from "./api";
 import { BudgetEdit, type FieldProps } from "./GoalFields";
 import { InlineEdit, refusal } from "./InlineEdit";
 import { notMoved } from "../../client";
+import { notMovedSend } from "../../action";
 
 // A goal's budget in the console: where the goal stands against it, the two fields that say what it does when
 // it is reached, the alert for a goal past it, and the one-step Resume that raises it.
@@ -134,7 +135,7 @@ export function ResumeBudget(props: {
     try {
       // Unchanged: the planner works the amount out again, and records how. Changed: the operator's amount.
       const own = goal.budget_resume_to === null || goal.budget_resume_to === undefined || Number(to) !== Number(goal.budget_resume_to);
-      const answer = await api.resumeBudget(props.goalId, own ? Number(to) : undefined);
+      const answer = await notMovedSend(api.resumeBudget(props.goalId, own ? Number(to) : undefined));
       setOpened(false);
       props.onResumed?.(answer);
     } catch (err) {
@@ -205,7 +206,7 @@ export function RaiseGoalBudget(props: { goalId: string; onResumed?: (answer: Bu
     try {
       // Unchanged: the planner works the amount out again, and records how. Changed: the operator's amount.
       const own = goal!.budget_resume_to == null || Number(to) !== Number(goal!.budget_resume_to);
-      props.onResumed?.(await api.resumeBudget(props.goalId, own ? Number(to) : undefined));
+      props.onResumed?.(await notMovedSend(api.resumeBudget(props.goalId, own ? Number(to) : undefined)));
     } catch (err) {
       setError(refusal(err));
     } finally {

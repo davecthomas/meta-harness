@@ -8,6 +8,7 @@ import { ErrorAlert, PageHeader, usePageTitle, when } from "../../components/ui"
 import { Refreshing } from "../../components/Refreshing";
 import { StatGrid, StatTile } from "../../components/StatTile";
 import { bucketLabel, usd } from "../performance/CostChart";
+import { notMovedSend } from "../../action";
 
 // Scale and cost: what Muxxy would cost per month and per task on each machine type its VM can run on, and how many
 // runs each holds (GET /v1/costs/scale, costs/scale.py). The slider and the rows pick a size to model, and only
@@ -200,7 +201,7 @@ function RestartBox({ found, size, now }: { found: Scale; size: ScaleSize; now: 
     setBusy(true);
     setFailed(null);
     try {
-      setAnswer(await api.costsRestart(size.machine_type));
+      setAnswer(await notMovedSend(api.costsRestart(size.machine_type)));
       await readNow(api.costsScale());
     } catch (err) {
       setFailed(errorText(err));

@@ -6,6 +6,7 @@ import { errorText } from "../../components/ReadFailed";
 import { IssueLink } from "../../components/ui";
 import { reloadNeeds } from "../overview/needsYou";
 import { goalChanged } from "./goalSync";
+import { notMovedSend } from "../../action";
 
 // Undo split on an open split issue's card, row or Graph line: the issue takes back its parts that are not done and
 // runs as one task (planner/undo_split.py). Whether it is offered, and the confirm's sentence or why it waits, is
@@ -31,7 +32,7 @@ export function UndoSplit({ goalId, issue, onChanged }: { goalId: string; issue:
     setBusy(true);
     setError(null);
     try {
-      const answer = await api.undoSplit(goalId, issue.ref);
+      const answer = await notMovedSend(api.undoSplit(goalId, issue.ref));
       void reloadNeeds();
       goalChanged(goalId);
       if (answer.errors.length) setLeft(answer.errors);

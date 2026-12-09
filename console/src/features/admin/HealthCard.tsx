@@ -3,10 +3,9 @@ import { ActionIcon, Anchor, Box, Button, Code, Group, Loader, Menu, Paper, Sele
 import { IconCheck, IconDots } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
-import { afterFailedChange } from "../../client";
+import type { Send } from "../../client";
 import { ActionButton } from "../../components/ActionButton";
 import { ConfirmButton } from "../../components/ConfirmButton";
-import { errorText } from "../../components/ReadFailed";
 import { Said } from "../../components/Said";
 import { StateLabel, type State } from "../../components/StateLabel";
 import { TaskName } from "../../components/TaskName";
@@ -15,6 +14,8 @@ import type { HealthList, HealthProblem } from "./api";
 import { covered, sentences } from "../../covered";
 import { shortWhen } from "./healthTime";
 import { HealthTrend } from "./HealthTrend";
+import type { Run } from "../../action";
+import { ActionMenu } from "../../components/ActionMenu";
 
 // One problem on the Health page, as a card: where it stands and its buttons on top, what was logged, how often
 // and when, and what it names.
@@ -108,8 +109,8 @@ function Dismiss({ problem, choices, onDone, first }: { problem: HealthProblem; 
         </Stack>
       }
       confirm="Dismiss"
-      onConfirm={async () => {
-        await api.dismissProblem(problem.signature, picked ?? "", reason);
+      onConfirm={async (run) => {
+        await run(api.dismissProblem(problem.signature, picked ?? "", reason));
         await onDone();
       }}
     />
@@ -118,51 +119,45 @@ function Dismiss({ problem, choices, onDone, first }: { problem: HealthProblem; 
 
 // The card's "..." menu: the kind, picked from the planner's kinds. A kind a sysadmin has not chosen is the rules'
 // own, so picking that same kind pins it; a chosen one can be given back to the rules.
-function More({ problem, kinds, onDone, onError }: { problem: HealthProblem; kinds: string[]; onDone: () => Promise<void>; onError: (err: unknown) => void }) {
-  const [busy, setBusy] = useState(false);
-  async function pick(kind: string) {
+function More({ problem, kinds, onDone }: { problem: HealthProblem; kinds: string[]; onDone: () => Promise<void> }) {
+  const pick = (kind: string) => async (run: Run) => {
     if (problem.kind_chosen && kind === problem.kind) return;
-    setBusy(true);
-    try {
-      await api.setProblemKind(problem.signature, kind === RULES ? null : kind);
-      await onDone();
-    } catch (err) {
-      onError(err);
-    } finally {
-      setBusy(false);
-    }
-  }
+    await run(api.setProblemKind(problem.signature, kind === RULES ? null : kind));
+    await onDone();
+  };
   const mark = (on: boolean) => (on ? <IconCheck size={14} /> : <Box w={14} />);
   return (
-    <Menu position="bottom-end" withinPortal>
-      <Menu.Target>
+    <ActionMenu
+      position="bottom-end"
+      withinPortal
+      target={(busy) => (
         <ActionIcon variant="default" size={30} aria-label={`More for the ${problem.service} problem`} title="More" disabled={busy} aria-busy={busy || undefined}>
           {busy ? <Loader size={14} /> : <IconDots size={16} />}
         </ActionIcon>
-      </Menu.Target>
-      <Menu.Dropdown>
-        <Menu.Label>Change kind</Menu.Label>
-        {kinds.map((kind) => (
-          <Menu.Item key={kind} leftSection={mark(problem.kind_chosen && problem.kind === kind)} onClick={() => void pick(kind)}>
-            {kindLabel(kind)}
-          </Menu.Item>
-        ))}
-        {problem.kind_chosen && (
-          <Menu.Item leftSection={mark(false)} onClick={() => void pick(RULES)}>As the rules decide</Menu.Item>
-        )}
-      </Menu.Dropdown>
-    </Menu>
+      )}
+    >
+      {(act) => (
+        <>
+          <Menu.Label>Change kind</Menu.Label>
+          {kinds.map((kind) => (
+            <Menu.Item key={kind} leftSection={mark(problem.kind_chosen && problem.kind === kind)} onClick={() => act(pick(kind))}>
+              {kindLabel(kind)}
+            </Menu.Item>
+          ))}
+          {problem.kind_chosen && (
+            <Menu.Item leftSection={mark(false)} onClick={() => act(pick(RULES))}>As the rules decide</Menu.Item>
+          )}
+        </>
+      )}
+    </ActionMenu>
   );
 }
 
-function Actions({ problem, list, onDone, onError }: { problem: HealthProblem; list: HealthList; onDone: () => Promise<void>; onError: (err: unknown) => void }) {
-  const run = (send: () => Promise<unknown>) => async () => {
-    try {
-      await send();
-      await onDone();
-    } catch (err) {
-      onError(err);
-    }
+function Actions({ problem, list, onDone }: { problem: HealthProblem; list: HealthList; onDone: () => Promise<void> }) {
+  // A press's failure shows beside its button (ActionButton).
+  const settle = (described: () => Send<unknown>) => async (run: Run) => {
+    await run(described());
+    await onDone();
   };
   // The planner's fixed order (health/moves.py), the same on every card: the one it recommends is the filled button.
   // Reading the logs is no move: it sits with the technical details.
@@ -181,14 +176,14 @@ function Actions({ problem, list, onDone, onError }: { problem: HealthProblem; l
         )
       ) : null,
     file_issue: () => (
-      <ActionButton key="file_issue" size="xs" variant={look("file_issue")} doing="Filing…" run={run(() => api.fileProblem(problem.signature))}>File issue</ActionButton>
+      <ActionButton key="file_issue" size="xs" variant={look("file_issue")} doing="Filing…" run={settle(() => api.fileProblem(problem.signature))}>File issue</ActionButton>
     ),
     fix_it: () => (
-      <ActionButton key="fix_it" size="xs" variant={look("fix_it")} doing="Starting…" run={run(() => api.fixProblem(problem.signature))}>{fixLabel}</ActionButton>
+      <ActionButton key="fix_it" size="xs" variant={look("fix_it")} doing="Starting…" run={settle(() => api.fixProblem(problem.signature))}>{fixLabel}</ActionButton>
     ),
     dismiss: () => <Dismiss key="dismiss" problem={problem} choices={list.dismiss_for} onDone={onDone} first={problem.recommended === "dismiss"} />,
     undismiss: () => (
-      <ActionButton key="undismiss" size="xs" variant="default" doing="Undoing…" run={run(() => api.undismissProblem(problem.signature))}>Undo dismissal</ActionButton>
+      <ActionButton key="undismiss" size="xs" variant="default" doing="Undoing…" run={settle(() => api.undismissProblem(problem.signature))}>Undo dismissal</ActionButton>
     ),
   };
   return (
@@ -197,7 +192,7 @@ function Actions({ problem, list, onDone, onError }: { problem: HealthProblem; l
       {problem.fix_off && (
         <Button size="xs" disabled title={problem.fix_off} data-testid="health-fix-off">{fixLabel}</Button>
       )}
-      <More problem={problem} kinds={list.kinds} onDone={onDone} onError={onError} />
+      <More problem={problem} kinds={list.kinds} onDone={onDone} />
     </Group>
   );
 }
@@ -343,14 +338,8 @@ function Names({ ids }: { ids: string[] }) {
 
 export function HealthCard(props: { problem: HealthProblem; list: HealthList; commit: string | null; onDone: () => Promise<void> }) {
   const { problem, list, commit } = props;
-  // What the last press of one of this card's buttons was refused with, shown beside them.
-  const [failed, setFailed] = useState<{ text: string; after: string } | null>(null);
   const [detail, setDetail] = useState(false);
-  const onError = (err: unknown) => setFailed({ text: errorText(err), after: afterFailedChange(err) });
-  const onDone = async () => {
-    setFailed(null);
-    await props.onDone();
-  };
+  const onDone = props.onDone;
   const { summary, next } = told(problem);
   return (
     <Paper
@@ -372,18 +361,13 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
           <Stack gap={4} align="flex-end">
             {/* Why the first button is first, as the planner says it, above the buttons it explains. */}
             {problem.why_first && <Text size="xs" ta="right" data-testid="health-why-first" style={BREAKS}>{problem.why_first}</Text>}
-            <Actions problem={problem} list={list} onDone={onDone} onError={onError} />
+            <Actions problem={problem} list={list} onDone={onDone} />
             {/* Said once, in the page's banner, when the settings turn filing and fixing off for every card. */}
             {problem.fix_off && !(list.suggestions && list.filing?.mode === "off" && !/task polic/i.test(problem.fix_off)) && (
               <Group gap={6} justify="flex-end" wrap="wrap" data-testid="health-fix-off-why">
                 <Text size="xs" c="dimmed" component="div" style={BREAKS}><Said raw={problem.fix_off} inline /></Text>
                 <Anchor component={Link} to={`/config?kind=${/task polic/i.test(problem.fix_off) ? "task_policy" : "system_health"}`} size="xs">Open the settings</Anchor>
               </Group>
-            )}
-            {failed && (
-              <Text size="xs" c="red" role="alert" ta="right" component="div" data-testid="health-card-failed" style={BREAKS}>
-                {failed.text} {failed.after === "Nothing changed." ? "Nothing changed. Fix what it names, then try again." : failed.after}
-              </Text>
             )}
           </Stack>
         </Group>

@@ -9,6 +9,7 @@ import { TipTable } from "./InfoTip";
 import type { Staging } from "./ConfigViews";
 import { RemovedRows, removedEntries } from "./RemovedRows";
 import { notMoved } from "../../client";
+import { notMovedSend } from "../../action";
 
 // The skills a harness profile's runs may load. An admin imports one from a git repository or from files on
 // their machine, reads all of it, and stages it like any other change; the save makes it a new version.
@@ -164,7 +165,7 @@ function ImportDialog({ names, onClose, onAdd }: { names: string[]; onClose: () 
     setBusy(true);
     setError(null);
     try {
-      setRead(await api.readSkill(from === "git" ? { url, ref: ref || undefined, path: path || undefined } : { files: files ?? {} }));
+      setRead(await notMovedSend(api.readSkill(from === "git" ? { url, ref: ref || undefined, path: path || undefined } : { files: files ?? {} })));
     } catch (err) {
       setError(errorText(err));
     } finally {

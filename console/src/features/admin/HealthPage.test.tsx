@@ -474,10 +474,10 @@ test("a refused press says why on its own card, beside its buttons", async () =>
   draw();
   const [first, second] = await screen.findAllByTestId("health-problem");
   fireEvent.click(within(first).getByRole("button", { name: "File issue" }));
-  const failed = await within(first).findByTestId("health-card-failed");
+  const failed = await within(first).findByTestId("action-failed");
   expect(failed.textContent).toContain("a dismissal needs a reason");
   expect(failed.textContent).toContain("Nothing changed.");
-  expect(within(second).queryByTestId("health-card-failed")).toBeNull();
+  expect(within(second).queryByTestId("action-failed")).toBeNull();
 });
 
 test("with no problem this week the page says so, and not while quiet ones are listed", async () => {

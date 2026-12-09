@@ -6,6 +6,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, type GitHubConnection, type Reachable } from "../../api";
 import { ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
 import { notMoved } from "../../client";
+import { notMovedSend } from "../../action";
 
 // Where the operator was when they pressed Connect, kept across the trip to GitHub and back.
 const RETURN_TO = "mh:github-return-to";
@@ -20,7 +21,7 @@ const retry = (f: Failure | null) => (f ? <Text size="xs">{f.how}</Text> : undef
 
 // Sends the browser to GitHub to sign in and consent. GitHub sends it back to /github/connected.
 export async function startConnect(): Promise<void> {
-  const { url } = await api.githubConnect();
+  const { url } = await notMovedSend(api.githubConnect());
   try {
     window.sessionStorage.setItem(RETURN_TO, window.location.pathname + window.location.search);
   } catch {
@@ -71,7 +72,7 @@ export function GitHubSection() {
     setBusy(true);
     setError(null);
     try {
-      setFound(await api.githubDisconnect());
+      setFound(await notMovedSend(api.githubDisconnect()));
     } catch (err) {
       setError({ error: failed(err), how: "Press Disconnect to try again." });
     } finally {
@@ -136,7 +137,7 @@ function Owners({ chosen, onSaved }: { chosen: string[]; onSaved: (found: GitHub
     setSaved(false);
     setError(null);
     try {
-      onSaved(await api.githubChooseOwners(owners));
+      onSaved(await notMovedSend(api.githubChooseOwners(owners)));
       setSaved(true);
     } catch (err) {
       setError({ error: failed(err), how: "Pick again to retry." });
@@ -191,7 +192,7 @@ export function GitHubConnected() {
     } catch {
       // No session storage: Settings shows the connection.
     }
-    api.githubFinish(code, state).then(() => navigate(back, { replace: true }), (err) => setError(failed(err)));
+    notMovedSend(api.githubFinish(code, state)).then(() => navigate(back, { replace: true }), (err) => setError(failed(err)));
   }, [code, state, navigate]);
   const why: string | Error | null = refused ? `GitHub did not connect: ${refused}.` : !code || !state ? "This link holds no GitHub connection to finish. Press Connect GitHub to start again." : error;
   return (

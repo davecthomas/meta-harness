@@ -1,5 +1,5 @@
 import type { Need } from "./needActions";
-import { SAVES_NOTHING, call, listed, query, read, type Kind, type Read } from "../../client";
+import { SAVES_NOTHING, listed, query, read, type Kind, type Read, send } from "../../client";
 import { rowsAre } from "../../data";
 import { pageWith } from "../tasks/api";
 import { OPEN_STATUSES } from "./startAfter";
@@ -439,82 +439,79 @@ export const goalsApi = {
   goal: (id: string) => read<Goal & { issues: IssueLink[] }>(`/v1/goals/${id}`, { on: [...GOAL_ROW, "issue"], goal: id, row: "goal" }),
   // The system's parallel limit, which a goal inherits and may lower.
   limits: () => read<{ max_parallel: number | null; max_sandboxes: number | null; track_new_tasks?: boolean }>("/v1/limits", { on: ["config"] }),
-  createGoal: (body: Record<string, unknown>) => call<Goal>("/v1/goals", { method: "POST", body: JSON.stringify(body) }),
+  createGoal: (body: Record<string, unknown>) => send<Goal>("/v1/goals", { method: "POST", body: JSON.stringify(body) }, { row: { kind: "goal" }, changes: [{ kinds: ["needs"] }] }),
   // Goals from labels: every label on the registered repos' open issues, a label's issues, and a drafted goal.
   // source, here and below: which tracker's issues, and what it asks of a goal; the default tracker's when left out.
   labels: (repo?: string, source?: IssueSource) =>
     read<{ repos: string[]; labels: LabelCount[] }>("/v1/labels" + query({ repo, ...sourceQuery(source) }), { on: ["issue", "repo"] }),
   // Remove an issue from its goal. force: also when its task has a pull request open, which is left open.
   removeIssue: (goalId: string, ref: string, force = false) =>
-    call<{ dropped: string; task_canceled: string | null }>(
-      `/v1/goals/${goalId}/issues/${ref.replace("#", "%23")}${force ? "?force=true" : ""}`,
-      { method: "DELETE" },
-    ),
+    send<{ dropped: string; task_canceled: string | null }>(`/v1/goals/${goalId}/issues/${ref.replace("#", "%23")}${force ? "?force=true" : ""}`, { method: "DELETE" }, { changes: [{ kinds: ["issue", "task", "goal", "plan", "needs"], goal: goalId }] }),
   // Close an issue the goal removed, as won't do, the way its tracker closes one (planner/close_removed.py).
   closeRemovedIssue: (goalId: string, ref: string) =>
-    call<{ ref: string; closed: boolean }>(`/v1/goals/${goalId}/issues/${ref.replace("#", "%23")}/close`, { method: "POST" }),
+    send<{ ref: string; closed: boolean }>(`/v1/goals/${goalId}/issues/${ref.replace("#", "%23")}/close`, { method: "POST" }, { changes: [{ kinds: ["issue"], goal: goalId }] }),
   // Deletes the canceled goals picked, and brings them back for Undo (planner/goal_cleanup.py). left: the reason for each id kept.
   deleteCanceledGoals: (goalIds: string[]) =>
-    call<{ deleted: string[]; left: Record<string, string> }>("/v1/goals", { method: "DELETE", body: JSON.stringify({ goal_ids: goalIds }) }),
+    send<{ deleted: string[]; left: Record<string, string> }>("/v1/goals", { method: "DELETE", body: JSON.stringify({ goal_ids: goalIds }) }, { changes: [{ kinds: ["goal"] }] }),
   restoreGoals: (goalIds: string[]) =>
-    call<{ restored: string[] }>("/v1/goals/restore", { method: "POST", body: JSON.stringify({ goal_ids: goalIds }) }),
+    send<{ restored: string[] }>("/v1/goals/restore", { method: "POST", body: JSON.stringify({ goal_ids: goalIds }) }, { changes: [{ kinds: ["goal"] }] }),
   addIssues: (goalId: string, refs: string[]) =>
     // said: what happened to each issue another goal had (moved here, or left out).
-    call<{ added: string[]; said?: string[] }>(`/v1/goals/${goalId}/issues`, { method: "POST", body: JSON.stringify({ refs }) }),
+    send<{ added: string[]; said?: string[] }>(`/v1/goals/${goalId}/issues`, { method: "POST", body: JSON.stringify({ refs }) }, { changes: [{ kinds: ["issue", "plan", "goal", "needs"], goal: goalId }] }),
   // Save a described change on the goal; the answer is the goal with its changes.
   changeGoal: (goalId: string, text: string) =>
-    call<Goal & { issues: IssueLink[] }>(`/v1/goals/${goalId}/changes`, { method: "POST", body: JSON.stringify({ text }) }),
+    send<Goal & { issues: IssueLink[] }>(`/v1/goals/${goalId}/changes`, { method: "POST", body: JSON.stringify({ text }) }, { row: { kind: "goal", id: goalId }, changes: [{ kinds: ["issue", "plan", "needs"], goal: goalId }] }),
   labelIssues: (repo: string, label: string, source?: IssueSource) =>
     read<LabelIssue[]>(`/v1/repos/${repo}/issues` + query({ label, ...sourceQuery(source) }), { on: ["issue"] }, (r: unknown) => listed(r, "issues")),
   // The title a goal with this description would get, saved nowhere: the New goal page shows it as its title.
-  goalTitle: (statement: string) => call<{ title: string }>("/v1/goals/title", { method: "POST", body: JSON.stringify({ statement }), headers: SAVES_NOTHING }),
+  goalTitle: (statement: string) => send<{ title: string }>("/v1/goals/title", { method: "POST", body: JSON.stringify({ statement }), headers: SAVES_NOTHING }, {}),
   // The GitHub permission the goal's issues need before it starts, from their Paths: Need objects, none when it is there.
   newGoalNeeds: (body: { labels: string[]; repos: string[]; refs: string[]; tracker?: string; tracker_settings?: Record<string, string> }) =>
-    call<{ needs: Need[] }>("/v1/goals/scope-need", { method: "POST", body: JSON.stringify(body), headers: SAVES_NOTHING }).then((r) => r.needs),
+    send("/v1/goals/scope-need", { method: "POST", body: JSON.stringify(body), headers: SAVES_NOTHING }, {}, (r: { needs: Need[] }) => r.needs),
   draftGoal: (body: { labels: string[]; repos: string[]; refs: string[]; tracker?: string; tracker_settings?: Record<string, string> }) =>
-    call<GoalDraft>("/v1/goals/draft", { method: "POST", body: JSON.stringify(body), headers: SAVES_NOTHING }),
+    send<GoalDraft>("/v1/goals/draft", { method: "POST", body: JSON.stringify(body), headers: SAVES_NOTHING }, {}),
   // A title and description for the goal a specification asks for, saved nowhere: the form fills them in.
   draftFromSpec: (body: {
     spec: { name: string; text: string } | { ref: string };
     repos: string[];
     tracker?: string;
     tracker_settings?: Record<string, string>;
-  }) => call<{ title: string; statement: string; spec: string }>("/v1/goals/draft-from-spec", {
+  }) => send<{ title: string; statement: string; spec: string }>("/v1/goals/draft-from-spec", {
     method: "POST",
     body: JSON.stringify(body),
     headers: SAVES_NOTHING,
-  }),
+  }, {}),
   // Cancel a goal. closeIssues: also close, as not planned, the open issues its plans created in its tracker.
   // `issues` comes back then: the refs closed, and each that could not be closed with why.
   cancelGoal: (id: string, closeIssues: boolean) =>
-    call<{ issues?: { closed: string[]; errors: string[] } }>(`/v1/goals/${id}/cancel`, {
+    send<{ issues?: { closed: string[]; errors: string[] } }>(`/v1/goals/${id}/cancel`, {
       method: "POST",
       body: JSON.stringify({ close_issues: closeIssues }),
-    }),
+    }, { changes: [{ kinds: ["goal", "task", "issue", "needs"], goal: id }] }),
   // What canceling the goal would do to its tasks, by the rule the cancel applies.
   cancelEffects: (id: string) => read<CancelEffects>(`/v1/goals/${id}/cancel-effects`, { on: ["task", "goal"], goal: id }),
   // What an ended goal left open: the open issues it created, and closing them as not planned.
   leftOpen: (id: string) => read<{ issues: LeftOpen[] }>(`/v1/goals/${id}/left-open`, { on: ["issue", "goal"], goal: id }),
-  closeLeftOpen: (id: string) => call<{ closed: string[]; errors: string[] }>(`/v1/goals/${id}/close-left-open`, { method: "POST" }),
+  closeLeftOpen: (id: string) => send<{ closed: string[]; errors: string[] }>(`/v1/goals/${id}/close-left-open`, { method: "POST" }, { changes: [{ kinds: ["issue"], goal: id }] }),
   goalAction: (id: string, action: "pause" | "resume" | "cancel" | "complete" | "reopen" | "sweep") =>
-    call<unknown>(`/v1/goals/${id}/${action}`, { method: "POST" }),
+    send<unknown>(`/v1/goals/${id}/${action}`, { method: "POST" }, { changes: [{ kinds: ["goal", "task", "plan", "needs"], goal: id }] }),
   // A proposed statement for a goal, saved nowhere; and saving the one the operator accepted on a goal.
-  enrichGoal: (body: EnrichRequest) => call<GoalProposal>("/v1/goals/enrich", { method: "POST", body: JSON.stringify(body), headers: SAVES_NOTHING }),
+  enrichGoal: (body: EnrichRequest) => send<GoalProposal>("/v1/goals/enrich", { method: "POST", body: JSON.stringify(body), headers: SAVES_NOTHING }, {}),
   acceptEnrichment: (id: string, statement: string) =>
-    call<Goal>(`/v1/goals/${id}/enrich/accept`, { method: "POST", body: JSON.stringify({ statement }) }),
+    send<Goal>(`/v1/goals/${id}/enrich/accept`, { method: "POST", body: JSON.stringify({ statement }) }, { row: { kind: "goal", id }, changes: [{ kinds: ["plan", "needs"], goal: id }] }),
   patchGoal: (id: string, fields: Record<string, unknown>) =>
-    call<Goal>(`/v1/goals/${id}`, { method: "PATCH", body: JSON.stringify(fields) }),
+    send<Goal>(`/v1/goals/${id}`, { method: "PATCH", body: JSON.stringify(fields) }, { row: { kind: "goal", id }, changes: [{ kinds: ["needs"], goal: id }] }),
   // Raise the budget of a goal over it or stopped by it: by addUsd, or by an amount the planner works out.
   resumeBudget: (id: string, toUsd?: number) =>
-    call<BudgetResume>(`/v1/goals/${id}/resume-budget`, {
+    send<BudgetResume>(`/v1/goals/${id}/resume-budget`, {
       method: "POST",
       body: JSON.stringify(toUsd === undefined ? {} : { to_usd: toUsd.toFixed(2) }),
-    }),
+    }, { changes: [{ kinds: ["goal", "task", "spend", "needs"], goal: id }] }),
   // Where the goal's money went: each task's spend, and the goal's by kind of run.
   goalSpend: (id: string) => read<GoalSpend>(`/v1/goals/${id}/spend`, { on: ["spend", "task", "goal"], goal: id }),
   // The planner's updates on the goal, newest first; and one written now.
   goalUpdates: (id: string) => read<PlannerUpdatesRead>(`/v1/goals/${id}/updates`, { on: ["goal"], goal: id }),
-  askForGoalUpdate: (id: string) => call<{ update: PlannerUpdate | null }>(`/v1/goals/${id}/updates`, { method: "POST" }),
+  askForGoalUpdate: (id: string) => send<{ update: PlannerUpdate | null }>(`/v1/goals/${id}/updates`, { method: "POST" }, { changes: [{ kinds: ["goal"], goal: id }] }),
   // A feature goal's plan: read it, save edited drafts as its next version, ask for a new one, approve it.
   goalPlan: (id: string) => read<GoalPlan>(`/v1/goals/${id}/plan`, { on: ["plan", "goal", "issue"], goal: id }),
   // One saved version of the plan, each task with the words and size it was saved with.
@@ -523,13 +520,13 @@ export const goalsApi = {
     read<{ goal_id: string; plan: { version: number; drafts: (PlanDraft & { size?: string })[] } }>(`/v1/goals/${id}/plan/versions/${version}`, { on: [] }),
   // The plan's adversarial review: ask for one, send the planner back for what is open, dismiss a finding, and
   // turn the goal's reviews on or off.
-  reviewPlan: (id: string) => call<GoalPlan>(`/v1/goals/${id}/plan/review`, { method: "POST" }),
-  fixFindings: (id: string) => call<GoalPlan>(`/v1/goals/${id}/plan/review/fix`, { method: "POST" }),
+  reviewPlan: (id: string) => send<GoalPlan>(`/v1/goals/${id}/plan/review`, { method: "POST" }, { changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
+  fixFindings: (id: string) => send<GoalPlan>(`/v1/goals/${id}/plan/review/fix`, { method: "POST" }, { changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
   // Say one of the newest version's open questions is not a problem; the answer is the plan as it now is.
   dismissPlanGap: (id: string, version: number, gap: string) =>
-    call<GoalPlan>(`/v1/goals/${id}/plan/gaps/dismiss`, { method: "POST", body: JSON.stringify({ version, gap }) }),
-  dismissPlanFinding: (id: string, finding: string) => call<GoalPlan>(`/v1/goals/${id}/plan/review/findings/${encodeURIComponent(finding)}/dismiss`, { method: "POST" }),
-  setPlanReview: (id: string, on: boolean) => call<Goal>(`/v1/goals/${id}/plan/review-setting`, { method: "PUT", body: JSON.stringify({ on }) }),
+    send<GoalPlan>(`/v1/goals/${id}/plan/gaps/dismiss`, { method: "POST", body: JSON.stringify({ version, gap }) }, { changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
+  dismissPlanFinding: (id: string, finding: string) => send<GoalPlan>(`/v1/goals/${id}/plan/review/findings/${encodeURIComponent(finding)}/dismiss`, { method: "POST" }, { changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
+  setPlanReview: (id: string, on: boolean) => send<Goal>(`/v1/goals/${id}/plan/review-setting`, { method: "PUT", body: JSON.stringify({ on }) }, { row: { kind: "goal", id }, changes: [{ kinds: ["plan"], goal: id }] }),
   planVersions: (id: string) => read<{ versions: PlanVersion[] }>(`/v1/goals/${id}/plan/versions`, { on: ["plan"], goal: id }),
   // The specification a goal was planned from: its name and text.
   // A repo's Markdown and text files, the likeliest specifications first. complete: false when there are more.
@@ -540,62 +537,62 @@ export const goalsApi = {
   goalSpec: (id: string) => read<{ name: string; text: string }>(`/v1/goals/${id}/spec`, { on: [] }),
   // What getting the goal's stuck tasks moving would do, and doing it: each takes its recommended step.
   unstickPlan: (id: string) => read<UnstickPlan>(`/v1/goals/${id}/unstick`, { on: ["task", "goal"], goal: id }),
-  unstick: (id: string) => call<UnstickResult>(`/v1/goals/${id}/unstick`, { method: "POST" }),
+  unstick: (id: string) => send<UnstickResult>(`/v1/goals/${id}/unstick`, { method: "POST" }, { changes: [{ kinds: ["task", "goal", "plan", "needs"], goal: id }] }),
   // items: the decisions on the goal's issues; left out, those of the version before stay.
   savePlan: (id: string, drafts: PlanDraft[], items?: PlanItem[]) =>
-    call<GoalPlan>(`/v1/goals/${id}/plan`, { method: "PUT", body: JSON.stringify(items ? { drafts, items } : { drafts }) }),
+    send<GoalPlan>(`/v1/goals/${id}/plan`, { method: "PUT", body: JSON.stringify(items ? { drafts, items } : { drafts }) }, { changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
   // The planner's suggested fix for the plan: make it the plan's next version, or leave it behind.
   // Start the task that fixes a base branch this goal's tasks found failing its checks.
-  fixBase: (id: string) => call<{ goal_id: string; started: string[] }>(`/v1/goals/${id}/base-fix`, { method: "POST" }),
+  fixBase: (id: string) => send<{ goal_id: string; started: string[] }>(`/v1/goals/${id}/base-fix`, { method: "POST" }, { changes: [{ kinds: ["task", "goal", "needs"], goal: id }] }),
   // Run the code host's failed checks on that base again.
-  rerunBase: (id: string) => call<{ goal_id: string; rerun: Record<string, string[]> }>(`/v1/goals/${id}/base-rerun`, { method: "POST" }),
-  acceptFix: (id: string) => call<unknown>(`/v1/goals/${id}/suggestion/accept`, { method: "POST" }),
-  dismissFix: (id: string) => call<unknown>(`/v1/goals/${id}/suggestion/dismiss`, { method: "POST" }),
+  rerunBase: (id: string) => send<{ goal_id: string; rerun: Record<string, string[]> }>(`/v1/goals/${id}/base-rerun`, { method: "POST" }, { changes: [{ kinds: ["task", "goal", "needs"], goal: id }] }),
+  acceptFix: (id: string) => send<unknown>(`/v1/goals/${id}/suggestion/accept`, { method: "POST" }, { changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
+  dismissFix: (id: string) => send<unknown>(`/v1/goals/${id}/suggestion/dismiss`, { method: "POST" }, { changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
   // Put back the plan the planner's applied fix replaced.
-  undoFix: (id: string) => call<GoalPlan>(`/v1/goals/${id}/plan/undo-fix`, { method: "POST" }),
+  undoFix: (id: string) => send<GoalPlan>(`/v1/goals/${id}/plan/undo-fix`, { method: "POST" }, { changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
   replan: (id: string, note: string) =>
-    call<GoalPlan>(`/v1/goals/${id}/replan`, { method: "POST", body: JSON.stringify({ note }) }),
+    send<GoalPlan>(`/v1/goals/${id}/replan`, { method: "POST", body: JSON.stringify({ note }) }, { changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
   // track: whether the plan's new tasks become issues in the goal's tracker, or are kept in the meta-harness.
-  approvePlan: (id: string, track = true) => call<GoalPlan>(`/v1/goals/${id}/approve`, { method: "POST", body: JSON.stringify({ track }) }),
+  approvePlan: (id: string, track = true) => send<GoalPlan>(`/v1/goals/${id}/approve`, { method: "POST", body: JSON.stringify({ track }) }, { changes: [{ kinds: ["plan", "goal", "task", "issue", "needs"], goal: id }] }),
   // A held issue: make it a task whatever its size and gaps, or create the smaller issues it splits into.
   // planned: false when the goal has no issue left to plan over, so it went back to not started.
   chooseStatuses: (id: string, include: string[], leave_out: string[]) =>
-    call<{ planned: boolean }>(`/v1/goals/${id}/issues/statuses`, { method: "POST", body: JSON.stringify({ include, leave_out }) }),
+    send<{ planned: boolean }>(`/v1/goals/${id}/issues/statuses`, { method: "POST", body: JSON.stringify({ include, leave_out }) }, { changes: [{ kinds: ["issue", "plan", "goal", "needs"], goal: id }] }),
   // What the goal goes on without beside its issues: parts of its plan, and default branches not repaired.
   leftOut: (id: string) => read<LeftOut>(`/v1/goals/${id}/left-out`, { on: ["issue", "plan", "goal"], goal: id }),
   // Work again on an issue the goal set aside. A met goal is reopened.
   retrySetAside: (id: string, ref: string) =>
-    call<{ did: string; reopened: boolean }>(`/v1/goals/${id}/set-aside/retry`, { method: "POST", body: JSON.stringify({ ref }) }),
+    send<{ did: string; reopened: boolean }>(`/v1/goals/${id}/set-aside/retry`, { method: "POST", body: JSON.stringify({ ref }) }, { changes: [{ kinds: ["issue", "plan", "goal", "task", "needs"], goal: id }] }),
   // A split issue takes back its parts that are not done and runs as one (planner/undo_split.py). errors: the
   // parts the tracker would not close, each with what to do.
   undoSplit: (id: string, ref: string) =>
-    call<{ ref: string; taken_back: string[]; done: string[]; errors: string[] }>(`/v1/goals/${id}/issues/undo-split`, {
+    send<{ ref: string; taken_back: string[]; done: string[]; errors: string[] }>(`/v1/goals/${id}/issues/undo-split`, {
       method: "POST",
       body: JSON.stringify({ ref }),
-    }),
+    }, { changes: [{ kinds: ["issue", "plan", "goal", "task", "needs"], goal: id }] }),
   runAnyway: (id: string, ref: string) =>
-    call<{ goal_id: string; ref: string; run_anyway: boolean }>(`/v1/goals/${id}/issues/run-anyway`, {
+    send<{ goal_id: string; ref: string; run_anyway: boolean }>(`/v1/goals/${id}/issues/run-anyway`, {
       method: "POST",
       body: JSON.stringify({ ref }),
-    }),
+    }, { changes: [{ kinds: ["issue", "plan", "goal", "task", "needs"], goal: id }] }),
   // The parts of a held issue as the planner drafts them: each a complete issue, to edit before splitting.
   splitDrafts: (id: string, ref: string) =>
-    call<{ ref: string; drafts: SplitDraft[] }>(`/v1/goals/${id}/issues/split-drafts`, { method: "POST", body: JSON.stringify({ ref }) }),
+    send<{ ref: string; drafts: SplitDraft[] }>(`/v1/goals/${id}/issues/split-drafts`, { method: "POST", body: JSON.stringify({ ref }) }, {}),
   splitIssue: (id: string, ref: string, issues: SplitDraft[]) =>
-    call<{ goal_id: string; ref: string; created: string[] }>(`/v1/goals/${id}/issues/split`, {
+    send<{ goal_id: string; ref: string; created: string[] }>(`/v1/goals/${id}/issues/split`, {
       method: "POST",
       body: JSON.stringify({ ref, issues }),
-    }),
+    }, { changes: [{ kinds: ["issue", "plan", "goal", "task", "needs"], goal: id }] }),
   // Fix with AI: a draft of each part an issue's sizing marks, written nowhere; and the operator's edited parts,
   // written to the issue, which is then sized again.
   // kept: the draft is one an accept kept while the issue's task ran; fresh asks the model past it.
   fixDraft: (id: string, ref: string, fresh = false) =>
-    call<{ ref: string; kept?: boolean; drafts: FixDraft[] }>(`/v1/goals/${id}/issues/fix-draft`, {
+    send<{ ref: string; kept?: boolean; drafts: FixDraft[] }>(`/v1/goals/${id}/issues/fix-draft`, {
       method: "POST",
       body: JSON.stringify(fresh ? { ref, fresh } : { ref }),
-    }),
+    }, {}),
   fixAccept: (id: string, ref: string, parts: { part: IssueGap; text: string }[]) =>
-    call<FixAccepted>(`/v1/goals/${id}/issues/fix-accept`, { method: "POST", body: JSON.stringify({ ref, parts }) }),
+    send<FixAccepted>(`/v1/goals/${id}/issues/fix-accept`, { method: "POST", body: JSON.stringify({ ref, parts }) }, { changes: [{ kinds: ["issue", "plan", "goal", "task", "needs"], goal: id }] }),
   // Each of a goal's issues with its task's status and its pull request's state and checks, with the goal's
   // status and when its issues' states were read from GitHub.
   goalIssuesChecked: (id: string) => read<GoalIssues>(`/v1/goals/${id}/issues`, { on: ["issue", "task", "goal"], goal: id }),

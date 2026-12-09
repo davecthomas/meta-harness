@@ -1,4 +1,4 @@
-import { call, listed, query, read } from "../../client";
+import { listed, query, read, send } from "../../client";
 
 export type ConfigKind = "ai_models" | "tiers" | "profiles" | "repos" | "trackers" | "skills" | "planning" | "task_policy" | "system_health" | "other_harnesses" | "machine_prices";
 
@@ -89,7 +89,7 @@ export const configApi = {
   configClassifiers: () => read<ClassifierEngine[]>("/v1/config/classifiers", { on: ["config"] }, (r: { engines?: ClassifierEngine[] } | null) => r?.engines ?? []),
   // Read a skill from a git repository or from its files, to look at before it is staged. Saves nothing.
   readSkill: (from: { url?: string; ref?: string; path?: string; files?: Record<string, string> }) =>
-    call<{ name: string; skill: SkillEntry }>("/v1/config/skills/read", { method: "POST", body: JSON.stringify(from) }),
+    send<{ name: string; skill: SkillEntry }>("/v1/config/skills/read", { method: "POST", body: JSON.stringify(from) }, {}),
   // What a git repository offers an import: its branches and tags, and the directories that hold a SKILL.md at
   // ref (the default branch when empty). Saves nothing; a 422 says why the repository cannot be listed.
   skillSource: (url: string, ref?: string) => read<SkillSource>(`/v1/config/skills/source${query({ url, ref })}`, { on: [] }),
@@ -97,7 +97,7 @@ export const configApi = {
   configVersions: (kind: ConfigKind) =>
     read<ConfigVersion[]>(`/v1/config/${kind}/versions`, { on: ["config"] }, (r: unknown) => listed(r, "versions")),
   saveConfig: (kind: ConfigKind, document: unknown, note: string) =>
-    call<ConfigVersion>(`/v1/config/${kind}`, { method: "PUT", body: JSON.stringify({ document, note: note || null }) }),
+    send<ConfigVersion>(`/v1/config/${kind}`, { method: "PUT", body: JSON.stringify({ document, note: note || null }) }, { changes: [{ kinds: ["config"] }] }),
   rollbackConfig: (kind: ConfigKind, version: number) =>
-    call<ConfigVersion>(`/v1/config/${kind}/rollback`, { method: "POST", body: JSON.stringify({ version }) }),
+    send<ConfigVersion>(`/v1/config/${kind}/rollback`, { method: "POST", body: JSON.stringify({ version }) }, { changes: [{ kinds: ["config"] }] }),
 };

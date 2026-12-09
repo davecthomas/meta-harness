@@ -301,7 +301,7 @@ export function sent(about: SendAbout, answer: unknown): Promise<void> {
 // the page shows which happened.
 export function unanswered(about: SendAbout): Promise<void> {
   const own = about.row ?? about.gone;
-  const row: Change[] = own ? [{ kinds: [own.kind], [own.kind]: own.id }] : [];
+  const row: Change[] = own ? [own.id ? { kinds: [own.kind], [own.kind]: own.id } : { kinds: [own.kind] }] : [];
   return changed([...row, ...(about.changes ?? [])]);
 }
 

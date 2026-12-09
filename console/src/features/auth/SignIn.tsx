@@ -5,6 +5,7 @@ import { Footer } from "../../components/Footer";
 import { ErrorAlert, usePageTitle } from "../../components/ui";
 import { api, ApiError } from "../../api";
 import { notMoved } from "../../client";
+import { notMovedSend } from "../../action";
 
 // Google Identity Services: Google's sign-in button, which hands this page an ID token for the console's
 // OAuth client. The edge verifies the token and sets the session (src/meta_harness/edge/app.py).
@@ -54,7 +55,7 @@ export function SignIn({ onSignedIn, expired = false }: { onSignedIn: (identity:
         google.initialize({
           client_id: google_client_id,
           callback: ({ credential }) =>
-            api.signIn(credential).then(
+            notMovedSend(api.signIn(credential)).then(
               (me) => onSignedIn(me.identity),
               (err) => setError(err instanceof Error ? err : new Error(String(err))),
             ),
@@ -102,5 +103,5 @@ export function SignIn({ onSignedIn, expired = false }: { onSignedIn: (identity:
 
 export function signOut() {
   window.google?.accounts.id.disableAutoSelect();
-  return api.signOut().finally(() => window.location.assign("/"));
+  return notMovedSend(api.signOut()).finally(() => window.location.assign("/"));
 }

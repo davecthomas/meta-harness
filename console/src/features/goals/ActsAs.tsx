@@ -7,6 +7,7 @@ import { ErrorAlert } from "../../components/ui";
 import { ConnectButton } from "../github/GitHubConnect";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
 import { notMoved } from "../../client";
+import { notMovedSend } from "../../action";
 
 // Whose GitHub access the goal uses, from GET /v1/goals/{id}/acts-as.
 export interface ActsAsShown {
@@ -33,7 +34,7 @@ export function ActsAs({ goal, readOnly }: { goal: Goal; readOnly: boolean }) {
     setBusy(true);
     setError(null);
     try {
-      setFound(await api.goalActAsMe(goal.id));
+      setFound(await notMovedSend(api.goalActAsMe(goal.id)));
     } catch (err) {
       setError(`${say(err)}.`);
     } finally {

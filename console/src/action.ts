@@ -66,6 +66,13 @@ const run: Run = async (described) => {
   return answer;
 };
 
+// A call site not yet moved onto useAction runs its send here. The page shows the answer as it would for a moved
+// one, and the call site keeps its own busy flag and its own words for a failure. The files that call this are
+// listed in data.test.tsx, and the list only shrinks.
+export function notMovedSend<T>(described: Send<T>): Promise<T> {
+  return run(described);
+}
+
 export function useAction(): Action {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<Failure | null>(null);

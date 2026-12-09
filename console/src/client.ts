@@ -189,8 +189,9 @@ export function run<T>(described: Read<T>): Promise<T> {
 
 // What a send's answer means (data.ts `sent`).
 export interface SendAbout {
-  // The answer is this task's or goal's row as it now stands: every page shows it at once.
-  row?: { kind: RowKind; id: string };
+  // The answer is this task's or goal's row as it now stands: every page shows it at once. A send that makes the
+  // row names no id: the answer holds it.
+  row?: { kind: RowKind; id?: string };
   // The send deleted this row.
   gone?: { kind: RowKind; id: string };
   // What else the send changes: read again at the answer.
@@ -210,17 +211,15 @@ export function send<T>(path: string, init: RequestInit, about: SendAbout = {}, 
   return { path, init, about, shape };
 }
 
-const isSend = (described: Read<unknown> | Send<unknown>): described is Send<unknown> => "init" in described;
-
 // Runs a described send, for useAction and nothing else.
 export function transmit<T>(described: Send<T>): Promise<T> {
   return call<unknown>(described.path, described.init).then((answer) => (described.shape ? described.shape(answer) : (answer as T)));
 }
 
-// A call site not yet moved runs its read or its send here, and gets the promise it had before. The files that
-// call this are listed in data.test.tsx, and the list only shrinks.
-export function notMoved<T>(described: Read<T> | Send<T>): Promise<T> {
-  return isSend(described as Read<unknown> | Send<unknown>) ? transmit(described as Send<T>) : run(described as Read<T>);
+// A call site not yet moved onto the store runs its read here, and gets the promise it had before. The files
+// that call this are listed in data.test.tsx, and the list only shrinks.
+export function notMoved<T>(described: Read<T>): Promise<T> {
+  return run(described);
 }
 
 export function query(params: Record<string, string | number | undefined | null>): string {

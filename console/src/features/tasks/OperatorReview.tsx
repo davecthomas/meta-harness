@@ -6,6 +6,7 @@ import { api, type ReviewRound, type Task } from "../../api";
 import { PickedName, Unreadable } from "../../components/PickedName";
 import { offers } from "./TaskManagerPanel";
 import { notMoved } from "../../client";
+import { notMovedSend } from "../../action";
 
 // An operator's own review of a task's pull request, in place of leaving the round to the agent.
 //
@@ -32,7 +33,7 @@ export function TakeOverReview(props: { task: Task; onChanged: (task: Task) => v
     setBusy(true);
     setError(null);
     try {
-      props.onChanged(await api.claimReview(props.task.id));
+      props.onChanged(await notMovedSend(api.claimReview(props.task.id)));
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -98,11 +99,11 @@ export function OperatorReview({ task, rounds, onChanged }: { task: Task; rounds
     }
   }
   const verdict = (clean: boolean) =>
-    api.reviewVerdict(task.id, {
+    notMovedSend(api.reviewVerdict(task.id, {
       verdict: clean ? "clean" : "changes",
       keep: clean ? [] : keep,
       findings: clean ? [] : added.map((f) => ({ body: f.body.trim(), ...(f.path.trim() ? { path: f.path.trim() } : {}), ...(Number(f.line) >= 1 ? { line: Number(f.line) } : {}) })),
-    });
+    }));
   const edit = (i: number, change: Partial<Own>) => setOwn((now) => now.map((f, n) => (n === i ? { ...f, ...change } : f)));
 
   return (
@@ -166,7 +167,7 @@ export function OperatorReview({ task, rounds, onChanged }: { task: Task; rounds
           </>
         )}
         <Group gap="sm">
-          <Button size="xs" variant="subtle" color="gray" loading={busy} onClick={() => void send(() => api.releaseReview(task.id))}>
+          <Button size="xs" variant="subtle" color="gray" loading={busy} onClick={() => void send(() => notMovedSend(api.releaseReview(task.id)))}>
             Give the review back to the agent
           </Button>
           {error && <Text size="sm" c="red" role="alert">{error}</Text>}
