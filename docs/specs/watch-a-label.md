@@ -80,12 +80,7 @@ watches and what it took in last. **Stop watching** lets the goal finish what it
 
 A new repeating pass in the planner, `planner/label_watch.py`, started with
 `passes.every("label watch", ...)` every `MH_LABEL_WATCH_SECONDS` (300 seconds, and a bad value falls back to
-300). It is the one reader of a watching goal's label.
-
-It runs every 5 minutes because it only looks for new issues. A fix takes tens of minutes, so a few minutes more
-before it starts changes little. Each turn is one tracker search per watching goal. GitHub allows 30 searches a
-minute for each user, and a goal with no repo limit searches each of the owner's accounts. The goal's sweep still
-runs every minute (`MH_PLANNER_SWEEP_SECONDS`), so the work it holds moves on as fast as any goal's. Each turn, for each goal that watches and has not stopped,
+300). It is the one reader of a watching goal's label. Each turn, for each goal that watches and has not stopped,
 oldest watch first, as that goal's work (`Work.for_goal`):
 
 1. **Read.** `Tracker.list_labeled(label, repos)`, new on every adapter, returns the open issues with the label.
@@ -115,6 +110,17 @@ oldest watch first, as that goal's work (`Work.for_goal`):
 4. **Add.** The repo joins the goal's `repos` through `change_with` when it is new there. The issue joins
    through `store.add_refs`, with an `issue_added` event from the planner. The goal is then swept at once
    (`sweep_one`).
+
+**Every 5 minutes.** The watch only looks for new issues. A fix takes tens of minutes, so a few minutes more
+before one starts changes little. The goal's sweep still runs every minute (`MH_PLANNER_SWEEP_SECONDS`), so the
+work a watching goal holds moves on as fast as any goal's. One turn makes one Jira search for each watching goal in
+Jira, one list call for each repo in a goal's limit, and one GitHub search for each account of a goal with no limit.
+The interval sets how often a turn comes.
+
+**GitHub's search limit.** GitHub allows 30 searches a minute for each user. In a turn the watch starts at most one
+GitHub search every 2 seconds, so a turn stays under that limit however many accounts its goals cover. A search
+GitHub refuses for its limit waits as long as GitHub's answer says (`retrying.transport()` honors `Retry-After`),
+and the turn goes on. Listing a repo's issues is not a search and has no such wait.
 
 Every hold a sweep applies stays as it is: an outsider's issue, a status that is not ready, a copy of earlier
 work.
@@ -248,6 +254,7 @@ that fails a plan step that reads the status.
 - A sweep of a watching goal with 500 closed issues whose tasks ended reads none of them from the tracker.
 - The label watch runs every 300 seconds, and a bad `MH_LABEL_WATCH_SECONDS` falls back to 300 with an error
   that names it.
+- A turn whose goals cover 40 GitHub accounts starts its 40 searches at least 2 seconds apart.
 - `goal_watch_set` is in `tests/events/registered_schemas.json`.
 - Console: New goal offers Watch a label, saves with Repositories empty, and requires the budget. The goal
   page shows the watch line, Stop watching turns it off, and Watch again turns it on.
