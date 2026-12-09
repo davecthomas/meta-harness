@@ -1,6 +1,6 @@
 // Created by the meta-harness in run t-db6a29b9efeb:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
@@ -57,10 +57,10 @@ test("on a phone the header keeps two buttons in a row and the rest work from a 
   const more = screen.getByRole("button", { name: "More" });
   expect(more.getAttribute("style") ?? "").toContain("2.75rem");
   // The others are behind the menu, not in the row.
-  expect(screen.queryByRole("button", { name: "Add issues" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Change goal" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Cancel goal" })).toBeNull();
   fireEvent.click(more);
-  expect(await screen.findByRole("menuitem", { name: "Add issues" })).toBeTruthy();
+  expect(await screen.findByRole("menuitem", { name: "Change goal" })).toBeTruthy();
   fireEvent.click(await screen.findByRole("menuitem", { name: "Cancel goal", hidden: true }));
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByText("The goal stops picking up new issues.", { exact: false })).toBeTruthy();
@@ -71,8 +71,33 @@ test("on a phone the header keeps two buttons in a row and the rest work from a 
 test("on a desktop every header button shows and there is no More menu", async () => {
   phone(false);
   show();
-  for (const name of ["Check for new issues now", "Pause", "Add issues", "Cancel goal"]) {
+  for (const name of ["Check for new issues now", "Pause", "Change goal", "Cancel goal"]) {
     expect(await screen.findByRole("button", { name })).toBeTruthy();
   }
   expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+});
+
+test("Change goal shows on a goal that has not ended and is gone on a met or canceled goal", async () => {
+  phone(false);
+  show();
+  expect(await screen.findByRole("button", { name: "Change goal" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Add issues" })).toBeNull();
+  cleanup();
+  for (const status of ["met", "canceled"]) {
+    vi.stubGlobal("fetch", (url: string) => {
+      if (url === "/v1/goals/g-1") return respond({ ...GOAL, status, ended: true, moves: [], changes: [] });
+      if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+      return respond({});
+    });
+    render(
+      <MantineProvider theme={theme}>
+        <MemoryRouter initialEntries={["/goals/g-1"]}>
+          <Routes><Route path="/goals/:goalId" element={<GoalPage />} /></Routes>
+        </MemoryRouter>
+      </MantineProvider>,
+    );
+    await screen.findAllByText("g-1");
+    expect(screen.queryByRole("button", { name: "Change goal" })).toBeNull();
+    cleanup();
+  }
 });
