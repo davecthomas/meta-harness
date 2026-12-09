@@ -2788,6 +2788,11 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   exports elsewhere shares a view of the deployment's costs instead (`deploy/README.md`, Cloud costs). A bad value,
   or an export named with no `MH_PROJECT`, stops the planner at startup. While no read of the bill has succeeded,
   the Costs page says why in place of the cloud numbers.
+- **Kept until the next harvest:** only a harvest writes the cost store, so `GET /v1/costs` and `GET /v1/costs/goals`
+  keep each answer, by what was asked and whose costs it shows, until the next harvest or a recorded VM size
+  (`Kept` in `costs/api.py`). The tasks' labels, outcomes and titles (`planner/cost_facts.py`) take seconds to
+  gather from the Task API and the event service, so each harvest gathers them once. A request reads that copy,
+  and gathers them itself only when no harvest has yet. An answer built while they could not be read is not kept.
 - **Cost pages:** Performance shows the AI cost of the work: every user's to an admin, and their own work's to
   anyone else. The sysadmin's Costs page (`console/src/features/admin/CostsPage.tsx`) shows what Muxxy costs in all,
   every user's AI cost and the cloud bill, picked as All, AI or Cloud. It opens on AI, and the URL keeps a pick of All

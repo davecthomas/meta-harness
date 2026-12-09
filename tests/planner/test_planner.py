@@ -1233,14 +1233,16 @@ def test_a_tasks_cost_facts_are_its_issues_labels_as_each_sweep_sees_them_and_it
     [task] = [t for t in tasks.tasks.values() if t["external_ref"] == ref]
     with db.connect(autocommit=True) as conn:
         facts = cost_facts.task_facts(conn, [task], {})
-        assert facts[task["id"]] == {"labels": [label, "type:bug"], "outcome": "none"}
+        assert facts[task["id"]] == {"labels": [label, "type:bug"], "outcome": "none", "title": task.get("title")}
 
     tracker.issues[ref].labels = [label, "area:saves"]
     _sweep(api, goal.json())
     task.update(pr_url="https://github.com/o/r/pull/9", status="canceled")
     with db.connect(autocommit=True) as conn:
         facts = cost_facts.task_facts(conn, [task], {})
-        assert facts[task["id"]] == {"labels": [label, "area:saves"], "outcome": "open"}, "canceled, its PR open"
+        assert facts[task["id"]] == {"labels": [label, "area:saves"], "outcome": "open", "title": task.get("title")}, (
+            "canceled, its PR open"
+        )
         ended = cost_facts.task_facts(conn, [task], {task["id"]: "closed"})
         assert ended[task["id"]]["outcome"] == "closed"
     assert [cost_facts.outcome({"pr_url": "u", "status": s}) for s in ("closed", "ready")] == ["merged", "open"]

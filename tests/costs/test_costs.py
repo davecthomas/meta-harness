@@ -790,6 +790,76 @@ def test_a_breakdown_by_label_shares_a_tasks_cost_among_its_labels_so_the_series
     assert {s["key"]: s["total"] for s in by_outcome["series"]} == {"merged": 3.25, "open": 1.25, "": 0.01}
 
 
+@pytest.fixture
+def counted(clean, monkeypatch):
+    """The cost API over the harvested costs, with facts that count how often they are gathered, and a harvest
+    that reads no event: what a request costs is the store and the facts."""
+    from fastapi import FastAPI
+
+    monkeypatch.delenv(cloud_source.SETTING, raising=False)
+    _harvest(_events())
+    gathered = []
+
+    def facts() -> dict[str, dict]:
+        gathered.append(1)
+        return FACTS
+
+    monkeypatch.setattr(costs_api, "harvest_all", lambda *args, **kwargs: {})
+    app = FastAPI()
+    plain_words.install_scrubber(app)
+    costs_api.register(app, lambda: "dave@example.com", lambda: True, Events(), Tasks(TASKS), GOALS.get, facts)
+    with TestClient(app) as client:
+        yield client, gathered
+
+
+def test_an_answer_and_the_tasks_facts_are_kept_until_the_next_harvest(counted):
+    client, gathered = counted
+    first = client.get("/v1/costs", params=SPAN).json()
+    with db.connect(autocommit=True) as conn:
+        store.record(conn, [store.Cost(day=date(2026, 11, 10), source="model", item="task", usd=Decimal("1.00"))])
+    again = client.get("/v1/costs", params=SPAN).json()
+    assert again == first and len(gathered) == 1, "the same question between harvests is answered from what was kept"
+    other = client.get("/v1/costs", params={**SPAN, "group_by": "model"}).json()
+    assert other["total"] == round(first["total"] + 1.0, 4) and len(gathered) == 1, "another question reads the store"
+
+    assert client.post("/v1/costs/harvest").status_code == 200
+    assert len(gathered) == 2, "a harvest gathers the facts again"
+    fresh = client.get("/v1/costs", params=SPAN).json()
+    assert fresh["total"] == round(first["total"] + 1.0, 4) and len(gathered) == 2
+
+
+def test_an_answer_without_the_tasks_facts_is_not_kept(clean, monkeypatch):
+    from fastapi import FastAPI
+
+    monkeypatch.delenv(cloud_source.SETTING, raising=False)
+    _harvest(_events())
+    calls = []
+
+    def facts() -> dict[str, dict]:
+        calls.append(1)
+        if len(calls) == 1:
+            raise httpx.ConnectError("the Task API is down")
+        return FACTS
+
+    app = FastAPI()
+    plain_words.install_scrubber(app)
+    costs_api.register(app, lambda: "dave@example.com", lambda: True, Events(), Tasks(TASKS), GOALS.get, facts)
+    with TestClient(app) as client:
+        without = client.get("/v1/costs", params=SPAN).json()
+        assert without["delivered"] is None
+        assert client.get("/v1/costs", params=SPAN).json()["delivered"] == 1, "the next request gathers them"
+
+
+def test_an_admins_kept_answer_is_never_a_users(api, goals_there):
+    as_admin = {**SERVICE, "X-MH-Actor": "dave@example.com", "X-MH-Role": "admin"}
+    as_pat = {**SERVICE, "X-MH-Actor": "pat@example.com", "X-MH-Role": "user"}
+    assert api.get("/v1/costs", params=SPAN, headers=as_admin).json()["scope"] == "all"
+    pats = api.get("/v1/costs", params=SPAN, headers=as_pat).json()
+    assert pats["scope"] == "own" and pats["total"] == 1.25
+    assert api.get("/v1/costs/goals", params=SPAN, headers=as_admin).json()["goals"][0]["goal_id"] == "g-a"
+    assert {g["goal_id"] for g in api.get("/v1/costs/goals", params=SPAN, headers=as_pat).json()["goals"]} == {"g-b"}
+
+
 def test_no_percentage_change_from_a_span_too_small_to_compare(api):
     with db.connect(autocommit=True) as conn:
         store.replace(
@@ -803,6 +873,8 @@ def test_no_percentage_change_from_a_span_too_small_to_compare(api):
             conn, "cloud", date(2026, 11, 6), date(2026, 11, 8),
             [store.Cost(day=date(2026, 11, 6), source="cloud", item="Cloud Run", usd=Decimal("2.10"))],
         )  # fmt: skip
+    # Only a harvest writes the store, and the answers kept from before it go with it.
+    assert api.post("/v1/costs/harvest", headers=OPERATOR).status_code == 200
     again = api.get("/v1/costs", params={**SPAN, "source": "cloud"}, headers=OPERATOR).json()
     assert again["change_percent"] == 100.0
 
