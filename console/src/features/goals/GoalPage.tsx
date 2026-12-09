@@ -171,7 +171,7 @@ export function GoalPage() {
       if (quiet) return;
       if (goalStatus(g) === "not_started" && g.label) {
         const found = await Promise.all(
-          g.repos.map(async (repo) => (await api.labelIssues(repo, g.label!, goalSource(g))).map((issue) => ({ ...issue, repo }))),
+          g.repos.map(async (repo) => (await notMoved(api.labelIssues(repo, g.label!, goalSource(g)))).map((issue) => ({ ...issue, repo }))),
         );
         setWaiting(found.flat());
       } else {
@@ -188,7 +188,7 @@ export function GoalPage() {
 
   const loadProgress = useCallback(async () => {
     try {
-      const read = await api.goalIssuesChecked(goalId);
+      const read = await notMoved(api.goalIssuesChecked(goalId));
       const issues = read.issues;
       setStates(read.states_checked_at ? { at: read.states_checked_at, complete: read.states_complete !== false } : null);
       // What each task's runs spent and the goal's total, from the one place that adds it up: the same read

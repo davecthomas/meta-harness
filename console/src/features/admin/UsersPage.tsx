@@ -42,8 +42,8 @@ export function UsersPage() {
   };
   useEffect(() => {
     void load();
-    api.inviteDomains().then(took, (err) => setError(errorText(err)));
-    api.me().then((m) => setMe(m.identity), () => setMe(""));
+    notMoved(api.inviteDomains()).then(took, (err) => setError(errorText(err)));
+    notMoved(api.me()).then((m) => setMe(m.identity), () => setMe(""));
   }, [load]);
 
   async function act(action: () => Promise<unknown>) {

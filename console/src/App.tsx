@@ -28,7 +28,7 @@ import {
 import { useDisclosure, useHotkeys } from "@mantine/hooks";
 import { IconEye, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconMoon, IconPlus, IconSettings, IconSun } from "@tabler/icons-react";
 import { api, ApiError } from "./api";
-import { SIGNED_OUT } from "./client";
+import { SIGNED_OUT, notMoved } from "./client";
 import { SignIn, signOut } from "./features/auth/SignIn";
 import { Inbox } from "./components/Inbox";
 import { FEATURES } from "./features";
@@ -145,10 +145,10 @@ export function App() {
   applyScheme.current = setColorScheme;
   useEffect(() => {
     if (!who) return;
-    api.settings().then((s) => {
+    notMoved(api.settings()).then((s) => {
       applyScheme.current(s.appearance === "system" ? "auto" : s.appearance);
       // What Muxxy says on every page follows this person's voice: their own setting, else the sysadmin's.
-      api.settingDefaults().then(
+      notMoved(api.settingDefaults()).then(
         (d) => setVoice({ tone: s.overrides?.voice?.tone ?? d.voice?.tone, detail: s.overrides?.voice?.detail ?? d.voice?.detail }),
         () => setVoice(s.overrides?.voice),
       );
@@ -156,7 +156,7 @@ export function App() {
   }, [who]);
 
   useEffect(() => {
-    api.me().then(
+    notMoved(api.me()).then(
       async (me) => {
         // The trackers first, so every page can link an issue whichever tracker it is in.
         await loadTrackers();
@@ -188,7 +188,7 @@ export function App() {
     setExpired(false);
     setWho(identity);
     void loadTrackers();
-    api.me().then(
+    notMoved(api.me()).then(
       (me) => {
         setAdmin((me.roles ?? []).includes("admin"));
         setView(me.view ?? null);
@@ -369,7 +369,7 @@ function ColorSchemeToggle() {
   function choose(next: "light" | "dark") {
     setColorScheme(next);
     // Saved on what the settings hold now; a failed save leaves the theme changed for this visit only.
-    api.settings().then((now) => api.saveSettings({ ...now, appearance: next }), () => undefined).catch(() => undefined);
+    notMoved(api.settings()).then((now) => api.saveSettings({ ...now, appearance: next }), () => undefined).catch(() => undefined);
   }
   return (
     <Tooltip label={dark ? "Light theme" : "Dark theme"}>

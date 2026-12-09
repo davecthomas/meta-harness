@@ -1,5 +1,5 @@
 import type { Need } from "../goals/needActions";
-import { call, query } from "../../client";
+import { call, query, read } from "../../client";
 import type { Served } from "../../said";
 
 // One line of the Overview report: a goal and what is said of it.
@@ -67,7 +67,7 @@ export interface SuggestedAction extends Omit<GoalAction, "action"> {
 
 // The overview feature's calls; src/api.ts spreads them into `api`.
 export const overviewApi = {
-  overviewReport: (since?: string | null) => call<WorkReportAnswer>("/v1/overview/report" + query({ since })),
+  overviewReport: (since?: string | null) => read<WorkReportAnswer>("/v1/overview/report" + query({ since }), { on: ["report", "needs"] }),
   overviewAsk: (question: string, since?: string | null) =>
     call<WorkAnswer>("/v1/overview/ask", { method: "POST", body: JSON.stringify({ question, since: since ?? undefined }) }),
 };

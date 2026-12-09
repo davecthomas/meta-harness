@@ -14,7 +14,7 @@ export function DeploysPage() {
   const [deployed, setDeployed] = useState<{ version: string; commit: string | null; revision: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    api.deploys().then(setDeployed, (err) => setError(errorText(err)));
+    notMoved(api.deploys()).then(setDeployed, (err) => setError(errorText(err)));
   }, []);
   return (
     <>
@@ -91,7 +91,7 @@ export function CloudPage() {
   // Where the deployment runs, as the edge reports it (deploy/environment.json, through the release stack).
   const [where, setWhere] = useState<{ project: string; region: string | null; zone: string | null } | null>(null);
   useEffect(() => {
-    api.deploys().then(
+    notMoved(api.deploys()).then(
       (d) => setWhere(d.project ? { project: d.project, region: d.region ?? null, zone: d.zone ?? null } : null),
       () => setWhere(null),
     );

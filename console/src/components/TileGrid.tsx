@@ -11,6 +11,7 @@ import { PrLink } from "./ui";
 import { describe, fold, taskOf, type Line, type TileFacts } from "../terminal";
 import { Terminal } from "./Terminal";
 import { usd } from "../money";
+import { notMoved } from "../client";
 
 export type TileSize = 1 | 4 | 16 | 32;
 const KEEP = 300;
@@ -109,7 +110,7 @@ export function TileGrid(props: { tasks: Task[]; size: TileSize; needed?: Readon
       const read = fresh.length ? runPrompts(fresh) : Promise.resolve(new Map<string, MhEvent[]>());
       await Promise.all(
         fresh.map(async (id) => {
-          const [page, found] = await Promise.all([api.events([id], backlog), read]);
+          const [page, found] = await Promise.all([notMoved(api.events([id], backlog)), read]);
           if (stale) return;
           const byPosition = new Map<number, MhEvent>();
           for (const e of [...(found.get(id) ?? []), ...page.events.filter(isPrompt)]) byPosition.set(e.position, e);

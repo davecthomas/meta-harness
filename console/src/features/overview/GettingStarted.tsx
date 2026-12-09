@@ -36,10 +36,10 @@ function DeploymentSteps() {
     // The user's own connection and keys: a deployment without either feature has no step for it, and one
     // that cannot be read leaves its step out.
     const mine = Promise.all([
-      api.githubConnection().catch(() => null),
+      notMoved(api.githubConnection()).catch(() => null),
       call<{ enabled?: boolean; deployment_keys?: boolean; keys?: { set: boolean }[] }>("/v1/me/keys").catch(() => null),
     ]);
-    Promise.all([api.repos(), api.trackers(), notMoved(api.goals([], 0, 1)), notMoved(api.tasks({}, 0, 1)), mine]).then(
+    Promise.all([notMoved(api.repos()), notMoved(api.trackers()), notMoved(api.goals([], 0, 1)), notMoved(api.tasks({}, 0, 1)), mine]).then(
       ([repos, trackers, goals, tasks, [github, keys]]) => {
         const own: Step[] = [
           ...(github?.enabled

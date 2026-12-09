@@ -72,30 +72,30 @@ export interface AiModelsPage {
 // The config feature's calls; src/api.ts spreads them into `api`.
 export const configApi = {
   // max_sandboxes: the most sandboxes the deployment's VM holds, the ceiling on max_parallel; null when unset.
-  configKinds: () => call<{ kinds: ConfigSummary[]; source: "db" | "file"; max_sandboxes?: number | null }>("/v1/config"),
+  configKinds: () => read<{ kinds: ConfigSummary[]; source: "db" | "file"; max_sandboxes?: number | null }>("/v1/config", { on: ["config"] }),
   configModels: () =>
     read<{ name: string; engine: string; model: string; status: string }[]>("/v1/config/models", { on: ["config"] }, (r: unknown) => listed(r, "models")),
   // The harness images the deployment builds, which a profile's image is picked from; default: the image a
   // profile with no image runs. A 422 says why they cannot be listed.
   configImages: () =>
-    call<{ images: { name: string; directory: string; default: boolean }[]; default: string }>("/v1/config/images"),
+    read<{ images: { name: string; directory: string; default: boolean }[]; default: string }>("/v1/config/images", { on: ["config"] }),
   // The programs a harness image has, which a profile's bash allowlist is picked from; no image: the default.
   // A 422 says why they cannot be listed.
   configImagePrograms: (image?: string) =>
-    call<{ image: string; programs: string[] }>(`/v1/config/images/programs${query({ image })}`),
+    read<{ image: string; programs: string[] }>(`/v1/config/images/programs${query({ image })}`, { on: ["config"] }),
   configEmbeddingModels: () =>
-    call<{ models: { name: string }[] }>("/v1/config/embedding-models").then((r) => r.models),
-  aiModels: () => call<AiModelsPage>("/v1/config/ai-models"),
-  configClassifiers: () => call<{ engines?: ClassifierEngine[] }>("/v1/config/classifiers").then((r) => r?.engines ?? []),
+    read<{ name: string }[]>("/v1/config/embedding-models", { on: ["config"] }, (r: unknown) => listed(r, "models")),
+  aiModels: () => read<AiModelsPage>("/v1/config/ai-models", { on: ["config"] }),
+  configClassifiers: () => read<ClassifierEngine[]>("/v1/config/classifiers", { on: ["config"] }, (r: { engines?: ClassifierEngine[] } | null) => r?.engines ?? []),
   // Read a skill from a git repository or from its files, to look at before it is staged. Saves nothing.
   readSkill: (from: { url?: string; ref?: string; path?: string; files?: Record<string, string> }) =>
     call<{ name: string; skill: SkillEntry }>("/v1/config/skills/read", { method: "POST", body: JSON.stringify(from) }),
   // What a git repository offers an import: its branches and tags, and the directories that hold a SKILL.md at
   // ref (the default branch when empty). Saves nothing; a 422 says why the repository cannot be listed.
-  skillSource: (url: string, ref?: string) => call<SkillSource>(`/v1/config/skills/source${query({ url, ref })}`),
-  config: (kind: ConfigKind) => call<ConfigVersion>(`/v1/config/${kind}`),
+  skillSource: (url: string, ref?: string) => read<SkillSource>(`/v1/config/skills/source${query({ url, ref })}`, { on: [] }),
+  config: (kind: ConfigKind) => read<ConfigVersion>(`/v1/config/${kind}`, { on: ["config"] }),
   configVersions: (kind: ConfigKind) =>
-    call<{ versions: ConfigVersion[] }>(`/v1/config/${kind}/versions`).then((r) => r.versions),
+    read<ConfigVersion[]>(`/v1/config/${kind}/versions`, { on: ["config"] }, (r: unknown) => listed(r, "versions")),
   saveConfig: (kind: ConfigKind, document: unknown, note: string) =>
     call<ConfigVersion>(`/v1/config/${kind}`, { method: "PUT", body: JSON.stringify({ document, note: note || null }) }),
   rollbackConfig: (kind: ConfigKind, version: number) =>

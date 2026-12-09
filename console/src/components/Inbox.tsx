@@ -51,7 +51,7 @@ export function Inbox() {
   const readRef = useRef<() => Promise<void>>(async () => undefined);
 
   useEffect(() => {
-    api.settings().then((s) => (notify.current = s.notifications), () => (notify.current = false));
+    notMoved(api.settings()).then((s) => (notify.current = s.notifications), () => (notify.current = false));
     const read = async () => {
       try {
         const [events, running] = await Promise.all([notMoved(api.recentEvents(["run_prompt", "attempt_finished", "goal_met"], 500)), notMoved(api.tasks({ statuses: ["running"] }, 0, 200))]);

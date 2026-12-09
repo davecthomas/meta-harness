@@ -148,7 +148,7 @@ export function TaskPage() {
   useEffect(() => {
     if (!taskId) return;
     // A read that fails, or says no total, leaves the live sum of the model calls on show.
-    api.taskSpend(taskId).then(
+    notMoved(api.taskSpend(taskId)).then(
       (report) => setSpent(report?.totals?.usd == null ? undefined : Number(report.totals.usd) || 0),
       () => setSpent(undefined),
     );
@@ -168,7 +168,7 @@ export function TaskPage() {
     exhausted.current = false;
     (async () => {
       try {
-        const [t, page] = await Promise.all([notMoved(api.task(taskId)), api.events([taskId], FIRST)]);
+        const [t, page] = await Promise.all([notMoved(api.task(taskId)), notMoved(api.events([taskId], FIRST))]);
         if (stale) return;
         setTask(t);
         if (t.goal_id) notMoved(api.goal(t.goal_id)).then((g) => !stale && setGoalName(goalTitle(g)), () => undefined);
@@ -207,7 +207,7 @@ export function TaskPage() {
   const prUrl = task?.pr_url ?? null;
   useEffect(() => {
     if (!prUrl) return;
-    api.reviews(taskId).then(
+    notMoved(api.reviews(taskId)).then(
       (read) => {
         setRounds(read);
         setReviewsFailed(null);
@@ -225,7 +225,7 @@ export function TaskPage() {
     // So does a new reason the scheduler holds it for.
     if (["workflow_change_held", "workflow_change_approved", "budget_hold", "budget_decision", "review_hold", "review_proceeded", "task_held", "operator_review_claimed", "operator_review_released", "operator_review_submitted"].includes(e.event_type)) void notMoved(api.task(taskId)).then(setTask, () => undefined);
     // A dismissal, or a reviewer's judgment, shows on its finding: read the rounds again.
-    if (["finding_dismissed", "finding_resolved", "review_hold"].includes(e.event_type)) void api.reviews(taskId).then(setRounds, () => undefined);
+    if (["finding_dismissed", "finding_resolved", "review_hold"].includes(e.event_type)) void notMoved(api.reviews(taskId)).then(setRounds, () => undefined);
     if (e.event_type === "task_status_changed") setTask((t) => (t ? { ...t, status: e.payload.to, status_reason: e.payload.reason ?? null, shown: undefined } : t));
     if (e.event_type === "pull_request_opened") setTask((t) => (t ? { ...t, pr_url: e.payload.pr_url, shown: t.shown === "running" ? "in_review" : t.shown } : t));
     // A prompt read with every run's prompts may come again on the stream.
@@ -243,7 +243,7 @@ export function TaskPage() {
     if (loadingOlder.current || exhausted.current || oldest.current === null) return;
     loadingOlder.current = true;
     try {
-      const page = await api.events([taskId], OLDER, oldest.current);
+      const page = await notMoved(api.events([taskId], OLDER, oldest.current));
       exhausted.current = page.events.length < OLDER;
       if (page.events.length) {
         oldest.current = page.events[0].position;
@@ -447,7 +447,7 @@ export function TaskPage() {
             rounds={rounds}
             onAnswered={() => {
               void notMoved(api.task(task.id)).then(setTask, () => undefined);
-              void api.reviews(task.id).then(setRounds, () => undefined);
+              void notMoved(api.reviews(task.id)).then(setRounds, () => undefined);
             }}
           />
         ) : <Center h={120}><Loader /></Center>
@@ -475,7 +475,7 @@ export function TaskPage() {
           onOpenRun={(run) => setParams({ tab: "terminal", run })}
           onOpenReviews={(round) => setParams(round !== undefined ? { tab: "reviews", round: String(round) } : { tab: "reviews" })}
           onOpenTab={(tab) => setParams({ tab })}
-          onPickRun={(run) => void api.runEvents(run).then((found) => setEvents((current) => merge(current, found)), () => undefined)}
+          onPickRun={(run) => void notMoved(api.runEvents(run)).then((found) => setEvents((current) => merge(current, found)), () => undefined)}
         />
       ) : (
       <>

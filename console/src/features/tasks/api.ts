@@ -187,12 +187,12 @@ export const tasksApi = {
   task: (id: string) => read<Task>(`/v1/tasks/${id}`, { on: ["task"], task: id, row: "task" }),
   // One run's events, oldest first: its turns, for the run's step on the task's path.
   runEvents: (runId: string) =>
-    call<{ events: MhEvent[] }>("/v1/events" + query({ run_id: runId, from_position: 0, limit: 5000 })).then((r) => r.events),
+    read<MhEvent[]>("/v1/events" + query({ run_id: runId, from_position: 0, limit: 5000 }), { on: ["task"] }, (r: unknown) => listed(r, "events")),
   // The supervisor's last pass, how often it runs, and the goals whose latest sweep could not finish.
   supervisor: () =>
     read<SupervisorState>("/v1/supervisor", { on: ["health"], every: { ms: 60_000, why: "it says when the Task Manager last made a pass, which moves with no event" } }),
-  reviews: (id: string) => call<{ rounds: ReviewRound[] }>(`/v1/tasks/${id}/reviews`).then((r) => r.rounds),
-  pullDiff: (taskId: string) => call<PullDiff>(`/v1/pulls/${taskId}/diff`),
+  reviews: (id: string) => read<ReviewRound[]>(`/v1/tasks/${id}/reviews`, { on: ["task"], task: id }, (r: unknown) => listed(r, "rounds")),
+  pullDiff: (taskId: string) => read<PullDiff>(`/v1/pulls/${taskId}/diff`, { on: ["task"], task: taskId }),
   // going: whether a check still runs, which sets how often the checks are read again.
   pullChecks: (taskId: string, going = true) =>
     read<PullChecks>(`/v1/pulls/${taskId}/checks`, {
@@ -208,7 +208,7 @@ export const tasksApi = {
   askTask: (id: string, question: string) =>
     call<{ question: string; answer: string; in_record: boolean }>(`/v1/tasks/${id}/questions`, { method: "POST", body: JSON.stringify({ question }) }),
   setAttempts: (id: string, count: number) => call<Task>(`/v1/tasks/${id}/attempts`, { method: "POST", body: JSON.stringify({ count }) }),
-  attempts: (taskId: string) => call<AttemptsCompare>(`/v1/pulls/${taskId}/attempts`),
+  attempts: (taskId: string) => read<AttemptsCompare>(`/v1/pulls/${taskId}/attempts`, { on: ["task"], task: taskId }),
   // An operator's word on a review its task holds for them: dismiss a finding with why, or go on to the fix now.
   dismissFinding: (id: string, round: number, finding: number, reason: string) =>
     call<Task>(`/v1/tasks/${id}/reviews/${round}/findings/${finding}/dismiss`, { method: "POST", body: JSON.stringify({ reason }) }),
@@ -219,7 +219,7 @@ export const tasksApi = {
     call<Task>(`/v1/tasks/${id}/review/verdict`, { method: "POST", body: JSON.stringify(body) }),
   proceedReview: (id: string, round: number) => call<Task>(`/v1/tasks/${id}/reviews/${round}/proceed`, { method: "POST" }),
   // Where the task's money went: its runs, with their turns, tokens and cost.
-  taskSpend: (id: string) => call<TaskSpend>(`/v1/tasks/${id}/spend`),
+  taskSpend: (id: string) => read<TaskSpend>(`/v1/tasks/${id}/spend`, { on: ["task", "spend"], task: id }),
   clearTask: (id: string) => call<Task>(`/v1/tasks/${id}/clear`, { method: "POST" }),
   // Sends an ended task back to the queue, with a spend limit for the retry's runs.
   // stronger: its next runs on the complex tier, a stronger model.
@@ -234,7 +234,7 @@ export const tasksApi = {
   mergeTask: (id: string) => call<Task>(`/v1/tasks/${id}/merge`, { method: "POST" }),
   // An operator's answer to a task held for budget: raise (with a new limit, or none to look again) or end.
   // The change to the repo's workflow files a task's push waits with, and the approval of exactly that change.
-  workflowChange: (id: string) => call<WorkflowChange>(`/v1/tasks/${id}/workflow-change`),
+  workflowChange: (id: string) => read<WorkflowChange>(`/v1/tasks/${id}/workflow-change`, { on: ["task"], task: id }),
   approveWorkflowChange: (id: string, digest: string) =>
     call<Task>(`/v1/tasks/${id}/workflow-change/approve`, { method: "POST", body: JSON.stringify({ digest }) }),
   decideBudget: (id: string, action: "raise" | "end", max_usd?: number) =>

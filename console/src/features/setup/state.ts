@@ -40,10 +40,10 @@ async function read(): Promise<Setup> {
   // A deployment without its own GitHub sign-in or users' keys has no step for it. A failed read is an error,
   // never a step that is left out: setup would then look done when it is not.
   const [github, keys, settings, trackers, goals] = await Promise.all([
-    api.githubConnection(),
+    notMoved(api.githubConnection()),
     keysApi.mine(),
-    api.settings(),
-    api.trackers(),
+    notMoved(api.settings()),
+    notMoved(api.trackers()),
     notMoved(api.goals([], 0, 1)),
   ]);
   const started = (goals.total ?? 0) > 0;

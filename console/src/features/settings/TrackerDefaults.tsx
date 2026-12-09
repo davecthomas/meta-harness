@@ -3,6 +3,7 @@ import { Button, Group, Text } from "@mantine/core";
 import { api, type TrackerChoices } from "../../api";
 import { InlineField } from "../../components/InlineField";
 import { errorText } from "../../components/ReadFailed";
+import { notMoved } from "../../client";
 
 // What the signed-in user's new goals start with for a tracker, where it asks a choice of each goal: the Jira
 // project. Every user shares the Jira site the sysadmin set up, and each works in a project of their own. The
@@ -11,7 +12,7 @@ import { errorText } from "../../components/ReadFailed";
 export function useTrackerDefaults(): { scheme: string; title: string; setting: string; label: string; fallback: string }[] {
   const [found, setFound] = useState<{ scheme: string; title: string; setting: string; label: string; fallback: string }[]>([]);
   useEffect(() => {
-    api.trackers().then(
+    notMoved(api.trackers()).then(
       (answer) =>
         setFound(
           (answer.trackers ?? [])
@@ -28,7 +29,7 @@ export function TrackerChoice({ scheme, setting, label, value, fallback, onCommi
   const [choices, setChoices] = useState<{ value: string; label: string }[] | null>(null);
   const [unread, setUnread] = useState<string | null>(null);
   useEffect(() => {
-    api.trackerChoices(scheme, setting).then(setChoices, (err) => setUnread(errorText(err)));
+    notMoved(api.trackerChoiceList(scheme, setting)).then((r) => r.choices).then(setChoices, (err) => setUnread(errorText(err)));
   }, [scheme, setting]);
   const empty = fallback ? `${fallback}, the default` : "None yet";
   if (choices === null) {
@@ -56,7 +57,7 @@ export function AccountChoice({ scheme, title, project, value, onCommit }: { sch
     setFound(null);
     setUnread(null);
     if (!project) return;
-    api.trackerChoiceList(scheme, "assignee", { project }).then(
+    notMoved(api.trackerChoiceList(scheme, "assignee", { project })).then(
       (now) => !stale && setFound(now),
       (err) => !stale && setUnread(errorText(err)),
     );

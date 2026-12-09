@@ -465,7 +465,7 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
   const [busy, setBusy] = useState(false);
   const [track, setTrack] = useState(true);
   useEffect(() => {
-    api.limits().then((l) => setTrack(l.track_new_tasks !== false), () => undefined);
+    notMoved(api.limits()).then((l) => setTrack(l.track_new_tasks !== false), () => undefined);
   }, []);
   const shown = useCallback((found: Plan | null) => {
     setPlan(found);
@@ -479,7 +479,7 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
   // and again whenever the goal changes. While it is, the plan's section reads it too, and keeps it current.
   const [read, setRead] = useState(false);
   useEffect(() => {
-    api.goalPlan(goalId).then(shown, (err) => {
+    notMoved(api.goalPlan(goalId)).then(shown, (err) => {
       shown(null);
       setError(`${errorText(err)}. Reload the page to try again.`);
     }).finally(() => setRead(true));
@@ -719,7 +719,7 @@ export function PlanPage() {
   const version = plan?.plan?.version;
   useEffect(() => {
     if (!goalId) return;
-    api.planVersions(goalId).then((found) => setVersions(found.versions), () => setVersions([]));
+    notMoved(api.planVersions(goalId)).then((found) => setVersions(found.versions), () => setVersions([]));
   }, [goalId, version]);
 
   if (!goal) return error ? <><PageHeader title="Plan" /><ErrorAlert error={error} /></> : <Loader />;

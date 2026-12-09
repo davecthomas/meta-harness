@@ -8,6 +8,7 @@ import { api, type IssueProgress, type Task } from "../../api";
 import { IssueLink, StatusBadge, when } from "../../components/ui";
 import { RaiseGoalBudget } from "../goals/budget";
 import { TaskName } from "../../components/TaskName";
+import { notMoved } from "../../client";
 
 // A task that has not started says why at the top of its page in a sentence, and what would start it: the action
 // when it is the operator's to take, or that nothing is needed. A blocked task shows each issue it waits on.
@@ -33,7 +34,7 @@ function Blocked({ task }: { task: Task }) {
   const [issues, setIssues] = useState<Record<string, IssueProgress>>({});
   useEffect(() => {
     if (!task.goal_id) return;
-    api.goalIssuesChecked(task.goal_id).then(
+    notMoved(api.goalIssuesChecked(task.goal_id)).then(
       (found) => setIssues(Object.fromEntries(found.issues.map((i) => [i.ref, i]))),
       () => setIssues({}),
     );

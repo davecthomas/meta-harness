@@ -5,6 +5,7 @@ import { Anchor, Group, List, Paper, Text, Title, UnstyledButton } from "@mantin
 import { IconChevronDown, IconChevronRight, IconCircleCheck } from "@tabler/icons-react";
 import { api, type IssueProgress } from "../../api";
 import type { GoalPlan } from "./api";
+import { notMoved } from "../../client";
 
 const PLANNED = /^already done:\s*/i;
 const SAME = /^same work as\b/i;
@@ -52,7 +53,7 @@ export function AlreadyDone({ goalId, issues, watch }: { goalId: string; issues:
   useEffect(() => {
     let stale = false;
     // A goal with no plan answers with none, and one whose plan cannot be read still lists its tasks.
-    api.goalPlan(goalId).then((read) => !stale && setPlan(read.plan ?? null), () => undefined);
+    notMoved(api.goalPlan(goalId)).then((read) => !stale && setPlan(read.plan ?? null), () => undefined);
     return () => {
       stale = true;
     };

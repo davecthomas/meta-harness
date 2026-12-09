@@ -4,6 +4,7 @@ import { Splash } from "../../brand/Splash";
 import { Footer } from "../../components/Footer";
 import { ErrorAlert, usePageTitle } from "../../components/ui";
 import { api, ApiError } from "../../api";
+import { notMoved } from "../../client";
 
 // Google Identity Services: Google's sign-in button, which hands this page an ID token for the console's
 // OAuth client. The edge verifies the token and sets the session (src/meta_harness/edge/app.py).
@@ -43,8 +44,8 @@ export function SignIn({ onSignedIn, expired = false }: { onSignedIn: (identity:
 
   useEffect(() => {
     let live = true;
-    api
-      .authConfig()
+    notMoved(api
+      .authConfig())
       .then(async ({ google_client_id, version, commit }) => {
         if (live && version) setRunning({ version, commit: commit ?? null });
         if (!google_client_id) throw new ApiError(0, "Google sign-in is not set up for this console. Ask your sysadmin to set it up.");

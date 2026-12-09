@@ -217,7 +217,7 @@ export function HeldIssueAction({ goalId, issueRef, action, label, fallback, onD
   useEffect(() => {
     // An answer that comes after the button is gone is dropped. One with no list of issues shows the fallback.
     let stale = false;
-    api.goalIssuesChecked(goalId).then(
+    notMoved(api.goalIssuesChecked(goalId)).then(
       (found) => !stale && setIssue((found?.issues ?? []).find((i) => i.ref === issueRef) ?? null),
       () => !stale && setIssue(null),
     );

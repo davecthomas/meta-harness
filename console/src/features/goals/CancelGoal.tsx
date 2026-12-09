@@ -5,6 +5,7 @@ import { Button, Checkbox, Group, Loader, Modal, Stack, Text } from "@mantine/co
 import { IconX } from "@tabler/icons-react";
 import { api } from "../../api";
 import type { CancelEffects } from "./api";
+import { notMoved } from "../../client";
 
 // Canceling a goal ends what it has not started, so the button asks first and says what will happen to each
 // of the goal's tasks: those not started are canceled, those running are stopped, and finished ones with a pull
@@ -31,7 +32,7 @@ export function CancelGoal({ goalId, createdIssues = false, tracker = "its track
     setAsking(true);
     setEffect(null);
     setUnread(null);
-    api.cancelEffects(goalId).then(setEffect, (err) =>
+    notMoved(api.cancelEffects(goalId)).then(setEffect, (err) =>
       setUnread(`Muxxy could not read what canceling stops: ${errorText(err)}. You can still cancel the goal. Open this again to see what it stops.`),
     );
   }

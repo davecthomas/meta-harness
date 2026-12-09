@@ -5,6 +5,7 @@ import { api } from "../../api";
 import { InlineField } from "../../components/InlineField";
 import { PickedName, Unreadable } from "../../components/PickedName";
 import type { ClassifierEngine } from "./api";
+import { notMoved } from "../../client";
 
 // The classifier engines the router library offers, each with its models (GET /v1/config/classifiers): null
 // until they arrive, and error when they cannot be read. Read only when asked for, by the tiers view.
@@ -21,7 +22,7 @@ export function useClassifierEngines(wanted: boolean): ClassifierList {
     let stale = false;
     setEngines(null);
     setError(null);
-    api.configClassifiers().then(
+    notMoved(api.configClassifiers()).then(
       (found) => !stale && setEngines(found),
       (err) => !stale && setError(errorText(err)),
     );

@@ -160,6 +160,9 @@ export interface Read<T> {
   readonly shape?: (answer: any) => T;
 }
 
+// What a described read answers.
+export type Answer<R> = R extends Read<infer T> ? T : never;
+
 export function read<T>(path: string, about: About<T>, shape?: (answer: any) => T): Read<T> {
   return { path, about, shape };
 }

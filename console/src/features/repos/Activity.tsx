@@ -87,7 +87,7 @@ function RepoPullRequests({ repo, prs, held }: { repo: RepoActivity; prs: PullRe
 // During a deploy, a planner from before this tab answers with no repos. That is a failed read: shown as it
 // is, it would say there are no pull requests.
 async function read(): Promise<PullRequests> {
-  const found = await api.pullRequests();
+  const found = await notMoved(api.pullRequests());
   if (!Array.isArray(found.repos)) throw new ApiError(502, "Muxxy is being updated");
   return found;
 }

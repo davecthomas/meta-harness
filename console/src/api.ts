@@ -397,9 +397,11 @@ export interface Outside {
 }
 
 export const api = {
-  version: () => call<{ version: string; commit: string | null }>("/v1/version"),
+  // A deploy restarts the service that sends the stream, so the stream opens again and this is read with
+  // everything else shown (data.ts).
+  version: () => read<{ version: string; commit: string | null }>("/v1/version", { on: [] }),
   // view: for a sysadmin only, whether they see the console as themselves or as a regular user.
-  me: () => call<{ identity: string; roles?: string[]; view?: "user" | "sysadmin" }>("/v1/me"),
+  me: () => read<{ identity: string; roles?: string[]; view?: "user" | "sysadmin" }>("/v1/me", { on: ["account", "users"] }),
   // A sysadmin switches between the console as a regular user sees it and their own.
   viewAs: (to: "user" | "sysadmin") => call<{ identity: string; view: string }>("/auth/view", { method: "POST", body: JSON.stringify({ as: to }) }),
   // The newest `limit` events of these types, oldest first.
@@ -410,21 +412,24 @@ export const api = {
       { on: ["task"], every },
       (r: unknown) => listed<MhEvent>(r, "events"),
     ),
-  authConfig: () => call<{ google_client_id: string | null; version?: string; commit?: string | null }>("/auth/config"),
+  // Read before anyone is signed in, when no stream is open.
+  authConfig: () => read<{ google_client_id: string | null; version?: string; commit?: string | null }>("/auth/config", { on: [] }),
   signIn: (credential: string) =>
     call<{ identity: string }>("/auth/google", { method: "POST", body: JSON.stringify({ credential }) }),
   signOut: () => call<{ signed_out: boolean }>("/auth/logout", { method: "POST" }),
   // Where to open the live event stream, and the ticket that opens it (null locally).
   streamTicket: () => call<{ base: string; ticket: string | null }>("/auth/stream-ticket", { method: "POST" }),
-  repos: () => call<{ repos: { name: string }[] }>("/v1/repos").then((r) => r.repos),
+  repos: () => read<{ name: string }[]>("/v1/repos", { on: ["repo", "config"] }, (r: unknown) => listed(r, "repos")),
   // The repos a goal may name: the registry's, and every one the operator can push to with their GitHub connection.
-  goalRepos: () => call<{ repos: { name: string }[] }>("/v1/repos?pushable=1").then((r) => r.repos),
+  goalRepos: () => read<{ name: string }[]>("/v1/repos?pushable=1", { on: ["repo", "account"] }, (r: unknown) => listed(r, "repos")),
   // The last `limit` events before `before`, or the newest `limit`, for one task or several.
   events: (taskIds: string[], limit: number, before?: number) =>
-    call<{ events: MhEvent[]; latest_position: number }>(
+    read<{ events: MhEvent[]; latest_position: number }>(
       "/v1/events" + query({ task_id: taskIds.join(","), limit, before_position: before ?? Number.MAX_SAFE_INTEGER }),
+      { on: ["task"], task: taskIds.length === 1 ? taskIds[0] : undefined },
     ),
-  // Every event of these types on these tasks, oldest first: a goal's attempts, for what its tasks spent.
+  // Every event of these types on these tasks, oldest first: a goal's attempts, for what its tasks spent. It reads
+  // page after page until it has them all, so it is no one read the store can hold: data.test.tsx lists it.
   taskEvents: async (taskIds: string[], eventTypes: string[]) => {
     const found: MhEvent[] = [];
     for (let start = 0; start < taskIds.length; start += 100) {
@@ -442,8 +447,9 @@ export const api = {
     return found.sort((a, b) => a.position - b.position);
   },
   search: (q: string) =>
-    call<{ goals: { id: string; title: string; status: string }[]; tasks: { id: string; title: string; status: string; shown?: string; ref: string | null }[] }>(
+    read<{ goals: { id: string; title: string; status: string }[]; tasks: { id: string; title: string; status: string; shown?: string; ref: string | null }[] }>(
       "/v1/search" + query({ q }),
+      { on: ["task", "goal"] },
     ),
   killSwitch: () =>
     read<KillSwitch>("/v1/kill-switch", { on: ["config"], every: { ms: 15_000, why: "it counts the tasks still running, which no event of the switch says" } }),

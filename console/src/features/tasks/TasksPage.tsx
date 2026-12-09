@@ -101,7 +101,7 @@ export function TasksPage() {
     if (!showVerdicts || !reviewed.length) return;
     let stale = false;
     for (const id of reviewed) {
-      api.reviews(id).then(
+      notMoved(api.reviews(id)).then(
         (rounds) => !stale && setVerdicts((v) => ({ ...v, [id]: (rounds ?? []).at(-1)?.verdict ?? "" })),
         () => !stale && setVerdicts((v) => ({ ...v, [id]: "" })),
       );

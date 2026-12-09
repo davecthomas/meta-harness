@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { read, retries, type Read, type Rows } from "./client";
+import { KINDS, read, retries, type Read, type Rows } from "./client";
 import { changed, DOWN_MS, forget, LATE_AFTER_MS, put, putRow, READ_AGAIN_MS, readNow, rowsAre, streamIs, useData, useLate, useReread } from "./data";
 
 // What the service answers at each path, and every path asked for, in order.
@@ -433,26 +433,80 @@ const having = (pattern: RegExp, skip: string[] = []) => Object.keys(files).filt
 // The files that still run a read themselves, outside the store. The list only shrinks: a part that moves shows
 // its read with `useData(api.member())` and leaves it.
 const NOT_MOVED = [
+  "App.tsx",
+  "components/CommandPalette.tsx",
+  "components/Footer.tsx",
   "components/Inbox.tsx",
+  "components/NewVersion.tsx",
   "components/TaskName.tsx",
+  "components/TileGrid.tsx",
   "features/admin/AdminPages.tsx",
   "features/admin/Decisions.tsx",
+  "features/admin/HealthPage.tsx",
+  "features/admin/LogsPage.tsx",
+  "features/admin/ReviewersPage.tsx",
   "features/admin/UsersPage.tsx",
+  "features/auth/SignIn.tsx",
+  "features/config/AiModelsView.tsx",
+  "features/config/ClassifierFields.tsx",
   "features/config/ConfigPage.tsx",
+  "features/config/ProfilesView.tsx",
+  "features/config/ReposView.tsx",
+  "features/config/SkillsView.tsx",
+  "features/config/SystemHealthView.tsx",
+  "features/github/GitHubConnect.tsx",
+  "features/goals/ActsAs.tsx",
+  "features/goals/AlreadyDone.tsx",
+  "features/goals/CancelGoal.tsx",
+  "features/goals/ChangeGoal.tsx",
+  "features/goals/GoalFields.tsx",
   "features/goals/GoalPage.tsx",
+  "features/goals/GoalPlan.tsx",
   "features/goals/GoalsPage.tsx",
+  "features/goals/IssuesPicker.tsx",
+  "features/goals/LabelField.tsx",
+  "features/goals/LeftOpenIssues.tsx",
   "features/goals/NewGoal.tsx",
+  "features/goals/NotReady.tsx",
+  "features/goals/PlannerUpdates.tsx",
+  "features/goals/SetAside.tsx",
+  "features/goals/SpecField.tsx",
+  "features/goals/SpecView.tsx",
   "features/goals/StartAfter.tsx",
+  "features/goals/Unstick.tsx",
   "features/goals/budget.tsx",
   "features/goals/needActions.tsx",
+  "features/goals/tabs/PlanTab.tsx",
+  "features/goals/tabs/SettingsTab.tsx",
   "features/overview/GettingStarted.tsx",
   "features/overview/Overview.tsx",
+  "features/overview/WorkReport.tsx",
+  "features/performance/GoalCosts.tsx",
+  "features/performance/KeyNumbers.tsx",
+  "features/performance/MetricChart.tsx",
+  "features/performance/PerformancePage.tsx",
+  "features/performance/RecordsStart.tsx",
   "features/plan/PlanPage.tsx",
   "features/repos/Activity.tsx",
+  "features/repos/ReposPage.tsx",
+  "features/repos/health.ts",
+  "features/settings/RepoSettings.tsx",
+  "features/settings/SettingsPage.tsx",
+  "features/settings/TrackerDefaults.tsx",
+  "features/setup/Setup.tsx",
   "features/setup/state.ts",
+  "features/tasks/Attempts.tsx",
   "features/tasks/BudgetHold.tsx",
+  "features/tasks/Changes.tsx",
+  "features/tasks/OperatorReview.tsx",
+  "features/tasks/SpendReport.tsx",
   "features/tasks/TaskPage.tsx",
   "features/tasks/TasksPage.tsx",
+  "features/tasks/WaitingToStart.tsx",
+  "features/tasks/WorkflowApproval.tsx",
+  "features/trackers/GoalTrackerFields.tsx",
+  "features/trackers/TrackersView.tsx",
+  "features/trackers/refs.ts",
 ];
 
 test("no new file runs a read outside the store", () => {
@@ -514,4 +568,35 @@ test("a read is described where its path is, and only the store runs one", () =>
   const describes = having(/import \{[^}]*\bread\b[^}]*\} from "[./]+client"/);
   expect(describes.filter((path) => path !== "api.ts" && !/^features\/[a-z]+\/api\.ts$/.test(path) && path !== "features/overview/needsYou.ts"), "describe the read in the feature's api.ts").toEqual([]);
   expect(having(/import \{[^}]*\brun\b[^}]*\} from "[./]+client"/), "only data.ts runs a described read").toEqual(["data.ts"]);
+});
+
+// The reads an API module still runs with call(): only taskEvents, which reads page after page until it has every
+// event, so it is no one read the store can hold. Every other read is described (client.ts `read`).
+const NOT_DESCRIBED: Record<string, number> = { "api.ts": 1 };
+
+test("every read in an API module is described", () => {
+  const modules = Object.keys(files).filter((path) => path === "api.ts" || /^features\/[a-z]+\/api\.ts$/.test(path));
+  const counts: Record<string, number> = {};
+  for (const path of modules) {
+    const text = files[path];
+    let reads = 0;
+    for (const found of text.matchAll(/\bcall<[^(]*\(/g)) {
+      // The call's own arguments, to its closing parenthesis: a send says its method there.
+      let depth = 1;
+      let at = found.index + found[0].length;
+      while (depth && at < text.length) depth += text[at] === "(" ? 1 : text[at] === ")" ? -1 : 0, at++;
+      if (!/method:/.test(text.slice(found.index, at))) reads++;
+    }
+    if (reads) counts[path] = reads;
+  }
+  expect(counts, "describe the read with read(path, about) (client.ts)").toEqual(NOT_DESCRIBED);
+});
+
+test("every kind of change makes some read out of date", () => {
+  const named = new Set<string>();
+  for (const [path, text] of Object.entries(files)) {
+    if (path !== "api.ts" && !/^features\/[a-z]+\/api\.ts$/.test(path) && path !== "features/overview/needsYou.ts") continue;
+    for (const list of text.matchAll(/\bon: \[([^\]]*)\]|: Kind\[\] = \[([^\]]*)\]/g)) for (const kind of (list[1] ?? list[2]).matchAll(/"([a-z]+)"/g)) named.add(kind[1]);
+  }
+  expect(KINDS.filter((kind) => !named.has(kind)), "a kind no read is on tells the console nothing").toEqual([]);
 });

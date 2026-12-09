@@ -44,7 +44,7 @@ export function ConfigPage() {
   const tabbed = (k: ConfigSummary) => k.kind !== "repos" && k.kind !== "tiers";
 
   const reload = useCallback(() => {
-    api.configKinds().then(
+    notMoved(api.configKinds()).then(
       (r) => {
         setKinds(r.kinds);
         setSource(r.source);
@@ -111,7 +111,7 @@ export function KindPanel({ summary, onSaved, maxSandboxes }: { summary: ConfigS
 
   const load = useCallback(async () => {
     try {
-      const [active, history] = await Promise.all([api.config(summary.kind), api.configVersions(summary.kind)]);
+      const [active, history] = await Promise.all([notMoved(api.config(summary.kind)), notMoved(api.configVersions(summary.kind))]);
       setCurrent(active);
       setVersions(history);
     } catch (err) {
@@ -128,14 +128,14 @@ export function KindPanel({ summary, onSaved, maxSandboxes }: { summary: ConfigS
   useEffect(() => {
     // The task policy picks its reviewers, and planning its planner, from the same profiles and models.
     if (!["ai_models", "profiles", "skills"].includes(summary.kind)) return;
-    api.config("profiles").then(
+    notMoved(api.config("profiles")).then(
       (p) => {
         setProfileNames(Object.keys(p.document.profiles ?? {}));
         setProfileDocs(p.document.profiles ?? {});
       },
       () => setProfileNames([]),
     );
-    api.config("skills").then((k) => setSkillNames(Object.keys(k.document.skills ?? {}).sort()), () => setSkillNames([]));
+    notMoved(api.config("skills")).then((k) => setSkillNames(Object.keys(k.document.skills ?? {}).sort()), () => setSkillNames([]));
     notMoved(api.configModels()).then((m) => setModels(m.map((x) => x.name)), () => setModels([]));
   }, [summary.kind]);
 

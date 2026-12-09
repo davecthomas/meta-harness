@@ -10,6 +10,7 @@ import { LabelField } from "./LabelField";
 import { RepoPick } from "./RepoPick";
 import { RepoMarker } from "../repos/RepoMarker";
 import { PARALLEL_HELP, parallelLabel } from "./parallel";
+import { notMoved } from "../../client";
 
 // Each field an operator set on a goal, edited where the goal page shows it. A save sends only that field.
 export interface FieldProps {
@@ -114,7 +115,7 @@ function RepoChoice({ value, onChange }: { value: string[]; onChange: (repos: st
   const [registered, setRegistered] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    api.goalRepos().then(
+    notMoved(api.goalRepos()).then(
       (r) => setRegistered(r.map((x) => x.name)),
       (err) => setError(errorText(err)),
     );
@@ -276,7 +277,7 @@ export function AssigneeField({ goal }: { goal: FieldProps["goal"] }) {
     setPeople(null);
     setError(null);
     if (!named) return;
-    api.trackerChoices(scheme, "assignee", { ...(project ? { project } : {}), ...(repos ? { repos } : {}) }).then(
+    notMoved(api.trackerChoiceList(scheme, "assignee", { ...(project ? { project } : {}), ...(repos ? { repos } : {}) })).then((r) => r.choices).then(
       (found) => !stale && setPeople(found),
       (err) => !stale && setError(errorText(err)),
     );
@@ -316,7 +317,7 @@ export function ParentField({ goal }: { goal: FieldProps["goal"] }) {
     setEpics(null);
     setError(null);
     if (!named || !project) return;
-    api.trackerChoices(scheme, "parent", { project }).then(
+    notMoved(api.trackerChoiceList(scheme, "parent", { project })).then((r) => r.choices).then(
       (found) => !stale && setEpics(found),
       (err) => !stale && setError(errorText(err)),
     );
