@@ -28,7 +28,6 @@ import { EVENT_BY_DO, NEED_PARAM } from "./needActions";
 import { OPEN_SETTINGS, SHOW_ISSUES } from "./PlannerUpdates";
 import { BudgetAlert, ResumeBudget } from "./budget";
 import { DescriptionField, TitleField } from "./GoalFields";
-import { useEventStream } from "../../hooks";
 import { ErrorAlert, PageHeader, StatusBadge, usePageTitle, usePhone } from "../../components/ui";
 import { afterFailedChange } from "../../client";
 import { sayEach } from "./sayEach";
@@ -70,7 +69,7 @@ export function GoalPage() {
   const [waiting, setWaiting] = useState<(LabelIssue & { repo: string })[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
-  // Each issue's progress and what each task spent, for the board, and the position the live stream starts from.
+  // Each issue's progress and what each task spent, for the board.
   const [progress, setProgress] = useState<IssueProgress[] | null>(null);
   const [spend, setSpend] = useState<Record<string, number>>({});
   // Each running task's recorded steps, for the board's line that says what it is doing now.
@@ -150,7 +149,6 @@ export function GoalPage() {
     }, 300);
     return () => window.clearTimeout(timer);
   }, [asked, askedTab, arrived, planning]);
-  const [from, setFrom] = useState<number | null>(null);
   // When the board last reread its issues, and why its latest reread failed, if it did.
   const [refreshed, setRefreshed] = useState<number | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
@@ -220,12 +218,11 @@ export function GoalPage() {
     }
   }, [goalId]);
 
-  // The board stays current while it is open. It listens to the tasks it knows for changes within a second,
-  // and rereads the goal's issues every few seconds, because an issue with no task yet has nothing to listen
-  // to: without that, a started goal's cards sat in Queued until a reload. Not while the tab is hidden.
   const closed = goal ? !!goal.ended : true;
   // Whatever changes the goal (an action here, the planner, a run, another operator), every part of this page
-  // reads again together (goalSync.ts). The timer under this is the fallback for while the stream is down.
+  // reads again together (goalSync.ts): the goal's one stream brings the events of the goal and of its tasks,
+  // so the board opens none of its own. The timer under this is the fallback for while the stream is down, and
+  // it keeps a running task's latest step. Not while the tab is hidden.
   useGoalStream(closed ? undefined : goalId);
   useGoalChanged(goalId, () => {
     void load(true);
@@ -242,21 +239,7 @@ export function GoalPage() {
 
   useEffect(() => {
     void loadProgress();
-    api.latestPosition().then((r) => setFrom(Number.isFinite(r.latest_position) ? r.latest_position : null), () => setFrom(null));
   }, [loadProgress]);
-
-  // Cards move as the goal's tasks record events: one reload of the progress per burst of events.
-  const pending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const taskIds = useMemo(() => (progress ?? []).flatMap((i) => (i.task_id ? [i.task_id] : [])), [progress]);
-  useEventStream(taskIds, from, (e) => {
-    if (e.event_type === "turn_started" || e.event_type === "tool_call" || e.event_type === "tool_result") return;
-    clearTimeout(pending.current);
-    pending.current = setTimeout(() => {
-      void loadProgress();
-      void load();
-    }, 1000);
-  });
-  useEffect(() => () => clearTimeout(pending.current), []);
 
   usePageTitle(goal ? goalTitle(goal) : null, "Goal");
 

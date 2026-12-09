@@ -29,6 +29,7 @@ from meta_harness.planner import (
     enrich,
     goal_changes,
     goal_changes_apply,
+    plan_pass,
     plan_review,
     plan_view,
     planning,
@@ -160,7 +161,7 @@ def register(
 
     def planning_goal(goal_id: str) -> dict:
         goal = load(goal_id)
-        if goal["status"] != "planning":
+        if not plan_pass.planning(goal):
             raise errors.NotNow(
                 f"the goal is {goal['status']}, and its plan can be changed only while the goal is planning. "
                 "Reload the page"
@@ -222,7 +223,7 @@ def register(
             _planning_usd(),
             review,
             _review_usd(),
-            choosing=plan is None and goal["status"] == "planning" and ready.waits_for_choice(goal["id"]),
+            choosing=plan is None and plan_pass.planning(goal) and ready.waits_for_choice(goal["id"]),
             yolo_stop=yolo_stop,
             step=planning.step(goal["id"]),
         )
@@ -285,7 +286,7 @@ def register(
         for, not only at the next sweep. Sizing a plan's tasks can take a minute, so the answer waits a moment
         for it and then says the planner is still working: the collecting goes on, and the page asks again."""
         goal = load(goal_id)
-        if goal["status"] in ("planning", "paused") and goal.get("plan_task_id"):
+        if (plan_pass.planning(goal) or goal["status"] == "paused") and goal.get("plan_task_id"):
             collecting = passes.awaited(
                 "plan collecting",
                 planning.collect(goal, tasks, events, sizer=sizer, issues_of=issues_of, complete_of=complete_of),

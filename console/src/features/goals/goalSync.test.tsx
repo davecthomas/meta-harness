@@ -69,6 +69,32 @@ test("the goal's event stream says the goal changed, once for a burst of events"
   expect(changed).toBe(1);
 });
 
+test("a run's own events on the goal's stream tell nothing, and an event beside them is still told", async () => {
+  const { RUN_EVENTS } = await import("./goalSync");
+  let changed = 0;
+  const count = () => changed++;
+  window.addEventListener(GOAL_CHANGED, count);
+  render(<Page goalId="g-1" />);
+  await act(async () => vi.advanceTimersByTimeAsync(10));
+  const stream = FakeStream.opened[0];
+  const send = (event_type: string) => (stream.listeners.event as unknown as (m: { data: string }) => void)({ data: JSON.stringify({ event_type, task_id: "t-1", payload: {} }) });
+  // A task at work: a model call and a tool call each second, for a minute.
+  for (let second = 0; second < 60; second++) {
+    act(() => RUN_EVENTS.forEach(send));
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+  }
+  expect(changed).toBe(0);
+  // Its pull request's checks end among more of the same: the goal is told once.
+  act(() => {
+    send("tool_call");
+    send("pull_request_checks");
+    send("tool_result");
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(SETTLE_MS + 10));
+  expect(changed).toBe(1);
+  window.removeEventListener(GOAL_CHANGED, count);
+});
+
 test("a stream that drops is opened again", async () => {
   render(<Page goalId="g-1" />);
   await act(async () => vi.advanceTimersByTimeAsync(10));

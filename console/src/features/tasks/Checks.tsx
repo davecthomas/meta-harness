@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Anchor, Badge, Group, Stack, Table, Text } from "@mantine/core";
 import { api, type PullCheck, type PullChecks } from "../../api";
 import { ReadFailed } from "../../components/ReadFailed";
@@ -52,7 +52,11 @@ export function useChecks(taskId: string, active: boolean, again?: unknown): { c
   const { data: checks, error } = useData(key, () => api.pullChecks(taskId), pace);
   const going = !checks || checks.state === "pending" || checks.state === "none";
   useEffect(() => setPace(going ? GOING_MS : ENDED_MS), [going]);
+  // Read again when `again` changes. The first read is the store's own, when the part shows.
+  const was = useRef(again);
   useEffect(() => {
+    if (was.current === again) return;
+    was.current = again;
     if (key) void changed(key);
   }, [key, again]);
   return { checks, error };

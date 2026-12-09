@@ -15,7 +15,7 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
-from meta_harness.planner import plans
+from meta_harness.planner import plan_pass, plans
 
 # Who makes a plan version that is the planner's own work.
 PLANNER = "planner"
@@ -87,7 +87,7 @@ def glance(goal: dict, plan: dict, by_size: dict[str, str], parallel: int | None
         "budget_usd": None if goal.get("max_usd") is None else str(goal["max_usd"]),
         # Only while the plan is being decided: once the goal is past planning its tasks say what runs.
         "can_start": (min(waiting_for_nothing, parallel) if parallel else waiting_for_nothing)
-        if goal.get("status") == "planning"
+        if plan_pass.planning(goal)
         else None,
         "open_questions": len(plan.get("gaps") or []),
         "unsized": unsized,

@@ -31,6 +31,7 @@ from typing import Any
 
 from meta_harness import db, outside
 from meta_harness.config import kinds
+from meta_harness.planner import plan_pass
 from meta_harness.config import store as config_store
 
 log = logging.getLogger("meta_harness.planner")
@@ -79,7 +80,7 @@ def allowed() -> bool:
 def next_step(goal: dict, plan: dict | None, decision: dict, has_sound: bool = False) -> str:
     """The step Muxxy takes on the plan next, by the checks `step` makes; "" when it takes none and the
     plan's buttons are the owner's. has_sound: whether the plan has a sound part to go on with (sound.py)."""
-    if goal.get("autonomy") != YOLO or goal.get("status") != "planning" or plan is None or not allowed():
+    if goal.get("autonomy") != YOLO or not plan_pass.planning(goal) or plan is None or not allowed():
         return ""
     buttons = decision.get("buttons") or []
     if not buttons:
@@ -144,7 +145,7 @@ def for_page(goal: dict, plan: dict | None, decision: dict, has_sound: bool = Fa
     no review to run). It speaks again when it holds the goal for the person: a question about a task that
     loosens a guard, the budget, or a step Muxxy stopped at."""
     shown = _for_page(goal, plan, decision, has_sound)
-    mine = goal.get("autonomy") == YOLO and goal.get("status") == "planning" and plan is not None and allowed()
+    mine = goal.get("autonomy") == YOLO and plan_pass.planning(goal) and plan is not None and allowed()
     if mine and not shown.get("buttons") and shown.get("state") != "asks":
         kept = {key: value for key, value in shown.items() if key != "link"}
         return {**kept, "quiet": True, "review_button": None, "review_again": None}
@@ -171,7 +172,7 @@ def _for_page(goal: dict, plan: dict | None, decision: dict, has_sound: bool) ->
                 "review_again": None,
             }
         return {**decision, "says": f"{NOT_STARTED} {decision['says']}"}
-    if goal.get("autonomy") == YOLO and goal.get("status") == "planning" and (why := stopped(goal, decision, plan)):
+    if goal.get("autonomy") == YOLO and plan_pass.planning(goal) and (why := stopped(goal, decision, plan)):
         return {**decision, "says": f"{why} {decision['says']}"}
     return decision
 
@@ -188,7 +189,7 @@ def show_with(shown: Callable[[dict], dict]) -> None:
 def acting(goal: dict) -> str:
     """The step Muxxy is taking on the goal's plan, as its page says (for_page); "" when none. A page that
     cannot be read takes nothing away: its needs stay asked."""
-    if goal.get("autonomy") != YOLO or goal.get("status") != "planning" or _shown is None:
+    if goal.get("autonomy") != YOLO or not plan_pass.planning(goal) or _shown is None:
         return ""
     try:
         return str(_shown(goal)["decision"].get("acts") or "")
