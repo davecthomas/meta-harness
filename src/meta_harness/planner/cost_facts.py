@@ -79,11 +79,13 @@ def outcome(task: dict, ended: str | None = None) -> str:
 
 
 def task_facts(conn: psycopg.Connection, tasks: list[dict], ends: dict[str, str]) -> dict[str, dict[str, Any]]:
-    """For each task, its issue's labels and its outcome, given how each ended pull request ended. A task made
-    from no issue has no labels; one the Task API did not list has no outcome, and so matches no outcome
+    """For each task, its issue's labels, its outcome, given how each ended pull request ended, and its title. A
+    task made from no issue has no labels; one the Task API did not list has no outcome, and so matches no outcome
     filter."""
     facts: dict[str, dict[str, Any]] = {
-        task["id"]: {"labels": [], "outcome": outcome(task, ends.get(task["id"]))} for task in tasks if task.get("id")
+        task["id"]: {"labels": [], "outcome": outcome(task, ends.get(task["id"])), "title": task.get("title")}
+        for task in tasks
+        if task.get("id")
     }
     for task_id, labels in store.task_labels(conn).items():
         facts.setdefault(task_id, {"labels": [], "outcome": None})["labels"] = labels

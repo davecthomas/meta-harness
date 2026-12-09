@@ -20,6 +20,10 @@ the latter at most once an hour after a read that succeeded (CLOUD_READ_SECONDS)
 for the comparison, come from the event service too (run_usage.py), into tables of their own.
 A source is a module with a harvest function, so another is added without changing the rest.
 
+Every figure changes only when a harvest writes rows, so each answer is kept until the next harvest (Kept), and
+the tasks' labels and outcomes, slow to gather from the Task API and the event service, are gathered once a
+harvest rather than on every request.
+
 Who sees what is decided here, from the role the edge names, not by the console: an admin sees every source
 and every goal; anyone else sees only the model cost of their own work, the tasks of the goals they created.
 
@@ -33,6 +37,7 @@ import asyncio
 import logging
 import threading
 import time
+from collections import OrderedDict
 from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Callable
@@ -69,6 +74,8 @@ REPEAT_WARNING_SECONDS = 3600.0
 CLOUD_READ_SECONDS = 3600.0
 # A billing export with no table yet is a setup step for the sysadmin, not a fault: said once a day.
 SETUP_WARNING_SECONDS = 86400.0
+# The most answers kept between harvests; past it, the oldest goes first.
+KEPT_ANSWERS = 256
 _clock = time.monotonic
 # A source's last warned error and when, by the clock, for harvests that are given no record of their own.
 _warned: dict[str, tuple[str, float]] = {}
@@ -214,6 +221,69 @@ def by_fact(rows: list[tuple[date, str, Any]], facts: dict[str, dict], name: str
     return found
 
 
+class Kept:
+    """What the cost routes keep between harvests: each answer, by what was asked and who may see it, and the
+    tasks' facts. A harvest clears the answers and gathers the facts again, so nothing shown is older than the
+    figures in the store."""
+
+    def __init__(self, gather: Callable[[], dict[str, dict]]) -> None:
+        self._gather = gather
+        self._facts: dict[str, dict] | None = None
+        self._answers: OrderedDict[tuple, dict] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def facts(self) -> dict[str, dict]:
+        """The tasks' facts: the copy from the last harvest, or gathered now when there is none yet. A failure
+        to gather raises, as the gathering does."""
+        with self._lock:
+            found = self._facts
+        if found is None:
+            found = self._gather()
+            with self._lock:
+                self._facts = found
+        return found
+
+    def answer(self, key: tuple, build: Callable[[], tuple[dict, bool]]) -> dict:
+        """The answer kept for key, or the one build makes, kept for the next request when build says it may be.
+        An error is never kept."""
+        with self._lock:
+            if key in self._answers:
+                self._answers.move_to_end(key)
+                return self._answers[key]
+        found, keep = build()
+        if not keep:
+            return found
+        with self._lock:
+            self._answers[key] = found
+            while len(self._answers) > KEPT_ANSWERS:
+                self._answers.popitem(last=False)
+        return found
+
+    def renew(self) -> None:
+        """After a harvest: drop every answer, and gather the facts again. When they cannot be gathered, the last
+        copy stays until the next harvest."""
+        with self._lock:
+            self._answers.clear()
+        try:
+            found = self._gather()
+        except Exception as err:  # noqa: BLE001 - the copy from before still serves, and the next request retries
+            log.warning("could not read the tasks' labels and outcomes: %s", err, extra={"problem": "outside"})
+            return
+        with self._lock:
+            self._facts = found
+
+    def forget_answers(self) -> None:
+        """Drop every answer, for a change the next harvest would not bring, such as a recorded VM size."""
+        with self._lock:
+            self._answers.clear()
+
+
+def _asked(name: str, is_admin: bool, who: str, **params: Any) -> tuple:
+    """What an answer is kept under: the route, what was asked, and whose costs it shows, every user's for an
+    admin, and only the caller's own for anyone else."""
+    return (name, "admin" if is_admin else f"own:{who}", tuple(sorted((k, str(v)) for k, v in params.items())))
+
+
 class SizeChange(BaseModel):
     """A change of the VM's size an admin records: when it took effect, the size after and the size before."""
 
@@ -253,13 +323,14 @@ def register(
     pull request outcome, {task id: {"labels": [...], "outcome": ...}}. Returns one turn of the harvest, for the service to repeat."""
 
     warned: dict[str, tuple[str, float]] = {}
+    kept = Kept(facts)
     compare.register(app, admin, lambda: bool(environment.MH_BILLING_EXPORT_TABLE().strip()))
 
     def delivered(first: date, last: date) -> int | None:
         """The tasks with costs from first to last whose pull request merged; None when the tasks' outcomes
         cannot be read."""
         try:
-            known = facts()
+            known = kept.facts()
         except Exception as err:  # noqa: BLE001 - without them the cost per task is left out, and the rest stands
             log.warning("could not read the tasks' outcomes: %s", err, extra={"problem": "outside"})
             return None
@@ -271,7 +342,9 @@ def register(
     restart.register(app, operator, admin)
 
     def harvest_now(force: bool = False) -> dict[str, Any]:
-        return harvest_all(events, tasks, goal, warned, force=force)
+        found = harvest_all(events, tasks, goal, warned, force=force)
+        kept.renew()
+        return found
 
     async def harvest_turn() -> None:
         await asyncio.to_thread(harvest_now)
@@ -310,6 +383,7 @@ def register(
         with Work.for_deployment("an admin's record of the VM's size").run(), db.session(autocommit=True) as conn:
             recorded = machine.add(conn, events, sizes[0], at, sizes[1], who)
             found = machine.marks(conn, at.date(), at.date())
+        kept.forget_answers()
         return {"recorded": recorded, "marks": found}
 
     @app.get("/v1/costs/goals")
@@ -326,6 +400,12 @@ def register(
         first = start or last - timedelta(days=29)
         if first > last or (last - first).days > MAX_DAYS:
             raise errors.YoursToFix(f"give a span of 1 to {MAX_DAYS} days")
+        return kept.answer(
+            _asked("goals", is_admin, who, first=first, last=last),
+            lambda: (_goal_costs(first, last, who, is_admin), True),
+        )
+
+    def _goal_costs(first: date, last: date, who: str, is_admin: bool) -> dict:
         with _reading(is_admin), db.session(autocommit=True) as conn:
             rows = store.by_goal(conn, first, last, None if is_admin else who)
         found: dict[str, dict] = {}
@@ -396,18 +476,37 @@ def register(
         }
         if unknown := set(wanted.get("outcome", [])) - set(OUTCOMES):
             raise errors.YoursToFix(f"outcome is one of {', '.join(OUTCOMES)}, not {unknown}")
+        asked = _asked(
+            "costs", is_admin, who, first=first, last=last, bucket=bucket, group_by=group_by,
+            filters=sorted((k, tuple(v)) for k, v in filters.items()), wanted=sorted((k, tuple(v)) for k, v in wanted.items()),
+        )  # fmt: skip
+        return kept.answer(asked, lambda: _costs(first, last, bucket, group_by, filters, wanted, is_admin))
+
+    def _costs(
+        first: date,
+        last: date,
+        bucket: str,
+        group_by: str,
+        filters: dict[str, list[str]],
+        wanted: dict[str, list[str]],
+        is_admin: bool,
+    ) -> tuple[dict, bool]:
+        """The costs answer, and whether it may be kept: one built without the tasks' facts is not, so the next
+        request tries them again."""
         needed = bool(wanted) or group_by in TASK_FACTS
         known: dict[str, dict] = {}
+        gathered = True
         # Read for the cloud bill too, which has no task of its own, since its cost per delivered task counts the
         # tasks delivered in its days.
         try:
-            known = facts()
+            known = kept.facts()
         except Exception as err:  # noqa: BLE001 - without them only these filters, breakdowns and figures fail
             if needed:
                 raise errors.OutsideError(
                     f"could not read the tasks: {str(err).rstrip('.')}.", "Try again in a minute."
                 ) from err
             log.warning("could not read the tasks' labels and outcomes: %s", err, extra={"problem": "outside"})
+            gathered = False
         if wanted:
             matching = {task_id for task_id, fact in known.items() if _matches(fact, wanted)}
             if "task" in filters:
@@ -449,8 +548,10 @@ def register(
                 labels[key] = found.get("title") or found["statement"][:80]
         top_tasks = []
         for task_id, usd in costliest:
+            # The title the facts carry, else the Task API's: a task the list leaves out is still asked for.
+            title = (known.get(task_id) or {}).get("title")
             try:
-                title = tasks.get(task_id).get("title")
+                title = title or tasks.get(task_id).get("title")
             except Exception:  # noqa: BLE001 - a task that is gone is still named by its id
                 title = None
             top_tasks.append({"task_id": task_id, "title": title, "usd": round(float(usd), 4)})
@@ -481,6 +582,6 @@ def register(
             "sources": described,
             "scope": "all" if is_admin else "own",
             "marks": marks,
-        }
+        }, gathered
 
     return harvest_turn
