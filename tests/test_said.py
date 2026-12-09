@@ -326,7 +326,12 @@ def test_the_task_manager_panel_fits_one_voice_budget_whatever_it_joins():
 
 def test_the_panels_openings_are_the_ones_the_consoles_tests_draw():
     cases = json.loads((Path(__file__).parent / "panel_cases.json").read_text())
-    assert cases == {"opens": said.PANEL_OPENS, "over": said.PANEL_OVER, "set_aside": said.PANEL_SET_ASIDE}
+    assert cases == {
+        "opens": said.PANEL_OPENS,
+        "over": said.PANEL_OVER,
+        "set_aside": said.PANEL_SET_ASIDE,
+        "set_aside_asked": said.PANEL_SET_ASIDE_ASKED,
+    }
 
 
 def test_text_left_with_no_plain_sentence_serves_a_sentence_that_says_so():
@@ -377,3 +382,28 @@ def test_the_cut_off_stop_has_its_sentence_and_next_step() -> None:
     sentence, step = said.STOPS["cut_off"]
     assert sentence == "The task's run was cut off: the model's reply hit its output limit before it made the change."
     assert step == "Retry it. If it is cut off again, split the issue."
+
+
+def test_a_failed_tasks_cause_is_its_diagnosis_never_a_review_finding():
+    finding = "Add transport tests for each write"
+    task = {"id": "t-1", "status": "failed", "status_reason": f"the review loop ended with findings: {finding}"}
+    cause, step = said.failure(task)
+    assert finding not in cause and finding not in step
+    assert (cause, step) == said.STOPS[""]
+    cut = {"id": "t-1", "status": "failed", "status_reason": "its run stopped at the turn limit"}
+    assert said.failure(cut) == said.failure(cut) and said.failure(cut)[0]
+
+
+def test_a_set_aside_task_opens_by_whether_it_asks_the_person_to_act():
+    from meta_harness.supervisor import moves
+
+    task = {"id": "t-1", "status": "review_unresolved"}
+    standing = {"owner": "planner", "situation": "set_aside"}
+    assert moves.asks("planner", "set_aside", standing, task)
+    asked = said.panel({}, "planner", set_aside=True, asked=True)["opening"]
+    assert asked == said.PANEL_SET_ASIDE_ASKED
+    assert "needs you" in asked
+    behind = {**task, "status_changed_at": "2030-01-02T00:00:00+00:00"}
+    old = {**standing, "checked_at": "2030-01-01T00:00:00+00:00"}
+    assert not moves.asks("planner", "set_aside", old, behind)
+    assert said.panel({}, "planner", set_aside=True)["opening"] == "The goal goes on without it."

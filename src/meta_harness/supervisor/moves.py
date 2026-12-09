@@ -163,6 +163,12 @@ def account(facts: "Facts") -> str:
     return ", and ".join(parts)
 
 
+def asks(owner: str, situation: str, standing: dict, task: dict) -> bool:
+    """Whether the task asks the person to act: the operator has it, or it was set aside, and the Task Manager's
+    record is not a pass behind the task."""
+    return (owner == "operator" or situation == "set_aside") and not behind(standing, task)
+
+
 def behind(standing: dict, task: dict) -> bool:
     """Whether the task's status changed after the Task Manager last looked at it (its standing's checked_at)."""
     changed, checked = str(task.get("status_changed_at") or ""), str(standing.get("checked_at") or "")
@@ -211,7 +217,12 @@ def served(standing: dict | None, task: dict, autonomy: str | None = None) -> di
     for part in (out["said"], body or {}):
         said.link_pull(part, task.get("pr_url"))
     out["panel"] = said.panel(
-        body, owner, int(out.get("attempts") or 0), bool(out.get("over")), out.get("situation") == "set_aside"
+        body,
+        owner,
+        int(out.get("attempts") or 0),
+        bool(out.get("over")),
+        out.get("situation") == "set_aside",
+        asks(owner, str(out.get("situation") or ""), standing or {}, task),
     )
     return out
 
@@ -248,11 +259,10 @@ def _served(standing: dict | None, task: dict, autonomy: str | None = None) -> d
     standing = {**standing, "step": step_of(owner, situation)}
     if owner == "outside" or (status == "queued" and (task.get("held") or {}).get("kind") == "outside"):
         return {**standing, "moves": [], "recommended": None, "diagnosis": diagnosis}
-    asked = owner == "operator" or situation == "set_aside"
     # The standing is a pass behind a task whose status changed after the Task Manager last looked at it: a retried
     # task is queued again, and its old Retry would be refused. Its ranked moves wait for the next pass; what a
     # person may always do is still offered below.
-    asked = asked and not behind(standing, task)
+    asked = asks(owner, situation, standing, task)
     offered = [str(move) for move in standing.get("moves") or []] if asked or situation in OPEN_TO_A_PERSON else []
     waits = str(task.get("waiting_on") or "")
     offered = [

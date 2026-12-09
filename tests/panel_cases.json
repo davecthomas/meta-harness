@@ -8,5 +8,6 @@
     "outside": ""
   },
   "over": "Nothing for you to do: this task is over.",
-  "set_aside": "I set this one aside. The goal goes on without it."
+  "set_aside": "The goal goes on without it.",
+  "set_aside_asked": "I set this one aside so the rest of the goal can go on. It needs you to bring it back."
 }
