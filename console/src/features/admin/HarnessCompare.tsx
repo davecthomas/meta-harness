@@ -37,7 +37,7 @@ function formula(h: HarnessCost): string {
   return (
     `${h.name}'s total divided by Muxxy's, less one. ${h.name}'s total is Muxxy's tokens at ${h.model}'s prices ` +
     `and the planner's other AI calls at what they cost. It adds ${seats(h.seats)} of ${h.plan || h.name} at ` +
-    `$${h.seat_month_usd} a month each.`
+    `$${h.seat_month_usd} per seat per month.`
   );
 }
 

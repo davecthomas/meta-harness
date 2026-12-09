@@ -16,7 +16,7 @@ STEPS = 28
 WEEK = STEP * STEPS
 PER_DAY = 4
 # How far the last day's rate must move from the first day's to be Rising or Falling: half again, and by at least
-# more than this many a day, so none a day becoming 2 a day stays Steady.
+# more than this many per day, so none per day becoming 2 per day stays Steady.
 CHANGE = 1.5
 LEAST = 2.0
 # Back after the fix: the last day runs at this share of the rate before the fix, or more.
@@ -40,17 +40,17 @@ def read(conn: psycopg.Connection, now: datetime, only: str | None = None) -> di
 
 
 def _rate(steps: list[int]) -> float:
-    """A stretch of steps as sightings a day."""
+    """A stretch of steps as sightings per day."""
     return sum(steps) * PER_DAY / len(steps) if steps else 0.0
 
 
 def _day(rate: float) -> str:
-    """A rate as the card says it, in words a person says: none, under 1 a day, 3 a day."""
+    """A rate as the card says it, in words a person says: none, under 1 per day, 3 per day."""
     if rate == 0:
         return "none"
     if rate < 1:
-        return "under 1 a day"
-    return f"{rate:.0f} a day"
+        return "under 1 per day"
+    return f"{rate:.0f} per day"
 
 
 def of(points: list[int] | None, now: datetime, fixed_at: datetime | None) -> dict[str, Any]:
