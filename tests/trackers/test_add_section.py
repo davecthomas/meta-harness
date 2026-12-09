@@ -329,7 +329,8 @@ async def test_the_jira_adapter_appends_the_section_as_a_jira_heading():
     ]
     assert jira.asked[1][2] == {"update": {"labels": [{"add": "bot"}]}}, "labeled before the write"
     written = jira.asked[2][2]["fields"]["description"]
-    assert written == f"{JIRA_DESCRIPTION}\n\nh2. Acceptance checks\n\n- `uv run pytest -q`\n"
+    # The section's text goes in wiki markup, as the description it joins is.
+    assert written == f"{JIRA_DESCRIPTION}\n\nh2. Acceptance checks\n\n* {{{{uv run pytest -q}}}}\n"
     assert written.startswith(JIRA_DESCRIPTION), "the rest of the description is unchanged"
 
 

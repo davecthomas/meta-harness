@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from meta_harness.trackers import DONE, IN_PROGRESS, IN_REVIEW, TODO, Source, TrackerError, TrackerSettingError
-from meta_harness.trackers.jira import JiraTracker, Site, check_goal, markdown, repo_for
+from meta_harness.trackers.jira import JiraTracker, Site, check_goal, markdown, repo_for, wiki
 
 pytestmark = pytest.mark.usefixtures("unchecked_text")
 
@@ -488,8 +488,115 @@ async def test_a_failed_call_says_no_method_path_or_class_name():
 
 def test_a_jira_description_reads_as_the_markdown_the_planner_parses():
     assert markdown("h2. Acceptance checks\n* {{make test}}\n{code:bash}\nls\n{code}") == (
-        "## Acceptance checks\n* `make test`\n```\nls\n```"
+        "## Acceptance checks\n- `make test`\n```bash\nls\n```"
     )
+
+
+# VL-15517 as Muxxy wrote it when it split VL-15505.
+SPLIT_PART = (
+    "## Change\n\nAdd a column to `console/src/features/tasks/TasksPage.tsx`.\n\n"
+    "## Acceptance checks\n\n- `npm test -- TasksPage`\n\nRun npm test -- TasksPage before you push."
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "written"),
+    [
+        (
+            SPLIT_PART,
+            "h2. Change\n\nAdd a column to {{console/src/features/tasks/TasksPage.tsx}}.\n\n"
+            "h2. Acceptance checks\n\n* {{npm test -- TasksPage}}\n\nRun npm test \\-\\- TasksPage before you push.",
+        ),
+        (
+            "# One\n## Two\n### Three\n#### Four\n##### Five\n###### Six",
+            "h1. One\nh2. Two\nh3. Three\nh4. Four\nh5. Five\nh6. Six",
+        ),
+        ("Run `make test` now.", "Run {{make test}} now."),
+        ("`` a`b ``", "{{a`b}}"),
+        (
+            "```bash\nnpm test -- TasksPage\n## not a heading\n```",
+            "{code:bash}\nnpm test -- TasksPage\n## not a heading\n{code}",
+        ),
+        ("```\na *b* [c]\n```", "{code}\na *b* [c]\n{code}"),
+        ("- a\n  - b\n    - c\n- d", "* a\n** b\n*** c\n* d"),
+        ("1. a\n2. b\n   1. c\n   2. d\n3. e", "# a\n# b\n## c\n## d\n# e"),
+        ("- a\n  1. b\n  2. c\n- d", "* a\n*# b\n*# c\n* d"),
+        ("Steps:\n\n1. one\n\nThen text.\n\n1. again", "Steps:\n\n# one\n\nThen text.\n\n# again"),
+        ("Text **bold** and **`code`**.", "Text *bold* and *{{code}}*."),
+        ("See [the docs](https://example.com/a_b--c).", "See [the docs|https://example.com/a_b--c]."),
+        ("See https://example.com/a--b_c_ now.", "See https://example.com/a--b_c_ now."),
+        ("a -- b --- c", "a \\-\\- b \\-\\-\\- c"),
+        ("{x} [y] [~ana] p|q", "\\{x} \\[y] \\[\\~ana] p\\|q"),
+        ("*s* _t_ +u+ ^v^ ~w~ -x-", "\\*s* \\_t_ \\+u+ \\^v^ \\~w~ \\-x-"),
+        ("- [ ] to do\n- [x] done", "* \\[ ] to do\n* \\[x] done"),
+        # A mark inside a word or before a space starts nothing, so it is left as it is.
+        ("C++ code, snake_case, x^2, a * b, VL-3", "C++ code, snake_case, x^2, a * b, VL-3"),
+        (
+            "Paths: src/meta_harness/planner, console\nDepends on: VL-3",
+            "Paths: src/meta_harness/planner, console\nDepends on: VL-3",
+        ),
+    ],
+)
+def test_markdown_is_written_in_wiki_markup_and_reads_back_the_same(text, written):
+    assert wiki(text) == written
+    assert markdown(written) == text
+
+
+def test_a_body_muxxy_wrote_in_markdown_still_reads_the_same():
+    """An issue written before wiki(): its `##` headings stay headings, and nothing else in it changes."""
+    bodies = [
+        SPLIT_PART,
+        "## Change\n\nRemove the button.\n\n## Why\n\nIt is unused.",
+        "Do *it*.\n\n## Acceptance checks\n\n* `make test`\n1. one\n\n```bash\nls\n```\n\nPaths: console",
+    ]
+    for body in bodies:
+        assert markdown(body) == body
+    # A section the adapter added before reads as it always did.
+    assert (
+        markdown(f"{SPLIT_PART}\n\nh2. Accepted draft\n\nKeep it.") == f"{SPLIT_PART}\n\n## Accepted draft\n\nKeep it."
+    )
+
+
+async def test_issues_epics_comments_and_sections_are_sent_in_wiki_markup():
+    written = wiki(SPLIT_PART)
+    jira = Jira(
+        {
+            ("POST", "/rest/api/2/issue"): {"key": "VL-9"},
+            ("GET", "/rest/api/2/issue/VL-9"): issue("VL-9", description=written),
+            ("POST", "/rest/api/2/issue/VL-9/comment"): {"id": "1"},
+            ("PUT", "/rest/api/2/issue/VL-9"): httpx.Response(204),
+        }
+    )
+    adapter = tracker(jira)
+
+    made = await adapter.create_issue("o/r", "Split 1", SPLIT_PART, ["mh"])
+    await adapter.create_epic("o/r", "Export", SPLIT_PART, ["mh"])
+    await adapter.comment("jira:VL-9", "Run `npm test -- TasksPage`, then npm test -- all.")
+    await adapter.add_section("jira:VL-9", "Accepted draft", "- Keep **this** -- and [that](https://x.example).")
+
+    assert [fields["description"] for fields in _created(jira)] == [written, written]
+    assert made.body == SPLIT_PART and made.checks == ["npm test -- TasksPage"], "the planner reads what it wrote"
+    comment = next(body for method, path, body in jira.asked if path.endswith("/comment"))
+    assert comment == {"body": "Run {{npm test -- TasksPage}}, then npm test \\-\\- all."}
+    [section] = [body for method, path, body in jira.asked if method == "PUT" and "fields" in body]
+    assert section["fields"]["description"] == (
+        f"{written}\n\nh2. Accepted draft\n\n* Keep *this* \\-\\- and [that|https://x.example].\n"
+    )
+
+    # For a goal with several repos, the Repo: line is written as the planner reads it.
+    several = tracker(jira, source=Source(repos=("o/api", "o/web"), settings={"project": "VL"}))
+    await several.create_issue("o/web", "Split 2", SPLIT_PART, ["mh"])
+    assert _created(jira)[-1]["description"] == f"{written}\n\nRepo: o/web\n"
+
+
+async def test_a_section_added_to_a_description_muxxy_wrote_in_markdown_stays_in_markdown():
+    """One description in one markup: the planner reads the new section with the rest."""
+    jira = Jira({("GET", "/rest/api/2/issue/VL-9"): issue("VL-9", description=SPLIT_PART)})
+
+    await tracker(jira).add_section("jira:VL-9", "Notes", "Run `make` -- once.")
+
+    [section] = [body for method, path, body in jira.asked if method == "PUT" and "fields" in body]
+    assert section["fields"]["description"] == f"{SPLIT_PART}\n\nh2. Notes\n\nRun `make` -- once.\n"
 
 
 async def test_a_goal_that_asks_takes_the_issues_assigned_to_the_meta_harness_and_any_other_reads_none():
