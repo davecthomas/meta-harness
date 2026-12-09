@@ -104,6 +104,18 @@ async def test_a_family_error_keeps_its_kind_s_mark_and_leaves_as_its_applicatio
     assert problems.reportable(record) is True
 
 
+async def test_a_person_s_refusal_that_stops_an_activity_keeps_its_mark_and_is_not_reported(monkeypatch, caplog):
+    err = errors.YoursToFix("The goal names no repo.")
+    with pytest.raises(ApplicationError) as raised:
+        await _run(monkeypatch, err, _info(attempt=1, most=5))
+    assert raised.value.__cause__ is err
+    [record] = _loud(caplog)
+    assert record.levelno == logging.ERROR and TASK in record.getMessage()
+    assert not hasattr(record, "problem")
+    assert problems.mark(record) == problems.PERSON
+    assert problems.reportable(record) is False
+
+
 async def test_a_retried_family_error_is_a_warning_and_a_code_mistake_at_the_end_is_a_defect(monkeypatch, caplog):
     with pytest.raises(ApplicationError):
         await _run(monkeypatch, errors.OutsideError("GitHub did not answer."), _info(attempt=1, most=3))

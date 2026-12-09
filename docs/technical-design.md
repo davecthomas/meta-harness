@@ -2539,7 +2539,8 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
 - **A failed activity:** `run_service/errors_interceptor.py` logs each failed attempt once. The line names the
   activity, the workflow id (the task id for RunTask), the try against the retry policy's limit, and the error. An
   attempt Temporal will try again is a warning that says it "will retry", so it is not reported. A final or
-  non-retryable failure is an error that takes the mark of its error, else `work`. A cancelled activity logs no
+  non-retryable failure is an error that takes the mark of its error, else `work`. A family error's line gives no
+  mark of its own, so its kind decides, and a person's refusal is never reported. A cancelled activity logs no
   failure. The SDK's own line for the same failure (`temporalio.activity`, "Completing activity as failed") names
   no activity, task or cause, so `problems.SAID_AGAIN` stops `problems.py` from reporting it.
 - **System health** (`health/`): version 2 of `service_problem` also says where the

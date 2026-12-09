@@ -7,7 +7,8 @@ Each failed attempt is logged once here, naming the activity, the task (the work
 SDK logs every failed attempt too, as "Completing activity as failed", with no activity, task or cause, so System
 health saw every failure of every activity as one problem (VL-15523); problems.py no longer reports that record. An
 attempt the SDK tries again is a warning in words problems.RETRY knows as a retry, which System health leaves alone.
-A final failure is an error, marked by the error it carries.
+A final failure is an error, marked by the error it carries: a family error by its kind alone, so a person's refusal
+stays theirs.
 """
 
 from __future__ import annotations
@@ -66,6 +67,14 @@ def _report(err: Exception, leaving: BaseException, info: activity.Info) -> None
             "Activity %s for %s failed on try %s and will retry: %s: %s",
             info.activity_type, task, tries, type(err).__name__, err,
             extra={"problem": "work"},
+        )  # fmt: skip
+        return
+    if isinstance(err, errors.MuxxyError):
+        # No mark of its own: the family's error it carries marks it (errors.problem_of), so a person's refusal
+        # stays theirs and never reaches System health.
+        log.error(
+            "Activity %s for %s stopped on try %s, since %s: %s: %s",
+            info.activity_type, task, tries, reason, type(err).__name__, err,
         )  # fmt: skip
         return
     log.error(
