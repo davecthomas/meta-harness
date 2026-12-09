@@ -23,7 +23,7 @@
     "classifier": {
       "engine": "openai-decisions",
       "fallbacks": [
-        {"engine": "jev", "model": "jev-latest", "timeout_seconds": 3},
+        {"engine": "google-gemini-decisions", "model": "gemini-decision-1"},
         {"engine": "claude", "model": "claude-haiku-5-5"}
       ]
     },

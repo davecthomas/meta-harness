@@ -204,12 +204,12 @@ ai-api-unified does that work, so Muxxy's workflows and its pi client have no co
 - **Routing that can choose a harness.** `AiRouteClassifier` picks a task's tier, and returns its candidates and
   thinking level. It never runs a candidate. So a candidate can name a harness profile with its model, such as
   `harness:<profile>/<engine>:<model>`. Muxxy sets a floor and a ceiling for each task, then runs the candidates.
-- **Routing that survives a provider outage.** The shipped classifiers are OpenAI Decisions, Jev and Claude Haiku, in
-  that order. Each uses a different provider, and the library refuses two on the same one. If a classifier fails,
+- **Routing that survives a provider outage.** The shipped classifiers are OpenAI Decisions, Gemini Decisions and Claude
+  Haiku, in that order. Each uses a different provider, and the library refuses two on the same one. If a classifier fails,
   times out, refuses or names no known tier, the next one tries. If none picks a tier, the default tier is used. Muxxy
   records which classifier decided, and what classifying cost. The order is `router.classifier` in
   `config/models.json`: its engine first, then its `fallbacks`, each with an engine, a model and an optional
-  `timeout_seconds` (Jev's is 3). Admins change the order on the console's Router tiers page (`TiersView.tsx`). The
+  `timeout_seconds`. Admins change the order on the console's Router tiers page (`TiersView.tsx`). The
   `task_routed` event and the `run_service.routing_decision` row name the deciding classifier as `classifier`.
 - **One format for agent work on every provider.** It converts turns, tool calls and results, structured answers,
   thinking levels and prompt-cache settings. A conversation stays with one provider family. The next candidate starts
@@ -227,9 +227,9 @@ ai-api-unified does that work, so Muxxy's workflows and its pi client have no co
 
 **Connections.** The worker passes the router a task's prompt and limits. When the goal's owner pays with their own
 keys, the worker sends the router document to the gateway's `POST /v1/route` with their profile, and the classifiers
-run on their keys, Jev on their TypeSafe key (`run_service/owner_route.py`). Otherwise the worker's own router calls
+run on their keys, Gemini Decisions on their Google key (`run_service/owner_route.py`). Otherwise the worker's own router calls
 the classifiers with the deployment's keys. The configuration service reads the model catalog. Shipped agent runs use Claude and
-OpenAI models. The gateway also has Gemini support, but no shipped model uses it.
+OpenAI models. Gemini Decisions classifies, and no shipped agent run uses Gemini.
 
 **When it fails.** A classifier that cannot be built, such as one with no key, is skipped with a warning. Invalid
 router settings stop the worker at startup. [Routing](#routing) says how Muxxy uses tiers and candidates.

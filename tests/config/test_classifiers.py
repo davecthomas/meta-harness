@@ -33,3 +33,10 @@ def test_the_classifier_engines_are_the_librarys_each_with_its_models():
     assert engines["openai-compatible"] == [], "its server decides its models, so the model is typed"
     for models in engines.values():
         assert models == sorted(models)
+
+
+def test_each_decisions_engine_lists_its_own_models_and_no_chat_engine_lists_them():
+    engines = {e["engine"]: e["models"] for e in _client().get("/v1/config/classifiers").json()["engines"]}
+
+    assert engines["google-gemini-decisions"] == ["gemini-decision-1"]
+    assert "gemini-decision-1" not in engines["google-gemini"], "a Decisions model answers no chat request"
