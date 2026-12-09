@@ -416,7 +416,9 @@ async def start(
 
     latest = await asyncio.to_thread(previous)
     before = (
-        await asyncio.to_thread(with_states, goal["id"], latest) if latest is not None and revised(latest) else None
+        await asyncio.to_thread(with_states, goal["id"], latest)
+        if latest is not None and latest.get("drafts")
+        else None
     )
     changes = await asyncio.to_thread(goal_changes.changes_of, goal["id"])
     number = (latest["version"] if latest else 0) + 1
@@ -456,7 +458,7 @@ async def start(
                 goal["id"],
                 task["id"],
                 [plans.clean_issue(vars(i)) for i in issues or []],
-                base_version=latest["version"] if before else None,
+                base_version=latest["version"] if before and revised(latest) else None,
             )
 
     if record:

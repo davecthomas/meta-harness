@@ -122,3 +122,24 @@ def test_a_draft_heading_marks_a_task_not_started_running_or_done():
         line = planning.draft_heading({**draft("api", ("db",)), "state": state})
         assert line.endswith(f"[{state}]") and line.startswith("## api")
     assert "[" not in planning.draft_heading(draft("api"))
+
+
+def test_the_states_of_an_approved_plan_come_from_the_goals_issue_links(monkeypatch):
+    from contextlib import nullcontext
+
+    links = [
+        {"ref": "mh:1", "task_id": "t-1", "state": "open"},
+        {"ref": "mh:2", "task_id": "t-2", "state": "closed"},
+    ]
+    monkeypatch.setattr(planning.db, "session", lambda **_: nullcontext(None))
+    monkeypatch.setattr(planning.store, "links", lambda conn, goal_id: links)
+    latest = {
+        "drafts": [draft("a"), draft("b"), draft("c")],
+        "created": {"a": "mh:1", "b": "mh:2", "c": "mh:3"},
+    }
+
+    marked = planning.with_states("g-1", latest)
+
+    assert [d["state"] for d in marked] == ["running", "done", "not started"]
+    text = planning.revising(marked)
+    assert "[running]" in text and "[done]" in text
