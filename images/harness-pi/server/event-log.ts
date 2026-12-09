@@ -16,6 +16,7 @@ export type RunEventType =
 	| "compacted"
 	| "model_text"
 	| "turn_finished"
+	| "reply_cut_off"
 	| "review_submitted"
 	| "plan_updated"
 	| "run_blocked"

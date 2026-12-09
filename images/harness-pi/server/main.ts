@@ -187,6 +187,14 @@ function parseThinking(value: unknown): ThinkingLevel | undefined {
 	return value as ThinkingLevel;
 }
 
+/** The run's output limit: required, since the harness holds no limit of its own. */
+function parseMaxOutputTokens(value: unknown): number {
+	if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
+		throw new HttpError(400, `"max_output_tokens" must be a whole number of at least 1.`);
+	}
+	return value;
+}
+
 /** The run's skills: each a name and its files, every path staying inside the skill's own directory. */
 function parseSkills(value: unknown): RunSkill[] | undefined {
 	if (value === undefined || value === null) return undefined;
@@ -214,6 +222,7 @@ function parseRun(body: Record<string, unknown>): RunRequest {
 		acceptance_checks: body.acceptance_checks === undefined ? [] : stringList(body.acceptance_checks, "acceptance_checks"),
 		profile: parseProfile(body.profile),
 		thinking: parseThinking(body.thinking),
+		max_output_tokens: parseMaxOutputTokens(body.max_output_tokens),
 		grant_key: text(body, "grant_key"),
 		skills: parseSkills(body.skills),
 		guidance: parseGuidance(body.guidance),
