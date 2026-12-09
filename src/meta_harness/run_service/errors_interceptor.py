@@ -17,6 +17,8 @@ import logging
 from typing import Any
 
 from temporalio import activity
+from temporalio.api.failure.v1 import Failure
+from temporalio.converter import DefaultFailureConverter, PayloadConverter
 from temporalio.exceptions import ApplicationError, CancelledError
 from temporalio.worker import ActivityInboundInterceptor, ExecuteActivityInput, Interceptor
 
@@ -36,30 +38,26 @@ def as_activity(err: errors.MuxxyError) -> ApplicationError:
     return ApplicationError(str(err), type=err.code(), non_retryable=err.retried is False)
 
 
-def _never_retried(err: BaseException, info: activity.Info) -> bool:
-    """Whether the error itself stops the SDK from trying again: a kind a retry cannot help, an ApplicationError
-    marked non-retryable, or a type the retry policy names as one not to retry."""
-    if isinstance(err, errors.MuxxyError):
-        decided = errors.deciding(err)
-        if getattr(decided, "retried", None) is False:
-            return True
-        kind = decided.code() if isinstance(decided, errors.MuxxyError) else type(decided).__name__
-    elif isinstance(err, ApplicationError):
-        if err.non_retryable:
-            return True
-        kind = err.type or type(err).__name__
-    else:
-        kind = type(err).__name__
+def _never_retried(leaving: BaseException, info: activity.Info) -> bool:
+    """Whether the error that leaves the activity stops the SDK from trying again: marked non-retryable, or of a
+    type the retry policy names as one not to retry. Both are read from the failure the SDK's own converter makes of
+    it, so this judges the type and flag the server sees."""
+    failure = Failure()
+    DefaultFailureConverter().to_failure(leaving, PayloadConverter.default, failure)
+    sent = failure.application_failure_info
+    if sent.non_retryable:
+        return True
     policy = info.retry_policy
-    return bool(policy and policy.non_retryable_error_types and kind in policy.non_retryable_error_types)
+    return bool(policy and sent.type and sent.type in (policy.non_retryable_error_types or ()))
 
 
-def _report(err: Exception, info: activity.Info) -> None:
-    """Log one failed attempt: a warning when the SDK tries it again, an error when it was the last."""
+def _report(err: Exception, leaving: BaseException, info: activity.Info) -> None:
+    """Log one failed attempt of `err`, which leaves the activity as `leaving`: a warning when the SDK tries it
+    again, an error when it was the last."""
     most = info.retry_policy.maximum_attempts if info.retry_policy else 0
     tries = f"{info.attempt} of {most}" if most > 0 else str(info.attempt)
     task = info.workflow_id or "no workflow"
-    if _never_retried(err, info):
+    if _never_retried(leaving, info):
         reason = NOT_RETRIED
     elif most > 0 and info.attempt >= most:
         reason = NO_TRIES_LEFT
@@ -84,10 +82,11 @@ class _Inbound(ActivityInboundInterceptor):
         except (asyncio.CancelledError, CancelledError):
             raise
         except errors.MuxxyError as err:
-            _report(err, activity.info())
-            raise as_activity(err) from err
+            leaving = as_activity(err)
+            _report(err, leaving, activity.info())
+            raise leaving from err
         except Exception as err:
-            _report(err, activity.info())
+            _report(err, err, activity.info())
             raise
 
 
