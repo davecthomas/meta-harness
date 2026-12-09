@@ -254,7 +254,7 @@ def test_an_update_keeps_the_databases_running_and_restarts_services_one_at_a_ti
     assert 'restart "$unit"' in update
     # A gateway or egress restart disturbs running sandbox model calls, so each restarts only when it changed.
     assert (
-        "if changed images/harness-pi samples/temporal-run-task/Makefile samples/temporal-run-task/egress-proxy deploy/vm/units/mh-images.service"
+        "if changed images samples/temporal-run-task/Makefile samples/temporal-run-task/egress-proxy deploy/vm/units/mh-images.service"
         in update
     )
     assert (
