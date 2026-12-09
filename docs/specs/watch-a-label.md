@@ -79,8 +79,13 @@ watches and what it took in last. **Stop watching** lets the goal finish what it
 ### 2. The label watch
 
 A new repeating pass in the planner, `planner/label_watch.py`, started with
-`passes.every("label watch", ...)` every `MH_LABEL_WATCH_SECONDS` (60 seconds, and a bad value falls back to
-60). It is the one reader of a watching goal's label. Each turn, for each goal that watches and has not stopped,
+`passes.every("label watch", ...)` every `MH_LABEL_WATCH_SECONDS` (300 seconds, and a bad value falls back to
+300). It is the one reader of a watching goal's label.
+
+It runs every 5 minutes because it only looks for new issues. A fix takes tens of minutes, so a few minutes more
+before it starts changes little. Each turn is one tracker search per watching goal. GitHub allows 30 searches a
+minute for each user, and a goal with no repo limit searches each of the owner's accounts. The goal's sweep still
+runs every minute (`MH_PLANNER_SWEEP_SECONDS`), so the work it holds moves on as fast as any goal's. Each turn, for each goal that watches and has not stopped,
 oldest watch first, as that goal's work (`Work.for_goal`):
 
 1. **Read.** `Tracker.list_labeled(label, repos)`, new on every adapter, returns the open issues with the label.
@@ -241,6 +246,8 @@ that fails a plan step that reads the status.
   active after the first check of the next month. A goal that does not watch counts every run.
 - Admission, the planner's check and the run service's hold return the same spend for one goal.
 - A sweep of a watching goal with 500 closed issues whose tasks ended reads none of them from the tracker.
+- The label watch runs every 300 seconds, and a bad `MH_LABEL_WATCH_SECONDS` falls back to 300 with an error
+  that names it.
 - `goal_watch_set` is in `tests/events/registered_schemas.json`.
 - Console: New goal offers Watch a label, saves with Repositories empty, and requires the budget. The goal
   page shows the watch line, Stop watching turns it off, and Watch again turns it on.
