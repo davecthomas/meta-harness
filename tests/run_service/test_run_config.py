@@ -1,6 +1,7 @@
 """What a run gets from its harness profile and routing tier: limits, resources, allowlist, thinking."""
 
 import json
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -79,3 +80,32 @@ def test_a_run_may_take_its_profile_minutes_plus_the_grace():
 def test_sandbox_resources_come_from_the_profile():
     assert sandbox.Resources.from_profile(PROFILES["pi-careful"]) == sandbox.Resources(cpus=2, memory_gb=6)
     assert sandbox.Resources.from_profile({}) == sandbox.Resources()
+
+
+def test_the_run_body_sends_the_models_output_limit_or_the_default(tmp_path, monkeypatch):
+    path = tmp_path / "models.json"
+    path.write_text(json.dumps({"output_limits": {"default": 100, "models": {"m": 500}}}))
+    monkeypatch.setattr(routing.environment, "AI_MODELS_CONFIG", lambda: str(path))
+    listed = HarnessRequest(run_id="r", prompt="p", candidate=_candidate())
+    other = HarnessRequest(run_id="r", prompt="p", candidate=replace(_candidate(), model="z"))
+
+    assert run_body(listed, "k")["max_output_tokens"] == 500
+    assert run_body(other, "k")["max_output_tokens"] == 100
+
+
+@pytest.mark.parametrize(
+    ("limits", "name"),
+    [
+        ({"models": {"m": 5}}, "output_limits.default"),
+        ({"default": 0, "models": {}}, "output_limits.default"),
+        ({"default": 9, "models": {"m": "big"}}, "output_limits.models.m"),
+        ({"default": 9, "models": {"m": True}}, "output_limits.models.m"),
+    ],
+)
+def test_a_bad_output_limit_stops_the_worker_with_its_name(tmp_path, monkeypatch, limits, name):
+    path = tmp_path / "models.json"
+    path.write_text(json.dumps({"output_limits": limits}))
+    monkeypatch.setattr(routing.environment, "AI_MODELS_CONFIG", lambda: str(path))
+
+    with pytest.raises(routing.CandidateError, match=name.replace(".", r"\.")):
+        routing.validate()

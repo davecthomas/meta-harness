@@ -115,6 +115,40 @@ def candidate(engine: str, model: str) -> Candidate:
     return Candidate(label=label, profile_name=profile_name, engine=inner_engine, model=inner_model, profile=profile)
 
 
+def _output_limits() -> dict[str, Any]:
+    """The `output_limits` section of models.json: a default and a limit per model."""
+    path = environment.AI_MODELS_CONFIG() or str(REPO_ROOT / "config" / "models.json")
+    return dict(json.loads(Path(path).read_text(encoding="utf-8")).get("output_limits") or {})
+
+
+def _limit_errors(limits: dict[str, Any]) -> list[str]:
+    """What is wrong with the output limits, naming each setting."""
+
+    def bad(value: Any) -> bool:
+        return isinstance(value, bool) or not isinstance(value, int) or value <= 0
+
+    held = limits.get("models")
+    models = held if isinstance(held, dict) else {}
+    found = [] if isinstance(held, dict) or held is None else ["output_limits.models must be an object"]
+    if bad(limits.get("default")):
+        found.append("output_limits.default must be a positive integer")
+    found.extend(f"output_limits.models.{name} must be a positive integer" for name, v in models.items() if bad(v))
+    return found
+
+
+def output_limit(model: str) -> int:
+    """The most output tokens a run may use on this model: its entry in models.json, else the default.
+
+    Raises:
+        CandidateError: The limit is missing or not a positive integer.
+    """
+    limits = _output_limits()
+    problems = _limit_errors(limits)
+    if problems:
+        raise CandidateError("; ".join(problems))
+    return int((limits.get("models") or {}).get(model, limits["default"]))
+
+
 def pinned(pin: str) -> Candidate:
     """A pin, harness:<profile>/<engine>:<model>, as a Candidate."""
     engine, _, model = pin.partition(":")
@@ -251,10 +285,14 @@ def validate() -> list[str]:
     Raises:
         CandidateError: A harness profile is malformed, or a tier candidate is not a valid harness pair.
         ValueError: models.json has no router, or it names no default_tier.
+            An output limit is missing or not a positive integer (CandidateError).
     """
     errors = [error for name, profile in profiles().items() for error in profile_errors(name, profile)]
     if errors:
         raise CandidateError(f"{PROFILES_PATH.name}: " + "; ".join(errors))
+    limit_errors = _limit_errors(_output_limits())
+    if limit_errors:
+        raise CandidateError("models.json: " + "; ".join(limit_errors))
     lines = []
     config = router().config
     for tier in config.tiers:
