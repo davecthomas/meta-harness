@@ -36,8 +36,9 @@ class Events:
 
 
 def _week(conn) -> None:
-    """Dec 1 to Dec 7: $60 of AI a day, and a bill of $50 of Compute Engine and $2 of storage a day. The VM ran on
-    e2-standard-32 and moved to n2-standard-48 on Dec 4. Three user tasks ran at once on Dec 5."""
+    """Dec 1 to Dec 7: $60 of AI a day, and a bill of $50 of Compute Engine and $2 of storage a day. Dec 8's bill is
+    still coming in. The VM ran on e2-standard-32 and moved to n2-standard-48 on Dec 4. Three user tasks ran at once
+    on Dec 5."""
     costs = []
     for n in range(7):
         day = date(2026, 12, 1) + timedelta(days=n)
@@ -46,6 +47,7 @@ def _week(conn) -> None:
             store.Cost(day=day, source="cloud", item="Compute Engine", usd=Decimal("50")),
             store.Cost(day=day, source="cloud", item="Cloud Storage", usd=Decimal("2")),
         ]
+    costs.append(store.Cost(day=date(2026, 12, 8), source="cloud", item="Compute Engine", usd=Decimal("9")))
     store.record(conn, costs)
     machine.add(conn, Events(), machine.Size("e2-standard-32", 12), datetime(2026, 11, 1, tzinfo=UTC), None, "x")
     machine.add(
@@ -66,12 +68,12 @@ def _week(conn) -> None:
 def test_each_size_costs_the_weeks_other_spending_and_its_own_machine(clean):
     with db.connect(autocommit=True) as conn:
         _week(conn)
-        found = scale.model(conn, date(2026, 12, 8), lambda first, last: 4)
+        found = scale.model(conn, date(2026, 12, 9), lambda first, last: 4)
 
+    # The 7 days end at the bill's last full day, Dec 7: Dec 8's is still coming in.
     assert (found["from"], found["to"]) == ("2026-12-01", "2026-12-07")
-    # The VM's own share: three days at e2-standard-32's price and four at n2-standard-48's.
-    vm = 3 * Decimal("1.0721") * 24 + 4 * Decimal("2.3308") * 24
-    other = (Decimal(420 + 364) - vm) / 7
+    # Everything but the VM: the AI and the bill apart from Compute Engine, whatever the VM ran at.
+    other = Decimal(420 + 14) / 7
     assert found["other_per_day"] == round(float(other), 2)
     sizes = {s["machine_type"]: s for s in found["sizes"]}
     highmem = sizes["e2-highmem-16"]
@@ -91,7 +93,7 @@ def test_each_size_costs_the_weeks_other_spending_and_its_own_machine(clean):
 def test_with_no_task_delivered_there_is_no_cost_per_task(clean):
     with db.connect(autocommit=True) as conn:
         _week(conn)
-        found = scale.model(conn, date(2026, 12, 8), lambda first, last: None)
+        found = scale.model(conn, date(2026, 12, 9), lambda first, last: None)
     assert all(s["per_task"] is None for s in found["sizes"])
 
 

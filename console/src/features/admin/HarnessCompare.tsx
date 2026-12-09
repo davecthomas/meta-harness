@@ -97,7 +97,7 @@ export function HarnessCompare({ from, to }: { from: string; to: string }) {
             <Group justify="space-between" mb="xs" wrap="wrap" gap="sm">
               <Text fw={650}>
                 Running total, {bucketLabel(found.days[0], "day")} to {bucketLabel(last, "day")}
-                {last !== found.asked_to ? ", the last day the Google Cloud bill covers" : ""}
+                {last !== found.asked_to ? ", the last full day of the Google Cloud bill" : ""}
               </Text>
               <Group gap="md" wrap="wrap" data-testid="harness-picks">
                 <Group gap={6} wrap="nowrap">
