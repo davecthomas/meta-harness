@@ -60,12 +60,16 @@ watches and what it took in last. **Stop watching** lets the goal finish what it
   are the repos it has issues in, and the watch adds to them.
 - The route refuses a watching goal that has no `max_usd`, one saved while the budget policy is `track`, and one
   whose label another open goal watches in the same Jira project, or in a GitHub account or repo the two share.
-  The last refusal names that goal.
+  The row rules hide other people's goals from the person who asks, so the route looks for that other goal as
+  the deployment (`Work.for_deployment`). The refusal names the other goal only when it is the person's own.
+  Another person's goal goes unnamed: "Another person's goal already watches <label> in <place>. An issue goes
+  to one goal, so pick another label, or ask an admin."
 - Starting a watching goal saves an empty plan, approved by the person who started it, and makes the goal
   active. No planning run starts, and nothing is asked. `plans.py` holds the one function that saves it.
 - Its title is "Issues labeled <label>" and its statement "Fix each open issue labeled <label> as it appears."
 - `POST /v1/goals/{id}/watch` with `{"on": false}` sets `stopped_at`, and with `{"on": true}` clears it while
-  the goal is open. A new event type, `goal_watch_set`, records each change with who made it.
+  the goal is open, after the same look for another goal that watches the label. A new event type,
+  `goal_watch_set`, records each change with who made it.
 - A goal's read serves `watch` with `last`: when the goal last took issues in, and which.
 - `_complete_if_met` skips a goal that watches. A goal that stopped watching is met once its work ends, with no
   look at its label.
@@ -80,24 +84,29 @@ A new repeating pass in the planner, `planner/label_watch.py`, started with
 oldest watch first, as that goal's work (`Work.for_goal`):
 
 1. **Read.** `Tracker.list_labeled(label, repos)`, new on every adapter, returns the open issues with the label.
-   Jira searches the goal's project. GitHub lists the goal's limit of repos, or with no limit searches issues
-   across the accounts of the owner's writable repos. Muxxy's own tracker reads its table.
+   Jira searches the goal's project. GitHub lists the goal's limit of repos. With no limit, it searches the
+   accounts of the repos the owner can push to (`reach.offered`) and keeps only the issues in those repos, so an
+   issue in a repo the owner cannot push to never reaches the goal. Muxxy's own tracker reads its table.
 2. **Route.** By the issue's link (`store.link`):
    - No link, or a link to a goal that has ended: the issue joins this goal.
    - A link to another open goal: it stays that goal's. So an issue with two watched labels joins the goal that
      has watched longest.
-   - Removed from this goal by a person: it stays out.
+   - This goal's link, dropped: a person removed the issue, or a plan left it out (`store.plan_leave_out`). It
+     stays out. The watch never sends it through `store.add_refs`, which would clear the plan's decision and
+     start another intake for it.
    - This goal's link, closed: the issue was reopened. Its link goes back to open and loses its plan decision,
-     so it is planned again. When a plan keeps it, its task is made over (the Task API's renew), and the
-     earlier run and pull request stay in the task's history.
+     so it is planned again. When a plan keeps it, a new Task API call, `reopen`, makes its closed task over from
+     the issue's text and sends it back to the queue. `renew` cannot: it takes only a canceled or failed task
+     (`tasks/store.py`, `RENEWABLE`). The task keeps its external ref, so its new pull request closes the issue
+     again, and its earlier runs and pull request stay in its history.
 3. **Give it a repo.**
    - A GitHub issue is in its own repo.
    - Any other issue names it, as now (`Repo:` line, `repo:<name>` label), among the repos the owner can push
      to, or among the goal's limit.
    - One that names none is given to `repo_pick`, which picks one repo from the issue's title and text. The
      reason is kept on the link, in a new nullable column `issue_link.repo_reason`, and shown beside the issue.
-   - With no repo picked, or a repo the owner cannot push to, the issue joins held (`no_repo`), and the reason
-     says which. An issue that names a repo outside the goal's limit is left alone.
+   - With no repo picked, or a named repo the owner cannot push to, the issue joins held (`no_repo`), and the
+     reason says which. An issue that names a repo outside the goal's limit is left alone.
 4. **Add.** The repo joins the goal's `repos` through `change_with` when it is new there. The issue joins
    through `store.add_refs`, with an `issue_added` event from the planner. The goal is then swept at once
    (`sweep_one`).
@@ -202,16 +211,21 @@ that fails a plan step that reads the status.
 - A watching goal with no open issue starts active with an empty approved plan, and no planning task starts. A
   goal that does not watch still gets "The plan has no tasks".
 - A watching goal with no repo saves. One with no budget, one under the `track` policy and one whose label and
-  scope another open goal watches are each refused, the last naming that goal.
+  scope another open goal watches are each refused.
+- When another person's goal watches the label, the refusal comes, and it names no goal. When the person's own
+  goal does, the refusal names it.
 - A watching goal with every issue closed stays active through a sweep. After Stop watching it is met once its
   work ends, and it takes in no issue labeled later.
 - The watch adds a labeled issue to its goal once, leaves one another open goal holds, and leaves one a person
   removed.
+- An issue a plan left out stays out while it is open and labeled: no second intake starts for it.
+- With no limit of repos, a GitHub issue in a repo the owner cannot push to never reaches the goal.
 - An issue with two watched labels joins the goal that has watched longer.
 - A Jira issue that names a repo gets it. One that names none gets the picked repo and its reason. One with no
   pick is held as `no_repo`. The goal's `repos` gain a new repo with a `goal_changed` event.
 - An issue outside the goal's limit of repos is left alone.
-- A reopened issue the goal fixed is planned again, and its task is made over once a plan keeps it.
+- A reopened issue the goal fixed is planned again. Once a plan keeps it, `reopen` puts its closed task back in
+  the queue with the same external ref, and its earlier pull request stays in its history.
 - A tracker that cannot be read leaves the goal as it was, with the reason among its sweep errors, and the next
   turn reads again.
 - An issue that joins an active watching goal starts an intake with no press, at Standard and at YOLO. The goal
@@ -231,7 +245,7 @@ that fails a plan step that reads the status.
 - Console: New goal offers Watch a label, saves with Repositories empty, and requires the budget. The goal
   page shows the watch line, Stop watching turns it off, and Watch again turns it on.
 
-Paths: src/meta_harness/planner, src/meta_harness/trackers, src/meta_harness/tasks/spend.py,
+Paths: src/meta_harness/planner, src/meta_harness/trackers, src/meta_harness/tasks, tests/tasks,
 src/meta_harness/scheduler/admission.py, src/meta_harness/run_service/budget_activities.py,
 src/meta_harness/events/types.py, src/meta_harness/environment.py, tests/events/registered_schemas.json,
 tests/planner, tests/trackers, tests/scheduler, tests/run_service, console/src/features/goals,
