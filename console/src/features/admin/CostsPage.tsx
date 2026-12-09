@@ -4,13 +4,19 @@ import { HarnessCompare } from "./HarnessCompare";
 
 // Costs: what Muxxy costs in all, for the sysadmin. Every user's AI cost and the Google Cloud bill, together or
 // apart, with the filters Performance has, and what the same work would have cost on other coding harnesses. The
-// links to the Google Cloud console are on the Google Cloud page.
+// page opens on AI, and the comparison follows the pick: Muxxy's AI against the others, or under All with the
+// cloud bill added. Under Cloud it is hidden, since the others' costs are AI costs. The links to the Google Cloud
+// console are on the Google Cloud page.
 export function CostsPage() {
   usePageTitle("Costs");
   return (
     <>
       <PageHeader title="Costs" />
-      <CostExplorer between={(span, own) => !own && <HarnessCompare from={span.from} to={span.to} />} />
+      <CostExplorer
+        between={(span, own, category) =>
+          !own && category !== "cloud" && <HarnessCompare from={span.from} to={span.to} withCloud={category === "all"} />
+        }
+      />
     </>
   );
 }

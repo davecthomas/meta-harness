@@ -193,6 +193,16 @@ def test_only_an_admin_sees_the_comparison_and_it_ends_where_the_cloud_bill_does
         assert body["muxxy"]["total"] == 17.0 and body["cloud_connected"] is True
         early = client.get("/v1/costs/harnesses", params={"from": "2026-11-11", "to": "2026-11-12"}).json()
         assert early["days"] == [] and early["harnesses"] == [], "the cloud bill does not reach these days yet"
+        # AI alone: Muxxy's cost leaves the bill out, each harness's `more` is against it, and the days run to the
+        # day asked for, since AI costs do not wait for the bill.
+        ai = client.get("/v1/costs/harnesses", params={"from": "2026-11-10", "to": "2026-11-12", "source": "model"})
+        assert ai.status_code == 200, ai.text
+        ai = ai.json()
+        assert ai["days"] == ["2026-11-10", "2026-11-11", "2026-11-12"] and ai["to"] == "2026-11-12"
+        assert ai["muxxy"]["daily"] == [12.0, 1.0, 0.0] and ai["muxxy"]["total"] == 13.0
+        for harness in ai["harnesses"]:
+            assert abs(harness["more"] - (harness["total"] / 13.0 - 1)) < 0.001, "more is against Muxxy's AI alone"
+        assert client.get("/v1/costs/harnesses", params={"source": "cloud"}).status_code == 422
         admin["yes"] = False
         refused = client.get("/v1/costs/harnesses")
         assert refused.status_code == 403 and "only an admin" in refused.text

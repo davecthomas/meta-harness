@@ -152,8 +152,9 @@ export interface HealthList {
 
 // What the work in a range cost on Muxxy, and what the same work would have cost on each other coding harness
 // (GET /v1/costs/harnesses, costs/compare.py). Every amount is in dollars, and each daily list has one amount for
-// each of `days`. The days end at the last full day the cloud bill covers (asked_to is the day asked for), and are
-// empty when it does not reach the first day yet.
+// each of `days`. Asked with source "model", Muxxy's amounts are its AI calls alone and the days run to the day
+// asked for. Otherwise they add the cloud bill, and the days end at the last full day the bill covers (asked_to is
+// the day asked for), and are empty when it does not reach the first day yet.
 export interface HarnessCost {
   name: string;
   plan: string;
@@ -242,7 +243,8 @@ export interface Scale {
 
 // The admin feature's calls; src/api.ts spreads them into `api`.
 export const adminApi = {
-  costsHarnesses: (span: { from: string; to: string }) => call<HarnessCompare>("/v1/costs/harnesses" + query(span)),
+  // source "model": Muxxy's cost is its AI calls alone, and the days run to the day asked for.
+  costsHarnesses: (span: { from: string; to: string; source?: "model" }) => call<HarnessCompare>("/v1/costs/harnesses" + query(span)),
   costsScale: () => call<Scale>("/v1/costs/scale"),
   costsRestart: (machine_type: string) =>
     call<SizeRestart>("/v1/costs/scale/restart", { method: "POST", body: JSON.stringify({ machine_type }) }),

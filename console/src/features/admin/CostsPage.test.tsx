@@ -46,12 +46,18 @@ const HARNESSES: HarnessCompare = {
   cloud_connected: true,
 };
 
-// asked: the cost reads the page made, in order. The comparison's read is answered apart and not listed.
-function show(costs: (url: string) => Costs, path = "/sysadmin/costs", harnesses = HARNESSES) {
+// asked: the cost reads the page made, in order. The comparison's reads are answered apart and listed in compared.
+let compared: string[] = [];
+function show(costs: (url: string) => Costs, path = "/sysadmin/costs", harnesses: HarnessCompare | ((url: string) => HarnessCompare) = HARNESSES) {
   const asked: string[] = [];
+  compared = [];
   vi.stubGlobal("fetch", (url: string) => {
     if (url === "/v1/outside") return Promise.resolve(new Response(JSON.stringify({ down: [], checked_at: "" }), { status: 200, headers: { "Content-Type": "application/json" } }));
-    if (url.startsWith("/v1/costs/harnesses")) return Promise.resolve(new Response(JSON.stringify(harnesses), { status: 200, headers: { "Content-Type": "application/json" } }));
+    if (url.startsWith("/v1/costs/harnesses")) {
+      compared.push(url);
+      const found = typeof harnesses === "function" ? harnesses(url) : harnesses;
+      return Promise.resolve(new Response(JSON.stringify(found), { status: 200, headers: { "Content-Type": "application/json" } }));
+    }
     asked.push(url);
     return Promise.resolve(new Response(JSON.stringify(costs(url)), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
@@ -59,8 +65,29 @@ function show(costs: (url: string) => Costs, path = "/sysadmin/costs", harnesses
   return asked;
 }
 
-test("the Costs page opens on every cost, AI and the cloud bill, split by cost category", async () => {
-  const asked = show(() => ALL);
+test("the Costs page opens on AI, and compares Muxxy's AI alone with the other harnesses", async () => {
+  // Asked for AI alone, the comparison runs to the day asked for and Muxxy's figure leaves the cloud bill out.
+  const ai: HarnessCompare = { ...HARNESSES, to: "2026-11-11", days: ["2026-11-09", "2026-11-10", "2026-11-11"], muxxy: { daily: [0, 12, 0], total: 12, ai: 12, cloud: 0 }, harnesses: HARNESSES.harnesses.map((h) => ({ ...h, daily: [...h.daily, 0] })) };
+  const asked = show(() => ALL, "/sysadmin/costs", (url) => (url.includes("source=model") ? ai : HARNESSES));
+  const stats = await screen.findByTestId("harness-stats");
+  expect(asked[0]).toContain("source=model");
+  expect(compared[0]).toContain("source=model");
+  expect(stats.children[0].textContent).toBe("Muxxy$12.00AI calls only");
+  expect(screen.getByText("Running total, Nov 9 to Nov 11")).toBeTruthy();
+
+  // All adds the cloud bill to Muxxy's figure, to the bill's last full day.
+  fireEvent.click(screen.getByRole("radio", { name: "All" }));
+  await waitFor(() => expect(screen.getByTestId("harness-stats").children[0].textContent).toBe("Muxxy$17.00AI $12.00 and Google Cloud $5.00"));
+  expect(compared[compared.length - 1]).not.toContain("source=");
+  expect(asked[asked.length - 1]).not.toContain("source=");
+
+  // Cloud has no comparison: the other harnesses' costs are AI costs.
+  fireEvent.click(screen.getByRole("radio", { name: "Cloud" }));
+  await waitFor(() => expect(screen.queryByTestId("harness-compare")).toBeNull());
+});
+
+test("All shows every cost, AI and the cloud bill, split by cost category", async () => {
+  const asked = show(() => ALL, "/sysadmin/costs?category=all");
   const breakdown = await screen.findByTestId("cost-breakdown");
   expect(asked[0]).toContain("group_by=source");
   expect(asked[0]).not.toContain("source=");
@@ -114,7 +141,7 @@ test("a change of category clears the breakdown and filters of the one left", as
 });
 
 test("under All, a cloud bill that cannot be read is said above totals that leave it out", async () => {
-  show(() => ({ ...ALL, total: 4.51, series: [ALL.series[0]], sources: { ...ALL.sources, cloud: { configured: true, error: "BigQuery answered 403: access denied", note: "The Google Cloud bill, by service." } } }));
+  show(() => ({ ...ALL, total: 4.51, series: [ALL.series[0]], sources: { ...ALL.sources, cloud: { configured: true, error: "BigQuery answered 403: access denied", note: "The Google Cloud bill, by service." } } }), "/sysadmin/costs?category=all");
   const unread = await screen.findByTestId("cost-unread");
   expect(within(unread).getByText("These totals leave out the Google Cloud bill")).toBeTruthy();
   expect(unread.textContent).toContain("access denied");
@@ -132,8 +159,8 @@ test("the Google Cloud page links to the console and shows no costs", async () =
   expect(screen.queryByTestId("cost-stats")).toBeNull();
 });
 
-test("the Costs page says how much more the same work costs on each other coding harness, to the last day of the cloud bill", async () => {
-  show(() => ALL);
+test("under All, the Costs page says how much more the same work costs on each other coding harness, to the last day of the cloud bill", async () => {
+  show(() => ALL, "/sysadmin/costs?category=all");
   const stats = await screen.findByTestId("harness-stats");
   expect([...stats.children].map((tile) => tile.textContent)).toEqual([
     "Muxxy$17.00AI $12.00 and Google Cloud $5.00",
@@ -177,7 +204,7 @@ test("both cost charts draw a line at each change of the VM's size, named by the
 });
 
 test("days the cloud bill does not cover yet show no comparison", async () => {
-  show(() => ALL, "/sysadmin/costs", { ...HARNESSES, days: [], harnesses: [], muxxy: { daily: [], total: 0, ai: 0, cloud: 0 } });
+  show(() => ALL, "/sysadmin/costs?category=all", { ...HARNESSES, days: [], harnesses: [], muxxy: { daily: [], total: 0, ai: 0, cloud: 0 } });
   expect(await screen.findByText("The Google Cloud bill does not cover these days yet.")).toBeTruthy();
   expect(screen.queryByTestId("harness-chart")).toBeNull();
 });
