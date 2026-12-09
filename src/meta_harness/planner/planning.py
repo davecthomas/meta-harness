@@ -178,6 +178,9 @@ def check_prompts(config: dict[str, Any]) -> None:
         _issues([], False, config)
         continue_note()
         withheld()
+        # Parts no code fills yet: the goal-changes and follow-on tasks do. Fill them here so a drifted name stops startup.
+        prompts.render("plan-goal-changes", changes="c")
+        prompts.render("plan-goal-continues", title="t", statement="s", record="r")
     except prompts.PromptError as err:
         raise RuntimeError(f"the planning prompt: {err}") from err
 
