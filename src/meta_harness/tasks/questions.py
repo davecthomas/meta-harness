@@ -17,7 +17,7 @@ from typing import Any
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
-from meta_harness import ai, errors, owners, prompts
+from meta_harness import ai, errors, outbound, owners, prompts
 from meta_harness.events.client import Events
 from meta_harness.inbound import Caller
 from meta_harness.outbound import rules as writing_rules
@@ -119,7 +119,7 @@ async def answer(task: dict[str, Any], recorded: list[dict[str, Any]], question:
     return result, str(config["model"])
 
 
-def routes(app: FastAPI, events: Events, caller: Callable[..., Caller], visible: Callable[..., dict]) -> None:
+def routes(app: FastAPI, events: Events, caller: Callable[..., Any], visible: Callable[..., dict]) -> None:
     """Adds the questions route to the Task API."""
 
     def record(task_id: str, who: Caller) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -137,9 +137,11 @@ def routes(app: FastAPI, events: Events, caller: Callable[..., Caller], visible:
         task, recorded = await asyncio.to_thread(record, task_id, who)
         events.emit("task_question_asked", {"question": question}, task_id=task_id, actor=who.actor)
         result, model = await answer(task, recorded, question)
+        text = str(result.data.get("answer") or "").strip()
+        [written] = await outbound.plain([text]) if text else [text]
         said = {
             "question": question,
-            "answer": str(result.data.get("answer") or "").strip(),
+            "answer": str(written).strip(),
             "in_record": result.data.get("in_record") is not False,
             "model": model,
             "usd_cost": result.usd,

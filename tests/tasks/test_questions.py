@@ -103,7 +103,7 @@ def test_a_question_about_a_task_waiting_for_checks_is_answered_from_its_record(
 
     assert reply.status_code == 200, reply.text
     assert reply.json()["answer"] == "It waits for the checks on its pull request."
-    [call] = asked
+    call = asked[0]  # the writing pass asks after it
     assert call["job"] == "report" and call["model"]
     # The call is for this task's work, and someone pays for it.
     assert call["work"].named is False and call["work"].payer_named is True
