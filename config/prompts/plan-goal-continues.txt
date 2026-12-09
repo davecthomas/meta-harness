@@ -1,0 +1,10 @@
+This goal follows on from an earlier goal, "$title". Its text and its record are below. The record
+lists the pull requests it merged and its outcome. Build on what that goal shipped. Do not do it again.
+
+--- the earlier goal ---
+$statement
+
+--- its record ---
+$record
+
+--- end of the earlier goal ---
