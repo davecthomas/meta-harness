@@ -57,6 +57,11 @@ export function StepList(props: { standing?: TaskStanding | null; path: Step[]; 
   const all = tries(props.path);
   const [open, setOpen] = useState<string | null>(props.pick ?? null);
   const [shown, setShown] = useState<Set<number>>(() => new Set(all.flatMap((t, n) => (t.items.some((i) => i.step.key === props.pick) ? [n] : []))));
+  // With more than one try, each try takes a number and its steps carry it: 2.1, 2.2.
+  const byTry = all.length > 1 || !!all[0]?.ended;
+  const label = (n: number, i: number): string => (byTry ? `${n + 1}.${i + 1}` : `${i + 1}`);
+  const last = all.length - 1;
+  const standingLabel = byTry ? label(last, all[last]?.items.length ?? 0) : `${(all[0]?.items.length ?? 0) + 1}`;
   return (
     <Stack gap={4} data-testid="step-list" component="ol" style={{ listStyle: "none", padding: 0, margin: 0 }}>
       {all.map((t, n) => {
@@ -75,7 +80,7 @@ export function StepList(props: { standing?: TaskStanding | null; path: Step[]; 
             )}
             {!closed && (
               <Stack gap={2} component="ol" style={{ listStyle: "none", padding: 0, margin: 0, marginLeft: earlier ? 16 : 0 }}>
-                {t.items.map(({ step, again }) => (
+                {t.items.map(({ step, again }, i) => (
                   <li key={step.key}>
                     {again && (
                       <Group gap={4} wrap="nowrap" c="dimmed">
@@ -83,7 +88,7 @@ export function StepList(props: { standing?: TaskStanding | null; path: Step[]; 
                         <Text size="xs" c="dimmed" data-testid="step-again">{again}</Text>
                       </Group>
                     )}
-                    <Line step={step} now={props.now} open={open === step.key} onToggle={() => setOpen(open === step.key ? null : step.key)} />
+                    <Line step={step} number={label(n, i)} width={label(n, t.items.length - 1).length} now={props.now} open={open === step.key} onToggle={() => setOpen(open === step.key ? null : step.key)} />
                     {open === step.key && <Opened step={step} events={props.events} onOpenRun={props.onOpenRun} onOpenReviews={props.onOpenReviews} />}
                   </li>
                 ))}
@@ -94,19 +99,20 @@ export function StepList(props: { standing?: TaskStanding | null; path: Step[]; 
       })}
       {props.standing && !props.standing.over && props.standing.step && (
         <li data-testid="standing-step" data-owner={stepOwner({ standing: props.standing })}>
-          <Text size="sm" fw={600}>{summary(props.path, props.standing)}</Text>
+          <Text size="sm" fw={600}><Text span ff="monospace" data-testid="step-number">{`${standingLabel}. `}</Text>{summary(props.path, props.standing)}</Text>
         </li>
       )}
     </Stack>
   );
 }
 
-function Line({ step, now, open, onToggle }: { step: Step; now: number; open: boolean; onToggle: () => void }) {
+function Line({ step, number, width, now, open, onToggle }: { step: Step; number: string; width: number; now: number; open: boolean; onToggle: () => void }) {
   const mark = step.kind === "outside" ? { Icon: IconCloudOff, color: "gray", label: "Waiting on a service" } : MARKS[step.tone];
   const figures = numbers(step, now);
   return (
     <UnstyledButton onClick={onToggle} aria-expanded={open} w="100%" data-testid={`list-step-${step.key}`} py={2}>
       <Group gap={8} wrap="nowrap" align="flex-start">
+        <Text size="sm" ff="monospace" data-testid="step-number" style={{ flexShrink: 0, minWidth: `${width + 1}ch`, textAlign: "right" }}>{`${number}.`}</Text>
         <mark.Icon size={16} color={`var(--mantine-color-${mark.color}-6)`} style={{ flexShrink: 0, marginTop: 2 }} aria-label={mark.label || undefined} />
         <Text size="sm" style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>
           {step.title}
