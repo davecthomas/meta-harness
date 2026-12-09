@@ -783,11 +783,11 @@ test("the badge agrees with the filled button: Fix first, Watching", async () =>
 
 test("a card draws its week as a graph, with the fix marked and one word on its course", async () => {
   const points = [...Array(16).fill(10), ...Array(12).fill(0)];
-  serve([], () => ({ ...LIST, problems: [problem({ trend: { points, fix_at: 16, word: "Falling since the fix", tone: "good", rates: "40 a day before, none since" } })] }));
+  serve([], () => ({ ...LIST, problems: [problem({ trend: { points, fix_at: 16, word: "Falling since the fix", tone: "good", rates: "40 per day before, none since" } })] }));
   draw();
   const graph = await screen.findByTestId("health-trend");
   expect(within(graph).getByTestId("health-trend-fix")).toBeTruthy();
-  expect(within(graph).getByTestId("health-trend-says").textContent).toBe("Falling since the fix 40 a day before, none since");
+  expect(within(graph).getByTestId("health-trend-says").textContent).toBe("Falling since the fix 40 per day before, none since");
   expect(within(graph).getByText("7 days ago")).toBeTruthy();
 });
 
