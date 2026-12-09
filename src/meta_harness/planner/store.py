@@ -259,14 +259,34 @@ def _seen(where: str, params: list) -> tuple[str, list]:
     return (f"{where} AND {mine}" if where else f"WHERE {mine}"), [*params, *values]
 
 
-def delete_canceled(conn: psycopg.Connection, owner: str) -> list[str]:
-    """Marks deleted each canceled goal the owner has, and returns their ids, for an undo (goal_cleanup.py)."""
+def delete_canceled(conn: psycopg.Connection, owner: str, goal_ids: list[str]) -> tuple[list[str], dict[str, str]]:
+    """Marks deleted each of the given goals that is canceled and the owner's. Returns the ids deleted, for an undo
+    (goal_cleanup.py), and the reason for each id left."""
+    who = owner.strip().lower()
     rows = conn.execute(
-        "UPDATE planner.goal SET deleted_at = now() WHERE status = 'canceled' AND owner = %s AND deleted_at IS NULL "
-        "RETURNING id",
-        (owner.strip().lower(),),
+        "UPDATE planner.goal SET deleted_at = now() WHERE id = ANY(%s) AND status = 'canceled' AND owner = %s "
+        "AND deleted_at IS NULL RETURNING id",
+        (goal_ids, who),
     ).fetchall()
-    return [row[0] for row in rows]
+    deleted = {row[0] for row in rows}
+    seen = {
+        row[0]: row
+        for row in conn.execute(
+            "SELECT id, status, owner, deleted_at FROM planner.goal WHERE id = ANY(%s)", (goal_ids,)
+        ).fetchall()
+    }
+    left: dict[str, str] = {}
+    for goal_id in goal_ids:
+        if goal_id in deleted:
+            continue
+        row = seen.get(goal_id)
+        if row is None or row[2] != who:
+            left[goal_id] = "there is no such goal of yours"
+        elif row[3] is not None:
+            left[goal_id] = "it is already deleted"
+        else:
+            left[goal_id] = f"only canceled goals can be deleted, and this one is {row[1]}"
+    return [i for i in goal_ids if i in deleted], left
 
 
 def restore(conn: psycopg.Connection, owner: str, goal_ids: list[str]) -> list[str]:

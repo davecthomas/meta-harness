@@ -1382,7 +1382,7 @@ operator. With `close_issues`, Muxxy also closes issues the goal created, except
 still open, a stopped running task's included. `POST /v1/goals/{id}/close-left-open` and the list beside it
 (`left-open`) keep to the same rule: such an issue stays open until the sweep records its pull request's end.
 
-A person can delete their canceled goals (`DELETE /v1/goals?status=canceled`, `planner/goal_cleanup.py`). Each one
+A person can delete their canceled goals (`DELETE /v1/goals` with `{goal_ids}` deletes only their canceled goals and answers `{deleted, left}`, `planner/goal_cleanup.py`). Each one
 gets a `deleted_at`, and the goal lists a person reads leave it out (`store.page_goals`, `store.search_goals`). The
 planner's own passes still read it, so its spend still counts on Performance. The console's Undo calls
 `POST /v1/goals/restore`. The left pane reads open goals and the 20 newest past goals apart, with the count of all

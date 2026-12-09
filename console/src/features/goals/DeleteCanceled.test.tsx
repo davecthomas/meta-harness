@@ -16,16 +16,16 @@ function respond(body: unknown) {
   return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
 }
 
-// The goals the server holds, by status; a delete takes the canceled ones away and a restore brings them back.
+// The goals the server holds, by status; a delete takes the ids sent away and a restore brings them back.
 function serve(goals: ReturnType<typeof goal>[]) {
   const sent: string[] = [];
   let hidden: string[] = [];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-    sent.push(`${init?.method ?? "GET"} ${url}`);
+    sent.push(`${init?.method ?? "GET"} ${url}${init?.method === "DELETE" ? ` ${init.body}` : ""}`);
     const at = new URL(url, "http://x");
     if (init?.method === "DELETE") {
-      hidden = goals.filter((g) => g.status === "canceled").map((g) => g.id);
-      return respond({ deleted: hidden });
+      hidden = JSON.parse(init.body as string).goal_ids;
+      return respond({ deleted: hidden, left: {} });
     }
     if (at.pathname === "/v1/goals/restore") {
       const back = hidden;
@@ -59,16 +59,20 @@ test("with nothing open, the Goals page opens on the goals that were met", async
   expect(screen.queryAllByText("Dropped work")).toHaveLength(0);
 });
 
-test("delete canceled goals takes them off the list at once, and Undo brings them back", async () => {
-  const sent = serve([goal("g-1", "Shipped work", "met"), goal("g-2", "Dropped work", "canceled")]);
+test("Select all, then unchecking one goal, deletes the rest, and Undo brings them back", async () => {
+  const sent = serve([goal("g-1", "Dropped one", "canceled"), goal("g-2", "Dropped two", "canceled"), goal("g-3", "Dropped three", "canceled")]);
   show("/goals?show=canceled");
-  expect((await screen.findAllByText("Dropped work")).length).toBeGreaterThan(0);
+  expect((await screen.findAllByText("Dropped one")).length).toBeGreaterThan(0);
+  expect((screen.getByRole("button", { name: "Delete 0 goals" }) as HTMLButtonElement).disabled).toBe(true);
 
-  fireEvent.click(screen.getByRole("button", { name: "Delete canceled goals (1)" }));
-  expect(await screen.findByText("Deleted 1 canceled goal.")).toBeTruthy();
-  await waitFor(() => expect(screen.queryAllByText("Dropped work")).toHaveLength(0));
-  expect(sent).toContain("DELETE /v1/goals?status=canceled");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select all" }));
+  fireEvent.click(screen.getAllByRole("checkbox", { name: "Select Dropped two" })[0]);
+  fireEvent.click(screen.getByRole("button", { name: "Delete 2 goals" }));
+  expect(await screen.findByText("Deleted 2 canceled goals.")).toBeTruthy();
+  expect(sent).toContain('DELETE /v1/goals {"goal_ids":["g-1","g-3"]}');
+  await waitFor(() => expect(screen.queryAllByText("Dropped one")).toHaveLength(0));
+  expect(screen.getAllByText("Dropped two").length).toBeGreaterThan(0);
 
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
-  expect((await screen.findAllByText("Dropped work")).length).toBeGreaterThan(0);
+  expect((await screen.findAllByText("Dropped one")).length).toBeGreaterThan(0);
 });
