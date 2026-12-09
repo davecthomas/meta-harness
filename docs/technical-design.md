@@ -1164,6 +1164,13 @@ marks each task `[not started]`, `[running]` or `[done]` on its heading line (`p
 (`plan-goal-changes`, `planning.filled`), so a later Plan again cannot undo one. A plan version saved from a run that
 took changes in sets their `plan_version`, and its note lists them (`goal_changes.pending`, `mark`).
 
+A change saved while a run drafts waits (`plan_version` null). When that run's plan is saved, the plan pass starts one
+revising run (`planning.revise_for_waiting`), with every waiting change in its note, oldest first. It starts before any
+review or approval, at every autonomy level, so a YOLO goal never approves the plan without them: the goal waits on a
+planning task until that run ends, and its plan then goes through review and approval as any plan does. A change saved
+while the revising run drafts waits again and is taken in the same way. If the run cannot start, the plan stands, the
+change stays waiting and the planner logs an error.
+
 **The planner's pass.** Each pass gives every planning goal one turn (`service.plan_turn`). The goal waits on one
 thing, read from its records by `plan_pass.waits_on`:
 

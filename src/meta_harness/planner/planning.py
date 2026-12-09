@@ -664,6 +664,8 @@ async def _collect(
     if plan is None:
         return None
     emit_saved(events, plan, "planner")
+    if issues_of is not None and await revise_for_waiting(goal, plan, tasks, events, issues_of):
+        return plan
     if stopped and issues_of is not None and not _CONTINUES.search(str(task.get("external_ref") or "")):
         # The obvious next step, taken without asking: carry on from what the run recorded, once.
         try:
@@ -713,6 +715,36 @@ async def _collect(
                 extra={"problem": "work"},
             )
     return plan
+
+
+async def revise_for_waiting(goal: dict, plan: dict, tasks: TaskClient, events: Events, issues_of: Any) -> bool:
+    """Starts one revising run for the changes saved while the run that wrote `plan` drafted. Its note holds every
+    one, oldest first. It starts before any review or approval, at every autonomy level, since the goal then
+    waits on a planning task. Returns whether a run started. A change saved while that run drafts waits again."""
+    waiting = [c for c in await asyncio.to_thread(goal_changes.changes_of, goal["id"]) if c.get("plan_version") is None]
+    if not waiting:
+        return False
+    try:
+        await start(
+            goal,
+            tasks,
+            events,
+            "planner",
+            note=goal_changes.note_of(waiting),
+            issues=await issues_of(goal),
+            external_ref=f"plan:{goal['id']}:{plan['version']}:changes",
+            unasked=False,
+        )
+    except Exception as err:  # noqa: BLE001 - the plan stands without the changes, which stay waiting
+        log.error(
+            "goal %s: the planner could not revise its plan for the changes saved while it drafted: %s. "
+            "The changes stay saved; Plan again on the goal's page takes them in",
+            goal["id"],
+            err,
+            extra={"problem": "work"},
+        )
+        return False
+    return True
 
 
 async def gather(
