@@ -87,5 +87,5 @@ test("a task shows the status its read served, and a refused issue keeps its rea
 
 test("a split row with no task shows the status its read served", () => {
   show([{ key: "s", title: "Was split", issueRef: "github:o/r#10", wasSplit: true, shown: "closed" }]);
-  expect(within(screen.getByTestId("rows-table")).getByText(/closed/i)).toBeTruthy();
+  expect(within(screen.getByTestId("rows-table")).getByText("Done")).toBeTruthy();
 });
