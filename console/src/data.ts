@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useSyncExternalStore } from "react";
-import { ApiError, run, type About, type Kind, type Read, type Row, type RowKind } from "./client";
+import { ApiError, run, type About, type Change, type Read, type Row, type RowKind, type SendAbout } from "./client";
 import { errorText } from "./components/ReadFailed";
 
 // How a page loads what it shows (AGENTS.md).
@@ -23,12 +23,7 @@ export interface Data<T> {
   refreshing: boolean;
 }
 
-// Something changed: its kinds, and the task and the goal it names when it names one.
-export interface Change {
-  kinds: readonly Kind[];
-  task?: string | null;
-  goal?: string | null;
-}
+export type { Change };
 
 interface Kept {
   read: Read<unknown>;
@@ -57,7 +52,10 @@ const NOTHING: Data<unknown> = { data: null, error: null, loading: true, readAt:
 // began later, so a slow read that lands late never puts an old row over a new one.
 let began = 0;
 const rows = new Map<string, { row: Row; at: number }>();
+// When each deleted row was deleted: a read that began before then does not bring it back.
+const deleted = new Map<string, number>();
 const MOST_ROWS = 5000;
+const goneSince = (key: string, at: number) => (deleted.get(key) ?? 0) > at;
 
 // How to read one row alone, by its kind: the API module that describes the read says so (`rowsAre`).
 const alone: Partial<Record<RowKind, (id: string) => Read<any>>> = {};
@@ -94,7 +92,7 @@ const isRow = (data: unknown): data is Row => !!data && typeof (data as Row).id 
 function arrived(kind: RowKind, row: Row, at: number, from: Kept | null, told: Set<Kept>, lacking: Set<Kept> | null): void {
   const key = `${kind}:${row.id}`;
   const held = rows.get(key);
-  if (held && held.at > at) return;
+  if ((held && held.at > at) || goneSince(key, at)) return;
   rows.set(key, { row, at });
   if (rows.size > MOST_ROWS) for (const old of [...rows.keys()].slice(0, MOST_ROWS / 5)) rows.delete(old);
   for (const other of kept.values()) {
@@ -143,6 +141,7 @@ function land(found: Kept, data: unknown, at: number): void {
     const list = about.rows.of(data);
     const kind = about.rows.kind;
     const now = list.flatMap((row) => {
+      if (goneSince(`${kind}:${row.id}`, at)) return [];
       const later = newer(kind, row);
       return later ? (!about.rows!.holds || about.rows!.holds(later) ? [later] : []) : [row];
     });
@@ -268,6 +267,42 @@ export function putRow(kind: RowKind, row: Row): void {
     if (other.watching.size) void read(other, true);
     else drop(other.read.path, other);
   }
+}
+
+// A row was deleted: every list drops it, and its own read is read again, which says it is gone.
+function removeRow(kind: RowKind, id: string): void {
+  rows.delete(`${kind}:${id}`);
+  deleted.set(`${kind}:${id}`, ++began);
+  if (deleted.size > MOST_ROWS) for (const old of [...deleted.keys()].slice(0, MOST_ROWS / 5)) deleted.delete(old);
+  for (const found of kept.values()) {
+    const about = found.read.about as About<any>;
+    const data = found.shown.data;
+    if (data === null) continue;
+    if (about.row === kind && isRow(data) && data.id === id) {
+      if (found.watching.size) void read(found, true);
+    } else if (about.rows?.kind === kind) {
+      const list = about.rows.of(data);
+      if (!list.some((r) => r.id === id)) continue;
+      found.shown = { ...found.shown, data: about.rows.put(data, list.filter((r) => r.id !== id)) };
+      for (const tell of found.watching) tell();
+    }
+  }
+}
+
+// A send's answer came back: shows what it says at once, and reads again what else the send changed. The
+// promise ends when those reads have landed, so a busy control stays busy until the page shows the result.
+export function sent(about: SendAbout, answer: unknown): Promise<void> {
+  if (about.row && isRow(answer)) putRow(about.row.kind, answer);
+  if (about.gone) removeRow(about.gone.kind, about.gone.id);
+  return about.changes?.length ? changed(about.changes) : Promise.resolve();
+}
+
+// A send that got no answer may have been done: everything it would change is read again, its row included, so
+// the page shows which happened.
+export function unanswered(about: SendAbout): Promise<void> {
+  const own = about.row ?? about.gone;
+  const row: Change[] = own ? [{ kinds: [own.kind], [own.kind]: own.id }] : [];
+  return changed([...row, ...(about.changes ?? [])]);
 }
 
 // What the store holds for a read now, or null before its first read.
@@ -421,6 +456,7 @@ export function forget(): void {
   }
   kept.clear();
   rows.clear();
+  deleted.clear();
   noted = [];
   if (behind !== undefined) clearInterval(behind);
   behind = undefined;
