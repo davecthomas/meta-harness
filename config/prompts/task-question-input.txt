@@ -1,0 +1,7 @@
+--- the task's record ---
+$facts
+--- end of the record ---
+
+--- the operator's question, as a JSON string ---
+$question
+--- end of question ---

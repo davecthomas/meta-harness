@@ -104,6 +104,12 @@ export function entries(events: MhEvent[]): Entry[] {
       case "operator_message":
         out.push({ kind: "status", position: e.position, text: `${e.actor ?? "Operator"}: ${p.when === "stop" ? "stop after this turn" : `${p.text} (${p.when === "after_stop" ? "after it stops" : "next turn"})`}`, error: false });
         break;
+      case "task_question_asked":
+        out.push({ kind: "status", position: e.position, text: `${e.actor ?? "Operator"} asks: ${p.question}`, error: false });
+        break;
+      case "task_question_answered":
+        out.push({ kind: "status", position: e.position, text: `Muxxy: ${p.answer}`, error: false });
+        break;
       case "task_held":
         out.push({ kind: "status", position: e.position, text: "Waiting its turn", hidden: recorded(p, "reason"), error: false });
         break;

@@ -132,6 +132,8 @@ export function describe(e: MhEvent): Line | null {
     case "review_proceeded": return line("info", `${e.actor ?? "operator"}: send round ${p.round} to its fix run now`);
     case "budget_decision": return line("info", `${e.actor ?? "operator"}: ${p.action === "end" ? "end the task" : p.max_usd ? `raise the spend limit to ${usd(p.max_usd)}` : "look at the budget again"}`);
     case "operator_message": return line("warn", `${e.actor ?? "operator"}: ${p.when === "stop" ? "stop after this turn" : `${p.text} (${p.when === "after_stop" ? "after it stops" : "next turn"})`}`);
+    case "task_question_asked": return line("info", `${e.actor ?? "operator"} asks: ${p.question}`);
+    case "task_question_answered": return line("text", `Muxxy: ${p.answer}`);
     case "operator_message_delivered": return line("info", `operator message delivered (${p.when})`);
     default: return null;
   }

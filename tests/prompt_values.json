@@ -157,6 +157,8 @@
  "split-issue-says": [],
  "split-issue": ["split_rule"],
  "split-too-large": [],
+ "task-question-input": ["facts", "question"],
+ "task-question": [],
  "ticket-no-description": [],
  "voice-detail-high": [],
  "voice-detail-low": [],

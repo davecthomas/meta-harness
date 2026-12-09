@@ -312,6 +312,12 @@ on every deploy. A task has to continue from where it was and not repeat paid wo
   GitHub for checks, and a retry keeps the time already waited.
 - **Messages and cancels.** One signal, `operator_message`, brings a person's message, choice or budget decision to
   the running workflow. A cancel stops pi, revokes its grant and removes its sandbox.
+- **Questions between runs.** `POST /v1/tasks/{id}/questions` (`tasks/questions.py`) answers an operator's question
+  about a task when no run is going. It reads the task's issue, status, pull request and newest events and run
+  summaries, then makes one `ai.ask` call for the task's work, so its payer pays and the spend limits apply. The model
+  is the planner's `updates` model in `config/planner.json`. The question and the answer are the task events
+  `task_question_asked` and `task_question_answered`, which the terminal and the task page show. The Steer panel
+  asks Muxxy in this state, and shows `AiTyping` until the answer comes.
 - **Safe changes to running work.** A change to a workflow's steps goes behind a patch, so a running workflow keeps the
   steps in its history. `tests/run_service/test_replay.py` replays recorded histories against the new code.
 

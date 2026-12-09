@@ -1763,6 +1763,45 @@
     ],
     "type": "object"
   },
+  "task_question_answered v1": {
+    "additionalProperties": true,
+    "properties": {
+      "answer": {
+        "type": "string"
+      },
+      "in_record": {
+        "type": "boolean"
+      },
+      "model": {
+        "type": "string"
+      },
+      "question": {
+        "type": "string"
+      },
+      "usd_cost": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "question",
+      "answer",
+      "model",
+      "usd_cost"
+    ],
+    "type": "object"
+  },
+  "task_question_asked v1": {
+    "additionalProperties": true,
+    "properties": {
+      "question": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "question"
+    ],
+    "type": "object"
+  },
   "task_recovered v1": {
     "additionalProperties": true,
     "properties": {

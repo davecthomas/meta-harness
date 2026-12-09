@@ -29,7 +29,54 @@ function answerTo(events: MhEvent[], text: string, after: number): string | null
 
 // Steer a running task: a message the agent reads at its next turn, or one it gets when it would stop, or stop
 // the run after the turn in progress, keeping its work. Each is recorded with the operator as actor.
-export function SteerBox({ taskId, events }: { taskId: string; events: MhEvent[] }) {
+// Between runs the same box asks Muxxy about the task instead.
+export function SteerBox({ taskId, events, between = false }: { taskId: string; events: MhEvent[]; between?: boolean }) {
+  return between ? <AskMuxxy taskId={taskId} /> : <Steering taskId={taskId} events={events} />;
+}
+
+// Asks Muxxy a question about a task between its runs. It answers from the task's record: its issue, its runs
+// and its pull request. The question shows under the typing marker until the answer comes.
+function AskMuxxy({ taskId }: { taskId: string }) {
+  const [text, setText] = useState("");
+  const [asked, setAsked] = useState<{ question: string; answer: string | null } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function ask() {
+    const question = text.trim();
+    setError(null);
+    setAsked({ question, answer: null });
+    setText("");
+    try {
+      const reply = await api.askTask(taskId, question);
+      setAsked({ question, answer: reply.answer });
+    } catch (err) {
+      setAsked(null);
+      setText(question);
+      setError(errorText(err));
+    }
+  }
+
+  return (
+    <Paper withBorder p="sm" mb="md">
+      <Stack gap="xs">
+        <SubTitle>Ask Muxxy about this task</SubTitle>
+        <ErrorAlert error={error} />
+        {asked && (
+          <Stack gap={4} data-testid="ask-asked">
+            <Text size="sm">{asked.question}</Text>
+            {asked.answer === null ? <AiTyping>Muxxy is writing the answer</AiTyping> : <Text size="sm" data-testid="ask-answer">{asked.answer}</Text>}
+          </Stack>
+        )}
+        <Textarea aria-label="Question about the task" placeholder="Ask what the task is doing or waiting for" autosize minRows={2} value={text} onChange={(e) => setText(e.currentTarget.value)} {...speaking(text, setText)} />
+        <Group>
+          <Button size="xs" leftSection={<IconSend size={14} />} disabled={!text.trim() || asked?.answer === null} onClick={() => void ask()}>Ask</Button>
+        </Group>
+      </Stack>
+    </Paper>
+  );
+}
+
+function Steering({ taskId, events }: { taskId: string; events: MhEvent[] }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [sent, setSent] = useState<{ text: string; after: number } | null>(null);

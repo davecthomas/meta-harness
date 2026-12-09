@@ -33,7 +33,7 @@ from meta_harness import auth, budget_request, db, local_repos, owners, prompts
 from meta_harness import code_hosts
 from meta_harness.scheduler import holds
 from meta_harness.supervisor import moves, standing
-from meta_harness.tasks import leaderboard, performance, reviewers, reviews, spend, store, workflow_changes
+from meta_harness.tasks import leaderboard, performance, questions, reviewers, reviews, spend, store, workflow_changes
 from meta_harness.said import capped
 from meta_harness.events.client import Events
 
@@ -568,6 +568,8 @@ def create_app(
                 actor=who.actor,
             )
         return {"message_id": queued["id"], "when": queued["deliver"]}
+
+    questions.routes(app, events, caller, visible)
 
     def requeue(task_id: str, action: str, max_usd: Decimal | None, who: Caller, complexity: str | None = None) -> dict:
         # These are a person's moves: they start a new count of what the task spent, and a person's merge is

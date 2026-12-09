@@ -168,6 +168,9 @@ export const tasksApi = {
     call<{ url: string }>(`/v1/pulls/${taskId}/comments`, { method: "POST", body: JSON.stringify(body) }),
   messageTask: (id: string, text: string, when: "next_turn" | "after_stop" | "stop" | "choose") =>
     call<{ message_id: number }>(`/v1/tasks/${id}/messages`, { method: "POST", body: JSON.stringify({ text, when }) }),
+  // Muxxy's answer to a question about a task, from the task's record, between its runs.
+  askTask: (id: string, question: string) =>
+    call<{ question: string; answer: string; in_record: boolean }>(`/v1/tasks/${id}/questions`, { method: "POST", body: JSON.stringify({ question }) }),
   setAttempts: (id: string, count: number) => call<Task>(`/v1/tasks/${id}/attempts`, { method: "POST", body: JSON.stringify({ count }) }),
   attempts: (taskId: string) => call<AttemptsCompare>(`/v1/pulls/${taskId}/attempts`),
   // An operator's word on a review its task holds for them: dismiss a finding with why, or go on to the fix now.
