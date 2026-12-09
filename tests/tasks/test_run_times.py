@@ -1,5 +1,6 @@
 # Created by the meta-harness in run t-e4b701ed9593:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
+from meta_harness import remote
 from meta_harness.tasks import run_times
 
 
@@ -75,3 +76,12 @@ def test_a_page_of_1000_tasks_keeps_every_events_url_short() -> None:
     assert len(found) == 1000
     assert all(len(u.replace(",", "%2C")) < 8000 for u in urls)
     assert sorted(i for u in urls for i in u.split(",")) == sorted(ids)
+
+
+def test_an_event_service_that_does_not_answer_leaves_the_times_unknown() -> None:
+    class NoAnswer:
+        def read(self, *args, **filters):
+            raise remote.Unreachable("events", "GET /v1/events")
+
+    unknown = {"run_seconds": None, "running_since": None}
+    assert run_times.for_tasks(NoAnswer(), ["a", "b"]) == {"a": unknown, "b": unknown}

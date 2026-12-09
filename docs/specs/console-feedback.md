@@ -182,6 +182,8 @@ A task shows in the board, a goal's list, the menu and its own page. The store h
   the part that lists them.
 - On the service, one function builds a task's row and one a goal's. The list and the single route both serve
   it. What only the task's or goal's own page shows is read apart from the row.
+- A person's send on a task answers with the task's row. A send on a goal answers with what the send did, and
+  names `goal` in its `changes`: the goal's row is then read once.
 
 ### 3. A send is described once and run one way
 
@@ -279,7 +281,8 @@ A task shows in the board, a goal's list, the menu and its own page. The store h
 ### Performance
 
 - Count reads before and after each part, from the edge's log, and put both numbers in the pull request.
-- A change to one task costs one read of one row, 0.016 seconds at the service.
+- A change to one task costs one read of one row: about 0.02 seconds at the service, 0.012 for the task and
+  0.008 for its run times, each measured alone.
 - No part reads a list to learn one row.
 - An answer that holds the new state is shown. It is never read again to confirm it.
 - A read sends nothing the page does not show: open goals without ended ones, a page of a long list.
