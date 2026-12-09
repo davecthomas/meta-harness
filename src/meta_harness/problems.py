@@ -50,6 +50,11 @@ RETRY = re.compile(r"trying again in|try \d+ of \d+|; retrying|will retry|is tri
 # Loggers whose records are never sent: the event client's own (it would report its own failure to report), and
 # libraries that log at warning for what is not this deployment's to fix.
 SKIPPED = ("meta_harness.events", "meta_harness.problems", "httpx", "httpcore", "asyncio", "uvicorn.access")
+# Single records never sent, as (logger, start of message template): a library's line that Muxxy's own code logs again
+# with its cause. The Temporal SDK logs each failed activity attempt with no activity, task or cause, and the run
+# service's errors_interceptor.py logs the same failure naming all three. The SDK's logger adds its details after the
+# template, so the template is matched at the start.
+SAID_AGAIN = (("temporalio.activity", "Completing activity as failed"),)
 # What a warning or an error means, as the code that logs it says with `extra={"problem": mark}`, or as the error it
 # carries says (errors.py). defect: Muxxy's own code is wrong. outside: another system, a sibling service included,
 # failed or did not answer. setup: a setting or permission a sysadmin fixes. work: one task's or goal's own failure.
@@ -182,6 +187,9 @@ def signature(record: logging.LogRecord) -> str:
 def reportable(record: logging.LogRecord) -> bool:
     """Whether a record is a problem the sysadmin is told of (the module's rule)."""
     if record.name.startswith(SKIPPED):
+        return False
+    template = record.msg if isinstance(record.msg, str) else ""
+    if any(record.name == name and template.startswith(start) for name, start in SAID_AGAIN):
         return False
     if mark(record) == PERSON:
         # Muxxy refused a person's request and told them why: theirs to change, never the sysadmin's.
