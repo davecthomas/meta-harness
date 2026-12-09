@@ -446,6 +446,9 @@ export const goalsApi = {
   addIssues: (goalId: string, refs: string[]) =>
     // said: what happened to each issue another goal had (moved here, or left out).
     call<{ added: string[]; said?: string[] }>(`/v1/goals/${goalId}/issues`, { method: "POST", body: JSON.stringify({ refs }) }),
+  // Save a described change on the goal; the answer is the goal with its changes.
+  changeGoal: (goalId: string, text: string) =>
+    call<Goal & { issues: IssueLink[] }>(`/v1/goals/${goalId}/changes`, { method: "POST", body: JSON.stringify({ text }) }),
   labelIssues: (repo: string, label: string, source?: IssueSource) =>
     call<{ issues: LabelIssue[] }>(`/v1/repos/${repo}/issues` + query({ label, ...sourceQuery(source) })).then((r) => r.issues),
   // The title a goal with this description would get, saved nowhere: the New goal page shows it as its title.
