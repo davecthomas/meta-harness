@@ -20,6 +20,7 @@ import logging
 import re
 from typing import Any, Protocol
 
+from meta_harness import shown
 from meta_harness import outbound
 from meta_harness import db, goal_repos, overrides, prompts
 from meta_harness.config import kinds as config_kinds
@@ -57,7 +58,7 @@ log = logging.getLogger("meta_harness.planner")
 # What a planning run records its plan as: a new task, a decision on an issue the goal had, and the summary.
 PLAN_EVENTS = ("issue_drafted", "issue_planned", "plan_summarized")
 # A planning task whose status is one of these has ended, and its drafts are read (closed) or it failed.
-ENDED = {"closed", "failed", "canceled", "ready", "review_unresolved"}
+ENDED = set(shown.RUN_ENDED)
 # The limit a run ended at, as its task's reason names it, and what a plan calls that limit.
 # The limit a planning run ended at, by its task's recorded cause (supervisor/failures.py CAUSES).
 _LIMITS = {

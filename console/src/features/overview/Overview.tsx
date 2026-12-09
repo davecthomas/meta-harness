@@ -35,7 +35,7 @@ export function Overview() {
   const goals = useInfinite((offset, limit) => api.goals(OPEN_GOALS, offset, limit), 1, "open-goals");
   // Running counts work an agent is doing now: a task held for a budget or a review is the Needs list's, not this
   // tile's, so each task counts once.
-  const running = useInfinite((offset, limit) => api.tasks({ statuses: ["running"], waiting: false }, offset, limit), 1, "running");
+  const running = useInfinite((offset, limit) => api.tasks({ stages: ["running"], waiting: false }, offset, limit), 1, "running");
   const queued = useInfinite((offset, limit) => api.tasks({ statuses: ["queued", "blocked"] }, offset, limit), 1, "queued");
 
   // The counts read again the moment anything in the work changes, with the list and the report (goalSync.ts).
@@ -68,7 +68,7 @@ export function Overview() {
           onClick={count ? () => needsYou.current?.scrollIntoView({ behavior: "smooth", block: "start" }) : undefined}
           note={needsYouNote(items)} />
         <StatTile label="Running" value={running.total} to={running.total ? "/tasks?view=tiles" : undefined} link={running.total ? "Watch them" : undefined}
-          note={running.total === null ? "" : running.total ? "Tasks an agent is working on now." : "No agent is working. A task starts when a goal has an open issue and Muxxy has room to run it."} />
+          note={running.total === null ? "" : running.total ? "Tasks whose agent is writing the change, before a pull request." : "No task is running. A task starts when a goal has an open issue and Muxxy has room to run it."} />
         <StatTile label="Queued or blocked" value={queued.total} to="/tasks?show=waiting" link="See what each is waiting for"
           note={queued.total === null ? "" : queued.total ? "Tasks that have not started. Each one says what it is waiting for." : "No task is waiting to start."} />
         <StatTile label="Open goals" value={goals.total} to="/goals?show=open" link="All goals"

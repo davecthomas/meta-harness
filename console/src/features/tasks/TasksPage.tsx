@@ -4,7 +4,7 @@ import { useWorkChanged } from "../goals/goalSync";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useMediaQuery } from "@mantine/hooks";
 import { Anchor, Alert, Badge, Button, Checkbox, Group, SegmentedControl, Text } from "@mantine/core";
-import { api } from "../../api";
+import { api, type TaskStage } from "../../api";
 import { useInfinite } from "../../hooks";
 import { TileGrid, type TileSize } from "../../components/TileGrid";
 import { SideScroll } from "../../components/SideScroll";
@@ -16,18 +16,16 @@ import { useNeededTasks } from "./shownStatus";
 import { TaskList, type TaskRow } from "./TaskList";
 import { ConfirmButton } from "../../components/ConfirmButton";
 
-// Each tab: its key, its label, the statuses it shows, whether the tasks have a pull request, and whether it
-// lists only the tasks that wait on a person. "Running" is every task whose workflow is working on it, first
-// run or review loop (a running task with a pull request shows as in review). "Pull request open" is the tasks
-// whose workflow ended at their pull request: ready or review_unresolved. Which of them waits on you is the Task
-// Manager's to say (has_it=operator), under "Waits on you".
-const FILTERS: [string, string, string[], boolean | undefined, boolean?][] = [
-  ["yours", "Waits on you", [], undefined, true],
-  ["running", "Running", ["running", "taken_over"], undefined],
-  ["waiting", "Queued or blocked", ["queued", "blocked"], undefined],
-  ["ready", "Pull request open", ["ready", "review_unresolved"], undefined],
-  ["ended", "Ended", ["closed", "failed", "canceled"], undefined],
-  ["all", "All", [], undefined],
+// Each tab: its key, its label, the stages it shows (the server's, as the goal Board's columns), and whether it
+// lists only the tasks that wait on a person. A task with a pull request, open or merged, is In review until it
+// ends, through its fix rounds. Which task waits on you is the Task Manager's to say (has_it=operator).
+const FILTERS: [string, string, TaskStage[], boolean?][] = [
+  ["yours", "Waits on you", [], true],
+  ["running", "Running", ["running"]],
+  ["review", "In review", ["review"]],
+  ["waiting", "Queued or blocked", ["queued"]],
+  ["ended", "Ended", ["done", "stopped"]],
+  ["all", "All", []],
 ];
 const VIEWS = [
   { value: "list", label: "List" },
@@ -44,8 +42,8 @@ const NONE: Record<string, ReactNode> = {
   running: <>No tasks are running. A task starts when an active goal has an open issue and Muxxy has room to run it. <Anchor component={Link} to="/goals">Goals</Anchor></>,
   waiting: "No tasks are waiting to start. A task waits here when Muxxy is already running as many tasks as it allows. It also waits when it depends on an issue that is still open.",
   yours: "Nothing waits on you. A task shows here when the Task Manager needs you to act, with the button for its next step.",
-  ready: "No task has a pull request open with its run ended. A task shows here when its review passed, or when its review left findings.",
-  ended: "No task has ended yet. A task ends when its pull request merges, it fails, or it is canceled.",
+  review: "No task is in review. A task shows here once its pull request opens, and stays until it ends.",
+  ended: "No task has ended yet. A task ends when it is done, fails or is canceled, or when its review is left unresolved.",
   all: <>No tasks yet. Muxxy makes a task for each open issue in an active goal. <Anchor component={Link} to="/goals/new">New goal</Anchor></>,
 };
 
@@ -62,20 +60,21 @@ export function TasksPage() {
   const auto = picked_size === undefined;
   const filter = FILTERS.find(([key]) => key === (params.get("show") ?? "running")) ?? FILTERS[1];
   const [streamState, setStreamState] = useState("idle");
-  // On "Pull request open": the tasks checked to clear, and what clearing could not do.
+  // The tasks checked to clear, and what clearing could not do.
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [clearing, setClearing] = useState(false);
   const [unclear, setUnclear] = useState<string[]>([]);
   const [reload, setReload] = useState(0);
-  const clearable = filter[0] === "ready" && !tiles;
-  // On Pull request open and Ended, each task's latest review verdict, read for the tasks listed.
+  // On In review and Ended, each task's latest review verdict, read for the tasks listed.
   const [verdicts, setVerdicts] = useState<Record<string, string>>({});
 
   const tasks = useInfinite(
-    (offset, limit) => api.tasks({ statuses: filter[2], pr: filter[3], hasIt: filter[4] ? "operator" : undefined }, offset, limit),
+    (offset, limit) => api.tasks({ stages: filter[2], hasIt: filter[3] ? "operator" : undefined }, offset, limit),
     tiles ? (picked_size ?? 32) : 50,
     `${filter[0]}:${tiles}:${picked_size ?? "auto"}:${reload}`,
   );
+  // Clear shows on each task whose run ended at its pull request (the server's `clearable`), on any tab.
+  const clearable = !tiles && tasks.items.some((t) => t.clearable);
   // Every status on the page changes with the work (goalSync.ts): a pause, a run ending, a review.
   useWorkChanged(() => void tasks.refresh());
   const size: TileSize = picked_size ?? autoSize(tasks.total ?? 0);
@@ -95,7 +94,7 @@ export function TasksPage() {
     return () => window.removeEventListener("keydown", key);
   }, [tiles, size, newestFirst.length]);
 
-  const showVerdicts = !tiles && (filter[0] === "ready" || filter[0] === "ended");
+  const showVerdicts = !tiles && (filter[0] === "review" || filter[0] === "ended");
   const reviewed = tasks.items.filter((t) => t.pr_url && verdicts[t.id] === undefined).map((t) => t.id);
   useEffect(() => {
     if (!showVerdicts || !reviewed.length) return;
@@ -222,7 +221,7 @@ export function TasksPage() {
             needed={needed}
             columns={{ repo: true, why: waiting, updated: true }}
             picked={row ?? undefined}
-            select={clearable ? (r) => clearBox(r.task!) : undefined}
+            select={clearable ? (r) => (r.task!.clearable ? clearBox(r.task!) : null) : undefined}
             statusExtra={(r) => (
               <>
                 {showVerdicts && verdicts[r.key] && <VerdictBadge verdict={verdicts[r.key]} />}

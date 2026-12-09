@@ -433,13 +433,16 @@ def test_a_task_closed_because_only_a_person_can_do_the_work_holds_its_issue_for
 
 
 def test_what_a_task_tells_its_issue():
+    from meta_harness import said
     from meta_harness.planner.tracker_progress import told_for
 
     assert told_for({"id": "t-1", "status": "queued"}) is None
     assert told_for({"id": "t-1", "status": "ready"}) is None, "ready with no pull request has nothing to show"
     failed = told_for({"id": "t-1", "status": "failed", "status_reason": "its checks never passed"})
     assert (failed.key, failed.status) == ("failed", None)
-    assert failed.comment == "The task failed: its checks never passed. An operator can retry it."
+    cause, step = said.failure({"id": "t-1", "status": "failed", "status_reason": "its checks never passed"})
+    assert failed.comment == f"The task failed: {cause} {step}"
+    assert "An operator can retry it" not in failed.comment
     pr = "https://github.com/o/r/pull/9"
     working = {"id": "t-1", "status": "running", "pr_url": pr}
     assert told_for(working).key == "in_progress", "the first word is that work started, pull request or not"

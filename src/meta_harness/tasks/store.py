@@ -9,7 +9,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import owners, said
+from meta_harness import owners, said, shown
 from meta_harness.money import usd
 from meta_harness import errors
 
@@ -40,7 +40,7 @@ TRANSITIONS: dict[str, set[str]] = {
     "canceled": {"queued"},
 }
 # Statuses a task does not leave by itself, and a cancel has nothing to stop in.
-TERMINAL = {"closed", "failed", "canceled"}
+TERMINAL = set(shown.OVER)
 # The statuses an operator may retry a task from, and may ask for its pull request's merge from.
 RETRYABLE = ("review_unresolved", "failed", "canceled")
 MERGEABLE = ("ready", "review_unresolved")
@@ -331,6 +331,7 @@ def list_tasks(
     waiting: bool | None = None,
     smoke: bool = False,
     has_it: str | None = None,
+    stages: list[str] | None = None,
 ) -> tuple[list[dict], int]:
     """One page of tasks, highest priority then oldest first, and how many match in all.
 
@@ -340,6 +341,7 @@ def list_tasks(
     smoke: also list deploys' smoke tasks, which a list for a person leaves out.
     has_it: only tasks the supervisor found this owner to have (operator, supervisor, workflow, scheduler or
     planner), longest in their situation first.
+    stages: only tasks in these stages (shown.STAGES), as every page that shows tasks by stage reads them.
     """
     clauses, params = [], []
     if mine := owners.goal_clause():
@@ -358,6 +360,8 @@ def list_tasks(
     if goal_id:
         clauses.append("goal_id = %s")
         params.append(goal_id)
+    if stages:
+        clauses.append(shown.stage_sql(stages))
     if pr is not None:
         clauses.append("pr_url IS NOT NULL" if pr else "pr_url IS NULL")
     if q:

@@ -16,8 +16,11 @@ from fastapi import Depends, FastAPI
 from psycopg.rows import dict_row
 
 from meta_harness.work import Work
-from meta_harness import auth, owners
+from meta_harness import auth, owners, shown
 from meta_harness.config import kinds
+
+# A task in the Running stage, as the Board and the Tasks page count it (shown.py).
+RUNNING = shown.stage_sql([shown.RUNNING], "task")
 
 STATS = """
 SELECT u.email,
@@ -42,7 +45,7 @@ LEFT JOIN (
 LEFT JOIN (
     SELECT lower(COALESCE(goal.owner, goal.created_by)) AS email,
            count(*) AS tasks,
-           count(*) FILTER (WHERE task.status = 'running') AS running
+           count(*) FILTER (WHERE RUNNING_STAGE) AS running
     FROM tasks.task task JOIN planner.goal goal ON goal.id = task.goal_id
     WHERE goal.audience IS DISTINCT FROM 'sysadmin' GROUP BY 1
 ) t ON t.email = u.email
@@ -54,7 +57,7 @@ LEFT JOIN (
 ) k ON k.email = u.email
 LEFT JOIN planner.github_connection gh ON lower(gh.identity) = u.email
 ORDER BY u.status = 'deprovisioned', COALESCE(c.usd, 0) DESC, u.email
-"""
+""".replace("RUNNING_STAGE", RUNNING)
 
 
 def users(conn: Any) -> list[dict[str, Any]]:
@@ -90,9 +93,9 @@ SELECT (SELECT count(*) FROM planner.goal WHERE audience = 'sysadmin') AS goals,
        (SELECT count(*) FROM tasks.task task JOIN planner.goal goal ON goal.id = task.goal_id
             WHERE goal.audience = 'sysadmin') AS tasks,
        (SELECT count(*) FROM tasks.task task JOIN planner.goal goal ON goal.id = task.goal_id
-            WHERE goal.audience = 'sysadmin' AND task.status = 'running') AS running_tasks,
+            WHERE goal.audience = 'sysadmin' AND RUNNING_STAGE) AS running_tasks,
        (SELECT COALESCE(sum(usd), 0) FROM costs.daily_cost WHERE lower(operator) = %s) AS spent_usd
-"""
+""".replace("RUNNING_STAGE", RUNNING)
 
 
 def system(conn: Any) -> dict[str, Any]:

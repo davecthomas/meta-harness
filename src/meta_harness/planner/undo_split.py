@@ -21,6 +21,7 @@ from fastapi import Depends, FastAPI
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
+from meta_harness import shown
 from meta_harness import db, errors, inbound, outbound, passes, work
 from meta_harness.planner import splits, store
 from meta_harness.planner.sweep import goal_tracker
@@ -130,7 +131,7 @@ async def undo(goal: dict, link: dict, tracker: Any, tasks: Any, events: Any, wh
         raise errors.NotNow(f"every part of {ref} is done.", "It closes by itself, so nothing is left to undo.")
     # A part's task that waits to start is canceled first: one left would start after its issue left the goal.
     for row in back:
-        if (row.get("task_status") or "") in splits.PART_LIVE:
+        if (row.get("task_status") or "") not in ("", *shown.OVER):
             try:
                 await asyncio.to_thread(
                     tasks.cancel, row["task_id"], f"its issue was taken back into {splits.short(ref)}", who

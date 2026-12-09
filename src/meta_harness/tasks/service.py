@@ -73,6 +73,8 @@ class TaskIn(BaseModel):
 
 
 # A task left with its pull request open and no workflow watching it; an operator clears it.
+# A comma list of stages (shown.STAGES), for the list's stage filter.
+STAGE_LIST = rf"^({'|'.join(shown.STAGES)})(,({'|'.join(shown.STAGES)}))*$"
 CLEARABLE = ("ready", "review_unresolved")
 # A move to one of these is logged, failed as an error and the rest as warnings, whoever set it.
 LOGGED_STATUSES = ("failed", "review_unresolved", "canceled")
@@ -468,6 +470,7 @@ def create_app(
     def find_or_list(
         external_ref: str | None = None,
         status: str | None = None,
+        stage: str | None = Query(default=None, pattern=STAGE_LIST),
         goal_id: str | None = None,
         pr: bool | None = None,
         q: str | None = Query(default=None, max_length=200),
@@ -486,7 +489,18 @@ def create_app(
                 return found
             statuses = status.split(",") if status else None
             tasks, total = store.list_tasks(
-                conn, owner, statuses, goal_id, limit, offset, pr, q, waiting, smoke, has_it
+                conn,
+                owner,
+                statuses,
+                goal_id,
+                limit,
+                offset,
+                pr,
+                q,
+                waiting,
+                smoke,
+                has_it,
+                stages=stage.split(",") if stage else None,
             )
             held = holds.for_tasks(conn, [t["id"] for t in tasks if t["status"] == "queued"])
             levels = shown.goal_autonomies(conn, [str(t.get("goal_id") or "") for t in tasks])
@@ -502,6 +516,8 @@ def create_app(
                 _at_level(task, level[task["id"]])
                 task["standing"] = moves.served(standings.get(task["id"]), task, level[task["id"]])
                 task["budget_request"] = requested(task)
+                # Its run ended at its pull request, so Clear takes it off the lists (the route's own rule).
+                task["clearable"] = task["status"] in CLEARABLE
             # The one status each shows on every page (shown.py), from the fields above and its goal's status.
             shown.mark(conn, tasks)
             return {"tasks": tasks, "total": total, "offset": offset, "limit": limit}
