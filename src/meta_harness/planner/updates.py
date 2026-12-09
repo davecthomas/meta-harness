@@ -32,7 +32,18 @@ from psycopg.types.json import Jsonb
 from meta_harness.config import ai_models
 from meta_harness import db, outbound, shown
 from meta_harness.outbound import rules as writing_rules
-from meta_harness.planner import actions, assignees, drafting, goal_moves, planning, plans, ready, splits, store
+from meta_harness.planner import (
+    actions,
+    assignees,
+    drafting,
+    goal_moves,
+    plan_pass,
+    planning,
+    plans,
+    ready,
+    splits,
+    store,
+)
 from meta_harness.planner import voice, yolo
 from meta_harness.planner.actions import ACTIONS, STATE_ACTIONS, actionable  # noqa: F401 - the names an update's callers use
 from meta_harness.run_service import writing
@@ -300,10 +311,10 @@ def facts(
             "planning_task": (planning_task or {}).get("status") if goal.get("plan_task_id") else None,
             "version": (plan or {}).get("version"),
             # The planner is writing a new version itself: this one is not the operator's to fix or approve.
-            "replanning": bool(plan and goal.get("plan_task_id") and goal["status"] == "planning"),
+            "replanning": bool(plan and goal.get("plan_task_id") and plan_pass.planning(goal)),
             # The plan's step Muxxy takes itself at YOLO, in words: said as done by Muxxy, never asked of anyone.
             "muxxy_is_taking": yolo.DOING.get(acting) if acting else None,
-            "approved": bool(goal.get("plan_approved_at")) and goal["status"] != "planning",
+            "approved": bool(goal.get("plan_approved_at")) and not plan_pass.planning(goal),
             # The person asked for a plan only: its tasks are written, and nothing is built until Build this plan.
             "only_planned": goal_moves.planned_only(goal),
             # In a person's words: the plan's own reasons are written for the planning model, with its ids.
@@ -486,7 +497,7 @@ def _save(goal_id: str, state: str, written: Written, plan_version: int | None =
 def plan_standing(goal: dict) -> dict | None:
     """Where a planning goal's plan stands now, for the page to hold an update against: its latest version, and
     whether a planning task is writing a new one. None for a goal that is not being planned."""
-    if goal["status"] != "planning":
+    if not plan_pass.planning(goal):
         return None
     with db.session(autocommit=True) as conn:
         plan = plans.latest(conn, goal["id"])
@@ -543,7 +554,7 @@ async def _now(goal: dict, tasks: Any, events: Any) -> tuple:
     from meta_harness.planner import suggestions
 
     links, plan = await asyncio.to_thread(read)
-    planning_now = goal["status"] == "planning"
+    planning_now = plan_pass.planning(goal)
     suggestion = await asyncio.to_thread(suggestions.current, goal["id"]) if planning_now else None
     applied = await asyncio.to_thread(suggestions.applied, goal["id"]) if planning_now else None
     from meta_harness.planner import plan_review
