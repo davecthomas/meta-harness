@@ -142,7 +142,7 @@ test("the Costs page says how much more the same work costs on each other coding
     "Gemini CLI12% less$15.00 for the same work",
   ]);
   expect(screen.getByRole("button", { name: "About Claude Code" })).toBeTruthy();
-  expect(screen.getByText(/Running total, Nov 9 to Nov 10, the last day the Google Cloud bill covers/)).toBeTruthy();
+  expect(screen.getByText(/Running total, Nov 9 to Nov 10, the last full day of the Google Cloud bill/)).toBeTruthy();
   const chart = screen.getByTestId("harness-chart");
   expect([...chart.querySelectorAll("[data-line]")].map((l) => l.getAttribute("data-line"))).toEqual(["Muxxy", "Claude Code", "Codex", "Gemini CLI"]);
   expect(chart.querySelector('[data-line="Muxxy"]')?.getAttribute("stroke")).toBe("var(--series-1)");
