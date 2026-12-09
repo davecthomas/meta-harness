@@ -3,21 +3,18 @@ import { type ReactNode, useEffect, useState } from "react";
 import { useWorkChanged } from "../goals/goalSync";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useMediaQuery } from "@mantine/hooks";
-import { Anchor, Alert, Badge, Button, Checkbox, Group, SegmentedControl, Table, Text } from "@mantine/core";
+import { Anchor, Alert, Badge, Button, Checkbox, Group, SegmentedControl, Text } from "@mantine/core";
 import { api } from "../../api";
 import { useInfinite } from "../../hooks";
 import { TileGrid, type TileSize } from "../../components/TileGrid";
 import { SideScroll } from "../../components/SideScroll";
 import { VerdictBadge } from "./words";
-import { waitReason } from "./WaitingToStart";
 import { WaitLine } from "./WaitLine";
 import { useRowKeys } from "../../components/CommandPalette";
-import { DataTable, Empty, ErrorAlert, IssueLink, PageHeader, PrLink, StatusBadge, TitleLink, when, NameCell, usePageTitle } from "../../components/ui";
-import { statusOf, useNeededTasks } from "./shownStatus";
-import { RowCards } from "../../components/RowCards";
+import { Empty, ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
+import { useNeededTasks } from "./shownStatus";
+import { TaskList, type TaskRow } from "./TaskList";
 import { ConfirmButton } from "../../components/ConfirmButton";
-import { useNow } from "../../clock";
-import { formatRunning } from "../goals/RunningTimer";
 
 // Each tab: its key, its label, the statuses it shows, whether the tasks have a pull request, and whether it
 // lists only the tasks that wait on a person. "Running" is every task whose workflow is working on it, first
@@ -143,30 +140,12 @@ export function TasksPage() {
   const row = useRowKeys(tiles ? 0 : tasks.items.length, (i) => navigate(`/tasks/${tasks.items[i].id}`));
 
   const waiting = filter[0] === "waiting";
-  // One clock for every row, ticking only while a listed task is running.
-  const now = useNow(tasks.items.some((t) => !!t.running_since));
-  // What each column shows for a task, for the table's cells and the phone's cards alike.
-  function taskCells(t: (typeof tasks.items)[number]) {
-    return {
-      name: <TitleLink to={`/tasks/${t.id}`} title={t.title} id={t.id} name={t.name} />,
-      status: (
-        <>
-          <Group gap={4} wrap="nowrap">
-            <StatusBadge status={statusOf(t, needed)} />
-            {showVerdicts && verdicts[t.id] && <VerdictBadge verdict={verdicts[t.id]} />}
-          </Group>
-          {!waiting && <WaitLine task={t} />}
-        </>
-      ),
-      waits: <Text size="sm">{waitReason(t)}</Text>,
-      repo: <Text ff="monospace" size="xs">{t.repo}</Text>,
-      // A planner task works for its goal, and its ref is Muxxy's own: no issue to show.
-      issue: t.task_type === "plan" ? null : <IssueLink issueRef={t.external_ref} />,
-      pr: t.pr_url ? <PrLink url={t.pr_url} /> : null,
-      ran: <Text size="sm">{runningTime(t, now)}</Text>,
-      updated: <Text size="sm" c="dimmed">{when(t.updated_at)}</Text>,
-    };
-  }
+  const rows: TaskRow[] = tasks.items.map((t) => ({
+    key: t.id,
+    task: t,
+    // A planner task works for its goal, and its ref is Muxxy's own: no issue to show.
+    issueRef: t.task_type === "plan" ? undefined : t.external_ref,
+  }));
   function clearBox(t: (typeof tasks.items)[number]) {
     return (
       <Checkbox
@@ -238,45 +217,18 @@ export function TasksPage() {
         </>
       ) : (
         tasks.items.length > 0 && (
-          <RowCards
-            table={
-              <DataTable head={[...(clearable ? [""] : []), "Task", "Status", ...(waiting ? ["Why it is waiting"] : []), "Repo", "Issue", "Pull request", "Running time", "Updated"]}>
-                {tasks.items.map((t, i) => {
-                  const c = taskCells(t);
-                  return (
-                    <Table.Tr key={t.id} data-picked={row === i || undefined} bg={row === i ? "var(--mantine-color-default-hover)" : undefined}>
-                      {clearable && <Table.Td w={36}>{clearBox(t)}</Table.Td>}
-                      <NameCell>{c.name}</NameCell>
-                      <Table.Td maw={320}>{c.status}</Table.Td>
-                      {waiting && <Table.Td maw={360}>{c.waits}</Table.Td>}
-                      <Table.Td>{c.repo}</Table.Td>
-                      <Table.Td>{c.issue}</Table.Td>
-                      <Table.Td>{c.pr}</Table.Td>
-                      <Table.Td>{c.ran}</Table.Td>
-                      <Table.Td>{c.updated}</Table.Td>
-                    </Table.Tr>
-                  );
-                })}
-              </DataTable>
-            }
-            cards={tasks.items.map((t, i) => {
-              const c = taskCells(t);
-              return {
-                key: t.id,
-                name: c.name,
-                picked: row === i,
-                fields: [
-                  ["Status", c.status],
-                  ...(waiting ? ([["Why it is waiting", c.waits]] as [string, ReactNode][]) : []),
-                  ["Repo", c.repo],
-                  ["Issue", c.issue],
-                  ["Pull request", c.pr],
-                  ["Running time", c.ran],
-                  ["Updated", c.updated],
-                ],
-                actions: clearable ? clearBox(t) : undefined,
-              };
-            })}
+          <TaskList
+            rows={rows}
+            needed={needed}
+            columns={{ repo: true, why: waiting, updated: true }}
+            picked={row ?? undefined}
+            select={clearable ? (r) => clearBox(r.task!) : undefined}
+            statusExtra={(r) => (
+              <>
+                {showVerdicts && verdicts[r.key] && <VerdictBadge verdict={verdicts[r.key]} />}
+                {!waiting && <WaitLine task={r.task!} />}
+              </>
+            )}
           />
         )
       )}
@@ -290,12 +242,4 @@ export function TasksPage() {
 // The tile size Auto picks from how many tasks there are: one fills the page, a few share it.
 export function autoSize(count: number): TileSize {
   return count <= 1 ? 1 : count <= 4 ? 4 : 16;
-}
-
-// The time a task has run: its finished runs plus the run going now. A dash when it never ran.
-export function runningTime(t: { run_seconds?: number; running_since?: string | null }, now: number): string {
-  const since = t.running_since ? Date.parse(t.running_since) : NaN;
-  const live = Number.isNaN(since) ? 0 : Math.max(0, now - since) / 1000;
-  const total = (t.run_seconds ?? 0) + live;
-  return total > 0 || !Number.isNaN(since) ? formatRunning(total) : "–";
 }

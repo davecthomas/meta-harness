@@ -223,3 +223,6 @@ from colliding:
   that can change the list, call `reloadNeeds()`, so every page showing it
   changes together. `tests/planner/test_needs.py` fails a page that reads the
   list by itself or a copy that decides anything.
+- Every list of tasks is drawn by `TaskList` (`console/src/features/tasks/TaskList.tsx`). A new column goes there, so it
+  shows on every page. A page picks its optional columns and fills the select and actions slots; it keeps no table of
+  tasks of its own. `console/src/data.test.tsx` fails a file that does.
