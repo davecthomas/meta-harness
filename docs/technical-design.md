@@ -1506,6 +1506,16 @@ don't count. The task policy's `max_goal_usd` caps the budget plus overage: $100
 - With no `max_usd`, a goal has no total cap. Each task still stops at its own limit.
 - At the line, no more tasks start, and the next check makes the goal `budget_exhausted`. It becomes `active` once a
   check finds its line is above its spend.
+- **One sum.** A goal's counted spend comes from `goal_spent` in `tasks/spend.py`. Admission, the planner's check
+  (`budget_api.figures`) and the run service's hold (`budget_activities._goal_budget`) all read it. It adds the goal's
+  `attempt_finished` events. A goal that watches a label (`watch` is set) counts only the runs that ended since
+  the first of the calendar month in UTC, from one events read of the goal since then. Every other goal counts all
+  its runs.
+- **A watching goal's budget is per month.** `max_usd`, the overage and `max_goal_usd` apply to the month, and the
+  goal's budget read says `budget_period: "month"` so the console can label it. At the line the goal becomes
+  `budget_exhausted` as any goal does: nothing starts, issues still join and wait. Needs you offers
+  `raise_or_stop_watching`, "Raise the budget or stop watching". The first check of the next month finds the line
+  above the spend and makes the goal `active`.
 - Before each run, running tasks share what is left, so they can't spend the same money. If a task's share is too
   small, it waits for an operator. [Spend](#spend) gives the exceptions.
 
