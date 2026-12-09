@@ -61,6 +61,11 @@ export const WORK_EVENTS = [
   "workflow_change_approved", "workflow_change_held",
 ];
 
+// A run's own events: several each second while a task works (55 in 70 seconds, measured). They change no
+// sentence a page shows, so a burst of only these reads nothing. A running task's latest step is read on the
+// goal page's own pace.
+export const RUN_EVENTS = ["turn_started", "turn_finished", "model_call", "model_text", "tool_call", "tool_result"];
+
 // Where the work's events are streamed from, starting at the newest.
 export function workTailUrl(base = "", ticket: string | null = null): string {
   const query = new URLSearchParams({ event_type: WORK_EVENTS.join(","), from_position: "-1" });
@@ -89,8 +94,9 @@ export function goalTailUrl(goalId: string, base = "", ticket: string | null = n
   return `${base}/v1/events/tail?${query.toString()}`;
 }
 
-// Opens a stream of events and calls heard, once for a burst, with the goals the burst named. A stream that
-// drops is opened again; while it is down, a page's own slower reads still keep it right.
+// Opens a stream of events and calls heard, once for a burst, with the goals the burst named. A run's own
+// event is not part of any burst. A stream that drops is opened again; while it is down, a page's own slower
+// reads still keep it right.
 function follow(url: (base: string, ticket: string | null) => string, heard: (goalIds: string[]) => void): () => void {
   let live = true;
   let stream: EventSource | null = null;
@@ -105,6 +111,7 @@ function follow(url: (base: string, ticket: string | null) => string, heard: (go
         stream.addEventListener("event", (message) => {
           try {
             const event = JSON.parse((message as MessageEvent).data ?? "{}");
+            if (RUN_EVENTS.includes(event?.event_type)) return;
             const goal = event?.tags?.goal_id ?? event?.payload?.goal_id;
             if (typeof goal === "string" && goal) goals.add(goal);
           } catch {
@@ -151,8 +158,8 @@ export function useWorkStream(on: boolean): void {
   }, [on]);
 }
 
-// Follows the goal's events while its page is open, and says the goal changed at each. It hears what the
-// work's stream does not: a run's own events, which name their task and not its goal.
+// Follows the goal's events while its page is open, and says the goal changed at each that changes what a page
+// shows. It hears what the work's stream does not: an event that names its task and not its goal.
 export function useGoalStream(goalId: string | undefined): void {
   useEffect(() => {
     if (!goalId || typeof EventSource === "undefined") return;

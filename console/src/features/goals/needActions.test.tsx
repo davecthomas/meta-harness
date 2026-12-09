@@ -92,3 +92,30 @@ test("Start now starts a waiting goal, then reads the needs again", async () => 
   expect(asked.findIndex((a) => a.startsWith("GET /v1/needs"))).toBeGreaterThan(asked.indexOf("POST /v1/goals/g-1/resume"));
   vi.unstubAllGlobals();
 });
+
+test("Retry says it is retrying from the press until the needs have been read again", async () => {
+  const asked: string[] = [];
+  let needsAnswered: (() => void) | undefined;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    asked.push(`${init?.method ?? "GET"} ${url}`);
+    const answer = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+    // The needs are slow, as they are on a busy planner: the test lets them answer.
+    if (url === "/v1/needs") return new Promise<Response>((done) => (needsAnswered = () => done(answer({ needs: [], informs: [] }))));
+    return Promise.resolve(answer({ id: "t-1", status: "queued", max_usd: "5.00" }));
+  });
+  show({ what: "Export failed.", ref: "", action: "retry", task_id: "t-1" }, "g-1");
+  const button = await screen.findByRole("button", { name: "Retry" });
+  await waitFor(() => expect(asked).toContain("GET /v1/tasks/t-1"));
+  fireEvent.click(button);
+  // The press is answered at once, before the service is.
+  expect(button.textContent).toBe("Retrying…");
+  expect(button.getAttribute("aria-busy")).toBe("true");
+  await waitFor(() => expect(asked).toContain("POST /v1/tasks/t-1/retry"));
+  await waitFor(() => expect(needsAnswered).toBeDefined());
+  // The service has answered, and the needs are still being read: the button still says so.
+  expect(button.textContent).toBe("Retrying…");
+  needsAnswered!();
+  await waitFor(() => expect(button.textContent).toBe("Retry"));
+  expect(asked.filter((a) => a === "GET /v1/needs")).toHaveLength(1);
+  vi.unstubAllGlobals();
+});
