@@ -274,7 +274,7 @@ async def route(request: RouteRequest) -> RouteResult:
         key: value for key, value in (("route_floor", request.floor), ("route_ceiling", request.ceiling)) if value
     }
     # The task's goal's owner may have picked their own models for a kind of task, and can run only models of
-    # a provider they have a key for (docs/specs/multi-user.md).
+    # a provider they have a key for (docs/technical-design.md, "Users").
     owner = await _who_pays(request.task_id) or {}
     router = routing.router(owner.get("models") or None)
     config = router.config
@@ -1102,7 +1102,7 @@ async def _payer(task_id: str) -> str | None:
 async def _who_pays(task_id: str) -> dict | None:
     """What the planner answers about who a task's runs are for: `{owner, profile_id, models, providers}`. None
     when nobody is asked: users' keys are turned off, the task is of no goal, or no planner key is set, as in a
-    run service on its own. The deployment's keys and tiers then apply (docs/specs/multi-user.md)."""
+    run service on its own. The deployment's keys and tiers then apply (docs/technical-design.md, "Users")."""
     from meta_harness.tasks.client import TaskApiError
 
     from meta_harness import user_keys

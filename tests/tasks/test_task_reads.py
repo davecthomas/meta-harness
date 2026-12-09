@@ -1,4 +1,4 @@
-"""A task's reads: the repos its runs read besides their own (docs/specs/repos-across-an-account.md)."""
+"""A task's reads: the repos its runs read besides their own (docs/technical-design.md, "Picking repos")."""
 
 import pytest
 

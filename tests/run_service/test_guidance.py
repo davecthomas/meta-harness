@@ -1,4 +1,4 @@
-"""A run's guidance: the repo's AGENTS.md files at the task's base commit (docs/specs/repo-guidance.md)."""
+"""A run's guidance: the repo's AGENTS.md files at the task's base commit (docs/technical-design.md, "Repository guidance")."""
 
 import subprocess
 from pathlib import Path

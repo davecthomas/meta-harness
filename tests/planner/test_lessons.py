@@ -1,4 +1,4 @@
-"""Rules Muxxy learns about a repo and writes into its AGENTS.md (planner/lessons.py, docs/specs/repo-guidance.md)."""
+"""Rules Muxxy learns about a repo and writes into its AGENTS.md (planner/lessons.py, docs/technical-design.md, "Repository guidance")."""
 
 import uuid
 from datetime import UTC, datetime, timedelta

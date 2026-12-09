@@ -6,7 +6,7 @@ import { configureAxe } from "vitest-axe";
 import { ROUTES, VIEWS, at, draw } from "./testWorld";
 
 // Every route and every view, drawn in the real shell in light and in dark, checked by axe-core against WCAG
-// 2.0 and 2.1 A and AA and 2.2 AA (docs/specs/accessibility.md, requirements 1 and 3).
+// 2.0 and 2.1 A and AA and 2.2 AA (docs/technical-design.md, "Accessibility checks and what they leave out").
 //
 // jsdom has no layout, so axe reports `color-contrast` and `target-size` (2.5.8) as incomplete here, not as
 // passes or violations. The browser test in the focus task runs axe for those two rules.

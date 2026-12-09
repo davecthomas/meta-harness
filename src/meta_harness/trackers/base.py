@@ -61,7 +61,7 @@ class TrackerError(errors.OutsideError, RuntimeError):
 class TrackerSettingError(errors.SettingError, TrackerError):
     """The tracker refused a setting the call used, or the setting is missing: a project, a status, an assignee. A
     setting error, so Muxxy Health shows it as setup; still a TrackerError, so every caller that goes on past a
-    failed tracker call goes on past this one (docs/specs/no-plan-no-start.md)."""
+    failed tracker call goes on past this one (docs/technical-design.md, "Creating a goal")."""
 
     def __init__(self, message: str, fix_at: str | None = None, status: int | None = None) -> None:
         super().__init__(message, retryable=False, status=status)

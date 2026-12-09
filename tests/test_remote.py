@@ -10,7 +10,7 @@ from meta_harness import errors, remote, retrying
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "meta_harness"
 BUILDS = re.compile(r"\bhttpx\.(Async)?Client\(")
-# The two clients with loops of their own (docs/specs/service-classes/04-outbound-http.md): the edge passes a
+# The two clients with loops of their own (AGENTS.md): the edge passes a
 # browser's request through to a service and streams the answer back as it comes, and the sandbox asks a harness
 # server that is still starting until it answers. Every other caller is on remote.connect.
 OWN_LOOPS = {

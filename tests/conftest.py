@@ -124,7 +124,7 @@ _AS_IS: set[str] = set()
 @pytest.fixture(autouse=True)
 def plans_approved_as_is(monkeypatch):
     """Tests of a goal's issues and tasks start from a goal whose plan was approved as it is, keeping every issue,
-    as such a goal ran before every goal was planned. Muxxy plans every goal first (docs/specs/no-plan-no-start.md):
+    as such a goal ran before every goal was planned. Muxxy plans every goal first (docs/technical-design.md, "Creating a goal"):
     a started goal is made in planning, and an issue becomes a task only when its approved plan decided on it.
 
     A goal that plans its issues from its own words (a feature, or one with a specification) is planned for real,

@@ -1,5 +1,5 @@
 """Which of a goal's repos a piece of work uses. Every such choice is made here, so a goal's repos are read one way
-(docs/specs/repos-across-an-account.md); tests/test_goal_repos.py fails code elsewhere that indexes them."""
+(docs/technical-design.md, "Picking repos"); tests/test_goal_repos.py fails code elsewhere that indexes them."""
 
 from collections.abc import Sequence
 

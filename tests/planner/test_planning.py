@@ -319,7 +319,7 @@ def test_build_this_plan_starts_the_planned_goal_without_planning_it_again(world
 
 
 def test_plan_only_holds_on_a_goal_that_takes_existing_issues(world):
-    # Every goal is planned (docs/specs/no-plan-no-start.md), so any goal can stop at its plan.
+    # Every goal is planned (docs/technical-design.md, "Creating a goal"), so any goal can stop at its plan.
     client, _, _, _ = world
     created = client.post(
         "/v1/goals",
@@ -971,7 +971,7 @@ def test_the_plan_holds_a_decision_for_each_issue_the_new_tasks_the_summary_and_
 
 
 def test_an_issue_only_a_person_can_do_is_held_for_them_with_a_one_click_fix_and_never_runs(planned):
-    """No plan, no start (docs/specs/no-plan-no-start.md): a plan that leaves every issue for a person is a plan.
+    """No plan, no start (docs/technical-design.md, "Creating a goal"): a plan that leaves every issue for a person is a plan.
     The issue stays the goal's, held with the step, its readers are told it, and its first button opens the place
     the step is done in."""
     client, events, github, tasks, _ = planned

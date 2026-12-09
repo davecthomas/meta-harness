@@ -1,4 +1,4 @@
-"""Every piece of background work a service starts (docs/specs/service-classes/10-background-passes.md).
+"""Every piece of background work a service starts (AGENTS.md).
 
 A service starts a pass that repeats with `every`, and a piece of work behind a request with `once`. Work whose
 answer the caller waits for, beside other work or under a time limit, starts with `awaited`. A part of

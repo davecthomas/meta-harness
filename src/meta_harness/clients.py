@@ -1,4 +1,4 @@
-"""How one Muxxy service calls another (docs/specs/service-classes/06-service-clients.md).
+"""How one Muxxy service calls another (AGENTS.md).
 
 A service calls the planner, the task service or the event service through the client this module gives it,
 signed with the service key. No caller reads the key, builds the client or says what a missing key means.

@@ -1,5 +1,5 @@
 """Which task adds a repo's missing AGENTS.md: one at a time, so two pull requests never both create it
-(docs/specs/repo-guidance.md)."""
+(docs/technical-design.md, "Repository guidance")."""
 
 import uuid
 

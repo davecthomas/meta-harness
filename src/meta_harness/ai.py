@@ -1,4 +1,4 @@
-"""Every call Muxxy's services make to an AI model (docs/specs/service-classes/08-ai-services.md).
+"""Every call Muxxy's services make to an AI model (AGENTS.md).
 
 A feature says what it wants: the work the call is for, the job, the model, the prompts and the shape of the
 answer. This module does everything else, the same way for every call: it refuses work that named nobody to pay,

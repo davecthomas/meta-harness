@@ -1147,7 +1147,7 @@ def create_app(
         found: list[str] = []
         unknown: list[str] = []
         reachable: dict[str, str] | None = None
-        # A console user's goal acts on GitHub as them (docs/specs/multi-user.md): they connect their own
+        # A console user's goal acts on GitHub as them (docs/technical-design.md, "Users"): they connect their own
         # account first, and name only repos that account can push to. The registry alone does not open a repo
         # to them. An operator's key and a deployment with no GitHub sign-in set up use the registry, as before.
         own_access = owners.asking() is not None and github_user.settings() is not None
@@ -2602,7 +2602,7 @@ def create_app(
             "max_parallel": system_max_parallel(),
             "max_sandboxes": ceiling,
             # Every goal is planned before its work starts. Kept for a console from before that rule, for one
-            # release (docs/specs/no-plan-no-start.md).
+            # release (docs/technical-design.md, "Creating a goal").
             "plans_every_goal": True,
             # Where a plan's new tasks go unless the operator says otherwise at approval.
             "track_new_tasks": planning.tracks_new_tasks(),

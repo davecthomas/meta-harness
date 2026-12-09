@@ -122,7 +122,7 @@ class IssueWriter(Protocol):
     ) -> Issue: ...
 
 
-# The values the old `goals` setting took. Every goal is planned now (docs/specs/no-plan-no-start.md): a saved
+# The values the old `goals` setting took. Every goal is planned now (docs/technical-design.md, "Creating a goal"): a saved
 # value is still checked and is ignored, until a later change removes the key.
 EVERY_GOAL, FROM_DESCRIPTION = "all", "from_description"
 GOALS = (EVERY_GOAL, FROM_DESCRIPTION)

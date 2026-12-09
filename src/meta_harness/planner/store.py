@@ -92,7 +92,7 @@ class GoalError(errors.NotNow, ValueError):
 
 
 class NoPlan(GoalError):
-    """A goal was to start work with no approved plan. No goal does (docs/specs/no-plan-no-start.md)."""
+    """A goal was to start work with no approved plan. No goal does (docs/technical-design.md, "Creating a goal")."""
 
 
 class Invalid(GoalError):
@@ -193,7 +193,7 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
     if waits_for and len(set(waits_for)) != len(waits_for):
         raise Invalid("start_after names a goal more than once")
     start = goal.start and not waits_for
-    # Every goal is planned before any of its work: a started one begins in planning (docs/specs/no-plan-no-start.md).
+    # Every goal is planned before any of its work: a started one begins in planning (docs/technical-design.md, "Creating a goal").
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             f"INSERT INTO planner.goal (id, created_by, statement, repos, label, modality, modality_source, "
@@ -877,7 +877,7 @@ def second_base_fix(conn: psycopg.Connection, ref: str) -> bool:
 
 def plan_covers(conn: psycopg.Connection, goal_id: str, ref: str, seen: frozenset[str] = frozenset()) -> bool:
     """Whether the goal's approved plan decided on the issue, and kept it, or on the issue it is a part of. Only
-    then does it become a task (docs/specs/no-plan-no-start.md)."""
+    then does it become a task (docs/technical-design.md, "Creating a goal")."""
     found = conn.execute(
         "SELECT 1 FROM planner.issue_link WHERE ref = %s AND goal_id = %s AND planned_at IS NOT NULL AND NOT dropped "
         # One the plan left for a person is decided on, and never runs.

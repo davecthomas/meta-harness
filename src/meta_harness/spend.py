@@ -1,4 +1,4 @@
-"""Whether a model call may be made, and what it cost (docs/specs/service-classes/07-spend.md).
+"""Whether a model call may be made, and what it cost (AGENTS.md).
 
 Every model call Muxxy's services make passes here twice (meta_harness/ai.py): `allow` before it is sent and
 `record` after. A limit is a rule registered once. `allow` asks each rule that covers the call's purpose, and the

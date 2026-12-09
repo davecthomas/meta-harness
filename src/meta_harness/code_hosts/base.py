@@ -1,4 +1,4 @@
-"""What Muxxy asks of a code host (docs/specs/service-classes/09-code-host.md).
+"""What Muxxy asks of a code host (AGENTS.md).
 
 `CodeHost` is the one interface: repos, branches, pull requests, checks, merges and workflow files. GitHub is its
 adapter (code_hosts/github.py). The types a call answers with, and the error every call raises, are here, so a
@@ -35,7 +35,7 @@ class CodeHostSettingError(errors.SettingError, CodeHostError):
     """The code host refused for a setting a person changes: an App's permission or repos, a repo's own setting, a
     person's GitHub connection. A setting error, so Muxxy Health shows it as setup with where it is fixed; still a
     CodeHostError, so every caller that goes on past a failed call to the code host goes on past this one
-    (docs/specs/no-plan-no-start.md). said: what GitHub answered, kept apart from the remedy."""
+    (docs/technical-design.md, "Creating a goal"). said: what GitHub answered, kept apart from the remedy."""
 
     def __init__(self, message: str, said: str = "", status: int | None = 403, fix_at: str | None = None) -> None:
         super().__init__(message, retryable=False, status=status)
@@ -47,7 +47,7 @@ class CodeHostSettingError(errors.SettingError, CodeHostError):
 class GrantMissing(CodeHostSettingError):
     """The GitHub App lacks a permission the call needs, and a sysadmin grants it. A setting error, so Muxxy Health
     shows it as setup with its place to fix; still a CodeHostError, so every caller that goes on past a failed call
-    to the code host goes on past this one (docs/specs/no-plan-no-start.md)."""
+    to the code host goes on past this one (docs/technical-design.md, "Creating a goal")."""
 
     fix_at = "github_app"
 

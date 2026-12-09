@@ -1,4 +1,4 @@
-"""What a security review of multi-user found open, each held shut here (docs/specs/multi-user.md, Owners).
+"""What a security review of multi-user found open, each held shut here (docs/technical-design.md, "Users").
 
 The planner's routes that load a goal were held to its owner. These read by another path: a query of their
 own, or a call to another service with nobody named.

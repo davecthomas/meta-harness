@@ -1,4 +1,4 @@
--- Every goal has one owner, and a console user sees only their own (docs/specs/multi-user.md). A goal's
+-- Every goal has one owner, and a console user sees only their own (docs/technical-design.md, "Users"). A goal's
 -- plans, tasks and events are its owner's.
 --
 -- A goal from before this keeps its history: its owner is its creator when that is a console user, and the

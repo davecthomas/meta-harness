@@ -101,7 +101,7 @@ def test_fix_it_starts_a_sysadmin_goal_on_the_issue_with_a_hard_capped_budget_an
     signature, ref = _filed()
     goal = fixing.start(signature, events, "root@example.com", HEALTH)
 
-    # No plan, no start: the goal is planned first, as a person's goal is (docs/specs/no-plan-no-start.md).
+    # No plan, no start: the goal is planned first, as a person's goal is (docs/technical-design.md, "Creating a goal").
     assert goal["status"] == "planning" and goal["owner"] == owners.SYSTEM and goal["audience"] == owners.SYSADMIN
     assert goal["source"] == [goals.SOURCE, signature]
     assert Decimal(str(goal["max_usd"])) == Decimal("40") and goal["budget_mode"] == "block"

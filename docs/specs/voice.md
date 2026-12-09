@@ -1,8 +1,7 @@
 # Running Muxxy by voice
 
-Status: asked for by the owner on 2026-12-06 (VL-15293). Not built. Muxxy builds it after the accessibility spec
-(`docs/specs/accessibility.md`), which gives every page an `h1`, a title and a skip link, and the app shell its live
-region.
+Every page has one `h1`, a title and a skip link, and the app shell has one live region (`docs/technical-design.md`,
+"Accessibility checks and what they leave out"). Voice builds on those.
 
 ## Requirements
 
@@ -114,7 +113,7 @@ needs them, say "approve the plan", and hear what happened. The same commands he
 on a phone.
 
 Voice needs what a screen reader needs: every page and action named, a clear structure, and a spoken answer. The
-accessibility spec builds that structure first.
+console has that structure.
 
 ## Today
 
@@ -137,7 +136,7 @@ becomes one registry that the palette, the shortcuts and voice read.
 - Voice finds a named goal or task through the search the palette runs now.
 
 **Page summaries.** The server writes each page's summary of a sentence or two from recorded facts, with the rest
-of the text it serves (`docs/specs/what-muxxy-says.md`), never through a model. The console reads it and writes no
+of the text it serves (`docs/technical-design.md`, "What Muxxy says"), never through a model. The console reads it and writes no
 summary of its own. On opening a page, the screen reader reads its `h1`, and the summary waits until the person asks
 ("Where am I?"), so the two never speak at once. A goal's page says its title, state, task counts and what waits. Tasks says how many run and how
 many wait. A list page says its count.

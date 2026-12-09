@@ -1,4 +1,4 @@
--- No plan, no start (docs/specs/no-plan-no-start.md): a goal is active only once its plan is approved. A goal
+-- No plan, no start (docs/technical-design.md, "Creating a goal"): a goal is active only once its plan is approved. A goal
 -- made under way before the rule, with no approved plan, is planned now: its running tasks go on, and the planner
 -- starts its first planning run. Then every row is held to the rule, by any code.
 UPDATE planner.goal

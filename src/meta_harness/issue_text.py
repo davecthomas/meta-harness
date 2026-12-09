@@ -1,6 +1,6 @@
 """What an issue's text says about its task: the paths it names, its acceptance checks, and the rule on paths a
 run is given. Read from the text alone, with no call to a code host or a tracker, so every tracker adapter and the
-planner read an issue the same way (docs/specs/service-classes/09-code-host.md).
+planner read an issue the same way (AGENTS.md).
 """
 
 import re

@@ -1,4 +1,4 @@
-"""Muxxy's code host: one interface (`base.CodeHost`) and its GitHub adapter (docs/specs/service-classes/09-code-host.md).
+"""Muxxy's code host: one interface (`base.CodeHost`) and its GitHub adapter (AGENTS.md).
 
     host = code_hosts.of(work)
     runs = await host.check_runs(repo, sha)

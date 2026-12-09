@@ -1,4 +1,4 @@
-"""Every prompt Muxxy sends a model, read from one folder (docs/specs/prompts-in-one-folder.md).
+"""Every prompt Muxxy sends a model, read from one folder (docs/technical-design.md, "Prompts in one folder").
 
 A prompt is a text file in config/prompts, changed by pull request like the code that fills it. Code picks the
 prompt and gives the values; the file holds the words:

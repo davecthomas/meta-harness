@@ -625,7 +625,7 @@ async def _take_in_one(
         result.held.append(issue.ref)
         return
     # No plan, no start: a goal runs only what its approved plan decided on, or a part of such an issue
-    # (docs/specs/no-plan-no-start.md). An issue that joins after the plan was approved (its label put on later,
+    # (docs/technical-design.md, "Creating a goal"). An issue that joins after the plan was approved (its label put on later,
     # assigned or picked later) is planned before it runs. A goal that asks nobody plans again itself
     # (service.sweep_one); any other asks its owner to.
     if not await asyncio.to_thread(_plan_covers, goal["id"], issue.ref):
@@ -752,7 +752,7 @@ async def _take_in_one(
 
 class Unplanned(errors.Fault):
     """A task was to be made for an issue its goal's approved plan never decided on, or for a goal that is not
-    active. No such task is made (docs/specs/no-plan-no-start.md)."""
+    active. No such task is made (docs/technical-design.md, "Creating a goal")."""
 
 
 async def new_task(tasks: TaskClient, goal: dict, ref: str, ran_before: bool = False, **fields: Any) -> dict:

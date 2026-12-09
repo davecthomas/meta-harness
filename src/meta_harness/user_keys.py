@@ -1,6 +1,6 @@
 """Each user's own model provider keys, and the model profile the HTTP Gateway reads them through.
 
-A user has one key for each provider (docs/specs/multi-user.md). TypeSafe's pays for Jev, the router's classifier. A key is written once to a secret
+A user has one key for each provider (docs/technical-design.md, "Users"). TypeSafe's pays for Jev, the router's classifier. A key is written once to a secret
 store and never kept anywhere else: not in Postgres, not in a log, not in an event. Postgres holds only that a
 key is set, its last four characters for the user to tell keys apart, and its id.
 

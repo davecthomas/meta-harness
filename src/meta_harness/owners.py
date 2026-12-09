@@ -2,7 +2,7 @@
 
 Every goal has one owner: the user who created it. Everything made for a goal (its plans, tasks, runs,
 events, costs) is its owner's. A console user reads and acts on their own goals only, and a goal they do not
-own answers as if it did not exist (docs/specs/multi-user.md).
+own answers as if it did not exist (docs/technical-design.md, "Users").
 
 The check is held in one place. A service's request handling names who is asking (`work.Work.from_request`),
 once, where it reads the caller's identity. The stores read it (`asking`) and leave out what that user may not see. So a new

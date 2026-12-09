@@ -751,7 +751,7 @@ it goes on without a person, and which known problems it must prevent.
     review, plan, sweep, model call or request fails, restarts or loses progress because of a deploy. Old and new
     code run side by side while the services restart, so a change removes nothing the old code still reads until a
     later pull request. A problem a deploy causes is never a defect and asks nobody
-    ([Deploys disrupt no work](specs/deploys-disrupt-no-work.md)).
+    ([Deploys](#deploys)).
 
 `tests/test_principles.py` holds principles 1, 4, 5, 6, 9, 10 and 12 over every situation, read from the code. It
 walks every combination of a task's facts, then changes each fact from each distinct decision until no change
@@ -866,7 +866,7 @@ The roles that talk to people use the first person. Each has its own place and m
 
 ### What Muxxy says
 
-Every sentence and control a person sees follows one rule (`docs/specs/what-muxxy-says.md`):
+Every sentence and control a person sees follows one rule:
 
 1. It is true now. It predicts no outcome, and a sentence about a wait names the time Muxxy next acts.
 2. It is said once on a page.
@@ -926,8 +926,8 @@ charter is missing or empty.
 
 ### Prompts in one folder
 
-Every prompt is a text file in `config/prompts`, changed by pull request like the code that fills it
-(`docs/specs/prompts-in-one-folder.md`). `prompts.render(name, **values)` (`src/meta_harness/prompts.py`) fills one
+Every prompt is a text file in `config/prompts`, changed by pull request like the code that fills it.
+`prompts.render(name, **values)` (`src/meta_harness/prompts.py`) fills one
 and refuses a value its text needs and did not get, and one its text never uses. It returns the text, the prompt's
 name and a digest of its file and of every prompt given to it as a value. The worker stops at startup when a prompt cannot be filled. A prompt no code reads is
 deleted: git keeps its history. The run service's prompts are there. Copies of them stay in
@@ -977,7 +977,7 @@ link, the record of which goal has it, says why.
 - `budget_exhausted`: the goal reached its [blocking line](#budgets). No task starts, but sweeps go on.
 - `met` and `canceled`: the goal has ended, but can be reopened.
 
-Every goal is planned before its work starts (`docs/specs/no-plan-no-start.md`). `planner/goals.make` makes every
+Every goal is planned before its work starts. `planner/goals.make` makes every
 goal, a person's and System health's, and a started goal begins in `planning`. `store.update` refuses `active`
 for a goal with no `plan_approved_at`, and the check constraint `goal_active_has_plan` refuses it in the database.
 Resume, reopen and a raised budget move a goal with no approved plan to `planning` (`store.started`). A goal saved
@@ -2058,7 +2058,7 @@ and review profiles load it; the planning profile does not.
 ### Repository guidance
 
 Every run on a repo but the security review gets the repo's `AGENTS.md` files in its system prompt
-(`run_service/guidance.py`, `docs/specs/repo-guidance.md`).
+(`run_service/guidance.py`).
 
 - After the clone, the run activity reads the root `AGENTS.md` and the one in each folder on the way to the task's
   `Paths:`. A folder with no `AGENTS.md` gives its `CLAUDE.md`. It reads them at the commit where the clone's branch

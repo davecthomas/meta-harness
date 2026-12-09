@@ -483,7 +483,7 @@ def window(
 
 
 def test_a_problem_seen_only_while_a_deploy_restarted_the_services_is_the_deploys_and_never_a_defect(conn):
-    """docs/specs/deploys-disrupt-no-work.md: a deploy's interruptions never reach the sysadmin as Muxxy's defects."""
+    """docs/technical-design.md, "Deploys": a deploy's interruptions never reach the sysadmin as Muxxy's defects."""
     started, ended = window(1, 3, deploys.STARTED), window(2, 2.9, deploys.ENDED, outcome="updated")
     events = Events(
         [problem(1, 2.95, "sig-cut", level="ERROR", count=40, mark="defect", named=[], logger="l", path="p", line=1)],

@@ -1,5 +1,5 @@
 -- The rules Muxxy learns about a repo from its work, and the repo's AGENTS.md as runs last saw it
--- (planner/lessons.py, docs/specs/repo-guidance.md).
+-- (planner/lessons.py, docs/technical-design.md, "Repository guidance").
 --
 -- A rule starts as a candidate. Seen in 3 events across 2 tasks it becomes a rule, waiting for the next coding run
 -- in its repo to add it to AGENTS.md (proposed, with that task). Once the repo's AGENTS.md says it, it is kept; a

@@ -1,4 +1,4 @@
-"""A migration only adds (docs/specs/deploys-disrupt-no-work.md). A deploy runs the old code beside the new schema
+"""A migration only adds (docs/technical-design.md, "Deploys"). A deploy runs the old code beside the new schema
 while the services restart, so a migration never drops or renames what code still names, never changes a column's
 type and never makes a column required or refuses a write old code makes. A table or column is dropped in a later
 pull request, once no code names it.

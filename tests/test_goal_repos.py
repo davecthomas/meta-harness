@@ -1,5 +1,5 @@
 """Which of a goal's repos a piece of work uses is decided in one module, meta_harness.goal_repos
-(docs/specs/repos-across-an-account.md)."""
+(docs/technical-design.md, "Picking repos")."""
 
 import ast
 from pathlib import Path

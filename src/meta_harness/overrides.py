@@ -1,4 +1,4 @@
-"""A user's own values for settings the sysadmin gives a default for (docs/specs/multi-user.md).
+"""A user's own values for settings the sysadmin gives a default for (docs/technical-design.md, "Users").
 
 The sysadmin sets a default, and each user may override it for their own work:
 

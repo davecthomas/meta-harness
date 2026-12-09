@@ -1,4 +1,4 @@
-"""The code host is one interface with one adapter (docs/specs/service-classes/09-code-host.md).
+"""The code host is one interface with one adapter (AGENTS.md).
 
 `code_hosts.of(work)` gives the `CodeHost` for a piece of work, and its GitHub adapter reads whose access to use from
 `Work.acts_as`. GitHub's API is called from the adapter, the GitHub tracker and the token modules, and nowhere else.

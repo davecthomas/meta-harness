@@ -5,7 +5,7 @@ A plan leaves such an issue out with a reason that starts "Needs a person:" and 
 (`github_app`), as System health's setup cards name them (problems.FIX_AT). An address is never taken from a
 plan, whose words can come from an issue anyone wrote. The
 issue stays the goal's, held with the kind `person`: it never runs, and Needs you offers the place as its first
-button (docs/specs/no-plan-no-start.md).
+button (docs/technical-design.md, "Creating a goal").
 """
 
 import re

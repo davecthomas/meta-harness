@@ -1,4 +1,4 @@
-"""A console user reads the events of their own goals only (docs/specs/multi-user.md, owners.py)."""
+"""A console user reads the events of their own goals only (docs/technical-design.md, "Users", owners.py)."""
 
 import uuid
 
