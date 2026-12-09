@@ -8,6 +8,8 @@ import { ChartTable } from "../../components/ChartTable";
 import { StatGrid, StatTile } from "../../components/StatTile";
 import { Empty, ErrorAlert, FoldSection } from "../../components/ui";
 import { axisTicks, bucketLabel, usd } from "../performance/CostChart";
+import { SizeMarks, markPlace } from "../performance/SizeMarks";
+import type { SizeMark } from "../performance/api";
 
 // The Costs page's comparison: what the work in the range cost on Muxxy, and what the same work would have cost
 // on each other coding harness (GET /v1/costs/harnesses). One figure per harness says how much more it costs, and
@@ -117,7 +119,7 @@ export function HarnessCompare({ from, to }: { from: string; to: string }) {
                 ))}
               </Group>
             </Group>
-            <RunningChart days={found.days} lines={lines} />
+            <RunningChart days={found.days} lines={lines} marks={found.marks ?? []} />
           </Paper>
         </>
       )}
@@ -139,7 +141,7 @@ type Line = { key: string; name: string; color: string; points: number[] };
 // Each line's running total by day, on one dollar axis. A line's name and total sit where it ends while there is
 // room for them, and the boxes above name every line. Hovering a day, or tabbing to it, draws a line down that day
 // and lists each total on it.
-function RunningChart({ days, lines }: { days: string[]; lines: Line[] }) {
+function RunningChart({ days, lines, marks }: { days: string[]; lines: Line[]; marks: SizeMark[] }) {
   const { ref, width: measured } = useElementSize();
   const [hover, setHover] = useState<number | null>(null);
   const width = measured || 800;
@@ -221,6 +223,20 @@ function RunningChart({ days, lines }: { days: string[]; lines: Line[] }) {
               onBlur={() => setHover(null)}
             />
           ))}
+          {/* A day's point is its middle, so a change late in a day falls past its point. */}
+          <SizeMarks
+            marks={marks}
+            x={(mark) => {
+              const place = markPlace(mark.at, days, "day");
+              if (place === null) return null;
+              if (n <= 1) return PAD.left + plotW / 2;
+              return Math.min(Math.max(PAD.left + step * (place - 0.5), PAD.left), PAD.left + plotW);
+            }}
+            top={PAD.top}
+            bottom={PAD.top + plotH}
+            width={width}
+            right={PAD.left + plotW}
+          />
         </svg>
         {hover !== null && (
           <div

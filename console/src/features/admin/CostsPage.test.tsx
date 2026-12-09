@@ -161,6 +161,21 @@ test("unticking a harness takes it off the chart and its figure away, and the ot
   expect(gemini()).toBe("var(--series-4)");
 });
 
+test("both cost charts draw a line at each change of the VM's size, named by the new size", async () => {
+  const mark = {
+    at: "2026-11-10T17:37:49+00:00", machine_type: "n2-standard-48", slots: 14, label: "n2-standard-48, 14 slots",
+    change: "e2-standard-32, 12 slots to n2-standard-48, 14 slots",
+  };
+  const later = { ...mark, at: "2026-11-20T00:00:00+00:00", machine_type: "e2-highmem-16", label: "e2-highmem-16, 12 slots" };
+  show(() => ({ ...ALL, marks: [mark, later] }), "/sysadmin/costs", { ...HARNESSES, marks: [mark] });
+  const drawn = (await screen.findByTestId("cost-chart")).querySelectorAll("[data-mark]");
+  expect([...drawn].map((m) => m.getAttribute("data-mark"))).toEqual(["n2-standard-48"]);
+  expect(drawn[0].textContent).toContain("n2-standard-48, 14 slots");
+  expect(drawn[0].getAttribute("aria-label")).toContain(": e2-standard-32, 12 slots to n2-standard-48, 14 slots");
+  const running = (await screen.findByTestId("harness-chart")).querySelectorAll("[data-mark]");
+  expect([...running].map((m) => m.getAttribute("data-mark"))).toEqual(["n2-standard-48"]);
+});
+
 test("days the cloud bill does not cover yet show no comparison", async () => {
   show(() => ALL, "/sysadmin/costs", { ...HARNESSES, days: [], harnesses: [], muxxy: { daily: [], total: 0, ai: 0, cloud: 0 } });
   expect(await screen.findByText("The Google Cloud bill does not cover these days yet.")).toBeTruthy();
