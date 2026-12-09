@@ -962,6 +962,7 @@ def create_app(
             started.append(passes.once("titling of goals", title_untitled()))
             if costs_api.harvest_seconds() > 0:
                 started.append(passes.every("cost harvest", costs_api.harvest_seconds(), app.state.harvest_costs))
+            started.append(passes.once("the VM's size", asyncio.to_thread(costs_api.record_size, events)))
             if supervise_seconds > 0:
                 started.append(passes.every("supervisor", supervise_seconds, supervise_turn))
             started.append(

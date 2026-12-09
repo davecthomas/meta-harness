@@ -346,6 +346,23 @@ REGISTRY: list[EventType] = [
         1,
         _object({"subject": {"type": "string"}, "shipped": {"type": "boolean"}}, ["subject", "shipped"]),
     ),
+    # The VM's size changed (costs/machine.py): its machine type and run slots before and after, and when the
+    # change took effect. The planner records one at startup when the size differs from the last recorded, and
+    # an admin records an earlier change through POST /v1/costs/sizes. Slots are null on a machine with no ceiling.
+    EventType(
+        "machine_size_changed",
+        1,
+        _object(
+            {
+                "changed_at": {"type": "string"},
+                "machine_type": {"type": "string"},
+                "slots": {"type": ["integer", "null"]},
+                "from_machine_type": {"type": ["string", "null"]},
+                "from_slots": {"type": ["integer", "null"]},
+            },
+            ["changed_at", "machine_type"],
+        ),
+    ),
     # A sysadmin saved the privacy policy or the terms of service, or went back to Muxxy's own (shipped true)
     EventType(
         "public_page_changed",
@@ -1770,6 +1787,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "security_alert_filed": (),
     "security_reviewed": (),
     "deploy_window": (),
+    "machine_size_changed": (),
     "service_problem": (),
     "settings_checked": (),
     "shipped_version": (),
