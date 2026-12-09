@@ -415,7 +415,9 @@ async def start(
             return plans.latest(conn, goal["id"])
 
     latest = await asyncio.to_thread(previous)
-    before = await asyncio.to_thread(with_states, goal["id"], latest) if revised(latest) else None
+    before = (
+        await asyncio.to_thread(with_states, goal["id"], latest) if latest is not None and revised(latest) else None
+    )
     changes = await asyncio.to_thread(goal_changes.changes_of, goal["id"])
     number = (latest["version"] if latest else 0) + 1
     try:
