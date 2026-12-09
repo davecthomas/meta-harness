@@ -299,22 +299,14 @@ DEFAULT_SYSTEM_PARALLEL = 2
 
 
 def system_parallel(document: dict[str, Any]) -> int:
-    """The task slots the task policy keeps for sysadmin goals' tasks: its `system_parallel` when it names one.
-
-    A policy saved before the setting existed names none. It gets the default, or fewer when the VM has no room
-    beside its max_parallel (never below 0), so such a policy never stops the scheduler on an upgrade. A value
+    """The task slots the task policy keeps for sysadmin goals' tasks: its `system_parallel` when it names one, else
+    the default. A policy saved before the setting existed names none, and keeps the default even when the VM has
+    no room beside its max_parallel: users' tasks then run on the room left (store.max_parallel). A value
     check_task_policy refuses answers the same way."""
     found = document.get("system_parallel")
     if isinstance(found, int) and not isinstance(found, bool) and found >= 0:
         return found
-    try:
-        ceiling = sandbox_ceiling()
-    except ConfigError:
-        ceiling = None
-    parallel = document.get("max_parallel")
-    if ceiling is None or isinstance(parallel, bool) or not isinstance(parallel, int):
-        return DEFAULT_SYSTEM_PARALLEL
-    return max(0, min(DEFAULT_SYSTEM_PARALLEL, ceiling - parallel))
+    return DEFAULT_SYSTEM_PARALLEL
 
 
 # The turns a task may use across all its runs, by its issue's size, before the Task Manager stops sending it

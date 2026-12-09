@@ -2194,8 +2194,7 @@ who must act on each task, and acts when its rules allow. Stopped work always ha
   and its own Postgres, and one run more is left for a deploy's smoke task. So the machine type is the one edit a
   resize needs. A save refuses a `max_parallel`, or one with `system_parallel`, above the ceiling. A policy the VM
   outgrew runs at the room the VM has beside `system_parallel`, and what needs the operator lists it until it fits.
-  A policy saved before `system_parallel` existed gets 2 slots, or the room `max_parallel` leaves under the ceiling,
-  never below 0. Fewer than 2 is a setting that fell back (`fallback.py`), listed in what needs the operator.
+  A policy saved before `system_parallel` existed keeps 2 slots for System health.
 - **Goal:** it must be active, except for a planning goal's planning task. It can have its own `max_parallel`.
 - **Budget:** goal spending plus reserved budget must be below any blocking line.
 - **Dependencies:** a task stays `blocked` until they close.

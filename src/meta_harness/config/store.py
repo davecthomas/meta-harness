@@ -15,7 +15,7 @@ from psycopg.types.json import Jsonb
 
 from meta_harness import db, errors
 from meta_harness.config.kinds import KINDS, ConfigError, check_size_limits, check_task_policy
-from meta_harness.config.kinds import DEFAULT_SYSTEM_PARALLEL, SANDBOXES_ENV, sandbox_ceiling
+from meta_harness.config.kinds import sandbox_ceiling
 from meta_harness.config.kinds import system_parallel as kinds_system_parallel
 from meta_harness import environment
 
@@ -633,10 +633,7 @@ def system_parallel() -> int:
         ConfigError: The task policy is one the save check would refuse for another reason, or MH_MAX_SANDBOXES
             is not a positive whole number.
     """
-    policy = _checked_policy()
-    slots = kinds_system_parallel(policy)
-    if "system_parallel" not in policy and slots < DEFAULT_SYSTEM_PARALLEL:
-        _fewer_system_slots(slots)
+    slots = kinds_system_parallel(_checked_policy())
     ceiling = sandbox_ceiling()
     return slots if ceiling is None else min(slots, ceiling)
 
@@ -678,29 +675,3 @@ def _fits_the_vm() -> None:
     from meta_harness import fallback
 
     fallback.DEFAULTED.pop(MORE_THAN_THE_VM, None)
-
-
-def _fewer_system_slots(slots: int) -> None:
-    """Records, once per process, that a task policy saved before system_parallel existed gets fewer than the
-    default slots, because its max_parallel leaves no more room on the VM: the scheduler runs on it, logs the
-    error and lists it in what needs the operator (fallback.py)."""
-    from meta_harness import fallback
-
-    name = "task_policy.system_parallel"
-    if name in fallback.DEFAULTED:
-        return
-    fix = (
-        f"Set System health tasks in the task policy (Configuration), lowering Parallel tasks so the two fit "
-        f"{SANDBOXES_ENV}, then restart the scheduler"
-    )
-    # A setting left out is the sysadmin's to fix, not a defect (docs/technical-design.md).
-    log.error(
-        "the task policy names no system_parallel and its max_parallel leaves room for %d of the %d system health "
-        "task slots: using %d. %s",
-        slots,
-        DEFAULT_SYSTEM_PARALLEL,
-        slots,
-        fix,
-        extra={"problem": "setup"},
-    )
-    fallback.DEFAULTED[name] = {"setting": name, "value": "(not set)", "default": str(slots), "fix": fix}
