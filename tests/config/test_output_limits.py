@@ -24,3 +24,19 @@ def test_every_tier_model_gets_a_positive_limit():
 
 def test_a_model_with_no_entry_gets_the_default():
     assert routing.output_limit("no-such-model") == LIMITS["default"]
+
+
+# The most output tokens Anthropic's SDK takes in a request without streaming: above it, a reply could run past 10
+# minutes, and the SDK refuses the call. The HTTP Gateway calls Claude without streaming, so every Claude run failed
+# at once with 64,000 (2026-12-09). Raise a Claude limit past this only once the gateway streams Claude calls.
+CLAUDE_UNSTREAMED_MOST = 21_333
+
+
+def test_every_claude_model_stays_under_the_limit_of_a_request_without_streaming():
+    document = json.loads((REPO_ROOT / "config" / "models.json").read_text())
+    pairs = {m.split("/", 1)[1] for tier in document["router"]["tiers"] for m in tier["models"]}
+    claude = {pair.split(":", 1)[1] for pair in pairs if pair.startswith("claude:")}
+    claude |= {model for model in LIMITS["models"] if model.startswith("claude-")}
+    assert claude
+    for model in claude:
+        assert routing.output_limit(model) <= CLAUDE_UNSTREAMED_MOST, model
