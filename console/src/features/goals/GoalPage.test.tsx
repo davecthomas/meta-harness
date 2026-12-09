@@ -380,6 +380,30 @@ test("the board refreshes by itself: a card with no task shows its issue's title
   }
 });
 
+test("the goal's page opens one stream, the goal's: its board opens none for its tasks", async () => {
+  const opened: string[] = [];
+  vi.stubGlobal("EventSource", class { static CLOSED = 2; constructor(url: string) { opened.push(url); } addEventListener() {} close() {} });
+  const active = servedGoal({ ...SAVED, status: "active", started_at: "2026-11-08T20:45:00Z" });
+  const link = { ref: "github:o/a#1", repo: "o/a", state: "open", depends_on: [], refused_reason: null, picked: false, task_id: "t-1" };
+  const card = { ...link, title: "Crash on save", task_status: "running", task_status_reason: null, pr_url: null, pr_state: null, checks: null, column: "running", at_work: true };
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", (url: string) => {
+    asked.push(url);
+    if (url === "/v1/goals/g-1") return respond({ ...active, issues: [link] });
+    if (url === "/v1/goals/g-1/issues") return respond({ issues: [card] });
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [{ id: "t-1", title: "Crash on save", status: "running" }], total: 1 });
+    if (url.startsWith("/v1/events")) return respond({ events: [], latest_position: 7 });
+    if (url === "/v1/limits") return respond({ max_parallel: 8, max_sandboxes: 8 });
+    return respond({ base: "", ticket: null });
+  });
+  renderAt("/goals/g-1", <GoalPage />);
+  await waitFor(() => expect(screen.getByTestId("column-running").textContent).toContain("Crash on save"));
+  await waitFor(() => expect(opened).toHaveLength(1));
+  // A second stream, of the tasks' own events, read the whole page again at a run's model calls and turns.
+  expect(opened[0]).toContain("goal_id=g-1");
+  expect(opened.some((url) => url.includes("task_id="))).toBe(false);
+});
+
 // The goal page over a goal on `tracker` (none when null) whose issue states were read at a known time.
 function renderChecked(tracker: string | null) {
   const issue = {
