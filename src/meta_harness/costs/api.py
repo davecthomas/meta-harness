@@ -60,6 +60,10 @@ TOP_TASKS = 10
 # Below this, what was spent in the span before is too little for a percentage change to mean anything: from
 # a cent to $100 is not a "1,000,000% rise", it is new spending.
 MIN_COMPARABLE_USD = 1.0
+# The longest range the Hour view covers, and the longest the Day view draws at hourly points: past them a chart has
+# too many points to read, and a day's points alone are smooth enough.
+HOUR_VIEW_DAYS = 7
+HOURLY_LINE_DAYS = 31
 # The filters a request may give, each a comma-separated list of values.
 FILTERS = ("source", "kind", "goal", "task", "repo", "model", "engine", "operator")
 # The filters and breakdowns that are a task's facts, not a cost row's columns.
@@ -146,6 +150,7 @@ def harvest_all(
     with db.session(autocommit=True) as conn:
         sources = [
             (model_source.SOURCE, lambda: model_source.harvest(conn, events, task, goal)),
+            (model_source.HOURS, lambda: model_source.harvest(conn, events, task, goal, hourly=True)),
             (run_usage.SOURCE, lambda: run_usage.harvest(conn, events)),
         ]
         last_read = store.last_success(conn, cloud_source.SOURCE)
@@ -429,7 +434,7 @@ def register(
     def costs(
         start: date | None = Query(default=None, alias="from"),
         end: date | None = Query(default=None, alias="to"),
-        bucket: str = Query("day", pattern="^(day|week|month)$"),
+        bucket: str = Query("day", pattern="^(hour|day|week|month)$"),
         group_by: str = Query("source", pattern="^(source|kind|goal|task|repo|model|engine|operator|label|outcome)$"),
         source: str | None = None,
         kind: str | None = None,
@@ -476,6 +481,13 @@ def register(
         }
         if unknown := set(wanted.get("outcome", [])) - set(OUTCOMES):
             raise errors.YoursToFix(f"outcome is one of {', '.join(OUTCOMES)}, not {unknown}")
+        if bucket == "hour" and (
+            filters.get("source") != [model_source.SOURCE] or (last - first).days >= HOUR_VIEW_DAYS
+        ):
+            raise errors.YoursToFix(
+                f"the Hour view shows AI costs over {HOUR_VIEW_DAYS} days at most.",
+                f"Pick AI and a range of {HOUR_VIEW_DAYS} days or fewer, or show the costs per day",
+            )
         asked = _asked(
             "costs", is_admin, who, first=first, last=last, bucket=bucket, group_by=group_by,
             filters=sorted((k, tuple(v)) for k, v in filters.items()), wanted=sorted((k, tuple(v)) for k, v in wanted.items()),
@@ -513,12 +525,38 @@ def register(
                 matching &= set(filters["task"])
             filters["task"] = sorted(matching)
         days = (last - first).days + 1
+        # Only model costs have hours: the cloud bill has days alone.
+        hours = filters.get("source") == [model_source.SOURCE]
+        start = datetime.combine(first, datetime.min.time(), UTC)
+        # The hours up to now's: an hour still to come has cost nothing yet, and would pull the line down.
+        end = min(datetime.combine(last, datetime.min.time(), UTC) + timedelta(hours=23), datetime.now(UTC))
+        end = end.replace(minute=0, second=0, microsecond=0)
+
+        def by_hour(conn: Any, since: datetime, dimension: str, within: dict[str, list[str]]) -> list:
+            if dimension in TASK_FACTS:
+                return by_fact(store.by_hour(conn, since, end, "task", within), known, dimension)
+            return store.by_hour(conn, since, end, dimension, within)
+
         with _reading(is_admin), db.session(autocommit=True) as conn:
-            if group_by in TASK_FACTS:
-                rows = by_fact(store.by_day(conn, first, last, "task", filters), known, group_by)
+            if bucket == "hour":
+                built = series.build(by_hour(conn, start, group_by, filters), start, end, bucket)
             else:
-                rows = store.by_day(conn, first, last, group_by, filters)
-            built = series.build(rows, first, last, bucket)
+                if group_by in TASK_FACTS:
+                    rows = by_fact(store.by_day(conn, first, last, "task", filters), known, group_by)
+                else:
+                    rows = store.by_day(conn, first, last, group_by, filters)
+                built = series.build(rows, first, last, bucket)
+            # The Day view's line, at every hour: what the 24 hours up to it cost, through each day's own figure.
+            hourly = (
+                series.trailing(
+                    by_hour(conn, start - timedelta(hours=23), group_by, filters),
+                    start,
+                    end,
+                    [s["key"] for s in built["series"]],
+                )
+                if bucket == "day" and hours and days <= HOURLY_LINE_DAYS
+                else None
+            )
             total = float(store.total(conn, first, last, filters))
             before = float(store.total(conn, first - timedelta(days=days), first - timedelta(days=1), filters))
             costliest = store.top(conn, first, last, "task", filters, TOP_TASKS)
@@ -530,7 +568,12 @@ def register(
             # cloud cost still went to the tasks delivered that day.
             task_filters = {k: v for k, v in filters.items() if k not in ("source", "kind")}
             in_view = store.tasks(conn, first, last, task_filters)
-            task_days = store.by_day(conn, first, last, "task", task_filters) if known else []
+            if not known:
+                task_days = []
+            elif bucket == "hour":
+                task_days = by_hour(conn, start, "task", task_filters)
+            else:
+                task_days = store.by_day(conn, first, last, "task", task_filters)
             described = sources(conn) if is_admin else {"model": sources(conn)["model"]}
             marks = machine.marks(conn, first, last)
         # Within the source and operator in view, never narrowed by their own filter, as the others are.
@@ -538,7 +581,11 @@ def register(
         choices["outcome"] = [o for o in OUTCOMES if any(fact.get("outcome") == o for fact in spent)]
         merged = {task_id for task_id, fact in known.items() if fact.get("outcome") == "merged"}
         delivered = sum(1 for task_id in in_view if task_id in merged)
-        by_bucket = series.delivered_by_bucket(task_days, merged, first, last, bucket)
+        by_bucket = (
+            series.delivered_by_bucket(task_days, merged, start, end, bucket)
+            if bucket == "hour"
+            else series.delivered_by_bucket(task_days, merged, first, last, bucket)
+        )
         labels: dict[str, str] = {}
         for key in (
             {s["key"] for s in built["series"]} | set(choices["goal"]) if group_by == "goal" else set(choices["goal"])
@@ -556,7 +603,7 @@ def register(
                 title = None
             top_tasks.append({"task_id": task_id, "title": title, "usd": round(float(usd), 4)})
         trend = built["trend"]
-        per_bucket = {"day": 1, "week": 7, "month": 30}[bucket]
+        per_bucket = series.DAYS_IN[bucket]
         return {
             "from": first.isoformat(),
             "to": last.isoformat(),
@@ -582,6 +629,8 @@ def register(
             "sources": described,
             "scope": "all" if is_admin else "own",
             "marks": marks,
+            # The Day view's line at hourly points, for AI costs over a month at most; none otherwise.
+            "hourly": hourly,
         }, gathered
 
     return harvest_turn

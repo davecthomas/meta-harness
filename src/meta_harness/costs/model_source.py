@@ -7,6 +7,9 @@ the meta-harness uses. The planner's own model calls are `goal_drafted`, `goal_t
 Overview's `overview_report_written` and `overview_question_answered`, which belong to no goal, and the writing pass's rewrites are `writing_checked`, a task's or, for a plan's issue, a goal's. Each harvest reads
 the events after the position the last one reached, and saves their costs with the new position in one
 transaction, so an event is counted once however a harvest ends.
+
+The same events fill the hourly table under a harvest of their own, HOURS, with its own position: it began at the
+first event, so the hours of every cost counted before the table existed are there too.
 """
 
 from dataclasses import replace
@@ -21,6 +24,8 @@ from meta_harness.costs import store
 from meta_harness.costs.store import Cost
 
 SOURCE = "model"
+# The harvest of the same events into the hourly table: its own position and counted events, the same costs.
+HOURS = "model_hours"
 EVENT_TYPES = (
     "attempt_finished,goal_drafted,goal_titled,goal_update_written,issue_sized,plan_fixes_assessed,"
     "failure_diagnosed,split_drafted,task_names_written,writing_checked,overview_report_written,"
@@ -55,8 +60,12 @@ def kind_of(task: dict | None, tier: str | None) -> str:
     return "planning" if (task or {}).get("task_type") == "plan" else "task"
 
 
+def _at(event: dict) -> datetime:
+    return datetime.fromisoformat(str(event["time_utc"]).replace("Z", "+00:00"))
+
+
 def _day(event: dict) -> date:
-    return datetime.fromisoformat(str(event["time_utc"]).replace("Z", "+00:00")).date()
+    return _at(event).date()
 
 
 def harvest(
@@ -64,12 +73,14 @@ def harvest(
     events: Any,
     task: Callable[[str], dict | None],
     goal: Callable[[str], dict | None],
+    hourly: bool = False,
 ) -> int:
     """Harvest every model cost recorded since the last harvest. task and goal read one by id, or None when
-    it is gone. Returns how many events were counted."""
+    it is gone. hourly: into the hourly table, as the HOURS harvest. Returns how many events were counted."""
+    name = HOURS if hourly else SOURCE
     with conn.transaction():
-        store.lock(conn, SOURCE)
-        return _harvest(conn, events, task, goal)
+        store.lock(conn, name)
+        return _harvest(conn, events, task, goal, name)
 
 
 def _harvest(
@@ -77,14 +88,15 @@ def _harvest(
     events: Any,
     task: Callable[[str], dict | None],
     goal: Callable[[str], dict | None],
+    name: str = SOURCE,
 ) -> int:
     counted = 0
     # The position is read under the source's lock, in the transaction that adds. Reading starts a margin
     # below it, and an event already counted is skipped, so one that committed late is counted once.
-    position = store.position(conn, SOURCE)
+    position = store.position(conn, name)
     # A position stored before any event was marked counted has no marks to dedupe against: its events up to
     # the position were counted already, so reading starts at it.
-    if store.has_counted(conn, SOURCE):
+    if store.has_counted(conn, name):
         position = max(0, position - store.MARGIN)
     while True:
         page = events.read(from_position=position, limit=PAGE, event_type=EVENT_TYPES)
@@ -92,7 +104,7 @@ def _harvest(
         if not seen:
             return counted
         ids = {id(e): str(e.get("event_id") or f"position:{e['position']}") for e in seen}
-        fresh = store.claim(conn, SOURCE, [(ids[id(e)], int(e["position"])) for e in seen])
+        fresh = store.claim(conn, name, [(ids[id(e)], int(e["position"])) for e in seen])
         found = [e for e in seen if ids[id(e)] in fresh]
         costs = []
         for event in found:
@@ -104,6 +116,7 @@ def _harvest(
                 engine, model = model_of(str(payload.get("candidate") or ""))
                 cost = Cost(
                     day=_day(event),
+                    at=_at(event),
                     source=SOURCE,
                     item=kind_of(spec, payload.get("tier")),
                     usd=usd,
@@ -122,6 +135,7 @@ def _harvest(
                 engine, model = model_of(str(payload.get("model") or ""))
                 cost = Cost(
                     day=_day(event),
+                    at=_at(event),
                     source=SOURCE,
                     item=WRITING,
                     usd=usd,
@@ -148,6 +162,7 @@ def _harvest(
                 )
                 cost = Cost(
                     day=_day(event),
+                    at=_at(event),
                     source=SOURCE,
                     item=item,
                     usd=usd,
@@ -166,7 +181,7 @@ def _harvest(
                 engine, model = model_of(str(passed.get("model") or ""))
                 costs.append(replace(cost, item=WRITING, usd=rewrite_usd, model=model, engine=engine))
         position = max(int(event["position"]) for event in seen)
-        store.add(conn, SOURCE, costs, position)
+        store.add(conn, name, costs, position, hourly=name == HOURS)
         counted += len(found)
         if len(seen) < PAGE:
             return counted

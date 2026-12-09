@@ -13,7 +13,10 @@ const NARROW = 560;
 const CHAR_PX = 6.2;
 const ROW_PX = 14;
 
+const HOUR_MS = 60 * 60 * 1000;
+
 function bucketEnd(start: number, bucket: string): number {
+  if (bucket === "hour") return start + HOUR_MS;
   if (bucket === "month") {
     const day = new Date(start);
     return Date.UTC(day.getUTCFullYear(), day.getUTCMonth() + 1, 1);
@@ -21,14 +24,17 @@ function bucketEnd(start: number, bucket: string): number {
   return start + (bucket === "week" ? 7 : 1) * DAY_MS;
 }
 
+// A bucket's start: a UTC day, or a full time for an hour.
+const startOf = (bucket: string) => Date.parse(bucket.includes("T") ? bucket : `${bucket}T00:00:00Z`);
+
 // Where a time falls among buckets that start on these UTC days: the bucket's index plus how far into it, so 2.5
 // is halfway through the third. Null for a time outside them all.
 export function markPlace(at: string, starts: string[], bucket: string): number | null {
   const t = Date.parse(at);
   for (let i = starts.length - 1; i >= 0; i--) {
-    const start = Date.parse(`${starts[i]}T00:00:00Z`);
+    const start = startOf(starts[i]);
     if (t < start) continue;
-    const end = i + 1 < starts.length ? Date.parse(`${starts[i + 1]}T00:00:00Z`) : bucketEnd(start, bucket);
+    const end = i + 1 < starts.length ? startOf(starts[i + 1]) : bucketEnd(start, bucket);
     return t < end ? i + (t - start) / (end - start) : null;
   }
   return null;

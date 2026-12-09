@@ -29,7 +29,9 @@ const RANGES = [
   { value: "90", label: "90 days" },
   { value: "custom", label: "Custom" },
 ];
-const BUCKETS = [{ value: "day", label: "Daily" }, { value: "week", label: "Weekly" }, { value: "month", label: "Monthly" }];
+const BUCKETS = [{ value: "hour", label: "Hourly" }, { value: "day", label: "Daily" }, { value: "week", label: "Weekly" }, { value: "month", label: "Monthly" }];
+// The Hour view's longest range: AI costs have hours, the cloud bill only days (HOUR_VIEW_DAYS in costs/api.py).
+const HOUR_VIEW_DAYS = 7;
 // Cost category first: AI (what model calls cost) or cloud (the Google Cloud bill), or both. Each category
 // has its own breakdowns and filters, since a model, a goal or a kind of run means nothing for the cloud bill,
 // and a billed service nothing for model calls. Each category's costs are the source of that name.
@@ -156,7 +158,7 @@ export function CostExplorer({ fixed, between, beside, after }: { fixed?: "ai" |
   const [params, setParams] = useSearchParams();
   // The last 7 days unless the URL names another range: the week is what an owner looks at first.
   const range = params.get("range") ?? DEFAULT_RANGE;
-  const bucket = params.get("bucket") ?? "day";
+  const asked = params.get("bucket") ?? "day";
   const [own, setOwn] = useState(false);
   const category: Category = fixed ?? CATEGORIES.find((c) => c.value === params.get("category"))?.value ?? DEFAULT_CATEGORY;
   const breakdowns = BREAKDOWNS[category];
@@ -175,6 +177,9 @@ export function CostExplorer({ fixed, between, beside, after }: { fixed?: "ai" |
     () => Object.fromEntries(FILTERS[category].flatMap((f) => (params.get(f.name) ? [[f.name, params.get(f.name)!]] : []))),
     [params, category],
   );
+  // Hours only for AI costs over a week at most; a link to the Hour view of more falls back to days.
+  const hoursOffered = category === "ai" && (Date.parse(span.to) - Date.parse(span.from)) / 86_400_000 < HOUR_VIEW_DAYS;
+  const bucket = asked === "hour" && !hoursOffered ? "day" : asked;
   // Below the sm breakpoint (48em) the filters fold behind a button that says how many are set.
   const phone = useMediaQuery("(max-width: 47.99em)") ?? false;
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -193,7 +198,7 @@ export function CostExplorer({ fixed, between, beside, after }: { fixed?: "ai" |
   };
 
   const source = SOURCE_OF[category];
-  const asked = JSON.stringify({ ...span, bucket, group_by: breakdown.group_by, filters, source });
+  const request = JSON.stringify({ ...span, bucket, group_by: breakdown.group_by, filters, source });
   useEffect(() => {
     let live = true;
     api.costs({ ...span, bucket, group_by: breakdown.group_by, ...filters, ...(source ? { source } : {}) }).then(
@@ -203,9 +208,9 @@ export function CostExplorer({ fixed, between, beside, after }: { fixed?: "ai" |
     return () => {
       live = false;
     };
-    // The request is its parameters: asked is all of them.
+    // The request is its parameters: request is all of them.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [asked]);
+  }, [request]);
 
   // A filter with a value always shows, so it can be cleared; one with a single choice has nothing to pick.
   const shown = costs ? FILTERS[category].filter((f) => filters[f.name] || (costs.choices[f.name]?.length ?? 0) > 1) : [];
@@ -259,7 +264,7 @@ export function CostExplorer({ fixed, between, beside, after }: { fixed?: "ai" |
                 <TextInput size="xs" type="date" aria-label="To" value={span.to} min={span.from} onChange={(e) => set({ to: e.currentTarget.value })} />
               </>
             )}
-            <SegmentedControl size="xs" aria-label="Show costs per day, week or month" value={bucket} onChange={(v) => set({ bucket: v })} data={BUCKETS} />
+            <SegmentedControl size="xs" aria-label="Show costs per hour, day, week or month" value={bucket} onChange={(v) => set({ bucket: v })} data={BUCKETS.map((b) => ({ ...b, disabled: b.value === "hour" && !hoursOffered }))} />
           </Group>
           {/* Each filter says its name inside its field until a value is picked, so no row of labels takes room. */}
           <Group gap="xs" align="center" wrap="wrap">

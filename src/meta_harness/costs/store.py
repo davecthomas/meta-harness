@@ -1,7 +1,8 @@
-"""The cost service's Postgres store: daily costs, and how far each source has been harvested."""
+"""The cost service's Postgres store: daily costs, model costs by the hour, and how far each source has been
+harvested."""
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import LiteralString, cast
 
@@ -22,6 +23,7 @@ DIMENSIONS = {
     "operator": "operator",
 }
 KEY = "day, source, item, goal_id, task_id, repo, model, engine, operator"
+HOUR_KEY = "hour, source, item, goal_id, task_id, repo, model, engine, operator"
 
 
 @dataclass(frozen=True)
@@ -36,6 +38,9 @@ class Cost:
     model: str = ""
     engine: str = ""
     operator: str = ""
+    # When it was spent, for the hourly table: the start of its hour is the row's. None for a cost known only by
+    # its day, such as the cloud bill's.
+    at: datetime | None = None
 
     def values(self) -> tuple:
         return (
@@ -50,6 +55,24 @@ class Cost:
             self.operator,
             self.usd,
         )
+
+    def hour_values(self) -> tuple:
+        """The row of the hourly table: the start of the hour it was spent in, in place of its day. A cost with no
+        time is now's when its day is today, else its day's first hour, so it stays in its day."""
+        now = datetime.now(UTC)
+        at = self.at or (now if self.day == now.date() else datetime.combine(self.day, datetime.min.time()))
+        at = at if at.tzinfo else at.replace(tzinfo=UTC)
+        return (at.replace(minute=0, second=0, microsecond=0), *self.values()[1:])
+
+
+def _insert(conn: psycopg.Connection, cost: Cost, hourly: bool = False) -> None:
+    """Add a cost to its day's row, or to its hour's in the hourly table: a row of the same values sums."""
+    table, key = ("costs.hourly_cost", HOUR_KEY) if hourly else ("costs.daily_cost", KEY)
+    conn.execute(
+        f"INSERT INTO {table} ({key}, usd) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+        f"ON CONFLICT ({key}) DO UPDATE SET usd = {table}.usd + EXCLUDED.usd",
+        cost.hour_values() if hourly else cost.values(),
+    )
 
 
 # How far below its position a harvest reads again, to count an event that committed after a later one.
@@ -86,16 +109,13 @@ def position(conn: psycopg.Connection, source: str) -> int:
     return row[0] if row else 0
 
 
-def add(conn: psycopg.Connection, source: str, costs: list[Cost], upto: int) -> None:
+def add(conn: psycopg.Connection, source: str, costs: list[Cost], upto: int, hourly: bool = False) -> None:
     """Add costs harvested from events up to a position, and move the source's position there, in one
-    transaction: an event's cost is counted once, however a harvest ends."""
+    transaction: an event's cost is counted once, however a harvest ends. hourly: into the hourly table, for a
+    source that fills it."""
     with conn.transaction():
         for cost in costs:
-            conn.execute(
-                f"INSERT INTO costs.daily_cost ({KEY}, usd) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
-                f"ON CONFLICT ({KEY}) DO UPDATE SET usd = costs.daily_cost.usd + EXCLUDED.usd",
-                cost.values(),
-            )
+            _insert(conn, cost, hourly)
         _harvested(conn, source, upto, None)
         conn.execute(
             "DELETE FROM costs.counted_event WHERE source = %s AND position < "
@@ -106,14 +126,12 @@ def add(conn: psycopg.Connection, source: str, costs: list[Cost], upto: int) -> 
 
 def record(conn: psycopg.Connection, costs: list[Cost]) -> None:
     """Add costs a service knows at the moment it spends them, such as a model call no event records. No
-    harvest position moves: these costs come from no harvested source, so nothing counts them again."""
+    harvest position moves: these costs come from no harvested source, so nothing counts them again. Each goes to
+    its hour too, the hour it was spent in, or now's."""
     with conn.transaction():
         for cost in costs:
-            conn.execute(
-                f"INSERT INTO costs.daily_cost ({KEY}, usd) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
-                f"ON CONFLICT ({KEY}) DO UPDATE SET usd = costs.daily_cost.usd + EXCLUDED.usd",
-                cost.values(),
-            )
+            _insert(conn, cost)
+            _insert(conn, cost, hourly=True)
 
 
 def replace(conn: psycopg.Connection, source: str, first: date, last: date, costs: list[Cost]) -> None:
@@ -121,11 +139,7 @@ def replace(conn: psycopg.Connection, source: str, first: date, last: date, cost
     with conn.transaction():
         conn.execute("DELETE FROM costs.daily_cost WHERE source = %s AND day BETWEEN %s AND %s", (source, first, last))
         for cost in costs:
-            conn.execute(
-                f"INSERT INTO costs.daily_cost ({KEY}, usd) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
-                f"ON CONFLICT ({KEY}) DO UPDATE SET usd = costs.daily_cost.usd + EXCLUDED.usd",
-                cost.values(),
-            )
+            _insert(conn, cost)
         _harvested(conn, source, 0, None)
 
 
@@ -180,6 +194,23 @@ def by_day(
     column = DIMENSIONS[group_by]
     return conn.execute(
         f"SELECT day, {column}, sum(usd) FROM costs.daily_cost WHERE {where} GROUP BY day, {column} ORDER BY day",
+        params,
+    ).fetchall()
+
+
+def by_hour(
+    conn: psycopg.Connection, first: datetime, last: datetime, group_by: str, filters: dict[str, list[str]]
+) -> list[tuple[datetime, str, Decimal]]:
+    """Each hour's model cost for each value of a dimension, within the filters, from the hour first starts to
+    the hour last starts."""
+    clauses, params = ["hour BETWEEN %s AND %s"], [first, last]
+    for name, values in filters.items():
+        clauses.append(f"{DIMENSIONS[name]} = ANY(%s)")
+        params.append(values)
+    column = DIMENSIONS[group_by]
+    return conn.execute(
+        f"SELECT hour, {column}, sum(usd) FROM costs.hourly_cost WHERE {' AND '.join(clauses)} "
+        f"GROUP BY hour, {column} ORDER BY hour",
         params,
     ).fetchall()
 

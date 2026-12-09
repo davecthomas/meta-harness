@@ -7,7 +7,7 @@ the Task API and BigQuery: no model, no Google Cloud.
 import json
 import logging
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import httpx
@@ -102,6 +102,7 @@ def migrated():
 def clean():
     with db.connect(autocommit=True) as conn:
         conn.execute("DELETE FROM costs.daily_cost")
+        conn.execute("DELETE FROM costs.hourly_cost")
         conn.execute("DELETE FROM costs.harvest")
         conn.execute("DELETE FROM costs.counted_event")
 
@@ -174,6 +175,31 @@ def _total() -> Decimal:
         return conn.execute("SELECT coalesce(sum(usd), 0) FROM costs.daily_cost").fetchone()[0]
 
 
+def test_hours_fall_into_buckets_of_an_hour_with_none_left_out():
+    start = datetime(2026, 11, 10, 22, tzinfo=UTC)
+    assert series.buckets(start, start + timedelta(hours=3), "hour") == [start + timedelta(hours=n) for n in range(4)]
+    assert series.bucket_start(datetime(2026, 11, 10, 22, 41, 7, tzinfo=UTC), "hour") == start
+    rows = [(start, "a", Decimal("1")), (start + timedelta(hours=2), "b", Decimal("3"))]
+    built = series.build(rows, start, start + timedelta(hours=2), "hour")
+    assert built["buckets"][0] == "2026-11-10T22:00:00+00:00" and built["totals"] == [1.0, 0.0, 3.0]
+
+
+def test_the_day_line_at_each_hour_is_what_the_24_hours_up_to_it_cost():
+    day = datetime(2026, 11, 10, tzinfo=UTC)
+    rows = [
+        (day - timedelta(hours=1), "a", Decimal("4")),  # the evening before, still in the first hours' day
+        (day + timedelta(hours=5), "a", Decimal("1")),
+        (day + timedelta(hours=5), "b", Decimal("2")),
+        (day + timedelta(hours=30), "c", Decimal("8")),  # a value build folded into other
+    ]
+    line = series.trailing(rows, day, day + timedelta(hours=47), ["a", "b", "other"])
+    a, b, other = (s["usd"] for s in line["series"])
+    assert len(line["hours"]) == 48 and line["hours"][0] == "2026-11-10T00:00:00+00:00"
+    assert a[0] == 4.0 and a[5] == 5.0 and a[22] == 5.0 and a[23] == 1.0, "the evening before leaves at 23:00"
+    assert b[4] == 0.0 and b[5] == 2.0 and b[28] == 2.0 and b[29] == 0.0
+    assert other[30] == 8.0 and line["totals"][23] == 3.0, "hour 23's line is the first day's own total"
+
+
 def test_two_harvests_at_once_count_each_event_once(clean):
     from concurrent.futures import ThreadPoolExecutor
 
@@ -222,6 +248,30 @@ def test_model_cost_is_harvested_once_from_the_events_that_record_it(clean):
         ("2026-11-11", "planning", "g-a", "", "claude-haiku-5", "claude", "dave@example.com", Decimal("0.01")),
         ("2026-11-11", "planning", "g-b", "t-2", "claude-sonnet-5", "claude", "pat@example.com", Decimal("1.25")),
     ]
+
+
+def test_the_hourly_harvest_puts_each_cost_in_its_hour_and_fills_the_hours_of_costs_counted_before(clean):
+    events = _events()
+    events.add(
+        "attempt_finished",
+        {"spent_usd": "0.40", "candidate": "x/claude:m"},
+        task_id="t-1",
+        time_utc="2026-11-10T03:15:00+00:00",
+    )
+    assert _harvest(events) == 5, "the daily harvest ran first, as it did before the hourly table existed"
+    with db.connect(autocommit=True) as conn:
+        assert model_source.harvest(conn, events, TASKS.get, GOALS.get, hourly=True) == 5, "from the first event"
+        assert model_source.harvest(conn, events, TASKS.get, GOALS.get, hourly=True) == 0, "and once"
+        hours = conn.execute(
+            "SELECT to_char(hour AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24'), sum(usd) FROM costs.hourly_cost "
+            "GROUP BY 1 ORDER BY 1"
+        ).fetchall()
+    assert hours == [
+        ("2026-11-10 03", Decimal("0.40")),
+        ("2026-11-10 12", Decimal("3.25")),
+        ("2026-11-11 12", Decimal("1.26")),
+    ]
+    assert sum(usd for _, usd in hours) == _total(), "the hours add up to the days"
 
 
 def test_a_writing_passs_rewrite_is_a_cost_of_its_task_or_of_the_plans_goal(clean):
@@ -858,6 +908,55 @@ def test_an_admins_kept_answer_is_never_a_users(api, goals_there):
     assert pats["scope"] == "own" and pats["total"] == 1.25
     assert api.get("/v1/costs/goals", params=SPAN, headers=as_admin).json()["goals"][0]["goal_id"] == "g-a"
     assert {g["goal_id"] for g in api.get("/v1/costs/goals", params=SPAN, headers=as_pat).json()["goals"]} == {"g-b"}
+
+
+@pytest.fixture
+def hourly(clean, monkeypatch):
+    """The cost API over costs harvested into both tables, as an admin."""
+    from fastapi import FastAPI
+
+    monkeypatch.delenv(cloud_source.SETTING, raising=False)
+    events = _events()
+    events.add(
+        "attempt_finished",
+        {"spent_usd": "0.40", "candidate": "x/claude:m"},
+        task_id="t-1",
+        time_utc="2026-11-10T03:15:00+00:00",
+    )
+    _harvest(events)
+    with db.connect(autocommit=True) as conn:
+        model_source.harvest(conn, events, TASKS.get, GOALS.get, hourly=True)
+    app = FastAPI()
+    plain_words.install_scrubber(app)
+    costs_api.register(app, lambda: "dave@example.com", lambda: True, Events(), Tasks(TASKS), GOALS.get, lambda: FACTS)
+    with TestClient(app) as client:
+        yield client
+
+
+def test_the_hour_view_shows_ai_costs_by_the_hour_over_a_week_at_most(hourly):
+    seen = hourly.get("/v1/costs", params={**SPAN, "bucket": "hour", "source": "model"})
+    assert seen.status_code == 200, seen.text
+    found = seen.json()
+    assert len(found["buckets"]) == 72 and found["buckets"][3] == "2026-11-09T03:00:00+00:00"
+    assert found["totals"][24 + 3] == 0.4 and found["totals"][24 + 12] == 3.25 and found["totals"][48 + 12] == 1.26
+    assert found["total"] == 4.91 and found["hourly"] is None
+
+    too_long = hourly.get(
+        "/v1/costs", params={"from": "2026-11-01", "to": "2026-11-11", "bucket": "hour", "source": "model"}
+    )
+    assert too_long.status_code == 422 and "7 days" in too_long.text
+    with_cloud = hourly.get("/v1/costs", params={**SPAN, "bucket": "hour"})
+    assert with_cloud.status_code == 422 and "AI" in with_cloud.text
+
+
+def test_the_day_view_of_ai_costs_draws_its_line_at_every_hour_through_each_days_figure(hourly):
+    found = hourly.get("/v1/costs", params={**SPAN, "source": "model", "group_by": "model"}).json()
+    line = found["hourly"]
+    assert len(line["hours"]) == 72 and [s["key"] for s in line["series"]] == [s["key"] for s in found["series"]]
+    # Each day's last hour holds the 24 hours that are that day: the day's own figure.
+    assert [line["totals"][24 * n + 23] for n in range(3)] == found["totals"] == [0.0, 3.65, 1.26]
+    assert line["totals"][24 + 3] == 0.4 and line["totals"][24 + 12] == 3.65 and line["totals"][48 + 3] == 3.25
+    assert hourly.get("/v1/costs", params=SPAN).json()["hourly"] is None, "the cloud bill has days alone"
 
 
 def test_no_percentage_change_from_a_span_too_small_to_compare(api):
