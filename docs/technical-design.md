@@ -2932,8 +2932,10 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
   task's owner, a search) is read again on any change of its kind. A failed read keeps what was shown, says why,
   and is read again 30 seconds later. A tab out of view notes the changes and reads them when it is looked at,
   except the needs, which notify. While the stream is down, everything shown is read every 15 seconds, and after
-  5 seconds down the frame says live updates are down (`components/Late.tsx`). A stream that opens reads
-  everything shown once. Pages not yet moved run their reads through `notMoved` and hear the old signals
+  5 seconds down the frame says live updates are down (`components/Late.tsx`). A stream that fails is closed and
+  opened again at once with a new ticket, since its ticket lasts minutes and the edge ends a stream after an
+  hour; one that keeps failing waits longer each time. A stream that opens reads everything shown once. A list
+  on its first read, and the lists holding a row whose own read failed, are read again whole. Pages not yet moved run their reads through `notMoved` and hear the old signals
   (`goals/goalSync.ts`), which the stream still sends for the work's kinds; `data.test.tsx` lists both, and the
   lists only shrink. A send is described the same way, with `send(path, init, about)`: whether its answer is a
   task's or a goal's row, which row it deleted, and what else it changes. Only `useAction` (`action.ts`) runs

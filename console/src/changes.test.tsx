@@ -1,6 +1,6 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { changeOf, changesUrl, SETTLE_MS, useChanges } from "./changes";
+import { changeOf, changesUrl, reopenAfter, SETTLE_MS, useChanges } from "./changes";
 import { read, retries, type Read } from "./client";
 import { DOWN_MS, forget, LATE_AFTER_MS, useData, useLate } from "./data";
 import { GOAL_CHANGED, useWorkChanged } from "./features/goals/goalSync";
@@ -132,6 +132,35 @@ test("a stream that drops is opened again, and everything shown is read once whe
   expect(times("/settings")).toBe(3);
   await act(() => vi.advanceTimersByTimeAsync(4 * DOWN_MS));
   expect(times("/settings")).toBe(3);
+});
+
+test("a stream that fails is opened again at once with a new ticket, and the frame never says updates are down", async () => {
+  render(<><Frame /><Shows of={SETTINGS} /></>);
+  const first = await opened();
+  // The browser would open it again by itself with the ticket it has, which ran out.
+  act(() => first.onerror?.());
+  expect(first.readyState).toBe(2);
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  expect(FakeStream.opened).toHaveLength(2);
+  await opened();
+  await act(() => vi.advanceTimersByTimeAsync(LATE_AFTER_MS + 10));
+  expect(screen.getByTestId("late").textContent).toBe("on time");
+});
+
+test("a stream that keeps failing is opened again less and less often", () => {
+  expect([1, 2, 3, 20].map(reopenAfter)).toEqual([0, 2000, 4000, 30_000]);
+});
+
+test("a goal's page hears every change of its goal, its spend included", async () => {
+  const heard: string[] = [];
+  const hear = (event: Event) => heard.push((event as CustomEvent<string>).detail);
+  window.addEventListener(GOAL_CHANGED, hear);
+  render(<Frame />);
+  const stream = await opened();
+  act(() => stream.send({ event_type: "writing_checked", task_id: null, goal_id: "g-1", changes: ["spend"] }));
+  await act(() => vi.advanceTimersByTimeAsync(SETTLE_MS + 10));
+  window.removeEventListener(GOAL_CHANGED, hear);
+  expect(heard).toEqual(["g-1"]);
 });
 
 test("an event service that does not say what changed leaves the console reading on its pace, and saying so", async () => {

@@ -341,6 +341,55 @@ test("a row from a read that began earlier never replaces one from a read that b
   expect(text("one")).toBe(JSON.stringify(renamed));
 });
 
+test("a list on its first read is read again whole when a change names a row it may lack", async () => {
+  rowsAre("task", task);
+  const first = held<{ items: Task[]; total: number }>();
+  answers.set("/tasks?status=queued", () => first.promise);
+  answers.set("/tasks/t-1", () => T1);
+  render(<Shows name="queued" of={tasks("queued")} />);
+  await waitFor(() => expect(times("/tasks?status=queued")).toBe(1));
+  // The list's answer left the service before t-1 was made; the change of t-1 comes while it is on its way.
+  let told!: Promise<void>;
+  act(() => {
+    told = changed({ kinds: ["task"], task: "t-1" });
+  });
+  answers.set("/tasks?status=queued", () => page(T1, T2));
+  first.give(page(T2));
+  await act(() => told);
+  expect(text("queued")).toBe(JSON.stringify(page(T1, T2)));
+  expect(times("/tasks?status=queued")).toBe(2);
+});
+
+test("a row read alone that fails reads the lists that hold it whole", async () => {
+  rowsAre("task", task);
+  answers.set("/tasks?status=queued", () => page(T1, T2));
+  answers.set("/tasks/t-1", () => refuse("The task service did not answer."));
+  render(<Shows name="queued" of={tasks("queued")} />);
+  await waitFor(() => expect(text("queued")).toBe(JSON.stringify(page(T1, T2))));
+  const renamed = { ...T1, title: "One, renamed" };
+  answers.set("/tasks?status=queued", () => page(renamed, T2));
+  await act(() => changed({ kinds: ["task"], task: "t-1" }));
+  await waitFor(() => expect(text("queued")).toBe(JSON.stringify(page(renamed, T2))));
+  expect(asked.slice(1)).toEqual(["/tasks/t-1", "/tasks?status=queued"]);
+});
+
+test("a read that left before a send's answer was put in does not replace it", async () => {
+  const slow = held<string>();
+  answers.set("/settings", () => "before");
+  render(<Shows name="s" of={SETTINGS} />);
+  await waitFor(() => expect(text("s")).toBe('"before"'));
+  answers.set("/settings", () => slow.promise);
+  let told!: Promise<void>;
+  act(() => {
+    told = changed({ kinds: ["config"] });
+  });
+  await waitFor(() => expect(times("/settings")).toBe(2));
+  act(() => put(SETTINGS, "sent"));
+  slow.give("before");
+  await act(() => told);
+  expect(text("s")).toBe('"sent"');
+});
+
 test("a list whose rows only the service picks shows each row's news, and a change of its kind reads it", async () => {
   rowsAre("task", task);
   const mine = read<{ items: Task[]; total: number }>("/tasks?has_it=operator", { on: ["task"], rows: { kind: "task", of: (page) => page.items, put: (page, items) => ({ ...page, items: items as Task[] }) } });
