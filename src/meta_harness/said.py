@@ -442,6 +442,10 @@ KINDS: dict[str, Kind] = {
     "run_system_down": Kind(
         "A system the task's run needs stopped answering.", "The Task Manager retries it once that system is back."
     ),
+    "run_disk_limit": Kind(
+        "The task's run was stopped because it wrote more to disk than one run may.",
+        "Edit the issue so the task writes less, or ask a sysadmin to raise RUN_DISK_LIMIT_GB, then retry the task.",
+    ),
     "goal_budget_ended": Kind(
         "The goal had no budget left for the task's runs, and {ended}.", "Raise the goal's budget, then retry the task."
     ),

@@ -2771,6 +2771,7 @@ ERROR_KINDS = {
     "HarnessUnavailable": "run_system_down",
     "GatewayUnavailable": "run_system_down",
     "ServiceLost": "run_system_down",
+    "DiskLimit": "run_disk_limit",
 }
 
 

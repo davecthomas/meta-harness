@@ -87,6 +87,8 @@ MH_TASK_API_KEY = Setting("MH_TASK_API_KEY")
 MH_VERSION = Setting("MH_VERSION")
 MH_ZONE = Setting("MH_ZONE")
 RUNS_DIR = Setting("RUNS_DIR")
+# The most disk, in GB, one run may use: its workspace and reads, and what its container writes (disk_watch.py).
+RUN_DISK_LIMIT_GB = Setting("RUN_DISK_LIMIT_GB", "10")
 SANDBOX_GATEWAY_URL = Setting("SANDBOX_GATEWAY_URL", "http://host.docker.internal:8080")
 SANDBOX_HEARTBEAT_SECONDS = Setting("SANDBOX_HEARTBEAT_SECONDS", "2")
 TEMPORAL_ADDRESS = Setting("TEMPORAL_ADDRESS", "localhost:7233")

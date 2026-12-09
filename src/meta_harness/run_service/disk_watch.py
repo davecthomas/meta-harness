@@ -1,0 +1,93 @@
+# Created by the meta-harness in run t-801af3b5285d:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
+
+"""A run's disk limit: what a run may write, checked while it runs.
+
+A sandbox has no disk quota of its own. Docker's `--storage-opt size` needs xfs with project quotas, and the
+VM's disks are ext4. So the run's workspace and reads folders, on the data disk, and its container's writable
+layer, on the boot disk, are measured at an interval. A run over the limit is stopped, and its container and
+folders are removed. A run can go over the limit between two looks.
+"""
+
+import asyncio
+import logging
+import shutil
+from pathlib import Path
+
+from meta_harness import environment, fallback, remote
+from meta_harness.run_service import run_folders, sandbox
+
+log = logging.getLogger("meta_harness.run_service.disk_watch")
+
+# The type of the error a run ends with when it went over its disk limit (workflows.ERROR_KINDS).
+DISK_LIMIT = "DiskLimit"
+
+GB = 1024**3
+DEFAULT_LIMIT_GB = 10
+
+
+def limit_bytes() -> int:
+    """The most disk one run may use, from RUN_DISK_LIMIT_GB. A bad value is recorded and the default is used."""
+    return fallback.count(environment.RUN_DISK_LIMIT_GB.name, DEFAULT_LIMIT_GB) * GB
+
+
+def folders_of(ref: str, run_id: str) -> tuple[Path, ...]:
+    """Every folder the run owns on the data disk."""
+    return (
+        sandbox.workspace_for(ref, run_id),
+        sandbox.reads_dir_for(ref, run_id),
+        sandbox.git_dir_for(ref, run_id),
+        sandbox.reads_git_dir_for(ref, run_id),
+    )
+
+
+async def used(ref: str, run_id: str) -> tuple[int, int]:
+    """The bytes the run's workspace and reads folders hold, and the bytes its container wrote elsewhere."""
+    files = sum(
+        await asyncio.gather(
+            *(
+                asyncio.to_thread(run_folders.size_of, folder)
+                for folder in (sandbox.workspace_for(ref, run_id), sandbox.reads_dir_for(ref, run_id))
+            )
+        )
+    )
+    return files, await sandbox.writable_layer(run_id)
+
+
+def over(files: int, layer: int, limit: int) -> str:
+    """Why the run is over its limit, or "" while it is under: what was used, where, and the limit."""
+    for size, where in ((files, "its workspace and reads folders"), (layer, "what its container wrote")):
+        if size > limit:
+            return f"{where} hold {size / GB:.1f} GB, over the limit of {limit / GB:g} GB"
+    return ""
+
+
+def free(ref: str, run_id: str) -> int:
+    """Deletes the run's folders and returns the bytes freed. The harness log is not among them: it is saved
+    apart, by `sandbox.destroy`."""
+    freed = 0
+    for folder in folders_of(ref, run_id):
+        freed += run_folders.size_of(folder)
+        shutil.rmtree(folder, ignore_errors=True)
+    return freed
+
+
+async def watch(client: remote.Remote, tag: str, run_id: str, ref: str) -> str:
+    """Looks at the run's disk use until it is over the limit, then stops the run through the harness server
+    and returns why. A look that fails is logged and tried at the next interval: it never stops the run."""
+    limit = limit_bytes()
+    while True:
+        await asyncio.sleep(sandbox.SERVICE_WATCH_SECONDS)
+        try:
+            files, layer = await used(ref, run_id)
+        except Exception as err:  # noqa: BLE001 - a look that fails is tried again; it never ends a run
+            log.warning("could not measure the disk of run %s: %s", run_id, err, extra={"problem": "outside"})
+            continue
+        why = over(files, layer, limit)
+        if not why:
+            continue
+        print(f"{tag} stopping the run: {why}", flush=True)
+        try:
+            await client.post("/cancel")
+        except Exception as err:  # noqa: BLE001 - the run is ended below either way
+            log.error("could not stop run %s over its disk limit: %s", run_id, err, extra={"problem": "outside"})
+        return why

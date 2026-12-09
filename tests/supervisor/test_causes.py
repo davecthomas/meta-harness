@@ -17,6 +17,7 @@ RECORDED = {
     "SandboxUnavailable": ("run_system_down", "SandboxUnavailable: the sandbox did not start"),
     "HarnessUnavailable": ("run_system_down", "HarnessUnavailable: the harness server did not answer"),
     "ServiceLost": ("run_system_down", "ServiceLost: the run's database stopped under it"),
+    "DiskLimit": ("run_disk_limit", "DiskLimit: the run was stopped because its workspace held 11.0 GB"),
     "GatewayUnavailable": ("run_system_down", "GatewayUnavailable: the HTTP Gateway did not answer"),
     "PlannerUnavailable": ("run_error", "PlannerUnavailable: the planner could not be asked"),
     "BudgetUnavailable": ("run_error", "BudgetUnavailable: the budget could not be read"),

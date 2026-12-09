@@ -59,6 +59,7 @@ from meta_harness import charter, db, outbound, outside, said
 from meta_harness.said import capped
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.run_service import (
+    disk_watch,
     earlier_rounds,
     owner_route,
     base_repair,
@@ -431,6 +432,7 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
             watching = passes.awaited(
                 "service watch", _watch_services(client, tag, run_id, sandbox.services_for(profile))
             )
+            disk = passes.awaited("disk watch", disk_watch.watch(client, tag, run_id, ref))
             try:
                 async for event in harness_client.events_after(client, progress["last_event_id"]):
                     progress["last_event_id"] = event["id"]
@@ -457,6 +459,20 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
                 ) from err
             finally:
                 watching.cancel()
+                disk.cancel()
+            over = disk.result() if disk.done() and not disk.cancelled() else ""
+            if over:
+                # The run is over its disk limit: its container and folders go now, so the disk is free again.
+                await _revoke_grant(tag, run_id)
+                await _release(tag, run_id, ref)
+                freed = disk_watch.free(ref, run_id)
+                print(f"{tag} {over}. Removed its container and {freed} bytes of its folders", flush=True)
+                raise ApplicationError(
+                    f"the run was stopped because {over}. Its sandbox and folders are removed, and no other model "
+                    "starts. Make the task write less, or raise RUN_DISK_LIMIT_GB",
+                    type=disk_watch.DISK_LIMIT,
+                    non_retryable=True,
+                )
             lost = watching.result() if watching.done() and not watching.cancelled() else ""
             if lost:
                 _service_lost(request.task_id, run_id, lost)
