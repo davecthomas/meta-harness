@@ -1440,3 +1440,19 @@ def test_the_vm_moves_to_the_commit_before_the_edge_and_the_console():
     release = (ROOT / "deploy" / "terraform" / "release" / "main.tf").read_text()
     vm = release.split('resource "google_compute_instance" "vm"')[1].split("\nresource ")[0]
     assert "cloud_run" not in vm and "firebase" not in vm, "the VM's own apply leaves the edge and the console"
+
+
+def test_both_workflows_list_a_moved_file_under_its_old_path_too():
+    for name in ("e2e.yml", "control-plane.yml"):
+        text = (Path(__file__).parent.parent / ".github/workflows" / name).read_text()
+        lines = [x for x in text.splitlines() if "git diff --name-only" in x]
+        assert lines and all("--no-renames" in x for x in lines), name
+
+
+def test_a_file_moved_into_docs_or_the_console_still_runs_the_checks():
+    path = Path(__file__).parent.parent / "deploy/checks_scope.py"
+    spec = importlib.util.spec_from_file_location("checks_scope", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.scope(["src/a.py", "docs/a.py"]) == "run"
+    assert module.scope(["src/a.py", "console/src/a.ts"]) == "run"
