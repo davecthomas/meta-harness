@@ -646,7 +646,7 @@ service read it. `tests/test_shown.py` fails a status with no stage, a kind the 
 nor waiting, and a page that reads a task's status as `running` to place it.
 
 **When an issue is Done.** A goal's Board, Graph, progress bar, count of finished issues and split issues all use one
-rule (`finished` in `console/src/features/goals/splits.ts`). An issue with a task is Done only when the task has ended
+rule, served as each issue's column (`finished` in `planner/board.py`). An issue with a task is Done only when the task has ended
 as done. After its pull request merges, the task stays In review while it waits for the merge commit's checks or fixes
 them. An issue is in Needs attention only when `GET /v1/needs` asks about it, by its
 ref or its task. Its card and the Graph show that need's button (`needOf` in `GoalBoard.tsx`). A task that failed or
