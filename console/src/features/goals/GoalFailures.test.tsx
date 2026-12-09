@@ -3,6 +3,7 @@ import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Diagnosis, IssueProgress, Task } from "../../api";
+import { proseOnce } from "./proseOnce";
 import { theme } from "../../theme";
 import { GoalFailures, groups } from "./GoalFailures";
 import { needOf } from "./GoalBoard";
@@ -25,13 +26,15 @@ function need(action: string, about: { task_id?: string; ref?: string }): Server
 const NEEDS = [need("retry", { task_id: "t-1" }), need("retry", { task_id: "t-5" }), need("settle_review", { task_id: "t-2" }), need("open_issue", { ref: "github:o/r#3" })];
 
 function show(issues: IssueProgress[], onChanged?: () => void, needs: ServerNeed[] = NEEDS) {
-  return render(
+  const shown = render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
         <GoalFailures issues={issues} need={needOf(needs)} tasks={{ "t-1": { id: "t-1", title: "Record prompts", max_usd: "12" } as Task }} onChanged={onChanged} />
       </MemoryRouter>
     </MantineProvider>,
   );
+  proseOnce(shown.container);
+  return shown;
 }
 
 // What went wrong with each, as the server serves it (supervisor/explain.py): the browser reads no reason.

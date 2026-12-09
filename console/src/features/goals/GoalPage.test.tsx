@@ -5,6 +5,7 @@ import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { GoalPage } from "./GoalPage";
 import { GoalsPage } from "./GoalsPage";
+import { proseOnce } from "./proseOnce";
 import { theme } from "../../theme";
 import { setTrackers } from "../trackers/refs";
 import type { Trackers } from "../trackers/api";
@@ -120,6 +121,7 @@ test("the Goals list tells a goal not started from one paused after running", as
 function goal(status: string) {
   return servedGoal({
     id: "g-1",
+    title: "Crash fixes",
     statement: "Fix issue #55",
     repos: ["o/r"],
     label: "mh:fix",
@@ -168,6 +170,7 @@ function renderGoal(status: string, after: Record<string, string> = {}) {
 test.each(["active", "paused", "stalled", "budget_exhausted"])("a %s goal can be canceled, never completed by hand or reopened", async (status) => {
   renderGoal(status);
   expect(await screen.findByRole("button", { name: "Cancel goal" })).toBeTruthy();
+  proseOnce(screen.getByRole("tabpanel"));
   expect(screen.queryByRole("button", { name: "Complete goal" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Reopen goal" })).toBeNull();
 });

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
+import { proseOnce } from "./proseOnce";
 import { theme } from "../../theme";
 import { NextSteps, type NextStepsRead } from "./NextSteps";
 
@@ -42,6 +43,7 @@ test("an ended goal shows its next steps by itself, each one click from a new go
   const asked = show(() => read({ steps: [STEP, OTHER], written_at: "2026-11-23T10:00:00Z" }), { ended: true });
 
   const [first, second] = await screen.findAllByTestId("next-step");
+  proseOnce(document.body);
   expect(asked[0]).toEqual({ url: "/v1/goals/g-1/next-steps", method: "GET" });
   expect(within(first).getByText("Make the header logo readable")).toBeTruthy();
   expect(within(first).getByText("The plan listed the logo's size as a gap.")).toBeTruthy();
