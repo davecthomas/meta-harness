@@ -141,7 +141,7 @@ export function NewGoal() {
   }
   // The furthest panel answered: a panel before it shows its answer, one after it is not reached yet.
   // An address that names the source and the second panel (from new user setup) has answered the first.
-  const [reached, setReached] = useState(source && step === 2 ? 2 : 1);
+  const [reached, setReached] = useState(source && params.get("follow") ? 3 : source && step === 2 ? 2 : 1);
 
   const [repos, setRepos] = useState<string[]>([]);
   // Whether the registered repos have been read: only then does "none" mean there are none.
@@ -256,6 +256,36 @@ export function NewGoal() {
   const [saving, setSaving] = useState<boolean | null>(null);
   const start = useRef(true);
 
+  // The goal this one follows on from: its repos and settings fill the form, and the statement starts with its
+  // title and merged pull requests. The person writes the rest.
+  const follow = params.get("follow") ?? "";
+  useEffect(() => {
+    if (!follow) return;
+    let stale = false;
+    // The pull requests it merged come from its issues; a goal whose issues cannot be read has none to name.
+    Promise.all([api.goal(follow), api.goalIssues(follow).catch(() => [])]).then(
+      ([earlier, issues]) => {
+        if (stale) return;
+        const name = earlier.title || earlier.statement.slice(0, 80);
+        const merged = [...new Set(issues.filter((i) => i.pr_state === "merged" && i.pr_url).map((i) => i.pr_url as string))];
+        setChosen(earlier.repos);
+        if (earlier.tracker) setTracker(earlier.tracker);
+        if (earlier.tracker_settings) setTrackerSettings({ ...earlier.tracker_settings });
+        if (earlier.max_usd) setBudget(Number(earlier.max_usd));
+        if (earlier.budget_overage_percent !== undefined) setOverage(earlier.budget_overage_percent);
+        if (earlier.max_parallel != null) setParallel(earlier.max_parallel);
+        setPriority(earlier.priority ?? 0);
+        if (earlier.autonomy) setAutonomy(earlier.autonomy);
+        setStatement(`Follow on from ${name}${merged.length ? ` (${merged.join(", ")})` : ""}: `);
+        setStatementOwn(true);
+      },
+      (err) => !stale && setError(errorText(err)),
+    );
+    return () => {
+      stale = true;
+    };
+  }, [follow]);
+
   useEffect(() => {
     api.goalRepos().then(
       (r) => {
@@ -275,7 +305,7 @@ export function NewGoal() {
         setBudget((now) => (now === "" && s.planner.max_usd ? Number(s.planner.max_usd) : now));
         // What was chosen last time is where this goal starts.
         const last = s.planner.autonomy ?? (s.planner.auto_merge ? "full" : "standard");
-        setAutonomy((now) => (now === "standard" ? last : now));
+        setAutonomy((now) => (now === "standard" && !follow ? last : now));
       },
       () => undefined,
     );
@@ -556,6 +586,7 @@ export function NewGoal() {
         autonomy,
         ...(reviewed !== null ? { adversarial_review: reviewed } : {}),
         start: started,
+        ...(follow ? { follows: follow } : {}),
         ...(started && waits ? { start_after: startAfter } : {}),
         ...(asksEpic ? { create_epic: createEpic } : {}),
         ...(planOnly ? { plan_only: true } : {}),
