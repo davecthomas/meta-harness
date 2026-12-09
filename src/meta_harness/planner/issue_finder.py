@@ -20,7 +20,8 @@ import asyncio
 import logging
 import re
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, NamedTuple
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi import Depends, FastAPI, Query
 
@@ -41,15 +42,73 @@ JIRA_KEY = re.compile(r"^(?:jira:)?([A-Za-z][A-Za-z0-9_]+)-(\d+)$")
 GITHUB_KEY = re.compile(r"^(?:github:)?([\w.-]+/[\w.-]+)#(\d+)$")
 
 
-def ref_of(key: str, scheme: str, repos: list[str], project: str) -> str:
+GITHUB_LINK = re.compile(r"/([\w.-]+/[\w.-]+)/(issues|pull)/(\d+)/?")
+JIRA_LINK = re.compile(r"/browse/([A-Za-z][A-Za-z0-9_]+-\d+)/?")
+JIRA_KEY_ONLY = re.compile(r"^[A-Za-z][A-Za-z0-9_]+-\d+$")
+
+
+class _Link(NamedTuple):
+    """An issue link: the tracker it is of, the host, the key it names and whether it is a pull request."""
+
+    scheme: str
+    host: str
+    key: str
+    pull: bool
+
+
+def _link(typed: str) -> _Link | None:
+    """The issue an address names, or None when it is no issue link of GitHub or Jira."""
+    if not re.match(r"https?://", typed, re.IGNORECASE):
+        return None
+    try:
+        parts = urlsplit(typed)
+        host = (parts.hostname or "").lower()
+        wanted = parse_qs(parts.query).get("selectedIssue", [""])[0]
+    except ValueError:
+        return None
+    if host in ("github.com", "www.github.com"):
+        if found := GITHUB_LINK.fullmatch(parts.path):
+            return _Link("github", host, f"{found[1]}#{found[3]}", found[2] == "pull")
+        return None
+    if found := JIRA_LINK.fullmatch(parts.path):
+        return _Link("jira", host, found[1].upper(), False)
+    if JIRA_KEY_ONLY.match(wanted):
+        return _Link("jira", host, wanted.upper(), False)
+    return None
+
+
+def key_named(typed: str) -> str:
+    """What a typed entry is called in an answer: the key a link names, else the entry itself."""
+    link = _link(typed.strip())
+    return link.key if link else typed
+
+
+def ref_of(key: str, scheme: str, repos: list[str], project: str, site: str = "") -> str:
     """The ref a typed key names in this tracker: VL-12, vl-12 or 12 in a Jira project; owner/name#12, #12 or 12
-    on GitHub, where a number alone is of the one repo shown. project: the Jira project the goal uses.
+    on GitHub, where a number alone is of the one repo shown. An issue link names the same as its key. project:
+    the Jira project the goal uses. site: the start of the goal's Jira issue addresses, to tell its links from
+    another site's.
 
     Raises:
         ValueError: It names no issue this goal's tracker could have, with what to type.
     """
     typed = key.strip()
     number = NUMBER.match(typed)
+    if link := _link(typed):
+        if link.scheme != scheme:
+            title = {"github": "GitHub", "jira": "Jira"}
+            raise ValueError(
+                f"{link.key} is a {title.get(link.scheme, link.scheme)} issue, "
+                f"and this goal's issues are in {title.get(scheme, scheme)}"
+            )
+        if link.pull:
+            raise ValueError(f"{link.key} is a pull request, not an issue")
+        if scheme == "jira":
+            ours = urlsplit(site).hostname or ""
+            if link.host != ours.lower():
+                raise ValueError(f"{link.key} is on {link.host}, not this goal's Jira site")
+            return f"jira:{link.key}"
+        return f"github:{link.key}"
     if scheme == "jira":
         if number and project:
             return f"jira:{project}-{number[1]}"
@@ -201,17 +260,21 @@ def register(
         why it cannot be picked when it cannot. An issue's repo is known only here for a tracker that names it
         in the description."""
         source, names, told = await source_for(repos, tracker, settings, who)
-        typed = list(dict.fromkeys(key for key in re.split(r"[\s,]+", keys) if key))
+        # An issue is named once, by its key, however many links or keys name it.
+        typed = list({key_named(key): key for key in re.split(r"[\s,]+", keys) if key}.values())
         if len(typed) > KEYS_MOST:
             raise errors.YoursToFix(f"Find at most {KEYS_MOST} issues at once, not {len(typed)}")
         scheme = str(getattr(source, "scheme", "") or tracker or "github")
+        site = str((getattr(source, "issue_url_prefix", None) or (lambda: ""))() or "")
         project = str(told.get("project") or (tracker_registry.settings(scheme) or {}).get("default_project") or "")
         allowed = {name.lower(): name for name in names}
         reads = asyncio.Semaphore(READS_AT_ONCE)
 
-        async def one(key: str) -> tuple[str, Issue | None, str]:
+        async def one(entry: str) -> tuple[str, Issue | None, str]:
+            # An answer names the issue by its key, never by the link it was typed as.
+            key = key_named(entry)
             try:
-                ref = ref_of(key, scheme, names, project)
+                ref = ref_of(entry, scheme, names, project, site)
                 # The tracker says whose the ref is before it is read: none outside what the caller may pick.
                 repo = source.repo_of(ref) if hasattr(source, "repo_of") else _repo_of(ref)
                 if repo.lower() not in allowed:
