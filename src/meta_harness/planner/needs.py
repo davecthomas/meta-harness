@@ -30,7 +30,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness import auth, db, github_user, outside, owners
 from meta_harness import said as plain_words
-from meta_harness.planner import actions, budget, goal_moves, informs, plans, start_after, store
+from meta_harness.planner import actions, budget, goal_moves, informs, plan_pass, plans, start_after, store
 from meta_harness.supervisor import failures
 
 log = logging.getLogger("meta_harness.planner")
@@ -65,8 +65,8 @@ def of_goal(goal: dict, tasks: list[dict], most: int = ALL) -> list[dict]:
     with db.session(autocommit=True) as conn:
         links, plan = store.links(conn, goal["id"]), plans.latest(conn, goal["id"])
         awaited = start_after.standing(conn, goal) if goal.get("start_after") else []
-    suggestion = suggestions.current(goal["id"]) if goal["status"] == "planning" else None
-    if goal["status"] == "planning":
+    suggestion = suggestions.current(goal["id"]) if plan_pass.planning(goal) else None
+    if plan_pass.planning(goal):
         from meta_harness.planner import plan_review
 
         plan = plan_review.marked(goal["id"], plan, goal)
