@@ -9,7 +9,7 @@ a goal with work left, none of it moving, and some of it an operator's, waits on
 
 from typing import Any
 
-from meta_harness import outside
+from meta_harness import outside, said
 
 # What a goal's standing can be.
 #   moving      at least one of its tasks is being worked, or will be, with no one's help
@@ -134,4 +134,12 @@ def _count(n: int, one: str, many: str) -> str:
 def _standing(
     state: str, reason: str, ask: str, yours: list[dict], moving: int, system: str | None = None
 ) -> dict[str, Any]:
-    return {"state": state, "reason": reason, "ask": ask, "yours": yours, "moving": moving, "outside": system or None}
+    return {
+        "state": state,
+        "reason": reason,
+        "ask": ask,
+        "yours": yours,
+        "moving": moving,
+        "outside": system or None,
+        "said": said.standing_served(reason, ask),
+    }
