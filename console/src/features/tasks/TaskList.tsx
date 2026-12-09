@@ -79,7 +79,7 @@ export function TaskList(props: {
     const t = r.task;
     const title = t?.title || r.title;
     const noTask = !t && !r.wasSplit;
-    const status = t ? statusOf({ ...t, shown: r.shown ?? t.shown }, props.needed) : r.refusedReason ? "refused" : null;
+    const status = t ? statusOf({ ...t, shown: r.shown ?? t.shown }, props.needed) : (r.shown ?? (r.refusedReason ? "refused" : null));
     return {
       name: (
         <>
