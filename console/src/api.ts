@@ -27,6 +27,14 @@ export * from "./features/github/api";
 export * from "./features/tasks/api";
 export * from "./features/repos/api";
 
+// One change a person described on a goal.
+export interface GoalChange {
+  text: string;
+  by: string;
+  at: string;
+  plan_version: number | null;
+}
+
 export interface Goal {
   id: string;
   // Only in the answer to creating it: what happened to each issue another goal had (moved here, or left out).
@@ -99,6 +107,9 @@ export interface Goal {
   // Whether the goal is over (met or canceled), and whether it is being planned: which phase its page shows.
   ended?: boolean;
   planning?: boolean;
+  // What people asked to change on the goal, oldest first (planner/goal_changes.py). plan_version is null until a
+  // plan takes the change in.
+  changes?: GoalChange[];
   // The most of its tasks that run at once; null: the system's, the task policy's max_parallel.
   max_parallel?: number | null;
   priority: number;

@@ -695,6 +695,7 @@ def test_a_running_task_takes_an_operator_message_and_the_scheduler_reads_it_onc
     task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
     assert api.post(f"/v1/tasks/{task['id']}/messages", json={"text": "Hi"}, headers=_as(CALLER_KEY)).status_code == 409
     api.post(f"/v1/tasks/{task['id']}/status", json={"status": "running"}, headers=_as(SERVICE_KEY))
+    events.emit("run_prompt", {"run_id": "r-1"}, task_id=task["id"], run_id="r-1")
 
     sent = api.post(
         f"/v1/tasks/{task['id']}/messages",
@@ -1136,6 +1137,7 @@ def test_a_message_for_a_run_that_ended_is_dropped_and_never_reaches_a_later_run
     would be handed to the next run of the same task."""
     task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
     api.post(f"/v1/tasks/{task['id']}/status", json={"status": "running"}, headers=_as(SERVICE_KEY))
+    events.emit("run_prompt", {"run_id": "r-1"}, task_id=task["id"], run_id="r-1")
     assert (
         api.post(f"/v1/tasks/{task['id']}/messages", json={"when": "stop"}, headers=_as(CALLER_KEY)).status_code == 202
     )
@@ -1424,3 +1426,31 @@ def test_the_list_gives_run_times_from_one_events_read(api, events) -> None:
     assert len(mine) == 2
     assert all(t["run_seconds"] == 0 and t["running_since"] is None for t in mine)
     assert len(reads) == 1
+
+
+def test_a_steer_message_is_refused_once_the_run_ended_and_names_what_the_task_waits_for(api, events):
+    task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
+    api.post(
+        f"/v1/tasks/{task['id']}/status",
+        json={"status": "running", "reason": "waiting for the pull request's checks"},
+        headers=_as(SERVICE_KEY),
+    )
+    events.emit("run_prompt", {"run_id": "r-1"}, task_id=task["id"], run_id="r-1")
+    events.emit("attempt_finished", {}, task_id=task["id"], run_id="r-1")
+    url = f"/v1/tasks/{task['id']}/messages"
+
+    for body in ({"text": "Hi", "when": "next_turn"}, {"text": "Hi", "when": "after_stop"}, {"when": "stop"}):
+        refused = api.post(url, json=body, headers=_as(CALLER_KEY))
+        assert refused.status_code == 422
+        assert "checks" in refused.text and "No agent run is in progress" in refused.text
+    assert api.post(url, json={"when": "pause"}, headers=_as(CALLER_KEY)).status_code == 202
+
+
+def test_a_steer_message_is_taken_while_a_run_is_in_progress(api, events):
+    task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
+    api.post(f"/v1/tasks/{task['id']}/status", json={"status": "running"}, headers=_as(SERVICE_KEY))
+    events.emit("run_prompt", {"run_id": "r-1"}, task_id=task["id"], run_id="r-1")
+    sent = api.post(
+        f"/v1/tasks/{task['id']}/messages", json={"text": "Hi", "when": "next_turn"}, headers=_as(CALLER_KEY)
+    )
+    assert sent.status_code == 202
