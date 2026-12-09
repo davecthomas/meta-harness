@@ -21,6 +21,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      machine_type:
+        description: "The VM's machine type, such as e2-highmem-16. Leave it empty to keep the size the VM runs, or the one an admin asked for on the Scale and cost page."
+        required: false
+        default: ""
+        type: string
 
 # One deploy at a time. A newer merge waits for the running deploy, and replaces any that is waiting.
 concurrency:
@@ -297,9 +303,57 @@ jobs:
           gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
           docker build -f deploy/edge.Dockerfile --build-arg "MH_VERSION=$MH_VERSION" -t "$EDGE_IMAGE" .
           docker push "$EDGE_IMAGE"
+      - name: work out the VM's size
+        # The size an admin asked for on the Scale and cost page, else the one the VM runs, so a merge never
+        # changes it. A deploy started for an ask is given its machine type. Any other asks the VM for the open
+        # ask, which counts one of its tries (deploy/vm/size.sh); a VM that cannot be asked keeps its size. With no
+        # VM yet, the release stack's default is the first VM's size.
+        id: size
+        env:
+          GIVEN: ${{ inputs.machine_type }}
+        run: |
+          type='^[a-z][a-z0-9]*(-[a-z0-9]+)+$'
+          if [ -n "$GIVEN" ] && ! [[ "$GIVEN" =~ $type ]]; then
+            echo "::error::machine_type '$GIVEN' is not a Compute Engine machine type, such as e2-highmem-16. Run the deploy again with one, or with none."
+            exit 1
+          fi
+          # The size the VM runs, or nothing when there is no VM. A read that fails three times stops the deploy
+          # before it changes anything, since going on would put the VM back to the stack's default.
+          for try in 1 2 3; do
+            runs=$(gcloud compute instances list --project "$PROJECT" --zones "$ZONE" --filter="name=mh-vm" --format='value(machineType.basename())') && break
+            [ "$try" = 3 ] && { echo "::error::Google Cloud did not say what size the VM runs in 3 tries. Run the deploy again."; exit 1; }
+            sleep 20
+          done
+          asked=""
+          if [ -z "$GIVEN" ] && [ -n "$runs" ]; then
+            # First a login that does nothing, tried until it works: this job's SSH key is new, and the VM refuses
+            # it until the key has reached it. The ask is then read once, so a retry never counts two tries.
+            for try in 1 2 3 4 5 6; do
+              timeout 120 gcloud compute ssh mh-vm --zone "$ZONE" --project "$PROJECT" --tunnel-through-iap --quiet --command true && break
+              [ "$try" = 6 ] && echo "could not log in to the VM in 6 tries, so it keeps $runs"
+              sleep 20
+            done
+            asked=$(timeout 120 gcloud compute ssh mh-vm --zone "$ZONE" --project "$PROJECT" --tunnel-through-iap --quiet \
+              --command "sudo bash /opt/meta-harness/deploy/vm/size.sh" 2>/dev/null | tail -n 1 || true)
+            if [ -n "$asked" ] && ! [[ "$asked" =~ $type ]]; then
+              echo "the VM answered '$asked' for the size an admin asked for, which is not a machine type, so it keeps $runs"
+              asked=""
+            fi
+          fi
+          size=${GIVEN:-${asked:-$runs}}
+          echo "machine_type=$size" >>"$GITHUB_OUTPUT"
+          if [ -z "$runs" ]; then
+            echo "there is no VM yet: the first one takes ${size:-the release stack's default size}"
+          elif [ "$size" != "$runs" ]; then
+            echo "the VM moves from $runs to $size"
+          else
+            echo "the VM stays at $runs"
+          fi
       - name: plan the VM's move to the commit
         id: release_plan
         working-directory: deploy/terraform/release
+        env:
+          MACHINE_TYPE: ${{ steps.size.outputs.machine_type }}
         run: |
           # Init reads the state bucket; a passing Cloud Storage error is tried again, three times in all.
           for try in 1 2 3; do terraform init -input=false -backend-config="bucket=$STATE_BUCKET" && break; [ "$try" = 3 ] && exit 1; sleep 20; done
@@ -308,8 +362,10 @@ jobs:
           # its metadata (the commit) changes. Terraform replaces it only when its definition changed, and stops
           # and starts it for a new machine type; either way it boots the commit by itself. The plan says which:
           # a VM change that deletes is a replacement, and one that changes the machine type is a restart.
+          sizing=()
+          [ -n "$MACHINE_TYPE" ] && sizing=(-var "machine_type=$MACHINE_TYPE")
           for try in 1 2 3; do
-            terraform plan -input=false -target=google_compute_instance.vm -out=vm.tfplan -var "state_bucket=$STATE_BUCKET" -var "commit=${{ github.sha }}" -var "edge_image=$EDGE_IMAGE" && break
+            terraform plan -input=false -target=google_compute_instance.vm -out=vm.tfplan -var "state_bucket=$STATE_BUCKET" -var "commit=${{ github.sha }}" -var "edge_image=$EDGE_IMAGE" "${sizing[@]}" && break
             [ "$try" = 3 ] && exit 1
             sleep 20
           done
@@ -402,9 +458,14 @@ jobs:
         # lacked. A VM that failed its update rolled back, and this step never runs, so all stay on the old commit.
         id: edge
         working-directory: deploy/terraform/release
+        env:
+          MACHINE_TYPE: ${{ steps.size.outputs.machine_type }}
         run: |
+          # The same size as the VM's plan, so this plan never changes the VM back.
+          sizing=()
+          [ -n "$MACHINE_TYPE" ] && sizing=(-var "machine_type=$MACHINE_TYPE")
           for try in 1 2 3; do
-            terraform plan -input=false -out=release.tfplan -var "state_bucket=$STATE_BUCKET" -var "commit=${{ github.sha }}" -var "edge_image=$EDGE_IMAGE" && break
+            terraform plan -input=false -out=release.tfplan -var "state_bucket=$STATE_BUCKET" -var "commit=${{ github.sha }}" -var "edge_image=$EDGE_IMAGE" "${sizing[@]}" && break
             [ "$try" = 3 ] && exit 1
             sleep 20
           done
