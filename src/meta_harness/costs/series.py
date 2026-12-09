@@ -48,6 +48,51 @@ def trend(totals: list[float]) -> dict | None:
     return {"slope": round(slope, 4), "start": round(start, 4), "end": round(start + slope * (n - 1), 4)}
 
 
+def slope(points: list[tuple[int, float]]) -> float | None:
+    """The least-squares slope through (bucket, amount) points, per bucket. None with fewer than two buckets."""
+    if len({x for x, _ in points}) < 2:
+        return None
+    mean_x = sum(x for x, _ in points) / len(points)
+    mean_y = sum(y for _, y in points) / len(points)
+    spread = sum((x - mean_x) ** 2 for x, _ in points)
+    return sum((x - mean_x) * (y - mean_y) for x, y in points) / spread
+
+
+DAYS_IN = {"day": 1, "week": 7, "month": 30}
+
+
+def rates(totals: list[float], delivered: list[int], days: int, bucket: str) -> dict[str, float | None]:
+    """How fast each of the page's figures moves, per bucket, at the trend through the buckets' totals: a positive
+    rate rises. As the range slides on by a bucket, its total moves by the trend's slope times its buckets, its
+    daily average by that over its days, and the month at the trend by the slope times 30 over the bucket's days.
+    The cost per delivered task moves at the slope through each bucket's cost per merged task, over the buckets
+    with one. None where there is too little to fit a line."""
+    found = trend(totals)
+    per_task = slope([(n, total / count) for n, (total, count) in enumerate(zip(totals, delivered)) if count])
+    if found is None:
+        return {"total": None, "daily_average": None, "projected_month": None, "per_delivered": None}
+    moved = found["slope"] * len(totals)
+    return {
+        "total": round(moved, 4),
+        "daily_average": round(moved / days, 4),
+        "projected_month": round(found["slope"] * 30 / DAYS_IN[bucket], 4),
+        "per_delivered": round(per_task, 4) if per_task is not None else None,
+    }
+
+
+def delivered_by_bucket(
+    rows: list[tuple[date, str, Decimal]], merged: set[str], first: date, last: date, bucket: str
+) -> list[int]:
+    """Each bucket's tasks with costs in it whose pull request merged, from rows of (day, task, cost). A task whose
+    work spans buckets counts in each, as the range counts every task with costs in it."""
+    index = {start: n for n, start in enumerate(buckets(first, last, bucket))}
+    seen: list[set[str]] = [set() for _ in index]
+    for day, task_id, _ in rows:
+        if task_id in merged:
+            seen[index[bucket_start(day, bucket)]].add(task_id)
+    return [len(tasks) for tasks in seen]
+
+
 def build(rows: list[tuple[date, str, Decimal]], first: date, last: date, bucket: str) -> dict:
     """The series for the rows (day, value, cost): the buckets, a series per value most expensive first, each
     bucket's total, and the trend through the totals."""

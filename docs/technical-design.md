@@ -2802,6 +2802,14 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   alone, since the cloud bill names no task. Every figure on the cost pages has an "i" that says what it means, and
   each section folds away under its title, which the browser keeps per page. A section marked `folded` starts folded
   until the person opens it.
+- **Where each cost figure is heading:** each dollar figure on the cost pages has an arrow and the rate it moves at
+  per bucket, red when rising and green when falling (`rates` on `GET /v1/costs`, `series.rates`). The rates come
+  from the trend line through the buckets' totals. The total moves by the slope times the buckets, as the range slides
+  on by one; the daily average moves by that over the days; the month at the trend moves by the slope times 30 over
+  the bucket's days. The cost per delivered task moves at the slope through each bucket's cost per merged task, over
+  the buckets with one. Under half a cent either way reads Flat.
+- **Cost chart views:** the cost chart opens as stacked areas, and the buttons under it switch to stacked bars or a
+  table; the browser keeps the pick. The filters name themselves inside their fields, which leaves out a row of labels.
 - **VM size changes:** both cost charts draw a line at each change of the VM's size, labeled with the new size
   ("e2-highmem-16, 12 slots"); hovering or focusing the line shows the change. `costs.machine_size` holds each size
   and when it took effect (`costs/machine.py`). A resize stops and starts the VM, so as the planner starts it reads
