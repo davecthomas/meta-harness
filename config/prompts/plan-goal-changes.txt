@@ -1,0 +1,4 @@
+The goal's changes are below, oldest first, each with who asked and when. They come after the goal's
+text. The plan must keep them, even when the goal's text or its issues say otherwise.
+
+$changes

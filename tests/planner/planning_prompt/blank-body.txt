@@ -120,6 +120,8 @@ stand. Your result is that plan with your changes over it:
 - To replace a task with smaller ones, write them with create_issue, then call plan_issue with its
   draft_id as the ref, the decision split, and their draft_ids in replaced_by.
 - Call plan_summary again only when the summary or the gaps change, with all of the gaps that remain.
+Each task in the plan so far is marked not started, running or done. A change to a task that is
+running or done becomes a new task, with a new draft_id. The running task goes on as it is.
 Change what the note asks for and nothing else. Where an instruction above says to write a task for
 each piece of work, it means each piece no task below covers.
 
