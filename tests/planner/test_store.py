@@ -1,0 +1,67 @@
+# Created by the meta-harness in run t-3f17a3fdb474:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
+
+# Created by the meta-harness in run t-ea11e28a2d3d:run-1.
+
+"""The goal's watch and intake_at columns and the link's repo_reason."""
+
+import uuid
+from datetime import UTC, datetime
+
+import pytest
+
+from meta_harness.planner import store
+
+
+def _new(**more: object) -> store.NewGoal:
+    return store.NewGoal(statement="Work.", repos=["o/r"], label=f"mh:{uuid.uuid4().hex}", **more)
+
+
+def _watch(since: str, stopped_at: str | None = None) -> dict:
+    return {"repos": [], "since": since, "stopped_at": stopped_at}
+
+
+@pytest.mark.db
+def test_a_goal_saved_without_watch_reads_none(conn, real_plans) -> None:
+    goal = store.get(conn, store.create(conn, "ana", _new())["id"])
+    assert goal["watch"] is None and goal["intake_at"] is None
+
+
+@pytest.mark.db
+def test_create_saves_watch_and_set_watch_changes_it(conn, real_plans) -> None:
+    goal = store.create(conn, "ana", _new(watch=_watch("2030-01-01T00:00:00+00:00")))
+    assert store.get(conn, goal["id"])["watch"] == _watch("2030-01-01T00:00:00+00:00")
+    store.set_watch(conn, goal["id"], _watch("2030-02-01T00:00:00+00:00"))
+    assert store.get(conn, goal["id"])["watch"]["since"] == "2030-02-01T00:00:00+00:00"
+    store.set_watch(conn, goal["id"], None)
+    assert store.get(conn, goal["id"])["watch"] is None
+
+
+@pytest.mark.db
+def test_set_intake_saves_and_clears_a_time(conn, real_plans) -> None:
+    goal = store.create(conn, "ana", _new())
+    at = datetime(2030, 1, 1, tzinfo=UTC)
+    store.set_intake(conn, goal["id"], at)
+    assert datetime.fromisoformat(store.get(conn, goal["id"])["intake_at"]) == at
+    store.set_intake(conn, goal["id"], None)
+    assert store.get(conn, goal["id"])["intake_at"] is None
+
+
+@pytest.mark.db
+def test_watching_goals_skips_stopped_watches_and_orders_by_since(conn, real_plans) -> None:
+    late = store.create(conn, "ana", _new(watch=_watch("2031-03-01T00:00:00+00:00")))
+    early = store.create(conn, "ana", _new(watch=_watch("2031-01-01T00:00:00+00:00")))
+    stopped = store.create(conn, "ana", _new(watch=_watch("2031-02-01T00:00:00+00:00", "2031-02-02T00:00:00+00:00")))
+    plain = store.create(conn, "ana", _new())
+    ids = [g["id"] for g in store.watching_goals(conn)]
+    assert stopped["id"] not in ids and plain["id"] not in ids
+    assert ids.index(early["id"]) < ids.index(late["id"])
+
+
+@pytest.mark.db
+def test_a_link_saves_its_repo_reason(conn, real_plans) -> None:
+    goal = store.create(conn, "ana", _new())
+    ref = f"o/r#{uuid.uuid4().int % 100000}"
+    store.save_link(conn, ref, goal["id"], "o/r", "planned", [])
+    assert store.link(conn, ref)["repo_reason"] is None
+    store.set_link_repo_reason(conn, ref, "the title names it")
+    assert store.link(conn, ref)["repo_reason"] == "the title names it"

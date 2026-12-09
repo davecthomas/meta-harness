@@ -1173,6 +1173,12 @@ characters), or with a note on Plan again. Both go through `goal_changes.add` (`
 `plan_version` stays null until a plan takes the change in. A met or canceled goal refuses a change with "reopen it
 first" (409). `GET /v1/goals/{id}` returns `changes`, oldest first.
 
+**Watch columns.** Three nullable columns hold the label watch (`docs/specs/watch-a-label.md`). `planner.goal.watch`
+is JSON, `{"repos", "since", "stopped_at"}`. `planner.goal.intake_at` is when the goal's open intake started.
+`planner.issue_link.repo_reason` is why the planner chose the issue's repo. `store.set_watch`, `store.set_intake`
+and `store.set_link_repo_reason` save them. `store.watching_goals` lists open goals whose watch has no `stopped_at`,
+oldest `since` first. No route or pass uses them yet.
+
 A saved change then revises the plan (`planner/goal_changes_apply.py`), by the goal's state. A planning goal with no
 run drafting starts a revising run now, with the change as its note. One with a run drafting starts none, and the
 change waits for that run's plan. An `active` or `stalled` goal does what Plan again with a note does: it goes back to
