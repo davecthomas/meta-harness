@@ -28,7 +28,7 @@ from fastapi import Depends, FastAPI, Query
 
 from meta_harness import db, errors, fallback, inbound, owners
 from meta_harness.config.models import ENGINE_FOR_PROVIDER
-from meta_harness.costs import model_source, run_usage, store
+from meta_harness.costs import machine, model_source, run_usage, store
 from meta_harness.work import Work
 
 log = logging.getLogger(__name__)
@@ -281,6 +281,7 @@ def register(app: FastAPI, admin: Callable[..., bool], cloud_connected: Callable
             through = cloud_through(conn) if connected else None
             ends = min(last, through) if through else last
             found = compare(conn, first, ends, harnesses()) if ends >= first else None
+            marks = machine.marks(conn, first, ends) if ends >= first else []
         if found is None:
             empty = {"daily": [], "total": 0.0, "ai": 0.0, "cloud": 0.0}
             found = {
@@ -291,4 +292,4 @@ def register(app: FastAPI, admin: Callable[..., bool], cloud_connected: Callable
                 "users": 0,
                 "harnesses": [],
             }
-        return {**found, "asked_to": last.isoformat(), "cloud_connected": connected}
+        return {**found, "asked_to": last.isoformat(), "cloud_connected": connected, "marks": marks}
