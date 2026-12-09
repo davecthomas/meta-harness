@@ -3,7 +3,7 @@ import { DeleteCanceled } from "./DeleteCanceled";
 import { forSystemHealth } from "./GoalHistory";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Link } from "react-router-dom";
-import { Anchor, Badge, Button, Group, Progress, SegmentedControl, Select, Stack, Table, Text, Tooltip } from "@mantine/core";
+import { Anchor, Badge, Button, Checkbox, Group, Progress, SegmentedControl, Select, Stack, Table, Text, Tooltip } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
 import { goalTitle, api, type Goal } from "../../api";
 import { goalBadge } from "../../components/Outside";
@@ -76,6 +76,23 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
   const shown = sortGoals(goals.items.filter((g) => forSystemHealth(g) === system), sort);
   const picked = useRowKeys(shown.length, (i) => navigate(`/goals/${shown[i].id}`));
   const sum = totals(shown);
+  // Under Canceled, the goals the person checked to delete. A goal that left the list is dropped from the picks.
+  const [checked, setChecked] = useState<string[]>([]);
+  const pickable = show === "canceled" && !system;
+  const ids = shown.filter((g) => checked.includes(g.id)).map((g) => g.id);
+  const toggle = (id: string, on: boolean) => setChecked((was) => (on ? [...was, id] : was.filter((x) => x !== id)));
+  const head = pickable
+    ? [
+        <Checkbox
+          key="all"
+          aria-label="Select all"
+          checked={!!shown.length && ids.length === shown.length}
+          indeterminate={!!ids.length && ids.length < shown.length}
+          onChange={(e) => setChecked(e.currentTarget.checked ? shown.map((g) => g.id) : [])}
+        />,
+        ...HEAD,
+      ]
+    : HEAD;
 
   return (
     <>
@@ -103,7 +120,7 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
             ]}
             allowDeselect={false}
           />
-          {show === "canceled" && !system && goals.total !== null && <DeleteCanceled count={goals.total} onChanged={goals.reload} />}
+          {pickable && goals.total !== null && <DeleteCanceled ids={ids} titles={Object.fromEntries(shown.map((g) => [g.id, goalTitle(g)]))} onChanged={() => { setChecked([]); goals.reload(); }} />}
           {goals.total !== null && !system && <Text size="sm" c="dimmed">{shown.length} of {goals.total - (goals.items.length - shown.length)}</Text>}
         </Group>
       </Group>
@@ -112,11 +129,16 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
         <>
         <RowCards
           table={
-            <DataTable head={HEAD} minWidth={980}>
+            <DataTable head={head} minWidth={980}>
               {shown.map((g, i) => {
                 const c = goalCells(g);
                 return (
                   <Table.Tr key={g.id} data-picked={picked === i || undefined} bg={picked === i ? "var(--mantine-color-default-hover)" : undefined}>
+                    {pickable && (
+                      <Table.Td>
+                        <Checkbox aria-label={`Select ${goalTitle(g)}`} checked={checked.includes(g.id)} onChange={(e) => toggle(g.id, e.currentTarget.checked)} />
+                      </Table.Td>
+                    )}
                     <NameCell>{c.name}</NameCell>
                     <Table.Td>{c.status}</Table.Td>
                     <Table.Td data-testid={`cost-${g.id}`}>{c.cost}</Table.Td>
@@ -134,7 +156,12 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
             const c = goalCells(g);
             return {
               key: g.id,
-              name: c.name,
+              name: pickable ? (
+                <Group gap="xs" wrap="nowrap">
+                  <Checkbox aria-label={`Select ${goalTitle(g)}`} checked={checked.includes(g.id)} onChange={(e) => toggle(g.id, e.currentTarget.checked)} />
+                  {c.name}
+                </Group>
+              ) : c.name,
               picked: picked === i,
               fields: [
                 [HEAD[1], c.status], [HEAD[2], c.cost], [HEAD[3], c.budget], [HEAD[4], c.source],
