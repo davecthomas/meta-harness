@@ -227,19 +227,15 @@ export function NewGoal() {
     api.limits().then(
       (l) => {
         setSystemParallel(l.max_parallel);
-        setReviewDefaults(l.plan_review_default ?? {});
       },
       () => setSystemParallel(null),
     );
   }, []);
   const [priority, setPriority] = useState<string | number>(0);
   const [autonomy, setAutonomy] = useState<Autonomy>("standard");
-  // Whether a second model reviews the goal's plan before it is approved. Null: not chosen by hand, so it
-  // follows the server's default for the autonomy, and nothing is sent.
-  const [reviewed, setReviewed] = useState<boolean | null>(null);
-  // The server's rule for the default (plan_review.default_for), read from its limits.
-  const [reviewDefaults, setReviewDefaults] = useState<Record<string, boolean>>({});
-  const reviews = reviewed ?? reviewDefaults[autonomy] ?? false;
+  // Whether a second model reviews the goal's plan before it is approved. Starts from the last choice saved.
+  const [reviews, setReviews] = useState(false);
+  const reviewTouched = useRef(false);
   // The operator's settings as read, to keep the autonomy chosen here as the next goal's start.
   const saved = useRef<UserSettings | null>(null);
   const [spec, setSpec] = useState<GoalSpec | null>(null);
@@ -306,6 +302,7 @@ export function NewGoal() {
         // What was chosen last time is where this goal starts.
         const last = s.planner.autonomy ?? (s.planner.auto_merge ? "full" : "standard");
         setAutonomy((now) => (now === "standard" && !follow ? last : now));
+        if (!reviewTouched.current) setReviews(s.planner.plan_review ?? false);
       },
       () => undefined,
     );
@@ -584,7 +581,7 @@ export function NewGoal() {
         max_parallel: parallel === "" ? null : Number(parallel),
         priority: Number(priority) || 0,
         autonomy,
-        ...(reviewed !== null ? { adversarial_review: reviewed } : {}),
+        adversarial_review: reviews,
         start: started,
         ...(follow ? { follows: follow } : {}),
         ...(started && waits ? { start_after: startAfter } : {}),
@@ -605,11 +602,11 @@ export function NewGoal() {
       const project = (trackerSettings.project ?? "").trim();
       const mineFor = mine?.planner.tracker_settings ?? {};
       const sameProject = !project || mineFor[tracker]?.project === project;
-      if (mine && (mine.planner.autonomy !== autonomy || (chosen.length > 0 && !sameRepos) || !sameProject)) {
+      if (mine && (mine.planner.autonomy !== autonomy || (mine.planner.plan_review ?? false) !== reviews || (chosen.length > 0 && !sameRepos) || !sameProject)) {
         // Applied to the settings as they are now, so nothing else this form did not choose is put back.
         void api
           .settings()
-          .then((now) => api.saveSettings({ ...now, planner: { ...now.planner, autonomy, auto_merge: mergesItself(autonomy), repos: chosen.length ? chosen : now.planner.repos, tracker_settings: { ...(now.planner.tracker_settings ?? {}), ...(sameProject ? {} : { [tracker]: { ...((now.planner.tracker_settings ?? {})[tracker] ?? {}), project } }) } } }))
+          .then((now) => api.saveSettings({ ...now, planner: { ...now.planner, autonomy, plan_review: reviews, auto_merge: mergesItself(autonomy), repos: chosen.length ? chosen : now.planner.repos, tracker_settings: { ...(now.planner.tracker_settings ?? {}), ...(sameProject ? {} : { [tracker]: { ...((now.planner.tracker_settings ?? {})[tracker] ?? {}), project } }) } } }))
           .then((s) => (saved.current = s), () => undefined);
       }
       return goal.id;
@@ -893,7 +890,7 @@ export function NewGoal() {
                 label="Adversarial plan review"
                 description="A second model looks for problems in the plan before you approve it, and the planner fixes the serious ones. This can add up to three more paid planning runs."
                 checked={reviews}
-                onChange={(event) => setReviewed(event.currentTarget.checked)}
+                onChange={(event) => { reviewTouched.current = true; setReviews(event.currentTarget.checked); }}
                 data-testid="new-goal-plan-review"
               />
               <StartAfter repos={chosen} value={startAfter} onChange={setStartAfter} onNames={setStartNames} />

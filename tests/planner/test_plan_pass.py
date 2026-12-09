@@ -152,7 +152,7 @@ def test_a_goal_whose_first_planning_run_never_started_gets_one_and_only_one(wor
 
 def test_a_plan_that_cannot_be_approved_waits_for_its_owner_and_is_not_planned_again(world):  # noqa: F811
     client, events, _, tasks = world
-    goal = _made(client, autonomy="ask")
+    goal = _made(client, autonomy="ask", adversarial_review=True)
     # A planning run that drafted nothing saves a plan with no tasks and why.
     shown = _planned(client, events, tasks, goal, [])
     assert shown["plan"] is not None and shown["decision"]["state"] != "ready"
@@ -167,7 +167,7 @@ def test_a_plan_the_pages_read_saved_is_reviewed_at_the_next_pass_and_then_rests
     """The plan's page saves an ended planning task's plan. The pass then started a new planning run before the
     review had its turn, so with the page open no plan was ever reviewed."""
     client, events, _, tasks = world
-    goal = _made(client, autonomy="ask")
+    goal = _made(client, autonomy="ask", adversarial_review=True)
     shown = _planned(client, events, tasks, goal, [draft("store"), draft("api")])
     assert "about to check this version" in shown["decision"]["says"]
     assert plan_pass.now(_goal(client, goal)) == plan_pass.REVIEW_DUE
@@ -195,7 +195,7 @@ def test_a_plan_the_pages_read_saved_is_reviewed_at_the_next_pass_and_then_rests
 
 def test_a_review_that_finds_what_blocks_sends_the_planner_back_once_and_reviews_the_result(world):  # noqa: F811
     client, events, _, tasks = world
-    goal = _made(client, autonomy="ask")
+    goal = _made(client, autonomy="ask", adversarial_review=True)
     _planned(client, events, tasks, goal, [draft("store"), draft("api")])
     _passes(client)
     _review_ends(events, _review_task(tasks, goal), {"verdict": "changes", "summary": "Order.", "findings": [ORDER]})
@@ -226,7 +226,7 @@ def test_a_review_that_finds_what_blocks_sends_the_planner_back_once_and_reviews
 
 def test_a_yolo_goals_plan_is_reviewed_then_approved_with_no_step_asked_of_its_owner(world, yolo_offered):  # noqa: F811
     client, events, _, tasks = world
-    goal = _made(client, autonomy="yolo")
+    goal = _made(client, autonomy="yolo", adversarial_review=True)
     assert _goal(client, goal)["adversarial_review"] is True
     shown = _planned(client, events, tasks, goal, [draft("store")])
     # Nothing of what Muxxy does itself is offered or said: the page draws no decision for it.
@@ -253,7 +253,7 @@ def test_a_yolo_goals_plan_is_reviewed_then_approved_with_no_step_asked_of_its_o
 
 def test_a_yolo_goals_plan_is_never_approved_unreviewed_when_its_review_cannot_start(world, yolo_offered, monkeypatch):  # noqa: F811
     client, events, _, tasks = world
-    goal = _made(client, autonomy="yolo")
+    goal = _made(client, autonomy="yolo", adversarial_review=True)
     _planned(client, events, tasks, goal, [draft("store")])
     # No reviewer of another model family than the planner's: the review cannot start.
     monkeypatch.setattr(plan_review, "reviewers", lambda: ["harness:pi-review/claude:claude-opus-5-5"])
@@ -280,7 +280,7 @@ def test_a_yolo_goals_plan_is_never_approved_unreviewed_when_its_review_cannot_s
 
 def test_a_yolo_goal_whose_review_fails_tries_it_once_more_and_then_hands_the_plan_to_its_owner(world, yolo_offered):  # noqa: F811
     client, events, _, tasks = world
-    goal = _made(client, autonomy="yolo")
+    goal = _made(client, autonomy="yolo", adversarial_review=True)
     _planned(client, events, tasks, goal, [draft("store")])
     _passes(client)
     first = _review_task(tasks, goal)
@@ -312,7 +312,7 @@ def test_a_yolo_goal_whose_review_fails_tries_it_once_more_and_then_hands_the_pl
 def test_a_review_that_did_not_finish_is_offered_first_and_runs_again_on_the_same_version(world):  # noqa: F811
     """Review again on a version whose review failed was refused: the version already had a review."""
     client, events, _, tasks = world
-    goal = _made(client, autonomy="ask")
+    goal = _made(client, autonomy="ask", adversarial_review=True)
     _planned(client, events, tasks, goal, [draft("store")])
     _passes(client)
     failed = _review_task(tasks, goal)
@@ -345,7 +345,7 @@ def test_a_review_that_did_not_finish_is_offered_first_and_runs_again_on_the_sam
 
 def test_a_review_owed_that_has_not_started_in_time_reads_as_not_reviewed(world):  # noqa: F811
     client, events, _, tasks = world
-    goal = _made(client, autonomy="ask")
+    goal = _made(client, autonomy="ask", adversarial_review=True)
     _planned(client, events, tasks, goal, [draft("store")])
     goal = _goal(client, goal)
     with db.connect(autocommit=True) as conn:

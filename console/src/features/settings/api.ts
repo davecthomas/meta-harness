@@ -2,7 +2,7 @@ import { call } from "../../client";
 
 // The signed-in user's own settings, from GET /v1/me/settings.
 export interface UserSettings {
-  planner: { repos: string[]; modality: "fix" | "feature" | "new-system"; latitude: number | null; max_usd: string | null; auto_merge: boolean; autonomy?: "ask" | "standard" | "full" | "yolo" | null; tracker_settings?: Record<string, Record<string, string>> };
+  planner: { repos: string[]; modality: "fix" | "feature" | "new-system"; latitude: number | null; max_usd: string | null; auto_merge: boolean; autonomy?: "ask" | "standard" | "full" | "yolo" | null; plan_review?: boolean; tracker_settings?: Record<string, Record<string, string>> };
   // This user's own values for settings the sysadmin gives a default for. null: the default.
   overrides: {
     voice: { tone: "casual" | "balanced" | "formal" | null; detail: "low" | "medium" | "high" | null };
