@@ -70,6 +70,8 @@ export interface RunContext {
 	cacheKey: string;
 	/** The routing tier's thinking level. Absent: the HTTP Gateway's default. */
 	thinking?: string;
+	/** The run's output limit, sent as `max_response_tokens` on every turn. */
+	maxOutputTokens: number;
 }
 
 /** One model call, as the model client saw it. */
@@ -237,7 +239,7 @@ export function createModelClientStream(clientOptions: ModelClientOptions) {
 						// pi tool parameters are JSON Schema; JSON encoding drops TypeBox's symbol keys.
 						input_schema: JSON.parse(JSON.stringify(tool.parameters)),
 					})),
-					max_response_tokens: options?.maxTokens ?? model.maxTokens,
+					max_response_tokens: run.maxOutputTokens,
 					prompt_cache: { retention: "extended", key: run.cacheKey },
 					...(run.thinking ? { thinking: run.thinking } : {}),
 					// pi's own retry is off; the gateway's fallback chain handles provider failures.
@@ -285,7 +287,9 @@ export function createModelClientStream(clientOptions: ModelClientOptions) {
 					stream.push({ type: "text_end", contentIndex: index, content: result.text, partial: output });
 				}
 
-				for (const toolCallResult of result.tool_calls) {
+				// A reply cut off at the output limit may end mid tool call: none of its calls is applied.
+				const appliedCalls = result.finish_reason === "length" ? [] : result.tool_calls;
+				for (const toolCallResult of appliedCalls) {
 					const toolCall: ToolCall = { type: "toolCall", id: toolCallResult.id, name: toolCallResult.name, arguments: {} };
 					output.content.push(toolCall);
 					const index = output.content.length - 1;
@@ -314,7 +318,7 @@ export function createModelClientStream(clientOptions: ModelClientOptions) {
 					output.responseId = encodeResponseId(result.engine, result.conversation_token);
 				}
 				output.stopReason = mapStopReason(result.finish_reason);
-				if (output.stopReason === "toolUse" && result.tool_calls.length === 0) output.stopReason = "stop";
+				if (output.stopReason === "toolUse" && appliedCalls.length === 0) output.stopReason = "stop";
 
 				clientOptions.onModelCall?.(call);
 				stream.push({ type: "done", reason: output.stopReason as "stop" | "length" | "toolUse", message: output });

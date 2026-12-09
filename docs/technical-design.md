@@ -2057,6 +2057,11 @@ ignores the repo's `.pi/` directory.
 
 - **Limits:** pi stops at `max_turns` or `max_minutes`. Each try of the run activity has `max_minutes` plus 10
   minutes. The default size is 2 CPUs and 4 GB.
+- **Output limit:** the run body must carry `max_output_tokens`, which the harness sends as the limit on every model
+  call; a body without it gets a 400. A reply that ends at the limit (finish reason `length`) is a cut-off, not the end
+  of the run. The harness drops any tool call in it, records a `reply_cut_off` event, and tells the model its reply was
+  cut off and nothing in it was applied, and asks for one edit or one file per tool call. After three cut-off replies
+  in a row the run ends `ERROR` with end reason `cut_off`. A reply that is not cut off resets the count.
 - **Programs:** `bash_allow` limits what `bash` may run. Without it, any program may run. This isn't a security
   boundary; the sandbox is.
 - **Models:** the server stops at startup if pi can reach another model. pi's retries and paid cache warming are off.

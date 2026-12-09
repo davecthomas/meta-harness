@@ -52,7 +52,7 @@ async function runTurn(gatewayUrl: string, extra: Record<string, unknown> = {}) 
 	const calls: ModelCallRecord[] = [];
 	const streamSimple = createModelClientStream({
 		gatewayUrl,
-		currentRun: () => ({ grantKey: "k", cacheKey: "c" }),
+		currentRun: () => ({ grantKey: "k", cacheKey: "c", maxOutputTokens: 100 }),
 		onModelCall: (c) => calls.push(c),
 		onRetry: (m) => logs.push(m),
 		retryBaseDelayMs: 5,

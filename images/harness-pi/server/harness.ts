@@ -66,6 +66,14 @@ export interface Profile {
 	bash_allow?: string[];
 }
 
+/** Replies in a row that may hit the output limit before the run ends with `cut_off`. */
+const MAX_CUT_OFFS = 3;
+
+/** What the model is told when its reply ended at the output limit. */
+const CUT_OFF_MESSAGE =
+	"Your last reply was cut off at the output limit, and nothing in it was applied: no tool call in it ran. " +
+	"Make the change in smaller steps: one edit or one file per tool call.";
+
 /** The thinking levels the HTTP Gateway's conversation turn accepts. */
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "max"] as const;
 export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
@@ -100,6 +108,8 @@ export interface RunRequest {
 	 * turn. Absent: none, as for a security review.
 	 */
 	guidance?: string;
+	/** The most tokens the model may write in one reply: the run's output limit. */
+	max_output_tokens: number;
 }
 
 export interface FollowupRequest {
@@ -128,7 +138,7 @@ export interface RunState {
 	profile: string;
 	acceptance_checks: string[];
 	status: RunStatus;
-	/** Why the run ended: completed, blocked, model_error, harness_error, canceled, max_turns, max_minutes, spend_limit, server_shutdown. */
+	/** Why the run ended: completed, blocked, cut_off, model_error, harness_error, canceled, max_turns, max_minutes, spend_limit, server_shutdown. */
 	end_reason: string | null;
 	error: string | null;
 	turns: number;
@@ -208,6 +218,9 @@ export class Harness {
 	// An operator asked to stop once the turn in progress ends.
 	private stopAfterThisTurn = false;
 	private lastAssistantError?: string;
+	/** Replies in a row that ended at the output limit, and whether the last turn was one. */
+	private cutOffStreak = 0;
+	private lastReplyCutOff = false;
 	/** The turn whose words model_text already sent. */
 	private textShown = 0;
 	// Args of tool calls still running, by tool call id. A list, because Gemini's tool calls carry no id
@@ -244,7 +257,8 @@ export class Harness {
 					input: ["text"],
 					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 					contextWindow: 200000,
-					maxTokens: 8192,
+					// Required by pi's model entry. Every call sends the run's own limit, from its context.
+					maxTokens: 1,
 				},
 			],
 			streamSimple: createModelClientStream({
@@ -318,7 +332,7 @@ export class Harness {
 		}
 		const run = this.newRun(request.run_id, "run", request.harness_session_id, request.profile, request.acceptance_checks);
 		this.sessionProfile = request.profile;
-		this.context = { grantKey: request.grant_key, cacheKey: request.harness_session_id, thinking: request.thinking };
+		this.context = { grantKey: request.grant_key, cacheKey: request.harness_session_id, thinking: request.thinking, maxOutputTokens: request.max_output_tokens };
 		this.track(run, async () => {
 			this.session = await this.createSession(request.harness_session_id, request.profile, request.skills ?? [], request.guidance);
 			await this.execute(run, request.prompt);
@@ -337,8 +351,13 @@ export class Harness {
 			throw new HttpError(409, `Run ${this.current.run_id} is still ${this.current.status}.`);
 		}
 		const run = this.newRun(request.run_id, "followup", this.current.harness_session_id, this.sessionProfile, []);
-		// A follow-up keeps the session's thinking level.
-		this.context = { grantKey: request.grant_key, cacheKey: run.harness_session_id, thinking: this.context?.thinking };
+		// A follow-up keeps the session's thinking level and output limit.
+		this.context = {
+			grantKey: request.grant_key,
+			cacheKey: run.harness_session_id,
+			thinking: this.context?.thinking,
+			maxOutputTokens: this.context!.maxOutputTokens,
+		};
 		this.track(run, () => this.execute(run, request.prompt));
 		return { created: true, run };
 	}
@@ -515,6 +534,8 @@ export class Harness {
 		this.stopReason = undefined;
 		this.stopAfterThisTurn = false;
 		this.lastAssistantError = undefined;
+		this.cutOffStreak = 0;
+		this.lastReplyCutOff = false;
 		run.status = "RUNNING";
 		const startedAt = Date.now();
 		const heartbeat = setInterval(() => {
@@ -524,7 +545,15 @@ export class Harness {
 		const deadline = setTimeout(() => void this.stop("max_minutes"), profile.max_minutes * 60_000);
 		let thrown: string | undefined;
 		try {
-			await session.prompt(prompt, { expandPromptTemplates: false });
+			let input = prompt;
+			for (;;) {
+				this.lastReplyCutOff = false;
+				await session.prompt(input, { expandPromptTemplates: false });
+				// pi reads a reply with no tool calls as the end. A cut-off reply is not an end: tell the model.
+				const stoppedNow = this.stopReason as StopReason | undefined;
+				if (!this.lastReplyCutOff || stoppedNow || run.blocked || this.cutOffStreak >= MAX_CUT_OFFS) break;
+				input = CUT_OFF_MESSAGE;
+			}
 		} catch (error) {
 			thrown = error instanceof Error ? error.message : String(error);
 		} finally {
@@ -551,6 +580,9 @@ export class Harness {
 		// The agent called blocked: the run ends with that outcome, whatever pi did after the call.
 		if (run.blocked) return this.end(run, "FINISHED", "blocked", null);
 		if (thrown) return this.end(run, "ERROR", "harness_error", thrown);
+		if (this.cutOffStreak >= MAX_CUT_OFFS) {
+			return this.end(run, "ERROR", "cut_off", `The model's last ${MAX_CUT_OFFS} replies hit the output limit of ${this.context?.maxOutputTokens} tokens, so nothing in them was applied.`);
+		}
 		if (this.lastAssistantError) return this.end(run, "ERROR", "model_error", this.lastAssistantError);
 		return this.end(run, "FINISHED", "completed", null);
 	}
@@ -725,6 +757,11 @@ export class Harness {
 					.join("");
 				const toolCalls = message.content.filter((block) => block.type === "toolCall").length;
 				this.records.get(run.run_id)?.turn(text, toolCalls);
+				this.lastReplyCutOff = message.stopReason === "length";
+				this.cutOffStreak = this.lastReplyCutOff ? this.cutOffStreak + 1 : 0;
+				if (this.lastReplyCutOff) {
+					this.emit("reply_cut_off", run, { turn: run.turns, in_a_row: this.cutOffStreak, max_output_tokens: this.context?.maxOutputTokens ?? null });
+				}
 				this.emit("turn_finished", run, {
 					turn: run.turns,
 					stop_reason: message.stopReason,

@@ -222,6 +222,7 @@ function runBody(overrides: Record<string, unknown> = {}): Record<string, unknow
 		acceptance_checks: ["test -f hello.txt"],
 		profile: { name: "pi-lean", tools: ["read", "write", "edit", "ls"], max_turns: 10, max_minutes: 5 },
 		grant_key: "rg_grant-key-1",
+		max_output_tokens: 4096,
 		...overrides,
 	};
 }
@@ -715,6 +716,9 @@ test("rejects bad run requests", async () => {
 	assert.equal((await api(server, "POST", "/run", runBody({ harness_session_id: "../escape" }))).status, 400);
 	assert.equal((await api(server, "POST", "/run", runBody({ grant_key: undefined }))).status, 400);
 	assert.equal((await api(server, "POST", "/run", runBody({ thinking: "extreme" }))).status, 400);
+	const noLimit = await api(server, "POST", "/run", runBody({ max_output_tokens: undefined }));
+	assert.equal(noLimit.status, 400);
+	assert.match(JSON.stringify(noLimit.json), /max_output_tokens/);
 	const emptyAllow = { name: "pi-lean", tools: ["read"], max_turns: 10, max_minutes: 5, bash_allow: [] };
 	assert.equal((await api(server, "POST", "/run", runBody({ profile: emptyAllow }))).status, 400);
 	assert.equal((await api(server, "GET", "/status")).status, 404);
@@ -889,6 +893,74 @@ test("a skill whose file would leave its directory, or that has no SKILL.md, is 
 	const misnamed = await api(server, "POST", "/run", runBody({ skills: [{ name: "../up", files: { "SKILL.md": "x" } }] }));
 	assert.equal(misnamed.status, 400);
 	assert.equal(gateway.requests.length, 0, "no run started");
+	await server.stop();
+	await gateway.close();
+});
+
+const CUT_OFF_TURN = turn({
+	text: "I will write the whole file",
+	finish_reason: "length",
+	tool_calls: [{ id: "toolu_cut", name: "write", input: { path: "partial.txt", content: "half" } }],
+	token: "tok-cut",
+});
+
+test("a reply cut off at the output limit is not the end: the model is told, and the run goes on", async () => {
+	const gateway = await startGateway((n) => ({ body: n === 1 ? CUT_OFF_TURN : n === 2 ? WRITE_TURN : DONE_TURN }));
+	const server = await startServer(gateway.url);
+	await api(server, "POST", "/run", runBody());
+	const events = await eventsUntilFinished(server, "task-1:0");
+	const finished = events.at(-1)!;
+	assert.equal(finished.data.status, "FINISHED");
+	assert.equal(finished.data.end_reason, "completed");
+	assert.equal(gateway.requests.length, 3);
+	const next = JSON.stringify(gateway.requests[1]!.body.messages);
+	assert.match(next, /cut off at the output limit/);
+	assert.match(next, /one edit or one file per tool call/);
+	assert.equal(existsSync(join(server.workspace, "partial.txt")), false, "a cut-off tool call is never applied");
+	assert.equal(existsSync(join(server.workspace, "hello.txt")), true);
+	const cut = events.filter((e) => e.type === "reply_cut_off");
+	assert.equal(cut.length, 1);
+	assert.equal(cut[0]!.data.in_a_row, 1);
+	await server.stop();
+	await gateway.close();
+});
+
+test("three cut-off replies in a row end the run with ERROR cut_off", async () => {
+	const gateway = await startGateway(() => ({ body: CUT_OFF_TURN }));
+	const server = await startServer(gateway.url);
+	await api(server, "POST", "/run", runBody());
+	const events = await eventsUntilFinished(server, "task-1:0");
+	const finished = events.at(-1)!;
+	assert.equal(finished.data.status, "ERROR");
+	assert.equal(finished.data.end_reason, "cut_off");
+	assert.match(String(finished.data.error), /output limit/);
+	assert.equal(gateway.requests.length, 3);
+	assert.equal(events.filter((e) => e.type === "reply_cut_off").length, 3);
+	await server.stop();
+	await gateway.close();
+});
+
+test("a reply that is not cut off resets the count", async () => {
+	const replies = [CUT_OFF_TURN, CUT_OFF_TURN, LS_TURN, CUT_OFF_TURN, CUT_OFF_TURN, DONE_TURN];
+	const gateway = await startGateway((n) => ({ body: replies[n - 1]! }));
+	const server = await startServer(gateway.url);
+	await api(server, "POST", "/run", runBody());
+	const events = await eventsUntilFinished(server, "task-1:0");
+	assert.equal(events.at(-1)!.data.end_reason, "completed");
+	assert.equal(gateway.requests.length, 6);
+	await server.stop();
+	await gateway.close();
+});
+
+test("the output limit sent to the model is the run's max_output_tokens", async () => {
+	const gateway = await startGateway((n) => ({ body: n === 1 ? WRITE_TURN : DONE_TURN }));
+	const server = await startServer(gateway.url);
+	await api(server, "POST", "/run", runBody({ max_output_tokens: 12345 }));
+	await eventsUntilFinished(server, "task-1:0");
+	assert.deepEqual(
+		gateway.requests.map((r) => r.body.max_response_tokens),
+		[12345, 12345],
+	);
 	await server.stop();
 	await gateway.close();
 });
