@@ -27,6 +27,9 @@ CONTROL_PLANE_GB = 16
 DATABASE_GB = 2
 # A run's sandbox when its harness profile names no memory cap.
 SANDBOX_GB = 4
+# What the kernel reports of a machine type's memory, for a machine this code is not running on: e2-highmem-16's
+# 128 GiB showed a MemTotal of 125.8 GiB (2026-12-08). The Scale and cost page works out each size's slots with it.
+KERNEL_SHARE = 0.98
 PROFILES = Path(__file__).resolve().parents[2] / "config" / "harness_profiles.json"
 MEMINFO = Path("/proc/meminfo")
 
