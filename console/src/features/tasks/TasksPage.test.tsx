@@ -59,7 +59,7 @@ test("Running lists every task a workflow is working on, a running one with a pu
   const asked: string[] = [];
   renderAt("/tasks?show=running&view=list", asked);
 
-  expect(await screen.findAllByText("Add a root README")).toBeTruthy();
+  expect((await screen.findAllByText("Add a root README")).length).toBeGreaterThan(0);
   expect(screen.getAllByText("In review")).toBeTruthy();
   const listed = asked.find((url) => url.includes("/v1/tasks?status="))!;
   expect(listed).toContain("status=running%2Ctaken_over");
@@ -72,7 +72,7 @@ test("Pull request open lists the tasks waiting on someone, and clears the ones 
   const posted: string[] = [];
   renderAt("/tasks?show=ready&view=list", asked, posted);
 
-  expect(await screen.findAllByText("Fix the crash")).toBeTruthy();
+  expect((await screen.findAllByText("Fix the crash")).length).toBeGreaterThan(0);
   expect(asked.find((url) => url.includes("/v1/tasks?status="))).toContain("status=ready%2Creview_unresolved");
   fireEvent.click(screen.getAllByRole("checkbox", { name: "Clear Fix the crash" })[0]);
   // Clearing asks first, saying what happens to each task, and clears only from its dialog.
@@ -108,13 +108,13 @@ test("Pull request open shows each task's latest review verdict", async () => {
       </MemoryRouter>
     </MantineProvider>,
   );
-  expect(await screen.findAllByText("Clean")).toBeTruthy();
+  expect((await screen.findAllByText("Clean")).length).toBeGreaterThan(0);
 });
 
 test("at phone width, view=tiles shows the list and no tile grid or view picker", async () => {
   vi.mocked(useMediaQuery).mockReturnValue(false);
   renderAt("/tasks?show=running&view=tiles", []);
-  expect(await screen.findAllByText("Add a root README")).toBeTruthy();
+  expect((await screen.findAllByText("Add a root README")).length).toBeGreaterThan(0);
   expect(document.querySelector(".tiles")).toBeNull();
   expect(screen.queryByText("List")).toBeNull();
 });
@@ -164,4 +164,47 @@ test("on Queued or blocked, each card shows why the task is waiting", async () =
     expect(within(card).getByText("Why it is waiting")).toBeTruthy();
     expect(within(card).getByText(waitReason(id === "t-1" ? (queued as never) : (blocked as never)) ?? "")).toBeTruthy();
   }
+});
+
+function renderList(task: Record<string, unknown>, show: string) {
+  vi.stubGlobal("fetch", (url: string) => (url.endsWith("/reviews") ? respond({ rounds: [] }) : respond({ tasks: [task], total: 1 })));
+  return render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={[`/tasks?show=${show}&view=list`]}>
+        <TasksPage />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+}
+
+test("A running task's time counts up each second", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const since = new Date(Date.now() - 260_000).toISOString();
+    renderList({ ...IN_REVIEW, run_seconds: 0, running_since: since }, "running");
+    await screen.findAllByText("Running time");
+    expect((await screen.findAllByText(/^4m 2\ds$/)).length).toBeGreaterThan(0);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect((await screen.findAllByText(/^4m 5\ds$/)).length).toBeGreaterThan(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("An ended task's time stays still", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    renderList({ ...IN_REVIEW, status: "closed", shown: "closed", run_seconds: 3900, running_since: null }, "ended");
+    expect((await screen.findAllByText("1h 05m 00s")).length).toBeGreaterThan(0);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(screen.getAllByText("1h 05m 00s").length).toBeGreaterThan(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("A task that never ran shows a dash", async () => {
+  renderList({ ...IN_REVIEW, status: "queued", shown: "queued", run_seconds: 0, running_since: null }, "waiting");
+  await screen.findAllByText("Running time");
+  expect((await screen.findAllByText("–")).length).toBeGreaterThan(0);
 });
