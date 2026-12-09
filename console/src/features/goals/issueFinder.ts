@@ -53,9 +53,10 @@ export interface ReadKeys {
   why: string[];
 }
 
-export async function readKeys(keys: string[], repos: string[], source?: IssueSource, goalId?: string): Promise<ReadKeys> {
+// links: the links the keys were read from, by key. The service is sent the link, which tells it the site.
+export async function readKeys(keys: string[], repos: string[], source?: IssueSource, goalId?: string, links: Record<string, { link: string }> = {}): Promise<ReadKeys> {
   try {
-    const { found } = await finder.find(keys, repos, source);
+    const { found } = await finder.find(keys.map((key) => links[key]?.link ?? key), repos, source);
     const taken: ReadKeys["taken"] = [];
     const why: string[] = [];
     for (const { key, issue, why: reason } of found) {
