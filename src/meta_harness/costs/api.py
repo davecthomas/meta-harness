@@ -40,7 +40,7 @@ import time
 from collections import OrderedDict
 from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, date, datetime, timedelta
-from typing import Any, Callable
+from typing import Any, Callable, Sequence, TypeVar
 
 from fastapi import Depends, FastAPI, Query
 from pydantic import BaseModel
@@ -215,7 +215,11 @@ def _matches(fact: dict, wanted: dict[str, list[str]]) -> bool:
     return "outcome" not in wanted or fact.get("outcome") in wanted["outcome"]
 
 
-def by_fact(rows: list[tuple[date, str, Any]], facts: dict[str, dict], name: str) -> list[tuple[date, str, Any]]:
+# A day, or an hour: rows of cost per day and per hour are mapped alike.
+At = TypeVar("At", date, datetime)
+
+
+def by_fact(rows: Sequence[tuple[At, str, Any]], facts: dict[str, dict], name: str) -> list[tuple[At, str, Any]]:
     """Each day's cost per task, (day, task id, cost), as each day's cost per label or outcome. A task with
     several labels puts an even share under each; a cost of no task, or of a task with none, is under ''."""
     found = []

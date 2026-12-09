@@ -4,7 +4,7 @@ harvested."""
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import LiteralString, cast
+from typing import Any, LiteralString, cast
 
 import psycopg
 from psycopg.rows import dict_row
@@ -203,16 +203,19 @@ def by_hour(
 ) -> list[tuple[datetime, str, Decimal]]:
     """Each hour's model cost for each value of a dimension, within the filters, from the hour first starts to
     the hour last starts."""
-    clauses, params = ["hour BETWEEN %s AND %s"], [first, last]
+    clauses: list[str] = ["hour BETWEEN %s AND %s"]
+    params: list[Any] = [first, last]
     for name, values in filters.items():
         clauses.append(f"{DIMENSIONS[name]} = ANY(%s)")
         params.append(values)
     column = DIMENSIONS[group_by]
-    return conn.execute(
+    # Built from DIMENSIONS' column names alone; every value is a parameter.
+    query = cast(
+        LiteralString,
         f"SELECT hour, {column}, sum(usd) FROM costs.hourly_cost WHERE {' AND '.join(clauses)} "
         f"GROUP BY hour, {column} ORDER BY hour",
-        params,
-    ).fetchall()
+    )
+    return conn.execute(query, params).fetchall()
 
 
 def total(conn: psycopg.Connection, first: date, last: date, filters: dict[str, list[str]]) -> Decimal:

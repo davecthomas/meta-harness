@@ -129,7 +129,7 @@ def trailing(rows: list[tuple[datetime, str, Decimal]], first: datetime, last: d
     """At every hour from first to last, what each series cost in the 24 hours up to the hour's end, and their
     total, from rows of (hour, value, cost) that start 23 hours before first. kept: the series' keys, as build gave
     them; a value it folded counts under "other"."""
-    hours = buckets(first, last, "hour")
+    hours = [first + HOUR * n for n in range(int((last - first) / HOUR) + 1)]
     shown = set(kept)
     by_hour: dict[str, dict[datetime, Decimal]] = {key: {} for key in kept}
     for hour, key, usd in rows:
