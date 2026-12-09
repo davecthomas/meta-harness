@@ -342,18 +342,18 @@ export function CostExplorer({ fixed, between, beside }: { fixed?: "ai" | "cloud
               info="The change against the same number of days just before. It is the total less the one before, divided by the one before."
             />
             <StatTile
-              label="A month at this trend"
+              label="Per month at this trend"
               value={costs.projected_month === null ? "–" : usd(costs.projected_month)}
               explains={!trend}
               note={
                 trend ? (
                   <Group gap={4} component="span">
                     {trend.slope >= 0 ? <IconTrendingUp size={14} /> : <IconTrendingDown size={14} />}
-                    {trend.slope >= 0 ? "Rising" : "Falling"} {usd(Math.abs(trend.slope))} a {per}
+                    {trend.slope >= 0 ? "Rising" : "Falling"} {usd(Math.abs(trend.slope))} per {per}
                   </Group>
                 ) : `Needs at least two ${per}s to show a trend`
               }
-              info="The trend line's last value, as an amount a day, times 30. The trend line is the straight line that fits the chart's totals best."
+              info="The trend line's last value, as an amount per day, times 30. The trend line is the straight line that fits the chart's totals best."
             />
           </StatGrid>
 

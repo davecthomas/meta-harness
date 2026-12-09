@@ -103,7 +103,7 @@ test("an admin sees the AI costs' totals, the chart with its trend, where the mo
   expect(stats.textContent).toContain("+117.8%");
   expect(stats.textContent).toContain("$4.00 in the 3 days before");
   expect(stats.textContent).toContain("$105.90");
-  expect(stats.textContent).toContain("Rising $0.63 a day");
+  expect(stats.textContent).toContain("Rising $0.63 per day");
   // Performance is the AI costs: the cloud bill is on the sysadmin's Costs page.
   expect(asked[0]).toMatch(/^\/v1\/costs\?from=\d{4}-\d\d-\d\d&to=\d{4}-\d\d-\d\d&bucket=day&group_by=model&source=model$/);
   // With no range in the address, the page shows the last 7 days.
