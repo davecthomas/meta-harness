@@ -340,7 +340,9 @@ def reopen(conn: psycopg.Connection, task_id: str, task: NewTask, actor: str) ->
                 task_id,
             ),
         )
-        return _jsonable(cur.fetchone()), row["status"]
+        updated = cur.fetchone()
+        assert updated is not None
+        return _jsonable(updated), row["status"]
 
 
 def get(conn: psycopg.Connection, task_id: str) -> dict:
