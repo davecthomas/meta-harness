@@ -115,10 +115,13 @@ def candidate(engine: str, model: str) -> Candidate:
     return Candidate(label=label, profile_name=profile_name, engine=inner_engine, model=inner_model, profile=profile)
 
 
+OUTPUT_LIMITS_PATH = REPO_ROOT / "config" / "output_limits.json"
+
+
 def _output_limits() -> dict[str, Any]:
-    """The `output_limits` section of models.json: a default and a limit per model."""
-    path = environment.AI_MODELS_CONFIG() or str(REPO_ROOT / "config" / "models.json")
-    return dict(json.loads(Path(path).read_text(encoding="utf-8")).get("output_limits") or {})
+    """config/output_limits.json: a default and a limit per model. It is a file of its own because the
+    models.json schema in the gateway library refuses fields it does not know."""
+    return dict(json.loads(OUTPUT_LIMITS_PATH.read_text(encoding="utf-8")))
 
 
 def _limit_errors(limits: dict[str, Any]) -> list[str]:
@@ -292,7 +295,7 @@ def validate() -> list[str]:
         raise CandidateError(f"{PROFILES_PATH.name}: " + "; ".join(errors))
     limit_errors = _limit_errors(_output_limits())
     if limit_errors:
-        raise CandidateError("models.json: " + "; ".join(limit_errors))
+        raise CandidateError("output_limits.json: " + "; ".join(limit_errors))
     lines = []
     config = router().config
     for tier in config.tiers:

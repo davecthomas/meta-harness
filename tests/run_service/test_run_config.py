@@ -83,9 +83,9 @@ def test_sandbox_resources_come_from_the_profile():
 
 
 def test_the_run_body_sends_the_models_output_limit_or_the_default(tmp_path, monkeypatch):
-    path = tmp_path / "models.json"
-    path.write_text(json.dumps({"output_limits": {"default": 100, "models": {"m": 500}}}))
-    monkeypatch.setattr(routing.environment, "AI_MODELS_CONFIG", lambda: str(path))
+    path = tmp_path / "output_limits.json"
+    path.write_text(json.dumps({"default": 100, "models": {"m": 500}}))
+    monkeypatch.setattr(routing, "OUTPUT_LIMITS_PATH", path)
     listed = HarnessRequest(run_id="r", prompt="p", candidate=_candidate())
     other = HarnessRequest(run_id="r", prompt="p", candidate=replace(_candidate(), model="z"))
 
@@ -103,9 +103,9 @@ def test_the_run_body_sends_the_models_output_limit_or_the_default(tmp_path, mon
     ],
 )
 def test_a_bad_output_limit_stops_the_worker_with_its_name(tmp_path, monkeypatch, limits, name):
-    path = tmp_path / "models.json"
-    path.write_text(json.dumps({"output_limits": limits}))
-    monkeypatch.setattr(routing.environment, "AI_MODELS_CONFIG", lambda: str(path))
+    path = tmp_path / "output_limits.json"
+    path.write_text(json.dumps(limits))
+    monkeypatch.setattr(routing, "OUTPUT_LIMITS_PATH", path)
 
     with pytest.raises(routing.CandidateError, match=name.replace(".", r"\.")):
         routing.validate()

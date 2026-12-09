@@ -8,6 +8,9 @@ from meta_harness.run_service import routing
 from meta_harness.run_service.paths import REPO_ROOT
 
 
+LIMITS = json.loads((REPO_ROOT / "config" / "output_limits.json").read_text())
+
+
 def test_every_tier_model_gets_a_positive_limit():
     document = json.loads((REPO_ROOT / "config" / "models.json").read_text())
     pairs = [m for tier in document["router"]["tiers"] for m in tier["models"]]
@@ -16,9 +19,8 @@ def test_every_tier_model_gets_a_positive_limit():
         model = pair.split("/", 1)[1].split(":", 1)[1]
         limit = routing.output_limit(model)
         assert isinstance(limit, int) and limit > 0
-        assert limit == document["output_limits"]["models"].get(model, document["output_limits"]["default"])
+        assert limit == LIMITS["models"].get(model, LIMITS["default"])
 
 
 def test_a_model_with_no_entry_gets_the_default():
-    document = json.loads((REPO_ROOT / "config" / "models.json").read_text())
-    assert routing.output_limit("no-such-model") == document["output_limits"]["default"]
+    assert routing.output_limit("no-such-model") == LIMITS["default"]
