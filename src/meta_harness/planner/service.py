@@ -2196,24 +2196,31 @@ def create_app(
     ) -> dict:
         with app.state.pool.connection() as conn:
             goals, total = store.page_goals(conn, status.split(",") if status else None, limit, offset)
+        return {"goals": rows(goals), "total": total, "offset": offset, "limit": limit}
+
+    def rows(goals: list[dict]) -> list[dict]:
+        """Each goal as every page shows it, from its stored row. The goal list and a goal's own read both serve
+        this and nothing else builds it, so a page that reads one goal can put its row into every list that
+        holds the goal."""
         standings(goals)
         # What each goal has cost, the same total as its Spend section; unknown, with why, when unreadable.
         goal_costs.give(goals, *app.state.goal_costs.get())
         # What a person may do to each goal, and how it stands against its budget (goal_moves.py).
         goal_moves.give(goals)
-        return {"goals": goals, "total": total, "offset": offset, "limit": limit}
+        return goals
 
     def standings(goals: list[dict]) -> None:
         """Give each goal its `standing`: whether it is moving, held, or waits on an operator, from where its
-        tasks stand in the supervisor's record. One read of the open tasks serves every goal asked for. A
-        Task API that does not answer leaves the standing out: the goal is still shown."""
+        tasks stand in the supervisor's record. One read of the open tasks serves every goal asked for, and
+        one goal asked for alone reads its own tasks only. A Task API that does not answer leaves the standing
+        out: the goal is still shown."""
         wanted = [goal for goal in goals if goal["status"] not in ("met", "canceled")]
         for goal in goals:
             goal["standing"] = goal_standing(goal["status"], []) if goal not in wanted else None
         if not wanted:
             return
         try:
-            found = cost_facts.every_task(tasks, None, list(OPEN_STATUSES))
+            found = cost_facts.every_task(tasks, wanted[0]["id"] if len(wanted) == 1 else None, list(OPEN_STATUSES))
         except Exception as err:  # noqa: BLE001 - a goal's page does not fail for want of its standing
             log.warning("could not read the tasks for the goals' standings: %s", err, extra={"problem": "outside"})
             return
@@ -2290,11 +2297,8 @@ def create_app(
             plan_only=bool(goal.get("plan_only")),
             approves_itself=goal.get("autonomy") == yolo.YOLO,
         )
-        await asyncio.to_thread(standings, [goal])
-        # What the goal has cost, the one figure every page shows for it: the same as on the goal list.
-        goal_costs.give([goal], *await asyncio.to_thread(app.state.goal_costs.get))
-        # What a person may do to the goal now, and how it stands against its budget (goal_moves.py).
-        goal_moves.give([goal])
+        # The row every list shows for the goal: how it stands, what it has cost, what a person may do to it.
+        await asyncio.to_thread(rows, [goal])
         # How long the goal has run, worked out from its records so every open page agrees (running_time.py).
         await asyncio.to_thread(running_time.give, goal, events.read)  # pyright: ignore[reportAttributeAccessIssue]
         # What the goal watches, with when it last took issues in, and which.
