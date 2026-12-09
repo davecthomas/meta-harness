@@ -8,7 +8,7 @@ import json
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import Any, LiteralString, cast
 
 import jsonschema
 import psycopg
@@ -191,11 +191,13 @@ def changed(conn: psycopg.Connection, filters: dict[str, str], from_position: in
     its position, type, time, task and goal, with `changes`, the kinds its type names (types.CHANGES). It carries
     nothing else of the event, so a console user is told of every change their pages show, whoever made it."""
     where, params = _where(filters, changed=True)
+    # Fixed text: _where builds its clauses from fixed text and the columns FILTER_COLUMNS allows.
+    query = cast(
+        LiteralString,
+        f"SELECT {CHANGED_COLUMNS} FROM events.event WHERE position > %s{where} ORDER BY position LIMIT %s",
+    )
     with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(
-            f"SELECT {CHANGED_COLUMNS} FROM events.event WHERE position > %s{where} ORDER BY position LIMIT %s",
-            [from_position, *params, limit],
-        )
+        cur.execute(query, [from_position, *params, limit])
         return [{**_jsonable(row), "changes": list(types.CHANGES[row["event_type"]])} for row in cur.fetchall()]
 
 
