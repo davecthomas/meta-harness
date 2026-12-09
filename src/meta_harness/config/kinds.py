@@ -624,6 +624,18 @@ def _check_other_harnesses(document: dict[str, Any], others: dict[str, dict[str,
     return compare.check(document, others)
 
 
+def _seed_machine_prices() -> dict[str, Any]:
+    from meta_harness.costs import scale
+
+    return scale.seed()
+
+
+def _check_machine_prices(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[str]:
+    from meta_harness.costs import scale
+
+    return scale.check(document, others)
+
+
 KINDS: dict[str, Kind] = {
     "ai_models": Kind(
         "ai_models",
@@ -695,5 +707,12 @@ KINDS: dict[str, Kind] = {
         "The coding harnesses the Costs page compares Muxxy with: the model each one runs and what its seats cost.",
         _seed_other_harnesses,
         _check_other_harnesses,
+    ),
+    "machine_prices": Kind(
+        "machine_prices",
+        "Machine prices",
+        "The machine types Muxxy's VM can run on and what each costs per hour, for the Scale and cost page.",
+        _seed_machine_prices,
+        _check_machine_prices,
     ),
 }

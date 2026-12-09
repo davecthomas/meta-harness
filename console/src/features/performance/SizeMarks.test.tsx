@@ -1,5 +1,6 @@
+import { render } from "@testing-library/react";
 import { expect, test } from "vitest";
-import { markPlace } from "./SizeMarks";
+import { markPlace, SizeMarks } from "./SizeMarks";
 
 test("a change falls where its time is among the chart's buckets, and nowhere outside them", () => {
   const days = ["2026-11-09", "2026-11-10", "2026-11-11"];
@@ -9,4 +10,21 @@ test("a change falls where its time is among the chart's buckets, and nowhere ou
   expect(markPlace("2026-11-08T23:59:00Z", days, "day")).toBeNull();
   expect(markPlace("2026-11-12T12:00:00Z", ["2026-11-02", "2026-11-09"], "week")).toBeCloseTo(1 + 3.5 / 7);
   expect(markPlace("2026-12-16T12:00:00Z", ["2026-11-01", "2026-12-01"], "month")).toBeCloseTo(1 + 15.5 / 31);
+});
+
+test("no line runs through a label: the labels sit in rows above every line", () => {
+  // Three changes close together near the right edge, as production's were, so labels flip and stack.
+  const mark = (at: string, machine_type: string, slots: number) => ({ at, machine_type, slots, label: `${machine_type}, ${slots} slots`, change: "" });
+  const marks = [mark("2026-11-29T22:57:43Z", "e2-standard-32", 12), mark("2026-12-04T17:37:49Z", "n2-standard-48", 14), mark("2026-12-09T01:25:12Z", "e2-highmem-16", 12)];
+  const xs: Record<string, number> = { "e2-standard-32": 915, "n2-standard-48": 1042, "e2-highmem-16": 1157 };
+  const { container } = render(
+    <svg>
+      <SizeMarks marks={marks} x={(m) => xs[m.machine_type]} top={20} bottom={280} width={860} right={1180} />
+    </svg>,
+  );
+  const labels = [...container.querySelectorAll("text")].map((t) => Number(t.getAttribute("y")));
+  const lineTops = [...container.querySelectorAll("line")].map((l) => Number(l.getAttribute("y1")));
+  expect(new Set(labels).size).toBeGreaterThan(1);
+  // A label's baseline plus its descent stays above where every line starts.
+  expect(Math.max(...labels) + 3).toBeLessThan(Math.min(...lineTops));
 });

@@ -1,5 +1,5 @@
 import { Navigate, useLocation, useParams } from "react-router-dom";
-import { IconChartBar, IconCloud, IconCoin, IconFileText, IconHeartbeat, IconHistory, IconRocket, IconScale, IconShieldLock, IconUsers } from "@tabler/icons-react";
+import { IconAdjustmentsHorizontal, IconChartBar, IconCloud, IconCoin, IconFileText, IconHeartbeat, IconHistory, IconRocket, IconScale, IconShieldLock, IconUsers } from "@tabler/icons-react";
 import { UsersPage } from "./UsersPage";
 import { AuditPage, CloudPage, DeploysPage } from "./AdminPages";
 import { CostsPage } from "./CostsPage";
@@ -7,6 +7,7 @@ import { HealthPage } from "./HealthPage";
 import { LogsPage } from "./LogsPage";
 import { PublicPagesPage } from "./PublicPages";
 import { ReviewersPage } from "./ReviewersPage";
+import { ScalePage } from "./ScalePage";
 import { UserStatsPage } from "./UserStatsPage";
 import type { Feature } from "../types";
 
@@ -34,6 +35,7 @@ export const feature: Feature = {
     { path: "/sysadmin/audit", element: <AuditPage /> , admin: true },
     { path: "/sysadmin/cloud", element: <CloudPage /> , admin: true },
     { path: "/sysadmin/costs", element: <CostsPage /> , admin: true },
+    { path: "/sysadmin/scale", element: <ScalePage /> , admin: true },
     { path: "/sysadmin/reviewers", element: <ReviewersPage /> , admin: true },
     { path: "/admin", element: <Navigate to="/sysadmin" replace /> },
     { path: "/admin/:page", element: <FromAdmin /> },
@@ -48,6 +50,7 @@ export const feature: Feature = {
     { section: "Admin", label: "Audit", to: "/sysadmin/audit", icon: IconHistory, admin: true },
     { section: "Admin", label: "Reviewer findings", to: "/sysadmin/reviewers", icon: IconScale, admin: true },
     { section: "Admin", label: "Costs", to: "/sysadmin/costs", icon: IconCoin, admin: true },
+    { section: "Admin", label: "Scale and cost", to: "/sysadmin/scale", icon: IconAdjustmentsHorizontal, admin: true },
     { section: "Admin", label: "Google Cloud", to: "/sysadmin/cloud", icon: IconCloud, admin: true },
   ],
 };
