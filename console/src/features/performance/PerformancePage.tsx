@@ -33,7 +33,8 @@ const BUCKETS = [{ value: "day", label: "Daily" }, { value: "week", label: "Week
 // Cost category first: AI (what model calls cost) or cloud (the Google Cloud bill), or both. Each category
 // has its own breakdowns and filters, since a model, a goal or a kind of run means nothing for the cloud bill,
 // and a billed service nothing for model calls. Each category's costs are the source of that name.
-type Category = "all" | "ai" | "cloud";
+export type Category = "all" | "ai" | "cloud";
+const DEFAULT_CATEGORY: Category = "ai";
 const SOURCE_OF: Record<Category, string | null> = { all: null, ai: "model", cloud: "cloud" };
 const CATEGORIES: { value: Category; label: string }[] = [
   { value: "all", label: "All" },
@@ -145,14 +146,16 @@ export function PerformancePage() {
 
 // Costs over a range: the range and its filters, the totals, the chart, where the money went, and where the
 // figures come from. fixed: which costs, AI or the cloud bill; without it the person picks All, AI or Cloud, and
-// the URL keeps the pick (the sysadmin's Costs page). between: what goes under the filters, for the range they set.
-export function CostExplorer({ fixed, between, beside }: { fixed?: "ai" | "cloud"; beside?: (span: { from: string; to: string }, own: boolean) => React.ReactNode; between?: (span: { from: string; to: string }, own: boolean) => React.ReactNode }) {
+// the URL keeps the pick (the sysadmin's Costs page). It opens on AI, so its totals compare with what AI costs
+// elsewhere until the person adds the cloud bill. between: what goes under the filters, for the range and the
+// category they set.
+export function CostExplorer({ fixed, between, beside }: { fixed?: "ai" | "cloud"; beside?: (span: { from: string; to: string }, own: boolean) => React.ReactNode; between?: (span: { from: string; to: string }, own: boolean, category: Category) => React.ReactNode }) {
   const [params, setParams] = useSearchParams();
   // The last 7 days unless the URL names another range: the week is what an owner looks at first.
   const range = params.get("range") ?? DEFAULT_RANGE;
   const bucket = params.get("bucket") ?? "day";
   const [own, setOwn] = useState(false);
-  const category: Category = fixed ?? CATEGORIES.find((c) => c.value === params.get("category"))?.value ?? "all";
+  const category: Category = fixed ?? CATEGORIES.find((c) => c.value === params.get("category"))?.value ?? DEFAULT_CATEGORY;
   const breakdowns = BREAKDOWNS[category];
   const breakdown = breakdowns.find((b) => b.value === params.get("by")) ?? breakdowns[0];
   const by = breakdown.value;
@@ -238,7 +241,7 @@ export function CostExplorer({ fixed, between, beside }: { fixed?: "ai" | "cloud
               <SegmentedControl
                 aria-label="Cost category"
                 value={category}
-                onChange={(v) => set({ category: v === "all" ? null : v, by: null, ...Object.fromEntries(FILTER_NAMES.map((name) => [name, null])) })}
+                onChange={(v) => set({ category: v === DEFAULT_CATEGORY ? null : v, by: null, ...Object.fromEntries(FILTER_NAMES.map((name) => [name, null])) })}
                 data={CATEGORIES}
               />
             )}
@@ -292,7 +295,7 @@ export function CostExplorer({ fixed, between, beside }: { fixed?: "ai" | "cloud
         </Stack>
       </Paper>
 
-      {between?.(span, own)}
+      {between?.(span, own, category)}
 
       {!costs && !error && <Center h={240}><Loader /></Center>}
       {costs && unread && (

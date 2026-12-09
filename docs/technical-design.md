@@ -2773,19 +2773,22 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   the Costs page says why in place of the cloud numbers.
 - **Cost pages:** Performance shows the AI cost of the work: every user's to an admin, and their own work's to
   anyone else. The sysadmin's Costs page (`console/src/features/admin/CostsPage.tsx`) shows what Muxxy costs in all,
-  every user's AI cost and the cloud bill, picked as All, AI or Cloud. All breaks the total down by cost category; AI
+  every user's AI cost and the cloud bill, picked as All, AI or Cloud. It opens on AI, and the URL keeps a pick of All
+  or Cloud. All breaks the total down by cost category; AI
   has Performance's breakdowns and filters; Cloud breaks the bill down by service. The User filter's choices
   (`choices.operator` on `GET /v1/costs`) go to an admin only. The Google Cloud page links to the Google Cloud console.
 - **Cost comparison:** the Costs page says how much more the range's work would have cost on each other coding
   harness (`GET /v1/costs/harnesses`, `costs/compare.py`, admin only), as a percent and as a running total by day.
-  Muxxy's cost for a day is its model calls and the cloud bill. A harness runs one model for all the work, so its
+  It follows the page's pick. Under AI, Muxxy's cost for a day is its model calls (`source=model`), so it compares
+  AI with AI, and the days run to the day asked for. Under All, Muxxy's cost for a day is its model calls and the
+  cloud bill. Under Cloud the comparison is hidden, since a harness's cost is AI and seats. A harness runs one model for all the work, so its
   cost for a day is the tokens of the runs that ended that day at its model's prices from ai-api-unified, the
   planner's calls that recorded no tokens at what they cost, and a day's share of its seats. Its seats are the users
   whose work cost something in the range, at least its plan's fewest, at its monthly price over 365/12 days. System
   health's own goals take no seat. A model call's input count holds its cached reads, and its cache writes are
-  counted apart; a model with no cache-write price bills those as plain input. The days end at the last full day
-  the cloud bill covers, the day before its newest, since Google Cloud's export goes on adding to its newest day.
-  So Muxxy's cost always holds its whole cloud bill. The boxes over the chart pick the harnesses shown,
+  counted apart; a model with no cache-write price bills those as plain input. Under All, the days end at the last
+  full day the cloud bill covers, the day before its newest, since Google Cloud's export goes on adding to its
+  newest day. So Muxxy's cost always holds its whole cloud bill. The boxes over the chart pick the harnesses shown,
   and the URL keeps the pick. The run harvest (`costs/run_usage.py`) reads each run's `run_provenance`,
   `model_call` and `run_finished` events into `costs.run_span`, its tier and first and last event times, and
   `costs.run_tokens`, its tokens by model. A run is its run id and its workflow's number, since a task sent back in

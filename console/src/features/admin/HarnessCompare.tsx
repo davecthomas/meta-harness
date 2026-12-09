@@ -16,6 +16,8 @@ import type { SizeMark } from "../performance/api";
 // a running total draws each one's cost day by day. The boxes above the chart pick which harnesses it shows, and
 // the URL keeps the pick. Muxxy is always the chart's first color and each harness keeps its own after it, so
 // unticking one never repaints the rest. The harnesses and their seat prices are a Configuration kind.
+// withCloud: Muxxy's cost adds the Google Cloud bill, the page's All. Without it Muxxy's cost is its AI calls alone,
+// the page's AI, so it compares AI with AI.
 
 const MUXXY_COLOR = "var(--series-1)";
 const harnessColor = (at: number) => `var(--series-${((at + 1) % 8) + 1})`;
@@ -43,8 +45,10 @@ function formula(h: HarnessCost): string {
   );
 }
 
-export function HarnessCompare({ from, to }: { from: string; to: string }) {
-  const { data: found, error } = useData(`costs-harnesses:${from}:${to}`, () => api.costsHarnesses({ from, to }));
+export function HarnessCompare({ from, to, withCloud }: { from: string; to: string; withCloud: boolean }) {
+  const { data: found, error } = useData(`costs-harnesses:${from}:${to}:${withCloud ? "all" : "ai"}`, () =>
+    api.costsHarnesses({ from, to, ...(withCloud ? {} : { source: "model" as const }) }),
+  );
   const [params, setParams] = useSearchParams();
   const title = "Muxxy against other coding harnesses";
   const right = <Anchor component={Link} to="/config?kind=other_harnesses" size="sm">Change the harnesses</Anchor>;
@@ -65,9 +69,11 @@ export function HarnessCompare({ from, to }: { from: string; to: string }) {
       .filter((line) => shown.includes(line.key)),
   ];
   const last = found.days[found.days.length - 1];
-  const muxxyNote = found.cloud_connected
-    ? `AI ${usd(found.muxxy.ai)} and Google Cloud ${usd(found.muxxy.cloud)}`
-    : "AI only: Google Cloud is not connected";
+  const muxxyNote = !withCloud
+    ? "AI calls only"
+    : found.cloud_connected
+      ? `AI ${usd(found.muxxy.ai)} and Google Cloud ${usd(found.muxxy.cloud)}`
+      : "AI only: Google Cloud is not connected";
   return (
     <FoldSection id="costs-harnesses" title={title} right={right} data-testid="harness-compare">
       {found.days.length === 0 ? (
@@ -79,7 +85,11 @@ export function HarnessCompare({ from, to }: { from: string; to: string }) {
               label="Muxxy"
               value={usd(found.muxxy.total)}
               note={muxxyNote}
-              info="What the work in these days cost on Muxxy: its AI calls and its Google Cloud bill."
+              info={
+                withCloud
+                  ? "What the work in these days cost on Muxxy: its AI calls and its Google Cloud bill."
+                  : "What the work in these days cost on Muxxy: its AI calls. Pick All above to add its Google Cloud bill."
+              }
             />
             {found.harnesses
               .filter((h) => shown.includes(h.name))

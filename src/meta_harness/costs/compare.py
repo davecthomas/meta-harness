@@ -3,12 +3,14 @@
 Muxxy picks a model for each task. Someone working in another coding harness runs that harness's model for all of
 it. So a harness's cost for a day is every token of the Muxxy runs that ended that day, priced at the harness's
 model through ai-api-unified, plus the planner's model calls that recorded no tokens at what they cost, plus a
-day's share of the harness's seats. Muxxy's cost for a day is its model calls and its Google Cloud bill, as the
-Costs page shows them.
+day's share of the harness's seats. Muxxy's cost for a day is its model calls, and its Google Cloud bill unless
+only AI is asked for, as the Costs page shows them.
 
 - Seats: each user whose work cost something in the days, at least the plan's minimum, at the seat's monthly price
   prorated by day.
-- The days end at the last full day the cloud bill covers, so Muxxy's cost always has its whole cloud bill in it.
+- Muxxy's cost is its AI calls alone when asked with source=model, the Costs page's AI view, which compares AI with
+  AI. Without it, Muxxy's cost adds the Google Cloud bill, and the days end at the last full day the bill covers,
+  so Muxxy's cost always has its whole cloud bill in it.
 - A model call's input count includes its cached reads, and its cache writes are counted apart. A harness whose
   model has no price for a cache write bills those tokens as plain input.
 
@@ -203,9 +205,12 @@ def _money(amount: Decimal | float) -> float:
     return round(float(amount), 2)
 
 
-def compare(conn: Any, first: date, last: date, others: list[dict[str, Any]]) -> dict[str, Any]:
+def compare(
+    conn: Any, first: date, last: date, others: list[dict[str, Any]], with_cloud: bool = True
+) -> dict[str, Any]:
     """Each day's cost on Muxxy and on each harness for the same work, from first to last, and each harness's
-    total over Muxxy's less one (`more`: 0.62 for 62% more, -0.1 for 10% less)."""
+    total over Muxxy's less one (`more`: 0.62 for 62% more, -0.1 for 10% less). Muxxy's cost adds its cloud bill
+    when with_cloud, and is its AI calls alone otherwise."""
     days = [first + timedelta(days=n) for n in range((last - first).days + 1)]
     at = {day: n for n, day in enumerate(days)}
     model, cloud = [Decimal(0)] * len(days), [Decimal(0)] * len(days)
@@ -214,7 +219,7 @@ def compare(conn: Any, first: date, last: date, others: list[dict[str, Any]]) ->
             (cloud if source == "cloud" else model)[at[day]] += Decimal(usd)
     used = run_usage.tokens(conn, first, last)
     working = users(conn, first, last)
-    muxxy = [m + c for m, c in zip(model, cloud)]
+    muxxy = [m + c for m, c in zip(model, cloud)] if with_cloud else list(model)
     total = sum(muxxy, Decimal(0))
     found = []
     for harness in others:
@@ -260,12 +265,14 @@ def register(app: FastAPI, admin: Callable[..., bool], cloud_connected: Callable
     def costs_against_harnesses(
         start: date | None = Query(default=None, alias="from"),
         end: date | None = Query(default=None, alias="to"),
+        source: str | None = Query(default=None, pattern="^model$"),
         is_admin: bool = Depends(admin),
     ) -> dict:
         """What the work from one day to another cost on Muxxy, and what the same work would have cost on each
-        other coding harness. Only an admin sees it, since it counts every user's work and the cloud bill. When
-        the cloud bill is read, the days end at the last one it covers; asked_to is the day asked for, and days
-        is empty when the bill does not reach the first day yet."""
+        other coding harness. Only an admin sees it, since it counts every user's work and the cloud bill. With
+        source=model, Muxxy's cost is its AI calls alone and the days run to the day asked for. Otherwise it adds
+        the cloud bill, and when the bill is read the days end at the last full day it covers; asked_to is the day
+        asked for, and days is empty when the bill does not reach the first day yet."""
         if not is_admin:
             raise inbound.NotAllowed(
                 "only an admin can see the comparison with other harnesses. Ask an admin to open it"
@@ -275,13 +282,14 @@ def register(app: FastAPI, admin: Callable[..., bool], cloud_connected: Callable
         if first > last or (last - first).days > MAX_DAYS:
             raise errors.YoursToFix(f"give a span of 1 to {MAX_DAYS} days")
         connected = cloud_connected()
+        with_cloud = source is None
         with (
             Work.for_deployment("an admin's comparison with other harnesses").run(),
             db.session(autocommit=True) as conn,
         ):
-            through = cloud_through(conn) if connected else None
+            through = cloud_through(conn) if connected and with_cloud else None
             ends = min(last, through) if through else last
-            found = compare(conn, first, ends, harnesses()) if ends >= first else None
+            found = compare(conn, first, ends, harnesses(), with_cloud) if ends >= first else None
             marks = machine.marks(conn, first, ends) if ends >= first else []
         if found is None:
             empty = {"daily": [], "total": 0.0, "ai": 0.0, "cloud": 0.0}
