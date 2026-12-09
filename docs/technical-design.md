@@ -645,6 +645,16 @@ counts all read the stage. The stored status is the run workflow's state, and th
 service read it. `tests/test_shown.py` fails a status with no stage, a kind the workflow writes that is neither working
 nor waiting, and a page that reads a task's status as `running` to place it.
 
+**One row for a task, one for a goal.** Every page shows a task the same way, so one function builds its row from its
+stored record: `rows` in `tasks/service.py` adds its hold, its standing with its moves, its stage, its run times and
+whether it can be cleared. `GET /v1/tasks` and `GET /v1/tasks/{id}` both serve that row. The task's own read adds
+`retry`, which only its page shows. A person's send on a task answers with the row as it then stands: cancel, retry,
+restart, merge, clear, a budget answer, a count of attempts, a review claimed, released, decided or sent on, a
+dismissed finding and an approved workflow change. `rows` in `planner/service.py` builds a goal's row: its standing, its cost and its moves.
+`GET /v1/goals` and `GET /v1/goals/{id}` both serve it, and a goal read alone reads only its own open tasks for its
+standing. `tests/tasks/test_task_rows.py` and `tests/planner/test_goal_rows.py` fail a field one route serves and the
+other lacks.
+
 **When an issue is Done.** A goal's Board, Graph, progress bar, count of finished issues and split issues all use one
 rule, served as each issue's column (`finished` in `planner/board.py`). An issue with a task is Done only when the task has ended
 as done. After its pull request merges, the task stays In review while it waits for the merge commit's checks or fixes
@@ -2244,9 +2254,10 @@ writing-pass rewrites, and embeddings. Muxxy records no cost for embeddings.
 
 `tasks/performance.py` defines the cost measures.
 
-`GET /v1/tasks` gives each task `run_seconds`, the total time of its finished runs (0 for a task that never ran),
-and `running_since`, the start of the run going now or null. A run starts at its `run_prompt` event and ends at
-its `attempt_finished` event. `tasks/run_times.py` reads both event types for the whole page in one events read.
+A task's row carries `run_seconds`, the total time of its finished runs (0 for a task that never ran), and
+`running_since`, the start of the run going now or null. A run starts at its `run_prompt` event and ends at its
+`attempt_finished` event. `tasks/run_times.py` reads both event types for the whole page in one events read. When
+the event service does not answer, both are null: the task is still shown, and a send that worked still answers.
 
 ## Scheduling and supervision
 

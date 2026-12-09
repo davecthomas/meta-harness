@@ -24,6 +24,7 @@ from decimal import Decimal
 from typing import Literal
 from datetime import date, datetime, timedelta, timezone
 
+import psycopg
 from fastapi import Depends, FastAPI, Query, Response
 from pydantic import BaseModel, Field
 
@@ -469,6 +470,38 @@ def create_app(
             response.status_code = 200
         return task
 
+    def rows(conn: psycopg.Connection, tasks: list[dict]) -> list[dict]:
+        """Each task as every page shows it, from its stored row. The list and the task's own read both serve
+        this and nothing else builds it, so a page that reads one task can put its row into every list that
+        holds the task."""
+        # Why the scheduler holds a queued task, from the scheduler's own record of it.
+        held = holds.for_tasks(conn, [t["id"] for t in tasks if t["status"] == "queued"])
+        levels = shown.goal_autonomies(conn, [str(t.get("goal_id") or "") for t in tasks])
+        level = {t["id"]: levels.get(str(t.get("goal_id") or "")) for t in tasks}
+        # Who has each task, from the supervisor's own record of it. A closed task is nobody's.
+        standings = standing.for_tasks(
+            conn, [t["id"] for t in tasks if t["status"] != "closed"], {k: v for k, v in level.items() if v}
+        )
+        ran = run_times.for_tasks(events, [t["id"] for t in tasks])
+        for task in tasks:
+            task.update(ran[task["id"]])
+            task["held"] = held.get(task["id"])
+            task["starts"] = _starts(task)
+            _at_level(task, level[task["id"]])
+            task["standing"] = moves.served(standings.get(task["id"]), task, level[task["id"]])
+            task["budget_request"] = requested(task)
+            # Its run ended at its pull request, so Clear takes it off the lists (the route's own rule).
+            task["clearable"] = task["status"] in CLEARABLE
+        # The one status each shows on every page (shown.py), from the fields above and its goal's status.
+        shown.mark(conn, tasks)
+        return tasks
+
+    def row(task: dict) -> dict:
+        """The task's row as it stands once a person's send is done, for the send's answer: a page shows the
+        answer and reads nothing again."""
+        with app.state.pool.connection() as conn:
+            return rows(conn, [task])[0]
+
     @app.get("/v1/tasks")
     def find_or_list(
         external_ref: str | None = None,
@@ -505,25 +538,7 @@ def create_app(
                 has_it,
                 stages=stage.split(",") if stage else None,
             )
-            held = holds.for_tasks(conn, [t["id"] for t in tasks if t["status"] == "queued"])
-            levels = shown.goal_autonomies(conn, [str(t.get("goal_id") or "") for t in tasks])
-            level = {t["id"]: levels.get(str(t.get("goal_id") or "")) for t in tasks}
-            standings = standing.for_tasks(
-                conn, [t["id"] for t in tasks if t["status"] != "closed"], {k: v for k, v in level.items() if v}
-            )
-            ran = run_times.for_tasks(events, [t["id"] for t in tasks])
-            for task in tasks:
-                task.update(ran[task["id"]])
-                task["held"] = held.get(task["id"])
-                task["starts"] = _starts(task)
-                _at_level(task, level[task["id"]])
-                task["standing"] = moves.served(standings.get(task["id"]), task, level[task["id"]])
-                task["budget_request"] = requested(task)
-                # Its run ended at its pull request, so Clear takes it off the lists (the route's own rule).
-                task["clearable"] = task["status"] in CLEARABLE
-            # The one status each shows on every page (shown.py), from the fields above and its goal's status.
-            shown.mark(conn, tasks)
-            return {"tasks": tasks, "total": total, "offset": offset, "limit": limit}
+            return {"tasks": rows(conn, tasks), "total": total, "offset": offset, "limit": limit}
 
     @app.get("/v1/tasks/unnamed")
     def unnamed(limit: int = Query(60, ge=1, le=200), who: Caller = Depends(service_only)) -> dict:
@@ -534,17 +549,10 @@ def create_app(
 
     @app.get("/v1/tasks/{task_id}")
     def read(task_id: str, who: Caller = Depends(caller)) -> dict:
+        """The task as every list shows it (rows), and beside that what only its own page shows: `retry`, the
+        retry Muxxy will make by itself."""
         with app.state.pool.connection() as conn:
-            task = visible(store.get(conn, task_id), who)
-            # Why the scheduler holds a queued task, from the scheduler's own record of it.
-            task["held"] = holds.get(conn, task_id) if task["status"] == "queued" else None
-            task["starts"] = _starts(task)
-            # Who has the task, from the supervisor's own record of it.
-            level = shown.goal_autonomies(conn, [str(task.get("goal_id") or "")]).get(str(task.get("goal_id") or ""))
-            _at_level(task, level)
-            task["standing"] = moves.served(standing.get(conn, task_id, level), task, level)
-            task["budget_request"] = requested(task)
-            shown.mark(conn, [task])
+            [task] = rows(conn, [visible(store.get(conn, task_id), who)])
         task["retry"] = retry_coming(task)
         return task
 
@@ -558,7 +566,7 @@ def create_app(
             emit_status(task, previous, who.actor)
         else:
             events.emit("task_cancel_requested", {"reason": reason}, task_id=task_id, actor=who.actor)
-        return task
+        return row(task)
 
     @app.post("/v1/tasks/{task_id}/attempts")
     def attempts(task_id: str, body: AttemptsIn, who: Caller = Depends(caller)) -> dict:
@@ -566,7 +574,7 @@ def create_app(
         to compare and pick one."""
         with app.state.pool.connection() as conn:
             visible(store.get(conn, task_id), who)
-            return store.set_attempts(conn, task_id, body.count)
+            return rows(conn, [store.set_attempts(conn, task_id, body.count)])[0]
 
     @app.post("/v1/tasks/{task_id}/messages", status_code=202)
     def message(task_id: str, body: MessageIn, who: Caller = Depends(caller)) -> dict:
@@ -621,10 +629,10 @@ def create_app(
         if action == "restart":
             restarted = {"max_usd": task["max_usd"], "retries": task["retries"], "pr_url": task.get("pr_url") or ""}
             events.emit("task_restarted", restarted, task_id=task_id, actor=who.actor)
-            return task
+            return row(task)
         retried = {"action": action, "resume": task["resume"], "max_usd": task["max_usd"], "retries": task["retries"]}
         events.emit("task_retried", retried, task_id=task_id, actor=who.actor)
-        return task
+        return row(task)
 
     @app.post("/v1/tasks/{task_id}/restart", status_code=202)
     def restart(task_id: str, body: RetryIn | None = None, who: Caller = Depends(caller)) -> dict:
@@ -669,14 +677,14 @@ def create_app(
         task = review_word(task_id, f"dismiss:{round_no}:{finding}:{reason}", who)
         dismissed = {"round": round_no, "finding": finding, "reason": reason}
         events.emit("finding_dismissed", dismissed, task_id=task_id, actor=who.actor)
-        return task
+        return row(task)
 
     def operator_review(task_id: str, who: Caller, change, event: str, payload: dict) -> dict:
         with app.state.pool.connection() as conn:
             visible(store.get(conn, task_id), who)
             task = change(conn)
         events.emit(event, payload, task_id=task_id, actor=who.actor)
-        return task
+        return row(task)
 
     @app.post("/v1/tasks/{task_id}/review/claim", status_code=202)
     def claim_review(task_id: str, who: Caller = Depends(caller)) -> dict:
@@ -727,7 +735,7 @@ def create_app(
         none left, the round counts as clean."""
         task = review_word(task_id, f"proceed:{round_no}", who)
         events.emit("review_proceeded", {"round": round_no}, task_id=task_id, actor=who.actor)
-        return task
+        return row(task)
 
     @app.post("/v1/tasks/{task_id}/budget", status_code=202)
     def budget(task_id: str, body: BudgetIn, who: Caller = Depends(caller)) -> dict:
@@ -739,7 +747,7 @@ def create_app(
             task = store.decide_budget(conn, task_id, body.action, body.max_usd, who.actor)
         decided = {"action": body.action, "max_usd": str(body.max_usd) if body.max_usd is not None else None}
         events.emit("budget_decision", decided, task_id=task_id, actor=who.actor)
-        return task
+        return row(task)
 
     @app.get("/v1/tasks/{task_id}/workflow-change")
     def workflow_change(task_id: str, who: Caller = Depends(caller)) -> dict:
@@ -768,7 +776,7 @@ def create_app(
             task = store.get(conn, task_id)
         approved = {"digest": body.digest, "files": change["files"]}
         events.emit("workflow_change_approved", approved, task_id=task_id, actor=person)
-        return task
+        return row(task)
 
     @app.get("/v1/messages/pending")
     def pending(who: Caller = Depends(service_only)) -> dict:
@@ -910,7 +918,7 @@ def create_app(
         with app.state.pool.connection() as conn:
             task, previous = store.set_status(conn, task_id, status, reason)
         emit_status(task, previous, who.actor)
-        return task
+        return row(task)
 
     @app.post("/v1/tasks/{task_id}/recover")
     def recover(task_id: str, body: RecoverIn, who: Caller = Depends(service_only)) -> dict:
