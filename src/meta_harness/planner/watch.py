@@ -1,0 +1,241 @@
+# Created by the meta-harness in run t-69e7104d7361:run-2 on harness:pi-careful/claude:claude-opus-5-5.
+
+"""A goal that watches a label (docs/specs/watch-a-label.md, part 1): its setting, the look for another goal
+that watches the same label, and turning the watch off and on.
+
+    POST /v1/goals/{goal_id}/watch    {"on": false} stops watching; {"on": true} watches again
+
+A goal's `watch` is null when it watches nothing, else {"repos": [...], "since": "<time>", "stopped_at": null}.
+`repos` limits the watch, and empty means every repo. A watching goal starts active with an empty plan that
+the person who started it approved, so no planning run spends on a goal with no issue yet. Its sweep reads no
+label, and it is never met while it watches. Once it stops watching it is met when its work ends.
+
+An issue goes to one goal, so a goal may not watch a label that another open goal watches in the same place:
+the same Jira project, or a GitHub repo the two share. A watch with no limit covers every GitHub repo, so it
+meets any other GitHub watch of its label. The look reads every goal, as the deployment, since the row rules
+hide other people's goals from the person who asks. The refusal names the other goal only to its owner.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import psycopg
+from fastapi import Depends, FastAPI
+from pydantic import BaseModel, Field
+
+from meta_harness import db, errors, owners, work
+from meta_harness.config import store as config_store
+from meta_harness.planner import plans, store
+
+log = logging.getLogger("meta_harness.planner")
+
+JIRA = "jira"
+# The issues taken in this long before the latest one count as the same intake: the label watch's interval.
+LAST_TURN_SECONDS = 300
+# How many of a goal's latest issue_added events are read for what it took in last.
+LAST_READ = 200
+
+NEEDS_LABEL = "Pick the label to watch: the goal takes in each issue with that label."
+PLANS_EACH = (
+    "A goal that watches a label plans each issue as it comes. Leave out the specification, the plan from the "
+    "description and Plan only."
+)
+NO_BUDGET = "Set a budget: a goal that watches a label keeps taking in issues until its budget stops it."
+TRACKED = (
+    "Muxxy only tracks spend now, so no budget would stop a goal that watches a label. Ask an admin to turn on "
+    "Stop at budgets and spend limits under Configuration, Task policy."
+)
+OTHERS = (
+    "Another person's goal already watches {label} in {place}. An issue goes to one goal, so pick another label, "
+    "or ask an admin."
+)
+YOURS = (
+    'Your goal "{title}" already watches {label} in {place}. An issue goes to one goal, so pick another label, '
+    "or stop watching on that goal."
+)
+ENDED = "The goal has ended, so it cannot watch again. Reopen it first."
+NOT_WATCHING = "This goal watches no label, so there is nothing to turn on or off."
+
+
+class WatchIn(BaseModel):
+    # The repos the watch is limited to. Empty: every repo the goal's owner can push to.
+    repos: list[str] = Field(default_factory=list)
+
+
+class WatchSet(BaseModel):
+    # False: stop watching, and let the goal finish what it holds. True: watch again while the goal is open.
+    on: bool
+
+
+def watching(goal: dict[str, Any]) -> bool:
+    """Whether the goal watches its label now: it has a watch, and the watch has not stopped."""
+    watch = goal.get("watch")
+    return bool(watch) and not watch.get("stopped_at")
+
+
+def new(repos: list[str]) -> dict[str, Any]:
+    """A watch that starts now, limited to these repos (none: every repo)."""
+    return {"repos": list(repos), "since": datetime.now(UTC).isoformat(), "stopped_at": None}
+
+
+def title(label: str) -> str:
+    return f"Issues labeled {label}"
+
+
+def statement(label: str) -> str:
+    return f"Fix each open issue labeled {label} as it appears."
+
+
+def refuse_new(label: str | None, max_usd: Any, from_text: bool, plan_only: bool) -> None:
+    """Refuses a watching goal that cannot be one: no label, planned from its own words, no budget, or saved
+    while budgets only track spend, when nothing would stop it."""
+    if not label:
+        raise errors.YoursToFix(NEEDS_LABEL)
+    if from_text or plan_only:
+        raise errors.YoursToFix(PLANS_EACH)
+    if max_usd is None:
+        raise errors.YoursToFix(NO_BUDGET)
+    if config_store.budget_policy(fresh=True) == "track":
+        raise errors.NotNow(TRACKED)
+
+
+def _project(goal: dict[str, Any]) -> str:
+    return str((goal.get("tracker_settings") or {}).get("project") or "").strip().upper()
+
+
+def _limit(goal: dict[str, Any]) -> dict[str, str]:
+    """The repos a watch is limited to, by their lowercased name; empty for every repo."""
+    return {name.lower(): name for name in (goal.get("watch") or {}).get("repos") or []}
+
+
+def place(mine: dict[str, Any], theirs: dict[str, Any]) -> str | None:
+    """Where two watches of one label could take the same issue, as a person reads it; None when they cannot.
+    mine and theirs: goals, or a goal to be, with their tracker, tracker settings and watch."""
+    if (mine.get("tracker") or "") != (theirs.get("tracker") or ""):
+        return None
+    if mine.get("tracker") == JIRA:
+        project = _project(mine)
+        return f"the Jira project {project}" if project and project == _project(theirs) else None
+    ours, other = _limit(mine), _limit(theirs)
+    if ours and other:
+        shared = [name for key, name in sorted(ours.items()) if key in other]
+        return ", ".join(shared) or None
+    limited = ours or other
+    return ", ".join(name for _, name in sorted(limited.items())) if limited else "GitHub"
+
+
+def refuse_taken(goal: dict[str, Any], who: str) -> None:
+    """Refuses a watch whose label another open goal watches in the same place. goal: the goal, or the goal to
+    be, with its label, tracker, tracker settings and watch. who: the person asking, who is told which goal
+    only when it is their own."""
+    label = str(goal.get("label") or "").strip().lower()
+    with db.session(work.Work.for_deployment("the goals that watch a label"), autocommit=True) as conn:
+        others = store.watching_goals(conn)
+    for other in others:
+        if other["id"] == goal.get("id") or str(other.get("label") or "").strip().lower() != label:
+            continue
+        where = place(goal, other)
+        if where is None:
+            continue
+        if owners.owner_of(other) == who.strip().lower():
+            name = other.get("title") or other["id"]
+            raise errors.NotNow(YOURS.format(title=name, label=goal["label"], place=where))
+        raise errors.NotNow(OTHERS.format(label=goal["label"], place=where))
+
+
+def start(conn: psycopg.Connection, goal: dict[str, Any], who: str) -> tuple[dict[str, Any], int, dict[str, Any]]:
+    """Gives a new watching goal its empty approved plan, in the caller's transaction, and makes it active
+    when it was started. Returns the goal, the plan's version and the fields that changed with their old
+    values, for `announce_start` once the transaction commits."""
+    plan = plans.save_watching(conn, goal["id"], who)
+    if goal["status"] != "planning":
+        # Saved without starting: resuming it makes it active, since its plan is approved (store.started).
+        return store.get(conn, goal["id"]), plan["version"], {}
+    moved, changed = store.update(conn, goal["id"], status="active")
+    return moved, plan["version"], changed
+
+
+def announce_start(events: Any, goal: dict[str, Any], version: int, changed: dict[str, Any], who: str) -> None:
+    """Records what `start` did: the plan's approval, and the goal's move to active."""
+    events.emit(
+        "plan_approved",
+        {"goal_id": goal["id"], "version": version, "issues": []},
+        actor=who,
+        tags={"goal_id": goal["id"]},
+    )
+    if changed:
+        changes = {k: {"from": _text(v), "to": _text(goal[k])} for k, v in changed.items()}
+        events.emit("goal_changed", {"goal_id": goal["id"], "changes": changes}, actor=who)
+
+
+def _text(value: Any) -> str | None:
+    return None if value is None else str(value)
+
+
+def last_taken(read: Callable[..., dict[str, Any]], goal_id: str) -> dict[str, Any] | None:
+    """When the goal last took issues in, and which: the planner's latest issue_added events for it, those
+    within LAST_TURN_SECONDS of the newest. None when it has taken none in. read: the event client's read."""
+    page = read(0, LAST_READ, before_position=2**62, event_type="issue_added", goal_id=goal_id)["events"]
+    taken = [e for e in page if e.get("actor") == "planner" and e.get("time_utc")]
+    if not taken:
+        return None
+    at = max(_time(e["time_utc"]) for e in taken)
+    turn = at - timedelta(seconds=LAST_TURN_SECONDS)
+    refs = [str((e.get("payload") or {}).get("ref") or "") for e in taken if _time(e["time_utc"]) >= turn]
+    return {"at": at.isoformat(), "refs": list(dict.fromkeys(ref for ref in refs if ref))}
+
+
+def _time(value: Any) -> datetime:
+    found = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+    return found if found.tzinfo else found.replace(tzinfo=UTC)
+
+
+def served(goal: dict[str, Any], read: Callable[..., dict[str, Any]]) -> dict[str, Any] | None:
+    """The goal's watch as its page shows it, with `last`; None for a goal that watches nothing. Events that
+    cannot be read leave `last` null, and the goal is still shown."""
+    if not goal.get("watch"):
+        return None
+    try:
+        last = last_taken(read, goal["id"])
+    except Exception as err:  # noqa: BLE001 - a goal's page does not fail for want of what it took in last
+        log.warning("goal %s: could not read what it took in last: %s", goal["id"], err, extra={"problem": "outside"})
+        last = None
+    return {**goal["watch"], "last": last}
+
+
+def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], dict], events: Any) -> None:
+    @app.post("/v1/goals/{goal_id}/watch")
+    async def set_watch(goal_id: str, body: WatchSet, who: str = Depends(operator)) -> dict:
+        """Stops the goal's watch, or starts it again while the goal is open, and records goal_watch_set. 409
+        for a goal that ended, or when another open goal watches the label in the same place."""
+        goal = await asyncio.to_thread(load, goal_id)
+        watch = goal.get("watch")
+        if not watch:
+            raise errors.YoursToFix(NOT_WATCHING)
+        if watching(goal) == body.on:
+            return goal
+        if body.on:
+            if goal["status"] not in store.OPEN_GOAL_STATUSES:
+                raise errors.NotNow(ENDED)
+            await asyncio.to_thread(refuse_taken, goal, who)
+            changed = {**watch, "stopped_at": None}
+        else:
+            changed = {**watch, "stopped_at": datetime.now(UTC).isoformat()}
+
+        def save() -> None:
+            with db.session(autocommit=True) as conn:
+                store.set_watch(conn, goal_id, changed)
+
+        await asyncio.to_thread(save)
+        events.emit(
+            "goal_watch_set",
+            {"goal_id": goal_id, "on": body.on, "by": who},
+            actor=who,
+            tags={"goal_id": goal_id},
+        )
+        return await asyncio.to_thread(load, goal_id)

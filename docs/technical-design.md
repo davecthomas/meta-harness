@@ -1146,7 +1146,8 @@ the Repos field on the goal's Settings tab.
 A console user may also create a goal with no repos. `POST /v1/goals` allows that only with their own GitHub
 access (`owners.asking()` is set and GitHub sign-in is set up), for a goal planned from its description or from a
 specification sent as text, and with no picked issues. Any other request with no repos is refused with "Pick its
-repos: a goal that takes issues by label or by key, or plans from a specification issue, needs them." For an
+repos: a goal that takes issues by label or by key, or plans from a specification issue, needs them." A goal that
+watches a label is not refused ("Watching a label", below). For an
 allowed request the route calls `repo_pick.pick` under the request's `Work` before it saves, with the goal's
 title, statement and specification text, then saves the goal with the picked repos and sets their
 `repo_reasons`. When the pick fails or names no repo, the route refuses the request with the pick's reason and
@@ -1177,7 +1178,25 @@ first" (409). `GET /v1/goals/{id}` returns `changes`, oldest first.
 is JSON, `{"repos", "since", "stopped_at"}`. `planner.goal.intake_at` is when the goal's open intake started.
 `planner.issue_link.repo_reason` is why the planner chose the issue's repo. `store.set_watch`, `store.set_intake`
 and `store.set_link_repo_reason` save them. `store.watching_goals` lists open goals whose watch has no `stopped_at`,
-oldest `since` first. No route or pass uses them yet.
+oldest `since` first. `planner.goal.watch` is set by the route below. No pass uses `intake_at` or `repo_reason` yet.
+
+**Watching a label.** `POST /v1/goals` takes `watch` (`{"repos": [...]}`) for a goal with a label
+(`planner/watch.py`). Such a goal may name no repo, since its repos are the ones its issues are in. The route saves
+`watch` as `{"repos", "since": <now>, "stopped_at": null}`, with the title "Issues labeled <label>" and the
+statement "Fix each open issue labeled <label> as it appears." It refuses a watching goal with no `max_usd`, one
+saved while the budget policy is `track`, and one planned from its description, a specification or Plan only. It
+also refuses one whose label another open goal watches in the same place: the same Jira project, or a GitHub repo
+the two share. A watch with no repo limit covers every GitHub repo. The look reads every goal as
+`Work.for_deployment`, and the refusal names the other goal only to its owner. Starting the goal saves an empty plan
+approved by the person who started it (`plans.save_watching`), and the goal is `active` at once. No planning run
+starts until an issue comes: `plan_one` leaves a watching goal with no issue as it is. `plans.problems` still
+refuses an empty plan for any other goal. `POST /v1/goals/{id}/watch` with `{"on": false}` sets `stopped_at`;
+`{"on": true}` clears it while the goal is open, after the same look for another goal. Each change emits
+`goal_watch_set` (`goal_id`, `on`, `by`). `GET /v1/goals/{id}` serves `watch` with `last`, `{"at", "refs"}`: the
+planner's latest `issue_added` events, those within five minutes of the newest, or null when it took none in. The
+sweep never meets a goal that watches, and reads no label for a goal with `watch`: it takes in the issues added to
+it, as it does for issues added by key. Once the goal stops watching, it is met when its work ends. The pass that
+adds each new labeled issue (step 2 of the spec) is not built yet.
 
 A saved change then revises the plan (`planner/goal_changes_apply.py`), by the goal's state. A planning goal with no
 run drafting starts a revising run now, with the change as its note. One with a run drafting starts none, and the

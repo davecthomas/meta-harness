@@ -137,6 +137,7 @@ from meta_harness.planner import (
     store,
     unstick_api,
     sysadmin,
+    watch,
     invite_email,
     issue_finder,
     public_pages,
@@ -148,6 +149,7 @@ from meta_harness.planner import (
     splits,
     shipped,
 )
+from meta_harness.planner.watch import WatchIn
 from meta_harness.planner.sweep import (
     FOLLOW_UP_SECONDS,
     Events,
@@ -260,6 +262,9 @@ class GoalIn(BaseModel):
     # The goal this one continues, by id (follow_on.py): its page links back, and its planning reads that goal's
     # record. Set by Add follow-on goal on a goal's Next steps.
     follows: str | None = Field(default=None, min_length=1, max_length=100)
+    # Watch the label: each open issue with it joins the goal as it appears, until the watch stops (watch.py).
+    # Such a goal may name no repo; its title and statement come from its label.
+    watch: WatchIn | None = None
 
 
 class CancelIn(BaseModel):
@@ -603,7 +608,8 @@ def create_app(
         planner tries again on its next pass. While issues wait for a status and the goal's owner has chosen
         nothing for them, it waits for that choice: they are asked once, before the run is paid for. A yolo goal
         asks nobody, and plans the rest. A goal that plans over issues that exist, and has none open yet, is
-        not planned: a planning run would spend on nothing. It goes back to not started, and False comes back."""
+        not planned: a planning run would spend on nothing. It goes back to not started, and False comes back.
+        A watching goal with none stays as it is, since the label watch brings its issues (watch.py)."""
         if not await asyncio.to_thread(plan_pass.first_run_missing, await asyncio.to_thread(load, goal["id"])):
             return True
         try:
@@ -622,6 +628,9 @@ def create_app(
             if undecided and goal.get("autonomy") != yolo.YOLO:
                 return True
             from_text = goal["modality"] in store.PLANNED_MODALITIES or await asyncio.to_thread(specs.of, goal["id"])
+            if not issues and not from_text and goal.get("watch"):
+                # A watching goal waits for its issues as it is: no planning run starts until one comes.
+                return True
             if not issues and not from_text and not goal.get("plan_approved_at"):
                 await asyncio.to_thread(move_with, goal["id"], who, "paused", {"planning"})
                 log.info("goal %s: no open issue to plan over yet, so no planning task started", goal["id"])
@@ -2065,7 +2074,8 @@ def create_app(
         if body.follows:
             # A goal the person cannot read is, to them, no goal: this refuses it as a missing one.
             await asyncio.to_thread(load, body.follows)
-        picks_repos = not body.repos
+        # A watching goal's repos are the ones its issues are in, which it gains as they come.
+        picks_repos = not body.repos and body.watch is None
         if picks_repos:
             await repos_may_be_left_out(body)
         names = await goal_repos(body.repos, who)
@@ -2077,6 +2087,8 @@ def create_app(
         # A goal with a specification is planned from it, whatever else it takes in. Every goal is planned before
         # its work starts (goals.make); this one plans its issues from its own words.
         from_text = body.modality in store.PLANNED_MODALITIES or body.spec is not None
+        if body.watch is not None:
+            watch.refuse_new(body.label, body.max_usd, from_text, bool(body.plan_only))
         # A goal that plans its own issues needs neither: its plan's issues get a label of the goal's own. Nor
         # does one that takes the issues assigned to the meta-harness in its tracker.
         chosen_tracker = body.tracker or tracker_registry.default()
@@ -2101,6 +2113,9 @@ def create_app(
             )
         if why := parallel_reason(body.max_parallel):
             raise errors.YoursToFix(why)
+        watched: dict | None = None
+        if body.watch is not None:
+            watched = watch.new(await goal_repos(body.watch.repos, who))
         reasons: dict[str, str] | None = None
         if picks_repos:
             reasons = await picked_for(body, who)
@@ -2111,8 +2126,13 @@ def create_app(
         bound_tracker(scheme, names, body.tracker_settings)
         loaded = await loaded_spec(body, scheme, names)
         pairs = checked_refs(body.refs, names, scheme, body.tracker_settings)
+        if watched is not None:
+            body.title, body.statement = watch.title(str(body.label)), watch.statement(str(body.label))
+            taken = {"label": body.label, "tracker": scheme, "tracker_settings": body.tracker_settings}
+            await asyncio.to_thread(watch.refuse_taken, {**taken, "watch": watched}, who)
         fields = {
-            **body.model_dump(exclude={"refs", "autonomy", "spec", "adversarial_review", "follows"}),
+            **body.model_dump(exclude={"refs", "autonomy", "spec", "adversarial_review", "follows", "watch"}),
+            "watch": watched,
             # full is auto_merge on, whichever of the two the caller sent.
             "auto_merge": body.auto_merge if body.autonomy is None else body.autonomy in store.MERGES_ITSELF,
             "tracker": scheme,
@@ -2134,6 +2154,11 @@ def create_app(
                 specs.save(conn, goal["id"], loaded[0], loaded[1], who)
             if from_text and not goal["label"]:
                 goal, _ = store.update(conn, goal["id"], label=planning.goal_label(goal))
+            started: tuple[int, dict] | None = None
+            if watched is not None:
+                # Active at once, with an empty plan its creator approved: no planning run until an issue comes.
+                goal, version, moved = watch.start(conn, goal, who)
+                started = (version, moved)
         # A goal acts as the operator who created it, once they have connected GitHub: its work on GitHub then
         # uses their access. With no connection it uses the GitHub App, as before.
         if await asyncio.to_thread(acting.connected, who):
@@ -2149,6 +2174,8 @@ def create_app(
             # Before its planning task starts, which reads the record of the goal it continues.
             await asyncio.to_thread(follow_on.record_link, goal["id"], body.follows)
         goals.announce(events, goal, held, who)
+        if started is not None:
+            watch.announce_start(events, goal, *started, who)
         if goal["status"] == "planning":
             # Before the answer goes back, so the goal it shows already names its planning task.
             await plan_one(goal, who)
@@ -2268,6 +2295,8 @@ def create_app(
         goal_moves.give([goal])
         # How long the goal has run, worked out from its records so every open page agrees (running_time.py).
         await asyncio.to_thread(running_time.give, goal, events.read)  # pyright: ignore[reportAttributeAccessIssue]
+        # What the goal watches, with when it last took issues in, and which.
+        goal["watch"] = await asyncio.to_thread(watch.served, goal, events.read)  # pyright: ignore[reportAttributeAccessIssue]
         if owners.for_sysadmin(goal):
             # The problem a sysadmin goal fixes, shown above its board so its reason is in view.
             def problem() -> dict | None:
@@ -2827,6 +2856,7 @@ def create_app(
     reach.register(app, operator, github_transport)
     lessons_api.register(app, operator)
     acts_as_api.register(app, operator, load, events, github_transport)
+    watch.register(app, operator, load, events)
     similar_goals.register(app, operator, events, gateway_transport)
     speech_api.register(app, operator, gateway_transport)
     # An operator waits on this sizing (Fix with AI sizes the changed issue), so it keeps the default deadline.

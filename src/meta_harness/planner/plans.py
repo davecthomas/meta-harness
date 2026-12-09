@@ -697,6 +697,20 @@ def save(
         return _plan(cur.fetchone())
 
 
+# The source of a watching goal's first plan (save_watching).
+WATCHING = "watch"
+
+
+def save_watching(conn: psycopg.Connection, goal_id: str, who: str) -> dict:
+    """Saves a watching goal's first plan, empty and approved by `who`, the person who started the goal. Its
+    issues come as the label watch adds them, so no planning run spends on a goal with none yet. This is the
+    one empty plan saved: `problems` still refuses an empty plan for any other goal."""
+    with conn.transaction():
+        plan = save(conn, goal_id, [], [], WATCHING, who)
+        set_approved(conn, goal_id)
+    return plan
+
+
 def latest(conn: psycopg.Connection, goal_id: str) -> dict | None:
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(

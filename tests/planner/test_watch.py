@@ -1,0 +1,277 @@
+# Created by the meta-harness in run t-69e7104d7361:run-2 on harness:pi-careful/claude:claude-opus-5-5.
+
+"""A goal that watches a label (docs/specs/watch-a-label.md, part 1; planner/watch.py)."""
+
+import json
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+
+from meta_harness import db, work
+from meta_harness.config import store as config_store
+from meta_harness.planner import plans, store, watch
+from meta_harness.planner.service import create_app
+from meta_harness.run_service.paths import REPO_ROOT
+
+from .test_planner import OPERATOR, REPO, Events, FakeTasks, FakeTracker, _label, _no_title, _number, migrated, registry  # noqa: F401
+
+pytestmark = pytest.mark.db
+OTHER_REPO = "davecthomas/ai-api-unified"
+
+
+@pytest.fixture(autouse=True)
+def budgets_stop(monkeypatch):
+    monkeypatch.setattr(config_store, "budget_policy", lambda fresh=False: "block")
+
+
+@pytest.fixture
+def parts():
+    return Events(), FakeTracker(), FakeTasks()
+
+
+@pytest.fixture
+def api(parts):
+    events, tracker, tasks = parts
+    app = create_app(
+        events,
+        tracker,
+        tasks,
+        operator_keys={"op-key": "dave"},
+        service_keys={"svc": "console"},
+        sweep_seconds=0,
+        titler=_no_title,
+    )
+    with TestClient(app) as client:
+        yield client
+    work.Work.from_request(None).begin()
+
+
+def _as(user: str) -> dict:
+    """The headers the edge sends for a signed-in console user."""
+    return {"Authorization": "Bearer svc", "X-MH-Actor": user}
+
+
+def _watching(api, label: str, headers: dict = OPERATOR, watched: list[str] | None = None, **fields):
+    body = {"statement": "Watch it.", "label": label, "max_usd": "20", "watch": {"repos": watched or []}, **fields}
+    return api.post("/v1/goals", json=body, headers=headers)
+
+
+def _made(api, label: str, **fields) -> dict:
+    made = _watching(api, label, **fields)
+    assert made.status_code == 201, made.text
+    return made.json()
+
+
+def _sweep(api, goal: dict) -> dict:
+    swept = api.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
+    assert swept.status_code == 200, swept.text
+    return swept.json()
+
+
+def test_a_watching_goal_starts_active_with_an_empty_plan_its_starter_approved(api, parts, real_plans):
+    events, _, tasks = parts
+    label = _label()
+
+    goal = _made(api, label)
+
+    assert goal["status"] == "active" and goal["started_at"]
+    assert goal["repos"] == [], "a watching goal may name no repo"
+    assert goal["title"] == f"Issues labeled {label}"
+    assert goal["statement"] == f"Fix each open issue labeled {label} as it appears."
+    assert goal["watch"]["repos"] == [] and goal["watch"]["since"] and goal["watch"]["stopped_at"] is None
+    assert goal["plan_approved_at"]
+    with db.connect(autocommit=True) as conn:
+        plan = plans.latest(conn, goal["id"])
+    assert plan["drafts"] == [] and plan["created_by"] == "dave" and plan["source"] == plans.WATCHING
+    assert tasks.tasks == {}, "no planning run starts until an issue comes"
+    assert ("plan_approved", {"goal_id": goal["id"], "version": plan["version"], "issues": []}) in events.events
+    moves = [p["changes"]["status"] for t, p in events.events if t == "goal_changed" and p["goal_id"] == goal["id"]]
+    assert moves == [{"from": "planning", "to": "active"}]
+    assert _sweep(api, goal)["met"] is False
+
+
+def test_an_empty_plan_is_still_refused_for_any_other_goal():
+    assert plans.problems([], [REPO]) == [("the plan has no drafts", "The plan has no tasks.")]
+
+
+def test_a_watching_goal_saved_without_starting_is_active_once_resumed(api, real_plans):
+    goal = _made(api, _label(), start=False)
+    assert goal["status"] == "paused" and goal["plan_approved_at"]
+    resumed = api.post(f"/v1/goals/{goal['id']}/resume", headers=OPERATOR)
+    assert resumed.status_code == 200 and resumed.json()["status"] == "active"
+
+
+def test_a_watching_goal_with_no_issue_and_no_plan_is_not_sent_back_to_not_started(api, parts, real_plans):
+    """plan_one leaves it as it is: the label watch brings its issues, and no planning run spends on none."""
+    _, _, tasks = parts
+    goal = _made(api, _label(), start=False)
+    with db.connect(autocommit=True) as conn:
+        conn.execute("DELETE FROM planner.plan WHERE goal_id = %s", (goal["id"],))
+        conn.execute("UPDATE planner.goal SET plan_approved_at = NULL WHERE id = %s", (goal["id"],))
+
+    resumed = api.post(f"/v1/goals/{goal['id']}/resume", headers=OPERATOR)
+
+    assert resumed.status_code == 200, resumed.text
+    assert resumed.json()["status"] == "planning"
+    assert tasks.tasks == {}
+
+
+def test_a_watching_goal_needs_a_label_a_budget_and_budgets_that_stop(api, monkeypatch):
+    no_label = api.post(
+        "/v1/goals", json={"statement": "Watch.", "max_usd": "20", "watch": {"repos": []}}, headers=OPERATOR
+    )
+    assert no_label.status_code == 422 and no_label.json()["detail"] == watch.NEEDS_LABEL
+
+    no_budget = _watching(api, _label(), max_usd=None)
+    assert no_budget.status_code == 422 and no_budget.json()["detail"] == watch.NO_BUDGET
+
+    plan_only = _watching(api, _label(), plan_only=True)
+    assert plan_only.status_code == 422 and plan_only.json()["detail"] == watch.PLANS_EACH
+
+    monkeypatch.setattr(config_store, "budget_policy", lambda fresh=False: "track")
+    tracked = _watching(api, _label())
+    assert tracked.status_code == 409 and tracked.json()["detail"] == watch.TRACKED
+
+
+def test_a_label_another_open_goal_watches_in_the_same_place_is_refused(api):
+    label = _label()
+    first = _made(api, label, watched=[REPO])
+
+    again = _watching(api, label)
+    assert again.status_code == 409
+    assert again.json()["detail"] == watch.YOURS.format(title=first["title"], label=label, place=REPO)
+    assert _watching(api, label.upper(), watched=[REPO]).status_code == 409, "a label is matched in any case"
+
+    elsewhere = _watching(api, label, watched=[OTHER_REPO])
+    assert elsewhere.status_code == 201, "a repo the two do not share"
+    assert _watching(api, _label()).status_code == 201, "another label"
+
+
+def test_the_refusal_names_the_other_goal_only_to_its_owner(api):
+    ana, bo, label = f"ana-{uuid.uuid4().hex[:6]}@example.com", f"bo-{uuid.uuid4().hex[:6]}@example.com", _label()
+    first = _made(api, label, headers=_as(ana))
+
+    theirs = _watching(api, label, headers=_as(bo))
+    assert theirs.status_code == 409
+    assert theirs.json()["detail"] == watch.OTHERS.format(label=label, place="GitHub")
+    assert first["id"] not in theirs.json()["detail"] and first["title"] not in theirs.json()["detail"]
+
+    mine = _watching(api, label, headers=_as(ana))
+    assert mine.status_code == 409
+    assert mine.json()["detail"] == watch.YOURS.format(title=first["title"], label=label, place="GitHub")
+
+
+def test_where_two_watches_meet():
+    def goal(tracker=None, project=None, repos=()):
+        return {"tracker": tracker, "tracker_settings": {"project": project}, "watch": {"repos": list(repos)}}
+
+    assert watch.place(goal("jira", "VL"), goal("jira", "vl")) == "the Jira project VL"
+    assert watch.place(goal("jira", "VL"), goal("jira", "OPS")) is None
+    assert watch.place(goal("jira", "VL"), goal("github")) is None, "another tracker"
+    assert watch.place(goal(repos=["o/a", "o/b"]), goal(repos=["O/B", "o/c"])) == "o/b"
+    assert watch.place(goal(repos=["o/a"]), goal(repos=["o/c"])) is None
+    assert watch.place(goal(repos=["o/a"]), goal()) == "o/a", "a watch with no limit covers every repo"
+    assert watch.place(goal(), goal()) == "GitHub"
+
+
+def test_a_watching_goal_stays_active_while_it_watches_and_once_stopped_ends_with_its_work(api, parts, monkeypatch):
+    events, tracker, tasks = parts
+    # Each issue the watch adds is planned before it runs: that is part 2 of the spec. Here every one is covered.
+    monkeypatch.setattr(store, "plan_covers", lambda conn, goal_id, ref: True)
+    label = _label()
+    goal = _made(api, label, repos=[REPO])
+    unadded = tracker.add(REPO, _number(), labels=[label])
+    assert unadded not in _sweep(api, goal)["joined"], "the sweep reads no label: the watch adds its issues"
+    tracker.issues[unadded].state = "closed"
+
+    ref = tracker.add(REPO, _number(), labels=[label])
+    assert api.post(f"/v1/goals/{goal['id']}/issues", json={"refs": [ref]}, headers=OPERATOR).status_code == 200
+    _sweep(api, goal)
+    [task] = [t for t in tasks.tasks.values() if t["external_ref"] == ref]
+    tracker.issues[ref].state = "closed"
+    task["status"] = "closed"
+
+    assert _sweep(api, goal)["met"] is False, "every issue closed, and it still watches"
+    assert api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["status"] == "active"
+
+    stopped = api.post(f"/v1/goals/{goal['id']}/watch", json={"on": False}, headers=OPERATOR)
+    assert stopped.status_code == 200 and stopped.json()["watch"]["stopped_at"]
+    assert ("goal_watch_set", {"goal_id": goal["id"], "on": False, "by": "dave"}) in events.events
+    later = tracker.add(REPO, _number(), labels=[label])
+
+    swept = _sweep(api, goal)
+    assert swept["met"] is True and later not in swept["joined"], "met once its work ends; no later issue"
+    assert not any(t["external_ref"] == later for t in tasks.tasks.values())
+
+
+def test_a_watch_turns_on_again_only_while_the_goal_is_open_and_its_label_is_free(api, parts):
+    events, _, _ = parts
+    label = _label()
+    goal = _made(api, label)
+    off = api.post(f"/v1/goals/{goal['id']}/watch", json={"on": False}, headers=OPERATOR).json()
+    again = api.post(f"/v1/goals/{goal['id']}/watch", json={"on": False}, headers=OPERATOR).json()
+    assert again["watch"]["stopped_at"] == off["watch"]["stopped_at"], "stopping twice changes nothing"
+    assert [p for t, p in events.events if t == "goal_watch_set"] == [
+        {"goal_id": goal["id"], "on": False, "by": "dave"}
+    ]
+
+    other = _made(api, label)
+    taken = api.post(f"/v1/goals/{goal['id']}/watch", json={"on": True}, headers=OPERATOR)
+    assert taken.status_code == 409
+    assert taken.json()["detail"] == watch.YOURS.format(title=other["title"], label=label, place="GitHub")
+    api.post(f"/v1/goals/{other['id']}/cancel", headers=OPERATOR)
+
+    on = api.post(f"/v1/goals/{goal['id']}/watch", json={"on": True}, headers=OPERATOR)
+    assert on.status_code == 200 and on.json()["watch"]["stopped_at"] is None
+    assert ("goal_watch_set", {"goal_id": goal["id"], "on": True, "by": "dave"}) in events.events
+
+    api.post(f"/v1/goals/{goal['id']}/cancel", headers=OPERATOR)
+    api.post(f"/v1/goals/{goal['id']}/watch", json={"on": False}, headers=OPERATOR)
+    ended = api.post(f"/v1/goals/{goal['id']}/watch", json={"on": True}, headers=OPERATOR)
+    assert ended.status_code == 409 and ended.json()["detail"] == watch.ENDED
+
+    plain = api.post(
+        "/v1/goals", json={"statement": "Fix.", "repos": [REPO], "label": _label()}, headers=OPERATOR
+    ).json()
+    refused = api.post(f"/v1/goals/{plain['id']}/watch", json={"on": False}, headers=OPERATOR)
+    assert refused.status_code == 422 and refused.json()["detail"] == watch.NOT_WATCHING
+
+
+def test_a_goals_read_says_when_it_last_took_issues_in_and_which(api, parts):
+    events, _, _ = parts
+    goal = _made(api, _label())
+    assert api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["watch"]["last"] is None
+
+    now = datetime.now(UTC)
+    tags = {"goal_id": goal["id"]}
+
+    def taken(ref: str, at: datetime, actor: str = "planner") -> None:
+        events.emit("issue_added", {"ref": ref}, actor=actor, tags=tags, time_utc=at.isoformat())
+
+    taken("github:o/r#1", now - timedelta(hours=2))
+    taken("github:o/r#2", now - timedelta(minutes=1))
+    taken("github:o/r#3", now)
+    taken("github:o/r#4", now, actor="dave")
+
+    last = api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["watch"]["last"]
+    assert last == {"at": now.isoformat(), "refs": ["github:o/r#2", "github:o/r#3"]}
+
+    plain = api.post("/v1/goals", json={"statement": "Fix.", "repos": [REPO], "label": _label()}, headers=OPERATOR)
+    assert api.get(f"/v1/goals/{plain.json()['id']}", headers=OPERATOR).json()["watch"] is None
+
+
+def test_goal_watch_set_is_a_registered_schema():
+    schemas = json.loads((REPO_ROOT / "tests" / "events" / "registered_schemas.json").read_text())
+    assert schemas["goal_watch_set v1"]["required"] == ["goal_id", "on", "by"]
+
+
+def test_the_look_for_another_goal_reads_every_goal(api):
+    """The row rules hide another person's goal from the person who asks: the look reads as the deployment."""
+    ana, label = f"ana-{uuid.uuid4().hex[:6]}@example.com", _label()
+    _made(api, label, headers=_as(ana))
+    with db.session(work.Work.for_deployment("a test"), autocommit=True) as conn:
+        assert any(g["label"] == label for g in store.watching_goals(conn))
+    with work.Work.as_user("bo@example.com", False).run(), pytest.raises(Exception, match="already watches"):
+        watch.refuse_taken({"label": label, "tracker": None, "watch": {"repos": []}}, "bo@example.com")
