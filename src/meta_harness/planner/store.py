@@ -673,6 +673,20 @@ def add_refs(
     return added
 
 
+def reopen_link(conn: psycopg.Connection, goal_id: str, ref: str) -> bool:
+    """The goal's closed issue was opened again: its link goes back to open and loses the plan's decision and
+    its task, so a plan decides on it again and the task service makes its closed task over once the plan keeps
+    it (sweep.new_task). Returns False, changing nothing, unless the goal holds the issue as closed."""
+    with conn.transaction():
+        done = conn.execute(
+            "UPDATE planner.issue_link SET state = 'open', task_id = NULL, planned_at = NULL, plan_depends_on = '{}', "
+            "refused_reason = NULL, held_reason = NULL, held_kind = NULL, held_system = NULL, held_fix_at = NULL, "
+            "last_seen_at = now() WHERE ref = %s AND goal_id = %s AND state = 'closed' AND NOT dropped",
+            (ref, goal_id),
+        )
+        return done.rowcount > 0
+
+
 def drop_ref(conn: psycopg.Connection, goal_id: str, ref: str) -> str | None:
     """Remove an issue from the goal: it is the goal's no longer, with or without a task. The row stays,
     marked dropped, so the goal's label does not sweep the issue back in. Returns the issue's task, if it

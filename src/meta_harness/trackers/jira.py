@@ -41,7 +41,7 @@ import logging
 import re
 import time
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -664,6 +664,10 @@ class JiraTracker:
             # A done status with a name for work that will not be done (WONT_DO) was closed undone.
             closed_as=(CLOSED_WONT_DO if status.strip().lower() in WONT_DO else CLOSED_DONE) if done else "",
         )
+
+    async def list_labeled(self, label: str, repos: Sequence[str]) -> list[Issue]:
+        """Not built for Jira yet: the label watch cannot read a goal's label here (docs/specs/watch-a-label.md)."""
+        raise TrackerError("the label watch cannot read Jira yet", retryable=False)
 
     async def list_open(self, repo: str, label: str | None) -> list[Issue]:
         """The open issues of the goal's project that are for the repo. One that names none of the goal's

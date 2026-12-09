@@ -14,7 +14,7 @@ from meta_harness import acting
 from meta_harness.github_app import GitHubAppError, GitHubApps
 from meta_harness.code_hosts import CodeHostSettingError, app_failed
 from meta_harness.issue_text import acceptance_checks, issue_paths
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from meta_harness.trackers.base import (
     CLOSED_DONE,
@@ -141,6 +141,10 @@ class GitHubTracker:
             if isinstance(failed, CodeHostSettingError):
                 raise TrackerSettingError(str(failed), fix_at=failed.fix_at, status=err.status) from err
             raise TrackerError(str(err), retryable=err.retryable, status=err.status) from err
+
+    async def list_labeled(self, label: str, repos: Sequence[str]) -> list[Issue]:
+        """Not built for GitHub yet: the label watch cannot read a goal's label here (docs/specs/watch-a-label.md)."""
+        raise TrackerError("the label watch cannot read GitHub yet", retryable=False)
 
     async def list_open(self, repo: str, label: str | None) -> list[Issue]:
         issues: list[Issue] = []

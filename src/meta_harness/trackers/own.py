@@ -16,7 +16,7 @@ import asyncio
 import json
 import re
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import psycopg
@@ -124,6 +124,15 @@ class OwnTracker:
     async def list_open(self, repo: str, label: str | None) -> list[Issue]:
         clause, params = ("", (repo,)) if label is None else (" AND %s = ANY(labels)", (repo, label))
         query = f"SELECT {COLUMNS} FROM planner.own_issue WHERE state = 'open' AND lower(repo) = lower(%s){clause} ORDER BY number"
+        return [_issue(row) for row in await asyncio.to_thread(self._all, query, params)]
+
+    async def list_labeled(self, label: str, repos: Sequence[str]) -> list[Issue]:
+        clause, params = (
+            ("", (label,)) if not repos else (" AND lower(repo) = ANY(%s)", (label, [r.lower() for r in repos]))
+        )
+        query = (
+            f"SELECT {COLUMNS} FROM planner.own_issue WHERE state = 'open' AND %s = ANY(labels){clause} ORDER BY number"
+        )
         return [_issue(row) for row in await asyncio.to_thread(self._all, query, params)]
 
     async def list_assigned(self, repo: str) -> list[Issue]:

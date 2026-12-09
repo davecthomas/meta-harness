@@ -72,6 +72,7 @@ from meta_harness import code_hosts
 from meta_harness.run_service.provenance import COMMENT, Provenance, payload
 from meta_harness import environment
 from meta_harness.planner import (
+    label_watch,
     person_steps,
     aside,
     goals,
@@ -984,6 +985,11 @@ def create_app(
         if interval > 0:
             started.append(passes.every("sweep", interval, sweep_turn))
             started.append(passes.once("titling of goals", title_untitled()))
+            if label_watch.every_seconds() > 0:
+                hooks = label_watch.Hooks(tracker, events, change_with, sweep_one, swept)
+                started.append(
+                    passes.every("label watch", label_watch.every_seconds(), lambda: label_watch.turn(hooks))
+                )
             if costs_api.harvest_seconds() > 0:
                 started.append(passes.every("cost harvest", costs_api.harvest_seconds(), app.state.harvest_costs))
             started.append(passes.once("the VM's size", asyncio.to_thread(costs_api.record_size, events)))
@@ -1119,6 +1125,9 @@ def create_app(
         for ref in dropped:
             events.emit("issue_dropped", {"ref": ref, "goal_id": goal_id}, actor=who, tags={"goal_id": goal_id})
         return goal, changed
+
+    # The label watch's way into this service, for its pass and for a test that runs a turn.
+    app.state.label_watch = label_watch.Hooks(tracker, events, change_with, sweep_one, swept)
 
     def move(goal_id: str, who: str, status: str, origins: set[str]) -> dict:
         """Change a goal's status, but only from one of origins: resume is not reopen."""

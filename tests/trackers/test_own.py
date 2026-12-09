@@ -224,3 +224,17 @@ def test_a_goal_with_no_tracker_uses_the_own_tracker_alone():
     untracked = trackers.for_goal({"id": "g-2", "tracker": "mh", "repos": [REPO]})
 
     assert isinstance(untracked, OwnTracker) and untracked.source == Source((REPO,), {})
+
+
+async def test_open_issues_with_a_label_are_listed_across_repos_or_within_the_ones_given():
+    own = OwnTracker()
+    label = f"watch-{id(own)}"
+    here = await own.create_issue(REPO, "Here", BODY, [label])
+    there = await own.create_issue("o/other", "There", BODY, [label])
+    closed = await own.create_issue(REPO, "Closed", BODY, [label])
+    await own.set_status(closed.ref, DONE)
+    await own.create_issue(REPO, "No label", BODY, ["other"])
+
+    assert {i.ref for i in await own.list_labeled(label, [])} == {here.ref, there.ref}
+    assert [i.ref for i in await own.list_labeled(label, ["O/R"])] == [here.ref]
+    assert await own.list_labeled("none-has-this", []) == []
