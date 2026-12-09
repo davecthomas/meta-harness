@@ -85,6 +85,7 @@ from meta_harness.planner import (
     auto_split,
     split_rule,
     close_removed,
+    goal_changes,
     goal_cleanup,
     base_fix,
     follow_ups,
@@ -2207,6 +2208,7 @@ def create_app(
                 return store.links(conn, goal_id)
 
         goal["issues"] = await asyncio.to_thread(links)
+        goal["changes"] = await asyncio.to_thread(goal_changes.changes_of, goal_id)
 
         def waits() -> list[dict]:
             with app.state.pool.connection() as conn:
@@ -2792,6 +2794,7 @@ def create_app(
         sizer=size,
         complete_of=must_be_complete,
     )
+    goal_changes.register(app, operator, load, events)
     budget_api.register(app, operator, load, change_with, events, tasks)
     base_fix.register(app, operator, load, tracker, events)
     repo_health.register(app, operator, tasks, events, usual_seconds, last_deploy, check_names)

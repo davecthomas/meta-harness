@@ -3636,5 +3636,21 @@
       "commit"
     ],
     "additionalProperties": true
+  },
+  "goal_change_asked v1": {
+    "type": "object",
+    "properties": {
+      "goal_id": {
+        "type": "string"
+      },
+      "text": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "goal_id",
+      "text"
+    ],
+    "additionalProperties": true
   }
 }
