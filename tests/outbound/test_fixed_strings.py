@@ -129,6 +129,22 @@ def findings(strings: list[tuple[str, int, str]]) -> list[str]:
     return found
 
 
+# A rate says "per": "$5 per month", "3 per day". An amount, written or computed, followed by "a month" reads as
+# a rate said loosely. A time phrase that is no rate keeps its "a": "a week ago", "for a day".
+RATE_WITH_A = re.compile(
+    rf"(?:\$?\d[\d,.]*|\$?\b{FILLED})\s+an?\s+(?:month|day|week|hour|task)\b(?!\s+(?:ago|later|before|after|earlier))"
+)
+
+
+def rates_with_a(strings: list[tuple[str, int, str]]) -> list[str]:
+    """Each string that writes a rate with "a" in place of "per", as a line naming its file and the words."""
+    return [
+        f'{file}:{line}: "{match.group(0)}" in "{" ".join(text.split())[:120]}". Fix: say "per"'
+        for file, line, text in strings
+        for match in RATE_WITH_A.finditer(text)
+    ]
+
+
 def _fail(found: list[str]) -> str:
     return (
         f"{len(found)} of the strings this code writes for people break the writing rules "
@@ -149,6 +165,23 @@ def test_the_strings_the_console_shows_keep_the_writing_rules():
     assert len(strings) > 1000, "the scan found too few strings to trust: check how it reads console/src"
     found = findings(strings)
     assert not found, _fail(found)
+
+
+def test_every_rate_the_code_writes_for_people_says_per():
+    found = rates_with_a([*python_strings(), *console_strings()])
+    assert not found, f'{len(found)} strings write a rate with "a" where it says "per":\n' + "\n".join(found)
+
+
+def test_the_rate_check_fails_a_and_passes_per_and_time_phrases():
+    planted = [
+        ("a.tsx", 1, "Seats cost $5 a month."),
+        ("a.py", 2, "Seen 3 a day."),
+        ("a.py", 3, f"Spent {FILLED} an hour."),
+        ("b.tsx", 4, "Seats cost $5 per month."),
+        ("b.py", 5, "4 per day a week ago, and a day later 3 per day."),
+        ("b.py", 6, "A defect stays high for a day after it goes quiet."),
+    ]
+    assert [line.split(":")[0] for line in rates_with_a(planted)] == ["a.tsx", "a.py", "a.py"]
 
 
 def test_the_scan_finds_a_planted_string_and_leaves_model_facing_text_and_names_alone():
