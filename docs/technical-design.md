@@ -2737,6 +2737,14 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   was given up on, so the figure is what a merged change cost. The cost source and kind filters leave the count
   alone, since the cloud bill names no task. Every figure on the cost pages has an "i" that says what it means, and
   each section folds away under its title, which the browser keeps per page.
+- **VM size changes:** both cost charts draw a line at each change of the VM's size, labeled with the new size
+  ("e2-highmem-16, 12 slots"); hovering or focusing the line shows the change. `costs.machine_size` holds each size
+  and when it took effect (`costs/machine.py`). A resize stops and starts the VM, so as the planner starts it reads
+  the machine type from the metadata server and the run slots from `MH_MAX_SANDBOXES`, and records a size that
+  differs from the last, with a `machine_size_changed` event. Off the VM the metadata server does not answer, and
+  nothing is recorded. An admin records a change from before this record began with `POST /v1/costs/sizes`, with
+  its time from Google Cloud's audit log. `GET /v1/costs` and `GET /v1/costs/harnesses` give the changes in their
+  days as `marks`.
 
 ### Goal page tabs
 

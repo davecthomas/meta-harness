@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useElementSize } from "@mantine/hooks";
 import { ChartTable } from "../../components/ChartTable";
 import type { Costs } from "./api";
+import { SizeMarks, markPlace } from "./SizeMarks";
 
 // Cost over time: one stacked column per bucket, a segment per series, and the trend line through the totals.
 // One axis. Thin columns with a gap in the surface color between segments, rounded at the top; a recessive
@@ -127,6 +128,17 @@ export function CostChart({ costs, order, label }: { costs: Costs; order: string
             onBlur={() => setHover(null)}
           />
         ))}
+        <SizeMarks
+          marks={costs.marks ?? []}
+          x={(mark) => {
+            const place = markPlace(mark.at, costs.buckets, costs.bucket);
+            return place === null ? null : PAD.left + band * place;
+          }}
+          top={PAD.top}
+          bottom={PAD.top + plotH}
+          width={width}
+          right={width - PAD.right}
+        />
       </svg>
       {hover !== null && (
         <div
