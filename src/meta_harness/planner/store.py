@@ -1,6 +1,7 @@
 """The planner's Postgres store: goals and issue links."""
 
 import uuid
+from datetime import datetime
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, cast
@@ -49,7 +50,7 @@ GOAL_COLUMNS = (
     "status, created_at, updated_at, started_at, closed_at, title, max_parallel, plan_task_id, plan_approved_at, "
     "budget_mode, budget_overage_percent, spent_usd, budget_reached_usd, budget_resume_to, strict_issues, tracker, "
     "tracker_settings, planned, provenance, autonomy, plan_base_version, adversarial_review, acts_as, owner, "
-    "create_epic, epic_ref, source, plan_only, audience, repo_reasons, start_after, start_after_refs"
+    "create_epic, epic_ref, source, plan_only, audience, repo_reasons, start_after, start_after_refs, watch, intake_at"
 )
 # How much is done for a goal's tasks without asking. ask: the Task Manager asks before each of its own
 # actions. standard: it takes the clear next steps itself, and a clean pull request waits for the operator.
@@ -83,7 +84,9 @@ LINK_COLUMNS = (
     # Why the goal goes on without it (aside.py).
     "set_aside, "
     # The parts done before a person undid its split, which its task leaves as they are (undo_split.py).
-    "split_undone"
+    "split_undone, "
+    # Why the planner chose the issue's repo (the watch-a-label spec).
+    "repo_reason"
 )
 
 
@@ -151,6 +154,8 @@ class NewGoal:
     start_after: list[str] | None = None
     # The picked issues, as (ref, repo), that an awaited goal holds. Claimed once that goal ends.
     start_after_refs: list[tuple[str, str]] | None = None
+    # The label watch, {"repos": [...], "since": "<time>", "stopped_at": null}. None: the goal watches nothing.
+    watch: dict | None = None
 
 
 def check_budget(mode: str | None, overage_percent: int | None, max_usd: Any = None) -> None:
@@ -199,9 +204,9 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
             f"INSERT INTO planner.goal (id, created_by, statement, repos, label, modality, modality_source, "
             f"auto_merge, max_usd, priority, status, started_at, title, max_parallel, budget_mode, "
             f"budget_overage_percent, strict_issues, tracker, tracker_settings, planned, provenance, owner, "
-            f"create_epic, source, plan_only, audience, start_after, start_after_refs) VALUES (%s, %s, %s, %s, %s, %s, "
+            f"create_epic, source, plan_only, audience, start_after, start_after_refs, watch) VALUES (%s, %s, %s, %s, %s, %s, "
             f"'operator', %s, %s, %s, %s, CASE WHEN %s THEN now() END, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
-            f"%s, %s, %s, %s, %s) "
+            f"%s, %s, %s, %s, %s, %s) "
             f"RETURNING {GOAL_COLUMNS}",
             (
                 goal_id,
@@ -234,6 +239,7 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
                 Jsonb([{"ref": ref, "repo": repo} for ref, repo in goal.start_after_refs])
                 if goal.start_after_refs
                 else None,
+                Jsonb(goal.watch) if goal.watch else None,
             ),
         )
         return _goal(cur.fetchone())
@@ -485,6 +491,32 @@ def set_title(conn: psycopg.Connection, goal_id: str, title: str) -> bool:
         return updated.rowcount == 1
 
 
+def set_watch(conn: psycopg.Connection, goal_id: str, watch: dict | None) -> None:
+    """Save a goal's label watch, or clear it with None."""
+    with conn.transaction():
+        conn.execute(
+            "UPDATE planner.goal SET watch = %s, updated_at = now() WHERE id = %s",
+            (Jsonb(watch) if watch is not None else None, goal_id),
+        )
+
+
+def set_intake(conn: psycopg.Connection, goal_id: str, at: datetime | None) -> None:
+    """Save when a goal's open intake started, or clear it with None."""
+    with conn.transaction():
+        conn.execute("UPDATE planner.goal SET intake_at = %s, updated_at = now() WHERE id = %s", (at, goal_id))
+
+
+def watching_goals(conn: psycopg.Connection) -> list[dict]:
+    """The open goals whose watch is on (it has no stopped_at), the oldest watch first."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            f"SELECT {GOAL_COLUMNS} FROM planner.goal WHERE watch IS NOT NULL AND status = ANY(%s) "
+            f"AND (watch->>'stopped_at') IS NULL ORDER BY watch->>'since', id",
+            (list(OPEN_GOAL_STATUSES),),
+        )
+        return [_goal(row) for row in cur.fetchall()]
+
+
 def link(conn: psycopg.Connection, ref: str) -> dict | None:
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(f"SELECT {LINK_COLUMNS} FROM planner.issue_link WHERE ref = %s", (ref,))
@@ -711,6 +743,11 @@ def save_sizing(
 def set_link_progress(conn: psycopg.Connection, ref: str, progress: str) -> None:
     """Note what the issue's tracker was last told about its task."""
     conn.execute("UPDATE planner.issue_link SET progress = %s WHERE ref = %s", (progress, ref))
+
+
+def set_link_repo_reason(conn: psycopg.Connection, ref: str, reason: str | None) -> None:
+    """Note why the planner chose the issue's repo."""
+    conn.execute("UPDATE planner.issue_link SET repo_reason = %s WHERE ref = %s", (reason, ref))
 
 
 def set_link_replied(conn: psycopg.Connection, ref: str, reason: str) -> None:
@@ -1114,6 +1151,7 @@ def _goal(row: dict) -> dict:
     row["start_after"] = list(row["start_after"] or [])
     row["start_after_refs"] = [(p["ref"], p["repo"]) for p in row["start_after_refs"] or []]
     row["autonomy"] = autonomy_of(row)
+    row["intake_at"] = row["intake_at"].isoformat() if row["intake_at"] else None
     for key in ("created_at", "updated_at", "started_at", "closed_at", "plan_approved_at"):
         row[key] = row[key].isoformat() if row[key] else None
     row["latitude"] = float(row["latitude"])
