@@ -2779,7 +2779,7 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   (`choices.operator` on `GET /v1/costs`) go to an admin only. The Google Cloud page links to the Google Cloud console.
 - **Cost comparison:** the Costs page says how much more the range's work would have cost on each other coding
   harness (`GET /v1/costs/harnesses`, `costs/compare.py`, admin only), as a percent and as a running total by day.
-  It follows the page's pick. Under AI, Muxxy's cost for a day is its model calls (`source=model`), so it compares
+  Its section is the last on the page and starts folded. It follows the page's pick. Under AI, Muxxy's cost for a day is its model calls (`source=model`), so it compares
   AI with AI, and the days run to the day asked for. Under All, Muxxy's cost for a day is its model calls and the
   cloud bill. Under Cloud the comparison is hidden, since a harness's cost is AI and seats. A harness runs one model for all the work, so its
   cost for a day is the tokens of the runs that ended that day at its model's prices from ai-api-unified, the
@@ -2799,7 +2799,8 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   request merged, and `per_delivered`, the range's total divided by them. The total holds the work that failed or
   was given up on, so the figure is what a merged change cost. The cost source and kind filters leave the count
   alone, since the cloud bill names no task. Every figure on the cost pages has an "i" that says what it means, and
-  each section folds away under its title, which the browser keeps per page.
+  each section folds away under its title, which the browser keeps per page. A section marked `folded` starts folded
+  until the person opens it.
 - **VM size changes:** both cost charts draw a line at each change of the VM's size, labeled with the new size
   ("e2-highmem-16, 12 slots"); hovering or focusing the line shows the change. `costs.machine_size` holds each size
   and when it took effect (`costs/machine.py`). A resize stops and starts the VM, so as the planner starts it reads

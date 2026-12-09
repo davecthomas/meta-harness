@@ -75,7 +75,7 @@ export function HarnessCompare({ from, to, withCloud }: { from: string; to: stri
       ? `AI ${usd(found.muxxy.ai)} and Google Cloud ${usd(found.muxxy.cloud)}`
       : "AI only: Google Cloud is not connected";
   return (
-    <FoldSection id="costs-harnesses" title={title} right={right} data-testid="harness-compare">
+    <FoldSection id="costs-harnesses" title={title} right={right} folded data-testid="harness-compare">
       {found.days.length === 0 ? (
         <Empty>The Google Cloud bill does not cover these days yet.</Empty>
       ) : (

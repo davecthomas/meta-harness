@@ -51,9 +51,13 @@ export function SectionTitle(props: { children: ReactNode; right?: ReactNode }) 
 // A section that folds away under its title: pressing the title hides what is under it, and pressing it again
 // shows it. The browser keeps each section's choice by its id, so a section someone folded stays folded the next
 // time that page opens. right: what sits at the title's other end, such as a link, shown either way.
-export function FoldSection(props: { id: string; title: ReactNode; right?: ReactNode; children: ReactNode; "data-testid"?: string }) {
+// folded: the section starts folded until the person opens it. Either way, their choice is kept after that.
+export function FoldSection(props: { id: string; title: ReactNode; right?: ReactNode; folded?: boolean; children: ReactNode; "data-testid"?: string }) {
   const key = `mh:fold:${useLocation().pathname}:${props.id}`;
-  const [open, setOpen] = useState(() => window.localStorage.getItem(key) !== "closed");
+  const [open, setOpen] = useState(() => {
+    const kept = window.localStorage.getItem(key);
+    return kept ? kept === "open" : !props.folded;
+  });
   const toggle = () => {
     setOpen((now) => {
       window.localStorage.setItem(key, now ? "closed" : "open");

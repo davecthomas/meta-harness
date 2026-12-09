@@ -147,9 +147,10 @@ export function PerformancePage() {
 // Costs over a range: the range and its filters, the totals, the chart, where the money went, and where the
 // figures come from. fixed: which costs, AI or the cloud bill; without it the person picks All, AI or Cloud, and
 // the URL keeps the pick (the sysadmin's Costs page). It opens on AI, so its totals compare with what AI costs
-// elsewhere until the person adds the cloud bill. between: what goes under the filters, for the range and the
-// category they set.
-export function CostExplorer({ fixed, between, beside }: { fixed?: "ai" | "cloud"; beside?: (span: { from: string; to: string }, own: boolean) => React.ReactNode; between?: (span: { from: string; to: string }, own: boolean, category: Category) => React.ReactNode }) {
+// elsewhere until the person adds the cloud bill. between: what goes under the filters, and after: what goes at
+// the bottom of the page, each for the range and the category they set.
+type Slot = (span: { from: string; to: string }, own: boolean, category: Category) => React.ReactNode;
+export function CostExplorer({ fixed, between, beside, after }: { fixed?: "ai" | "cloud"; beside?: (span: { from: string; to: string }, own: boolean) => React.ReactNode; between?: Slot; after?: Slot }) {
   const [params, setParams] = useSearchParams();
   // The last 7 days unless the URL names another range: the week is what an owner looks at first.
   const range = params.get("range") ?? DEFAULT_RANGE;
@@ -445,6 +446,7 @@ export function CostExplorer({ fixed, between, beside }: { fixed?: "ai" | "cloud
           )}
         </>
       )}
+      {after?.(span, own, category)}
     </>
   );
 }
