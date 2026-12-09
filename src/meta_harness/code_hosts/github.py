@@ -497,10 +497,15 @@ async def run_git(git_dir: Path, workspace: Path, *args: str, env: dict[str, str
     Submodules are ignored and the file monitor is off as well, should one
     get past the check.
     """
+    return await _run(*await _git_command(git_dir, workspace, args), env=env)
+
+
+async def _git_command(git_dir: Path, workspace: Path, args: tuple[str, ...]) -> tuple[str, ...]:
+    """The command line `run_git` and `read_git` run, after the nested repository check."""
     await asyncio.to_thread(refuse_nested_repos, workspace)
     if args and args[0] in ("status", "diff"):
         args = (args[0], "--ignore-submodules=all", *args[1:])
-    return await _run(
+    return (
         "git",
         f"--git-dir={git_dir}",
         f"--work-tree={workspace}",
@@ -511,8 +516,47 @@ async def run_git(git_dir: Path, workspace: Path, *args: str, env: dict[str, str
         "-c",
         "submodule.recurse=false",
         *args,
-        env=env,
     )
+
+
+async def read_git(
+    git_dir: Path, workspace: Path, *args: str, limit: int, env: dict[str, str] | None = None
+) -> tuple[bytes, bool]:
+    """Like `run_git`, but reads at most `limit` bytes of git's output as it arrives. When there is more, git is
+    stopped (ended, then waited for) and the second value is True, so a huge diff never sits in memory."""
+    command = await _git_command(git_dir, workspace, args)
+    process = await asyncio.create_subprocess_exec(
+        *command,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+        env=environment.for_child(env) if env else None,
+    )
+    assert process.stdout is not None
+    out = bytearray()
+    cut = False
+    try:
+        while len(out) <= limit:
+            chunk = await process.stdout.read(min(65_536, limit + 1 - len(out)))
+            if not chunk:
+                break
+            out += chunk
+        if len(out) > limit:
+            cut = True
+            del out[limit:]
+    finally:
+        if process.returncode is None:
+            if cut:
+                process.kill()
+            else:
+                # Output ended on its own; give git a moment to exit before ending it.
+                try:
+                    await asyncio.wait_for(process.wait(), 5)
+                except TimeoutError:
+                    process.kill()
+        await process.wait()
+    if not cut and process.returncode != 0:
+        raise CodeHostError(f"{' '.join(command[:2])} {' '.join(args[:2])} failed with status {process.returncode}")
+    return bytes(out), cut
 
 
 def refuse_nested_repos(workspace: Path) -> None:
@@ -557,6 +601,9 @@ async def _run(*args: str, check: bool = True, env: dict[str, str] | None = None
 
 # A run's diff is cut here for the compare view: a page shows the start of a large one.
 DIFF_CHARS = 200_000
+# The per file counts are read up to this many bytes and kept for this many files.
+NUMSTAT_BYTES = 1_000_000
+NUMSTAT_FILES = 2_000
 
 
 async def workspace_diff(ref: str, run_id: str) -> dict:
@@ -567,7 +614,7 @@ async def workspace_diff(ref: str, run_id: str) -> dict:
 
     workspace, git_dir = sandbox.workspace_for(ref, run_id), sandbox.git_dir_for(ref, run_id)
     if not workspace.is_dir() or not git_dir.is_dir():
-        return {"files": [], "patch": "", "missing": True}
+        return {"files": [], "patch": "", "missing": True, "patch_cut": False, "files_cut": False}
     with tempfile.TemporaryDirectory(prefix="mh-diff-") as folder:
         index = Path(folder) / "index"
         if (git_dir / "index").is_file():
@@ -583,10 +630,16 @@ async def workspace_diff(ref: str, run_id: str) -> dict:
             "GIT_CONFIG_VALUE_1": str(workspace),
         }
         await run_git(git_dir, workspace, "add", "--all", "--intent-to-add", env=env)
-        numstat = await run_git(git_dir, workspace, "diff", "HEAD", "--numstat", env=env)
-        patch = await run_git(git_dir, workspace, "diff", "HEAD", env=env)
+        raw_numstat, numstat_cut = await read_git(
+            git_dir, workspace, "diff", "HEAD", "--numstat", limit=NUMSTAT_BYTES, env=env
+        )
+        raw_patch, patch_cut = await read_git(git_dir, workspace, "diff", "HEAD", limit=DIFF_CHARS, env=env)
+    lines = raw_numstat.decode(errors="replace").splitlines()
+    if numstat_cut and lines:
+        lines.pop()  # the last line may be half read
+    files_cut = numstat_cut or len(lines) > NUMSTAT_FILES
     files = []
-    for line in numstat.splitlines():
+    for line in lines[:NUMSTAT_FILES]:
         added, removed, path = (line.split("\t", 2) + ["", "", ""])[:3]
         files.append(
             {
@@ -595,7 +648,14 @@ async def workspace_diff(ref: str, run_id: str) -> dict:
                 "deletions": int(removed) if removed.isdigit() else 0,
             }
         )
-    return {"files": files, "patch": patch[:DIFF_CHARS], "missing": False}
+    patch = raw_patch.decode(errors="replace")
+    return {
+        "files": files,
+        "patch": patch[:DIFF_CHARS],
+        "missing": False,
+        "patch_cut": patch_cut,
+        "files_cut": files_cut,
+    }
 
 
 class GitHub:
