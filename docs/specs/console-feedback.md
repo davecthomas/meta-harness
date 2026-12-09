@@ -204,8 +204,11 @@ A task shows in the board, a goal's list, the menu and its own page. The store h
   steps runs each send through that `run`, so the whole handler is one busy state.
 - `busy` starts at the press. It ends once the answer is shown and the reads the send named have landed. A
   need's button says "Retrying…" until the need is gone.
-- `ActionButton`, `ConfirmButton`, `InlineField`, a form's submit, a switch, a select and a menu item are each
-  built on `useAction`. A page uses these and writes no busy flag.
+- `ActionButton`, `ConfirmButton`, `ActionMenu` and `InlineField` (its switch and select included) are each built
+  on `useAction`. A form submits with an `ActionButton`. A page uses these and writes no busy flag.
+- A call site not yet moved runs its send through `notMovedSend`, which shows the answer as `useAction` does and
+  leaves the call site its own busy flag. `data.test.tsx` lists those files apart from the reads, and the list
+  only shrinks.
 - A failure shows beside the control: the service's reason and what to do next. When no answer came back,
   `useAction` reads again what the send changes, then says which happened. The person is never told to reload.
 - A send that names too little costs half a second and nothing else: the event arrives and reads the rest.

@@ -35,7 +35,8 @@ export interface Action {
 
 // A refusal: the service answered no, so nothing changed. A timeout and a server's failure may come after the
 // work was done.
-const refused = (err: unknown) => err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408;
+const saysNo = (code: number) => code >= 400 && code < 500 && code !== 408;
+const refused = (err: unknown) => err instanceof ApiError && saysNo(err.status);
 
 export const NOTHING_CHANGED = "Nothing changed.";
 export const CHECK_FIRST = "No answer came back, so Muxxy may have made the change anyway. The page now shows where things stand: check it before you try again.";
