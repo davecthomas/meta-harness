@@ -120,7 +120,7 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
             ]}
             allowDeselect={false}
           />
-          {pickable && goals.total !== null && <DeleteCanceled ids={ids} onChanged={() => { setChecked([]); goals.reload(); }} />}
+          {pickable && goals.total !== null && <DeleteCanceled ids={ids} titles={Object.fromEntries(shown.map((g) => [g.id, goalTitle(g)]))} onChanged={() => { setChecked([]); goals.reload(); }} />}
           {goals.total !== null && !system && <Text size="sm" c="dimmed">{shown.length} of {goals.total - (goals.items.length - shown.length)}</Text>}
         </Group>
       </Group>

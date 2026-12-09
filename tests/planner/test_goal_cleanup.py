@@ -83,5 +83,5 @@ def test_an_id_that_is_not_canceled_or_not_the_persons_is_left_and_named(api):
 
     assert result["deleted"] == [canceled]
     assert set(result["left"]) == {open_goal, other, "g-none"}
-    assert "not canceled" in result["left"][open_goal]
+    assert "only canceled goals can be deleted" in result["left"][open_goal]
     assert other in {g["id"] for g in api.get("/v1/goals?status=canceled&limit=500", headers=OPERATOR).json()["goals"]}

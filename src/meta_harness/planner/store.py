@@ -285,7 +285,7 @@ def delete_canceled(conn: psycopg.Connection, owner: str, goal_ids: list[str]) -
         elif row[3] is not None:
             left[goal_id] = "it is already deleted"
         else:
-            left[goal_id] = f"it is {row[1]}, not canceled"
+            left[goal_id] = f"only canceled goals can be deleted, and this one is {row[1]}"
     return [i for i in goal_ids if i in deleted], left
 
 

@@ -10,7 +10,7 @@ const NOTICE = "deleted-goals";
 
 // On the Goals page's Canceled list: deletes the canceled goals the person checked, then offers Undo for a while,
 // so the lists a person reads hold the goals that matter. Their spend still counts on Performance.
-export function DeleteCanceled({ ids, onChanged }: { ids: string[]; onChanged: () => void }) {
+export function DeleteCanceled({ ids, titles, onChanged }: { ids: string[]; titles: Record<string, string>; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Every list of goals reads again: this page's and the left pane's.
@@ -37,7 +37,7 @@ export function DeleteCanceled({ ids, onChanged }: { ids: string[]; onChanged: (
       const { deleted, left } = await api.deleteCanceledGoals(ids);
       reread();
       const kept = Object.entries(left ?? {});
-      if (kept.length) setError(`${kept.length} ${kept.length === 1 ? "goal was" : "goals were"} not deleted: ${kept.map(([id, why]) => `${id}, ${why}`).join("; ")}.`);
+      if (kept.length) setError(`${kept.length} ${kept.length === 1 ? "goal was" : "goals were"} not deleted: ${kept.map(([id, why]) => `${titles[id] ?? id}, ${why}`).join("; ")}.`);
       if (!deleted.length) return;
       notifications.show({
         id: NOTICE,
