@@ -7,7 +7,7 @@ import { ErrorAlert } from "../../components/ui";
 import { ConnectButton } from "../github/GitHubConnect";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
 import { useData } from "../../data";
-import { notMovedSend } from "../../action";
+import { useAction } from "../../action";
 
 // Whose GitHub access the goal uses, from GET /v1/goals/{id}/acts-as.
 export interface ActsAsShown {
@@ -27,20 +27,18 @@ export function ActsAs({ goal, readOnly }: { goal: Goal; readOnly: boolean }) {
   const { data: read, error: unread } = useData(api.goalActsAs(goal.id));
   const [taken, setTaken] = useState<ActsAsShown | null>(null);
   const [failed, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { busy, act } = useAction();
   const found = taken ?? read;
   const error = failed ?? (found || !unread ? null : `${unread}. Reload the page to try again.`);
-  const take = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      setTaken(await notMovedSend(api.goalActAsMe(goal.id)));
-    } catch (err) {
-      setError(`${say(err)}.`);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const take = () =>
+    act(async (run) => {
+      setError(null);
+      try {
+        setTaken(await run(api.goalActAsMe(goal.id)));
+      } catch (err) {
+        setError(`${say(err)}.`);
+      }
+    });
   if (!found) return error ? <ErrorAlert error={error} /> : <Text size="sm" c="dimmed">Reading…</Text>;
   // While an outside system holds the goal, a connection that does not answer is that system's doing: the
   // goal says what it waits on, and nobody is sent to reconnect an account that is fine.

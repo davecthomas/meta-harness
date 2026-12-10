@@ -44,7 +44,7 @@ from meta_harness.health import schedule as health_schedule
 from meta_harness.planner import cost_facts, store as goal_store
 from meta_harness import code_hosts
 from meta_harness.code_hosts import CodeHostError
-from meta_harness.supervisor import diagnose, explain, failures, ledger, pulls, remedies, standing, stops
+from meta_harness.supervisor import diagnose, explain, failures, ledger, pulls, remedies, standing, stops, too_large
 from meta_harness.supervisor.remedies import registry
 from meta_harness.supervisor.remedies.drive import UNCOUNTED_SITUATIONS
 from meta_harness.supervisor.remedies.raise_limit import for_task, over_ceiling, will_raise
@@ -529,7 +529,7 @@ class Supervisor:
         """Whether each remedy for a failed or unresolved task still has tries left: the task policy's tries,
         less those the ledger counts. A task whose last route was already the complex tier has no stronger
         model to try, and one past its size's turns (past_turns) gets neither a stronger model nor more fix
-        rounds: only a split is left to it."""
+        rounds: only a split is left to it, as too_large decides."""
         policy = routing.task_policy()
         stronger = last_tier(self.events, task["id"]) != "complex" and ledger.tries(
             task["id"], "retry_stronger"
@@ -538,16 +538,8 @@ class Supervisor:
         again = ledger.tries(task["id"], "fix_again") < remedy_tries(policy, "fix_again")
         again = again and not ledger.gave_way(task["id"], "fix_again") and not past_turns
         stronger = stronger and not past_turns
-        # A run that ran out of turns or time on the strongest tier is the planner's to split, within its tries.
-        ref = task.get("external_ref") or ""
-        split = (
-            task["status"] == "failed"
-            and not stronger
-            and not task.get("pr_url")
-            and bool(ref)
-            and failures.of(task).out_of_run
-            and ledger.tries_for_issue(ref, "auto_split") < remedy_tries(policy, "auto_split")
-        )
+        # A failed task too large for one run is the planner's to split, within its tries (too_large).
+        split = too_large.too_large(task, self.events)
         return {"stronger_left": stronger, "fix_again_left": again, "split_left": split}
 
     async def _pull(self, task: dict) -> tuple[str, Any]:
