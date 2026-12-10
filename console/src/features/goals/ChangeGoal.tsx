@@ -8,7 +8,7 @@ import { errorText } from "../../components/ReadFailed";
 import { reloadNeeds } from "../overview/needsYou";
 import { speaking } from "../speech/SpeakButton";
 import { useData } from "../../data";
-import { notMovedSend } from "../../action";
+import { useAction } from "../../action";
 
 // The most a described change may hold, as the planner takes it (planner/goal_changes.py MAX_TEXT).
 const MAX_TEXT = 4000;
@@ -30,7 +30,7 @@ export function ChangeGoal({ goalId, onAddIssues, onSaved }: { goalId: string; o
   const [text, setText] = useState("");
   // The limit is only for the button's words: a failed read leaves them plain.
   const limit = useData(opened ? api.goalPlan(goalId) : null).data?.planning_usd ?? null;
-  const [busy, setBusy] = useState(false);
+  const { busy, act } = useAction();
   const [error, setError] = useState<string | null>(null);
 
   function open() {
@@ -38,21 +38,19 @@ export function ChangeGoal({ goalId, onAddIssues, onSaved }: { goalId: string; o
     setError(null);
   }
 
-  async function send() {
-    setBusy(true);
-    setError(null);
-    try {
-      const saved = await notMovedSend(api.changeGoal(goalId, text.trim()));
-      setOpened(false);
-      setText("");
-      onSaved(saved);
-      void reloadNeeds();
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
-  }
+  const send = () =>
+    act(async (run) => {
+      setError(null);
+      try {
+        const saved = await run(api.changeGoal(goalId, text.trim()));
+        setOpened(false);
+        setText("");
+        onSaved(saved);
+        void reloadNeeds();
+      } catch (err) {
+        setError(errorText(err));
+      }
+    });
 
   return (
     <>

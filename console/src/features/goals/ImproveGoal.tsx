@@ -1,5 +1,6 @@
 // Created by the meta-harness in run t-46c9a7c1ad78:run-1 on harness:pi-careful/claude:claude-opus-5-5.
 
+import type { Run } from "../../action";
 import { errorText } from "../../components/ReadFailed";
 import { useEffect, useState } from "react";
 import { Alert, Anchor, Button, Group, List, Stack, Text } from "@mantine/core";
@@ -7,7 +8,7 @@ import { IconSparkles } from "@tabler/icons-react";
 import { api } from "../../api";
 import type { EnrichRequest, GoalProposal } from "./api";
 import { SubTitle } from "../../components/ui";
-import { notMovedSend } from "../../action";
+import { useAction } from "../../action";
 
 function message(err: unknown): string {
   return errorText(err);
@@ -41,15 +42,18 @@ export function ImproveGoal({
   // What the model wrote and the description it replaced, until the operator moves on.
   const [done, setDone] = useState<(GoalProposal & { original: string }) | null>(null);
   const [undoing, setUndoing] = useState(false);
+  const { busy, act } = useAction();
 
-  async function ask() {
+  const ask = () => act(improve);
+
+  async function improve(run: Run) {
     setAsking(true);
     setError(null);
     setDone(null);
     const original = (await settle?.()) ?? statement;
     let made: GoalProposal;
     try {
-      made = await notMovedSend(api.enrichGoal({ ...context, statement: original.trim() }));
+      made = await run(api.enrichGoal({ ...context, statement: original.trim() }));
     } catch (err) {
       setError(`${message(err)} The description is kept as you typed it, and the goal can still be saved. Try again later.`);
       setAsking(false);
@@ -85,7 +89,7 @@ export function ImproveGoal({
           size="compact-sm"
           variant="light"
           leftSection={<IconSparkles size={14} />}
-          loading={asking}
+          loading={asking || busy}
           disabled={!statement.trim()}
           onClick={() => void ask()}
         >

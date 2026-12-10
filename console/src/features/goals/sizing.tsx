@@ -14,7 +14,8 @@ import { RemoveIssue } from "./RemoveIssue";
 import { InlineSwitch } from "./InlineEdit";
 import { SIGNED_ISSUES } from "./provenance";
 import { errorText } from "../../components/ReadFailed";
-import { notMovedSend } from "../../action";
+import { useAction } from "../../action";
+import { useLatestAction } from "./useLatestAction";
 
 const GAP_WORDS: Record<IssueGap, string> = {
   acceptance_checks: "acceptance checks",
@@ -96,17 +97,19 @@ export function SplitModal(props: {
   // answers, and if it cannot, the outline from the issue's suggested split stands, to fill in by hand.
   const [drafting, setDrafting] = useState(true);
   const [draftError, setDraftError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const { busy: saving, act } = useAction();
+  const drafter = useLatestAction();
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    notMovedSend(api.splitDrafts(props.goalId, props.issue.ref)).then(
+    drafter.start((run) => run(api.splitDrafts(props.goalId, props.issue.ref)).then(
       (found) => live && found.drafts.length > 0 && setDrafts(found.drafts),
       (err) => live && setDraftError(errorText(err)),
-    ).finally(() => live && setDrafting(false));
+    ).finally(() => live && setDrafting(false)));
     return () => {
       live = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.goalId, props.issue.ref]);
   const set = (n: number, fields: Partial<SplitDraft>) => setDrafts(drafts.map((d, i) => (i === n ? { ...d, ...fields } : d)));
   // What a part lacks to be an issue the planner runs, as the split itself checks.
@@ -116,10 +119,10 @@ export function SplitModal(props: {
   };
   const ok = !drafting && drafts.length > 0 && drafts.every((d) => d.title.trim() && !lacks(d));
 
-  async function create() {
-    setSaving(true);
+  const create = () =>
+    act(async (run) => {
     try {
-      const made = await notMovedSend(api.splitIssue(props.goalId, props.issue.ref, drafts.map((d) => ({ title: d.title.trim(), body: d.body }))));
+      const made = await run(api.splitIssue(props.goalId, props.issue.ref, drafts.map((d) => ({ title: d.title.trim(), body: d.body }))));
       setError(null);
       props.onSplit(made.created);
       props.onClose();
@@ -127,10 +130,8 @@ export function SplitModal(props: {
       const said = errorText(err);
       // A 409: the split was claimed first (by Muxxy or another person), or the goal closed. Keep the drafts.
       setError(err instanceof ApiError && err.status === 409 ? `${said.replace(/\.$/, "")}. ${NOT_SAVED}` : said);
-    } finally {
-      setSaving(false);
     }
-  }
+    });
 
   return (
     <Modal opened={props.opened} onClose={props.onClose} title={`Split ${refLabel(props.issue.ref)}`} size="xl">
@@ -225,7 +226,7 @@ export function SplitWindows(props: { issues: IssueProgress[]; children: ReactNo
 // with its drafts, until the operator closes it, whatever a refresh of the page says about the issue.
 export function HeldActions(props: { goalId: string; label: string | null; issue: IssueProgress; readOnly?: boolean; onChanged: () => void }) {
   const [splitting, setSplitting] = useState(false);
-  const [running, setRunning] = useState(false);
+  const { busy: running, act: actOn } = useAction();
   const [error, setError] = useState<string | null>(null);
   // Inside a Board, the Board keeps the window; elsewhere the card does.
   const host = useContext(SplitWindowsContext);
@@ -252,31 +253,27 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
   const url = issueUrl(props.issue.ref);
 
   // A step only a person can take, done: its issue closes as done, and the goal goes on.
-  async function stepDone() {
-    setRunning(true);
+  const stepDone = () =>
+    actOn(async (run) => {
     try {
-      await notMovedSend(api.closeRemovedIssue(props.goalId, props.issue.ref));
+      await run(api.closeRemovedIssue(props.goalId, props.issue.ref));
       setError(null);
       props.onChanged();
     } catch (err) {
       setError(errorText(err));
-    } finally {
-      setRunning(false);
     }
-  }
+    });
 
-  async function runAnyway() {
-    setRunning(true);
+  const runAnyway = () =>
+    actOn(async (run) => {
     try {
-      await notMovedSend(api.runAnyway(props.goalId, props.issue.ref));
+      await run(api.runAnyway(props.goalId, props.issue.ref));
       setError(null);
       props.onChanged();
     } catch (err) {
       setError(errorText(err));
-    } finally {
-      setRunning(false);
     }
-  }
+    });
 
   // One shape whatever the issue's state, so an open window keeps its place in the tree and is never remounted.
   // The window is portaled, but its clicks still bubble through React to the card: the Stack stops them.

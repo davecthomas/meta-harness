@@ -75,6 +75,23 @@ def now(goal: dict) -> str:
     return waits_on(goal, plan, plan_review.standing(goal, plan), False, approving)
 
 
+def empty_health_plan(goal: dict) -> str | None:
+    """Why a System health goal's newest plan does nothing, in plain words, when it does and the goal still waits
+    on it; None for any other goal or plan. A person's goal with the same plan keeps asking for Plan again. The
+    reason is kept on the goal's problem, so the planner can cancel the goal and nothing asks for Plan again."""
+    from meta_harness.health import fixing, goals
+
+    if goals.signature_of(goal) is None or not planning(goal) or goal.get("plan_task_id"):
+        return None
+    with db.session(work.current(), autocommit=True) as conn:
+        plan = plans.latest(conn, goal["id"])
+    if plan is None or plan.get("invalid") != [plans.DOES_NOTHING]:
+        return None
+    reason = " ".join(plans.said(plan, goal.get("repos") or []))
+    fixing.plan_refused(goal["id"], reason)
+    return reason
+
+
 def first_run_missing(goal: dict) -> bool:
     """Whether the goal's first planning run has not started: it is planning, with no plan and nothing writing
     one. The one test for starting a planning run nobody asked for at that moment."""
