@@ -351,3 +351,44 @@ def test_a_filing_refused_for_a_setting_with_a_place_is_setup_with_that_place(re
 
     [record] = [r for r in caplog.records if "could not be filed" in r.getMessage()]
     assert (problems.mark(record), problems.fix_at(record)) == ("setup", "config:trackers")
+
+
+def test_a_jira_filing_for_no_goal_waits_for_the_sites_default_project(repo, monkeypatch, caplog):
+    """With Jira as the default tracker, the filing asked for a goal's project and failed 125 times in a week. It
+    writes to the project a new goal starts with, once the site names one."""
+    import httpx
+
+    from meta_harness.trackers import Issue, Trackers
+    from meta_harness.trackers import registry as tracker_registry
+    from meta_harness.trackers.jira import JiraTracker, Site
+
+    created: list[tuple[str, str]] = []
+
+    async def create_issue(self, repo_name, title, body, labels, parent=None):
+        project = self._project()
+        created.append((project, title))
+        return Issue(f"jira:{project}-1", repo_name, 1, title, body, list(labels), "open")
+
+    async def list_open(self, repo_name, label):
+        self._project()
+        return []
+
+    monkeypatch.setattr(JiraTracker, "create_issue", create_issue)
+    monkeypatch.setattr(JiraTracker, "list_open", list_open)
+    site = {"site": "https://acme.atlassian.net"}
+    monkeypatch.setattr(tracker_registry, "document", lambda: {"default": "jira", "trackers": {"jira": site}})
+    refuses = httpx.MockTransport(lambda request: httpx.Response(500))
+    jira = JiraTracker("bot@example.com", "t", site=lambda: Site(site=site["site"]), transport=refuses)
+    trackers, events = Trackers([jira], default=lambda: "jira"), Events()
+    _serve_kinds(monkeypatch, [CODE_ALERT], [])
+
+    with caplog.at_level("WARNING"):
+        assert asyncio.run(security_alerts.file_all(trackers, events)) == []
+    [record] = [r for r in caplog.records if "could not be filed" in r.getMessage()]
+    assert "no Jira project is named" in record.getMessage() and problems.mark(record) == "defect"
+    assert created == [] and security_alerts._known(repo) == set()
+
+    site["default_project"] = "PROJ"
+    assert asyncio.run(security_alerts.file_all(trackers, events)) == ["jira:PROJ-1"]
+    assert [project for project, _ in created] == ["PROJ"]
+    assert security_alerts._known(repo) == {("code_scanning", 3)}

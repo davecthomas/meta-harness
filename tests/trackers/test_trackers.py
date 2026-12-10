@@ -196,6 +196,34 @@ async def test_the_router_picks_by_ref_by_goal_and_else_the_default():
     assert trackers.adapter("github") is github and scheme_of("plain") == ""
 
 
+def test_with_no_goal_the_default_tracker_writes_to_its_default_project(monkeypatch):
+    """A security alert's filing is for no goal: with Jira as the default it failed 125 times in a week, asking
+    for a goal's project, while the site named the project a new goal starts with."""
+    import httpx
+
+    from meta_harness.trackers import TrackerSettingError
+    from meta_harness.trackers.jira import JiraTracker, Site
+
+    refuses = httpx.MockTransport(lambda request: httpx.Response(500))
+    jira = JiraTracker("bot@example.com", "t", site=lambda: Site(site="https://acme.atlassian.net"), transport=refuses)
+    github = GitHubTracker(Apps())
+    site = {"site": "https://acme.atlassian.net", "default_project": "PROJ"}
+    monkeypatch.setattr(registry, "document", lambda: {"default": "jira", "trackers": {"jira": site}})
+    trackers = Trackers([github, jira], default=lambda: "jira")
+
+    bound = trackers.for_repo("o/r")
+    assert bound._project() == "PROJ" and bound.source.repos == ("o/r",)
+
+    # A site that names no default project still says what is missing.
+    site.pop("default_project")
+    with pytest.raises(TrackerSettingError, match="no Jira project is named"):
+        trackers.for_repo("o/r")._project()
+
+    # GitHub gives a new goal no settings: its adapter answers as before.
+    monkeypatch.setattr(registry, "document", lambda: {"default": "github", "trackers": {"github": {}}})
+    assert Trackers([github, jira], default=lambda: "github").for_repo("o/r") is github
+
+
 async def test_a_tracker_the_meta_harness_does_not_support_is_named_with_what_to_do():
     trackers = Trackers([GitHubTracker(Apps())], default=lambda: "linear")
 
