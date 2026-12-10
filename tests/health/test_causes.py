@@ -227,3 +227,18 @@ def test_a_cause_card_has_no_summary_for_a_model_to_write(conn: psycopg.Connecti
     by = {r["signature"]: r for r in _served(conn)}
     assert store.summarized(by["sig-b"]), "a setup problem that names no place keeps its summary"
     assert alone
+
+
+def test_a_setup_cards_next_step_names_the_permission_or_setting_and_where_it_is_changed() -> None:
+    def shown(place: str) -> dict[str, Any]:
+        return {"kind": rules.SETUP, "state": rules.FILED, "fix_at": place, "message": "x", "buttons": []}
+
+    assert store.next_step(shown("github_app:actions=write")) == (
+        'Grant the GitHub App "Actions: Read and write" on its permissions page, then accept the new permissions '
+        "on its installation."
+    )
+    assert (
+        store.next_step(shown("config:trackers")) == "Fix what the message names under Configuration, Issue trackers."
+    )
+    # One that names no place says what every setup problem says.
+    assert store.next_step({**shown(""), "fix_at": None}).startswith("It clears once the setting or permission")

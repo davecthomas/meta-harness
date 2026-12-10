@@ -914,7 +914,14 @@ def summarized(problem: dict[str, Any]) -> bool:
 
 def next_step(problem: dict[str, Any]) -> str:
     """What happens next to a summarized problem, written by code from where it stands now: shown beside its
-    summary, which says only what broke and what it affects. problem: as the Health page shows it, after final."""
+    summary, which says only what broke and what it affects. A setup or outage problem whose cause is known says
+    its cause's remedy: what to grant or set and where, or which system did not answer (health/causes.py).
+    problem: as the Health page shows it, after final."""
+    from meta_harness.health import causes
+
+    cause = causes.of(problem)
+    if cause is not None:
+        return cause.remedy
     if problem["kind"] == rules.OUTAGE:
         return "It clears once the system it depends on is back. A sysadmin may need to check that system."
     if problem["kind"] == rules.SETUP:
