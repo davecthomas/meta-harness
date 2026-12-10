@@ -690,12 +690,14 @@ def _claim(signature: str, now: datetime) -> None:
         if held:
             return
         row = conn.execute(
-            "SELECT state, applies, applies_reason, kind FROM planner.health_problem WHERE signature = %s",
+            "SELECT state, applies, applies_reason, kind, issue_missing_at FROM planner.health_problem "
+            "WHERE signature = %s",
             (signature,),
         ).fetchone()
     if row is None:
         raise store.NotFound(signature)
-    if row[3] != rules.DEFECT:
+    if row[3] != rules.DEFECT and (row[0] == rules.SUGGESTED or (row[0] == rules.FILED and row[4] is not None)):
+        # Its state would let it be filed, and the sweep no longer calls it a defect.
         raise store.Refused(store.not_a_defect(row[3], "an issue is filed"))
     if not row[1]:
         raise store.Refused(
