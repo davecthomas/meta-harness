@@ -33,6 +33,14 @@ export interface Action {
   clear: () => void;
 }
 
+// Thrown by a handler that stopped before it sent anything: `said` is why, and `next` what to do. Nothing was
+// sent, so the failure says nothing of a change that may have been made.
+export class NotSent extends Error {
+  constructor(public said: string, public next: string) {
+    super(said);
+  }
+}
+
 export const NOTHING_CHANGED = "Nothing changed.";
 export const CHECK_FIRST = "No answer came back, so Muxxy may have made the change anyway. The page now shows where things stand: check it before you try again.";
 
@@ -41,6 +49,7 @@ export const CHECK_FIRST = "No answer came back, so Muxxy may have made the chan
 const readAgain = new WeakSet<object>();
 
 function failure(err: unknown): Failure {
+  if (err instanceof NotSent) return { said: err.said, more: "", next: err.next, answered: true };
   if (refused(err)) return { said: errorText(err), more: errorMore(err), next: NOTHING_CHANGED, answered: true };
   const shown = !!err && typeof err === "object" && readAgain.has(err);
   return { said: errorText(err), more: errorMore(err), next: shown ? CHECK_FIRST : afterFailedChange(err), answered: false };

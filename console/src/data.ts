@@ -15,6 +15,9 @@ export interface Data<T> {
   data: T | null;
   // Why the last read failed, or null. The data it had stays.
   error: string | null;
+  // The status the service answered the last failed read with, when it answered: a page that tells a refusal
+  // (403) from a service that is down says so by it.
+  status?: number;
   // Whether nothing has been read yet.
   loading: boolean;
   // When the data shown was read, so a reading that could not be refreshed can say how old it is.
@@ -202,7 +205,7 @@ function read(found: Kept, changed = false): Promise<void> {
     .then((data) => land(found, data, at))
     .catch((err: unknown) => {
       if (!(err instanceof ApiError)) console.error(`${found.read.path}: ${String(err)}`);
-      found.shown = { ...found.shown, error: errorText(err), loading: false, refreshing: false };
+      found.shown = { ...found.shown, error: errorText(err), status: err instanceof ApiError ? err.status : undefined, loading: false, refreshing: false };
       clearTimeout(found.again);
       found.again = setTimeout(() => {
         found.again = undefined;
