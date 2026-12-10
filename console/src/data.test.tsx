@@ -398,10 +398,10 @@ test("a list whose rows only the service picks shows each row's news, and a chan
   render(<Shows name="mine" of={mine} />);
   await waitFor(() => expect(text("mine")).toBe(JSON.stringify(page(T1))));
   const renamed = { ...T1, title: "One, renamed" };
-  act(() => putRow("task", renamed));
+  act(() => void putRow("task", renamed));
   expect(text("mine")).toBe(JSON.stringify(page(renamed)));
   // A row it lacks is not its to place.
-  act(() => putRow("task", T2));
+  act(() => void putRow("task", T2));
   expect(text("mine")).toBe(JSON.stringify(page(renamed)));
   expect(times("/tasks?has_it=operator")).toBe(1);
   // Whether a changed task now belongs in it is the service's to say.
