@@ -433,3 +433,50 @@ def test_a_yolo_plan_that_holds_nothing_for_its_owner_is_quiet_and_one_that_does
     assert "quiet" not in yolo.for_page(goal, None, {"state": "drafting", "says": "Writing.", "buttons": []})
     # Any other autonomy keeps its decision as it is.
     assert yolo.for_page({**goal, "autonomy": "full"}, plan, {**waits, "link": link})["link"] == link
+
+
+def _empty_plan(goal_id: str) -> None:
+    """A plan that leaves out its one issue and adds no task, as the planner saves it: refused as doing nothing."""
+    issue = {"ref": "github:o/r#1", "repo": "o/r", "title": "t"}
+    item = {"ref": issue["ref"], "decision": "leave_out", "reason": "Done.", "depends_on": [], "replaced_by": []}
+    with db.connect(autocommit=True) as conn:
+        plans.set_plan_task(conn, goal_id, None)
+        plans.save(conn, goal_id, [], [plans.DOES_NOTHING], "planned", "planner", items=[item], issues=[issue])
+
+
+def test_a_system_health_goal_whose_plan_does_nothing_keeps_the_reason_on_its_problem(world, monkeypatch):  # noqa: F811
+    from meta_harness.health import fixing, rules
+
+    from .test_health_fix import HEALTH, _clear, _filed, _row
+
+    # As test_health_fix's own tests run: two slots kept for System health, and no sysadmin goal or problem left
+    # open by a test before this one on the same database, which the slots would count.
+    monkeypatch.setattr(config_store, "system_parallel", lambda: 2)
+    _clear()
+    events = world[1]
+    signature, _ = _filed()
+    goal = fixing.start(signature, events, "root@example.com", HEALTH)
+    _empty_plan(goal["id"])
+
+    why = plan_pass.empty_health_plan({**goal, "plan_task_id": None})
+
+    assert why and "would do nothing" in why
+    assert _row(signature)["fix_error"] == why
+    # The planner then cancels the goal, and the next sweep sends the problem back to filed with that reason.
+    from meta_harness.planner import store as planner_store
+
+    with db.connect(autocommit=True) as conn:
+        planner_store.update(conn, goal["id"], status="canceled")
+    assert fixing.close_out() == [signature]
+    row = _row(signature)
+    assert (row["state"], row["goal_ended_status"], row["fix_error"]) == (rules.FILED, "canceled", why)
+    _clear()
+
+
+def test_a_persons_goal_with_the_same_plan_still_asks_for_plan_again(world):  # noqa: F811
+    client = world[0]
+    goal = _made(client)
+    _empty_plan(goal["id"])
+
+    assert plan_pass.empty_health_plan(_goal(client, goal)) is None
+    assert [n["action"] for n in needs.by_id(goal["id"], world[3])[1]] == ["fix_plan"]

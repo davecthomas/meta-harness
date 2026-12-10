@@ -77,7 +77,7 @@ test("Settings suggests the person with the user's email, and saves them only wh
   expect((await screen.findByTestId("account-suggested-jira")).textContent).toContain("Pat Lee (pat@example.com)");
   expect(commit).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Use this account" }));
-  expect(commit).toHaveBeenCalledWith("acc-me");
+  expect(commit).toHaveBeenCalledWith("acc-me", expect.any(Function));
 });
 
 test("Settings suggests no one once an account is saved, or when no one has the user's email", async () => {
