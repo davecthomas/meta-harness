@@ -12,7 +12,7 @@ Its reasons go through the writing pass as the plan's summary does. An answer wi
 `{}`, so the goal's owner is asked to choose (actions.py `no_repo_found`) and the model is not asked again.
 
 An issue a label watch takes in from a tracker that holds no repos (Jira) needs one repo. `place` asks the same
-model which of the repos offered the issue's work is done in. Beside the repos it gets where the owner's
+model which of the repos offered the issue's work is done in. Beside the repos it gets the goal's own repos, weighed first, and where the owner's
 earlier issues of the same tracker project did their work, since a repo's name and description alone sent
 issues to the wrong repo.
 
@@ -206,18 +206,20 @@ async def place(goal: dict[str, Any], issue: Issue, repos: list[dict[str, Any]])
         }
         for r in offered
     ]
+    goal_repos = [str(name) for name in goal.get("repos") or [] if str(name) in listed]
     earlier = await asyncio.to_thread(_earlier, goal, issue.ref, listed)
     try:
         answer = await ai.ask(
             work.Work.for_goal(goal),
             "write",
             f"{config['engine']}:{config['model']}",
-            writing_rules.after(prompts.render("place-issue")),
+            writing_rules.after(prompts.render("place-issue-goal")),
             prompts.render(
-                "place-issue-input",
+                "place-issue-goal-input",
                 title=issue.title,
                 body=(issue.body or "")[:MOST_TEXT],
                 repos=json.dumps(shown, indent=1),
+                goal_repos=json.dumps(goal_repos),
                 earlier=json.dumps(earlier, indent=1),
             ),
             PLACE_SCHEMA,
