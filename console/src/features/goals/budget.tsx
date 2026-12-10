@@ -7,7 +7,7 @@ import type { BudgetResume } from "./api";
 import { BudgetEdit, type FieldProps } from "./GoalFields";
 import { InlineEdit, refusal } from "./InlineEdit";
 import { notMoved } from "../../client";
-import { notMovedSend } from "../../action";
+import { useAction } from "../../action";
 
 // A goal's budget in the console: where the goal stands against it, the two fields that say what it does when
 // it is reached, the alert for a goal past it, and the one-step Resume that raises it.
@@ -112,7 +112,7 @@ export function ResumeBudget(props: {
   const [opened, setOpened] = useState(false);
   const [goal, setGoal] = useState<Goal | null>(props.goal ?? null);
   const [to, setTo] = useState<number | string>("");
-  const [busy, setBusy] = useState(false);
+  const { busy, act } = useAction();
   const [error, setError] = useState<string | null>(null);
   const from = Number(goal?.max_usd ?? 0);
   // What the planner worked out; before its first look at a goal past its budget, half as much again as is spent.
@@ -130,22 +130,20 @@ export function ResumeBudget(props: {
     }
   }
 
-  async function confirm() {
+  const confirm = () =>
+    act(async (run) => {
     if (!goal) return;
-    setBusy(true);
     setError(null);
     try {
       // Unchanged: the planner works the amount out again, and records how. Changed: the operator's amount.
       const own = goal.budget_resume_to === null || goal.budget_resume_to === undefined || Number(to) !== Number(goal.budget_resume_to);
-      const answer = await notMovedSend(api.resumeBudget(props.goalId, own ? Number(to) : undefined));
+      const answer = await run(api.resumeBudget(props.goalId, own ? Number(to) : undefined));
       setOpened(false);
       props.onResumed?.(answer);
     } catch (err) {
       setError(refusal(err));
-    } finally {
-      setBusy(false);
     }
-  }
+    });
 
   return (
     <>
@@ -188,7 +186,7 @@ export function ResumeBudget(props: {
 export function RaiseGoalBudget(props: { goalId: string; onResumed?: (answer: BudgetResume) => void }) {
   const [goal, setGoal] = useState<Goal | null>(null);
   const [to, setTo] = useState<number | string>("");
-  const [busy, setBusy] = useState(false);
+  const { busy, act } = useAction();
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     notMoved(api.goal(props.goalId)).then(
@@ -202,19 +200,17 @@ export function RaiseGoalBudget(props: { goalId: string; onResumed?: (answer: Bu
   if (!goal) return error ? <Text size="sm" c="red">{error}</Text> : null;
   const from = Number(goal.max_usd ?? 0);
 
-  async function raise() {
-    setBusy(true);
+  const raise = () =>
+    act(async (run) => {
     setError(null);
     try {
       // Unchanged: the planner works the amount out again, and records how. Changed: the operator's amount.
       const own = goal!.budget_resume_to == null || Number(to) !== Number(goal!.budget_resume_to);
-      props.onResumed?.(await notMovedSend(api.resumeBudget(props.goalId, own ? Number(to) : undefined)));
+      props.onResumed?.(await run(api.resumeBudget(props.goalId, own ? Number(to) : undefined)));
     } catch (err) {
       setError(refusal(err));
-    } finally {
-      setBusy(false);
     }
-  }
+    });
 
   return (
     <Stack gap={4}>

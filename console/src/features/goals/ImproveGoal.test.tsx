@@ -8,13 +8,28 @@ import { theme } from "../../theme";
 import { NewGoal } from "./NewGoal";
 import { ImproveGoal } from "./ImproveGoal";
 import { api } from "../../api";
-import { notMovedSend } from "../../action";
+import { useSent } from "./useSent";
 
 function respond(body: unknown, status = 200) {
   return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+// A goal's page saves the accepted description through an action; this stands in for it.
+function SavingImprove({ saved }: { saved: string[] }) {
+  const { send } = useSent();
+  return (
+    <ImproveGoal
+      statement="Fix the save bugs"
+      context={{ goal_id: "g-1" }}
+      onAccept={async (statement) => {
+        const goal = await send(api.acceptEnrichment("g-1", statement));
+        saved.push(goal.statement);
+      }}
+    />
+  );
+}
 
 const PROPOSAL = {
   goal_id: null,
@@ -119,14 +134,7 @@ test("on a goal's page the new description is saved at once, and a refusal says 
   const saved: string[] = [];
   render(
     <MantineProvider theme={theme}>
-      <ImproveGoal
-        statement="Fix the save bugs"
-        context={{ goal_id: "g-1" }}
-        onAccept={async (statement) => {
-          const goal = await notMovedSend(api.acceptEnrichment("g-1", statement));
-          saved.push(goal.statement);
-        }}
-      />
+      <SavingImprove saved={saved} />
     </MantineProvider>,
   );
   fireEvent.click(screen.getByRole("button", { name: "Improve with AI" }));

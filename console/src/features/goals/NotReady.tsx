@@ -6,7 +6,7 @@ import { errorText, ReadFailed } from "../../components/ReadFailed";
 import { reloadNeeds } from "../overview/needsYou";
 import { goalChanged } from "./goalSync";
 import { useData } from "../../data";
-import { notMovedSend } from "../../action";
+import { useAction } from "../../action";
 
 // The goal's issues that stay where they are because they are not in the status their project needs. The
 // planner decides which those are (planner/ready.py).
@@ -29,12 +29,13 @@ function ChooseDialog({ goalId, onClose, onDone }: { goalId: string; onClose: ()
   const issues: IssueProgress[] | null = read.data ? notReady(read.data.issues) : null;
   const failed = issues ? null : read.error;
   const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const { busy: saving, act } = useAction();
   const [included, setIncluded] = useState<string[]>([]);
-  async function save() {
-    setSaving(true);
+
+  const save = () =>
+    act(async (run) => {
     try {
-      const answer = await notMovedSend(api.chooseStatuses(goalId, included, issues!.map((i) => i.ref).filter((ref) => !included.includes(ref))));
+      const answer = await run(api.chooseStatuses(goalId, included, issues!.map((i) => i.ref).filter((ref) => !included.includes(ref))));
       void reloadNeeds();
       goalChanged(goalId);
       onDone();
@@ -42,10 +43,8 @@ function ChooseDialog({ goalId, onClose, onDone }: { goalId: string; onClose: ()
       else setError("Your choice is saved. The goal has no issues left to plan, so it hasn't started. Add issues to it, then start it.");
     } catch (err) {
       setError(errorText(err));
-    } finally {
-      setSaving(false);
     }
-  }
+    });
 
   const needs = [...new Set((issues ?? []).map((i) => i.awaits_status))].join(" or ");
   return (

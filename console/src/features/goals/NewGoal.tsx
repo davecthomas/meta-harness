@@ -60,7 +60,8 @@ import { sayEach } from "./sayEach";
 import { DescriptionIssues, useDescriptionKeys, type TakenKeys } from "./DescriptionKeys";
 import { keysInText, withoutKeys } from "./findIssues";
 import { notMoved } from "../../client";
-import { notMovedSend } from "../../action";
+import { useLatestAction } from "./useLatestAction";
+import { useSent } from "./useSent";
 
 // A new goal, one decision at a time (docs/technical-design.md): where the work comes from, where it
 // is, what the goal is made of, and how it runs. Each panel opens once the one before is answered, and folds to
@@ -414,6 +415,12 @@ export function NewGoal() {
   // read here (labeled is null) may have some: the planner reads them itself.
   const draftReady = readable && chosen.length > 0 && (label.trim() ? labeledFor === selection && (labeled === null || viaLabel.length > 0) : refs.length > 0);
   const writing = drafting && !statementOwn;
+  // Each send the form starts for itself, and the saves a press makes, run through useAction.
+  const drafter = useLatestAction();
+  const keyDrafter = useLatestAction();
+  const titler = useLatestAction();
+  const needsAsker = useLatestAction();
+  const saver = useSent();
   const own = useRef({ statement: statementOwn, title: titleOwn });
   own.current = { statement: statementOwn, title: titleOwn };
   useEffect(() => {
@@ -426,7 +433,7 @@ export function NewGoal() {
     let stale = false;
     setDrafting(true);
     const wait = setTimeout(() => {
-      notMovedSend(api
+      drafter.start((run) => run(api
         .draftGoal({
           labels: label.trim() ? [label.trim()] : [],
           repos: chosen,
@@ -442,7 +449,7 @@ export function NewGoal() {
           },
           (err) => !stale && setDraftError(errorText(err)),
         )
-        .finally(() => !stale && setDrafting(false));
+        .finally(() => !stale && setDrafting(false)));
     }, 400);
     return () => {
       stale = true;
@@ -465,7 +472,7 @@ export function NewGoal() {
     const stale = () => asked !== keyDrafts.current;
     setDraftError(null);
     setDrafting(true);
-    notMovedSend(api
+    keyDrafter.start((run) => run(api
       .draftGoal({
         labels: [],
         repos: chosen,
@@ -482,7 +489,7 @@ export function NewGoal() {
         },
         (err) => !stale() && setDraftError(errorText(err)),
       )
-      .finally(() => !stale() && setDrafting(false));
+      .finally(() => !stale() && setDrafting(false)));
   }
   // Keys in the description join the goal's issues and leave the description. Nothing but keys: the title and
   // description are drafted from those issues.
@@ -511,10 +518,10 @@ export function NewGoal() {
     const words = withoutKeys(statement, keysInText(statement));
     if (source === "describe" && !titleOwn && words.trim() && draftedFor.current !== statement) {
       setTitling(true);
-      notMovedSend(api.goalTitle(words)).then(
+      titler.start((run) => run(api.goalTitle(words)).then(
         (t) => !titleOwn && setTitle(t.title),
         () => undefined,
-      ).finally(() => setTitling(false));
+      ).finally(() => setTitling(false)));
     }
   }
 
@@ -567,10 +574,10 @@ export function NewGoal() {
   useEffect(() => {
     if (!askedFor) return setPermission([]);
     let stale = false;
-    notMovedSend(api.newGoalNeeds({ labels: label.trim() ? [label.trim()] : [], repos: chosen, refs, ...(tracker ? { tracker } : {}), tracker_settings: trackerSettings })).then(
+    needsAsker.start((run) => run(api.newGoalNeeds({ labels: label.trim() ? [label.trim()] : [], repos: chosen, refs, ...(tracker ? { tracker } : {}), tracker_settings: trackerSettings })).then(
       (found) => !stale && setPermission(found),
       () => !stale && setPermission([]),
-    );
+    ));
     return () => {
       stale = true;
     };
@@ -591,7 +598,7 @@ export function NewGoal() {
     }
     setSaving(started);
     try {
-      const goal = await notMovedSend(api.createGoal({
+      const goal = await saver.send(api.createGoal({
         // A watching goal takes its title and words from its label: the server refuses any other.
         ...(title.trim() && !watching ? { title: title.trim() } : {}),
         statement: watching ? `Fix each open issue labeled ${label.trim()} as it appears.` : statement,
@@ -631,7 +638,7 @@ export function NewGoal() {
         // Applied to the settings as they are now, so nothing else this form did not choose is put back.
         void notMoved(api
           .settings())
-          .then((now) => notMovedSend(api.saveSettings({ ...now, planner: { ...now.planner, autonomy, plan_review: reviews, auto_merge: mergesItself(autonomy), repos: chosen.length ? chosen : now.planner.repos, tracker_settings: { ...(now.planner.tracker_settings ?? {}), ...(sameProject ? {} : { [tracker]: { ...((now.planner.tracker_settings ?? {})[tracker] ?? {}), project } }) } } })))
+          .then((now) => saver.send(api.saveSettings({ ...now, planner: { ...now.planner, autonomy, plan_review: reviews, auto_merge: mergesItself(autonomy), repos: chosen.length ? chosen : now.planner.repos, tracker_settings: { ...(now.planner.tracker_settings ?? {}), ...(sameProject ? {} : { [tracker]: { ...((now.planner.tracker_settings ?? {})[tracker] ?? {}), project } }) } } })))
           .then((s) => (saved.current = s), () => undefined);
       }
       return goal.id;
