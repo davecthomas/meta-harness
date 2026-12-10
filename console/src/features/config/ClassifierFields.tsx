@@ -1,11 +1,9 @@
 import { Group, Stack, Text } from "@mantine/core";
-import { useEffect, useState } from "react";
-import { errorText } from "../../components/ReadFailed";
+import { useData } from "../../data";
 import { api } from "../../api";
 import { InlineField } from "../../components/InlineField";
 import { PickedName, Unreadable } from "../../components/PickedName";
 import type { ClassifierEngine } from "./api";
-import { notMoved } from "../../client";
 
 // The classifier engines the router library offers, each with its models (GET /v1/config/classifiers): null
 // until they arrive, and error when they cannot be read. Read only when asked for, by the tiers view.
@@ -15,22 +13,8 @@ export interface ClassifierList {
 }
 
 export function useClassifierEngines(wanted: boolean): ClassifierList {
-  const [engines, setEngines] = useState<ClassifierEngine[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    if (!wanted) return;
-    let stale = false;
-    setEngines(null);
-    setError(null);
-    notMoved(api.configClassifiers()).then(
-      (found) => !stale && setEngines(found),
-      (err) => !stale && setError(errorText(err)),
-    );
-    return () => {
-      stale = true;
-    };
-  }, [wanted]);
-  return { engines, error };
+  const found = useData(wanted ? api.configClassifiers() : null);
+  return { engines: found.data, error: found.error };
 }
 
 // Every entry the classifiers row can allow: an engine alone, or an engine with one of its models ("engine:model").

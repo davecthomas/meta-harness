@@ -188,7 +188,7 @@ function Settings() {
   useEffect(reload, [reload]);
   if (error) return <ErrorAlert error={`${error}. Reload the page to try again.`} />;
   if (!summary) return <Center h={200}><Loader /></Center>;
-  return <KindPanel summary={summary} onSaved={reload} maxSandboxes={null} />;
+  return <KindPanel summary={summary} maxSandboxes={null} />;
 }
 
 export function ReposPage() {
