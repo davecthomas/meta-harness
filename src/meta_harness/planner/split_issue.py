@@ -1,10 +1,10 @@
 """Splitting a held issue into the parts that run in its place: one path for the operator's Split and the
 planner's own (auto_split.py).
 
-Each part must be a complete issue (splits.lacking), gets the goal's label and a `Split from` line, and is
-created in the held issue's repo, under the held issue's parent when it has one (a Jira epic, say). A parent the
-tracker refuses is left off the part and recorded as an `issue_parent_refused` event, which says to set it by
-hand; the split goes on. The split is claimed first, so it happens once, and what was created is
+Each part must be a complete issue (splits.lacking), gets the goal's label, a `Split from` line and a
+`Depends on:` line naming the earlier parts it waits for (splits.order), and is created in the held issue's repo,
+under the held issue's parent when it has one (a Jira epic, say). A parent the tracker refuses is left off the part
+and recorded as an `issue_parent_refused` event, which says to set it by hand; the split goes on. The split is claimed first, so it happens once, and what was created is
 recorded as the split even when the tracker refuses partway, so nothing is created twice. The original gets a
 comment naming its parts (splits.announce).
 """
@@ -90,13 +90,17 @@ async def split_issue(
             # split cut short and asked again with the same part finds the issue it filed (filings.py).
             key = f"split:{goal_id}:{ref}:{index}:{title.strip()}"
             signed = provenance.Provenance(provenance.ISSUE, goal=goal_id, by=who, filing=filings.mark(key))
-            # The part's own words go through the writing pass; its Split from line and provenance are added
-            # after, and the whole goes out as composed.
-            checked = await outbound.for_tracker(body, where, outbound.BODY, outbound.GENERATED)
+            # The part's own words go through the writing pass; its Depends on: line, Split from line and
+            # provenance are added after, and the whole goes out as composed. The Depends on: line names the
+            # earlier parts it waits for as "part N" in the draft, written here as the issues they became, so the
+            # tracker holds it until they close and the parts run in order.
+            own, named = splits.take_depends(body)
+            checked = await outbound.for_tracker(own, where, outbound.BODY, outbound.GENERATED)
             if payload := writing.record("issue", outbound.writing_outcomes([checked]), goal_id=goal_id):
                 events.emit("writing_checked", payload, actor="planner", tags={"goal_id": goal_id})
+            ordered = splits.with_depends(str(checked), splits.depends_names(named, created))
             text = await outbound.for_tracker(
-                splits.with_origin(str(checked), ref), where, outbound.BODY, outbound.FIXED, provenance=signed
+                splits.with_origin(ordered, ref), where, outbound.BODY, outbound.FIXED, provenance=signed
             )
             # The title had its writing pass when the parts were drafted (splits.draft), and the operator may
             # have edited it since: it is filed as it stands.
