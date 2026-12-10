@@ -111,9 +111,9 @@ def unasked(goal_id: str, tasks: Any, events: Any, since: datetime | None = None
         # A run whose start is unknown is counted: a limit errs toward stopping.
         planning = [t for t in planning if (at := _started(t)) is None or at >= since]
     planning.sort(key=lambda t: str(t.get("created_at") or ""))
-    since = max((i for i, t in enumerate(planning) if not is_unasked(t, events)), default=-1)
+    last_asked = max((i for i, t in enumerate(planning) if not is_unasked(t, events)), default=-1)
     spent = Decimal(0)
-    for task in planning[since + 1 :]:
+    for task in planning[last_asked + 1 :]:
         ended = pages.every(events.read, task_id=task["id"], event_type="attempt_finished")
         spent += sum((Decimal(str((e.get("payload") or {}).get("spent_usd") or 0)) for e in ended), Decimal(0))
     return spent
