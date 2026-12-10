@@ -83,9 +83,7 @@ function Standing({ problem }: { problem: HealthProblem }) {
       {issue?.missing && <Text span size="xs" c="dimmed">not found in the tracker</Text>}
       {issue && !issue.missing && issue.closed_as && <Text span size="xs" c="dimmed">closed</Text>}
       {/* The goal fixing it, until a merged fix names it on its own line. */}
-      {problem.goal_id && !problem.fix && <Anchor component={Link} to={`/goals/${problem.goal_id}`} size="sm">Goal {problem.goal_id}</Anchor>}
-      {problem.merges_at && <Text span size="xs" c="dimmed" data-testid="health-merges-at">Its fix merges from {problem.merges_at}.</Text>}
-    </Group>
+      {problem.goal_id && !problem.fix && <Anchor component={Link} to={`/goals/${problem.goal_id}`} size="sm">Goal {problem.goal_id}</Anchor>}    </Group>
   );
 }
 

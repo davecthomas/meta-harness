@@ -2391,10 +2391,8 @@ who must act on each task, and acts when its rules allow. Stopped work always ha
   waiting for it has the hold `system_parallel`, a name older than the system slots.
 - **System slots:** a sysadmin goal's task (`audience` sysadmin) runs only in the task policy's `system_parallel`
   slots (2 as shipped, 0 turns them off), and every other task only in the `max_parallel` slots. A user's task never takes a
-  system slot. In the System health schedule's off-hours window (`health/schedule.py`, 7 PM to 5 AM US Central as
-  shipped), a sysadmin goal's task may also take a slot no user's task holds, after every user's task that waits. In
-  the quiet window (midnight to 4 AM), while no user's task runs, a sysadmin goal's own `max_parallel` is lifted too.
-  A schedule that cannot be read opens no window. A sysadmin goal's task waiting for one has the hold `system_lane`. Users take turns for a free slot:
+  system slot, and a sysadmin goal's task never takes a user's slot. A sysadmin goal's task waiting for a system slot
+  has the hold `system_lane`. Users take turns for a free slot:
   the next task is the first waiting task of the user with the fewest tasks running or already picked
   (`admission.fair_order`), so one user's queue of twenty does not delay another's one. Both lanes share the path
   locks. A task whose goal cannot be read waits (`goal_unread`), and a running one counts against both lanes. No
@@ -2963,11 +2961,8 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   level, tracker, project and assignee from the System health settings, and is refused while they are off. Its level
   is the setting `level` (`ask`, `standard`, `full` or `yolo`), and it merges by itself at the levels any goal does
   (`store.MERGES_ITSELF`). At `full` and `yolo` a workflow-file change goes to another model's security review, as for
-  any goal. `store.update` refuses its budget and repo (`SYSADMIN_SET`). Muxxy merges a fix's pull request only in
-  the schedule's off-hours window (`schedule.merge_opens`): its run ends ready and says when (`goal_merge_opens`),
-  and the Task Manager waits (`merge_off_hours`). A conflict is said during the wait and resolved when the merge is
-  due. The wait offers Merge, or Resolve and merge: a person's merge is theirs at any hour, so the task API takes it.
-  No API key and no caller may be
+  any goal. `store.update` refuses its budget and repo (`SYSADMIN_SET`). Muxxy merges a fix's pull request as soon as
+  it is ready, as any goal's. No API key and no caller may be
   named `system`. A list that names the goal holding an issue names a sysadmin goal as `system` to anyone but a
   sysadmin, and the console says "a System health goal" there.
 - **Costs:** each model cost event is counted once (`costs/model_source.py`). Run spend comes from the

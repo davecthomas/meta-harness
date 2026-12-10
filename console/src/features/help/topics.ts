@@ -764,7 +764,7 @@ export const TOPICS: Topic[] = [
       { kind: "text", text: "The recommended button is filled, with the reason above it." },
       { kind: "text", text: "The card's state follows the fix: Suggested for a fix, Issue filed, Being fixed, Fix merged, then Fix verified. A fix is verified once 24 hours pass after its deploy with no new sighting. If the problem comes back, the card says Came back after its fix and its issue reopens." },
       { kind: "heading", text: "System Health Goals" },
-      { kind: "text", text: "File and fix it, or Muxxy on its own, starts a goal for System health. Only a sysadmin sees these goals, under System Health Goals in the left menu. The deployment's keys pay for them. Their tasks run in their own slots, set by System health tasks in [Task policy](/config?kind=task_policy). Their pull requests merge only in off hours." },
+      { kind: "text", text: "File and fix it, or Muxxy on its own, starts a goal for System health. Only a sysadmin sees these goals, under System Health Goals in the left menu. The deployment's keys pay for them. Their tasks run in their own slots, set by System health tasks in [Task policy](/config?kind=task_policy)." },
       { kind: "heading", text: "Settings" },
       { kind: "text", text: "Open [System health](/config?kind=system_health) in Configuration." },
       {
@@ -776,8 +776,7 @@ export const TOPICS: Topic[] = [
           ["Issue tracker, Project, Issue type, Label and Assignee", "Where each System health issue goes and who gets it."],
           ["When a defect is high", "How many times, how many tasks or goals and how many hours straight make a defect high priority. The defaults are 20 times in a day, 3 tasks or goals, or 6 hours."],
           ["Monthly budget", "The most System health spends in a month on its summaries and on fixes it starts by itself."],
-          ["Time zone, Off hours and Quiet hours", "In off hours, fix goals also use task slots no user is using, and their pull requests merge. In quiet hours, they use every slot while no user's task runs."],
-          ["Level", "How much a fix goal does without asking. At Assertive and YOLO its pull requests merge on their own, in off hours."],
+          ["Level", "How much a fix goal does without asking. At Assertive and YOLO its pull requests merge on their own, as soon as they are ready."],
         ],
       },
       { kind: "text", text: "Your inbox also lists what Muxxy Health did on its own, such as an issue it filed or a goal it started. These need nothing from you. Press Mark all read to clear them." },

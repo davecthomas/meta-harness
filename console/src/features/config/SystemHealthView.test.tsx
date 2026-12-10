@@ -183,7 +183,8 @@ test("a GitHub assignee is picked from Muxxy's own repo's people", async () => {
 
 test("a stored document's removed settings are dropped by the next change", async () => {
   const staged: [unknown[], unknown][] = [];
-  const old = { ...DOC, repo: "o/gone", goal_budget: "25.00", goal_budget_mode: "block", autonomy: "standard", auto_merge: false };
+  const schedule = { timezone: "America/Chicago", off_hours: { from: 19, to: 5 }, quiet: { from: 0, to: 4 } };
+  const old = { ...DOC, repo: "o/gone", goal_budget: "25.00", goal_budget_mode: "block", autonomy: "standard", auto_merge: false, schedule };
   show(old, [], "ok", staged);
   fireEvent.click(await screen.findByTestId("autonomy-ask"));
   const [path, value] = staged[staged.length - 1] as [unknown[], Record<string, unknown>];
@@ -215,12 +216,11 @@ test("the lines for a high defect show what they would make high this week, befo
   expect(preview.textContent).toContain("planner: Could not write its update.");
 });
 
-test("the schedule shows its two windows by the clock, and a changed hour is staged with the rest of it", async () => {
-  const staged: [unknown[], unknown][] = [];
-  show(DOC, [], "ok", staged);
-  const off = await screen.findByTestId("schedule-off_hours");
-  expect(off.textContent).toContain("From7 PM");
-  expect(off.textContent).toContain("to5 AM");
-  expect(screen.getByTestId("schedule-quiet").textContent).toContain("Frommidnight");
+test("the settings have no schedule: fixes merge as soon as they are ready", async () => {
+  show();
+  await screen.findByTestId("high-preview");
+  expect(screen.queryByText("Time zone")).toBeNull();
+  expect(screen.queryByText("Off hours")).toBeNull();
+  expect(screen.queryByText("Quiet hours")).toBeNull();
   expect(screen.queryByText("Fixes started in a day")).toBeNull();
 });

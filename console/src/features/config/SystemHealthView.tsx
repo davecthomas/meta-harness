@@ -17,7 +17,7 @@ export const SHIPPED_LABEL = "muxxy-sysadmin-system-health";
 
 // Settings the kind no longer has (health/settings.py's REMOVED). The planner ignores them in a stored document;
 // the next save here drops them.
-export const REMOVED = ["repo", "autonomy", "auto_merge", "goal_budget", "goal_budget_mode"];
+export const REMOVED = ["repo", "autonomy", "auto_merge", "goal_budget", "goal_budget_mode", "schedule"];
 
 // The staging with every change also dropping the removed settings, so the next save leaves them out.
 function droppingRemoved(s: Staging): Staging {
@@ -30,16 +30,6 @@ type Choice = { value: string; label: string };
 // A list a service gives: null while it loads; error says why it could not be read. none: there is no list to
 // read, as for a tracker with no projects, so the value is typed.
 type List = { choices: Choice[] | null; error: string | null; none?: boolean };
-
-// Reads a list when what it depends on changes; key "" reads nothing: there is no list.
-// The schedule as shipped (config/system_health.json), which a document that names none uses.
-const SCHEDULE = { timezone: "America/Chicago", off_hours: { from: 19, to: 5 }, quiet: { from: 0, to: 4 } };
-type Schedule = typeof SCHEDULE;
-// Each hour of the day as people say it, as health/schedule.py's `clock` does.
-const hourName = (hour: number) => (hour === 0 ? "midnight" : hour === 12 ? "noon" : `${hour % 12} ${hour < 12 ? "AM" : "PM"}`);
-const HOURS = Array.from({ length: 24 }, (_, hour) => ({ value: String(hour), label: hourName(hour) }));
-// Every time zone the browser knows, with the shipped one first for a browser that lists none.
-const ZONES: string[] = Array.from(new Set([SCHEDULE.timezone, ...((Intl as any).supportedValuesOf?.("timeZone") ?? [])]));
 
 // What the lines being edited would make high among this week's defects, before they are saved.
 function HighPreview({ high }: { high?: Record<string, unknown> }) {
@@ -184,7 +174,6 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
   // Another tracker or project has its own issue types and people: the old ones are cleared with the change.
   const elsewhere = { project: "", issue_type: "", assignee: "" };
   const suggesting = doc.suggestions !== false;
-  const schedule: Schedule = { ...SCHEDULE, ...(doc.schedule ?? {}), off_hours: { ...SCHEDULE.off_hours, ...(doc.schedule?.off_hours ?? {}) }, quiet: { ...SCHEDULE.quiet, ...(doc.schedule?.quiet ?? {}) } };
 
   return (
     <Facts
@@ -351,47 +340,6 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
           />,
           "The most System health may spend in a month on its summaries and on fixes it starts by itself. Each fix goal also has the task policy's limit for one goal.",
         ],
-        [
-          "Time zone",
-          <InlineField
-            kind="select"
-            label="Time zone"
-            value={schedule.timezone}
-            data={ZONES.map((zone) => ({ value: zone, label: zone }))}
-            searchable
-            changed={changed(s, ["schedule", "timezone"])}
-            reasons={s.reasons("schedule.timezone")}
-            readOnly={s.readOnly}
-            onCommit={(v) => s.stage(["schedule"], { ...schedule, timezone: v ?? SCHEDULE.timezone })}
-          />,
-          "Off hours and Quiet hours are in this time zone.",
-        ],
-        ...(
-          [
-            ["off_hours", "Off hours", "Every day in these hours, fix goals may also use task slots no user is using, and their pull requests merge. At other times they use only the slots kept for System health, and nothing merges."],
-            ["quiet", "Quiet hours", "Every day in these hours, fix goals may use every task slot, as long as no user's task is running."],
-          ] as const
-        ).map(([name, label, help]): [string, ReactNode, string] => [
-          label,
-          <Group gap={6} wrap="nowrap" align="center" data-testid={`schedule-${name}`}>
-            {(["from", "to"] as const).map((end) => (
-              <Group key={end} gap={6} wrap="nowrap" align="center">
-                <Text size="sm">{end === "from" ? "From" : "to"}</Text>
-                <InlineField
-                  kind="select"
-                  label={`${label} ${end}`}
-                  value={String(schedule[name][end])}
-                  data={HOURS}
-                  changed={changed(s, ["schedule", name, end])}
-                  reasons={end === "from" ? s.reasons(`schedule.${name}`) : []}
-                  readOnly={s.readOnly}
-                  onCommit={(v) => s.stage(["schedule"], { ...schedule, [name]: { ...schedule[name], [end]: Number(v ?? schedule[name][end]) } })}
-                />
-              </Group>
-            ))}
-          </Group>,
-          help,
-        ]),
         [
           "Level",
           <Stack gap={4}>
