@@ -118,7 +118,7 @@ def test_five_problems_with_one_missing_permission_are_one_card_with_their_count
             message=f"o/r: the log of a failed check could not be read: {ACTIONS}",
         ),
         _setup(2, "sig-rerun", "github_app:actions=write", count=3, hours_ago=0.5),
-        _setup(3, "sig-wait", "github_app:actions=write", count=2, hours_ago=30),
+        _setup(3, "sig-wait", "github_app:actions=write", count=2, hours_ago=20),
         _setup(4, "sig-bot", "github_app:actions=read", named=["t-0123456789ab"]),
         _setup(5, "sig-base", "github_app:actions=read", named=["t-0123456789ab", "t-ba9876543210"]),
         _setup(6, "sig-alerts", "github_app:security_events=read"),
@@ -136,7 +136,7 @@ def test_five_problems_with_one_missing_permission_are_one_card_with_their_count
     actions = cards[0]
     assert set(actions["signatures"]) == {"sig-log", "sig-rerun", "sig-wait", "sig-bot", "sig-base"}
     assert actions["signature"] == "sig-rerun", "the newest stands for the card"
-    assert actions["counts"] == {"hour": 6, "day": 6, "week": 8}
+    assert actions["counts"] == {"hour": 6, "day": 8, "week": 8}
     assert actions["tasks"] == ["t-0123456789ab", "t-ba9876543210"], "each task once"
     assert actions["cause"]["title"] == "The GitHub App has no access to Actions"
     # Two of its lines asked to write: that is what the sysadmin grants.
@@ -205,8 +205,10 @@ def test_an_outage_card_says_since_when_and_what_met_it(conn: psycopg.Connection
         conn,
         problem(1, 5, "sig-read", mark="outside", message=said, named=["t-0123456789ab"], logger="l", path="a", line=1),
         problem(
-            2, 1, "sig-write", mark="outside", message=said, named=["g-073fb2a27c1c"], logger="l", path="b", line=2
+            2, 0.5, "sig-write", mark="outside", message=said, named=["g-073fb2a27c1c"], logger="l", path="b", line=2
         ),
+        # Both were seen in the last hour, so both still apply and share the card.
+        problem(3, 0.2, "sig-read", mark="outside", message=said, named=[], logger="l", path="a", line=1),
     )
     outages = [r for r in rows if r["kind"] == rules.OUTAGE]
     if len(outages) != 2:
@@ -217,7 +219,7 @@ def test_an_outage_card_says_since_when_and_what_met_it(conn: psycopg.Connection
     since = NOW - timedelta(hours=5)
     assert f"since {since.strftime('%B')} {since.day}, {since.strftime('%H:%M')} UTC" in card["cause"]["remedy"]
     assert "1 task and 1 goal met it." in card["cause"]["remedy"]
-    assert card["counts"]["week"] == 2 and len(card["places"]) == 2
+    assert card["counts"]["week"] == 3 and len(card["places"]) == 2
 
 
 def test_a_cause_card_has_no_summary_for_a_model_to_write(conn: psycopg.Connection) -> None:

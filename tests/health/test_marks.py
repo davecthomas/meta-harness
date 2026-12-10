@@ -242,7 +242,7 @@ def test_a_place_written_out_is_one_the_card_can_use():
             continue
         if not problems.FIX_AT.match(place.value):
             wrong.append(f"{name}: {place.value} is not a place (problems.FIX_AT)")
-        elif place.value.startswith("config:") and place.value[len("config:") :] not in kinds.KINDS:
+        elif place.value.startswith("config:") and place.value[len("config:") :].split(".", 1)[0] not in kinds.KINDS:
             wrong.append(f"{name}: {place.value} names no configuration kind")
     assert not wrong, wrong
 
