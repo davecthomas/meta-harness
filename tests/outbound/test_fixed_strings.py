@@ -17,9 +17,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from meta_harness import prompts
 from meta_harness.config import skills
 from meta_harness.run_service import writing
+
+pytestmark = pytest.mark.console_source
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src" / "meta_harness"

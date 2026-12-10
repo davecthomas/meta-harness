@@ -14,6 +14,10 @@ import importlib.util
 import re
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.console_source
+
 ROOT = Path(__file__).resolve().parents[1]
 UNITS = ROOT / "deploy" / "vm" / "units"
 
@@ -497,7 +501,9 @@ def test_a_change_to_the_consoles_source_alone_runs_only_the_console_check():
     test_job = workflow.split("  test:", 1)[1].split("\n    steps:", 1)[0]
     assert "needs.scope.outputs.scope != 'console'" in test_job
     console_job = workflow.split("  console:", 1)[1]
-    assert "uv run pytest -q tests/outbound/test_fixed_strings.py -k console_shows" in console_job, "the scan moves"
+    # Every test that reads the console's source runs there (tests/test_console_source_mark.py), and none skips.
+    assert "uv run pytest -q -rs -n auto -m console_source tests | tee pytest.out" in console_job, "the scan moves"
+    assert 'if grep "SKIPPED" pytest.out; then' in console_job and "set -o pipefail" in console_job
 
 
 def test_the_checks_skip_only_on_an_explicit_answer_and_never_on_main():
