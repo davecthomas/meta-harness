@@ -44,7 +44,8 @@
 
 New goal offers a fourth start, **Watch a label**. The person picks the issue tracker, the label, the autonomy
 level and the budget per month. Repositories starts empty, which means every repo they can push to, and they may
-pick repos to limit the goal. Start makes the goal active at once, with or without open issues.
+pick repos to limit the goal. The label may be one that no issue has yet: the field offers the labels of open
+issues and takes any other typed. Start makes the goal active at once, with or without open issues.
 
 From then on Muxxy adds each open issue with the label to the goal, plans it and runs it. The goal's autonomy
 decides who approves each plan and whether each fix merges, as for any goal. The goal page says what the goal
