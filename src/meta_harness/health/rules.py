@@ -191,6 +191,64 @@ class Dismissal:
     until: datetime | None
 
 
+# The states a problem is served in as it stands, however quiet: a fix is under way, waits on its deploy, was
+# verified or came back, or a sysadmin dismissed it.
+STANDS = (*KEPT, VERIFIED, DISMISSED)
+# How long after its last sighting any problem still applies, and how long an outage does: the system answered
+# again once an hour passes with no failure.
+SEEN_LATELY = timedelta(hours=1)
+
+
+@dataclass(frozen=True)
+class Applies:
+    """Whether a problem still applies, and why it does not, as its card says it."""
+
+    yes: bool = True
+    why: str = ""
+
+
+@dataclass(frozen=True)
+class CauseCheck:
+    """What a check of a problem's cause found (health/checks.py). fails: whether the cause is still there, or
+    None when the check could not be made this pass. passed: what the card says once it is gone."""
+
+    fails: bool | None
+    passed: str = ""
+
+
+def _since(at: datetime, quiet: timedelta) -> str:
+    """When a problem was last seen, as its card says it: the day, with the time for one seen in the last day."""
+    day = f"{at.strftime('%B')} {at.day}"
+    return day if quiet >= DAY else f"{day}, {at.strftime('%H:%M')} UTC"
+
+
+def applies(
+    state: str,
+    of_kind: str,
+    last_seen: datetime,
+    now: datetime,
+    checked: CauseCheck | None = None,
+    was: Applies = Applies(),
+) -> Applies:
+    """Whether a problem still applies: the one decision the Health page, what needs the operator and the sweep's
+    own filing and fixing read. One that does not applies again at its next sighting.
+
+    A problem seen in the last hour applies. After that, a cause Muxxy can check (checked) applies while the
+    check fails, and the last answer (was) stands while the check cannot be made. Any other outage is over, and
+    any other problem applies for a day after its last sighting. A problem whose fix is under way, or that a
+    sysadmin dismissed, is served as it stands (STANDS)."""
+    quiet = now - last_seen
+    if state in STANDS or quiet <= SEEN_LATELY:
+        return Applies()
+    if checked is not None:
+        if checked.fails is None:
+            return was
+        return Applies() if checked.fails else Applies(False, checked.passed)
+    if of_kind != OUTAGE and quiet <= DAY:
+        return Applies()
+    return Applies(False, f"Not seen since {_since(last_seen, quiet)}")
+
+
 def state(
     was: str,
     of_kind: str,

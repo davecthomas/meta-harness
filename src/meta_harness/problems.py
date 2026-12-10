@@ -69,11 +69,13 @@ NAMED = re.compile(r"\b[tg]-[0-9a-f]{12}\b")
 # environment (`environment:<NAME>`, which has no page to open), or a page outside Muxxy (an https address).
 # The App's place may name the permissions a call asked for (`github_app:actions=write`), so every line that met
 # the same missing permission names the same place, which System health shows as one card (health/causes.py).
+# A settings page's place may name the setting (`config:system_health.assignee`), for one the settings check
+# holds until it is fixed, so System health knows when it is (health/checks.py).
 # Every log call marked setup names one (tests/health/test_marks.py): a line with no place a sysadmin can go is
 # no setup problem.
 _GRANT = r"[a-z_]+=(?:read|write)"
 FIX_AT = re.compile(
-    rf"^(config:[a-z][a-z_]*|users|github_app(?::{_GRANT}(?:,{_GRANT})*)?|environment:[A-Z][A-Z0-9_]*|https://\S+)$"
+    rf"^(config:[a-z][a-z_]*(?:\.[a-z][a-z_.]*)?|users|github_app(?::{_GRANT}(?:,{_GRANT})*)?|environment:[A-Z][A-Z0-9_]*|https://\S+)$"
 )
 # The event's version whose mark may say outside, beside where a setup problem is fixed (`fix_at`).
 VERSION = 5

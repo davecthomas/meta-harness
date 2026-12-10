@@ -991,9 +991,10 @@ def for_health(
     files it. With automatic filing the sweep files them, and only one it failed to file, or left unfiled after a
     pass, is asked, with why. With filing off (suggestions or
     System health off), one `check_health` action names the high defects nobody dismissed or filed, and its button
-    opens the Health page, which says why filing is off. Each problem with one of Muxxy's own systems (its
-    database, its task runner, its event record) in the last day is a `check_health` action whatever the setting,
-    since no outside status page will report it.
+    opens the Health page, which says why filing is off. Each of Muxxy's own systems (its database, its task
+    runner, its event record) with a problem in the last day is a `check_health` action whatever the setting,
+    since no outside status page will report it. A problem that no longer applies (health/rules.applies) asks
+    nothing.
 
     A high defect filed as an issue, whose row offers Fix it, is a `start_health_goal` action while filing is on (the
     same settings start goals), and its button starts a sysadmin goal on the issue. So is a problem filed again after
@@ -1007,6 +1008,9 @@ def for_health(
     for problem in found:
         if problem.get("state") == "dismissed" or problem.get("kind") == "deploy" or _said_by_another(problem, found):
             # A deploy's restarts caused it, and it ended with them (health/deploys.py).
+            continue
+        if problem.get("applies") is False:
+            # It no longer applies, as the last sweep decided it (health/rules.applies): it asks nothing.
             continue
         system = outside.classify(str(problem.get("message") or ""))
         if system is not None and system.ours and int((problem.get("counts") or {}).get("day") or 0):

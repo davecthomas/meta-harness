@@ -918,3 +918,27 @@ test("a cause's card is found by its title, by any line that logged it and by an
   expect(shown([CAUSE], { ...filters, service: "edge" }, {})).toEqual([]);
   expect(counts([CAUSE], filters, {}).services).toEqual({ worker: 1, planner: 1 });
 });
+
+test("a problem that no longer applies says why, with no buttons and no next step", async () => {
+  const gone = { ...CAUSE, applies: false, applies_reason: "The GitHub App has the permission now", buttons: ["open_logs" as const], open_fix: undefined, recommended: "", next_step: "", attention: false };
+  const quiet = problem({ signature: "sig-quiet", applies: false, applies_reason: "Not seen since December 5", buttons: ["open_logs"], state: "suggested" });
+  serve([], () => ({ ...LIST, problems: [gone, quiet] }));
+  draw();
+  // The page lists defects before setup problems, so each card is found by its problem.
+  const cards = await screen.findAllByTestId("health-problem");
+  const card = cards.find((c) => c.getAttribute("data-signature") === "sig-rerun")!;
+  const plain = cards.find((c) => c.getAttribute("data-signature") === "sig-quiet")!;
+  expect(card.textContent).toContain("No longer applies");
+  expect(within(card).getByTestId("health-applies").textContent).toBe("The GitHub App has the permission now.");
+  // What it was about still shows; what to do about it does not.
+  expect(within(card).getByTestId("health-cause").textContent).toBe(CAUSE.cause!.title);
+  expect(within(card).queryByTestId("health-next-step")).toBeNull();
+  expect(within(card).queryByTestId("health-open-fix")).toBeNull();
+  expect(within(card).queryByRole("button", { name: "Dismiss" })).toBeNull();
+  expect(within(card).queryByRole("button", { name: /More for/ })).toBeNull();
+  // A problem with no cause says it the same way, in place of where its fix stands.
+  expect(plain.textContent).toContain("No longer applies");
+  expect(plain.textContent).not.toContain("Suggested for a fix");
+  expect(within(plain).getByTestId("health-applies").textContent).toBe("Not seen since December 5.");
+  expect(within(plain).queryByRole("button", { name: "Dismiss" })).toBeNull();
+});

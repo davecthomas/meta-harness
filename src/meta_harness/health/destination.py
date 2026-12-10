@@ -66,7 +66,8 @@ def button(fix_at: str | None, app: str = "") -> dict[str, str] | None:
     if fix_at.startswith(ENVIRONMENT):
         return None
     if fix_at.startswith(CONFIG):
-        return {"label": "Open the settings", "to": f"/config?kind={fix_at[len(CONFIG) :]}"}
+        # A place that names its setting (`config:system_health.assignee`) opens its kind's page.
+        return {"label": "Open the settings", "to": f"/config?kind={fix_at[len(CONFIG) :].split('.', 1)[0]}"}
     if fix_at == "users":
         return {"label": "Open Users", "to": USERS}
     if fix_at.startswith(APP):
@@ -78,7 +79,8 @@ def apply(problem: dict[str, Any], fix_at: str | None, pages: dict[str, str] | N
     """Gives a setup problem its button as the first of its moves and the recommended one. problem: as the Health
     page shows it. pages: each GitHub App's own page (app_pages). A problem of another kind, or with no
     destination, is left as it was."""
-    if problem.get("kind") != rules.SETUP:
+    if problem.get("kind") != rules.SETUP or problem.get("applies") is False:
+        # One that no longer applies has no buttons: nothing is left to fix.
         return
     found = button(fix_at, app_page(pages or {}, str(problem.get("message") or "")))
     if not found:

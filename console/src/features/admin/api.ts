@@ -61,6 +61,10 @@ export interface HealthProblem {
   kind_chosen: boolean;
   priority: "high" | "normal";
   state: string;
+  // Whether it still applies, as the planner's last sweep decided it, and why it does not: "Not seen since
+  // December 5", or "The GitHub App has the permission now". One that does not has no buttons (health/rules.py).
+  applies?: boolean;
+  applies_reason?: string;
   first_seen: string;
   last_seen: string;
   counts: { hour: number; day: number; week: number };

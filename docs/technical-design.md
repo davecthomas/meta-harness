@@ -2825,6 +2825,23 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   (dismiss, undo, change kind) acts on every problem on it, in one transaction (`health_api._card`). What needs
   the operator holds one ask for each of Muxxy's own systems, however many lines logged it
   (`actions.for_health`).
+  Each sweep decides whether a problem still applies (`rules.applies`), and keeps the answer on its row
+  (`health_problem.applies`, `applies_reason`). A problem seen in the last hour applies. After that, a cause
+  Muxxy can check applies while the check fails (`health/checks.py`): a permission the GitHub App lacked, against
+  what its installation grants now (`GitHubApps.granted`, read at most once in five minutes), and a setting the
+  settings check holds, against each service's newest `settings_checked` report. A settings page's place names
+  such a setting, as `config:system_health.assignee`. While a check cannot be made, the last answer stands. Any
+  other outage is over after that hour, and any other problem applies for a day after its last sighting. A
+  problem whose fix is under way, waits on its deploy, was verified or came back, and one a sysadmin dismissed,
+  is served as it stands (`rules.STANDS`). A problem that no longer applies stays listed until its week ends.
+  Its card says "No longer applies" and why ("The GitHub App has the permission now", "Not seen since December
+  5"), and it has no buttons (`store.buttons`, `destination.apply`). It needs no sysadmin (`store.attention`),
+  makes no ask (`actions.for_health`), and the sweep neither files it nor starts a fix for it (`filing._due`,
+  `starting`, which reads its buttons). A press to file it from a page that is out of date is refused with why.
+  Problems of one cause that no longer apply share a card apart from the ones that do. A new sighting makes a
+  problem apply again. The sweep records `health_problem_changed` each time a problem's answer changes, with
+  the state it is in as both `state` and `from`, so every open page and the list of what needs the operator
+  follow.
   The sysadmin's settings for it are the `system_health` configuration kind, and its model is the `health_issue` job.
   A defect moves to suggested while `suggestions` is on. The sysadmin's Health page (`/sysadmin/health`,
   `planner/health_api.py`) lists each problem of the week by kind, opening on those the planner marks as needing

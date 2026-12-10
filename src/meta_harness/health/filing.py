@@ -596,15 +596,22 @@ def _claim(signature: str, now: datetime) -> None:
         # A pattern across tasks is filed only by a sysadmin's press, for a person to fix: no sweep files one.
         held = conn.execute(
             "UPDATE planner.health_problem SET filing_since = %s WHERE signature = %s "
-            "AND (state = %s OR (state = %s AND issue_missing_at IS NOT NULL)) "
+            "AND (state = %s OR (state = %s AND issue_missing_at IS NOT NULL)) AND applies "
             "AND (filing_since IS NULL OR filing_since < %s) RETURNING signature",
             (now, signature, rules.SUGGESTED, rules.FILED, now - FILING_HOLDS),
         ).fetchone()
         if held:
             return
-        row = conn.execute("SELECT state FROM planner.health_problem WHERE signature = %s", (signature,)).fetchone()
+        row = conn.execute(
+            "SELECT state, applies, applies_reason FROM planner.health_problem WHERE signature = %s", (signature,)
+        ).fetchone()
     if row is None:
         raise store.NotFound(signature)
+    if not row[1]:
+        raise store.Refused(
+            f"the problem no longer applies ({row[2]}), so no issue is filed for it. "
+            "Read the Muxxy Health page again for its state"
+        )
     if row[0] != rules.SUGGESTED:
         raise store.Refused(
             f"the problem is {row[0]}, and only a suggested one is filed. Read the Muxxy Health page again for its state"
@@ -843,7 +850,8 @@ def _due(now: datetime) -> list[str]:
     with db.session(autocommit=True) as conn:
         rows = conn.execute(
             "SELECT signature FROM planner.health_problem WHERE state = %s AND kind = %s AND priority = %s "
-            "AND (filing_tried_at IS NULL OR filing_tried_at < %s) "
+            # One that no longer applies is filed by nobody (rules.applies).
+            "AND applies AND (filing_tried_at IS NULL OR filing_tried_at < %s) "
             # A pattern across tasks (store.pattern) is never filed.
             "AND (shared_work IS NOT TRUE OR kind_chosen IS NOT NULL) ORDER BY last_seen DESC LIMIT %s",
             (rules.SUGGESTED, rules.DEFECT, rules.HIGH, now - RETRY_AFTER, MOST_PER_PASS),
@@ -856,7 +864,7 @@ def _left(now: datetime) -> None:
     with db.session(autocommit=True) as conn:
         conn.execute(
             "UPDATE planner.health_problem SET auto_seen_at = %s WHERE state = %s AND kind = %s AND priority = %s "
-            "AND auto_seen_at IS NULL AND (shared_work IS NOT TRUE OR kind_chosen IS NOT NULL)",
+            "AND applies AND auto_seen_at IS NULL AND (shared_work IS NOT TRUE OR kind_chosen IS NOT NULL)",
             (now, rules.SUGGESTED, rules.DEFECT, rules.HIGH),
         )
 

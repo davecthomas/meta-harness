@@ -15,10 +15,8 @@ from typing import Any
 
 from meta_harness import outside
 from meta_harness.health import rules
+from meta_harness.health.destination import APP, CONFIG, ENVIRONMENT
 
-APP = "github_app"
-CONFIG = "config:"
-ENVIRONMENT = "environment:"
 # Each permission of the GitHub App as its settings page names it. One the list lacks is said by its own name.
 PERMISSIONS = {
     "actions": "Actions",
@@ -101,7 +99,8 @@ def _setting(place: str, wanted: dict[str, str] | None = None) -> Cause | None:
     if place == APP or place.startswith(f"{APP}:"):
         return _app(wanted if wanted is not None else grants(place))
     if place.startswith(CONFIG):
-        name = SETTINGS.get(place[len(CONFIG) :]) or place[len(CONFIG) :].replace("_", " ").capitalize()
+        kind = place[len(CONFIG) :].split(".", 1)[0]
+        name = SETTINGS.get(kind) or kind.replace("_", " ").capitalize()
         return Cause(
             place,
             f"A setting under Configuration, {name} is wrong or missing",
@@ -165,7 +164,9 @@ def _card(problem: dict[str, Any]) -> str | None:
     found = of(problem)
     if found is None or problem.get("state") not in SHARED:
         return None
-    return f"{found.key}|{'dismissed' if problem['state'] == rules.DISMISSED else 'open'}"
+    # The dismissed share a card of their own, and so do the ones that no longer apply.
+    stands = "dismissed" if problem["state"] == rules.DISMISSED else "open"
+    return f"{found.key}|{stands}|{'gone' if problem.get('applies') is False else 'applies'}"
 
 
 def shares(problem: dict[str, Any]) -> bool:
@@ -253,7 +254,8 @@ def _merged(found: list[dict[str, Any]]) -> dict[str, Any]:
         ],
         # Code wrote what it is and what to do: no summary beside them, and no dismissal filled as the first move.
         "summary": "",
-        "next_step": cause.remedy,
+        # A card that no longer applies says why in place of what to do.
+        "next_step": cause.remedy if lead.get("applies") is not False else "",
         "recommended": "open_fix" if lead.get("open_fix") else "",
         "why_first": "",
     }

@@ -124,3 +124,23 @@ async def test_pages_gives_each_apps_own_page_and_leaves_out_one_that_cannot_be_
     )
 
     assert await apps.pages() == {"octo": "https://github.com/organizations/acme/settings/apps/muxxy/permissions"}
+
+
+async def test_granted_gives_what_each_apps_installation_grants_for_its_owner(key_file, tmp_path):
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/app/installations"
+        return httpx.Response(
+            200,
+            json=[
+                {"account": {"login": "Octo"}, "permissions": {"actions": "read", "contents": "write"}},
+                {"account": {"login": "someone-else"}, "permissions": {"actions": "write"}},
+            ],
+        )
+
+    apps = GitHubApps(
+        {"octo": AppConfig("octo", "1", key_file), "lost": AppConfig("lost", "2", tmp_path / "no-such-key.pem")},
+        transport=httpx.MockTransport(handler),
+    )
+
+    # The installation for the App's own owner, whatever the case of its login; one that cannot be read is left out.
+    assert await apps.granted() == {"octo": {"actions": "read", "contents": "write"}}
