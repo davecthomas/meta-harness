@@ -619,12 +619,17 @@ def task_labels(conn: psycopg.Connection) -> dict[str, list[str]]:
 
 
 def add_refs(
-    conn: psycopg.Connection, goal_id: str, refs: list[tuple[str, str]], said: list[str] | None = None
+    conn: psycopg.Connection,
+    goal_id: str,
+    refs: list[tuple[str, str]],
+    said: list[str] | None = None,
+    picked: bool = True,
 ) -> list[str]:
     """Hold these (ref, repo) pairs for the goal, for its sweep to take in. Returns the refs it now holds that
     it did not. A goal that has ended holds nothing, so its issue moves to this goal, as a plan's does
     (_plan_row). A ref an open goal holds is refused, naming that goal; with `said` given, it is left out
-    instead, and `said` gets a sentence for each issue left out or moved, for the person who added them."""
+    instead, and `said` gets a sentence for each issue left out or moved, for the person who added them.
+    `picked` is False for issues a label watch takes in, so no operator is taken to have read them."""
     added = []
     with conn.transaction():
         for ref, repo in refs:
@@ -652,22 +657,24 @@ def add_refs(
                 # This goal removed it, and the operator has added it back: it is held again, with no task.
                 conn.execute(
                     # The plan's decision to leave it out no longer stands: it is planned again before it runs.
-                    "UPDATE planner.issue_link SET dropped = false, picked = true, task_id = NULL, planned_at = NULL, "
+                    "UPDATE planner.issue_link SET dropped = false, picked = %s, task_id = NULL, planned_at = NULL, "
                     "refused_reason = NULL, state = 'open', "
                     "held_reason = CASE WHEN held_kind = 'person' THEN NULL ELSE held_reason END, "
                     "held_fix_at = NULL, held_kind = NULLIF(held_kind, 'person') WHERE ref = %s",
-                    (ref,),
+                    (picked, ref),
                 )
                 added.append(ref)
                 continue
             if row:
+                if not picked:
+                    continue
                 # Its label swept it in first; the operator has now picked it too.
                 conn.execute("UPDATE planner.issue_link SET picked = true WHERE ref = %s", (ref,))
                 continue
             conn.execute(
                 "INSERT INTO planner.issue_link (ref, goal_id, repo, state, depends_on, picked) "
-                "VALUES (%s, %s, %s, 'open', '{}', true)",
-                (ref, goal_id, repo),
+                "VALUES (%s, %s, %s, 'open', '{}', %s)",
+                (ref, goal_id, repo, picked),
             )
             added.append(ref)
     return added

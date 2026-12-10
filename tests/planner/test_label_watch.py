@@ -164,6 +164,9 @@ def test_a_labeled_issue_joins_its_goal_once(api, app, parts, swept):
     _turn(app)
 
     assert _link(ref)["goal_id"] == goal["id"]
+    with db.session(autocommit=True) as conn:
+        picked = conn.execute("SELECT picked FROM planner.issue_link WHERE ref = %s", (ref,)).fetchone()[0]
+    assert picked is False, "no operator read it, so the sweep's outside-author hold still applies"
     assert len(_added(events, ref)) == 1 and _added(events, ref)[0]["goal_id"] == goal["id"]
     assert swept == [goal["id"]], "swept at once, and not again when nothing came"
 

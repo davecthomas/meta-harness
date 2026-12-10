@@ -167,7 +167,7 @@ def _reopen(goal_id: str, ref: str) -> bool:
 
 def _add(goal_id: str, ref: str, repo: str, placed: Placed) -> bool:
     with db.session(autocommit=True) as conn:
-        added = store.add_refs(conn, goal_id, [(ref, repo)])
+        added = store.add_refs(conn, goal_id, [(ref, repo)], picked=False)
         if not added:
             return False
         if placed.reason:
