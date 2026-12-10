@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from meta_harness import prompts
 from meta_harness.config import kinds, skills
 from meta_harness.run_service import activities
 
@@ -217,6 +218,32 @@ def test_the_design_and_scope_skill_ships_locked_with_its_rules_and_scan_and_the
     for name, profile in profiles.seed_profiles()["profiles"].items():
         if loading[name]:
             assert {"python3", "git"} <= set(profile["bash_allow"]), f"{name} can run the scan"
+
+
+def test_design_and_scope_asks_that_a_change_reach_every_copy_of_what_it_changes():
+    """VL-15505's column reached one of the console's two task tables and the review said clean: the rules, the
+    skill's steps and the planner's Paths: guidance each ask for every copy now."""
+    rules = dict(skills.standard_rules())
+    assert rules["reach"].startswith("Find every place that does or shows what you change. Update each one.")
+    assert "Merge copies when that is small. Otherwise, name them as a follow-up." in rules["reach"]
+    assert "Do not copy existing logic or components, including lists, cards and forms." in rules["no-copies"]
+
+    instructions = skills.seed_skills()["skills"]["design-and-scope"]["files"]["SKILL.md"]
+    learn = instructions[instructions.index("## Step 1") : instructions.index("## Step 2")]
+    assert "find every place that does or shows the thing the task changes" in learn
+    assert "its labels and\nheadings, the API fields it reads and the component that draws it" in learn
+    read = instructions[instructions.index("## Step 4") : instructions.index("## Step 5")]
+    assert "**Every copy.** Does the change reach every place that does or shows the same thing?" in read
+    act = instructions[instructions.index("## Step 5") : instructions.index("## What is not a finding")]
+    assert "outside the task's `Paths:` line" in act and "adds a feature to one copy and not another blocks" in act
+    assert "A copy of what the change\n  edits is never code the change does not edit" in instructions
+
+
+def test_the_planners_paths_guidance_covers_every_copy_of_what_a_task_changes():
+    plan = " ".join(prompts.source("plan-goal").split())
+    assert "Before naming them, find every place that does or shows what the task changes" in plan
+    assert "The paths cover each copy, or the task merges the copies into one." in plan
+    assert "A split never names fewer copies than the change needs." in plan
 
 
 def test_the_old_name_of_a_renamed_skill_is_only_in_the_rename():
