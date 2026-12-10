@@ -56,7 +56,7 @@ class Directory:
                 "MH_CONSOLE_ADMINS names nobody and MH_CONSOLE_OPERATORS names %d addresses, so nobody can sign "
                 "in. Set MH_CONSOLE_ADMINS to the admin's address, then deploy",
                 len(operators),
-                extra={"problem": "setup"},
+                extra={"problem": "setup", "fix_at": "environment:MH_CONSOLE_ADMINS"},
             )
         self.refresh_seconds = refresh_seconds
         self.http = (

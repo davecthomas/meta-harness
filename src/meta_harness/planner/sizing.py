@@ -291,7 +291,10 @@ async def size_issue(
             if err.finish == "length" and most == limit:
                 # The sizing's max_response_tokens is too low for this answer; the sysadmin raises it.
                 log.warning(
-                    "sizing %s: the answer was cut short at %s tokens", issue.ref, most, extra={"problem": "setup"}
+                    "sizing %s: the answer was cut short at %s tokens",
+                    issue.ref,
+                    most,
+                    extra={"problem": "setup", "fix_at": "config:planning"},
                 )
                 continue
             raise SizingError(str(err)) from err

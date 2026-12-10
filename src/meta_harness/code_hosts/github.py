@@ -138,7 +138,7 @@ def app_failed(err: GitHubAppError, permissions: dict[str, str]) -> CodeHostErro
     else a CodeHostError, an outage or a bug. Each keeps GitHub's status."""
     said = str(err)
     if isinstance(err, errors.SettingError):
-        return CodeHostSettingError(said, status=err.status)
+        return CodeHostSettingError(said, status=err.status, fix_at=err.fix_at)
     refused = (err.status in (403, 422) or REFUSED_POST.match(said)) and not RATE_LIMITED.search(said)
     if refused and NOT_GRANTED.search(said):
         return GrantMissing(said, permissions, err.status)
@@ -1337,7 +1337,7 @@ class GitHub:
                         kind.replace("_", " "),
                         repo,
                         err,
-                        extra={"problem": "setup"},
+                        extra={"problem": "setup", "fix_at": err.fix_at},
                     )
                     continue
                 failed.append((kind, err))

@@ -895,7 +895,7 @@ def create_app(
             log.warning(
                 "system health: its settings could not be read, so the shipped lines hold: %s",
                 err,
-                extra={"problem": "setup"},
+                extra={"problem": "setup", "fix_at": "config:system_health"},
             )
             lines, suggestions = health_rules.Lines(), True
         health_store.sweep(events, lambda problem: actions.waits_out(problem, systems), lines, suggestions)
@@ -2407,7 +2407,7 @@ def create_app(
                         "goal %s: its update was not written after the goal moved: %s",
                         goal_id,
                         err,
-                        extra={"problem": "setup"},
+                        extra={"problem": "setup", "fix_at": "config:planning"},
                     )
                     app.state.update_errors[goal_id] = str(err)
                 except updates.UpdateError as err:
@@ -2991,7 +2991,7 @@ def create_app(
             # Planned as its owner's work, not the sysadmin's who pressed Fix it.
             await plan_one(goal, owners.owner_of(goal) or "planner")
 
-    health_api.register(app, operator, tracker, events, health_goal_started)
+    health_api.register(app, operator, tracker, events, health_goal_started, apps=apps)
     # Whether users' own model keys are on is read once here: a setting that is none of its values stops the
     # service, since misreading it would send a user's calls out on the deployment's keys.
     user_keys.backend()

@@ -262,7 +262,11 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
                 health_now = health_settings.current()
                 how, auto = health_filing.mode(health_now), health_now.auto_start
             except Exception as err:  # noqa: BLE001 - the problems' needs still show, as with filing off
-                log.warning("could not read System health's settings: %s", err, extra={"problem": "setup"})
+                log.warning(
+                    "could not read System health's settings: %s",
+                    err,
+                    extra={"problem": "setup", "fix_at": "config:system_health"},
+                )
                 how, auto = health_filing.OFF, "off"
             from meta_harness.health import fixing as health_fixing
 

@@ -543,7 +543,7 @@ def _refused(signature: str, problem: dict[str, Any], err: Exception) -> None:
         # A setting, a permission or a transition the tracker or the code host lacks: the sysadmin's to fix.
         log.warning(
             "system health's fix of problem %s is refused: %s. It goes on without that step after %s passes",
-            signature, said, MAX_TRIES, extra={"problem": "setup"},
+            signature, said, MAX_TRIES, extra={"problem": "setup", "fix_at": "config:system_health"},
         )  # fmt: skip
 
 

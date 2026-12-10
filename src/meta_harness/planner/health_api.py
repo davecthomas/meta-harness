@@ -51,7 +51,11 @@ def _settings() -> tuple[rules.Lines, bool, str]:
     try:
         settings = health_settings.current()
     except Exception as err:  # noqa: BLE001 - the page still lists the problems
-        log.warning("the Health page read the shipped System health settings: %s", err, extra={"problem": "setup"})
+        log.warning(
+            "the Health page read the shipped System health settings: %s",
+            err,
+            extra={"problem": "setup", "fix_at": "config:system_health"},
+        )
         return rules.Lines(), True, ""
     return settings.lines, settings.suggestions, settings.repo
 
@@ -100,10 +104,16 @@ def register(
     tracker: Any = None,
     events: Any = None,
     started: Callable[[dict, str], Awaitable[None]] | None = None,
+    apps: Any = None,
 ) -> None:
     """Adds the Health page's routes. The edge lets only a sysadmin reach them; admin_only holds the rule too.
     tracker and events: what File issue writes to and records on. started: what sets a goal Fix it started going,
-    as a goal a person creates is (its first sweep); None leaves it to the next timed sweep."""
+    as a goal a person creates is (its first sweep); None leaves it to the next timed sweep. apps: the
+    deployment's GitHub Apps, whose own pages a card's button opens; None leaves the button on the general page."""
+
+    def _app_pages() -> dict[str, str]:
+        # A route that works in a thread has no event loop of its own: the read runs in one made for it.
+        return destination.app_pages(lambda: asyncio.run(apps.pages())) if apps is not None else {}
 
     @app.get("/v1/sysadmin/health-assignee", dependencies=[Depends(auth.admin_only)])
     def assignee(who: str = Depends(operator)) -> dict:
@@ -148,12 +158,14 @@ def register(
         auto = _auto_start() if not fixing_off else "off"
         # A fix merges only in the schedule's off hours: outside them, a problem being fixed says when they begin.
         opens = fix_schedule.merge_opens({"audience": owners.SYSADMIN})
+        # The GitHub App's own page is asked for only when a card's button goes there.
+        pages = _app_pages() if any(p.get("fix_at") == "github_app" for p in (*found, *quiet)) else {}
         for problem in (*found, *quiet):
             _final(problem, how, fixing_off, auto)
             # The buttons best first, with the recommended one and why (health/moves.py).
             moves.rank(problem, fixes)
             # A setup problem whose log call named where it is fixed gets a button there, first (health/destination.py).
-            destination.apply(problem, problem.get("fix_at"))
+            destination.apply(problem, problem.get("fix_at"), pages)
             problem["merges_at"] = opens if problem.get("goal_id") and not problem.get("fix") else ""
         return {
             "problems": found,
