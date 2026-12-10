@@ -1,16 +1,15 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { ActionIcon, Badge, Button, Code, Group, MultiSelect, Stack, Text, Tooltip } from "@mantine/core";
 import { IconArrowDown, IconArrowUp, IconInfoCircle, IconPlus, IconTrash } from "@tabler/icons-react";
-import { errorText } from "../../components/ReadFailed";
 import { api } from "../../api";
 import { InlineField } from "../../components/InlineField";
 import { Facts, SectionTitle } from "../../components/ui";
-import type { AiModelJob, AiModelsPage } from "./api";
+import type { AiModelJob } from "./api";
 import type { ClassifierList } from "./ClassifierFields";
 import { changed, Reasons, type Staging } from "./ConfigViews";
 import { move } from "./staging";
 import { TiersView } from "./TiersView";
-import { notMoved } from "../../client";
+import { useData } from "../../data";
 
 // With the value itself first when the list does not name it, so a select can show what the document holds.
 function withValue(options: string[], value: string): string[] {
@@ -136,17 +135,11 @@ function JobModels({ job, staging: s, offered, profiles, inUse }: { job: AiModel
 // model tried first. profileTools: each harness profile's tools, for the profiles a sandbox job can run on.
 // models: the models a coding, planning or review run can use; classifiers: the classifier engines.
 export function AiModelsView({ staging: s, profileTools, models, classifiers }: { staging: Staging; profileTools: Record<string, string[]>; models: string[]; classifiers?: ClassifierList }) {
-  const [page, setPage] = useState<AiModelsPage | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
-
-  useEffect(() => {
-    notMoved(api.aiModels()).then(setPage, (err) => setFailed(errorText(err)));
-  }, []);
-
-  const [embedding, setEmbedding] = useState<string[]>([]);
-  useEffect(() => {
-    notMoved(api.configEmbeddingModels()).then((m) => setEmbedding(m.map((x) => x.name)), () => setEmbedding([]));
-  }, []);
+  const pageRead = useData(api.aiModels());
+  const embeddingRead = useData(api.configEmbeddingModels());
+  const page = pageRead.data;
+  const failed = pageRead.error;
+  const embedding = embeddingRead.data?.map((model) => model.name) ?? [];
   const profiles = Object.keys(profileTools);
   // The router's own staging: its fields are the document's `router` section.
   const router: Staging = {

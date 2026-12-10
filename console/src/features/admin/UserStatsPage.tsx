@@ -1,39 +1,12 @@
-import { useEffect, useState } from "react";
 import { Badge, Group, Table, Text } from "@mantine/core";
-import { call } from "../../client";
+import { api } from "../../api";
+import { useData } from "../../data";
+import { Refreshing } from "../../components/Refreshing";
 import { DataTable, Empty, ErrorAlert, PageHeader, NameCell, usePageTitle } from "../../components/ui";
-import { errorText } from "../../components/ReadFailed";
 import { StatGrid, StatTile } from "../../components/StatTile";
 
-// One user as the sysadmin sees them: who they are and how much they use. Counts only, never their work.
-export interface UserStats {
-  email: string;
-  role: string;
-  status: string;
-  invited_at: string | null;
-  last_sign_in_at: string | null;
-  goals: number;
-  open_goals: number;
-  tasks: number;
-  running_tasks: number;
-  spent_usd: string;
-  key_providers: string[];
-  github_login: string | null;
-}
-
-// Muxxy's own work on the problems it logged: the sysadmin goals, which count toward no user.
-export type SystemStats = Pick<UserStats, "goals" | "open_goals" | "tasks" | "running_tasks" | "spent_usd">;
-
-export interface UserStatsAnswer {
-  users: UserStats[];
-  // Absent from an older planner.
-  system?: SystemStats;
-  totals: { users: number; signed_in: number; open_goals: number; running_tasks: number; spent_usd: string };
-  // How full the deployment is. sandboxes: the most it runs at once, null when it sets no limit.
-  capacity?: { sandboxes_in_use: number; sandboxes: number | null; waiting_for_sandbox: number };
-}
-
-export const userStats = () => call<UserStatsAnswer>("/v1/sysadmin/users");
+// The answer's types live with its read in api.ts.
+export type { SystemStats, UserStats, UserStatsAnswer } from "./api";
 
 const PROVIDERS: Record<string, string> = { anthropic: "Anthropic", openai: "OpenAI", google: "Google", typesafe: "TypeSafe (Jev)" };
 const when = (at: string | null) => (at ? new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "Never");
@@ -42,15 +15,11 @@ const when = (at: string | null) => (at ? new Date(at).toLocaleDateString(undefi
 // connection. It lists no goal and no task: what a user works on is theirs alone.
 export function UserStatsPage() {
   usePageTitle("User statistics");
-  const [found, setFound] = useState<UserStatsAnswer | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    userStats().then(setFound, (err) => setError(`${errorText(err)}. Reload the page to try again.`));
-  }, []);
+  const { data: found, error, refreshing } = useData(api.userStats());
   const users = (found?.users ?? []).filter((u) => u.status !== "deprovisioned");
   return (
     <>
-      <PageHeader title="User statistics" />
+      <PageHeader title="User statistics" actions={<Refreshing on={refreshing} />} />
       <ErrorAlert error={error} />
       {found && (
         <StatGrid data-testid="user-totals">

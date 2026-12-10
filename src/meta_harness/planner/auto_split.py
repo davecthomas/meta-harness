@@ -26,7 +26,7 @@ from meta_harness.planner.split_issue import SplitRefused, split_issue
 from meta_harness.planner.sweep import goal_tracker, still_as_read
 from meta_harness.run_service import routing
 from meta_harness.supervisor import failures, ledger
-from meta_harness.supervisor.loop import last_tier
+from meta_harness.supervisor.too_large import too_large
 from meta_harness.tasks.client import TaskApiError
 from meta_harness.trackers.base import TrackerError
 from meta_harness import db
@@ -110,8 +110,8 @@ def mark(goal: dict, issues: list[dict]) -> None:
 
 
 def _too_large_for_a_run(goal_id: str, tasks: Any, events: Any) -> list[tuple[dict, str]]:
-    """Each open issue of the goal whose task failed at its run's turn or time limit on the strongest tier,
-    with no pull request, and that no one has split: the work is larger than one run. With the task's id."""
+    """Each open issue of the goal whose failed task is too large for one run (supervisor.too_large),
+    and that no one has split. With the task's id."""
     with db.session(autocommit=True) as conn:
         links = {link["task_id"]: link for link in store.links(conn, goal_id) if link.get("task_id")}
     found = []
@@ -124,9 +124,7 @@ def _too_large_for_a_run(goal_id: str, tasks: Any, events: Any) -> list[tuple[di
             # A person undid its split: it runs as one, and Muxxy does not split it again by itself.
             and link.get("split_undone") is None
             and not link.get("dropped")
-            and not task.get("pr_url")
-            and failures.of(task).out_of_run
-            and (task.get("complexity") == "high" or last_tier(events, task["id"]) == "complex")
+            and too_large(task, events, link["ref"])
         ):
             found.append((link, task["id"]))
     return found
@@ -165,7 +163,7 @@ async def run(goal: dict, tracker: Any, events: Any, tasks: Any = None) -> list[
             "of": most,
             "because": "the issue is too large for one pull request"
             if failed_task is None
-            else "its task failed on the strongest model, so the issue is split into smaller ones",
+            else "its task ran out of turns or time, so the issue is split into smaller ones",
         }
         if failed_task is None and not await asyncio.to_thread(_still_held, goal["id"], link["ref"]):
             # Someone split it or ran it anyway since the list was read: nothing to draft, and no try is used.

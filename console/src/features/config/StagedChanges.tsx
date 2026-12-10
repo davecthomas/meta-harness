@@ -33,11 +33,11 @@ export function ReviewDialog(props: {
   after: Record<string, any>;
   onClose: () => void;
   onSave: (note: string) => Promise<boolean>;
+  busy?: boolean;
   // Why the service refused the save, when it did: shown here, with the dialog still open on the changes.
   reasons?: string[];
 }) {
   const [note, setNote] = useState("");
-  const [saving, setSaving] = useState(false);
   const [json, setJson] = useState(false);
   const changes = describeChanges(props.before, props.after);
   const lines = lineDiff(JSON.stringify(props.before, null, 2), JSON.stringify(props.after, null, 2));
@@ -74,15 +74,8 @@ export function ReviewDialog(props: {
           <Button variant="default" onClick={props.onClose}>Back to editing</Button>
           <Button
             leftSection={<IconDeviceFloppy size={16} />}
-            loading={saving}
-            onClick={async () => {
-              setSaving(true);
-              try {
-                await props.onSave(note);
-              } finally {
-                setSaving(false);
-              }
-            }}
+            loading={props.busy}
+            onClick={() => void props.onSave(note)}
           >
             Save as version {props.version + 1}
           </Button>
