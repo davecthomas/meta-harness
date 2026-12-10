@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Loader, Paper, Stack, Text, Title, VisuallyHidden } from "@mantine/core";
+import { Alert, Group, Loader, Paper, Stack, Text, Title, VisuallyHidden } from "@mantine/core";
 import { Splash } from "../../brand/Splash";
 import { Footer } from "../../components/Footer";
 import { ErrorAlert, usePageTitle } from "../../components/ui";
 import { api, ApiError } from "../../api";
-import { notMoved } from "../../client";
-import { notMovedSend } from "../../action";
+import { Failed } from "../../components/Failed";
+import { useAction, type Run } from "../../action";
+import { useData } from "../../data";
 
 // Google Identity Services: Google's sign-in button, which hands this page an ID token for the console's
 // OAuth client. The edge verifies the token and sets the session (src/meta_harness/edge/app.py).
@@ -39,35 +40,43 @@ function loadGoogle(): Promise<GoogleId> {
 export function SignIn({ onSignedIn, expired = false }: { onSignedIn: (identity: string) => void; expired?: boolean }) {
   usePageTitle("Sign in");
   const button = useRef<HTMLDivElement>(null);
-  const [error, setError] = useState<Error | null>(null);
+  const config = useData(api.authConfig());
+  const clientId = config.data?.google_client_id;
+  // Google's own script, loaded once the console says which client to sign in with.
+  const [failed, setFailed] = useState<Error | null>(null);
   const [ready, setReady] = useState(false);
-  const [running, setRunning] = useState<{ version: string; commit: string | null } | null>(null);
+  // Google's button calls back with a token: the press is carried out here, busy until the console has read who
+  // signed in.
+  const action = useAction();
+  const signedIn = useRef(onSignedIn);
+  signedIn.current = onSignedIn;
 
   useEffect(() => {
+    if (!clientId) return;
     let live = true;
-    notMoved(api
-      .authConfig())
-      .then(async ({ google_client_id, version, commit }) => {
-        if (live && version) setRunning({ version, commit: commit ?? null });
-        if (!google_client_id) throw new ApiError(0, "Google sign-in is not set up for this console. Ask your sysadmin to set it up.");
-        const google = await loadGoogle();
+    loadGoogle()
+      .then((google) => {
         if (!live || !button.current) return;
         google.initialize({
-          client_id: google_client_id,
+          client_id: clientId,
           callback: ({ credential }) =>
-            notMovedSend(api.signIn(credential)).then(
-              (me) => onSignedIn(me.identity),
-              (err) => setError(err instanceof Error ? err : new Error(String(err))),
-            ),
+            void action.act(async (run) => {
+              const me = await run(api.signIn(credential));
+              signedIn.current(me.identity);
+            }),
         });
         google.renderButton(button.current, { theme: "outline", size: "large", text: "signin_with", shape: "pill" });
         setReady(true);
       })
-      .catch((err) => live && setError(err instanceof Error ? err : new Error(String(err))));
+      .catch((err) => live && setFailed(err instanceof Error ? err : new Error(String(err))));
     return () => {
       live = false;
     };
-  }, [onSignedIn]);
+  }, [clientId, action.act]);
+
+  const notSetUp = config.data && !clientId ? "Google sign-in is not set up for this console. Ask your sysadmin to set it up." : null;
+  const error = failed ?? notSetUp ?? (config.data ? null : config.error);
+  const running = config.data?.version ? { version: config.data.version, commit: config.data.commit ?? null } : null;
 
   return (
     // The splash names the product, above the card. The card is there from the first paint: the splash plays
@@ -87,7 +96,14 @@ export function SignIn({ onSignedIn, expired = false }: { onSignedIn: (identity:
             Sign in with the Google account on the console's access list.
           </Text>
           {!ready && !error && <Loader size="sm" />}
-          <div ref={button} data-testid="google-sign-in" />
+          <div ref={button} data-testid="google-sign-in" aria-busy={action.busy || undefined} />
+          {action.busy && (
+            <Group gap="xs" data-testid="signing-in">
+              <Loader size="xs" />
+              <Text size="sm">Signing in…</Text>
+            </Group>
+          )}
+          {action.failed && <Failed failure={action.failed} />}
           {error && (
             <div style={{ width: "100%" }}>
               <ErrorAlert error={error} />
@@ -101,7 +117,10 @@ export function SignIn({ onSignedIn, expired = false }: { onSignedIn: (identity:
   );
 }
 
-export function signOut() {
+// Signs out, and opens the console again from its first page, which then asks who is signing in. For a control
+// built on useAction: a failure shows beside it, and the person stays signed in.
+export async function signOut(run: Run): Promise<void> {
   window.google?.accounts.id.disableAutoSelect();
-  return notMovedSend(api.signOut()).finally(() => window.location.assign("/"));
+  await run(api.signOut());
+  window.location.assign("/");
 }
