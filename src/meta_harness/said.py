@@ -818,8 +818,8 @@ def _open_findings(cause: str, count: str) -> tuple[str, str]:
     else:
         text = "The review left findings open."
     if cause == "review_unresolved_conflict":
-        text += " The pull request also conflicts with the default branch."
-    return text, "Retry it first. You can also merge it as it is, or fix the findings on its branch."
+        text = text[:-1] + ", and the pull request conflicts with the default branch."
+    return text, "Retry it first, or merge it as it is, or fix the findings on its branch."
 
 
 def failure(task: dict) -> tuple[str, str]:
