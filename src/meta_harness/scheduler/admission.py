@@ -431,8 +431,8 @@ class Admission:
             if task["status"] in ("queued", "running", "taken_over"):
                 await asyncio.to_thread(_renew, task_id)
                 running[task_id] = task.get("goal_id")
-                # A task with its pull request open is in its review loop: checks, reviews and short fix runs. It
-                # still counts as running, and its open pull request holds its paths (_take_areas).
+                # Every task holding a lock counts as running, one in its review loop too (checks, reviews and short
+                # fix runs). A hold names it from what is read here, and its open pull request holds its paths.
                 holding[task_id] = task
             else:
                 await asyncio.to_thread(_unlock, task_id)
