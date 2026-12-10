@@ -6,7 +6,6 @@ import { ReadFailed } from "../../components/ReadFailed";
 import { api } from "../../api";
 import { Said } from "../../components/Said";
 import { useData } from "../../data";
-import { notMovedSend } from "../../action";
 
 const SHOWN = 8;
 
@@ -50,8 +49,8 @@ export function LeftOpenIssues({ goalId, tracker, onClosed }: { goalId: string; 
             says={`Each is closed in ${tracker} as work that will not be done, with a note that its goal ended. An issue with a pull request still open is left as it is. You can reopen any of them in ${tracker}.`}
             confirm={`Close ${many ? "them" : "it"}`}
             cancel="Leave them open"
-            onConfirm={async () => {
-              const done = await notMovedSend(api.closeLeftOpen(goalId));
+            onConfirm={async (run) => {
+              const done = await run(api.closeLeftOpen(goalId));
               setKept(done.errors);
               onClosed();
             }}

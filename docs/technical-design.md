@@ -1682,8 +1682,10 @@ Each status change a workflow writes and each Task Manager decision has a kind a
 `reason_kind` and `reason_facts` on the task, and `kind` and `facts` on the decision. The facts are small: a pull
 request's number, an issue's key, a round, check names. `said.py` `KINDS` holds one sentence for each kind: what
 happened and what comes next, two sentences at most at low detail, at each tone and detail. The task read, the
-`task_status_changed` v3 event and the `task_standing` v5 event carry `said`: the words at the default setting, its
-`wordings` at every tone and detail, the kind and the raw reason. `said.ts` `sayServed` picks the reader's tone and detail from them. A reason with no kind,
+`task_status_changed` v4 event and the `task_standing` v5 event carry `said`: the words at the default setting, its
+`wordings` at every tone and detail, the kind and the raw reason. `said.ts` `sayServed` picks the reader's tone and detail from them.
+The v4 event also has `cause` and `next`. For a change to `failed` they are what stopped the task and what would
+let it go on, from its diagnosis (`said.failure`, which reads `said.py` `STOPS`). For any other change both are null. A reason with no kind,
 from an older record, is cleaned instead, by the same rules in `said.py` and `said.ts` (`tests/said_cases.json`).
 The raw reason stays under Details.
 Updates, Overview reports and answers, narratives and next steps are written in the planner's voice
