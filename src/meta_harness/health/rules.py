@@ -34,7 +34,8 @@ OUTSIDE = "outside"
 # How many different tasks or goals a warning may name in a week and still belong to that work.
 SPREAD_WEEK = 3
 # How many different tasks or goals a problem its log call marked work may name in a week and still be theirs.
-# Past it, one template that every task shares (a run that failed, a review left unresolved) is Muxxy's.
+# Past it, one template that every task shares (its earlier rounds could not be read, its guidance could not be
+# recorded) is Muxxy's. A task's state is never logged as a problem, so no such line is a failed or stuck task.
 WORK_SPREAD = 10
 # The longest gap between two sightings of a problem that goes on: the reporter holds a problem an hour, then
 # sends at its next record, so a problem every fifty minutes is sent about every hundred.

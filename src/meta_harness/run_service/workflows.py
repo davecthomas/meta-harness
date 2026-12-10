@@ -457,24 +457,17 @@ class RunTask:
         kind, facts = self._why or ("run_finished", {})
         facts = {**_pr_facts(pr_url), **facts}
         if result.outcome == "review_unresolved":
-            workflow.logger.warning(
-                "%s ended review_unresolved: %s", self._where(), result.outcome_reason, extra={"problem": "work"}
-            )
+            # How a run ended is the task's own state: INFO, and no System health problem.
+            workflow.logger.info("%s ended review_unresolved: %s", self._where(), result.outcome_reason)
             await self._task_status("review_unresolved", result.outcome_reason, pr_url, kind=kind, facts=facts)
         elif result.outcome in ("merged", "planned", ALREADY_DONE, NEEDS_PERSON):
             await self._task_status("closed", result.outcome_reason, pr_url, kind=kind, facts=facts)
         elif result.outcome == "merge_checks_failed":
-            workflow.logger.error("%s failed: %s", self._where(), result.outcome_reason, extra={"problem": "work"})
+            workflow.logger.info("%s failed: %s", self._where(), result.outcome_reason)
             await self._task_status("failed", capped(result.outcome_reason), pr_url, kind=kind, facts=facts)
         elif pr_url:
             if result.outcome == "unreviewed" or "GitHub would not merge" in result.outcome_reason:
-                workflow.logger.warning(
-                    "%s ended %s: %s",
-                    self._where(),
-                    result.outcome,
-                    result.outcome_reason,
-                    extra={"problem": "work"},
-                )
+                workflow.logger.info("%s ended %s: %s", self._where(), result.outcome, result.outcome_reason)
             reason = result.outcome_reason or "the run finished"
             await self._task_status("ready", reason, pr_url, kind=kind, facts=facts)
         else:
@@ -537,9 +530,8 @@ class RunTask:
                 self._budget_answer = None
                 # Written by budget_request, which the Task API reads it back with to serve the request's amounts.
                 await self._budget_hold(True, budget_request.hold_reason(what, need, why))
-                workflow.logger.warning(
-                    "%s is held for budget before %s: %s", self._where(), what, why, extra={"problem": "work"}
-                )
+                # A budget hold is the task's own state: INFO, and no System health problem.
+                workflow.logger.info("%s is held for budget before %s: %s", self._where(), what, why)
             elif answered and workflow.patched("budget-hold-again"):
                 # Still short after an operator's answer: the reason says so with the amounts as they are now.
                 await self._budget_hold(True, budget_request.hold_reason(what, need, why))
@@ -579,13 +571,8 @@ class RunTask:
                     await self._budget_hold(False, "the budget was raised; carrying on with the parallel runs")
                 fit = runs if goal.fit < 0 else goal.fit
                 if fit < runs:
-                    workflow.logger.warning(
-                        "%s: goal %s has room for %d of %d parallel runs",
-                        self._where(),
-                        self._goal_id,
-                        fit,
-                        runs,
-                        extra={"problem": "work"},
+                    workflow.logger.info(
+                        "%s: goal %s has room for %d of %d parallel runs", self._where(), self._goal_id, fit, runs
                     )
                 return picked[:fit], share
             why = budget_request.goal_why(
@@ -596,9 +583,7 @@ class RunTask:
                 self._budget_answer = None
                 need = max(share, MIN_RUN_USD)
                 await self._budget_hold(True, budget_request.hold_reason("a parallel run", need, why))
-                workflow.logger.warning(
-                    "%s is held for budget before its parallel runs: %s", self._where(), why, extra={"problem": "work"}
-                )
+                workflow.logger.info("%s is held for budget before its parallel runs: %s", self._where(), why)
             wait = min(BUDGET_RECHECK, BUDGET_HOLD - waited)
             try:
                 await workflow.wait_condition(lambda: self._budget_answer is not None, timeout=wait)
@@ -649,11 +634,11 @@ class RunTask:
         return f"task {task} run {run}" if run else f"task {task}"
 
     def _log_failed(self, kind: str, said: object) -> None:
-        """Logs a failed run under the line for its kind. A problem's mark is its newest sighting's, so a line that
-        logged both kinds let one unknown error turn a pattern across tasks into a defect Muxxy offered to fix:
-        each kind has its own words, which makes it its own problem."""
+        """Logs a failed run under the line for its kind. A run that failed on its own work is the task's state:
+        INFO, and no System health problem. The other two are Muxxy's errors. A problem's mark is its newest
+        sighting's, so each of those has its own words, which makes it its own problem."""
         if _own_outcome(kind):
-            workflow.logger.error("%s failed: %s", self._where(), said, extra={"problem": "work"})
+            workflow.logger.info("%s failed: %s", self._where(), said)
         elif kind == UNKNOWN_ERROR:
             # An error none of the run's kinds names: Muxxy's own code did not expect it.
             workflow.logger.error("%s failed unexpectedly: %s", self._where(), said, extra={"problem": "defect"})

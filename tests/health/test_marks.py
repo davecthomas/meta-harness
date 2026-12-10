@@ -149,3 +149,52 @@ def test_a_mark_chosen_at_run_time_or_two_marks_on_one_message_is_mixed():
     assert mixed('log.error("a %s", x, extra={} if failed else {"problem": "work"})') == ["a %s"]
     assert mixed('log.error("a %s", x)\nlog.error("a %s", y, extra={"problem": "work"})') == ["a %s"]
     assert mixed('log.error("a %s", x)\nlog.warning("b %s", y, extra={"problem": "work"})') == []
+
+
+# What a task's own state is logged with. System health lists Muxxy's own errors: a task that stopped stuck,
+# failed, ended with its review unresolved or waits for budget shows on its page and in what needs the operator.
+TASK_STATE = {
+    "task %s: %s, so the supervisor %s",
+    "%s ended review_unresolved: %s",
+    "%s failed: %s",
+    "%s ended %s: %s",
+    "%s is held for budget before %s: %s",
+    "%s: goal %s has room for %d of %d parallel runs",
+    "%s is held for budget before its parallel runs: %s",
+    "task %s failed (was %s): %s",
+    "task %s is %s (was %s): %s",
+    "task %s is held for budget: %s",
+}
+QUIET = ("info", "debug")
+
+
+def loud_task_states() -> list[str]:
+    """Each log call in src/ that says a task's state at WARNING or above, or with a problem mark."""
+    found = []
+    for path in sorted(SRC.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and _logger(node.func.value)):
+                continue
+            if _message(node) in TASK_STATE and (node.func.attr not in QUIET or _mark(node) != ""):
+                found.append(f"{path.relative_to(ROOT)}: {_message(node)}")
+    return sorted(found)
+
+
+def test_a_tasks_state_is_logged_at_info_with_no_problem_mark():
+    found = loud_task_states()
+    assert not found, (
+        "these log calls say a task's own state as a warning, an error or a problem, so System health would list a "
+        "stuck, failed or budget-held task as Muxxy's fault. Log each at INFO with no extra: the task's page and "
+        f"the list of what needs the operator say it: {found}"
+    )
+
+
+def test_each_task_state_line_is_still_logged():
+    """A line that is renamed or removed leaves the list above guarding nothing."""
+    said = {
+        _message(node)
+        for path in SRC.rglob("*.py")
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and _logger(node.func.value)
+    }
+    assert TASK_STATE <= said, sorted(TASK_STATE - said)
