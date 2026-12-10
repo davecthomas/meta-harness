@@ -58,6 +58,20 @@ def test_an_issue_is_in_needs_attention_only_when_the_list_of_needs_asks_about_i
     assert (found["github:o/r#2"]["column"], found["github:o/r#2"]["says"]) == ("attention", "Needs you: Failed")
 
 
+def test_a_set_aside_issue_the_needs_ask_about_is_on_the_board_and_not_listed_as_set_aside():
+    # A goal that got nothing done asks about what it set aside (actions.py). The page then counts the issue as
+    # needing its owner, so the Board shows it, and the Set aside list does not show it a second time.
+    asked = _row("github:o/r#1", set_aside="it names no repo", held_reason="it names no repo", held_kind="no_repo")
+    aside = _row("github:o/r#2", set_aside="it failed twice", task_id="t2", task_status="failed")
+    need = {"ref": "github:o/r#1", "task_id": "", "action": "edit_issue", "asks": "Edit the issue", "what": "x"}
+
+    found = _place([asked, aside], [_task("t2", "failed", "supervisor")], [need], autonomy="yolo")
+
+    first, second = found["github:o/r#1"], found["github:o/r#2"]
+    assert (first["column"], first["set_aside"], first["set_aside_retry"]) == ("attention", None, False)
+    assert second["column"] != "attention" and second["set_aside"] == "it failed twice"
+
+
 def test_an_issue_an_outside_system_holds_is_never_asked_about_nor_stopped_and_offers_nothing():
     held = _row(
         task_id="t1",

@@ -221,11 +221,20 @@ def served(goal: dict[str, Any], read: Callable[..., dict[str, Any]]) -> dict[st
     return {**goal["watch"], "last": last}
 
 
-def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], dict], events: Any) -> None:
+def register(
+    app: FastAPI,
+    operator: Callable[..., str],
+    load: Callable[[str], dict],
+    events: Any,
+    look: Callable[[dict], None],
+) -> None:
+    """look: looks at a watching goal's label now, behind the request (label_watch.look)."""
+
     @app.post("/v1/goals/{goal_id}/watch")
     async def set_watch(goal_id: str, body: WatchSet, who: str = Depends(operator)) -> dict:
-        """Stops the goal's watch, or starts it again while the goal is open, and records goal_watch_set. 409
-        for a goal that ended, or when another open goal watches the label in the same place."""
+        """Stops the goal's watch, or starts it again while the goal is open, and records goal_watch_set. A
+        watch that starts again looks at its label at once. 409 for a goal that ended, or when another open
+        goal watches the label in the same place."""
         goal = await asyncio.to_thread(load, goal_id)
         watch = goal.get("watch")
         if not watch:
@@ -251,4 +260,7 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
             actor=who,
             tags={"goal_id": goal_id},
         )
-        return await asyncio.to_thread(load, goal_id)
+        goal = await asyncio.to_thread(load, goal_id)
+        if body.on:
+            look(goal)
+        return goal

@@ -1,6 +1,9 @@
 """Issue #296: the goal list shows what each goal has cost, the same total as the goal's Spend section."""
 
+import time
 from decimal import Decimal
+
+from meta_harness import kept
 
 from meta_harness.planner import goal_costs
 
@@ -50,7 +53,7 @@ def test_a_cost_that_cannot_be_read_is_unknown_with_why_never_zero(api, parts): 
     assert "did not answer" in listed[goal["id"]]["cost_unknown"]
 
 
-def test_a_reading_is_kept_for_a_while_and_a_failed_one_is_not(parts):  # noqa: F811 - fixtures imported above
+def test_a_reading_is_kept_until_a_run_ends_and_a_failed_one_is_not(parts):  # noqa: F811 - fixtures imported above
     events, tracker, tasks = parts
     reads = []
 
@@ -63,8 +66,13 @@ def test_a_reading_is_kept_for_a_while_and_a_failed_one_is_not(parts):  # noqa: 
                 raise ConnectionError("down")
             return {"events": []}
 
+    kept.reset()
+    kept._heard = time.monotonic()  # the stream was just read
     counting = Counting()
     cache = goal_costs.Cache(tasks, counting)
     assert cache.get()[0] is None and cache.get()[0] is None and len(reads) == 2, "a failure is tried again"
     counting.fail = False
     assert cache.get() == ({}, "") and cache.get() == ({}, "") and len(reads) == 3, "a reading is kept"
+    kept.drop("spend")
+    assert cache.get() == ({}, "") and len(reads) == 4, "a run's end drops it"
+    kept.reset()

@@ -15,7 +15,8 @@ from meta_harness.planner.service import create_app
 from meta_harness.planner.tracker import Issue
 from meta_harness.trackers.base import TrackerError
 
-from .test_planner import OPERATOR, REPO, Events, FakeTasks, FakeTracker, _label, _no_title, _number, migrated, registry  # noqa: F401
+from .test_planner import OPERATOR, REPO, Events, FakeTasks, FakeTracker, _label, _no_title, _number  # noqa: F401
+from .test_planner import look_ended, looks, migrated, registry  # noqa: F401
 
 pytestmark = pytest.mark.db
 OTHER = "davecthomas/ai-api-unified"
@@ -34,12 +35,7 @@ class Tracker(FakeTracker):
         self.reads.append(label)
         if self.unreadable:
             raise TrackerError("the tracker did not answer", retryable=False)
-        limit = {r.lower() for r in repos}
-        return [
-            i
-            for i in self.issues.values()
-            if i.state == "open" and label in i.labels and (not limit or not i.repo or i.repo.lower() in limit)
-        ]
+        return await super().list_labeled(label, repos)
 
     def jira(self, key, label, body="", title="Fix it", labels=()):
         """A Jira-style issue: its repo is not the tracker's to say."""
@@ -110,9 +106,12 @@ def swept(app, monkeypatch):
 
 
 def _made(api, label, **fields):
+    """A watching goal, once the look it starts with has ended."""
     body = {"statement": watch.statement(label), "label": label, "max_usd": "20", "watch": {"repos": []}, **fields}
+    before = looks()
     made = api.post("/v1/goals", json=body, headers=OPERATOR)
     assert made.status_code == 201, made.text
+    look_ended(before)
     return made.json()
 
 
@@ -143,15 +142,22 @@ def _owner_can_push_to(monkeypatch, *names):
     monkeypatch.setattr(reach, "offered", offered)
 
 
-def _picks(monkeypatch, found):
+def _places(monkeypatch, found):
+    """The repo the model names for an issue, with its reason: (name, reason), or None for none of them."""
     calls = []
 
-    async def pick(goal, spec_text=None, request=None):
-        calls.append((goal["title"], goal["statement"]))
+    async def place(goal, issue, repos):
+        calls.append((issue.title, issue.body, [r["name"] for r in repos]))
         return found
 
-    monkeypatch.setattr(repo_pick, "pick", pick)
+    monkeypatch.setattr(repo_pick, "place", place)
     return calls
+
+
+def _post(api, path, **body):
+    answer = api.post(path, json=body or None, headers=OPERATOR)
+    assert answer.status_code == 200, answer.text
+    return answer.json()
 
 
 def test_a_labeled_issue_joins_its_goal_once(api, app, parts, swept):
@@ -232,19 +238,78 @@ def test_an_issue_of_an_ended_goal_joins_this_one(api, app, parts, swept):
     assert _link(ref)["goal_id"] == goal["id"]
 
 
-def test_a_paused_goal_takes_nothing_until_it_resumes(api, app, parts, swept):
+def test_a_new_watching_goal_takes_in_the_issues_that_already_have_its_label(api, app, parts, swept):
+    events, tracker, _ = parts
+    label = _label()
+    ref = tracker.add(REPO, _number(), labels=[label])
+
+    goal = _made(api, label, repos=[REPO])
+
+    assert _link(ref)["goal_id"] == goal["id"], "with no turn of the pass"
+    assert len(_added(events, ref)) == 1 and swept == [goal["id"]]
+
+
+def test_check_for_new_issues_now_reads_the_label_of_a_watching_goal(api, app, parts):
     _, tracker, _ = parts
     label = _label()
     goal = _made(api, label, repos=[REPO])
     ref = tracker.add(REPO, _number(), labels=[label])
-    assert api.post(f"/v1/goals/{goal['id']}/pause", headers=OPERATOR).status_code == 200
 
+    found = _post(api, f"/v1/goals/{goal['id']}/sweep")
+
+    assert _link(ref)["goal_id"] == goal["id"] and found["errors"] == []
+    tracker.unreadable = True
+    again = _post(api, f"/v1/goals/{goal['id']}/sweep")
+    [problem] = again["errors"]
+    assert label in problem and "did not answer" in problem, "what the look could not read is in the answer"
+
+
+def test_a_watch_turned_on_again_looks_at_once(api, app, parts, swept):
+    _, tracker, _ = parts
+    label = _label()
+    goal = _made(api, label, repos=[REPO])
+    _post(api, f"/v1/goals/{goal['id']}/watch", on=False)
+    ref = tracker.add(REPO, _number(), labels=[label])
     _turn(app)
-    assert _link(ref) is None and label not in tracker.reads
-    assert api.post(f"/v1/goals/{goal['id']}/resume", headers=OPERATOR).status_code == 200
-    _turn(app)
+    assert _link(ref) is None
+
+    before = looks()
+    _post(api, f"/v1/goals/{goal['id']}/watch", on=True)
+    look_ended(before)
 
     assert _link(ref)["goal_id"] == goal["id"]
+
+
+def test_a_goal_is_looked_at_by_one_look_at_a_time(api, app, parts, swept):
+    _, tracker, _ = parts
+    label = _label()
+    goal = _made(api, label, repos=[REPO])
+    ref = tracker.add(REPO, _number(), labels=[label])
+    reads = tracker.reads.count(label)
+    app.state.label_watch.looking.add(goal["id"])
+
+    _turn(app)
+    assert _link(ref) is None and tracker.reads.count(label) == reads, "another look is at work on it"
+    app.state.label_watch.looking.discard(goal["id"])
+    _turn(app)
+
+    assert _link(ref)["goal_id"] == goal["id"] and app.state.label_watch.looking == set()
+
+
+def test_a_paused_goal_takes_nothing_and_looks_at_once_when_it_resumes(api, app, parts, swept):
+    _, tracker, _ = parts
+    label = _label()
+    goal = _made(api, label, repos=[REPO])
+    ref = tracker.add(REPO, _number(), labels=[label])
+    _post(api, f"/v1/goals/{goal['id']}/pause")
+
+    _turn(app)
+    assert _link(ref) is None and tracker.reads.count(label) == 1, "read when the goal started, and not while paused"
+    before = looks()
+    _post(api, f"/v1/goals/{goal['id']}/resume")
+    look_ended(before)
+
+    assert _link(ref)["goal_id"] == goal["id"], "with no turn of the pass"
 
 
 def test_a_jira_issue_that_names_a_repo_gets_it_and_a_new_repo_joins_the_goal(api, app, parts, swept, monkeypatch):
@@ -268,7 +333,7 @@ def test_a_jira_issue_that_names_a_repo_gets_it_and_a_new_repo_joins_the_goal(ap
 def test_a_jira_issue_that_names_none_gets_the_picked_repo_and_its_reason(api, app, parts, swept, monkeypatch):
     _, tracker, _ = parts
     _owner_can_push_to(monkeypatch, REPO, OTHER)
-    calls = _picks(monkeypatch, {OTHER: "it changes the client"})
+    calls = _places(monkeypatch, (OTHER, "it changes the client"))
     label = _label()
     goal = _made(api, label, watch={"repos": []})
     ref = tracker.jira(f"WATCH-{_number()}", label, title="Client times out", body="Fix the client.")
@@ -277,8 +342,92 @@ def test_a_jira_issue_that_names_none_gets_the_picked_repo_and_its_reason(api, a
 
     link = _link(ref)
     assert (link["repo"], link["repo_reason"], link["held_kind"]) == (OTHER, "it changes the client", None)
-    assert calls == [("Client times out", "Fix the client.")]
+    assert calls == [("Client times out", "Fix the client.", [REPO, OTHER])], "offered what its owner can push to"
     assert _goal(goal["id"])["repos"] == [OTHER]
+
+
+def test_the_sweep_works_in_the_repo_the_watch_picked_in_a_goal_with_two_repos(api, app, parts, monkeypatch):
+    _, tracker, tasks = parts
+    _owner_can_push_to(monkeypatch, REPO, OTHER)
+    _places(monkeypatch, (OTHER, "it changes the client"))
+    label = _label()
+    goal = _made(api, label, repos=[REPO])
+    # The tracker cannot tell its repo: with two repos in the goal, the sweep once held it and asked its owner.
+    ref = tracker.jira(f"WATCH-{_number()}", label, title="Client times out", body="Fix the client.")
+
+    _turn(app)
+
+    link = _link(ref)
+    assert _goal(goal["id"])["repos"] == [REPO, OTHER]
+    assert (link["repo"], link["held_kind"]) == (OTHER, None), link["held_reason"]
+    [task] = [t for t in tasks.tasks.values() if t["external_ref"] == ref]
+    assert task["repo"] == OTHER and link["task_id"] == task["id"]
+
+
+def test_an_issue_held_for_its_repo_is_placed_again_once_it_names_one(api, app, parts, swept, monkeypatch):
+    _, tracker, _ = parts
+    _owner_can_push_to(monkeypatch, REPO, OTHER)
+    calls = _places(monkeypatch, None)
+    label = _label()
+    goal = _made(api, label, repos=[REPO])
+    ref = tracker.jira(f"WATCH-{_number()}", label)
+    _turn(app)
+    _turn(app)
+    assert _link(ref)["held_kind"] == "no_repo" and len(calls) == 1, "with nothing new, no model is asked again"
+
+    tracker.issues[ref] = dataclasses.replace(tracker.issues[ref], body=f"Fix it.\n\nRepo: {OTHER}\n")
+    _turn(app)
+
+    link = _link(ref)
+    assert (link["repo"], link["held_kind"], link["held_reason"]) == (OTHER, None, None) and len(calls) == 1
+    assert _goal(goal["id"])["repos"] == [REPO, OTHER]
+    assert swept == [goal["id"], goal["id"]], "swept when it joined, and again when it got its repo"
+
+
+def _held_as_the_sweep_once_left_it(ref):
+    """Held for its repo though the planner had picked one: what the sweep did to every picked issue of a goal
+    with two repos."""
+    with db.session(autocommit=True) as conn:
+        store.set_link_held(conn, ref, "it names none of the goal's repos", "no_repo")
+
+
+def test_an_issue_held_with_a_pick_that_was_never_used_is_picked_again_once(api, app, parts, swept, monkeypatch):
+    _, tracker, _ = parts
+    _owner_can_push_to(monkeypatch, REPO, OTHER)
+    _places(monkeypatch, (OTHER, "the first pick"))
+    label = _label()
+    _made(api, label, repos=[REPO])
+    ref = tracker.jira(f"WATCH-{_number()}", label)
+    _turn(app)
+    _held_as_the_sweep_once_left_it(ref)
+
+    again = _places(monkeypatch, (REPO, "its project's earlier issues went there"))
+    _turn(app)
+    _turn(app)
+
+    link = _link(ref)
+    assert (link["repo"], link["repo_reason"]) == (REPO, "its project's earlier issues went there")
+    assert (link["held_kind"], link["held_reason"]) == (None, None)
+    assert len(again) == 1, "with its repo it is held no more, so it is not picked a third time"
+
+
+def test_a_second_pick_that_names_no_repo_is_not_asked_for_again(api, app, parts, swept, monkeypatch):
+    _, tracker, _ = parts
+    _owner_can_push_to(monkeypatch, REPO, OTHER)
+    _places(monkeypatch, (OTHER, "the first pick"))
+    label = _label()
+    _made(api, label, repos=[REPO])
+    ref = tracker.jira(f"WATCH-{_number()}", label)
+    _turn(app)
+    _held_as_the_sweep_once_left_it(ref)
+
+    again = _places(monkeypatch, None)
+    _turn(app)
+    _turn(app)
+
+    link = _link(ref)
+    assert (link["held_kind"], link["repo_reason"]) == ("no_repo", None) and "picked" in link["held_reason"]
+    assert len(again) == 1
 
 
 def test_a_jira_issue_with_no_pick_or_a_repo_its_owner_cannot_push_to_is_held_as_no_repo(
@@ -286,7 +435,7 @@ def test_a_jira_issue_with_no_pick_or_a_repo_its_owner_cannot_push_to_is_held_as
 ):
     _, tracker, _ = parts
     _owner_can_push_to(monkeypatch, REPO)
-    _picks(monkeypatch, {})
+    _places(monkeypatch, None)
     label = _label()
     goal = _made(api, label, repos=[REPO])
     nothing = tracker.jira(f"WATCH-{_number()}", label)
@@ -382,7 +531,8 @@ def test_an_unreadable_tracker_leaves_the_goal_as_it_was_and_is_read_again(api, 
     assert label in problem and "did not answer" in problem
     tracker.unreadable = False
     _turn(app)
-    assert _link(ref)["goal_id"] == goal["id"] and tracker.reads.count(label) == 2
+    assert _link(ref)["goal_id"] == goal["id"]
+    assert tracker.reads.count(label) == 3, "when the goal started, and by each turn"
 
 
 def test_one_goals_failure_does_not_stop_the_next(api, app, parts, swept, monkeypatch):
