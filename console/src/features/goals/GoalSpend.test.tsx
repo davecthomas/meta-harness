@@ -72,3 +72,17 @@ test("a goal with no task runs shows a total of $0.00 and an empty table", async
   expect(screen.getByTestId("goal-spend-total").textContent).toContain("Total, 0 tasks");
   expect(screen.queryByTestId(/^goal-spend-t-/)).toBeNull();
 });
+
+test("a watching goal's spend line says the total covers all time and the budget is per month", async () => {
+  const spend = { goal_id: "g-1", max_usd: "10.00", usd: "99.00", by_kind: { task: "99.00" }, tasks: [] };
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify(spend), { status: 200, headers: { "Content-Type": "application/json" } })));
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <GoalSpend goalId="g-1" unit=" per month" />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  const line = await screen.findByText(/spent in all/);
+  expect(line.parentElement?.textContent).toContain("$99.00 spent in all, across 0 tasks. The budget is $10.00 per month.");
+});

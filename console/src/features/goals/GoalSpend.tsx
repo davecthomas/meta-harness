@@ -21,7 +21,10 @@ export function GoalSpend({ goalId, unit = "" }: { goalId: string; unit?: string
       {spend && (
         <>
           <Text size="sm">
-            <Text span fw={650}>${total.toFixed(2)}</Text> spent{spend.max_usd ? ` of a $${Number(spend.max_usd).toFixed(2)} budget${unit}` : ""}, across {tasks.length} tasks.
+            <Text span fw={650}>${total.toFixed(2)}</Text>
+            {unit
+              ? ` spent in all, across ${tasks.length} tasks.${spend.max_usd ? ` The budget is $${Number(spend.max_usd).toFixed(2)}${unit}.` : ""}`
+              : ` spent${spend.max_usd ? ` of a $${Number(spend.max_usd).toFixed(2)} budget` : ""}, across ${tasks.length} tasks.`}
           </Text>
           <Group gap="xl" data-testid="goal-spend-kinds">
             {KINDS.map(([kind, name]) => {
