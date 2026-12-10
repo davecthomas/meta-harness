@@ -9,7 +9,7 @@ import { reloadNeeds } from "../overview/needsYou";
 import type { HealthList, HealthProblem } from "./api";
 import { HealthCard, KINDS, Named } from "./HealthCard";
 import { HealthFilters } from "./HealthFilters";
-import { counts, DEFAULTS, isDefault, quietShown, readFilters, shown, writeFilters, type Filters } from "./healthQuery";
+import { counts, DEFAULTS, isDefault, quietShown, readFilters, servicesOf, shown, writeFilters, type Filters } from "./healthQuery";
 import { notMoved } from "../../client";
 
 // The sysadmin's Health page (docs/technical-design.md): each problem the services logged in the last week,
@@ -58,7 +58,7 @@ export function HealthPage() {
   // Quiet problems are folded apart from the views, and the search and filters narrow them too.
   const quietShowing = quietShown(quiet, filters, titles);
   const counted = counts(problems, filters, titles);
-  const services = [...new Set([...problems, ...quiet].map((p) => p.service))].sort();
+  const services = [...new Set([...problems, ...quiet].flatMap(servicesOf))].sort();
   // A search's first keystroke is a step Back undoes, and the rest of its typing replaces that step; every other
   // choice is a step of its own.
   const choose = (next: Filters, typing = false) => {

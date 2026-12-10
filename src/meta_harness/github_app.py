@@ -165,6 +165,22 @@ class GitHubApps:
                 found[owner] = page
         return found
 
+    async def granted(self) -> dict[str, dict[str, str]]:
+        """What each configured App's installation grants, by the owner whose repos it is configured for: each
+        permission with its level, as the installation accepted it. An App that cannot be read, or is not
+        installed for its owner, is left out, so System health keeps its last answer for it (health/checks.py)."""
+        found: dict[str, dict[str, str]] = {}
+        for owner, app in self.apps.items():
+            try:
+                async with self._client(f"Bearer {self._jwt(app)}") as http:
+                    installations = await _call(http, "GET", "/app/installations", params={"per_page": 100})
+            except GitHubAppError:
+                continue
+            for installation in installations or []:
+                if str((installation.get("account") or {}).get("login") or "").lower() == owner.lower():
+                    found[owner] = {str(k): str(v) for k, v in (installation.get("permissions") or {}).items()}
+        return found
+
     async def installed(self) -> list[dict[str, Any]]:
         """Every repo each configured app is installed on, with the page that installs the app on more.
 

@@ -106,6 +106,8 @@ def _checked(conn: psycopg.Connection, problem: dict[str, Any]) -> str:
             f"the problem is {problem['state']}, and a goal starts only on a filed one. Read the Health page again "
             "for its state"
         )
+    if problem["kind"] != rules.DEFECT:
+        raise store.Refused(store.not_a_defect(problem["kind"], "a goal starts"))
     ref = problem.get("issue_ref")
     if not ref:
         raise store.Refused("no issue is filed for this problem yet. Press File issue first")

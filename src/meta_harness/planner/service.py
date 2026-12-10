@@ -172,6 +172,7 @@ from meta_harness.supervisor import explain, ledger
 from meta_harness.supervisor.goals import goal_standing
 from meta_harness.supervisor.loop import Supervisor, TemporalWorkflows, Workflows
 from meta_harness.supervisor.rules import OPEN_STATUSES
+from meta_harness.health import checks as health_checks
 from meta_harness.health import filing as health_filing
 from meta_harness.health import goals as health_goals
 from meta_harness.health import rules as health_rules
@@ -898,7 +899,34 @@ def create_app(
                 extra={"problem": "setup", "fix_at": "config:system_health"},
             )
             lines, suggestions = health_rules.Lines(), True
-        health_store.sweep(events, lambda problem: actions.waits_out(problem, systems), lines, suggestions)
+        health_store.sweep(
+            events,
+            lambda problem: actions.waits_out(problem, systems),
+            lines,
+            suggestions,
+            # The causes Muxxy can check: a problem with one applies while the check fails (health/checks.py).
+            health_checks.checker(app_grants, held_settings),
+        )
+
+    def app_grants() -> dict[str, dict[str, str]] | None:
+        """What each GitHub App's installation grants now, read at most once in five minutes. None with no App
+        set up, or when the read failed, so a problem about a permission keeps its last answer."""
+        if apps is None:
+            return None
+        found = apps
+        return health_checks.app_grants(lambda: asyncio.run(found.granted()))
+
+    def held_settings() -> set[str] | None:
+        """The settings the services still run on a default for, from each one's newest report. None when the
+        reports cannot be read, so a problem about one keeps its last answer."""
+        try:
+            reports = needs.settings_reports(events)
+        except Exception as err:  # noqa: BLE001 - the last answer stands, and the next sweep reads again
+            log.warning(
+                "system health: the services' settings reports could not be read: %s", err, extra={"problem": "outside"}
+            )
+            return None
+        return {str(entry.get("setting") or "") for report in reports for entry in report.get("defaulted") or []}
 
     def sysadmin_emails() -> list[str]:
         """The admins who may sign in, the longest-standing first: whose tracker account System health's issues

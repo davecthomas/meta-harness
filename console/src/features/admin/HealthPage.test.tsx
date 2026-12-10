@@ -8,6 +8,7 @@ import { NeedButton } from "../goals/needActions";
 import { HealthPage } from "./HealthPage";
 import { shortWhen } from "./healthTime";
 import type { HealthList, HealthProblem } from "./api";
+import { counts, DEFAULTS, matches, servicesOf, shown } from "./healthQuery";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -847,4 +848,98 @@ test("a fix that failed with an outside system's error still shows the error", a
   const card = await screen.findByTestId("health-problem");
   expect(card.textContent).toContain(error);
   saysOnce(card);
+});
+
+// One card for a cause: the GitHub App's missing access to Actions, logged by two lines in two services.
+const CAUSE = problem({
+  signature: "sig-rerun", service: "worker", kind: "setup", priority: "normal", state: "seen", goals: [], path: "src/meta_harness/run_service/activities.py", line: 880,
+  message: "o/muxxy: the checks could not be run again: the GitHub App lacks a permission (actions: write)", search: "the checks could not be run again",
+  counts: { hour: 1, day: 5, week: 8 }, buttons: ["open_fix", "dismiss", "open_logs"], recommended: "open_fix", attention: true,
+  fix_at: "github_app:actions=write", open_fix: { label: "Open the GitHub App", href: "https://github.com/organizations/o/settings/apps/muxxy/permissions" },
+  next_step: 'Grant the GitHub App "Actions: Read and write" on its permissions page, then accept the new permissions on its installation.',
+  cause: {
+    key: "github_app:actions",
+    title: "The GitHub App has no access to Actions",
+    remedy: 'Grant the GitHub App "Actions: Read and write" on its permissions page, then accept the new permissions on its installation.',
+  },
+  places: [
+    { signature: "sig-rerun", service: "worker", level: "WARNING", path: "src/meta_harness/run_service/activities.py", line: 880, message: "o/muxxy: the checks could not be run again: the GitHub App lacks a permission (actions: write)", search: "the checks could not be run again", counts: { hour: 1, day: 3, week: 5 }, last_seen: NOW },
+    { signature: "sig-log", service: "planner", level: "WARNING", path: "src/meta_harness/planner/repo_health.py", line: 212, message: "o/muxxy: the log of a failed check could not be read: the GitHub App lacks a permission (actions: read)", search: "the log of a failed check could not be read", counts: { hour: 0, day: 2, week: 3 }, last_seen: NOW },
+  ],
+});
+
+test("a cause's card says what is wrong and what to do, and lists every line that logged it behind Technical details", async () => {
+  serve([], () => ({ ...LIST, problems: [CAUSE] }));
+  draw();
+  const card = await screen.findByTestId("health-problem");
+  const cause = within(card).getByTestId("health-cause");
+  expect(cause.textContent).toBe(CAUSE.cause!.title + CAUSE.cause!.remedy);
+  expect(within(card).getByTestId("health-next-step").textContent).toBe(CAUSE.cause!.remedy);
+  // The page that fixes it is the filled button, and the card's counts are every line's, added up.
+  expect(within(card).getByTestId("health-open-fix").getAttribute("href")).toBe(CAUSE.open_fix!.href);
+  expect(within(card).getByTestId("health-seen").textContent).toContain("8 in the last week · 5 in the last day · 1 in the last hour");
+  // Until asked for, no log line shows.
+  expect(within(card).queryAllByTestId("health-place")).toHaveLength(0);
+  fireEvent.click(within(card).getByRole("button", { name: "Technical details: logged in 2 places" }));
+  const places = within(card).getAllByTestId("health-place");
+  expect(places.map((place) => place.textContent)).toEqual([
+    expect.stringContaining("worker · warning"),
+    expect.stringContaining("planner · warning"),
+  ]);
+  expect(places[0].textContent).toContain("the checks could not be run again");
+  expect(places[0].textContent).toContain("5 in the last week");
+  expect(places[1].textContent).toContain("src/meta_harness/planner/repo_health.py:212");
+  expect(places[1].textContent).toContain("3 in the last week");
+  // Each line opens its own logs.
+  expect(within(places[1]).getByTestId("health-open-logs").getAttribute("href")).toContain(encodeURIComponent("the log of a failed check could not be read"));
+});
+
+test("dismissing a cause's card is one press, and says it covers every place that logged it", async () => {
+  const sent: { url: string; method: string; body: unknown }[] = [];
+  serve(sent, () => ({ ...LIST, problems: [CAUSE] }));
+  draw();
+  const card = await screen.findByTestId("health-problem");
+  fireEvent.click(within(card).getByRole("button", { name: "Dismiss" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain("Muxxy stops asking a sysadmin about it, in every place that logged it.");
+  fireEvent.change(within(dialog).getByLabelText("Why"), { target: { value: "the App's owner is asked" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Dismiss" }));
+  await waitFor(() => expect(sent).toEqual([{ url: "/v1/sysadmin/health/sig-rerun/dismiss", method: "POST", body: { for: "week", reason: "the App's owner is asked" } }]));
+});
+
+test("a cause's card is found by its title, by any line that logged it and by any service that did", () => {
+  expect(matches(CAUSE, "access to actions", {})).toBe(true);
+  expect(matches(CAUSE, "failed check could not be read", {})).toBe(true);
+  expect(matches(CAUSE, "repo_health.py", {})).toBe(true);
+  expect(matches(CAUSE, "no such words", {})).toBe(false);
+  expect(servicesOf(CAUSE)).toEqual(["worker", "planner"]);
+  const filters = { ...DEFAULTS, view: "all" as const };
+  expect(shown([CAUSE], { ...filters, service: "planner" }, {})).toEqual([CAUSE]);
+  expect(shown([CAUSE], { ...filters, service: "edge" }, {})).toEqual([]);
+  expect(counts([CAUSE], filters, {}).services).toEqual({ worker: 1, planner: 1 });
+});
+
+test("a problem that no longer applies says why, with no buttons and no next step", async () => {
+  const gone = { ...CAUSE, applies: false, applies_reason: "The GitHub App has the permission now", buttons: ["open_logs" as const], open_fix: undefined, recommended: "", next_step: "", attention: false };
+  const quiet = problem({ signature: "sig-quiet", applies: false, applies_reason: "", buttons: ["open_logs"], state: "suggested" });
+  serve([], () => ({ ...LIST, problems: [gone, quiet] }));
+  draw();
+  // The page lists defects before setup problems, so each card is found by its problem.
+  const cards = await screen.findAllByTestId("health-problem");
+  const card = cards.find((c) => c.getAttribute("data-signature") === "sig-rerun")!;
+  const plain = cards.find((c) => c.getAttribute("data-signature") === "sig-quiet")!;
+  expect(card.textContent).toContain("No longer applies");
+  expect(within(card).getByTestId("health-applies").textContent).toBe("The GitHub App has the permission now.");
+  // What it was about still shows; what to do about it does not.
+  expect(within(card).getByTestId("health-cause").textContent).toBe(CAUSE.cause!.title);
+  expect(within(card).queryByTestId("health-next-step")).toBeNull();
+  expect(within(card).queryByTestId("health-open-fix")).toBeNull();
+  expect(within(card).queryByRole("button", { name: "Dismiss" })).toBeNull();
+  expect(within(card).queryByRole("button", { name: /More for/ })).toBeNull();
+  // A problem with no cause says it the same way, in place of where its fix stands.
+  expect(plain.textContent).toContain("No longer applies");
+  expect(plain.textContent).not.toContain("Suggested for a fix");
+  // One that went quiet says since when in the reader's own time, as its counts line does.
+  expect(within(plain).getByTestId("health-applies").textContent).toBe(`Not seen since ${shortWhen(quiet.last_seen)}.`);
+  expect(within(plain).queryByRole("button", { name: "Dismiss" })).toBeNull();
 });

@@ -1,17 +1,16 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { Said } from "../../components/Said";
 import { Anchor, Badge, Group, Stack, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
 import { InlineField } from "../../components/InlineField";
 import { PickedName, Unreadable } from "../../components/PickedName";
-import { errorText } from "../../components/ReadFailed";
 import { Facts } from "../../components/ui";
 import { adminApi } from "../admin/api";
 import { AUTONOMY, AutonomyPicker, type Autonomy } from "../goals/autonomy";
 import { changed, type Staging } from "./ConfigViews";
 import { setIn } from "./staging";
-import { notMoved, type Answer } from "../../client";
+import { useData } from "../../data";
 
 // The label each System health issue gets unless the sysadmin picks another (config/system_health.json).
 export const SHIPPED_LABEL = "muxxy-sysadmin-system-health";
@@ -46,18 +45,8 @@ const ZONES: string[] = Array.from(new Set([SCHEDULE.timezone, ...((Intl as any)
 function HighPreview({ high }: { high?: Record<string, unknown> }) {
   const [per_day, spread, hours] = ["per_day", "spread", "hours"].map((line) => Number(high?.[line]));
   const valid = [per_day, spread, hours].every((n) => Number.isInteger(n) && n >= 1);
-  const [found, setFound] = useState<Answer<ReturnType<typeof adminApi.healthPreview>> | null>(null);
-  useEffect(() => {
-    if (!valid) {
-      setFound(null);
-      return;
-    }
-    let stale = false;
-    notMoved(adminApi.healthPreview({ per_day, spread, hours })).then((r) => !stale && setFound(r), () => !stale && setFound(null));
-    return () => {
-      stale = true;
-    };
-  }, [valid, per_day, spread, hours]);
+  const preview = useData(valid ? adminApi.healthPreview({ per_day, spread, hours }) : null);
+  const found = preview.data;
   if (!found) return null;
   const n = found.high.length;
   return (
@@ -80,28 +69,6 @@ function HighPreview({ high }: { high?: Record<string, unknown> }) {
       {n > 5 && <Text size="sm" c="dimmed">and {n - 5} more</Text>}
     </Stack>
   );
-}
-
-function useList(key: string, read: () => Promise<Choice[]>): List {
-  const [list, setList] = useState<List>({ choices: null, error: null });
-  useEffect(() => {
-    if (!key) {
-      setList({ choices: null, error: null, none: true });
-      return;
-    }
-    let stale = false;
-    setList({ choices: null, error: null });
-    read().then(
-      (choices) => !stale && setList({ choices, error: null }),
-      (err) => !stale && setList({ choices: null, error: errorText(err) }),
-    );
-    return () => {
-      stale = true;
-    };
-    // read is rebuilt each render; key says when what it reads changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
-  return list;
 }
 
 // A value picked from a service's list. A saved value the list lacks is marked. When the list cannot be read,
@@ -192,39 +159,28 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
   const level: Autonomy = doc.level in AUTONOMY ? doc.level : "standard";
 
   // The repo Muxxy runs from, as the planner reads it; empty while the registry lacks it.
-  const ownRepo = useList("own_repo", () => notMoved(adminApi.health()).then((r) => (r.repo ? [{ value: r.repo, label: r.repo }] : [])));
-  const repo = ownRepo.choices?.[0]?.value ?? "";
+  const ownRepo = useData(adminApi.health());
+  const repo = ownRepo.data?.repo ?? "";
 
   // The trackers set up, each with whether a goal on it names a project (Jira does).
-  const [projectTrackers, setProjectTrackers] = useState<string[] | null>(null);
-  const trackers = useList("trackers", () =>
-    notMoved(api.trackers()).then((r) => {
-      const offered = r.trackers.filter((t) => t.configured || t.built_in);
-      setProjectTrackers(offered.filter((t) => t.goal_settings.some((g) => g.name === "project")).map((t) => t.scheme));
-      return offered.map((t) => ({ value: t.scheme, label: t.title }));
-    }),
-  );
+  const trackerRead = useData(api.trackers());
+  const offeredTrackers = trackerRead.data?.trackers.filter((t) => t.configured || t.built_in) ?? [];
+  const trackers: List = { choices: trackerRead.data ? offeredTrackers.map((t) => ({ value: t.scheme, label: t.title })) : null, error: trackerRead.error };
   // While the trackers cannot be read, a saved project is still shown.
-  const takesProject = projectTrackers ? projectTrackers.includes(tracker) : !!project;
-  const projects = useList(takesProject ? `project:${tracker}` : "", () => notMoved(api.trackerChoiceList(tracker, "project")).then((r) => r.choices));
-  const issueTypes = useList(takesProject && project ? `issue_type:${tracker}:${project}` : "", () => notMoved(api.trackerChoiceList(tracker, "issue_type", { project })).then((r) => r.choices));
+  const projectTrackers = offeredTrackers.filter((t) => t.goal_settings.some((g) => g.name === "project")).map((t) => t.scheme);
+  const takesProject = trackerRead.data ? projectTrackers.includes(tracker) : !!project;
+  const projectsRead = useData(takesProject ? api.trackerChoiceList(tracker, "project") : null);
+  const projects: List = { choices: projectsRead.data?.choices ?? null, error: projectsRead.error, none: !takesProject };
+  const issueTypesRead = useData(takesProject && project ? api.trackerChoiceList(tracker, "issue_type", { project }) : null);
+  const issueTypes: List = { choices: issueTypesRead.data?.choices ?? null, error: issueTypesRead.error, none: !(takesProject && project) };
   const scope: Record<string, string> = project ? { project } : repo ? { repo } : {};
-  const people = useList(Object.keys(scope).length ? `assignee:${tracker}:${project}:${repo}` : "", () => notMoved(api.trackerChoiceList(tracker, "assignee", scope)).then((r) => r.choices));
-  const labels = useList(`labels:${tracker}:${project}`, () =>
-    notMoved(api.labels(undefined, { tracker, settings: project ? { project } : undefined })).then((r) =>
-      [...new Set([SHIPPED_LABEL, ...r.labels.map((l) => l.label)])].map((label) => ({ value: label, label })),
-    ),
-  );
+  const peopleRead = useData(Object.keys(scope).length ? api.trackerChoiceList(tracker, "assignee", scope) : null);
+  const people: List = { choices: peopleRead.data?.choices ?? null, error: peopleRead.error, none: !Object.keys(scope).length };
+  const labelsRead = useData(api.labels(undefined, { tracker, settings: project ? { project } : undefined }));
+  const labels: List = { choices: labelsRead.data ? [...new Set([SHIPPED_LABEL, ...labelsRead.data.labels.map((l) => l.label)])].map((label) => ({ value: label, label })) : null, error: labelsRead.error };
   const where = project || tracker;
   // While no one is picked: the sysadmin's own account, which the planner matches by email.
-  const [matched, setMatched] = useState<{ account: string; matched: boolean } | null>(null);
-  useEffect(() => {
-    let stale = false;
-    notMoved(adminApi.healthAssignee()).then((found) => !stale && setMatched(found), () => !stale && setMatched(null));
-    return () => {
-      stale = true;
-    };
-  }, [tracker, project]);
+  const matched = useData(adminApi.healthAssignee()).data;
   // Another tracker or project has its own issue types and people: the old ones are cleared with the change.
   const elsewhere = { project: "", issue_type: "", assignee: "" };
   const suggesting = doc.suggestions !== false;
@@ -339,7 +295,7 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
         [
           "Repo",
           <Text size="sm" c={repo ? undefined : "dimmed"} data-testid="own-repo">
-            {repo || (ownRepo.error ? "Not known: the Muxxy Health page could not be read" : ownRepo.choices === null ? "Loading…" : "Not registered yet")}
+            {repo || (ownRepo.error ? "Not known: the Muxxy Health page could not be read" : ownRepo.data === null ? "Loading…" : "Not registered yet")}
           </Text>,
           "A System health goal changes the repo Muxxy runs from. Until you register it under Repos, System health is off.",
         ],

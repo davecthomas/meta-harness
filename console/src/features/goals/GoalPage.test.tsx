@@ -374,7 +374,7 @@ test("the board refreshes by itself: a card with no task shows its issue's title
     await vi.advanceTimersByTimeAsync(5100);
     await waitFor(() => expect(screen.getByTestId("column-running").textContent).toContain("Crash on save"));
     expect(asked.filter((u) => u === "/v1/goals/g-1/issues").length).toBeGreaterThan(before);
-    expect(asked.some((u) => u.includes("/v1/repos/"))).toBe(false);
+    expect(asked.some((u) => u.includes("/v1/repos/") && u !== "/v1/repos/health")).toBe(false);
   } finally {
     vi.useRealTimers();
   }
