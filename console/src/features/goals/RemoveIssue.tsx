@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Anchor, Button, Checkbox, Group, Modal, Stack, Text } from "@mantine/core";
 import { api, type IssueProgress } from "../../api";
 import { errorText } from "../../components/ReadFailed";
-import { notMovedSend } from "../../action";
+import { useAction } from "../../action";
 
 // Remove an issue from its goal, after saying what that stops. The goal lets the issue go for good: it is not
 // taken in again by the goal's label, it no longer counts toward the goal being met, and another goal may
@@ -16,7 +16,7 @@ const UNREAD: Effect = { text: "", leaves_pull_request: false };
 
 export function RemoveIssue({ goalId, issueRef, effect = UNREAD, onRemoved }: { goalId: string; issueRef: string; effect?: Effect; onRemoved: () => void }) {
   const [asking, setAsking] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const { busy, act } = useAction();
   const [error, setError] = useState<string | null>(null);
   const [close, setClose] = useState(false);
   // Removed already: a close that failed is tried again on its own, and the issue is not removed twice.
@@ -27,23 +27,21 @@ export function RemoveIssue({ goalId, issueRef, effect = UNREAD, onRemoved }: { 
     setAsking(false);
     if (removed) onRemoved();
   }
-  async function remove() {
-    setBusy(true);
+  const remove = () =>
+    act(async (run) => {
     setError(null);
     try {
       if (!removed) {
-        await notMovedSend(api.removeIssue(goalId, issueRef, effect.leaves_pull_request));
+        await run(api.removeIssue(goalId, issueRef, effect.leaves_pull_request));
         setRemoved(true);
       }
-      if (close) await notMovedSend(api.closeRemovedIssue(goalId, issueRef));
+      if (close) await run(api.closeRemovedIssue(goalId, issueRef));
       setAsking(false);
       onRemoved();
     } catch (err) {
       setError(errorText(err));
-    } finally {
-      setBusy(false);
     }
-  }
+    });
   return (
     <span role="presentation" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
       <Anchor component="button" type="button" size="xs" c="dimmed" onClick={() => setAsking(true)} aria-label={`Remove ${name} from the goal`}>

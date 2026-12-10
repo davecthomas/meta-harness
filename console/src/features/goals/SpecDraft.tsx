@@ -4,7 +4,7 @@ import { Anchor, Text } from "@mantine/core";
 import { api } from "../../api";
 import { errorText } from "../../components/ReadFailed";
 import type { GoalSpec } from "./SpecField";
-import { notMovedSend } from "../../action";
+import { useLatestAction } from "./useLatestAction";
 
 
 // What a specification is called on the form: a file's name, or an issue's ref.
@@ -29,6 +29,7 @@ export function useSpecDraft({ spec, repos, tracker, trackerSettings, title, sta
   setStatement: (next: string) => void;
 }) {
   const [writing, setWriting] = useState(false);
+  const drafting = useLatestAction();
   const [error, setError] = useState<string | null>(null);
   // What the model wrote for the spec now chosen, and which of it is in the form.
   const [made, setMade] = useState<Made | null>(null);
@@ -54,7 +55,7 @@ export function useSpecDraft({ spec, repos, tracker, trackerSettings, title, sta
     let stale = false;
     setWriting(true);
     const form = now.current;
-    notMovedSend(api
+    drafting.start((run) => run(api
       .draftFromSpec({
         spec,
         repos: form.repos,
@@ -78,7 +79,7 @@ export function useSpecDraft({ spec, repos, tracker, trackerSettings, title, sta
         },
         (err) => !stale && setError(errorText(err)),
       )
-      .finally(() => !stale && setWriting(false));
+      .finally(() => !stale && setWriting(false)));
     return () => {
       stale = true;
     };
