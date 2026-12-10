@@ -56,6 +56,9 @@ Rules for a new task:
 - Its body names the paths it changes on a 'Paths:' line: the files it changes, or the narrowest
   directories that hold them. Never a whole top-level directory such as tests, src or console: tasks
   whose paths overlap run one after another, so a broad path makes every other task wait for this one.
+  Before naming them, find every place that does or shows what the task changes, such as a second page
+  that draws the same list. The paths cover each copy, or the task merges the copies into one. A split
+  never names fewer copies than the change needs.
 - depends_on names what must be done first: a new task by its draft_id, an existing issue by its ref as
   shown above. Name a dependency only when the task builds on that task's code. Coming later in the plan,
   or touching the same feature, is no dependency: what does not wait runs in parallel.

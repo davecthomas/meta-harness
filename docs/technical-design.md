@@ -1321,6 +1321,10 @@ planner's. The turn starts nothing for a plan that waits on its owner's decision
 plan saved by the Plan page's read gets its review at the next pass. `tests/planner/test_plan_pass.py` leaves a goal
 in each of these for several passes and fails any task or event it did not expect.
 
+A System health goal whose newest plan leaves out every issue and adds no task is the exception: after collecting the
+plan, the turn cancels it (`plan_pass.empty_health_plan`), so its need to Plan again ends. A person's goal with that plan
+keeps the need.
+
 **Open questions.** The plan's gaps show in its decision box, above the buttons (`PlanPage.tsx`, `OpenQuestions`).
 Fine as planned takes a gap out of the newest version's gaps and records who did it, and when, in `dismissed_gaps`
 (`POST /v1/goals/{id}/plan/gaps/dismiss`, `plans.dismiss_gap`). A fix the planner suggested only for dismissed gaps
@@ -2915,7 +2919,10 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   row offers Fix it only when none of these hold. Each pass moves a fixing problem whose goal met with a merged pull
   request to fix merged, with the newest merge in the goal's repo on the row (`fix_*`), one whose goal ended any other
   way back to filed, with that goal and its status on the row (`goal_ended_*`), and a fix merged problem whose goal
-  was opened again back to fixing; it still reads a fixing problem's issue. Verification (`health/verifying.py`) then
+  was opened again back to fixing. When the planner refuses a sysadmin goal's plan because it leaves out every issue
+  and adds no task (`plan_pass.empty_health_plan`), it keeps the plan's reason on the problem (`fix_error`) and
+  cancels the goal. The next pass moves the problem back to filed with that reason and Fix it, and no need asks for
+  Plan again. A person's goal with the same plan keeps asking; it still reads a fixing problem's issue. Verification (`health/verifying.py`) then
   waits for the deploy that holds the merge: the repo's deploy check ending in success on the merge commit or on the
   default branch's newest commit once that holds it, at the time the run completed. With no deploy check, a repo
   Muxxy cannot read, or no word within 3 hours, the merge time stands (`deploy_assumed`) and the row says so; no deploy
