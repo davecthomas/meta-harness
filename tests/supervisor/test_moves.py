@@ -200,3 +200,25 @@ def test_a_served_standing_carries_the_panel_within_its_budget():
     out = moves.served({**stood, "owner": "workflow", "situation": "running"}, running)
     assert out["panel"]["opening"] == "Nothing for you to do: the task is running."
     assert "agent is working" in out["panel"]["said"]["text"].lower()
+
+
+UNSETTLED = dataclasses.replace(STUCK, mergeable="clean", drives_left=True, fix_again_left=True)
+
+
+def test_an_unresolved_review_with_tries_and_budget_left_gets_its_retry_move():
+    assert moves.taken_at_yolo("review_unresolved", UNSETTLED) == "retry_stronger"
+    assert moves.taken_at_yolo("review_unresolved", dataclasses.replace(UNSETTLED, fix_again_left=False)) == "retry"
+
+
+def test_no_tries_left_or_a_move_past_the_goal_budget_takes_nothing():
+    spent = dataclasses.replace(UNSETTLED, drives_left=False, fix_again_left=False)
+    assert moves.taken_at_yolo("review_unresolved", spent) is None
+    assert moves.taken_at_yolo("review_unresolved", dataclasses.replace(UNSETTLED, fits_budget=False)) is None
+
+
+def test_merge_and_cancel_are_never_taken_at_yolo_even_when_first_offered():
+    clean = dataclasses.replace(UNSETTLED, mergeable="clean", clean_review=True)
+    assert moves.ranked("review_clean_conflict", clean)[0] == "merge"
+    assert moves.taken_at_yolo("review_clean_conflict", clean) is None
+    assert moves.ranked("blocked_no_goal", clean) == ("cancel",)
+    assert moves.taken_at_yolo("blocked_no_goal", clean) is None
