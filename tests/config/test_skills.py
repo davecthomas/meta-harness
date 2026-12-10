@@ -257,3 +257,22 @@ def test_a_run_loads_a_renamed_skill_under_its_old_name_and_keeps_the_old_copy_u
             {"name": "no-ai-slop2", "files": shipped["no-ai-slop2"]["files"]}
         ]
     assert "a-skill-not-stored" in caplog.text, "a missing skill is said, not skipped in silence"
+
+
+def test_the_design_and_scope_skill_asks_for_every_copy_of_what_a_change_touches():
+    files = skills.seed_skills()["skills"]["design-and-scope"]["files"]
+    rules = files["rules.md"]
+    assert "<!-- reach -->" in rules and "find every place that does or shows the same thing" in rules
+    assert "<!-- no-copies -->" in rules and "logic or of a component" in rules
+    instructions = files["SKILL.md"]
+    assert "**Every copy.**" in instructions
+    assert "find every place that does or shows the thing the task changes" in instructions
+    assert "A copy of what the change\n  edits is never" in instructions
+
+
+def test_the_planning_prompt_tells_the_planner_to_cover_every_copy_in_paths():
+    from pathlib import Path
+
+    text = Path(skills.skills_dir().parent / "prompts" / "plan-goal.txt").read_text()
+    assert "find every place that\n  does or shows what the task changes" in text
+    assert "never names fewer copies than the change needs" in text
