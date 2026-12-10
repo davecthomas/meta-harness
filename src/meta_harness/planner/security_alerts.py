@@ -17,7 +17,7 @@ import functools
 import logging
 from typing import Any
 
-from meta_harness import db, fallback, outbound
+from meta_harness import db, errors, fallback, outbound
 from meta_harness.planner import filings, repos
 from meta_harness.run_service import provenance
 from meta_harness import code_hosts
@@ -104,13 +104,17 @@ async def file_for(repo: str, tracker: Any, events: Any) -> list[str]:
                 key, writer, repo, text, functools.partial(writer.create_issue, repo, headed, text, [])
             )
         except (TrackerError, ValueError) as err:
+            # A setting error that names no place asks for a goal's own setting, and this filing is for no goal:
+            # no sysadmin page fixes it, so it is Muxxy's own fault. Said as text, so the error's kind does not
+            # mark the line a setting. A tracker that did not answer still marks it another system's.
+            nowhere = isinstance(err, errors.SettingError) and not err.fix_at
             log.error(
                 "the security alert %s #%d of %s could not be filed: %s. It is tried again at the next read",
                 alert["kind"],
                 alert["number"],
                 repo,
-                err,
-                extra={"problem": "outside"},
+                str(err) if nowhere else err,
+                extra={"problem": "defect"},
             )
             continue
         await asyncio.to_thread(_remember, repo, alert, made.ref)

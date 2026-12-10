@@ -99,7 +99,8 @@ class SettingError(MuxxyError):
     answers_with = 409
     marks = "setup"
     retried = False
-    # Where the setting is fixed, for Muxxy Health's button (problems.FIX_AT): config:<name>, github_app or a link.
+    # Where the setting is fixed, for Muxxy Health's button (problems.FIX_AT): config:<name>, users, github_app,
+    # environment:<NAME> or a link.
     # None when the error's text says where. A class sets it, or an error for one setting sets its own.
     fix_at: str | None = None
 

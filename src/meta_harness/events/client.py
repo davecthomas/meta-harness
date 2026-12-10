@@ -222,7 +222,7 @@ class EventClient:
                 # A service key the event service does not accept: the sysadmin's to set.
                 log.error(
                     "event service refused %d events with %d and they are dropped (%s): %s. To fix: %s",
-                    len(batch), refused.status, kinds, refused.detail[:300], remedy, extra={"problem": "setup"},
+                    len(batch), refused.status, kinds, refused.detail[:300], remedy, extra={"problem": "setup", "fix_at": f"environment:{SERVICE_KEY_SETTING}"},
                 )  # fmt: skip
             else:
                 # Any other refusal is a request Muxxy built that its own event service will not take.

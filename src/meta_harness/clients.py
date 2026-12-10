@@ -23,6 +23,7 @@ class NoServiceKey(errors.SettingError):
     """This service has no key to call another with. Activities have always failed with this type for it."""
 
     activity_type = "HarnessConfigError"
+    fix_at = "environment:MH_SERVICE_KEY"
 
     def __init__(self) -> None:
         super().__init__(

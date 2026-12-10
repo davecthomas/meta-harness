@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness.work import Work
 from meta_harness import auth, db, outbound, outside, owners
-from meta_harness.health import destination, filing, fixing, moves, rules, store
+from meta_harness.health import causes, destination, filing, fixing, moves, rules, store
 from meta_harness.health import schedule as fix_schedule
 from meta_harness.health import settings as health_settings
 from meta_harness.planner import actions
@@ -51,7 +51,11 @@ def _settings() -> tuple[rules.Lines, bool, str]:
     try:
         settings = health_settings.current()
     except Exception as err:  # noqa: BLE001 - the page still lists the problems
-        log.warning("the Health page read the shipped System health settings: %s", err, extra={"problem": "setup"})
+        log.warning(
+            "the Health page read the shipped System health settings: %s",
+            err,
+            extra={"problem": "setup", "fix_at": "config:system_health"},
+        )
         return rules.Lines(), True, ""
     return settings.lines, settings.suggestions, settings.repo
 
@@ -100,10 +104,16 @@ def register(
     tracker: Any = None,
     events: Any = None,
     started: Callable[[dict, str], Awaitable[None]] | None = None,
+    apps: Any = None,
 ) -> None:
     """Adds the Health page's routes. The edge lets only a sysadmin reach them; admin_only holds the rule too.
     tracker and events: what File issue writes to and records on. started: what sets a goal Fix it started going,
-    as a goal a person creates is (its first sweep); None leaves it to the next timed sweep."""
+    as a goal a person creates is (its first sweep); None leaves it to the next timed sweep. apps: the
+    deployment's GitHub Apps, whose own pages a card's button opens; None leaves the button on the general page."""
+
+    def _app_pages() -> dict[str, str]:
+        # A route that works in a thread has no event loop of its own: the read runs in one made for it.
+        return destination.app_pages(lambda: asyncio.run(apps.pages())) if apps is not None else {}
 
     @app.get("/v1/sysadmin/health-assignee", dependencies=[Depends(auth.admin_only)])
     def assignee(who: str = Depends(operator)) -> dict:
@@ -148,16 +158,21 @@ def register(
         auto = _auto_start() if not fixing_off else "off"
         # A fix merges only in the schedule's off hours: outside them, a problem being fixed says when they begin.
         opens = fix_schedule.merge_opens({"audience": owners.SYSADMIN})
+        # The GitHub App's own page is asked for only when a card's button goes there.
+        to_app = any(str(p.get("fix_at") or "").startswith(destination.APP) for p in (*found, *quiet))
+        pages = _app_pages() if to_app else {}
         for problem in (*found, *quiet):
             _final(problem, how, fixing_off, auto)
             # The buttons best first, with the recommended one and why (health/moves.py).
             moves.rank(problem, fixes)
             # A setup problem whose log call named where it is fixed gets a button there, first (health/destination.py).
-            destination.apply(problem, problem.get("fix_at"))
+            destination.apply(problem, problem.get("fix_at"), pages)
             problem["merges_at"] = opens if problem.get("goal_id") and not problem.get("fix") else ""
         return {
-            "problems": found,
-            "quiet": quiet,
+            # One card for each cause: the lines that logged one missing permission, one setting or one system
+            # that did not answer share a card (health/causes.py).
+            "problems": causes.grouped(found),
+            "quiet": causes.grouped(quiet),
             "repo": repo,
             "suggestions": suggestions,
             "kinds": list(rules.KINDS),
@@ -244,22 +259,29 @@ def register(
 
     @app.post("/v1/sysadmin/health/{signature}/dismiss", dependencies=[Depends(auth.admin_only)])
     def dismiss(signature: str, body: Dismissal, who: str = Depends(operator)) -> dict:
-        """Dismisses the problem for the time picked, with the sysadmin's reason. It comes back as suggested
-        when that time ends, or when it reaches high after a dismissal that was not for good."""
+        """Dismisses the problem for the time picked, with the sysadmin's reason. It comes back when that time
+        ends, or when it reaches high after a dismissal that was not for good. A press on a cause's card
+        dismisses every problem on it."""
         with app.state.pool.connection() as conn:
             try:
-                store.dismiss(conn, signature, body.held_for, body.reason, who)
+                # A cause's card is dismissed whole: every line that logged the cause, or none of them.
+                with conn.transaction():
+                    for member in _card(conn, signature):
+                        store.dismiss(conn, member, body.held_for, body.reason, who)
             except store.NotFound:
                 raise errors.NotThere(_gone(signature)) from None
         return {"signature": signature, "state": rules.DISMISSED}
 
     @app.post("/v1/sysadmin/health/{signature}/undismiss", dependencies=[Depends(auth.admin_only)])
     def undismiss(signature: str, who: str = Depends(operator)) -> dict:
-        """Undoes the problem's dismissal: it is seen again, and suggested at once when it is a defect."""
+        """Undoes the problem's dismissal: it is seen again, and suggested at once when it is a defect. A press on
+        a cause's card undoes it for every problem on it."""
         lines, suggestions, _ = _settings()
         with app.state.pool.connection() as conn:
             try:
-                store.undismiss(conn, signature, _outage(), lines, suggestions)
+                with conn.transaction():
+                    for member in _card(conn, signature):
+                        store.undismiss(conn, member, _outage(), lines, suggestions)
             except store.NotFound:
                 raise errors.NotThere(_gone(signature)) from None
         return {"signature": signature}
@@ -267,16 +289,29 @@ def register(
     @app.put("/v1/sysadmin/health/{signature}/kind", dependencies=[Depends(auth.admin_only)])
     def choose_kind(signature: str, body: KindChoice, who: str = Depends(operator)) -> dict:
         """Sets the problem's kind. Muxxy keeps that choice for the signature from then on, over its rules. With
-        no kind, the rules decide again."""
+        no kind, the rules decide again. A press on a cause's card sets it for every problem on it."""
         lines, suggestions, _ = _settings()
         with app.state.pool.connection() as conn:
             try:
-                store.choose_kind(conn, signature, body.kind, who, _outage(), lines, suggestions)
+                with conn.transaction():
+                    for member in _card(conn, signature):
+                        store.choose_kind(conn, member, body.kind, who, _outage(), lines, suggestions)
             except store.NotFound:
                 raise errors.NotThere(_gone(signature)) from None
             except store.Refused as err:
                 raise errors.YoursToFix(str(err)) from None
         return {"signature": signature, "kind": body.kind}
+
+
+def _card(conn: Any, signature: str) -> list[str]:
+    """The problems a press on a card acts on: the one named, and every other on its cause's card
+    (health/causes.py). A problem that shares no card, or is not listed, is alone."""
+    signature = store.current(conn, signature)
+    # The page's two lists group apart, so a card holds the problems of one list.
+    for listed in (store.listed(conn), store.listed(conn, quiet=True)):
+        if any(problem["signature"] == signature for problem in listed):
+            return causes.members(listed, signature)
+    return [signature]
 
 
 def _final(problem: dict, how: str, fixing_off: str, auto: str) -> None:

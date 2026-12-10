@@ -689,7 +689,7 @@ async def _goal_provenance(goal_id: str) -> bool | None:
             "decides",
             goal_id,
             # A setting only the sysadmin can make (docs/technical-design.md).
-            extra={"problem": "setup"},
+            extra={"problem": "setup", "fix_at": "environment:MH_SERVICE_KEY"},
         )
         return None
     try:

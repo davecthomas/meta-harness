@@ -2793,11 +2793,38 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   a line marked `defect` named a task in the last day, which it stopped. One the setting lines made high falls only
   after a day under all of them, so it never flaps.
   A setup problem names where it is fixed: the `SettingError` the line carries says first
-  (`SettingError.fix_at`), then its call, `extra={"problem": "setup", "fix_at": ...}`. The place is
-  `config:<kind>` (a console settings page), `github_app` (the GitHub App's permissions page) or an https
-  address outside Muxxy.
+  (`SettingError.fix_at`), then its call, `extra={"problem": "setup", "fix_at": ...}`. Every log call marked
+  `setup` names one (`tests/health/test_marks.py`). The place is `config:<kind>` (a console settings page),
+  `users` (the console's Users page), `github_app` (the GitHub App's permissions page), `environment:<NAME>` (a
+  setting of the deployment's environment, which has no page to open) or an https address outside Muxxy. A missing
+  permission of the App names the permissions its call asked for, as `github_app:actions=write`
+  (`code_hosts.base.app_place`). A line
+  with no place a sysadmin can go is no setup problem. It is marked for what it is: `defect` for a shipped file
+  that is missing or a credential that reached text about to be posted, `work` for a goal's own setting. The
+  filing of a security alert is one: it is for no goal, so a tracker that asks for a goal's project is Muxxy's
+  own fault (`planner/security_alerts.py`).
   Version 4 of `service_problem` carries it, the row keeps it in `health_problem.fix_at`, and the card draws one
-  button for it, first and recommended (`health/destination.py`). A setup problem that names none keeps its card.
+  button for it, first and recommended (`health/destination.py`). The GitHub App's button opens the App's own
+  permissions page, which is under its organization's settings when an organization owns it
+  (`github_app.permissions_page`, from `GET /app`, read once an hour). With several Apps it is the page of the
+  App whose owner the problem's message names. A place in the environment gets no button.
+  The fix button says "File and fix it" while the problem has no issue and "Fix it" once it is filed
+  (`store.fix_label`).
+  The Health page serves one card for each cause (`health/causes.py`). A setup problem's cause is the place it
+  is fixed. For the GitHub App that is the permissions named, whatever the level, so a line that asked to read
+  Actions and one that asked to write share a card. An outage's cause is the system that did not answer
+  (`outside.classify`). A problem with neither is its own cause and keeps its own card, and so does one that is
+  filed or being fixed, which has an issue or a goal of its own. The card is its newest problem, with the counts
+  of all of them added up, the tasks and goals any of them named, and each line that logged it under `places`.
+  Dismissed problems of a cause share a card apart from the open ones. Code writes the card's title ("The GitHub
+  App has no access to Actions") and its remedy: for a permission, the level to grant (the highest any line asked
+  for) and where; for a setting, its Configuration page or its name in the environment; for an outage, since when
+  the system did not answer and how many tasks and goals met it. The remedy is the problem's next step
+  (`store.next_step`), and a model writes no summary for a problem on a cause's card (`store.summarized`). A
+  sysadmin may dismiss a setup or outage problem that is only seen (`store.dismissable`). A press on a card
+  (dismiss, undo, change kind) acts on every problem on it, in one transaction (`health_api._card`). What needs
+  the operator holds one ask for each of Muxxy's own systems, however many lines logged it
+  (`actions.for_health`).
   The sysadmin's settings for it are the `system_health` configuration kind, and its model is the `health_issue` job.
   A defect moves to suggested while `suggestions` is on. The sysadmin's Health page (`/sysadmin/health`,
   `planner/health_api.py`) lists each problem of the week by kind, opening on those the planner marks as needing

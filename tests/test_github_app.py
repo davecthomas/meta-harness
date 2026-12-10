@@ -101,3 +101,26 @@ async def test_installed_lists_every_repo_each_app_is_installed_on_with_its_inst
     assert await apps.installed() == [
         {"name": "octo/repo", "private": True, "install_url": "https://github.com/apps/mh/installations/new"}
     ]
+
+
+def test_an_apps_permissions_page_is_under_its_owner():
+    from meta_harness.github_app import permissions_page
+
+    org = {"slug": "muxxy", "owner": {"login": "acme", "type": "Organization"}}
+    assert permissions_page(org) == "https://github.com/organizations/acme/settings/apps/muxxy/permissions"
+    person = {"slug": "muxxy", "owner": {"login": "octo", "type": "User"}}
+    assert permissions_page(person) == "https://github.com/settings/apps/muxxy/permissions"
+    assert permissions_page({}) == ""
+
+
+async def test_pages_gives_each_apps_own_page_and_leaves_out_one_that_cannot_be_read(key_file, tmp_path):
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/app"
+        return httpx.Response(200, json={"slug": "muxxy", "owner": {"login": "acme", "type": "Organization"}})
+
+    apps = GitHubApps(
+        {"octo": AppConfig("octo", "1", key_file), "lost": AppConfig("lost", "2", tmp_path / "no-such-key.pem")},
+        transport=httpx.MockTransport(handler),
+    )
+
+    assert await apps.pages() == {"octo": "https://github.com/organizations/acme/settings/apps/muxxy/permissions"}

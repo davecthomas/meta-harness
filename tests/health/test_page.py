@@ -126,7 +126,8 @@ def test_a_dismissal_for_good_outlives_the_week(conn: psycopg.Connection) -> Non
 
 def test_only_a_suggested_filed_or_fixing_problem_is_dismissed_with_a_reason(conn: psycopg.Connection) -> None:
     _seed(conn, problem(1, 1, "sig-w", named=["t-61885281a206"], logger="l", path="p", line=1))
-    with pytest.raises(store.Refused, match="only a suggested, filed or fixing one"):
+    # A task's own problem that is only seen has nothing to dismiss.
+    with pytest.raises(store.Refused, match="a problem in that state is not dismissed"):
         store.dismiss(conn, "sig-w", "day", "why", "root@example.com", now=NOW)
     with pytest.raises(store.Refused, match="needs a reason"):
         store.dismiss(conn, "sig-w", "day", " ", "root@example.com", now=NOW)

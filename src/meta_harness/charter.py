@@ -41,7 +41,7 @@ def block() -> str:
     try:
         return _shipped()
     except OSError as err:
-        log.error("no charter: %s. Restore config/%s", err, CHARTER_PATH.name, extra={"problem": "setup"})
+        log.error("no charter: %s. Restore config/%s", err, CHARTER_PATH.name, extra={"problem": "defect"})
         return ""
 
 

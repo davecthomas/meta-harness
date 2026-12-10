@@ -65,7 +65,7 @@ def block() -> str:
             err,
             config["skill"],
             config["rules"],
-            extra={"problem": "setup"},
+            extra={"problem": "defect"},
         )
         return ""
 
