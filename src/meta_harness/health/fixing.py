@@ -142,6 +142,19 @@ def _release(conn: psycopg.Connection, ref: str) -> None:
     )
 
 
+def plan_refused(goal_id: str, reason: str) -> bool:
+    """Keeps why the planner refused a goal's plan on the problem the goal fixes (`fix_error`), before the planner
+    cancels the goal. close_out then moves the problem back to filed, and the Health page shows the reason beside
+    Fix it. Returns whether a fixing problem holds the goal."""
+    with db.session(autocommit=True) as conn:
+        row = conn.execute(
+            "UPDATE planner.health_problem SET fix_error = %s, updated_at = now() WHERE goal_id = %s AND state = %s "
+            "RETURNING signature",
+            (reason, goal_id, rules.FIXING),
+        ).fetchone()
+    return row is not None
+
+
 def close_out(now: datetime | None = None, events: Any = None) -> list[str]:
     """Moves each fixing problem whose sysadmin goal ended on. A goal met with a merged pull request moves it to fix
     merged, with the merge on the row (health/verifying.py), which needs the goal's events: without them, or when
