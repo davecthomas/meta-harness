@@ -1242,7 +1242,7 @@ a goal that is not paused a look:
 3. Gives it a repo. A GitHub issue stays in its own repo. An issue of Muxxy's own tracker stays in its own repo too, and is left alone when the owner cannot push there. Any other names its repo
    with a `Repo:` line or a `repo:<name>` label, checked against the repos the owner can push to
    (`reach.offered`) and the watch's limit. One that names none goes to `repo_pick.place`, which asks one model
-   (job `write`, prompts `place-issue` and `place-issue-input`) for the one repo the issue's work is done in. The
+   (job `write`, prompts `place-issue-goal` and `place-issue-goal-input`) for the one repo the issue's work is done in. The
    model gets the issue's title and text, the repos the owner can push to within the limit, and where the owner's
    earlier issues of the same tracker project did their work (`store.repos_of_earlier`): each repo with how many
    of them became a task there and the titles of the latest. Earlier issues weigh more than a repo's name or
