@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Navigate, useSearchParams } from "react-router-dom";
 import { Alert, Badge, Button, Center, Code, Group, List, Loader, Modal, Paper, Popover, Stack, Table, Tabs, Text } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconArrowBackUp, IconCode, IconInfoCircle } from "@tabler/icons-react";
-import { errorText } from "../../components/ReadFailed";
 import { api, ApiError, type ConfigKind, type ConfigSummary, type ConfigVersion } from "../../api";
 import { useAdmin } from "../../components/Role";
 import { SideScroll } from "../../components/SideScroll";
@@ -22,8 +21,8 @@ import { AiModelsView } from "./AiModelsView";
 import { useClassifierEngines } from "./ClassifierFields";
 import { TrackersView } from "../trackers/TrackersView";
 import { countChanges, reasonTarget, setIn, shapeProblems } from "./staging";
-import { notMoved } from "../../client";
-import { notMovedSend } from "../../action";
+import { useAction } from "../../action";
+import { useData } from "../../data";
 
 const ORIGIN_COLORS: Record<string, string> = { seed: "gray", edit: "indigo", rollback: "orange" };
 
@@ -34,28 +33,16 @@ const ORIGIN_COLORS: Record<string, string> = { seed: "gray", edit: "indigo", ro
 export function ConfigPage() {
   usePageTitle("Configuration");
   const [params, setParams] = useSearchParams();
-  const [kinds, setKinds] = useState<ConfigSummary[] | null>(null);
-  const [source, setSource] = useState<"db" | "file">("db");
-  const [maxSandboxes, setMaxSandboxes] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { data: config, error } = useData(api.configKinds());
+  const kinds = config?.kinds ?? null;
+  const source = config?.source ?? "db";
+  const maxSandboxes = config?.max_sandboxes ?? null;
   // The page opens on AI models. The router's tiers are part of it now: an old link to them goes there.
   const asked = (params.get("kind") as ConfigKind) || "ai_models";
   const kind: ConfigKind = asked === "tiers" ? "ai_models" : asked;
   // The kinds with a tab: a repo's settings are on the Repos page, and the tiers are under AI models.
   const tabbed = (k: ConfigSummary) => k.kind !== "repos" && k.kind !== "tiers";
 
-  const reload = useCallback(() => {
-    notMoved(api.configKinds()).then(
-      (r) => {
-        setKinds(r.kinds);
-        setSource(r.source);
-        setMaxSandboxes(r.max_sandboxes ?? null);
-      },
-      (err) => setError(errorText(err)),
-    );
-  }, []);
-
-  useEffect(reload, [reload]);
 
   // The repositories' settings are on the Repos page, with everything else about a repo: the old address goes there.
   if (kind === "repos") return <Navigate to="/repos?tab=settings" replace />;
@@ -82,7 +69,7 @@ export function ConfigPage() {
         </SideScroll>
         {kinds.filter(tabbed).map((k) => (
           <Tabs.Panel key={k.kind} value={k.kind}>
-            <KindPanel summary={k} onSaved={reload} maxSandboxes={maxSandboxes} />
+            <KindPanel summary={k} maxSandboxes={maxSandboxes} />
           </Tabs.Panel>
         ))}
       </Tabs>
@@ -90,55 +77,30 @@ export function ConfigPage() {
   );
 }
 
-export function KindPanel({ summary, onSaved, maxSandboxes }: { summary: ConfigSummary; onSaved: () => void; maxSandboxes: number | null }) {
-  const [current, setCurrent] = useState<ConfigVersion | null>(null);
-  const [versions, setVersions] = useState<ConfigVersion[]>([]);
+export function KindPanel({ summary, maxSandboxes }: { summary: ConfigSummary; maxSandboxes: number | null }) {
+  const { data: current, error: currentError } = useData(api.config(summary.kind));
+  const { data: versions, error: versionsError } = useData(api.configVersions(summary.kind));
+  const saveAction = useAction();
+  const rollbackAction = useAction();
   // The document with the staged changes, or null while nothing is staged.
   const [staged, setStaged] = useState<Record<string, any> | null>(null);
   const [reasons, setReasons] = useState<string[]>([]);
+  const [rollbackReasons, setRollbackReasons] = useState<string[]>([]);
   const [reviewing, setReviewing] = useState(false);
   // When the review was opened by the unsaved-changes prompt: answers it once the review saves or closes.
   const reviewDone = useRef<((saved: boolean) => void) | null>(null);
   const [editingJson, setEditingJson] = useState(false);
   const [viewing, setViewing] = useState<ConfigVersion | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [profileNames, setProfileNames] = useState<string[]>([]);
-  // The profiles, for which skills each names; and the skills, for the profiles' choices.
-  const [profileDocs, setProfileDocs] = useState<Record<string, { skills?: string[]; tools?: string[] }>>({});
-  const [skillNames, setSkillNames] = useState<string[]>([]);
-  const [models, setModels] = useState<string[]>([]);
+  const profilesData = useData(["ai_models", "profiles", "skills"].includes(summary.kind) ? api.config("profiles") : null).data;
+  const skillsData = useData(["ai_models", "profiles", "skills"].includes(summary.kind) ? api.config("skills") : null).data;
+  const modelsData = useData(["ai_models", "profiles", "skills"].includes(summary.kind) ? api.configModels() : null).data;
+  const profileDocs = profilesData?.document.profiles ?? {};
+  const profileNames = Object.keys(profileDocs);
+  const skillNames = Object.keys(skillsData?.document.skills ?? {}).sort();
+  const models = modelsData?.map((model) => model.name) ?? [];
   const classifiers = useClassifierEngines(summary.kind === "ai_models");
   const admin = useAdmin();
-
-  const load = useCallback(async () => {
-    try {
-      const [active, history] = await Promise.all([notMoved(api.config(summary.kind)), notMoved(api.configVersions(summary.kind))]);
-      setCurrent(active);
-      setVersions(history);
-    } catch (err) {
-      setError(errorText(err));
-    }
-  }, [summary.kind]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  // What one kind's view offers from another: a tier candidate names a harness profile and a model, a profile
-  // names skills, and a skill says which profiles use it.
-  useEffect(() => {
-    // The task policy picks its reviewers, and planning its planner, from the same profiles and models.
-    if (!["ai_models", "profiles", "skills"].includes(summary.kind)) return;
-    notMoved(api.config("profiles")).then(
-      (p) => {
-        setProfileNames(Object.keys(p.document.profiles ?? {}));
-        setProfileDocs(p.document.profiles ?? {});
-      },
-      () => setProfileNames([]),
-    );
-    notMoved(api.config("skills")).then((k) => setSkillNames(Object.keys(k.document.skills ?? {}).sort()), () => setSkillNames([]));
-    notMoved(api.configModels()).then((m) => setModels(m.map((x) => x.name)), () => setModels([]));
-  }, [summary.kind]);
 
   const original = current?.document ?? {};
   const document = staged ?? original;
@@ -149,8 +111,7 @@ export function KindPanel({ summary, onSaved, maxSandboxes }: { summary: ConfigS
 
   async function changed(saved: ConfigVersion, verb: string) {
     notifications.show({ color: "teal", title: `${summary.title} ${verb}`, message: `Version ${saved.version} is active.` });
-    await load();
-    onSaved();
+
   }
 
   // The checked save of every staged change, as one version. A refusal keeps the changes staged and shows
@@ -159,17 +120,19 @@ export function KindPanel({ summary, onSaved, maxSandboxes }: { summary: ConfigS
     if (!current || !staged) return false;
     setReasons([]);
     setError(null);
-    try {
-      const saved = await notMovedSend(api.saveConfig(summary.kind, staged, note));
-      unsaved.release();
-      setStaged(null);
-      await changed(saved, "saved");
-      return true;
-    } catch (err) {
-      if (err instanceof ApiError && err.reasons.length) setReasons(err.reasons);
-      else setError(errorText(err));
-      return false;
-    }
+    const ok = await saveAction.act(async (run) => {
+      try {
+        const saved = await run(api.saveConfig(summary.kind, staged, note));
+        unsaved.release();
+        setStaged(null);
+        await changed(saved, "saved");
+      } catch (err) {
+        if (err instanceof ApiError && err.reasons.length) setReasons(err.reasons);
+        throw err;
+      }
+    });
+    if (!ok && saveAction.failed) setError(saveAction.failed.said);
+    return ok;
   }
 
   function discard() {
@@ -210,20 +173,19 @@ export function KindPanel({ summary, onSaved, maxSandboxes }: { summary: ConfigS
   }
 
   async function makeActive(version: number) {
-    try {
-      await changed(await notMovedSend(api.rollbackConfig(summary.kind, version)), `rolled back to version ${version}`);
-    } catch (err) {
-      const why = err instanceof ApiError && err.reasons.length ? err.reasons : null;
-      notifications.show({
-        color: "red",
-        title: `Muxxy could not make version ${version} active`,
-        message: why ? why.join("; ") : errorText(err),
-        autoClose: false,
-      });
-    }
+    setRollbackReasons([]);
+    await rollbackAction.act(async (run) => {
+      try {
+        const saved = await run(api.rollbackConfig(summary.kind, version));
+        await changed(saved, `rolled back to version ${version}`);
+      } catch (err) {
+        if (err instanceof ApiError && err.reasons.length) setRollbackReasons(err.reasons);
+        throw err;
+      }
+    });
   }
 
-  if (!current) return error ? <ErrorAlert error={error} /> : <Center h={160}><Loader /></Center>;
+  if (!current) return currentError || versionsError || error ? <ErrorAlert error={currentError ?? versionsError ?? error} /> : <Center h={160}><Loader /></Center>;
   const staging: Staging = {
     document,
     original,
@@ -261,7 +223,12 @@ export function KindPanel({ summary, onSaved, maxSandboxes }: { summary: ConfigS
           <List size="sm" spacing={4}>{loose.map((r) => <List.Item key={r}>{r}</List.Item>)}</List>
         </Alert>
       )}
-      <ErrorAlert error={error} />
+      <ErrorAlert error={error ?? saveAction.failed?.said ?? rollbackAction.failed?.said ?? null} />
+      {rollbackReasons.length > 0 && (
+        <Alert color="red" mb="md" title="This version was not made active">
+          <List size="sm" spacing={4}>{rollbackReasons.map((reason) => <List.Item key={reason}>{reason}</List.Item>)}</List>
+        </Alert>
+      )}
 
       {summary.kind === "ai_models" && (
         <AiModelsView
@@ -283,7 +250,7 @@ export function KindPanel({ summary, onSaved, maxSandboxes }: { summary: ConfigS
 
       <SectionTitle>Version history</SectionTitle>
       <DataTable head={["Version", "Change", "By", "When", "Note", ""]} minWidth={760}>
-        {versions.map((v) => (
+        {(versions ?? []).map((v) => (
           <Table.Tr key={v.version}>
             <Table.Td>
               <Group gap="xs">
@@ -302,7 +269,7 @@ export function KindPanel({ summary, onSaved, maxSandboxes }: { summary: ConfigS
             <Table.Td>
               <Group gap="xs" justify="flex-end" wrap="nowrap">
                 <Button size="compact-sm" variant="subtle" onClick={() => setViewing(v)}>View</Button>
-                {v.version !== current.version && <RollbackButton version={v.version} onConfirm={() => rollback(v.version)} />}
+                {v.version !== current.version && <RollbackButton version={v.version} onConfirm={() => rollback(v.version)} busy={rollbackAction.busy} failure={rollbackAction.failed?.said ?? null} />}
               </Group>
             </Table.Td>
           </Table.Tr>
@@ -319,6 +286,7 @@ export function KindPanel({ summary, onSaved, maxSandboxes }: { summary: ConfigS
           after={document}
           onClose={() => closeReview(false)}
           reasons={reasons}
+          busy={saveAction.busy}
           onSave={async (note) => {
             const ok = await save(note);
             // A refused save keeps the review open, with why: the reasons are also beside their values behind it.
@@ -334,12 +302,12 @@ export function KindPanel({ summary, onSaved, maxSandboxes }: { summary: ConfigS
   );
 }
 
-function RollbackButton({ version, onConfirm }: { version: number; onConfirm: () => void }) {
+function RollbackButton({ version, onConfirm, busy, failure }: { version: number; onConfirm: () => void; busy: boolean; failure: string | null }) {
   const [opened, setOpened] = useState(false);
   return (
     <Popover opened={opened} onChange={setOpened} position="bottom-end" withArrow shadow="md">
       <Popover.Target>
-        <Button size="compact-sm" variant="light" color="orange" leftSection={<IconArrowBackUp size={14} />} onClick={() => setOpened((o) => !o)}>
+        <Button loading={busy} size="compact-sm" variant="light" color="orange" leftSection={<IconArrowBackUp size={14} />} onClick={() => setOpened((o) => !o)}>
           Make active
         </Button>
       </Popover.Target>
@@ -347,7 +315,8 @@ function RollbackButton({ version, onConfirm }: { version: number; onConfirm: ()
         <Text size="sm" mb="sm">Make version {version} active again? Muxxy saves it as a new version, and the next task uses it.</Text>
         <Group justify="flex-end" gap="xs">
           <Button size="xs" variant="default" onClick={() => setOpened(false)}>Keep current</Button>
-          <Button size="xs" color="orange" onClick={() => { setOpened(false); onConfirm(); }}>Make active</Button>
+          <Button size="xs" color="orange" loading={busy} onClick={() => { setOpened(false); onConfirm(); }}>Make active</Button>
+          {failure && <Text size="xs" c="red">{failure}</Text>}
         </Group>
       </Popover.Dropdown>
     </Popover>

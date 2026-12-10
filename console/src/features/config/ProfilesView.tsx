@@ -1,5 +1,4 @@
-import { errorText } from "../../components/ReadFailed";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { ActionIcon, Badge, Button, Group, Stack, Table, Text, TextInput, Tooltip } from "@mantine/core";
 import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { api } from "../../api";
@@ -8,7 +7,7 @@ import { PickedName, Unreadable } from "../../components/PickedName";
 import { TipTable } from "./InfoTip";
 import { changed, Reasons, stageOptional, type Staging } from "./ConfigViews";
 import { RemovedRows, removedEntries } from "./RemovedRows";
-import { notMoved } from "../../client";
+import { useData } from "../../data";
 
 // The tools the harness server knows; a profile names some of them.
 const TOOLS = ["read", "write", "edit", "ls", "find", "grep", "bash", "submit_review", "update_plan"];
@@ -31,24 +30,12 @@ const NEW_PROFILE = { image: null, tools: ["read", "write", "edit", "ls", "find"
 // The harness images the deployment builds, which a profile's image is picked from: known is null while they
 // load, and error says why they could not be listed. fallback: the image a profile with no image runs.
 function useImages() {
-  const [known, setKnown] = useState<string[] | null>(null);
-  const [fallback, setFallback] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    let stale = false;
-    notMoved(api.configImages()).then(
-      (r) => {
-        if (stale) return;
-        setKnown(r.images.map((i) => i.name));
-        setFallback(r.default);
-      },
-      (err) => !stale && setError(errorText(err)),
-    );
-    return () => {
-      stale = true;
-    };
-  }, []);
-  return { known, fallback, error };
+  const read = useData(api.configImages());
+  return {
+    known: read.data?.images.map((image) => image.name) ?? null,
+    fallback: read.data?.default ?? null,
+    error: read.error,
+  };
 }
 
 // The programs one harness image has: known is null while they load, and error says why they could not be
@@ -56,22 +43,10 @@ function useImages() {
 type ProgramList = { image: string | null; known: string[] | null; error: string | null };
 
 // The programs of each image the profiles run, by the profile's image ("" for the default), each read once.
-function usePrograms(wanted: string[]) {
-  const [lists, setLists] = useState<Record<string, ProgramList>>({});
-  const asked = useRef(new Set<string>());
-  const key = JSON.stringify(Array.from(new Set(wanted)).sort());
-  useEffect(() => {
-    for (const image of JSON.parse(key) as string[]) {
-      if (asked.current.has(image)) continue;
-      asked.current.add(image);
-      const set = (list: ProgramList) => setLists((all) => ({ ...all, [image]: list }));
-      notMoved(api.configImagePrograms(image || undefined)).then(
-        (r) => set({ image: r.image, known: r.programs, error: null }),
-        (err) => set({ image: image || null, known: null, error: errorText(err) }),
-      );
-    }
-  }, [key]);
-  return (image: string): ProgramList => lists[image] ?? { image: image || null, known: null, error: null };
+function ProgramField({ s, name, value, image }: { s: Staging; name: string; value: string[]; image: string }) {
+  const read = useData(api.configImagePrograms(image || undefined));
+  const list: ProgramList = { image: read.data?.image ?? (image || null), known: read.data?.programs ?? null, error: read.error };
+  return <AllowlistField s={s} name={name} value={value} list={list} />;
 }
 
 // The list's own spelling of a program: the exact name first, else one that differs only in capitals.
@@ -124,7 +99,6 @@ function AllowlistField({ s, name, value, list }: { s: Staging; name: string; va
 export function ProfilesView({ staging: s, skills = [] }: { staging: Staging; skills?: string[] }) {
   const profiles: Record<string, any> = s.document.profiles ?? {};
   const images = useImages();
-  const programs = usePrograms(Object.values(profiles).map((p) => p?.image ?? ""));
   // Resources are both or neither: a value emptied drops it, and resources left empty are dropped.
   const stageResource = (name: string, key: string, value: number | null) => {
     const next = { ...(profiles[name].resources ?? {}) };
@@ -175,7 +149,7 @@ export function ProfilesView({ staging: s, skills = [] }: { staging: Staging; sk
               </Stack>
             </Table.Td>
             <Table.Td maw={260}>
-              <AllowlistField s={s} name={name} value={p.bash_allow ?? []} list={programs(p.image ?? "")} />
+              <ProgramField s={s} name={name} value={p.bash_allow ?? []} image={p.image ?? ""} />
             </Table.Td>
             <Table.Td>
               <PickedName
