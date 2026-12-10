@@ -411,7 +411,7 @@ def test_a_set_aside_task_opens_by_whether_it_asks_the_person_to_act():
 
 def test_a_set_aside_review_says_how_many_findings_are_open():
     one = said.kind_text("set_aside", {"cause": "review_unresolved", "findings_open": 1})
-    assert "One finding is still open" in one and "Retry" in one and "could not tell why" not in one
+    assert "The review left one finding open" in one and "Retry" in one and "could not tell why" not in one
     none = said.kind_text("set_aside", {"cause": "review_unresolved_conflict"})
     assert "left findings open" in none and "could not tell why" not in none
     assert "could not tell why" in said.kind_text("set_aside", {"cause": "unknown"})

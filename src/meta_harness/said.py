@@ -813,8 +813,8 @@ def _open_findings(cause: str, count: str) -> tuple[str, str]:
     """The sentence for a review that left findings open, with their count when the record has one."""
     if count.isdigit() and int(count) > 0:
         number = int(count)
-        found = "One finding is" if number == 1 else f"{number} findings are"
-        text = f"The review left findings open: {found} still open."
+        found = "one finding" if number == 1 else f"{number} findings"
+        text = f"The review left {found} open."
     else:
         text = "The review left findings open."
     if cause == "review_unresolved_conflict":
