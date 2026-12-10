@@ -137,8 +137,6 @@ RAW_FIELD_RULES_ALLOWED = {
     "features/admin/UsersPage.tsx": OTHER + "a user's account",
     "features/goals/GoalFailures.tsx": DISPLAY
     + "an ended goal's count of what it left unfinished, which asks nothing; what needs the operator is read from the list",
-    "features/goals/noTasks.tsx": DISPLAY
-    + "says why a goal has no tasks, by the goal's status as shown; which need you is read from the list",
     "features/goals/GoalHistory.tsx": DISPLAY
     + "folds ended goals and finished tasks, and lists moving tasks before waiting ones; which need you is read from the list",
     "features/goals/GoalStanding.tsx": DISPLAY + "draws the served goal.standing.state; reads no status",
