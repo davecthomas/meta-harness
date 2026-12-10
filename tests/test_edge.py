@@ -967,3 +967,93 @@ def test_a_gateway_slots_lines_show_as_the_gateway():
     row = logs.entry_row({"jsonPayload": {"_SYSTEMD_UNIT": "mh-gateway@2.service", "MESSAGE": "started"}})
 
     assert row["service"] == "mh-gateway"
+
+
+def _slow_edge(tmp_path, monkeypatch, limit="0"):
+    monkeypatch.setenv("MH_EDGE_SLOW_READ_SECONDS", limit)
+    return _edge(tmp_path)[0]
+
+
+def _slow_lines(caplog):
+    return [r for r in caplog.records if r.name == "meta_harness.edge" and "ran over" in r.getMessage()]
+
+
+def test_one_warning_for_a_path_whose_reads_ran_over_and_none_for_one_within_time(tmp_path, monkeypatch, caplog):
+    client = _slow_edge(tmp_path, monkeypatch, "0")
+    client.get("/v1/goals/g-1/plan")
+    lines = _slow_lines(caplog)
+    assert len(lines) == 1
+    assert lines[0].levelname == "WARNING"
+    assert "/v1/goals/{id}/plan" in lines[0].getMessage()
+    caplog.clear()
+    (tmp_path / "other").mkdir()
+    quick = _slow_edge(tmp_path / "other", monkeypatch, "60")
+    quick.get("/v1/goals")
+    assert _slow_lines(caplog) == []
+
+
+def test_a_second_slow_read_of_the_path_in_the_hour_adds_no_line(tmp_path, monkeypatch, caplog):
+    client = _slow_edge(tmp_path, monkeypatch, "0")
+    client.get("/v1/goals/g-1/plan")
+    client.get("/v1/goals/g-2/plan")
+    assert len(_slow_lines(caplog)) == 1
+
+
+def test_a_slow_path_is_said_again_after_the_hour_with_its_count():
+    from meta_harness.edge.slow import SlowReads
+
+    now = [0.0]
+    reads = SlowReads(0.5, clock=lambda: now[0])
+    reads.saw("/v1/needs", 1.0)
+    reads.saw("/v1/needs", 2.0)
+    now[0] = 3601.0
+    reads.saw("/v1/needs", 0.9)
+    assert reads.paths["/v1/needs"].last_warned == 3601.0
+    assert reads.paths["/v1/needs"].over == 0
+
+
+def test_a_json_answer_is_compressed_for_a_browser_that_takes_it(tmp_path):
+    from meta_harness.edge.app import create_app
+
+    big = {"rows": ["x" * 40] * 100}
+    app = create_app(
+        dist=tmp_path,
+        operators={"dave@example.com"},
+        identity="dave@example.com",
+        service_key="k",
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, json=big)),
+    )
+    (tmp_path / "index.html").write_text("<div></div>")
+    client = TestClient(app)
+    answer = client.get("/v1/goals", headers={"Accept-Encoding": "gzip"})
+    assert answer.headers["content-encoding"] == "gzip"
+    assert answer.json() == big
+
+
+def test_a_stream_is_not_compressed(tmp_path):
+    from meta_harness.edge.app import create_app
+
+    body = b"data: " + b"x" * 2000 + b"\n\n"
+    app = create_app(
+        dist=tmp_path,
+        operators={"dave@example.com"},
+        identity="dave@example.com",
+        service_key="k",
+        transport=httpx.MockTransport(
+            lambda r: httpx.Response(200, content=body, headers={"content-type": "text/event-stream"})
+        ),
+    )
+    answer = TestClient(app).get("/v1/events/stream", headers={"Accept-Encoding": "gzip"})
+    assert "content-encoding" not in answer.headers
+    assert answer.content == body
+
+
+def test_a_bad_slow_read_setting_falls_back_to_the_default_and_is_logged(tmp_path, monkeypatch, caplog):
+    from meta_harness import fallback
+
+    monkeypatch.setenv("MH_EDGE_SLOW_READ_SECONDS", "soon")
+    app_edge = _edge(tmp_path)[0].app
+    assert fallback.DEFAULTED["MH_EDGE_SLOW_READ_SECONDS"]["default"] == "0.5"
+    assert any("MH_EDGE_SLOW_READ_SECONDS" in r.getMessage() and r.levelname == "ERROR" for r in caplog.records)
+    fallback.DEFAULTED.pop("MH_EDGE_SLOW_READ_SECONDS")
+    assert app_edge is not None
