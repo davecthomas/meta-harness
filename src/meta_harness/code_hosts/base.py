@@ -44,6 +44,16 @@ class CodeHostSettingError(errors.SettingError, CodeHostError):
             self.fix_at = fix_at
 
 
+def app_place(permissions: dict[str, str] | None) -> str:
+    """Where a missing permission of the GitHub App is fixed, naming the permissions the call asked for
+    (problems.FIX_AT). Every line that met the same missing permission then names the same place, so System
+    health shows them as one card (health/causes.py)."""
+    named = ",".join(
+        f"{name}={level}" for name, level in sorted((permissions or {}).items()) if level in ("read", "write")
+    )
+    return f"github_app:{named}" if named else "github_app"
+
+
 class GrantMissing(CodeHostSettingError):
     """The GitHub App lacks a permission the call needs, and a sysadmin grants it. A setting error, so Muxxy Health
     shows it as setup with its place to fix; still a CodeHostError, so every caller that goes on past a failed call
@@ -60,6 +70,7 @@ class GrantMissing(CodeHostSettingError):
             status,
         )
         self.permissions = dict(permissions or {})
+        self.fix_at = app_place(self.permissions)
 
 
 class RepoNotInstalled(CodeHostSettingError):
