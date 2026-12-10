@@ -65,3 +65,4 @@ def test_a_part_with_no_earlier_part_to_name_gets_no_depends_on_line():
     # The first part has no earlier part, so "part 1" names nothing yet.
     assert splits.with_depends(own, splits.depends_names(named, [])) == own
     assert splits.take_depends(own) == (own, [])
+    assert own == splits.compose("Do it.", "It works.", ["src"], ["make test"], "jira:VL-1"), "spacing kept"

@@ -157,7 +157,8 @@ def view(link: dict) -> dict[str, Any]:
 # A split's parts keep their order through the Depends on: line every tracker reads (trackers/*.py depends_on).
 DEPENDS = "Depends on:"
 PART = "part"
-DEPENDS_LINE = re.compile(r"^[ \t]*depends on:[ \t]*(.*)\n?", re.IGNORECASE | re.MULTILINE)
+# The line and one blank line after it, so taking it out leaves the body's spacing as it was.
+DEPENDS_LINE = re.compile(r"^[ \t]*depends on:[ \t]*(.*)\n?(?:[ \t]*\n)?", re.IGNORECASE | re.MULTILINE)
 PART_ITEM = re.compile(rf"^{PART}\s+(\d+)$", re.IGNORECASE)
 
 
