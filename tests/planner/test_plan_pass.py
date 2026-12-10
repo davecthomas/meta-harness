@@ -444,11 +444,15 @@ def _empty_plan(goal_id: str) -> None:
         plans.save(conn, goal_id, [], [plans.DOES_NOTHING], "planned", "planner", items=[item], issues=[issue])
 
 
-def test_a_system_health_goal_whose_plan_does_nothing_keeps_the_reason_on_its_problem(world):  # noqa: F811
+def test_a_system_health_goal_whose_plan_does_nothing_keeps_the_reason_on_its_problem(world, monkeypatch):  # noqa: F811
     from meta_harness.health import fixing, rules
 
-    from .test_health_fix import HEALTH, _filed, _row
+    from .test_health_fix import HEALTH, _clear, _filed, _row
 
+    # As test_health_fix's own tests run: two slots kept for System health, and no sysadmin goal or problem left
+    # open by a test before this one on the same database, which the slots would count.
+    monkeypatch.setattr(config_store, "system_parallel", lambda: 2)
+    _clear()
     events = world[1]
     signature, _ = _filed()
     goal = fixing.start(signature, events, "root@example.com", HEALTH)
@@ -466,6 +470,7 @@ def test_a_system_health_goal_whose_plan_does_nothing_keeps_the_reason_on_its_pr
     assert fixing.close_out() == [signature]
     row = _row(signature)
     assert (row["state"], row["goal_ended_status"], row["fix_error"]) == (rules.FILED, "canceled", why)
+    _clear()
 
 
 def test_a_persons_goal_with_the_same_plan_still_asks_for_plan_again(world):  # noqa: F811
