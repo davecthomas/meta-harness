@@ -103,7 +103,7 @@ function renderPage(body: Record<string, unknown>) {
     if (url === "/v1/limits") return respond({ max_parallel: 4, max_sandboxes: 8 });
     // The plan as the planner serves it: its decision says whether it is still being decided.
     if (url === "/v1/goals/g-1/plan") {
-      const planning = body.status === "planning";
+      const planning = !!body.planning;
       return respond({ ...body, plan: null, approved_at: body.plan_approved_at ?? null, decision: { state: planning ? "none" : "approved", says: "", buttons: [], planning } });
     }
     return respond(body);
@@ -167,6 +167,15 @@ test.each(CASES)("a %s goal shows each part of the page once, in one tab", async
   expect(within(screen.getByRole("tabpanel")).queryByTestId("part-GoalStanding")).toBeNull();
 });
 
+test("an active goal whose planning flag is true opens on its plan, which asks, and shows no narrative", async () => {
+  renderPage(goal("active", { plan_approved_at: "2026-11-08T21:00:00Z", planned: true, planning: true }));
+  await screen.findByRole("tab", { name: "Plan" });
+  expect(screen.getByRole("tab", { name: "Plan" }).getAttribute("aria-selected")).toBe("true");
+  await screen.findByTestId("part-PlanBody");
+  fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+  expect(screen.queryByTestId("part-Narrative")).toBeNull();
+});
+
 test("a goal not started lists its label's waiting issues once, in the Work tab", async () => {
   renderPage(goal("paused", { started_at: null }));
   await screen.findByRole("tab", { name: "Overview" });
@@ -197,7 +206,7 @@ test("the registry lists the five tabs in order, and the page opens on the one t
     ["spend", "Spend"],
     ["settings", "Settings"],
   ]);
-  expect(["planning", "active", "paused", "met", "canceled", "stalled"].map(openingTab)).toEqual(["plan", "work", "overview", "overview", "overview", "overview"]);
+  expect(["planning", "active", "paused", "met", "canceled", "stalled"].map((s) => openingTab(s))).toEqual(["plan", "work", "overview", "overview", "overview", "overview"]);
 });
 
 test("a tab added to the registry renders", async () => {

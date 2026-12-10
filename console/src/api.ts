@@ -107,6 +107,10 @@ export interface Goal {
   // Whether the goal is over (met or canceled), and whether it is being planned: which phase its page shows.
   ended?: boolean;
   planning?: boolean;
+  // What the goal watches, when it watches a label (planner/watch.py served); null for a goal that does not.
+  watch?: GoalWatch | null;
+  // "month" when the budget counts one calendar month at a time, as for a watching goal.
+  budget_period?: "month" | null;
   // What people asked to change on the goal, oldest first (planner/goal_changes.py). plan_version is null until a
   // plan takes the change in.
   changes?: GoalChange[];
@@ -171,8 +175,19 @@ export function goalStatus(goal: Pick<Goal, "status" | "started_at" | "plan_only
   return goal.status === "paused" && !goal.started_at ? "not_started" : goal.status;
 }
 
+// A goal's label watch. repos is empty for every repo the owner can push to; stopped_at is set once it stopped.
+// last is what it took in last: when, and which issues.
+export interface GoalWatch {
+  repos: string[];
+  since: string;
+  stopped_at: string | null;
+  last: { at: string; refs: string[] } | null;
+}
+
 export interface IssueLink {
   ref: string;
+  // Why the planner chose the issue's repo, for an issue that named none.
+  repo_reason?: string | null;
   task_id: string | null;
   state: string;
   depends_on: string[];

@@ -4,7 +4,8 @@ import { WaitLine } from "../tasks/WaitLine";
 import { Anchor, Badge, Group, Paper, Progress, SimpleGrid, Stack, Text, Tooltip } from "@mantine/core";
 import { Link, useNavigate } from "react-router-dom";
 import { issueUrl, refLabel, type Goal, type IssueProgress, type MhEvent, type Task } from "../../api";
-import { budgetColor, budgetOf } from "./budget";
+import { budgetColor, budgetOf, spentOf } from "./budget";
+import { budgetUnit, perMonth } from "./watch";
 import { PrLink, StatusBadge, IssueLink } from "../../components/ui";
 import { BOX_BORDER_WIDTH, useBoxBorder, type BoxColor } from "../../components/boxBorder";
 import { projection } from "../tasks/Spend";
@@ -232,7 +233,7 @@ export function GoalProgress(props: { issues: IssueProgress[]; all?: IssueProgre
   // The parts of a split issue are counted, never the split issue itself: its parts did its work.
   const counted = props.issues.filter((i) => !i.split_in_place);
   const done = counted.filter((i) => columnOf(i) === "done").length;
-  const spent = Object.values(props.spend).reduce((a, b) => a + b, 0);
+  const spent = props.goal && perMonth(props.goal) ? spentOf(props.goal) : Object.values(props.spend).reduce((a, b) => a + b, 0);
   const budget = props.budget ? Number(props.budget) : null;
   const projected = projection(spent, done, counted.length);
   const standing = props.goal ? budgetOf(props.goal).state : "ok";
@@ -245,7 +246,7 @@ export function GoalProgress(props: { issues: IssueProgress[]; all?: IssueProgre
       </Stack>
       <Stack gap={2} w={220}>
         <Text size="sm" c="dimmed">
-          ${spent.toFixed(2)} spent{budget ? ` of $${budget.toFixed(2)}` : ""}{words && `: ${words}`}
+          ${spent.toFixed(2)} spent{props.goal && perMonth(props.goal) ? " this month" : ""}{budget ? ` of $${budget.toFixed(2)}${props.goal ? budgetUnit(props.goal) : ""}` : ""}{words && `: ${words}`}
           {projected !== null && done < props.issues.length && !props.goal?.ended && ` · about $${projected.toFixed(2)} to finish`}
           {props.onSpend && spent > 0 && (
             <>
