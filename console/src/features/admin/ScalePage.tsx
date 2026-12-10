@@ -1,14 +1,13 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Anchor, Button, Center, Group, Loader, Paper, Slider, Stack, Text, UnstyledButton } from "@mantine/core";
+import { Anchor, Center, Group, Loader, Paper, Slider, Stack, Text, UnstyledButton } from "@mantine/core";
 import { api, type Scale, type ScaleSize, type SizeRestart } from "../../api";
-import { readNow, useData } from "../../data";
-import { errorText } from "../../components/ReadFailed";
+import { useData } from "../../data";
+import { ActionButton } from "../../components/ActionButton";
 import { ErrorAlert, PageHeader, usePageTitle, when } from "../../components/ui";
 import { Refreshing } from "../../components/Refreshing";
 import { StatGrid, StatTile } from "../../components/StatTile";
 import { bucketLabel, usd } from "../performance/CostChart";
-import { notMovedSend } from "../../action";
 
 // Scale and cost: what Muxxy would cost per month and per task on each machine type its VM can run on, and how many
 // runs each holds (GET /v1/costs/scale, costs/scale.py). The slider and the rows pick a size to model, and only
@@ -189,26 +188,12 @@ export function ScalePage() {
 // The Restart button and what it says about the size picked: what a restart there does, an ask that waits for a
 // deploy, or one whose deploys did not bring the VM to it.
 function RestartBox({ found, size, now }: { found: Scale; size: ScaleSize; now: ScaleSize | null }) {
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<string | null>(null);
   const [answer, setAnswer] = useState<SizeRestart | null>(null);
   const waiting = found.ask?.outcome === null ? found.ask : null;
   const gaveUp = found.ask?.outcome === "failed" ? found.ask : null;
   const isNow = now?.machine_type === size.machine_type;
   const isAsked = waiting?.machine_type === size.machine_type;
   const notStarted = isAsked && answer?.ask?.machine_type === size.machine_type && !answer.started ? answer.why : "";
-  const press = async () => {
-    setBusy(true);
-    setFailed(null);
-    try {
-      setAnswer(await notMovedSend(api.costsRestart(size.machine_type)));
-      await readNow(api.costsScale());
-    } catch (err) {
-      setFailed(errorText(err));
-    } finally {
-      setBusy(false);
-    }
-  };
   const restarts = "Running tasks finish first, then Muxxy stops while the VM changes size.";
   let note = `Moves Muxxy to ${size.machine_type} with ${size.slots} run slots. ${restarts}`;
   let label = "Restart with new settings";
@@ -241,11 +226,11 @@ function RestartBox({ found, size, now }: { found: Scale; size: ScaleSize; now: 
         <Stack gap={4} style={{ flex: "1 1 20rem" }}>
           <Text data-testid="scale-restart-note">{note}</Text>
           {(waiting || notStarted) && deploys}
-          {failed && <Text size="sm" c="red">{failed}</Text>}
         </Stack>
-        <Button onClick={press} disabled={off} loading={busy}>
+        {/* The send names the page's read, so the ask shows before the button lets go. */}
+        <ActionButton disabled={off} doing="Asking…" run={async (run) => setAnswer(await run(api.costsRestart(size.machine_type)))}>
           {label}
-        </Button>
+        </ActionButton>
       </Group>
     </Paper>
   );

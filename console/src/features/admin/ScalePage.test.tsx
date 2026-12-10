@@ -112,3 +112,22 @@ test("a price list problem points at its field", () => {
   expect(reasonTarget("machine_prices", {}, "machines.2.usd_per_hour needs the machine's price per hour in dollars, above 0")).toBe("machines.2.usd_per_hour");
   expect(reasonTarget("machine_prices", {}, "region needs the Google Cloud region the prices are for, such as us-central1")).toBe("region");
 });
+
+test("Restart is busy from the press, and a refusal shows under it", async () => {
+  let answer: (status: number, body: unknown) => void = () => undefined;
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url === "/v1/costs/scale/restart") return new Promise<Response>((resolve) => (answer = (status, body) => resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }))));
+    return json(url === "/v1/costs/scale" ? SCALE : {});
+  });
+  render(<MantineProvider theme={theme}><MemoryRouter><ScalePage /></MemoryRouter></MantineProvider>);
+  await screen.findByRole("button", { name: "Restart with new settings" });
+  fireEvent.click(screen.getByRole("button", { pressed: false, name: /12 slots/ }));
+  const button = screen.getByRole("button", { name: "Restart with new settings" });
+  fireEvent.click(button);
+  expect(button.getAttribute("aria-busy")).toBe("true");
+  expect(button.textContent).toBe("Asking…");
+  answer(409, { detail: "A deploy is running." });
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain("A deploy is running. Nothing changed.");
+  expect(button.parentElement?.contains(failed)).toBe(true);
+});
