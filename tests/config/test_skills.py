@@ -224,10 +224,9 @@ def test_design_and_scope_asks_that_a_change_reach_every_copy_of_what_it_changes
     """VL-15505's column reached one of the console's two task tables and the review said clean: the rules, the
     skill's steps and the planner's Paths: guidance each ask for every copy now."""
     rules = dict(skills.standard_rules())
-    assert rules["reach"].startswith("Before changing how the code does or shows something, find every place")
-    assert "make the change reach each one" in rules["reach"]
-    assert "name the other copies as a follow-up" in rules["reach"]
-    assert "of logic or of a component, such as a list, a card or a form" in rules["no-copies"], "its key stays"
+    assert rules["reach"].startswith("Find every place that does or shows what you change. Update each one.")
+    assert "Merge copies when that is small. Otherwise, name them as a follow-up." in rules["reach"]
+    assert "Do not copy existing logic or components, including lists, cards and forms." in rules["no-copies"]
 
     instructions = skills.seed_skills()["skills"]["design-and-scope"]["files"]["SKILL.md"]
     learn = instructions[instructions.index("## Step 1") : instructions.index("## Step 2")]

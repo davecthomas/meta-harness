@@ -15,8 +15,8 @@ make a change insecure or wrong.
 - Put code where its concept already lives. <!-- placement -->
 - Decide each fact in one place, and read it from there everywhere else. <!-- one-source -->
 - Add a new case to the sound mechanism that handles its kind, such as a table or a registry. Do not add branches for it in several places. <!-- extend-mechanism -->
-- Reuse sound code: make no second copy of logic or of a component, such as a list, a card or a form, that the codebase already has. <!-- no-copies -->
-- Before changing how the code does or shows something, find every place that does or shows the same thing, and make the change reach each one. Two copies are one weakness: make them one when that is small, else name the other copies as a follow-up. <!-- reach -->
+- Reuse sound code. Do not copy existing logic or components, including lists, cards and forms. <!-- no-copies -->
+- Find every place that does or shows what you change. Update each one. Merge copies when that is small. Otherwise, name them as a follow-up. <!-- reach -->
 - Keep behavior out of files that only register things, such as a route table or an event registry. <!-- thin-registries -->
 - Keep the existing layers, with dependencies pointing the way they already do. <!-- layers -->
 - Use the simplest design that does the task, and delete code the change leaves unused. <!-- simplest -->
