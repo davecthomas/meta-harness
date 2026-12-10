@@ -271,6 +271,8 @@ class Facts:
     # review the fixes did not settle.
     stronger_left: bool = False
     fix_again_left: bool = False
+    # Whether the spend of the next run a move would start fits what the task's goal budget has left.
+    fits_budget: bool = True
     # Whether the task may still be started over on the current base by the supervisor: once per task.
     start_over_left: bool = False
     # For an unresolved task: its last review came back clean, and only a conflict with its base kept it from
