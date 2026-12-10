@@ -963,6 +963,23 @@ test("New goal offers Watch a label, saves with Repositories empty, and sends wa
   expect(created[0]).not.toHaveProperty("title");
 });
 
+test("Watch a label takes a label that no issue has yet", async () => {
+  const created: Record<string, unknown>[] = [];
+  stub(created);
+  show();
+  await pick("watch");
+  await next(2);
+  const field = within(await screen.findByTestId("watch-label"));
+  // The service lists only "bug": a label made later, or one nothing has yet, is typed.
+  fireEvent.change(await field.findByPlaceholderText("muxxy:bootstrap"), { target: { value: "security-2027" } });
+  expect(await field.findByText("No open issue has this label yet.")).toBeTruthy();
+  await next(3);
+  fireEvent.change(await screen.findByLabelText(/Budget per month/), { target: { value: "50" } });
+  fireEvent.click(screen.getByRole("button", { name: "Start watching" }));
+  expect(await screen.findByText("Goal page")).toBeTruthy();
+  expect(created[0]).toMatchObject({ label: "security-2027", statement: "Fix each open issue labeled security-2027 as it appears.", watch: { repos: [] } });
+});
+
 test("a watching goal refuses to start without a budget", async () => {
   const created: Record<string, unknown>[] = [];
   stub(created);
