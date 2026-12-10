@@ -6,6 +6,7 @@ import { TrackersView } from "./TrackersView";
 import { issueUrl, refLabel, setTrackers, trackerOf, trackerTitle } from "./refs";
 import { sourceQuery, type Tracker, type TrackerSetting } from "./api";
 import { GoalTrackerFields } from "./GoalTrackerFields";
+import { forget } from "../../data";
 import { reasonTarget } from "../config/staging";
 import { theme } from "../../theme";
 
@@ -14,6 +15,7 @@ import { theme } from "../../theme";
 afterEach(() => {
   vi.unstubAllGlobals();
   setTrackers(null);
+  forget();
 });
 
 const base = { goal_settings: [] as TrackerSetting[], credentials: [] as string[], missing_credentials: [] as string[], signed_in: true, writes_progress: false, issue_url_prefix: null };
@@ -188,6 +190,7 @@ test("a saved status name the project does not have is marked, and an unreadable
   expect((await vl.findByTestId("status-unknown-done")).textContent).toBe("VL has no status named Shipped");
   expect(vl.queryByTestId("status-unknown-todo")).toBeNull();
   cleanup();
+  forget();
 
   const staged = show(WITH_JIRA({}), [], new Error("Jira is not signed in: set MH_JIRA_TOKEN"));
   const unread = within(await screen.findByTestId("entry-VL"));

@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { NativeSelect, Select, Stack, Switch, Text, TextInput } from "@mantine/core";
 import { api, type Tracker, type TrackerChoices } from "../../api";
-import { errorText } from "../../components/ReadFailed";
+import { useData } from "../../data";
 import { NewGoalAssignee } from "./NewGoalAssignee";
-import { notMoved } from "../../client";
 
 // The New goal form's part about where the goal's issues are: which tracker, when more than one is set up, and
 // what that tracker asks of a goal, drawn from what its adapter says it needs (Jira: the project). A goal uses
@@ -137,27 +136,14 @@ export function ChoiceField(props: {
 }) {
   const told = useRef(props.onLoaded);
   told.current = props.onLoaded;
-  const [choices, setChoices] = useState<{ value: string; label: string }[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  // The scope as text, so a new object with the same values does not ask again.
+  // The scope as text, so a new object with the same values is the same read.
   const scope = JSON.stringify(props.scope ?? {});
+  const { data, error: failed } = useData(props.waiting ? null : api.trackerChoiceList(props.scheme, props.name, JSON.parse(scope)));
+  const choices = data?.choices ?? null;
+  const error = data ? null : failed;
   useEffect(() => {
-    let stale = false;
-    setChoices(null);
-    setError(null);
-    if (props.waiting) return;
-    notMoved(api.trackerChoiceList(props.scheme, props.name, JSON.parse(scope))).then(
-      (found) => {
-        if (stale) return;
-        setChoices(found.choices);
-        told.current?.(found);
-      },
-      (err) => !stale && setError(errorText(err)),
-    );
-    return () => {
-      stale = true;
-    };
-  }, [props.scheme, props.name, scope, props.waiting]);
+    if (data) told.current?.(data);
+  }, [data]);
   const chosen = props.value.trim();
   if (error) {
     return (
