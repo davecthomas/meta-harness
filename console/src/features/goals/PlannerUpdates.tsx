@@ -15,7 +15,7 @@ import { WaitsOnOutside } from "../../components/Outside";
 import { useGoalChanged } from "./goalSync";
 import { AiTyping } from "../../components/AiWriting";
 import { notMoved } from "../../client";
-import { notMovedSend } from "../../action";
+import { useAction } from "../../action";
 
 // The need's shape, its actions and the events a need's button sends live with the buttons (needActions.tsx).
 // They are named here too, for the pages that have always read them from the planner's panel.
@@ -127,7 +127,6 @@ function NeedsYou({ needs, planning, goalId, label, onDone }: { needs: Need[]; p
 // Nothing is shown when updates are off, or for a goal that never had one and will not get one.
 export function PlannerUpdates({ goalId, open, planning = false, label = null }: { goalId: string; open: boolean; planning?: boolean; label?: string | null }) {
   const [read, setRead] = useState<PlannerUpdatesRead | null>(null);
-  const [asking, setAsking] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const [acted, setActed] = useState(false);
   const [earlier, setEarlier] = useState(false);
@@ -148,18 +147,17 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
     open,
   );
 
-  async function ask() {
-    setAsking(true);
-    setRefused(null);
-    try {
-      await notMovedSend(api.askForGoalUpdate(goalId));
-      await load();
-    } catch (err) {
-      setRefused(errorText(err));
-    } finally {
-      setAsking(false);
-    }
-  }
+  const { busy: asking, act } = useAction();
+  const ask = () =>
+    act(async (run) => {
+      setRefused(null);
+      try {
+        await run(api.askForGoalUpdate(goalId));
+        await load();
+      } catch (err) {
+        setRefused(errorText(err));
+      }
+    });
 
   // An action taken from the panel: the need it answered is hidden at once, and a new update is asked for.
   async function done() {

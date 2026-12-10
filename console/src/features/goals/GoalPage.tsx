@@ -33,7 +33,8 @@ import { DescriptionField, TitleField } from "./GoalFields";
 import { ErrorAlert, PageHeader, StatusBadge, usePageTitle, usePhone } from "../../components/ui";
 import { afterFailedChange, notMoved } from "../../client";
 import { sayEach } from "./sayEach";
-import { notMovedSend } from "../../action";
+import { useAction, type Run } from "../../action";
+import { useSent } from "./useSent";
 
 // How often an open goal's page rereads its issues.
 const REFRESH_MS = 5000;
@@ -257,9 +258,13 @@ export function GoalPage() {
     }
   }
 
-  async function act(action: () => Promise<unknown>) {
+  // A second press while one is busy does nothing, so a double click sends once.
+  const actor = useAction();
+  const saver = useSent();
+  const act = (job: (send: Run) => Promise<unknown>) =>
+    actor.act(async (send) => {
     try {
-      await action();
+      await job(send);
       setError(null);
       // The action changed what the goal's issues are doing: the board rereads at once, with the goal, and
       // so does every other part of the page.
@@ -273,11 +278,11 @@ export function GoalPage() {
           (after === "Nothing changed." ? "Nothing changed. Try again, or fix what the message names first." : after),
       );
     }
-  }
+    });
 
   // Save one field the operator edited in place, and show the saved goal. A refusal throws, for the field to show.
   async function saveField(fields: Partial<Goal>) {
-    const saving = notMovedSend(api.patchGoal(goalId, fields));
+    const saving = saver.send(api.patchGoal(goalId, fields));
     // Improve waits for this, so it reads the description as saved.
     const pending = saving.then((saved) => saved.statement, () => undefined);
     lastSave.current = pending;
@@ -328,9 +333,9 @@ export function GoalPage() {
         key: move,
         label: button.label,
         icon: button.icon,
-        run: () => void doingThen(button.doing, () => act(() => notMovedSend(api.goalAction(goal.id, button.action)))),
+        run: () => void doingThen(button.doing, () => act((send) => send(api.goalAction(goal.id, button.action)))),
         node: (
-          <ActionButton key={move} variant={button.variant} leftSection={button.icon} doing={button.doing} run={() => act(() => notMovedSend(api.goalAction(goal.id, button.action)))}>
+          <ActionButton key={move} variant={button.variant} leftSection={button.icon} doing={button.doing} run={() => act((send) => send(api.goalAction(goal.id, button.action)))}>
             {button.label}
           </ActionButton>
         ),
@@ -370,8 +375,8 @@ export function GoalPage() {
           tracker={trackerTitle(goal.tracker ?? "github")}
           onCancel={async (closeIssues) => {
             let left: string[] = [];
-            await act(async () => {
-              left = (await notMovedSend(api.cancelGoal(goal.id, closeIssues))).issues?.errors ?? [];
+            await act(async (send) => {
+              left = (await send(api.cancelGoal(goal.id, closeIssues))).issues?.errors ?? [];
             });
             // The goal is canceled all the same: say which of its issues are still open, and why.
             if (left.length) setError(`The goal is canceled, and ${left.length === 1 ? "one of its issues" : `${left.length} of its issues`} could not be closed: ${left.join("; ")}. Close ${left.length === 1 ? "it" : "them"} in ${trackerTitle(goal.tracker ?? "github")}.`);
@@ -443,7 +448,7 @@ export function GoalPage() {
                 context={{ goal_id: goal.id }}
                 settle={() => lastSave.current}
                 onAccept={async (statement) => {
-                  const saved = await notMovedSend(api.acceptEnrichment(goal.id, statement));
+                  const saved = await saver.send(api.acceptEnrichment(goal.id, statement));
                   setGoal((now) => (now ? { ...now, ...saved, issues: now.issues } : now));
                 }}
               />
@@ -468,7 +473,7 @@ export function GoalPage() {
         onPick={async (refs) => {
           const held = new Set(issues.map((i) => i.ref));
           const added = refs.filter((r) => !held.has(r));
-          if (added.length) sayEach((await notMovedSend(api.addIssues(goal.id, added))).said);
+          if (added.length) sayEach((await saver.send(api.addIssues(goal.id, added))).said);
           await load();
           await loadProgress();
         }}
