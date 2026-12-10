@@ -147,8 +147,10 @@ RAW_FIELD_RULES_ALLOWED = {
     + "the words for a goal with no tasks, by whether it has started; it asks nothing of anyone",
     "features/goals/sizing.tsx": OTHER + "an HTTP 409, when a split was claimed first and its drafts are kept",
     "features/goals/tabs/SettingsTab.tsx": DISPLAY + "Met or Ended beside the date the goal closed",
+    "features/goals/noTasks.tsx": DISPLAY
+    + "which words a goal with no tasks shows, in its Work tab and its row in the left pane; it asks nothing of anyone",
     "features/goals/tabs/WorkTab.tsx": DISPLAY
-    + "the view a goal opens on, a running row's edge and the empty list's words; Remove shows while the goal is open",
+    + "the view a goal opens on and a running row's edge; Remove shows while the goal is open",
     "features/goals/tabs/index.ts": DISPLAY + "the tab a goal opens on",
     "features/performance/GoalCosts.tsx": DISPLAY + "met goals' costs are summed apart",
     "features/tasks/Checks.tsx": OTHER + "a code host check's (queued, completed)",
