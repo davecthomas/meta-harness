@@ -10,9 +10,9 @@ from decimal import Decimal
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import db, work
+from meta_harness import db, errors, work
 from meta_harness.config import store as config_store
-from meta_harness.planner import intake, needs, planning_spend, plans, watch
+from meta_harness.planner import actions, intake, needs, plan_pass, plan_review, planning_spend, plans, watch
 from meta_harness.planner.service import create_app
 
 from .test_label_watch import OTHER, Tasks, Tracker, _goal, _link, _turn
@@ -149,6 +149,54 @@ def test_an_issue_that_joins_starts_an_intake_with_no_press_and_the_goal_stays_a
     _sweep(client, goal)
     assert ref in _work_tasks(tasks, goal), "after approval the issue becomes a task"
     assert len(_planning(tasks, goal)) == 1, "no second intake for an issue a plan decided on"
+
+
+def test_a_plan_turn_while_the_intake_reads_its_issues_offers_no_approval_of_the_plan_before(
+    client, parts, monkeypatch
+):
+    events, tracker, tasks = parts
+    label = _label()
+    goal = _made(client, label)
+    app, seen, read = client.app, {}, tracker.read
+
+    async def slow_read(ref):
+        """The intake's read of its issues, with the planner's turn and a press of Approve in the middle."""
+        opened = _goal(goal["id"])
+        if opened["intake_at"] and not seen:
+            seen["waits"] = plan_pass.now(opened)
+            await app.state.plan_turn(opened)
+            seen["asks"] = app.state.plan_shown(_goal(goal["id"]))["asks"]
+            seen["needs"] = [n["action"] for n in needs.of_goal(_goal(goal["id"]), [])]
+            with pytest.raises(errors.NotNow):
+                await app.state.press_plan(goal["id"], "approve_plan", "dave")
+        return await read(ref)
+
+    monkeypatch.setattr(tracker, "read", slow_read)
+    _joins(client, tracker, label)
+
+    assert seen["waits"] == plan_pass.STARTING
+    assert seen["asks"]["buttons"] == [] and seen["asks"]["review_button"] is None, seen["asks"]
+    assert not {"approve_plan", "fix_plan", "answer_plan"} & set(seen["needs"]), seen["needs"]
+    [run] = _planning(tasks, goal)
+    opened = _goal(goal["id"])
+    assert opened["intake_at"] and opened["plan_task_id"] == run["id"], "the planner collects the intake's run"
+    assert "plan_approval_started" not in events.types()
+
+
+def test_an_intake_starting_waits_on_its_run_and_a_drafting_intake_says_the_other_tasks_keep_running():
+    opened = datetime(2026, 1, 2, tzinfo=UTC)
+    goal = {"id": "g-1", "status": "active", "watch": {"repos": []}, "intake_at": opened.isoformat()}
+    before = {"version": 1, "created_at": (opened - timedelta(days=1)).isoformat(), "drafts": [], "invalid": []}
+    own = {**before, "version": 2, "created_at": (opened + timedelta(minutes=1)).isoformat()}
+
+    assert plan_pass.waits_on(goal, before, plan_review.NONE, False) == plan_pass.STARTING
+    assert plan_pass.waits_on(goal, own, plan_review.NONE, False) == plan_pass.DECISION
+    assert plan_pass.waits_on({**goal, "plan_task_id": "t-1"}, before, plan_review.NONE, False) == plan_pass.DRAFT
+
+    for autonomy in ("standard", "yolo"):
+        note = actions.plan_decision({**goal, "plan_task_id": "t-1", "autonomy": autonomy}, before)["note"]
+        assert "New issues wait for this plan." in note and "The goal's other tasks keep running." in note, note
+        assert "No task starts" not in note
 
 
 def test_two_issues_that_join_during_an_open_intake_go_into_one_later_intake(client, parts):

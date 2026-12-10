@@ -786,10 +786,14 @@ def create_app(
         nothing for a goal that does not wait on it: an ended planning task becomes the plan, an ended review
         is read, a review that is due starts, and a yolo goal takes its plan's recommended step
         (planner/yolo.py). No step is skipped because an earlier one returned: a plan the page's read saved
-        used to miss its review that way."""
-        if await asyncio.to_thread(plan_pass.now, goal) in plan_pass.STARTS_FIRST_RUN:
+        used to miss its review that way. An intake whose run is starting has nothing of its own to collect,
+        review or approve yet (plan_pass.STARTING)."""
+        waits = await asyncio.to_thread(plan_pass.now, goal)
+        if waits in plan_pass.STARTS_FIRST_RUN:
             # Its issues' statuses, or the goal's autonomy, may have changed since its owner was asked.
             await plan_one(goal, owners.owner_of(goal) or "planner")
+            return
+        if waits == plan_pass.STARTING:
             return
         await planning.collect(goal, tasks, events, sizer=size, issues_of=issues_to_plan, complete_of=must_be_complete)
         await suggest(goal)

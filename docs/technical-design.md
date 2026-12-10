@@ -1250,7 +1250,11 @@ in the repos those issues name (`planning.intake_repos`). An issue that joins wh
 the next one. Each such issue is held as `after_plan` with "Muxxy is planning it." (`intake.HELD`), and the hold
 lifts by itself (`actions.lifts_itself`), so only the plan asks. `plan_pass.planning` is true while `intake_at` is
 set: the planner's turn collects, reviews and suggests fixes as for any plan, the goal serves `planning`, and the
-scheduler still admits its tasks (`_goal_hold` holds only a goal whose status is `planning`). The result is the
+scheduler still admits its tasks (`_goal_hold` holds only a goal whose status is `planning`). While its run
+drafts, the Plan page says new issues wait for its plan and the goal's other tasks keep running. Between setting
+`intake_at` and recording the planning task, the newest plan is the one approved before the intake
+(`intake.starting`): the planner's turn does nothing, no page or need offers to approve it, and the approve route
+refuses it. Approving it there would close the intake and leave its run uncollected. The result is the
 next plan version. `plans.problems` accepts an intake plan that leaves out every issue. YOLO approves it with
 `yolo.step`; at the other levels the owner approves it from Needs you or the Plan page. Approving applies the plan,
 clears `intake_at` and sweeps the goal, with no status move (`service.activate`). Plan again on a watching goal
@@ -1287,6 +1291,7 @@ thing, read from its records by `plan_pass.waits_on`:
 | A review that is due | Starts the review |
 | A running review | Reads it when it has ended, and sends the planner back for what blocks |
 | An approval that is creating its tasks | Nothing |
+| A watching goal's intake whose run is starting (`intake.starting`) | Nothing |
 | Its owner's decision | A YOLO goal's recommended step, and nothing else |
 
 A goal that has a plan is planned again only by Plan again, a fix its owner accepts, or a bounded step of the

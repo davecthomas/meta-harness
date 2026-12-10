@@ -29,6 +29,7 @@ from meta_harness.planner import (
     enrich,
     goal_changes,
     goal_changes_apply,
+    intake,
     plan_pass,
     plan_review,
     plan_view,
@@ -499,6 +500,9 @@ def register(
                 return plans.latest(conn, goal_id)
 
         approving = await asyncio.to_thread(latest)
+        if intake.starting(goal, approving):
+            # The newest plan is the one approved before the intake opened (intake.starting).
+            raise errors.NotNow("Muxxy is starting the planner task for the new issues: wait for their plan")
         if open_guard := plans.guard_gaps(approving):
             # A task that loosens a check, a limit or a guard runs only once a person has answered for it.
             raise errors.NotNow(

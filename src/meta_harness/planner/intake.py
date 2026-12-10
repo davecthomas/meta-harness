@@ -59,6 +59,18 @@ def due(goal: dict[str, Any]) -> bool:
     )
 
 
+def starting(goal: dict[str, Any], plan: dict[str, Any] | None) -> bool:
+    """Whether the goal's open intake has no planning task and no plan of its own yet: its run is starting, and
+    `plan`, the goal's newest, is the one approved before it. That plan is no decision of this intake's, so
+    nothing offers it for approval: approving it would end the intake, and the run that then starts would leave
+    a planning task on an active goal with no intake, which the planner never collects (plan_pass.STARTING)."""
+    since = opened_at(goal)
+    if since is None or goal.get("plan_task_id") or plan is None:
+        return False
+    made = _created(plan)
+    return made is not None and made < since
+
+
 def refs(conn: psycopg.Connection, goal: dict[str, Any], most: int) -> list[str]:
     """The issues the goal's intake plans: its open ones that no plan decided on, have a repo and no task, oldest
     first and at most `most`. While an intake is open, only those that joined before it started: the rest go
