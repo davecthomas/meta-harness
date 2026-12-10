@@ -1,20 +1,19 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Alert, Anchor, Badge, Button, Collapse, Group, List, Loader, Paper, Stack, Switch, Text, TextInput, Timeline, UnstyledButton } from "@mantine/core";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { api, type Goal, type GoalPlan as Plan, type PlanAsk, type PlanFinding, type PlanGlance, type PlanVersion } from "../../api";
+import { type Goal, type GoalPlan as Plan, type PlanAsk, type PlanFinding, type PlanGlance, type PlanVersion } from "../../api";
+import { planApi } from "./api";
 import { covered } from "../../covered";
 import { ErrorAlert, PageHeader, SectionTitle, when, usePageTitle } from "../../components/ui";
-import { errorText } from "../../components/ReadFailed";
 import { ApprovedPlan, GoalPlan } from "../goals/GoalPlan";
-import { APPROVE_PLAN, FixFacts, PLAN_CHANGED, REPLAN } from "../goals/PlannerUpdates";
+import { APPROVE_PLAN, FixFacts, REPLAN } from "../goals/PlannerUpdates";
 import { EVENT_BY_DO } from "../goals/needActions";
 import { ChooseIssues } from "../goals/NotReady";
-import { reloadNeeds } from "../overview/needsYou";
 import { OWN, trackerTitle } from "../trackers/refs";
-import { useGoalChanged } from "../goals/goalSync";
 import { ActionButton } from "../../components/ActionButton";
-import { notMoved } from "../../client";
-import { notMovedSend } from "../../action";
+import { Failed } from "../../components/Failed";
+import { useAction } from "../../action";
+import { useData } from "../../data";
 
 // The plan's page. A plan is what the operator decides on before any work starts, so it has a page of its own,
 // laid out for that decision: what is being asked, with its buttons; a few figures; what changed and why, as
@@ -68,12 +67,12 @@ export function DecisionBar({ decision, onAct, busy, gaps = [], extra, onSend, o
   const buttons = (
     <Group gap="xs">
       {decision.buttons.map((button, i) => (
-        <Button key={button.action + button.label} color={i === 0 ? "teal" : undefined} variant={i === 0 ? "filled" : "default"} disabled={busy} onClick={() => onAct(button.action)}>
+        <Button key={button.action + button.label} color={i === 0 ? "teal" : undefined} variant={i === 0 ? "filled" : "default"} disabled={busy} loading={busy} onClick={() => onAct(button.action)}>
           {button.label}
         </Button>
       ))}
       {/* A way through that is not the recommended course: a button like the others, never the filled one. */}
-      {decision.link && <Button variant="default" disabled={busy} onClick={() => onAct(decision.link!.action)}>{decision.link.label}</Button>}
+      {decision.link && <Button variant="default" disabled={busy} loading={busy} onClick={() => onAct(decision.link!.action)}>{decision.link.label}</Button>}
       {decision.state === "choosing" && choose}
     </Group>
   );
@@ -201,27 +200,7 @@ export function WhatChanged({ plan }: { plan: Plan }) {
 }
 
 function UndoFix({ goalId }: { goalId: string }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const undo = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await notMovedSend(api.undoFix(goalId));
-      window.dispatchEvent(new CustomEvent(PLAN_CHANGED));
-      void reloadNeeds();
-    } catch (err) {
-      setError(`${errorText(err)}. Reload the page to see where the plan stands.`);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <Stack gap={4}>
-      <Button size="xs" variant="default" loading={busy} onClick={() => void undo()}>Undo the fix</Button>
-      <ErrorAlert error={error} />
-    </Stack>
-  );
+  return <ActionButton size="xs" variant="default" doing="Undoing…" run={(run) => run(planApi.undoFix(goalId))}>Undo the fix</ActionButton>;
 }
 
 const KIND_NAMES: Record<string, string> = { missing_step: "Missing work", order: "Order", size: "Size", repo: "Repo", check: "Checks", risk: "Risk", scope: "Scope" };
@@ -240,7 +219,7 @@ function FindingCard({ finding, busy, onDismiss }: { finding: PlanFinding; busy:
           <Text size="sm">{finding.says}</Text>
           {finding.change && <Text size="sm">To fix it: {finding.change}</Text>}
         </Stack>
-        <Button size="xs" variant="default" disabled={busy} onClick={onDismiss}>Not a problem</Button>
+        <Button size="xs" variant="default" disabled={busy} loading={busy} onClick={onDismiss}>Not a problem</Button>
       </Group>
     </Paper>
   );
@@ -251,24 +230,16 @@ function FindingCard({ finding, busy, onDismiss }: { finding: PlanFinding; busy:
 // the planner fixed and what was only advice are counts that open.
 export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { plan: Plan; goal: Goal; onChanged: () => void; openInDecision?: boolean }) {
   const [open, setOpen] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const action = useAction();
   const review = plan.review ?? null;
   // Which findings are which, and what the section offers, are the plan's decision's (planner/actions.py).
   const decision = plan.decision;
   const planning = !!decision?.planning;
-  const run = async (action: () => Promise<unknown>) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await action();
+  const run = (actionToTake: (run: (described: import("../../client").Send<unknown>) => Promise<unknown>) => Promise<unknown>) =>
+    action.act(async (send) => {
+      await actionToTake(send);
       onChanged();
-    } catch (err) {
-      setError(`${errorText(err)}. Reload the page to see where the plan stands.`);
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
   if (!planning && !review) return null;
   const findings = review?.findings ?? [];
   const groups = decision?.findings ?? { blocking: [], advice: [], fixed: [] };
@@ -305,11 +276,12 @@ export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { 
                 size="xs"
                 label="Review this goal's plans"
                 checked={!!goal.adversarial_review}
-                disabled={busy}
-                onChange={(event) => void run(() => notMovedSend(api.setPlanReview(goal.id, event.currentTarget.checked)))}
+                disabled={action.busy}
+                aria-busy={action.busy || undefined}
+                onChange={(event) => void run((send) => send(planApi.setPlanReview(goal.id, event.currentTarget.checked)))}
               />
               {reviewButton && (
-                <ActionButton size="xs" variant="default" disabled={busy} doing="Asking for the review…" run={() => run(() => notMovedSend(api.reviewPlan(goal.id)))}>{reviewButton.label}</ActionButton>
+                <ActionButton size="xs" variant="default" disabled={action.busy} doing="Asking for the review…" run={() => run((send) => send(planApi.reviewPlan(goal.id)))}>{reviewButton.label}</ActionButton>
               )}
             </Group>
           )
@@ -323,9 +295,9 @@ export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { 
       </SectionTitle>
       <Stack gap="sm">
         <Text size="sm" data-testid="plan-review-says">{said}</Text>
-        <ErrorAlert error={error} />
+        {action.failed && <Failed failure={action.failed} />}
         {/* Open findings are in the decision's box when the decision is about them: not said twice. */}
-        {!openInDecision && !grouped && still.map((f) => <FindingCard key={f.id} finding={f} busy={busy} onDismiss={() => void run(() => notMovedSend(api.dismissPlanFinding(goal.id, f.id)))} />)}
+        {!openInDecision && !grouped && still.map((f) => <FindingCard key={f.id} finding={f} busy={action.busy} onDismiss={() => void run((send) => send(planApi.dismissPlanFinding(goal.id, f.id)))} />)}
         {!openInDecision && grouped && (
           <Group gap={6} data-testid="plan-finding-kinds">
             {kinds.map((kind) => (
@@ -337,7 +309,7 @@ export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { 
             ))}
           </Group>
         )}
-        {!openInDecision && grouped && open && kinds.includes(open) && still.filter((f) => (f.kind || "other") === open).map((f) => <FindingCard key={f.id} finding={f} busy={busy} onDismiss={() => void run(() => notMovedSend(api.dismissPlanFinding(goal.id, f.id)))} />)}
+        {!openInDecision && grouped && open && kinds.includes(open) && still.filter((f) => (f.kind || "other") === open).map((f) => <FindingCard key={f.id} finding={f} busy={action.busy} onDismiss={() => void run((send) => send(planApi.dismissPlanFinding(goal.id, f.id)))} />)}
         {(fixed.length > 0 || advice.length > 0) && (
           <Group gap={6}>
             {lists.filter(([, , items]) => items.length > 0).map(([key, label]) => (
@@ -382,7 +354,7 @@ export function OpenQuestions({ gaps, busy = false, onSend, onDismiss, onDismiss
       {gaps.length > shown.length && <Anchor component="button" size="sm" mt={4} onClick={() => setAll(true)}>Show the other {gaps.length - shown.length}</Anchor>}
       {onDismissAll && gaps.length > 1 && (
         <Group justify="flex-end" mt={6}>
-          <Button size="xs" color="teal" variant="light" disabled={busy} onClick={() => onDismissAll(gaps)}>All fine as planned</Button>
+          <Button size="xs" color="teal" variant="light" disabled={busy} loading={busy} onClick={() => onDismissAll(gaps)}>All fine as planned</Button>
         </Group>
       )}
     </Alert>
@@ -407,15 +379,15 @@ function QuestionActions({ gap, busy, onSend, onDismiss, planningUsd, options }:
         <Group gap="xs" wrap="wrap" data-testid="question-answers">
           {offered ? (
             <>
-              <Button size="xs" color="teal" variant="light" disabled={busy} onClick={() => onDismiss(gap)}>{offered[0]}, as planned</Button>
+              <Button size="xs" color="teal" variant="light" disabled={busy} loading={busy} onClick={() => onDismiss(gap)}>{offered[0]}, as planned</Button>
               {offered.slice(1).map((option) => (
-                <Button key={option} size="xs" variant="default" disabled={busy} onClick={() => onSend(gap, option)}>{option}</Button>
+                <Button key={option} size="xs" variant="default" disabled={busy} loading={busy} onClick={() => onSend(gap, option)}>{option}</Button>
               ))}
             </>
           ) : (
-            <Button size="xs" color="teal" variant="light" disabled={busy} onClick={() => onDismiss(gap)}>Fine as planned</Button>
+            <Button size="xs" color="teal" variant="light" disabled={busy} loading={busy} onClick={() => onDismiss(gap)}>Fine as planned</Button>
           )}
-          <Button size="xs" variant="default" disabled={busy} onClick={() => setChanging(true)}>{offered ? "Something else" : "Change it"}</Button>
+          <Button size="xs" variant="default" disabled={busy} loading={busy} onClick={() => setChanging(true)}>{offered ? "Something else" : "Change it"}</Button>
         </Group>
         {offered && <Text size="xs" c="dimmed">If you pick any answer but the first, the planner writes the plan again{again}.</Text>}
       </Stack>
@@ -424,10 +396,10 @@ function QuestionActions({ gap, busy, onSend, onDismiss, planningUsd, options }:
   return (
     <Group gap="xs" mt={4} wrap="wrap" align="flex-end">
       <TextInput size="xs" style={{ flex: "1 1 220px" }} aria-label={`What to change: ${gap}`} placeholder="What you want instead" autoFocus value={answer} onChange={(event) => setAnswer(event.currentTarget.value)} />
-      <Button size="xs" variant="default" disabled={busy || !text} onClick={() => onSend(gap, text)}>
+      <Button size="xs" variant="default" disabled={busy || !text} loading={busy} onClick={() => onSend(gap, text)}>
         {`Send to the planner${again}`}
       </Button>
-      <Button size="xs" variant="subtle" color="gray" disabled={busy} onClick={() => { setChanging(false); setAnswer(""); }}>Cancel</Button>
+      <Button size="xs" variant="subtle" color="gray" disabled={busy} loading={busy} onClick={() => { setChanging(false); setAnswer(""); }}>Cancel</Button>
     </Group>
   );
 }
@@ -458,33 +430,20 @@ export function History({ versions }: { versions: PlanVersion[] }) {
 // its open questions and its tasks. The goal's page shows this while the goal is planned, so the operator reads
 // the plan where they land; the plan's own page shows it too, with its versions. onApproved: the plan was
 // approved, and the goal is running its tasks now. onChanged: the goal changed (a review, a fix).
-export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal; onApproved: () => void; onChanged: () => void; onShown?: (plan: Plan | null) => void }) {
+export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApproved: () => void; onChanged: () => void }) {
   const goalId = goal.id;
   const navigate = useNavigate();
-  const [plan, setPlan] = useState<Plan | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const planRead = useData(planApi.goalPlan(goalId));
+  const limitsRead = useData(planApi.limits());
+  const plan = planRead.data ?? null;
+  const action = useAction();
   const [track, setTrack] = useState(true);
   useEffect(() => {
-    notMoved(api.limits()).then((l) => setTrack(l.track_new_tasks !== false), () => undefined);
-  }, []);
-  const shown = useCallback((found: Plan | null) => {
-    setPlan(found);
-    onShown?.(found);
-  }, [onShown]);
+    if (limitsRead.data) setTrack(limitsRead.data.track_new_tasks !== false);
+  }, [limitsRead.data]);
 
-  // The plan's section answers null until it has read the plan: the plan already read here stays.
-  const fromSection = useCallback((found: Plan | null) => { if (found) shown(found); }, [shown]);
-
-  // The plan is read here for its decision, which says whether it is still being decided (decision.planning),
-  // and again whenever the goal changes. While it is, the plan's section reads it too, and keeps it current.
-  const [read, setRead] = useState(false);
-  useEffect(() => {
-    notMoved(api.goalPlan(goalId)).then(shown, (err) => {
-      shown(null);
-      setError(`${errorText(err)}. Reload the page to try again.`);
-    }).finally(() => setRead(true));
-  }, [goal, goalId, shown]);
+  const read = !planRead.loading;
+  const error = planRead.error;
 
   // A link from another page can ask for the approval or for Plan again on arrival (`?do=`): done once the
   // plan's section is listening, then taken off the address so a reload does not do it again. Another `do`
@@ -503,99 +462,34 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
     return () => window.clearTimeout(timer);
   }, [asked, ready, setSearch]);
 
-  const dismissFinding = async (id: string) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await notMovedSend(api.dismissPlanFinding(goalId, id));
-      window.dispatchEvent(new CustomEvent(PLAN_CHANGED));
-      void reloadNeeds();
-    } catch (err) {
-      setError(`${errorText(err)}. Press Not a problem again to retry.`);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const sendAnswer = async (gap: string, answer: string) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await notMovedSend(api.replan(goalId, `About ${gap}: ${answer}`));
-      window.dispatchEvent(new CustomEvent(PLAN_CHANGED));
-      void reloadNeeds();
-    } catch (err) {
-      setError(`${errorText(err)}. Press Send to the planner again to retry.`);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const dismissGap = async (gap: string) => {
+  const dismissFinding = (id: string) => action.act((run) => run(planApi.dismissPlanFinding(goalId, id)));
+  const sendAnswer = (gap: string, answer: string) => action.act((run) => run(planApi.replan(goalId, `About ${gap}: ${answer}`)));
+  const dismissGap = (gap: string) => {
     const version = plan?.plan?.version;
-    if (version === undefined) return;
-    setBusy(true);
-    setError(null);
-    try {
-      shown(await notMovedSend(api.dismissPlanGap(goalId, version, gap)));
-      void reloadNeeds();
-    } catch (err) {
-      setError(`${errorText(err)}. Press Fine as planned again to retry.`);
-    } finally {
-      setBusy(false);
-    }
+    return version === undefined ? Promise.resolve(false) : action.act((run) => run(planApi.dismissPlanGap(goalId, version, gap)));
   };
 
   // One press for every open one: a plan with seven of them asked for seven presses.
-  const dismissEvery = async (each: (() => Promise<unknown>)[], again: string) => {
-    setBusy(true);
-    setError(null);
-    let done = 0;
-    try {
-      for (const one of each) {
-        await one();
-        done += 1;
-      }
-    } catch (err) {
-      setError(`${errorText(err)}. ${done} of ${each.length} went through. Press ${again} again for the rest.`);
-    } finally {
-      window.dispatchEvent(new CustomEvent(PLAN_CHANGED));
-      void reloadNeeds();
-      setBusy(false);
-    }
-  };
+  const dismissEvery = (each: import("../../client").Send<unknown>[], _again: string) =>
+    action.act(async (run) => {
+      for (const one of each) await run(one);
+    });
 
-  const reviewAgainNow = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await notMovedSend(api.reviewPlan(goalId));
-      window.dispatchEvent(new CustomEvent(PLAN_CHANGED));
-    } catch (err) {
-      setError(`${errorText(err)}. Press Review again to try once more.`);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const reviewAgainNow = () => action.act((run) => run(planApi.reviewPlan(goalId)));
 
-  const act = async (action: PlanAsk["buttons"][number]["action"]) => {
+  const act = async (chosen: PlanAsk["buttons"][number]["action"]) => {
     // Approving and planning again open the plan section's own dialogs, which say what each will do first.
-    // Approving starts at once (GoalPlan.tsx), with the tracker choice made in this box.
-    if (action === "approve_plan") return void window.dispatchEvent(new CustomEvent(APPROVE_PLAN, { detail: { track } }));
-    if (action === "replan") return void window.dispatchEvent(new CustomEvent(REPLAN));
-    // The budget is the goal's setting, changed on the goal's page, which opens it on arrival.
-    if (action === "raise_budget") return void navigate(`/goals/${goalId}?do=budget`);
-    setBusy(true);
-    setError(null);
-    try {
-      await (action === "review_plan" ? notMovedSend(api.reviewPlan(goalId)) : action === "fix_findings" ? notMovedSend(api.fixFindings(goalId)) : action === "accept_fix" ? notMovedSend(api.acceptFix(goalId)) : notMovedSend(api.dismissFix(goalId)));
-      window.dispatchEvent(new CustomEvent(PLAN_CHANGED));
-      void reloadNeeds();
-    } catch (err) {
-      setError(`${errorText(err)}. Reload the page to see where the plan stands.`);
-    } finally {
-      setBusy(false);
-    }
+    if (chosen === "approve_plan") return void window.dispatchEvent(new CustomEvent(APPROVE_PLAN, { detail: { track } }));
+    if (chosen === "replan") return void window.dispatchEvent(new CustomEvent(REPLAN));
+    if (chosen === "raise_budget") return void navigate(`/goals/${goalId}?do=budget`);
+    const described = chosen === "review_plan"
+      ? planApi.reviewPlan(goalId)
+      : chosen === "fix_findings"
+        ? planApi.fixFindings(goalId)
+        : chosen === "accept_fix"
+          ? planApi.acceptFix(goalId)
+          : planApi.dismissFix(goalId);
+    await action.act((run) => run(described));
   };
 
   const decision = plan?.decision;
@@ -622,11 +516,7 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
       plan={plan}
       goal={goal}
       openInDecision={aboutFindings}
-      onChanged={() => {
-        onChanged();
-        window.dispatchEvent(new CustomEvent(PLAN_CHANGED));
-        void reloadNeeds();
-      }}
+      onChanged={onChanged}
     />
   ) : null;
   // A review the goal asked for that did not finish is part of the decision: said in its box, over Approve,
@@ -637,7 +527,7 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
       <Group justify="space-between" wrap="wrap" gap="sm">
         {/* Left out when the decision's own sentence already says it. */}
         {decision && covered(again.says, [decision.says]) ? <span /> : <Text size="sm">{again.says}</Text>}
-        <Button size="xs" variant="default" disabled={busy} onClick={() => void reviewAgainNow()}>
+        <Button size="xs" variant="default" disabled={action.busy} loading={action.busy} onClick={() => void reviewAgainNow()}>
           {again.label}
         </Button>
       </Group>
@@ -647,7 +537,7 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
     <Stack gap="xs" data-testid="decision-findings">
       {openFindings.length > 1 && (
         <Group justify="flex-end">
-          <ActionButton size="xs" variant="default" disabled={busy} doing="Dismissing…" run={() => dismissEvery(openFindings.map((f) => () => notMovedSend(api.dismissPlanFinding(goalId, f.id))), "None of these is a problem")}>
+          <ActionButton size="xs" variant="default" disabled={action.busy} doing="Dismissing…" run={() => dismissEvery(openFindings.map((f) => planApi.dismissPlanFinding(goalId, f.id)), "None of these is a problem")}>
             None of these is a problem
           </ActionButton>
         </Group>
@@ -656,7 +546,7 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
         <FindingCard
           key={f.id}
           finding={f}
-          busy={busy}
+          busy={action.busy}
           onDismiss={() => void dismissFinding(f.id)}
         />
       ))}
@@ -666,8 +556,9 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
   return (
     <Stack gap="xs" mb="md" data-testid="plan-body">
       <ErrorAlert error={error} />
+      {action.failed && <Failed failure={action.failed} />}
       {/* A yolo goal's plan that holds nothing for its owner draws no decision: Muxxy takes each step itself. */}
-      {decision && !decision.quiet && <DecisionBar decision={decision} choose={<ChooseIssues goalId={goalId} onDone={onChanged} />} onAct={(action) => void act(action)} busy={busy} gaps={planning ? plan?.plan?.gaps ?? [] : []} extra={inBox} onSend={(g, a) => void sendAnswer(g, a)} onDismissGap={(g) => void dismissGap(g)} onDismissAllGaps={(all) => { const version = plan?.plan?.version; if (version !== undefined) void dismissEvery(all.map((g) => () => notMovedSend(api.dismissPlanGap(goalId, version, g))), "All fine as planned"); }} planningUsd={plan?.planning_usd} choices={plan?.plan?.gap_choices} />}
+      {decision && !decision.quiet && <DecisionBar decision={decision} choose={<ChooseIssues goalId={goalId} onDone={onChanged} />} onAct={(chosen) => void act(chosen)} busy={action.busy} gaps={planning ? plan?.plan?.gaps ?? [] : []} extra={inBox} onSend={(g, a) => void sendAnswer(g, a)} onDismissGap={(g) => void dismissGap(g)} onDismissAllGaps={(all) => { const version = plan?.plan?.version; if (version !== undefined) void dismissEvery(all.map((g) => planApi.dismissPlanGap(goalId, version, g)), "All fine as planned"); }} planningUsd={plan?.planning_usd} choices={plan?.plan?.gap_choices} />}
       {/* The figures once: not under a decision whose sentence already says what the plan may spend. */}
       {plan?.glance && !(decision && plan.glance.may_spend_usd !== null && decision.says.includes(dollars(plan.glance.may_spend_usd))) && <Glance glance={plan.glance} />}
       {/* A review that still asks something (it is running, or left a problem open) comes before the tasks.
@@ -679,11 +570,7 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
         <GoalPlan
           goal={goal}
           embedded
-          onShown={fromSection}
-          onApproved={() => {
-            void reloadNeeds();
-            onApproved();
-          }}
+          onApproved={onApproved}
         />
       ) : (
         <ApprovedPlan goal={goal} />
@@ -698,32 +585,15 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
 export function PlanPage() {
   const { goalId = "" } = useParams();
   const navigate = useNavigate();
-  const [goal, setGoal] = useState<Goal | null>(null);
-  const [plan, setPlan] = useState<Plan | null>(null);
+  const goalRead = useData(planApi.goal(goalId));
+  const goal = goalRead.data ?? null;
+  const planRead = useData(planApi.goalPlan(goalId));
+  const plan = planRead.data ?? null;
   usePageTitle(goal ? `${goal.title || goal.statement} \u00b7 Plan` : "Plan");
-  // The plan's page follows the goal as the goal's page does (goalSync.ts).
-  const [versions, setVersions] = useState<PlanVersion[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const versionsRead = useData(planApi.planVersions(goalId));
+  const versions = versionsRead.data?.versions ?? [];
 
-  const load = useCallback(async () => {
-    try {
-      setGoal(await notMoved(api.goal(goalId)));
-      setError(null);
-    } catch (err) {
-      setError(`${errorText(err)}. Reload the page to try again.`);
-    }
-  }, [goalId]);
-  useEffect(() => void load(), [load]);
-  useGoalChanged(goalId || undefined, () => void load());
-
-  // The versions are read again whenever the plan shown is another one.
-  const version = plan?.plan?.version;
-  useEffect(() => {
-    if (!goalId) return;
-    notMoved(api.planVersions(goalId)).then((found) => setVersions(found.versions), () => setVersions([]));
-  }, [goalId, version]);
-
-  if (!goal) return error ? <><PageHeader title="Plan" /><ErrorAlert error={error} /></> : <Loader />;
+  if (!goal) return goalRead.error ? <><PageHeader title="Plan" /><ErrorAlert error={goalRead.error} /></> : <Loader />;
   const decision = plan?.decision;
   return (
     <Stack gap="lg" data-testid="plan-page">
@@ -735,8 +605,8 @@ export function PlanPage() {
             {plan?.plan && <Text size="sm" c="dimmed">· Plan version {plan.plan.version}</Text>}
             {decision && <Badge variant="light" color={STATE_COLORS[decision.state] ?? "gray"} tt="none" radius="sm" data-testid="plan-state">{STATE_NAMES[decision.state]}</Badge>}
           </Group>
-      <ErrorAlert error={error} />
-      <PlanBody goal={goal} onShown={setPlan} onChanged={() => void load()} onApproved={() => navigate(`/goals/${goal.id}`)} />
+      <ErrorAlert error={goalRead.error || planRead.error || versionsRead.error} />
+      <PlanBody goal={goal} onChanged={() => undefined} onApproved={() => navigate(`/goals/${goal.id}`)} />
       <History versions={versions} />
     </Stack>
   );
