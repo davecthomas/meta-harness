@@ -180,7 +180,7 @@ def order(parts: list[dict[str, Any]], paths: list[list[str]]) -> list[list[int]
     the model says stands alone waits for none. The model counts from 1; a number that is not an earlier part's is
     dropped. A part whose checks need an earlier part's change cannot pass before that change merges. Paths
     overlap by the rule admission locks by (`conflicts`)."""
-    areas =[areas_for({"paths": own}) for own in paths]
+    areas = [areas_for({"paths": own}) for own in paths]
     waits: list[list[int]] = []
     for place, part in enumerate(parts):
         if part.get("stands_alone") is True:
