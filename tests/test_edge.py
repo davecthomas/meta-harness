@@ -2,11 +2,14 @@ import re
 from pathlib import Path
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import __version__, inbound, retrying
 from meta_harness.edge.directory import Directory
 from meta_harness.edge.app import create_app
+
+pytestmark = pytest.mark.console_source
 
 
 def _edge(tmp_path, identity="dave@example.com", operators=("dave@example.com",), admins=(), sysadmins=None):

@@ -538,8 +538,6 @@ const NOT_MOVED = [
   "features/overview/GettingStarted.tsx",
   "features/overview/Overview.tsx",
   "features/overview/WorkReport.tsx",
-  "features/setup/Setup.tsx",
-  "features/setup/state.ts",
   "features/tasks/Attempts.tsx",
   "features/tasks/BudgetHold.tsx",
   "features/tasks/Changes.tsx",
@@ -561,7 +559,6 @@ test("no new file runs a read outside the store", () => {
 // that moves runs its send through useAction (action.ts), or is ActionButton, ConfirmButton or InlineField.
 const SENDS_NOT_MOVED = [
   "features/overview/WorkReport.tsx",
-  "features/setup/Setup.tsx",
   "features/tasks/Attempts.tsx",
   "features/tasks/BudgetHold.tsx",
   "features/tasks/Changes.tsx",

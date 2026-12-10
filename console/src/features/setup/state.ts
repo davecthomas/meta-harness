@@ -1,8 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
-import { api, type GitHubConnection, type UserSettings } from "../../api";
-import { errorText } from "../../components/ReadFailed";
-import { keysApi, type ModelKeys } from "../keys/ModelKeys";
-import { notMoved } from "../../client";
+import { api, type GitHubConnection, type Trackers, type UserSettings } from "../../api";
+import type { ModelKeys } from "../keys/ModelKeys";
+import { useData } from "../../data";
 
 export type StepKey = "github" | "key" | "workspace" | "goal";
 export interface SetupStep {
@@ -36,16 +34,9 @@ export function keysDone(keys: ModelKeys): boolean {
   return needed.length ? needed.every((key) => key.set) : keys.keys.some((key) => key.set);
 }
 
-async function read(): Promise<Setup> {
-  // A deployment without its own GitHub sign-in or users' keys has no step for it. A failed read is an error,
-  // never a step that is left out: setup would then look done when it is not.
-  const [github, keys, settings, trackers, goals] = await Promise.all([
-    notMoved(api.githubConnection()),
-    keysApi.mine(),
-    notMoved(api.settings()),
-    notMoved(api.trackers()),
-    notMoved(api.goals([], 0, 1)),
-  ]);
+// The setup from what each read found. A deployment without its own GitHub sign-in or users' keys has no step
+// for it.
+function stepsOf(github: GitHubConnection, keys: ModelKeys, settings: UserSettings, trackers: Trackers, goals: { total?: number | null }): Setup {
   const started = (goals.total ?? 0) > 0;
   const asks = trackers.trackers.find((t) => t.configured && !t.built_in && t.goal_settings.some((s) => s.name === "project"));
   const place = asks ? { scheme: asks.scheme, title: asks.title, fallback: asks.goal_defaults?.project ?? "" } : null;
@@ -61,23 +52,19 @@ async function read(): Promise<Setup> {
   return { steps, github: github.enabled ? github : null, keys: keys.enabled ? keys : null, settings, place };
 }
 
-// The signed-in user's own setup, read from what is saved, so it is the same on every machine.
-export function useSetup(): { setup: Setup | null; error: string | null; reload: () => Promise<void> } {
-  const [setup, setSetup] = useState<Setup | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const reload = useCallback(
-    () =>
-      read().then(
-        (found) => {
-          setSetup(found);
-          setError(null);
-        },
-        (err) => setError(errorText(err)),
-      ),
-    [],
-  );
-  useEffect(() => void reload(), [reload]);
-  return { setup, error, reload };
+// The signed-in user's own setup, read from what is saved, so it is the same on every machine. A failed read is
+// an error, never a step that is left out: setup would then look done when it is not.
+export function useSetup(): { setup: Setup | null; error: string | null; refreshing: boolean } {
+  const github = useData(api.githubConnection());
+  const keys = useData(api.modelKeys());
+  const settings = useData(api.settings());
+  const trackers = useData(api.trackers());
+  const goals = useData(api.goals([], 0, 1));
+  const reads = [github, keys, settings, trackers, goals];
+  const error = reads.find((read) => read.error)?.error ?? null;
+  const refreshing = reads.some((read) => read.refreshing);
+  if (!github.data || !keys.data || !settings.data || !trackers.data || !goals.data) return { setup: null, error, refreshing };
+  return { setup: stepsOf(github.data, keys.data, settings.data, trackers.data, goals.data), error, refreshing };
 }
 
 // Finish later, for this browser: the Overview then shows its reminder and no longer opens setup by itself.

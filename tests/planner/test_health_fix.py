@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 
 from meta_harness import db, owners
-from meta_harness.health import fixing, goals, rules, schedule, store
+from meta_harness.health import fixing, goals, rules, store
 from meta_harness.health.settings import Settings
 from meta_harness.planner import actions
 from meta_harness.planner import store as planner_store
@@ -240,8 +240,8 @@ def test_only_a_sysadmin_presses_fix_it_and_it_answers_with_the_goal(client: Tes
     row = next(p for p in client.get("/v1/sysadmin/health", headers=ROOT).json()["problems"])
     assert (row["state"], row["goal_id"], row["buttons"]) == (rules.FIXING, goal_id, ["dismiss", "open_logs"])
     assert not any(n["action"] == "start_health_goal" for n in client.get("/v1/needs", headers=ROOT).json()["needs"])
-    # Its card says when the fix may merge: empty in off hours, the hour they begin otherwise.
-    assert row["merges_at"] == schedule.merge_opens({"audience": owners.SYSADMIN})
+    # The fix merges as soon as it is ready, so the card names no hour.
+    assert "merges_at" not in row
     # The goal is the sysadmin's to see, and no other user's.
     assert client.get(f"/v1/goals/{goal_id}", headers=ROOT).status_code == 200
     assert client.get(f"/v1/goals/{goal_id}", headers=ANA).status_code == 404

@@ -7,6 +7,10 @@ pull request, once no code names it.
 import re
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.console_source
+
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS = sorted((ROOT / "src" / "meta_harness").glob("*/migrations/*.sql"))
 CODE = [
