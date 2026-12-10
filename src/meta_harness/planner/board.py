@@ -422,7 +422,8 @@ def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) ->
     """Give each of the goal's issue rows (progress.issues_progress) its decisions: column, says, at_work,
     split_in_place, held_by_system, fixable, fix_note, remove_effect, set_aside_retry, set_aside_button,
     already_done and undo_split. needs:
-    the goal's needs (needs.of_goal), so the Board's Needs attention and the list of needs are the same."""
+    the goal's needs (needs.of_goal), so the Board's Needs attention and the list of needs are the same. A row
+    in Needs attention loses its `set_aside`, so no page lists it as set aside too."""
     by_id = {task["id"]: task for task in tasks}
     by_ref = {row["ref"]: row for row in rows}
     ended = goal.get("status") in ("met", "canceled")
@@ -441,6 +442,11 @@ def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) ->
         task = by_id.get(row.get("task_id") or "")
         system = held[row["ref"]]
         where = column(row, by_ref, asked[row["ref"]] is not None, system, needed, paused)
+        if where == "attention":
+            # The list of needs asks about it, as it does of what a goal that got nothing done set aside
+            # (actions.py). So it is on the Board with its button, and is not listed again under Set aside:
+            # the page's count of what needs its owner and the Board's Needs attention are the same issues.
+            row["set_aside"] = None
         open_split = row.get("state") != "closed" and row.get("pr_state") != "merged" and replaced(row)
         states = parts_of(row, by_ref, needed) if open_split else None
         fixable, note = fix_offer(row, system)

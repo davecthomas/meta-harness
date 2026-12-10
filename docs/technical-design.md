@@ -845,7 +845,9 @@ plan for an issue that joined after the plan was approved, Run again for a task 
 written for any other hold. Pressing it (`POST /v1/goals/{id}/set-aside/retry`) reopens a met goal and starts that work at once:
 the row already says why it was set aside, so the button asks nothing more. If that is refused, Muxxy
 puts the goal and issue back as they were. No sweep makes a goal `met` if it got nothing done: the goal stays open,
-and its owner is asked.
+and its owner is asked. The list of needs then asks about each issue the goal set aside, so the Board shows each in
+Needs attention with its button. `board.place` serves such a row with no `set_aside`, so the goal's page counts it
+once, as needing its owner, and does not list it under Set aside too.
 
 These go to a person at every level:
 
@@ -1187,7 +1189,8 @@ first" (409). `GET /v1/goals/{id}` returns `changes`, oldest first.
 **Watch columns.** Three nullable columns hold the label watch (`docs/specs/watch-a-label.md`). `planner.goal.watch`
 is JSON, `{"repos", "since", "stopped_at"}`. `planner.goal.intake_at` is when the goal's open intake started.
 `planner.issue_link.repo_reason` is why the planner chose the issue's repo. `store.set_watch`, `store.set_intake`
-and `store.set_link_repo_reason` save them. `store.watching_goals` lists open goals whose watch has no `stopped_at`,
+and `store.set_link_repo_reason` save them, and `store.place_link` gives an issue held for its repo the repo and
+the reason together. `store.watching_goals` lists open goals whose watch has no `stopped_at`,
 oldest `since` first. `planner.goal.watch` is set by the route below. `repo_reason` is set by the label watch below. `intake_at` is set by the intake below.
 
 **Watching a label.** `POST /v1/goals` takes `watch` (`{"repos": [...]}`) for a goal with a label
@@ -1206,31 +1209,47 @@ refuses an empty plan for any other goal. `POST /v1/goals/{id}/watch` with `{"on
 `goal_watch_set` (`goal_id`, `on`, `by`). `GET /v1/goals/{id}` serves `watch` with `last`, `{"at", "refs"}`: the
 planner's latest `issue_added` events, those within five minutes of the newest, or null when it took none in. The
 sweep never meets a goal that watches, and reads no label for a goal with `watch`: it takes in the issues added to
-it, as it does for issues added by key. Once the goal stops watching, it is met when its work ends, and one that
+it, as it does for issues added by key. An issue whose tracker cannot tell its repo works in the repo the planner
+picked for it, the one its link holds with `repo_reason` (`sweep._take_in_added`). The sweep holds an issue as
+`no_repo` only when it has neither. It once read each issue again and held every picked issue of a goal with two
+repos, which asked the owner what the watch had decided. Once the goal stops watching, it is met when its work ends, and one that
 stopped before any issue came is met once none of its tasks has work left.
 
 **The label watch** (`planner/label_watch.py`) is the one reader of a watching goal's label. The planner starts it
 with `passes.every("label watch", ...)` every `MH_LABEL_WATCH_SECONDS` (300; 0 turns it off; a bad value falls back
 to 300 and is logged as an error that names it, `fallback.py`). Each turn takes `store.watching_goals`, oldest
-watch first, and runs each goal as `Work.for_goal` in its own `passes.part`, so one goal's failure never stops the
-next. A paused goal is skipped. For a goal that is not paused it:
+watch first, and looks at each goal (`label_watch.look`) as `Work.for_goal` in its own `passes.part`, so one goal's
+failure never stops the next. The planner service also looks at one goal at once, behind the request
+(`passes.once("label watch of one goal", ...)`): when a watching goal is created, when its watch is turned on
+again, and when it resumes. `POST /v1/goals/{id}/sweep` (Check for new issues now) waits for a look of a watching
+goal before it sweeps, and its answer's `errors` start with what the look could not do. A goal is looked at by one
+look at a time (`Hooks.looking`): a second that starts while one runs does nothing. A paused goal is skipped. For
+a goal that is not paused a look:
 
 1. Reads the open issues with the label: `Tracker.list_labeled(label, repos)`, where `repos` is the watch's limit.
    Muxxy's own tracker reads its table. A read that still fails after the transport's retries goes into the goal's
-   sweep errors (`service.swept`), nobody is asked, and the next turn reads again. The Jira and GitHub adapters
-   answer with a `TrackerError` until a later change builds their reads.
+   sweep errors (`service.swept`), nobody is asked, and the next turn reads again.
 2. Routes each issue by `store.link`. No link, or a link to a goal that has ended, joins this goal. A link to
    another open goal stays there, so an issue with two watched labels goes to the goal that has watched longer. This
    goal's dropped link stays out and never goes through `store.add_refs`, which would clear the plan's decision.
    This goal's closed link goes back to open with no task and no plan decision (`store.reopen_link`), and the goal is
    swept, so planning runs again. When a plan keeps the issue, `sweep.new_task` finds the closed task that
-   `tasks.create` answers with and calls the Task API's `reopen` in place of making a task.
+   `tasks.create` answers with and calls the Task API's `reopen` in place of making a task. This goal's open link
+   held as `no_repo`, with no task, is placed again by step 3 when there is something new to go on: the issue now
+   names a repo, or its link has a `repo_reason` for a pick that was never used. `store.place_link` then saves the
+   repo and lifts the hold, and the goal is swept. A second pick that names no repo clears `repo_reason`, so no
+   model is asked about the issue again until its text names a repo.
 3. Gives it a repo. A GitHub issue stays in its own repo. An issue of Muxxy's own tracker stays in its own repo too, and is left alone when the owner cannot push there. Any other names its repo
    with a `Repo:` line or a `repo:<name>` label, checked against the repos the owner can push to
-   (`reach.offered`) and the watch's limit. One that names none goes to `repo_pick.pick`, with the issue's title and
-   text, and the reason is kept in `issue_link.repo_reason`. No pick, or a named repo the owner cannot push to,
-   joins the goal held as `no_repo`, with a reason that says which. An issue that is in or names a repo outside the
-   limit is left alone.
+   (`reach.offered`) and the watch's limit. One that names none goes to `repo_pick.place`, which asks one model
+   (job `write`, prompts `place-issue` and `place-issue-input`) for the one repo the issue's work is done in. The
+   model gets the issue's title and text, the repos the owner can push to within the limit, and where the owner's
+   earlier issues of the same tracker project did their work (`store.repos_of_earlier`): each repo with how many
+   of them became a task there and the titles of the latest. Earlier issues weigh more than a repo's name or
+   description, which alone sent issues to the wrong repo. The repo and its reason are kept on the link
+   (`issue_link.repo`, `issue_link.repo_reason`). No pick, or a named repo the owner cannot push to, joins the
+   goal held as `no_repo`, with a reason that says which. An issue that is in or names a repo outside the limit is
+   left alone.
 4. Adds it. A repo new to the goal joins its `repos` through `change_with` (a `goal_changed` event). The issue joins
    through `store.add_refs`, with an `issue_added` event from the planner, and the goal is swept at once.
 

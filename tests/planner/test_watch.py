@@ -2,6 +2,7 @@
 
 """A goal that watches a label (docs/specs/watch-a-label.md, part 1; planner/watch.py)."""
 
+import asyncio
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -16,6 +17,7 @@ from meta_harness.planner.service import create_app
 from meta_harness.run_service.paths import REPO_ROOT
 
 from .test_planner import OPERATOR, REPO, Events, FakeTasks, FakeTracker, _label, _no_title, _number, migrated, registry  # noqa: F401
+from .test_planner import look_ended, looks
 
 pytestmark = pytest.mark.db
 OTHER_REPO = "davecthomas/ai-api-unified"
@@ -65,8 +67,11 @@ def _watching(api, label: str, headers: dict = OPERATOR, watched: list[str] | No
 
 
 def _made(api, label: str, **fields) -> dict:
+    """A watching goal, once the look it starts with has ended."""
+    before = looks()
     made = _watching(api, label, **fields)
     assert made.status_code == 201, made.text
+    look_ended(before)
     return made.json()
 
 
@@ -188,13 +193,8 @@ def test_a_watching_goal_stays_active_while_it_watches_and_once_stopped_ends_wit
     monkeypatch.setattr(store, "plan_covers", lambda conn, goal_id, ref: True)
     label = _label()
     goal = _made(api, label, repos=[REPO])
-    unadded = tracker.add(REPO, _number(), labels=[label])
-    assert unadded not in _sweep(api, goal)["joined"], "the sweep reads no label: the watch adds its issues"
-    tracker.issues[unadded].state = "closed"
-
     ref = tracker.add(REPO, _number(), labels=[label])
-    assert api.post(f"/v1/goals/{goal['id']}/issues", json={"refs": [ref]}, headers=OPERATOR).status_code == 200
-    _sweep(api, goal)
+    assert ref in _sweep(api, goal)["joined"], "Check for new issues now reads the label first, by a look"
     [task] = [t for t in tasks.tasks.values() if t["external_ref"] == ref]
     tracker.issues[ref].state = "closed"
     task["status"] = "closed"
@@ -210,6 +210,19 @@ def test_a_watching_goal_stays_active_while_it_watches_and_once_stopped_ends_wit
     swept = _sweep(api, goal)
     assert swept["met"] is True and later not in swept["joined"], "met once its work ends; no later issue"
     assert not any(t["external_ref"] == later for t in tasks.tasks.values())
+
+
+def test_the_sweep_of_a_watching_goal_reads_no_label(api, parts):
+    _, tracker, _ = parts
+    label = _label()
+    goal = _made(api, label, repos=[REPO])
+    unadded = tracker.add(REPO, _number(), labels=[label])
+
+    async def sweep():
+        with work.Work.for_goal(goal).run():
+            return await api.app.state.label_watch.sweep_one(goal)
+
+    assert unadded not in asyncio.run(sweep()).joined, "the sweep reads no label: the watch adds its issues"
 
 
 def test_a_watch_stopped_before_any_issue_came_is_met_once_no_task_has_work_left(api, parts):

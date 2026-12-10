@@ -89,7 +89,7 @@ requests watched as often (follow_up_goalless).
 
 import asyncio
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from meta_harness import db, errors, goal_repos, outside
@@ -454,8 +454,10 @@ async def _take_in_added(
     result: SweepResult,
     sizer: sizing.Sizer | None = None,
 ):
-    """Take in the issues an operator added to the goal by ref, which its label did not list. One in a repo the
-    goal no longer names makes no task there."""
+    """Take in the issues an operator added to the goal by ref, or its label watch did, which its label did not
+    list. One in a repo the goal no longer names makes no task there. One whose tracker cannot tell its repo
+    works in the repo the planner picked for it (label_watch.py), which its link holds with the reason: the
+    watch placed it, and holding it again for its repo would ask the goal's owner what Muxxy already decided."""
     names = {name.lower() for name in goal["repos"]}
     for link in await asyncio.to_thread(_links, goal["id"]):
         # A refused issue is read again each sweep: it may have been given its acceptance checks since.
@@ -468,6 +470,8 @@ async def _take_in_added(
         except (TrackerError, ValueError) as err:
             result.errors.append(f"{link['ref']}: {err}")
             continue
+        if not issue.repo and link.get("repo_reason"):
+            issue = replace(issue, repo=link["repo"])
         seen.add(issue.ref)
         if issue.state == "open":
             await _take_in(goal, issue, tracker, tasks, events, result, sizer)
