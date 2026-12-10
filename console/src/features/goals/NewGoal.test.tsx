@@ -956,6 +956,7 @@ test("New goal offers Watch a label, saves with Repositories empty, and sends wa
     label: "bug",
     repos: [],
     watch: { repos: [] },
+    modality: "fix",
     max_usd: "50",
     start: true,
   });

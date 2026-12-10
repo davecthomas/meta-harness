@@ -614,7 +614,7 @@ export function NewGoal() {
         ...(planOnly ? { plan_only: true } : {}),
         ...(source === "spec" && spec ? { spec } : {}),
         // Where its issues come from: issues that exist, which its plan decides on, or its plan's own.
-        modality: source === "issues" && !untracked ? "fix" : "feature",
+        modality: (source === "issues" && !untracked) || watching ? "fix" : "feature",
       }));
       // What happened to an issue another goal had, said once the goal page opens.
       sayEach(goal.said);
