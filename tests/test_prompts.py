@@ -125,6 +125,10 @@ def _named_in_code() -> set[str]:
     }
 
 
+# Prompts the release before still renders while a deploy restarts the services. A later pull request deletes them.
+FOR_THE_RELEASE_BEFORE = {"place-issue", "place-issue-input"}
+
+
 def test_every_prompt_in_the_folder_is_one_the_code_uses():
     used = {
         activities.REPO_TEMPLATE,
@@ -141,6 +145,7 @@ def test_every_prompt_in_the_folder_is_one_the_code_uses():
         *split_rule.PROMPTS,
         *issue_text.PROMPTS,
         *_named_in_code(),
+        *FOR_THE_RELEASE_BEFORE,
     }
 
     assert set(prompts.names()) == used, "a prompt no code reads is deleted: git keeps its history"
