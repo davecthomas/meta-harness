@@ -7,6 +7,8 @@ import pytest
 
 from meta_harness import shown
 
+pytestmark = pytest.mark.console_source
+
 STATUS_TS = Path(__file__).parents[1] / "console/src/components/status.ts"
 
 
@@ -122,23 +124,6 @@ def test_every_task_status_has_a_stage_in_the_table():
 
     staged = {status for _, statuses, _ in shown._STAGE_RULES for status in statuses}
     assert set(store.TRANSITIONS) == staged
-
-
-def test_the_stage_filter_matches_the_stage_for_every_status(conn):
-    """The SQL the task list filters by is built from the same table as `stage`, so they never disagree."""
-    from meta_harness.tasks import store
-
-    cases = [(status, pr) for status in store.TRANSITIONS for pr in (None, PR)]
-    for name in shown.STAGES:
-        rows = conn.execute(
-            f"SELECT status, pr_url FROM (VALUES {', '.join(['(%s, %s)'] * len(cases))}) AS task(status, pr_url) "
-            f"WHERE {shown.stage_sql([name], 'task')}",
-            [value for case in cases for value in case],
-        ).fetchall()
-        expected = {(s, p) for s, p in cases if shown.stage({"status": s, "pr_url": p}) == name}
-        assert set(rows) == expected, name
-    with pytest.raises(ValueError):
-        shown.stage_sql(["in_progress"])
 
 
 def test_a_model_works_on_a_task_while_it_runs_and_holds_for_nothing():

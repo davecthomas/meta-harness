@@ -829,72 +829,21 @@ def _hold(task_id):
         return holds.get(conn, task_id)
 
 
-def _scheduled(tasks, goals, hour, max_running=2, system_running=1):
-    """An admission with the shipped System health schedule, at this hour of a day in Chicago."""
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
-
-    from meta_harness.health import schedule
-
-    started = []
-
-    async def start(task_id):
-        started.append(task_id)
-        tasks.tasks[task_id]["status"] = "running"
-
-    at = datetime(2026, 12, 7, hour, 30, tzinfo=ZoneInfo("America/Chicago"))
-    admission = Admission(
-        tasks, goals, Events(), start, max_running, system_running, schedule=lambda: schedule.SHIPPED, clock=lambda: at
-    )
-    return admission, started
-
-
-async def test_in_work_hours_a_system_task_keeps_to_its_own_slots_and_says_when_it_may_take_more(repo):
+async def test_a_system_task_never_takes_a_free_user_slot_and_its_goals_limit_always_holds(repo):
+    """Fix goals once borrowed free user slots at night and had their own limit lifted after midnight. Their tasks
+    run only in the slots kept for them now, at every hour."""
     tasks, goals = Tasks(), _lanes()
-    systems = [tasks.add(f"{repo}-s{n}", goal_id="g-sys") for n in range(2)]
-    admission, started = _scheduled(tasks, goals, hour=14)
+    systems = [tasks.add(f"{repo}-s{n}", goal_id="g-sys") for n in range(3)]
+    admission, started = _admission(tasks, goals, max_running=2, system_running=1)
     result = await admission.pass_once()
-    assert started == systems[:1]
+    assert started == systems[:1], "both user slots stay free"
     assert result.held[systems[1]] == (
-        "1 system task is running, the most kept for system health. From 7 PM Chicago time it may also take a "
-        "slot users' tasks leave free. This one starts when one ends"
+        "1 system task is running, the most kept for system health. This one starts when one ends"
     )
 
-
-async def test_in_off_hours_a_system_task_takes_a_slot_users_leave_free_after_every_waiting_user_task(repo):
-    tasks, goals = Tasks(), _lanes()
-    systems = [tasks.add(f"{repo}-s{n}", goal_id="g-sys") for n in range(4)]
-    user = tasks.add(f"{repo}-u", goal_id="g-user")
-    admission, started = _scheduled(tasks, goals, hour=21)
-    result = await admission.pass_once()
-    # Its own slot, then the user's task, then the one user slot left: the user's task is never crowded out.
-    assert started == [systems[0], user, systems[1]]
-    assert result.held[systems[2]] == (
-        "2 system tasks are running, the most kept for system health, and users' tasks hold every other slot. "
-        "Until 5 AM Chicago time it may take any slot they leave free. This one starts when one ends"
-    )
-    # A user's task that arrives waits only for a slot, which a borrowed one counts against.
-    late = tasks.add(f"{repo}-u2", goal_id="g-user")
-    held = (await admission.pass_once()).held[late]
-    assert held == "3 tasks are running, every task slot Muxxy has. This one starts when one ends"
-    tasks.tasks[systems[1]]["status"] = "ready"
-    assert (await admission.pass_once()).started == [late], "the freed slot goes to the user's task first"
-
-
-async def test_in_the_quiet_window_with_no_user_task_running_a_fix_goals_own_limit_is_lifted(repo):
     tasks, goals = Tasks(), _lanes()
     goals.goals["g-sys"]["max_parallel"] = 1
-    systems = [tasks.add(f"{repo}-s{n}", goal_id="g-sys") for n in range(3)]
-    evening, started = _scheduled(tasks, goals, hour=21)
-    assert (await evening.pass_once()).started == systems[:1], "outside the quiet window the goal's limit holds"
-    night, started = _scheduled(tasks, goals, hour=1)
-    night._running_goal = evening._running_goal
-    assert (await night.pass_once()).started == systems[1:], "every slot Muxxy has: 2 users' and 1 kept"
-
-
-async def test_with_no_slots_kept_for_system_health_off_hours_give_it_none(repo):
-    tasks, goals = Tasks(), _lanes()
-    system = tasks.add(f"{repo}-s", goal_id="g-sys")
-    admission, started = _scheduled(tasks, goals, hour=21, system_running=0)
-    result = await admission.pass_once()
-    assert started == [] and "system_parallel is 0" in result.held[system]
+    systems = [tasks.add(f"{repo}-g{n}", goal_id="g-sys") for n in range(2)]
+    admission, started = _admission(tasks, goals, max_running=2, system_running=3)
+    await admission.pass_once()
+    assert started == systems[:1], "no user's task runs, and the goal's own limit still holds"

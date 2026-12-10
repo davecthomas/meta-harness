@@ -696,38 +696,18 @@ def test_a_task_held_for_budget_whose_pull_request_a_person_merged_has_its_wait_
     assert decide(still_open).action == "raise_limit"
 
 
-def test_muxxys_own_merge_of_a_system_health_fix_waits_for_off_hours_and_a_persons_does_not():
-    """VL-15239: a merge to main deploys itself, so Muxxy merges a fix only in the schedule's off hours.
-    VL-15336: the wait hid a conflict, and refused the Merge the task's own words asked for."""
-    opens = "7 PM Chicago time"
-    held = decide(_ready("clean", merge_opens=opens))
-    assert (held.owner, held.situation, held.action, held.kind) == (
-        "supervisor",
-        "merge_off_hours",
-        "wait",
-        "merge_off_hours",
-    )
-    assert held.reason.endswith("which begin at 7 PM Chicago time") and held.facts["opens"] == opens
-    # A person may merge it now: the wait offers the move and asks for nothing.
-    assert held.moves == ("merge",) and not held.ask
-    # A conflict is said while the merge waits, with the move that resolves it.
-    conflict = decide(_ready("conflict", merge_opens=opens))
-    assert (conflict.situation, conflict.action, conflict.kind) == (
-        "merge_off_hours",
-        "wait",
-        "merge_off_hours_conflict",
-    )
-    assert conflict.moves == ("resolve_and_merge",) and "conflicts with the default branch" in conflict.reason
-    # Failed checks are fixed at any hour: a fix run deploys nothing.
-    assert decide(_ready("checks_failed", merge_opens=opens)).action == "review"
-    # A goal that leaves merging to a person asks for the merge, as any goal's does: theirs is not held.
-    for autonomy in ("ask", "standard"):
-        asks = decide(_with(_ready("clean", merge_opens=opens, autonomy=autonomy), auto_merge=False))
-        assert (asks.owner, asks.situation, asks.moves) == ("operator", "ready", ("merge",))
-    # In off hours it merges as any goal's does.
+def test_muxxy_merges_a_clean_ready_task_at_once_and_says_a_conflict_with_the_move_that_resolves_it():
+    """VL-15239 held a System health fix's merge for off hours, and the fix met a merge conflict there. Muxxy
+    merges a clean one as soon as it is ready, as any goal's, and resolves a conflict at once."""
     assert decide(_ready("clean")).action == "merge"
-    # What a person must decide is still theirs: off hours hold a merge, not a question.
-    assert decide(_ready("clean", merge_opens=opens, unreviewed=True)).owner == "operator"
+    assert decide(_ready("conflict")).action != "wait"
+    assert decide(_ready("checks_failed")).action == "review"
+    # A goal that leaves merging to a person asks for the merge.
+    for autonomy in ("ask", "standard"):
+        asks = decide(_with(_ready("clean", autonomy=autonomy), auto_merge=False))
+        assert (asks.owner, asks.situation, asks.moves) == ("operator", "ready", ("merge",))
+    # What a person must decide is still theirs.
+    assert decide(_ready("clean", unreviewed=True)).owner == "operator"
 
 
 def test_a_ready_task_a_person_merges_says_how_its_pull_request_stands_now():

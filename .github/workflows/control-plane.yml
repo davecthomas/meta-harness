@@ -192,11 +192,12 @@ jobs:
       # The contrast and target size tests fail until the light theme's primary blue changes in theme.ts (the
       # accessibility spec's contrast item). Skip them here, and drop the --grep-invert when that lands.
       - run: npm run test:browser -- --grep-invert "color contrast"
-      # A console-only change skips the control plane's tests, and some of them read the console's source: the
-      # slop scan of every string a person sees (tests/outbound/test_fixed_strings.py), the rule that no page
-      # decides from a record's raw fields (tests/planner/test_needs.py) and the product's name
-      # (tests/outbound/test_product_name.py). They run here instead. Without the second, two console-only pull
-      # requests merged with a decision of their own, and main's checks failed after each.
+      # A console-only change skips the control plane's tests. Some of them read the console's source: the slop
+      # scan of every string a person sees, the rule that no page decides from a record's raw fields, the
+      # product's name and more. Each such file has the console_source mark (tests/test_console_source_mark.py
+      # fails one without it). They all run here instead, with no database. A skip fails the step, as in the
+      # control plane's job. On Dec 10 every test in test_needs.py skipped here for want of Postgres, and two
+      # console-only pull requests merged what it forbids.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: needs.scope.outputs.scope == 'console'
         with:
@@ -205,6 +206,10 @@ jobs:
         if: needs.scope.outputs.scope == 'console'
         working-directory: .
         run: |
+          set -o pipefail
           uv sync --locked
-          uv run pytest -q tests/outbound/test_fixed_strings.py -k console_shows
-          uv run pytest -q -m "not db" tests/planner/test_needs.py tests/outbound/test_product_name.py
+          uv run pytest -q -rs -n auto -m console_source tests | tee pytest.out
+          if grep "SKIPPED" pytest.out; then
+            echo "::error::A test that reads the console's source skipped. It must run here, with no database: move what needs Postgres to a file without the console_source mark."
+            exit 1
+          fi

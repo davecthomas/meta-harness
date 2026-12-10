@@ -120,8 +120,6 @@ export interface HealthProblem {
   fix_label?: string;
   // Why Fix it is off on a card that would offer it, with what to turn on; null when it is on or not offered.
   fix_off: string | null;
-  // When the fix its goal is working on may merge (7 PM Chicago time): fixes merge in off hours. Empty in them.
-  merges_at?: string;
   // The issue it is filed as, once it is.
   // closed_as: how the tracker closed it ("done" or "wont_do"), empty while open. missing: the tracker no longer
   // has it, so the row offers File issue again.

@@ -3,15 +3,17 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Button, Center, Grid, Group, Loader, Paper, Stack, Text, ThemeIcon, Title, UnstyledButton } from "@mantine/core";
 import { IconArrowLeft, IconArrowRight, IconCheck } from "@tabler/icons-react";
 import { api, type UserSettings } from "../../api";
-import { errorText, ReadFailed } from "../../components/ReadFailed";
-import { ErrorAlert, usePageTitle } from "../../components/ui";
+import { ReadFailed } from "../../components/ReadFailed";
+import { usePageTitle } from "../../components/ui";
+import { Failed } from "../../components/Failed";
+import { Refreshing } from "../../components/Refreshing";
 import { ConnectButton } from "../github/GitHubConnect";
 import { RepoPick } from "../goals/RepoPick";
 import { ModelKeysSection } from "../keys/ModelKeys";
 import { AccountChoice, TrackerChoice } from "../settings/TrackerDefaults";
 import { finishLater, useSetup, type Place, type Setup as Found, type SetupStep, type StepKey } from "./state";
-import { notMoved } from "../../client";
-import { notMovedSend } from "../../action";
+import { fresh, readNow, useData } from "../../data";
+import { NotSent, useAction, type Run } from "../../action";
 
 // What a goal can start from, each with the New goal address that has it chosen.
 export const STARTS = [
@@ -60,46 +62,35 @@ function KeyStep({ found, onChanged }: { found: Found; onChanged: () => void }) 
 }
 
 // The repositories, and the Jira project and account, a new goal starts with. Each change saves at once.
-function WorkspaceStep({ found, place, onChanged }: { found: Found; place: Place | null; onChanged: () => Promise<void> }) {
-  const [offered, setOffered] = useState<string[] | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+function WorkspaceStep({ found, place }: { found: Found; place: Place | null }) {
+  const reachable = useData(api.goalRepos());
+  const offered = reachable.data?.map((repo) => repo.name) ?? (reachable.error ? [] : null);
+  const failed = reachable.data ? null : reachable.error;
   const planner = found.settings.planner;
-  const [repos, setRepos] = useState(planner.repos);
-  useEffect(() => {
-    notMoved(api.goalRepos()).then((all) => setOffered(all.map((repo) => repo.name)), (err) => {
-      setOffered([]);
-      setFailed(errorText(err));
-    });
-  }, []);
+  // The repositories just picked, shown while their save is out.
+  const [picking, setPicking] = useState<string[] | null>(null);
+  const picks = useAction();
 
-  // From the settings as they are now, so nothing saved elsewhere meanwhile is put back. Null when it saved.
-  async function save(change: (planner: UserSettings["planner"]) => UserSettings["planner"]): Promise<string | null> {
+  // From the settings as they are now, so nothing saved elsewhere meanwhile is put back.
+  async function save(change: (planner: UserSettings["planner"]) => UserSettings["planner"], run: Run): Promise<void> {
+    let now: UserSettings;
     try {
-      const now = await notMoved(api.settings());
-      await notMovedSend(api.saveSettings({ ...now, planner: change(now.planner) }));
-      await onChanged();
-      return null;
-    } catch (err) {
-      return errorText(err);
+      now = await fresh(api.settings());
+    } catch {
+      throw new NotSent("Muxxy could not read your settings, so it saved nothing. Try again.", "");
     }
+    await run(api.saveSettings({ ...now, planner: change(now.planner) }));
   }
   const saveRepos = (next: string[]) => {
-    const before = repos;
-    setRepos(next);
-    setError(null);
-    void save((now) => ({ ...now, repos: next })).then((refused) => {
-      if (!refused) return;
-      setRepos(before);
-      setError(`${refused}. Choose the repositories again.`);
-    });
+    setPicking(next);
+    void picks.act((run) => save((now) => ({ ...now, repos: next }), run)).finally(() => setPicking(null));
   };
-  const saveTracker = (name: string) => (value: string | null) =>
+  const saveTracker = (name: string) => (value: string | null, run: Run) =>
     save((now) => {
       const all = now.tracker_settings ?? {};
       const { [name]: _old, ...rest } = all[place!.scheme] ?? {};
       return { ...now, tracker_settings: { ...all, [place!.scheme]: value ? { ...rest, [name]: value } : rest } };
-    });
+    }, run);
   const mine = place ? planner.tracker_settings?.[place.scheme] : undefined;
 
   return (
@@ -107,8 +98,14 @@ function WorkspaceStep({ found, place, onChanged }: { found: Found; place: Place
       <Heading>Choose where you work</Heading>
       <Text mb="md">New goals start with these. You can change them for each goal.</Text>
       <Stack gap="lg">
-        {failed ? <ReadFailed what="your repositories" error={failed} /> : <RepoPick offered={offered} value={repos} onChange={saveRepos} label="Repositories" />}
-        <ErrorAlert error={error} />
+        {failed ? (
+          <ReadFailed what="your repositories" error={failed} />
+        ) : (
+          <Stack gap={4}>
+            <RepoPick offered={offered} value={picking ?? planner.repos} onChange={saveRepos} label="Repositories" disabled={picks.busy} />
+            {picks.failed && <Failed failure={picks.failed} />}
+          </Stack>
+        )}
         {place && (
           <>
             <div>
@@ -168,7 +165,7 @@ export function SetupPage() {
   usePageTitle("Set up Muxxy");
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const { setup, error, reload } = useSetup();
+  const { setup, error, refreshing } = useSetup();
   // The step it opened at, kept while it is done: finishing a step shows it done, and Continue goes on.
   const [first, setFirst] = useState<StepKey | null>(null);
   useEffect(() => {
@@ -182,17 +179,20 @@ export function SetupPage() {
   const open = steps.find((step) => step.key === asked)?.key ?? (asked === "1" ? steps[0].key : first);
   const at = steps.findIndex((step) => step.key === open);
   const go = (step: StepKey) => setParams({ step });
-  const changed = () => reload();
   const panels: Record<StepKey, () => ReactNode> = {
     github: () => <GitHubStep found={setup} />,
-    key: () => <KeyStep found={setup} onChanged={() => void changed()} />,
-    workspace: () => <WorkspaceStep found={setup} place={setup.place} onChanged={changed} />,
+    // The keys section saves by itself: the step reads the keys again to show whether it is done.
+    key: () => <KeyStep found={setup} onChanged={() => void readNow(api.modelKeys())} />,
+    workspace: () => <WorkspaceStep found={setup} place={setup.place} />,
     goal: () => <GoalStep />,
   };
   return (
     <div data-testid="setup">
       <Group justify="space-between" mb="xl">
-        <Title order={1}>Set up Muxxy</Title>
+        <Group gap="sm">
+          <Title order={1}>Set up Muxxy</Title>
+          <Refreshing on={refreshing} />
+        </Group>
         <Button
           variant="default"
           onClick={() => {

@@ -4,7 +4,7 @@ import { KINDS, read, retries, type Read, type Rows } from "./client";
 import { Refreshing, REFRESHING_AFTER_MS } from "./components/Refreshing";
 import { MantineProvider } from "@mantine/core";
 import { theme } from "./theme";
-import { changed, DOWN_MS, forget, LATE_AFTER_MS, put, putRow, READ_AGAIN_MS, readNow, rowsAre, streamIs, useData, useLate, useReread } from "./data";
+import { changed, DOWN_MS, forget, fresh, LATE_AFTER_MS, put, putRow, READ_AGAIN_MS, readNow, rowsAre, streamIs, useData, useLate, useReread } from "./data";
 
 // What the service answers at each path, and every path asked for, in order.
 const answers = new Map<string, () => unknown>();
@@ -146,6 +146,23 @@ test("changes heard in the same turn as a read make no second read", async () =>
   await waitFor(() => expect(text("a")).toBe('"s"'));
   await act(() => Promise.all([changed({ kinds: ["config"] }), changed({ kinds: ["config"] }), readNow(SETTINGS)]));
   expect(times("/settings")).toBe(2);
+});
+
+test("fresh reads again and gives the answer, and a read that fails rejects with why", async () => {
+  let answer: unknown = "old";
+  answers.set("/settings", () => answer);
+  render(<Shows name="a" of={SETTINGS} />);
+  await waitFor(() => expect(text("a")).toBe('"old"'));
+  answer = "new";
+  let got: string | undefined;
+  await act(async () => {
+    got = await fresh(SETTINGS);
+  });
+  expect(got).toBe("new");
+  expect(text("a")).toBe('"new"');
+  answer = refuse("The settings could not be read. Try again.");
+  await act(() => expect(fresh(SETTINGS)).rejects.toThrow("The settings could not be read. Try again."));
+  expect(text("a")).toBe('"new" (The settings could not be read. Try again.)');
 });
 
 test("a read that fails keeps what was shown and gives the reason", async () => {
@@ -518,14 +535,6 @@ const NOT_MOVED = [
   "features/goals/SpecField.tsx",
   "features/goals/StartAfter.tsx",
   "features/goals/budget.tsx",
-  "features/overview/GettingStarted.tsx",
-  "features/overview/Overview.tsx",
-  "features/overview/WorkReport.tsx",
-  "features/settings/RepoSettings.tsx",
-  "features/settings/SettingsPage.tsx",
-  "features/settings/TrackerDefaults.tsx",
-  "features/setup/Setup.tsx",
-  "features/setup/state.ts",
   "features/tasks/Attempts.tsx",
   "features/tasks/BudgetHold.tsx",
   "features/tasks/Changes.tsx",
@@ -546,9 +555,6 @@ test("no new file runs a read outside the store", () => {
 // The files that still run a send themselves, with a busy flag of their own. The list only shrinks: a control
 // that moves runs its send through useAction (action.ts), or is ActionButton, ConfirmButton or InlineField.
 const SENDS_NOT_MOVED = [
-  "features/overview/WorkReport.tsx",
-  "features/settings/SettingsPage.tsx",
-  "features/setup/Setup.tsx",
   "features/tasks/Attempts.tsx",
   "features/tasks/BudgetHold.tsx",
   "features/tasks/Changes.tsx",
@@ -592,8 +598,6 @@ const OLD_SIGNALS = [
   "features/goals/needActions.tsx",
   "features/goals/tabs/PlanTab.tsx",
   "features/goals/tabs/WorkTab.tsx",
-  "features/overview/Overview.tsx",
-  "features/overview/WorkReport.tsx",
   "features/tasks/TaskPage.tsx",
   "features/tasks/TasksPage.tsx",
 ];
@@ -609,7 +613,6 @@ const OWN_PACE = [
   "features/goals/GoalPage.tsx",
   "features/goals/GoalPlan.tsx",
   "features/goals/PlannerUpdates.tsx",
-  "features/overview/WorkReport.tsx",
   "features/tasks/budgetAnswer.ts",
 ];
 

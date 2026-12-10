@@ -2189,8 +2189,8 @@ class RunTask:
         # next, and no commit, model or profile. GitHub's own refusal goes to the log only.
         said, pr = _review_said(clean), _pull_named(loop.published.pr_url)
         if not auto:
-            # A goal that merges by itself and waits for off hours says so: its merge is Muxxy's, and the run
-            # asks nobody to press Merge. Behind a patch: a workflow from before it says the goal leaves it to you.
+            # goal_merge_opens answers "" since System health fixes stopped waiting for off hours, so this branch
+            # never says ready_off_hours now. The call stays behind its patch so workflows from before replay.
             opens = ""
             if loop.request.goal_id and workflow.patched("merge-off-hours-said"):
                 opens = await self._activity(

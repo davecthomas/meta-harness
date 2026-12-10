@@ -1,4 +1,4 @@
-import { read, send } from "../../client";
+import { read, send, shows } from "../../client";
 
 // The signed-in user's own settings, from GET /v1/me/settings.
 export interface UserSettings {
@@ -35,8 +35,11 @@ export interface SettingDefaults {
 }
 
 // The settings feature's calls; src/api.ts spreads them into `api`.
+const settings = () => read<UserSettings>("/v1/me/settings", { on: ["account"] });
+
 export const settingsApi = {
-  settings: () => read<UserSettings>("/v1/me/settings", { on: ["account"] }),
+  settings,
   settingDefaults: () => read<SettingDefaults>("/v1/me/defaults", { on: ["account", "config"] }),
-  saveSettings: (settings: UserSettings) => send<UserSettings>("/v1/me/settings", { method: "PUT", body: JSON.stringify(settings) }, { changes: [{ kinds: ["account"] }] }),
+  // The answer is the settings as stored: every part showing them shows it at once, with no read to confirm it.
+  saveSettings: (next: UserSettings) => send<UserSettings>("/v1/me/settings", { method: "PUT", body: JSON.stringify(next) }, { shows: shows(settings(), (stored: UserSettings) => stored) }),
 };

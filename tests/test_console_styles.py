@@ -8,6 +8,10 @@ fails a variant that has none.
 import re
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.console_source
+
 CSS = (Path(__file__).resolve().parents[1] / "console" / "src" / "styles.css").read_text(encoding="utf-8")
 
 

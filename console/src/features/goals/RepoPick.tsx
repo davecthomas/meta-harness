@@ -17,6 +17,7 @@ export function RepoPick({
   description,
   required = false,
   placeholder,
+  disabled = false,
 }: {
   offered: string[] | null;
   value: string[];
@@ -26,6 +27,8 @@ export function RepoPick({
   required?: boolean;
   // Says what an empty choice means. A field with one is a searchable list, whatever the count.
   placeholder?: string;
+  // While a pick is being saved: no second pick until the first shows.
+  disabled?: boolean;
 }) {
   const names = [...new Set([...(offered ?? []), ...value])];
   // Reading the repos can take a few seconds the first time: the field says so, where it will be.
@@ -54,7 +57,7 @@ export function RepoPick({
     return (
       <Checkbox.Group label={label} aria-label={label ?? "Repos"} description={description} withAsterisk={required} value={value} onChange={onChange}>
         <Stack gap="xs" mt={label ? "xs" : 0}>
-          {names.map((name) => <Checkbox key={name} value={name} label={name} styles={{ label: mono }} />)}
+          {names.map((name) => <Checkbox key={name} value={name} label={name} disabled={disabled} styles={{ label: mono }} />)}
         </Stack>
       </Checkbox.Group>
     );
@@ -68,6 +71,7 @@ export function RepoPick({
       data={names}
       value={value}
       onChange={onChange}
+      disabled={disabled}
       searchable
       clearable
       // Enter picks the closest match, so a typed name is taken without reaching for the mouse.
