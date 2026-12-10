@@ -57,7 +57,9 @@ def test_a_goal_read_alone_reads_its_own_open_tasks_and_the_list_reads_them_once
     every_task = cost_facts.every_task
 
     def counted(tasks, goal_id=None, statuses=None):
-        asked.append(goal_id)
+        # The goal costs' own read of every task (no statuses) is not a read of the open tasks.
+        if statuses is not None:
+            asked.append(goal_id)
         return every_task(tasks, goal_id, statuses)
 
     monkeypatch.setattr(cost_facts, "every_task", counted)
