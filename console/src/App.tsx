@@ -17,7 +17,6 @@ import {
   Loader,
   Menu,
   NavLink,
-  Popover,
   ScrollArea,
   Text,
   Tooltip,
@@ -50,11 +49,11 @@ import { RouteFocus } from "./components/RouteFocus";
 import lockup from "./brand/muxxy-lockup.svg";
 import symbol from "./brand/muxxy-symbol.svg";
 import { LOGO_HEIGHT } from "./brand/sizes";
-import { useAction } from "./action";
-import { useData } from "./data";
+import { NotSent, type Run } from "./action";
+import { readNow, shown, useData } from "./data";
+import { ActionIconButton } from "./components/ActionIconButton";
 import { ActionButton } from "./components/ActionButton";
 import { ActionMenu } from "./components/ActionMenu";
-import { Failed } from "./components/Failed";
 
 // The navigation's entries, from the features, in order; admin entries only for an admin. The Admin section's
 // entries go in one menu at the bottom of the pane.
@@ -355,29 +354,32 @@ function NoSuchPage() {
 }
 
 // The theme, changed here or under Settings, Appearance: both keep it in the person's settings, so it is the
-// same on the next visit and on another machine. The theme changes at the press; a save that fails says so
-// beside the button, and the theme stays changed for this visit only.
+// same on the next visit and on another machine. The theme changes at the press. The press stays busy until
+// the settings are read and the theme is saved on them; a save that fails says so beside the button, and the
+// theme stays changed for this visit only.
 function ColorSchemeToggle() {
   const { setColorScheme } = useMantineColorScheme();
   const dark = useComputedColorScheme("light", { getInitialValueInEffect: true }) === "dark";
-  const settings = useData(api.settings());
-  const action = useAction();
-  function choose(next: "light" | "dark") {
+  // Shown so the store holds the settings before a press, and keeps them current.
+  useData(api.settings());
+  async function choose(next: "light" | "dark", run: Run) {
     setColorScheme(next);
-    const now = settings.data;
-    if (now) void action.act((run) => run(api.saveSettings({ ...now, appearance: next })));
+    if (shown(api.settings()) === null) await readNow(api.settings());
+    const now = shown(api.settings());
+    if (!now) throw new NotSent("Muxxy could not read your settings, so it did not save the theme.", "The theme stays until you reload the page.");
+    await run(api.saveSettings({ ...now, appearance: next }));
   }
   return (
-    <Popover opened={action.failed !== null} onChange={(open) => open || action.clear()} position="bottom-end" withArrow width={280}>
-      <Popover.Target>
-        <Tooltip label={dark ? "Light theme" : "Dark theme"}>
-          <ActionIcon variant="default" size="lg" className="header-touch" loading={action.busy} aria-busy={action.busy || undefined} onClick={() => choose(dark ? "light" : "dark")} aria-label="Toggle theme">
-            {dark ? <IconSun size={18} stroke={1.6} /> : <IconMoon size={18} stroke={1.6} />}
-          </ActionIcon>
-        </Tooltip>
-      </Popover.Target>
-      <Popover.Dropdown>{action.failed && <Failed failure={action.failed} />}</Popover.Dropdown>
-    </Popover>
+    <ActionIconButton
+      variant="default"
+      size="lg"
+      className="header-touch"
+      label={dark ? "Light theme" : "Dark theme"}
+      aria-label="Toggle theme"
+      run={(run) => choose(dark ? "light" : "dark", run)}
+    >
+      {dark ? <IconSun size={18} stroke={1.6} /> : <IconMoon size={18} stroke={1.6} />}
+    </ActionIconButton>
   );
 }
 

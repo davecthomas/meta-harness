@@ -502,3 +502,51 @@ test("an account that is refused signs out by a button that is busy in the same 
   expect((await screen.findByTestId("action-failed")).textContent).toContain("the edge did not end the session");
   expect(screen.getByRole("button", { name: "Sign out and use another account" }).hasAttribute("disabled")).toBe(false);
 });
+
+test("a theme press before the settings are read stays busy until they are read and the theme is saved on them", async () => {
+  const settings = held();
+  const saved: unknown[] = [];
+  let reads = 0;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url === "/v1/me") return respond({ identity: "operator@example.com" });
+    if (url === "/v1/me/settings" && init?.method === "PUT") {
+      saved.push(JSON.parse(String(init.body)));
+      return respond(JSON.parse(String(init.body)));
+    }
+    if (url === "/v1/me/settings") return reads++ === 0 ? settings.promise : respond({ appearance: "system", planner: { repos: ["acme/web"] } });
+    if (url.startsWith("/v1/goals")) return respond({ goals: [], total: 0 });
+    return respond({ detail: "not stubbed" }, 404);
+  });
+  renderAt("/goals");
+  await screen.findByRole("heading", { name: "Goals" });
+
+  const next = document.documentElement.getAttribute("data-mantine-color-scheme") === "dark" ? "light" : "dark";
+  fireEvent.click(screen.getByRole("button", { name: "Toggle theme" }));
+  expect(screen.getByRole("button", { name: "Toggle theme" }).getAttribute("aria-busy")).toBe("true");
+  expect(saved).toEqual([]);
+
+  await act(async () => settings.give({ appearance: "system", planner: { repos: ["acme/web"] } }));
+  await vi.waitFor(() => expect(saved).toEqual([{ appearance: next, planner: { repos: ["acme/web"] } }]));
+  await vi.waitFor(() => expect(screen.getByRole("button", { name: "Toggle theme" }).getAttribute("aria-busy")).toBeNull());
+});
+
+test("a theme press whose settings cannot be read says beside it that the theme was not saved", async () => {
+  const saved: unknown[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url === "/v1/me") return respond({ identity: "operator@example.com" });
+    if (url === "/v1/me/settings" && init?.method === "PUT") {
+      saved.push(init.body);
+      return respond({});
+    }
+    if (url === "/v1/me/settings") return respond({ detail: "the settings are not there" }, 404);
+    if (url.startsWith("/v1/goals")) return respond({ goals: [], total: 0 });
+    return respond({ detail: "not stubbed" }, 404);
+  });
+  renderAt("/goals");
+  await screen.findByRole("heading", { name: "Goals" });
+
+  fireEvent.click(screen.getByRole("button", { name: "Toggle theme" }));
+  expect(screen.getByRole("button", { name: "Toggle theme" }).getAttribute("aria-busy")).toBe("true");
+  expect((await screen.findByTestId("action-failed")).textContent).toContain("Muxxy could not read your settings, so it did not save the theme.");
+  expect(saved).toEqual([]);
+});

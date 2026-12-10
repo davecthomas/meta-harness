@@ -1,12 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { StateLabel } from "../../components/StateLabel";
-import { Alert, Anchor, Group, Loader, MultiSelect, Paper, Stack, Text, Title } from "@mantine/core";
+import { Alert, Anchor, Group, Loader, Paper, Stack, Text, Title } from "@mantine/core";
 import { IconBrandGithub } from "@tabler/icons-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../../api";
 import { ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
 import { ActionButton } from "../../components/ActionButton";
-import { Failed } from "../../components/Failed";
+import { ActionMultiSelect } from "../../components/ActionMultiSelect";
 import { Refreshing } from "../../components/Refreshing";
 import { Details } from "../../components/Said";
 import { useAction, type Run } from "../../action";
@@ -14,9 +14,6 @@ import { useData } from "../../data";
 
 // Where the operator was when they pressed Connect, kept across the trip to GitHub and back.
 const RETURN_TO = "mh:github-return-to";
-
-// How long "Saved" shows after a change.
-const SAVED_MS = 2500;
 
 // What to do about a read that failed. The store reads it again on its own after a while.
 const RELOAD = <Text size="xs">Reload the page to try again.</Text>;
@@ -92,18 +89,6 @@ export function GitHubSection() {
 // Each change saves at once, and the connection's read shows what was saved.
 function Owners({ chosen }: { chosen: string[] }) {
   const { data: reach, error, loading } = useData(api.githubReachable());
-  const action = useAction();
-  // Says "Saved" for a moment after a change is taken: nothing else on the page shows it went through.
-  const [saved, setSaved] = useState(false);
-  useEffect(() => {
-    if (!saved) return;
-    const timer = setTimeout(() => setSaved(false), SAVED_MS);
-    return () => clearTimeout(timer);
-  }, [saved]);
-  const save = async (owners: string[]) => {
-    setSaved(false);
-    if (await action.act((run) => run(api.githubChooseOwners(owners)))) setSaved(true);
-  };
   const all = reach?.owners ?? [];
   // While the accounts are read, the field shows what is saved and waits; an error leaves it usable.
   const used = all.filter((o) => chosen.length === 0 || chosen.includes(o.name)).reduce((sum, o) => sum + o.repos, 0);
@@ -111,27 +96,42 @@ function Owners({ chosen }: { chosen: string[] }) {
   const gone = chosen.filter((name) => reach !== null && !all.some((o) => o.name === name));
   return (
     <Stack gap={6} data-testid="github-owners">
-      <MultiSelect
+      <ActionMultiSelect
         label="Accounts and organizations Muxxy uses"
         description={reach ? `You can use ${used} ${used === 1 ? "repo" : "repos"} in Muxxy. Leave this empty to use every account you can reach.` : "Loading your accounts and organizations."}
         placeholder={chosen.length === 0 ? "All you can reach" : undefined}
         data={[...all.map((o) => ({ value: o.name, label: `${o.name} (${o.repos})` })), ...gone.map((name) => ({ value: name, label: `${name} (no longer available)` }))]}
         value={chosen}
-        onChange={(owners) => void save(owners)}
-        disabled={action.busy || loading}
-        aria-busy={action.busy || undefined}
+        onCommit={(owners, run) => run(api.githubChooseOwners(owners))}
+        hint="Each change saves as you make it."
+        disabled={loading}
         searchable
         clearable
         nothingFoundMessage="No account or organization by that name."
         maw={520}
       />
-      <Text size="xs" c={saved ? "teal" : "dimmed"} fw={saved ? 500 : 400} data-testid="github-owners-saved" aria-live="polite">
-        {action.busy ? "Saving…" : saved ? "Saved" : "Each change saves as you make it."}
-      </Text>
-      {action.failed && <Failed failure={action.failed} />}
       <ErrorAlert error={error} remedy={RELOAD} />
     </Stack>
   );
+}
+
+// Where the operator was when they pressed Connect, or Settings when it was not kept.
+function returnAddress(): string {
+  try {
+    return window.sessionStorage.getItem(RETURN_TO) || "/settings";
+  } catch {
+    // No session storage: Settings shows the connection.
+    return "/settings";
+  }
+}
+
+// Forgets where to go back to, once the connection's outcome is known.
+function forgetReturn(): void {
+  try {
+    window.sessionStorage.removeItem(RETURN_TO);
+  } catch {
+    // No session storage: nothing was kept.
+  }
 }
 
 // Where GitHub sends the browser back after the operator consents: the code and state are handed to the
@@ -144,35 +144,71 @@ export function GitHubConnected() {
   const code = search.get("code");
   const state = search.get("state");
   const refused = search.get("error_description") ?? search.get("error");
+  // Kept until the outcome is known, so a page that is reloaded still goes back to where the operator was.
+  const [back] = useState(returnAddress);
   // The page's one send, made as it opens: busy from then until the connection is saved.
   useEffect(() => {
     if (!code || !state) return;
-    let back = "/settings";
-    try {
-      back = window.sessionStorage.getItem(RETURN_TO) || back;
-      window.sessionStorage.removeItem(RETURN_TO);
-    } catch {
-      // No session storage: Settings shows the connection.
-    }
     void action.act(async (run) => {
       await run(api.githubFinish(code, state));
+      forgetReturn();
       navigate(back, { replace: true });
     });
-  }, [code, state, navigate, action.act]);
-  const why = refused ? `GitHub did not connect: ${refused}.` : !code || !state ? "This link holds no GitHub connection to finish. Press Connect GitHub to start again." : action.failed?.said ?? null;
-  const more = !refused && code && state ? action.failed?.more : "";
+  }, [code, state, navigate, action.act, back]);
+  // With no answer the service may have saved the connection all the same: the page reads it before it offers
+  // another try.
+  const failed = action.failed;
+  const unanswered = failed !== null && !failed.answered;
+  const connection = useData(unanswered ? api.githubConnection() : null);
+  const found = unanswered ? connection.data : null;
+  const connected = found?.state === "connected";
+  useEffect(() => {
+    if (connected) forgetReturn();
+  }, [connected]);
+
+  let shown;
+  if (refused || !code || !state) {
+    const why = refused ? `GitHub did not connect: ${refused}.` : "This link holds no GitHub connection to finish. Press Connect GitHub to start again.";
+    shown = <TryAgain why={why} />;
+  } else if (failed && unanswered && connection.loading) {
+    shown = <Group gap="sm" aria-busy="true"><Loader size="sm" /><Text size="sm">Checking whether GitHub connected.</Text></Group>;
+  } else if (failed && connected) {
+    shown = (
+      <Stack gap="sm" maw={720} data-testid="github-connected-anyway">
+        <Group gap="xs">
+          <Text size="sm">GitHub is connected as <b>{found.login}</b>.</Text>
+          <StateLabel state="good">Connected</StateLabel>
+        </Group>
+        <Anchor component={Link} to={back} replace size="sm">Go back to where you were</Anchor>
+      </Stack>
+    );
+  } else if (failed) {
+    const now = !unanswered ? null : found ? (found.state === "broken" ? "GitHub no longer accepts your connection." : "GitHub is not connected.") : "Muxxy could not check your GitHub connection. Open Settings to see it.";
+    shown = (
+      <TryAgain why={failed.said}>
+        {failed.more && <Details>{failed.more}</Details>}
+        <Text size="xs">{failed.next}</Text>
+        {now && <Text size="xs">{now}</Text>}
+      </TryAgain>
+    );
+  } else {
+    shown = <Group gap="sm" aria-busy={action.busy || undefined}><Loader size="sm" /><Text size="sm">Finishing the connection.</Text></Group>;
+  }
   return (
     <>
       <PageHeader title="Connecting GitHub" />
-      {why ? (
-        <Stack gap="sm" maw={720}>
-          <ErrorAlert error={why} remedy={<Stack gap={4}>{more && <Details>{more}</Details>}<Text size="xs">Press Connect GitHub to try again.</Text></Stack>} />
-          <ConnectButton label="Connect GitHub" />
-          <Anchor component={Link} to="/settings" size="sm">Back to Settings</Anchor>
-        </Stack>
-      ) : (
-        <Group gap="sm" aria-busy={action.busy || undefined}><Loader size="sm" /><Text size="sm">Finishing the connection.</Text></Group>
-      )}
+      {shown}
     </>
+  );
+}
+
+// Why the connection was not made, what to do next, and the button that starts again.
+function TryAgain({ why, children }: { why: string; children?: ReactNode }) {
+  return (
+    <Stack gap="sm" maw={720}>
+      <ErrorAlert error={why} remedy={<Stack gap={4}>{children}<Text size="xs">Press Connect GitHub to try again.</Text></Stack>} />
+      <ConnectButton label="Connect GitHub" />
+      <Anchor component={Link} to="/settings" size="sm">Back to Settings</Anchor>
+    </Stack>
   );
 }

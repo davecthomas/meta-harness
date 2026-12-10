@@ -119,12 +119,12 @@ test("picking accounts saves them, and the count follows", async () => {
   show(<GitHubSection />);
   const box = (await screen.findByTestId("github-owners")).querySelector("input:not([type=hidden])") as HTMLElement;
   await waitFor(() => expect(screen.getByTestId("github-owners").textContent).toContain("You can use 15 repos in Muxxy"));
-  expect(screen.getByTestId("github-owners-saved").textContent).toBe("Each change saves as you make it.");
+  expect(screen.getByTestId("action-saved").textContent).toBe("Each change saves as you make it.");
   fireEvent.click(box);
   fireEvent.click(await screen.findByRole("option", { name: "octo-dave (3)", hidden: true }));
   await waitFor(() => expect(sent).toEqual(['{"owners":["octo-dave"]}']));
   // The change says it went through: there is no Save button to look for.
-  await waitFor(() => expect(screen.getByTestId("github-owners-saved").textContent).toBe("Saved"));
+  await waitFor(() => expect(screen.getByTestId("action-saved").textContent).toBe("Saved"));
   await waitFor(() => expect(screen.getByTestId("github-owners").textContent).toContain("You can use 3 repos in Muxxy"));
 });
 
@@ -197,9 +197,48 @@ test("picking accounts is busy in the same frame as the pick, and a refusal show
   await waitFor(() => expect(screen.getByTestId("github-owners").textContent).toContain("You can use 15 repos in Muxxy"));
   fireEvent.click(box);
   fireEvent.click(await screen.findByRole("option", { name: "acme (12)", hidden: true }));
-  expect(screen.getByTestId("github-owners-saved").textContent).toBe("Saving…");
+  expect(screen.getByTestId("action-saved").textContent).toBe("Saving…");
 
   await act(async () => answer.give({ detail: "acme is not an account this connection reaches" }, 400));
   expect((await screen.findByTestId("action-failed")).textContent).toContain("acme is not an account this connection reaches");
-  expect(screen.getByTestId("github-owners-saved").textContent).toBe("Each change saves as you make it.");
+  expect(screen.getByTestId("action-saved").textContent).toBe("Each change saves as you make it.");
+});
+
+test("a finish that gets no answer reads the connection before it offers another try, and keeps where to go back to", async () => {
+  window.sessionStorage.setItem("mh:github-return-to", "/goals/new?step=3");
+  let connection: Record<string, unknown> = CONNECTION;
+  const reads: string[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") return Promise.reject(new TypeError("socket hang up"));
+    reads.push(String(url));
+    return json(connection);
+  });
+  show(<GitHubConnected />, "/github/connected?code=abc&state=n1");
+
+  const alert = await screen.findByTestId("error-alert");
+  expect(reads).toContain("/v1/github/connection");
+  expect(alert.textContent).toContain("Muxxy may have made the change anyway");
+  expect(alert.textContent).toContain("GitHub is not connected.");
+  expect(screen.getByRole("button", { name: "Connect GitHub" })).toBeTruthy();
+  expect(window.sessionStorage.getItem("mh:github-return-to")).toBe("/goals/new?step=3");
+  cleanup();
+
+  // The service saved it all the same: the page says so, offers no second try, and goes back where the operator was.
+  connection = { ...CONNECTION, state: "connected", connected: true, login: "octo-dave" };
+  window.sessionStorage.setItem("mh:github-return-to", "/goals/new?step=3");
+  show(<GitHubConnected />, "/github/connected?code=abc&state=n1");
+  expect((await screen.findByTestId("github-connected-anyway")).textContent).toContain("GitHub is connected as octo-dave.");
+  expect(screen.queryByRole("button", { name: "Connect GitHub" })).toBeNull();
+  await waitFor(() => expect(window.sessionStorage.getItem("mh:github-return-to")).toBeNull());
+  fireEvent.click(screen.getByRole("link", { name: "Go back to where you were" }));
+  await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/goals/new?step=3"));
+});
+
+test("a finish the service refuses says why and what to do next", async () => {
+  vi.stubGlobal("fetch", () => json({ detail: "this sign-in has expired" }, 409));
+  show(<GitHubConnected />, "/github/connected?code=abc&state=n1");
+  const alert = await screen.findByTestId("error-alert");
+  expect(alert.textContent).toContain("this sign-in has expired");
+  expect(alert.textContent).toContain("Nothing changed.");
+  expect(alert.textContent).toContain("Press Connect GitHub to try again.");
 });
