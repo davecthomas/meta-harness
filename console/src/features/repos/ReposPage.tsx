@@ -1,11 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
 import { useAdmin } from "../../components/Role";
 import { SideScroll } from "../../components/SideScroll";
 import { Anchor, Button, Center, Group, Loader, Paper, SimpleGrid, Stack, Table, Tabs, Text } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
 import { Link, useNavigate } from "react-router-dom";
-import { api, type ConfigSummary, type RepoHealth } from "../../api";
-import { errorText } from "../../components/ReadFailed";
+import { api, type RepoHealth } from "../../api";
 import { ErrorAlert, PageHeader, StatusBadge, when, usePageTitle } from "../../components/ui";
 import { KindPanel } from "../config/ConfigPage";
 import { span } from "../tasks/path";
@@ -14,7 +12,7 @@ import { BaseBadge } from "./RepoMarker";
 import { useReposHealth } from "./health";
 import { useRepoTabs } from "./tabs";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
-import { notMoved } from "../../client";
+import { changed, useData } from "../../data";
 
 // Everything about the repos Muxxy works in, in one place: how each one's own checks and deploy stand (Health),
 // the pull requests Muxxy opened in each (Activity), and the settings Muxxy keeps for it (Settings). Goals stay
@@ -177,18 +175,11 @@ function Health() {
 
 // The repositories' settings: the Configuration kind, with its review, its save as a version and its history.
 function Settings() {
-  const [summary, setSummary] = useState<ConfigSummary | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const reload = useCallback(() => {
-    notMoved(api.configKinds()).then(
-      (found) => setSummary(found.kinds.find((k) => k.kind === "repos") ?? null),
-      (err) => setError(errorText(err)),
-    );
-  }, []);
-  useEffect(reload, [reload]);
-  if (error) return <ErrorAlert error={`${error}. Reload the page to try again.`} />;
+  const { data, error } = useData(api.configKinds());
+  const summary = data?.kinds.find((k) => k.kind === "repos") ?? null;
+  if (error && !data) return <ErrorAlert error={`${error}. Reload the page to try again.`} />;
   if (!summary) return <Center h={200}><Loader /></Center>;
-  return <KindPanel summary={summary} onSaved={reload} maxSandboxes={null} />;
+  return <KindPanel summary={summary} onSaved={() => void changed({ kinds: ["config"] })} maxSandboxes={null} />;
 }
 
 export function ReposPage() {

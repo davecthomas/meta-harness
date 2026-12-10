@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 import { StateLabel } from "../../components/StateLabel";
 import { Alert, Autocomplete, Badge, Button, Group, Paper, Stack, Text, Tooltip } from "@mantine/core";
 import { getIn } from "../config/staging";
@@ -6,10 +6,9 @@ import { api, type Tracker, type TrackerSetting } from "../../api";
 import { InlineField } from "../../components/InlineField";
 import { PickedName, Unreadable } from "../../components/PickedName";
 import { ErrorAlert, LabelTip } from "../../components/ui";
-import { errorText } from "../../components/ReadFailed";
+import { useData } from "../../data";
 import { changed, Reasons, stageOptional, type Staging } from "../config/ConfigViews";
 import { OWN } from "./refs";
-import { notMoved } from "../../client";
 
 // The Issue trackers configuration: every tracker the meta-harness supports, as its adapter describes it. One
 // is set up by filling in its settings, and one of those set up is the default, which a new goal uses unless it
@@ -24,13 +23,10 @@ const STATUSES: [string, string][] = [
 ];
 
 export function TrackersView({ staging: s }: { staging: Staging }) {
-  const [supported, setSupported] = useState<Tracker[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    notMoved(api.trackers()).then((found) => setSupported(found.trackers), (err) => setError(errorText(err)));
-  }, []);
+  const { data, error } = useData(api.trackers());
+  const supported = data?.trackers ?? null;
 
-  if (error) return <ErrorAlert error={`The issue trackers could not be loaded: ${error}. Reload the page to try again.`} />;
+  if (error && !supported) return <ErrorAlert error={`The issue trackers could not be loaded: ${error}. Reload the page to try again.`} />;
   if (!supported) return null;
   const setUp: Record<string, any> = s.document.trackers ?? {};
   // With no tracker set up, new goals use none.
@@ -173,27 +169,11 @@ function SettingField(props: { staging: Staging; tracker: Tracker; setting: Trac
 // opens: null until it arrives. labels: each one's name, for a choice shown by more than its value (a project's
 // name beside its key). The list needs the tracker's saved settings and its sign-in, so it can fail.
 function useChoices(scheme: string, setting: string, scope?: Record<string, string>): { known: string[] | null; labels: Record<string, string>; error: string | null } {
-  const [known, setKnown] = useState<string[] | null>(null);
-  const [labels, setLabels] = useState<Record<string, string>>({});
-  const [error, setError] = useState<string | null>(null);
-  const asked = JSON.stringify(scope ?? {});
-  useEffect(() => {
-    let stale = false;
-    setKnown(null);
-    setError(null);
-    notMoved(api.trackerChoiceList(scheme, setting, JSON.parse(asked))).then((r) => r.choices).then(
-      (found) => {
-        if (stale) return;
-        setKnown((found ?? []).map((c) => c.value));
-        setLabels(Object.fromEntries((found ?? []).map((c) => [c.value, c.label])));
-      },
-      (err) => !stale && setError(errorText(err)),
-    );
-    return () => {
-      stale = true;
-    };
-  }, [scheme, setting, asked]);
-  return { known, labels, error };
+  const { data, error } = useData(api.trackerChoiceList(scheme, setting, scope));
+  const choices = data ? (data.choices ?? []) : null;
+  const known = useMemo(() => choices?.map((c) => c.value) ?? null, [choices]);
+  const labels = useMemo(() => Object.fromEntries((choices ?? []).map((c) => [c.value, c.label])), [choices]);
+  return { known, labels, error: data ? null : error };
 }
 
 // The list's own spelling of a name, whatever capitals it was typed in; undefined when the list has none.
