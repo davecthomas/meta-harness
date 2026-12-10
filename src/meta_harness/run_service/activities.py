@@ -419,15 +419,17 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
         progress,
         _lease(tag, run_id, ref, image, sandbox.Resources.from_profile(profile), sandbox.services_for(profile)),
     )
-    # A sandbox still running from an earlier attempt has its guidance already, so only a fresh start reads it.
+    # Only a run an earlier attempt started on the server has its guidance. A box that attempt leased and then
+    # failed to start a run on still needs it.
     # Each slow step heartbeats: seven runs re-attaching at once pushed these past the timeout (2026-12-10).
     told = ""
-    if box.created and request.repo and request.guidance:
+    if (box.created or not progress.get("started")) and request.repo and request.guidance:
         told = await _beating(progress, _guidance(tag, request, ref))
     try:
         grant_key = await _beating(progress, _issue_grant(tag, request, info.workflow_id))
         async with harness_client.client(box) as client:
             reattached = await _start_or_reattach(client, tag, request, grant_key, progress, box.url, told)
+            progress["started"] = True
             activity.heartbeat(progress)
             finished: dict[str, Any] | None = None
             heartbeats = 1

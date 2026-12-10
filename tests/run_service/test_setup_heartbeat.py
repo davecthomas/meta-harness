@@ -3,6 +3,7 @@
 """run_harness heartbeats through all of its setup, and a re-attach does not read guidance again."""
 
 import asyncio
+import dataclasses
 from types import SimpleNamespace
 
 import pytest
@@ -58,8 +59,10 @@ def setup(monkeypatch):
     return calls, box
 
 
-async def _run(beats: list) -> None:
+async def _run(beats: list, earlier: dict | None = None) -> None:
     env = ActivityEnvironment()
+    if earlier is not None:
+        env.info = dataclasses.replace(env.info, heartbeat_details=(earlier,))
     env.on_heartbeat = lambda *details: beats.append(details)
     with pytest.raises(ApplicationError, match="setup done"):
         await env.run(activities.run_harness, _request())
@@ -93,10 +96,33 @@ async def test_guidance_and_the_grant_heartbeat_while_they_run(setup, monkeypatc
 async def test_a_reattach_skips_the_guidance_and_a_fresh_start_reads_it(setup):
     calls, box = setup
     box.created = False
-    await _run([])
+    await _run([], {"started": True, "last_event_id": 3})
     assert "guidance" not in calls and "grant" in calls
 
     calls.clear()
     box.created = True
     await _run([])
+    assert "guidance" in calls
+
+
+async def test_a_box_leased_but_never_started_still_gets_the_guidance(setup, monkeypatch):
+    calls, box = setup
+    box.created = False
+    beats: list = []
+
+    async def fails(*args, **kwargs):
+        raise ApplicationError("grant down", non_retryable=False)
+
+    working = activities._issue_grant
+    monkeypatch.setattr(activities, "_issue_grant", fails)
+    env = ActivityEnvironment()
+    env.on_heartbeat = lambda *details: beats.append(details)
+    with pytest.raises(ApplicationError, match="grant down"):
+        await env.run(activities.run_harness, _request())
+    saved = beats[-1][-1] if beats else None
+    assert not (saved or {}).get("started")
+
+    calls.clear()
+    monkeypatch.setattr(activities, "_issue_grant", working)
+    await _run([], saved)
     assert "guidance" in calls
