@@ -378,3 +378,6 @@ def test_the_fix_button_says_it_files_while_the_problem_has_no_issue():
 
     assert store.fix_label({"issue_ref": None}) == "File and fix it"
     assert store.fix_label({"issue_ref": "VL-1"}) == "Fix it"
+    # The Health page serves the issue under `issue`: a filed problem's button once said File and fix it there.
+    assert store.fix_label({"issue": {"ref": "VL-1", "url": ""}}) == "Fix it"
+    assert store.fix_label({"issue": None}) == "File and fix it"
