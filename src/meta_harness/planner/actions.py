@@ -19,10 +19,13 @@ from meta_harness.health import destination
 from meta_harness.planner import aside, goal_moves, person_steps, plan_pass, plans, ready, splits, yolo
 from meta_harness import code_hosts
 from meta_harness.supervisor import failures, moves
+from meta_harness.tasks import spend
 from meta_harness.supervisor.goals import COUNTS_AS
 
 # What resolves a need, so the page can offer it as a button: each need an update names comes with one.
 ACTIONS = ("approve_plan", "accept_fix", "merge", "review", "open_task", "raise_budget", "open_issue")
+# A watching goal's budget is per month: its owner raises it or stops watching (the month's first check lifts it).
+WATCH_BUDGET = "raise_or_stop_watching"
 # The actions a task's or an issue's own state decides, whatever the model wrote: a review no fix settled is
 # settled on the spot (merge as is, try another fix), a failed task is retried, and an issue held for its size
 # is split or run as one, and a plan that cannot be approved is planned again, never offered for approval.
@@ -230,6 +233,8 @@ def actionable(
             action = of_plan
         else:
             action = "raise_budget" if goal["status"] == "budget_exhausted" else "open_issue"
+        if action == "raise_budget" and goal["status"] == "budget_exhausted" and spend.watching(goal):
+            action = WATCH_BUDGET
         # Nor while a second model is checking this version: its findings may change the plan. Nor while an
         # approval is creating the plan's tasks: it was asked for already.
         busy = (plan or {}).get("reviewing") or (plan or {}).get("approving")
@@ -1251,6 +1256,7 @@ ASKS = {
     "plan_or_run": "Plan the goal again to take it in",
     "do_step": "Do a step only a person can do",
     "raise_budget": "Raise the budget",
+    WATCH_BUDGET: "Raise the budget or stop watching",
     "review": "Review the changes",
     "open_issue": "Open the issue",
     # Issues in another status than their project asks for: the goal's owner includes them or leaves them out.
@@ -1403,6 +1409,11 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         if goal.get("status") != "budget_exhausted" and goal.get("budget_state") == "over":
             return f"The goal is past its budget of ${goal.get('max_usd')} and keeps running."
         return f"The goal has spent its budget of ${goal.get('max_usd')}, so its work has stopped."
+    if action == WATCH_BUDGET:
+        return (
+            f"The goal has spent its budget of ${goal.get('max_usd')} for this month, so its work has stopped. "
+            "Issues still join and wait. Raise the budget or stop watching, or it starts again next month."
+        )
     pr = _pr(task)
     if action == "merge":
         if failures.of(task or {}).unreviewed:

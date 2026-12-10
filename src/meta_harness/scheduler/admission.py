@@ -44,7 +44,7 @@ from decimal import Decimal
 from typing import Any, Awaitable, Callable
 
 from meta_harness import db, local_repos, outside, owners
-from meta_harness.events import pages
+from meta_harness.tasks import spend as spend_sum
 from meta_harness.health import schedule as health_schedule
 from meta_harness.events.client import stable_event_id
 from meta_harness.money import usd
@@ -509,7 +509,7 @@ class Admission:
         if goal.get("max_usd") is None or ("budget_block_at" in goal and goal["budget_block_at"] is None):
             return None
         if goal_id not in spend:
-            spend[goal_id] = await asyncio.to_thread(self._goal_spend, goal_id)
+            spend[goal_id] = await asyncio.to_thread(self._goal_spend, goal_id, goal)
         spent, granted = spend[goal_id]
         # The planner works the blocking line out; one from before it did blocks at the budget.
         line = Decimal(goal.get("budget_block_at") or goal["max_usd"])
@@ -532,16 +532,13 @@ class Admission:
             )
         return None
 
-    def _goal_spend(self, goal_id: str) -> tuple[Decimal, Decimal]:
-        """What the goal's runs spent, the sum of attempt_finished across its tasks, and what it has granted to
+    def _goal_spend(self, goal_id: str, goal: dict) -> tuple[Decimal, Decimal]:
+        """What the goal's runs spent that its budget counts (tasks.spend.goal_spent), and what it has granted to
         its running tasks' runs that are not recorded yet (run_service.goal_grants)."""
         from meta_harness.run_service import goal_grants
 
-        total = Decimal(0)
         tasks = self.tasks.list(None, goal_id, None)
-        for task in tasks:
-            ended = pages.every(self.events.read, task_id=task["id"], event_type="attempt_finished")
-            total += sum((Decimal(e["payload"]["spent_usd"]) for e in ended), Decimal(0))
+        total = spend_sum.goal_spent(goal_id, goal, tasks, self.events.read)
         running = [task["id"] for task in tasks if task["status"] == "running"]
         with db.session(autocommit=True) as conn:
             granted = goal_grants.outstanding(conn, goal_id, running)
