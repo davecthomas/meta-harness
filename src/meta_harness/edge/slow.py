@@ -59,6 +59,6 @@ class SlowReads:
             self.limit,
             seen.over,
             seen.slowest,
-            extra={"problem": "setup"},
+            extra={"problem": "defect"},
         )
         seen.last_warned, seen.over, seen.slowest = now, 0, 0.0

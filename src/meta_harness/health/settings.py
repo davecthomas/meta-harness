@@ -68,6 +68,8 @@ LIST_SECONDS = 20.0
 
 # Where a sysadmin fixes a setting.
 FIX = "Fix it under Configuration, System health"
+# Where a sysadmin fixes them, for the Health card's button (problems.FIX_AT).
+PLACE = f"config:{KIND}"
 # The settings left empty until a sysadmin picks one, as a sentence names each.
 PICKED = {"project": "a project", "issue_type": "an issue type", "assignee": "an assignee"}
 # How a reason that already says what to do starts saying it, so FIX is not said after it as well.
@@ -192,7 +194,7 @@ def origin() -> str:
             check=False,
         )
     except (OSError, subprocess.SubprocessError) as err:
-        log.warning("System health could not read the checkout's origin remote: %s", err, extra={"problem": "setup"})
+        log.warning("System health could not read the checkout's origin remote: %s", err, extra={"problem": "defect"})
         return ""
     match = _REMOTE.search(found.stdout.strip()) if found.returncode == 0 else None
     return match.group(1) if match else ""
@@ -378,7 +380,7 @@ def _turned_off(name: str, value: Any, why: str) -> None:
     if fallback.DEFAULTED.get(key, {}).get("value") == raw:
         return
     # The log call's template is kept, so the Health page's problem for it, and a dismissal of it, still apply.
-    log.error("System health is off: %s. %s", *_said(why), extra={"problem": "setup"})
+    log.error("System health is off: %s. %s", *_said(why), extra={"problem": "setup", "fix_at": PLACE})
     fallback.DEFAULTED[key] = {"setting": key, "value": raw, "default": "System health off", "fix": remedied(why)}
 
 
@@ -531,7 +533,7 @@ def current() -> Settings:
         try:
             _report()
         except Exception as err:  # noqa: BLE001 - the report is a notice; the next change sends it again
-            log.warning("System health could not report its settings again: %s", err, extra={"problem": "setup"})
+            log.warning("System health could not report its settings again: %s", err, extra={"problem": "outside"})
     return settings
 
 
@@ -546,7 +548,9 @@ def check_settings() -> None:
     try:
         health = current()
     except Exception as err:  # noqa: BLE001 - an unreadable configuration is reported; the planner still starts
-        log.error("System health's settings could not be read: %s. %s", err, FIX, extra={"problem": "setup"})
+        log.error(
+            "System health's settings could not be read: %s. %s", err, FIX, extra={"problem": "setup", "fix_at": PLACE}
+        )
         return
     if "level" in health.wrong:
         why = next((r for r in health.off_because if r.startswith("level ")), "level is bad")
@@ -604,7 +608,7 @@ async def check_lists(trackers: Any, settings: Settings | None = None) -> None:
                     given,
                     settings.tracker,
                     found,
-                    extra={"problem": "setup"},
+                    extra={"problem": "setup", "fix_at": PLACE},
                 )
                 continue
             if isinstance(found, BaseException):
@@ -626,7 +630,9 @@ async def check_lists(trackers: Any, settings: Settings | None = None) -> None:
         # current() reads the database and may send a report: off the event loop, so no request waits on it.
         await asyncio.to_thread(current)
     except Exception as err:  # noqa: BLE001 - the check is a notice; the names are checked again at first use
-        log.warning("System health could not check the tracker's lists: %s", err, extra={"problem": "setup"})
+        log.warning(
+            "System health could not check the tracker's lists: %s", err, extra={"problem": "setup", "fix_at": PLACE}
+        )
 
 
 async def _account(adapter: Any, email: str, scope: dict[str, str]) -> str:
