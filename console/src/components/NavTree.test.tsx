@@ -66,9 +66,9 @@ test("the goal whose page is open starts open", async () => {
   });
   show(<GoalHistory />, "/goals/g-1");
 
-  // Open: its task list was asked for. An empty list draws nothing: no line saying it is empty.
+  // Open: its task list was asked for. An empty list says why, as the goal's Work tab does.
   await vi.waitFor(() => expect(asked.some((url) => url.includes("goal_id=g-1"))).toBe(true));
-  expect(screen.queryByText("No tasks yet.")).toBeNull();
+  expect(await screen.findByText("No issues yet. Pick issues with Add issues.")).toBeTruthy();
 });
 
 test("Tasks in the pane links to the Tasks page and lists no tasks under it", () => {
@@ -182,4 +182,14 @@ test("System health's goals and their tasks are in a section of their own, drawn
   // Its tasks are under it, as under any goal.
   expect((await screen.findByRole("link", { name: /Mend it/ })).getAttribute("href")).toBe("/tasks/t-fix");
   system.unmount();
+});
+
+test("a goal not started says in the pane when its tasks appear", async () => {
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.startsWith("/v1/goals")) return respond({ goals: [{ ...goal("g-1", "Console UX", "paused"), started_at: null }], total: 1 });
+    if (url.includes("goal_id=g-1")) return respond({ tasks: [], total: 0 });
+    return respond({ detail: "not stubbed" }, 404);
+  });
+  show(<GoalHistory />, "/goals/g-1");
+  expect(await screen.findByText("No tasks yet. They appear when the goal starts.")).toBeTruthy();
 });

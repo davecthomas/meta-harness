@@ -79,3 +79,20 @@ test("an issue's repo reason shows beside it", async () => {
   );
   expect((await screen.findAllByTestId("repo-reason"))[0].textContent).toBe("It holds the API.");
 });
+
+test("a goal not started says when its tasks appear", async () => {
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ needs: [], waiting: [], informs: [], tasks: [], goals: [], total: 0 }), { status: 200, headers: { "Content-Type": "application/json" } })));
+  const props = {
+    goal: { id: "g-1", status: "active", ended: false, tracker: "github", issues: [] },
+    tasks: {}, open: true, status: "not_started", progress: null, spend: {}, taskSteps: {}, waiting: null, states: null,
+    refreshed: null, refreshError: null, reload: () => {}, showSpend: () => {},
+  } as unknown as GoalTabProps;
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <WorkTab {...props} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  expect(await screen.findByText("No tasks yet. They appear when the goal starts.")).toBeTruthy();
+});
