@@ -325,7 +325,7 @@ function AdminOnly({ viewing }: { viewing: boolean }) {
       {viewing ? (
         <Group gap="sm">
           <Text size="sm">You are viewing Muxxy as a regular user, who cannot open this page.</Text>
-          <Button size="compact-sm" variant="white" color="dark" onClick={() => void switchView("sysadmin").catch(() => undefined)}>Back to sysadmin view</Button>
+          <ActionButton size="compact-sm" variant="white" color="dark" doing="Switching…" run={(run) => switchView(run, "sysadmin")}>Back to sysadmin view</ActionButton>
         </Group>
       ) : (
         <>
@@ -392,19 +392,19 @@ function UserMenu({ who, view }: { who: string; view: View | null }) {
       width={280}
       target={(busy) => (
         <UnstyledButton aria-label="Your account" className="header-touch" aria-busy={busy || undefined} disabled={busy}>
-          {busy ? <Loader size={24} aria-label="Signing out" /> : <Avatar name={who} color="initials" radius="xl" size={34} />}
+          {busy ? <Loader size={24} aria-label="Working" /> : <Avatar name={who} color="initials" radius="xl" size={34} />}
         </UnstyledButton>
       )}
     >
       {(pick) => (
         <>
-        <Menu.Label>Signed in with Google</Menu.Label>
-        <Menu.Item disabled>{who}</Menu.Item>
-        <Menu.Divider />
-        <Menu.Item component={RouterLink} to="/settings" leftSection={<IconSettings size={16} />}>Settings</Menu.Item>
-        {view === "sysadmin" && <Menu.Item leftSection={<IconEye size={16} />} onClick={() => void switchView("user").catch(() => undefined)}>View as a regular user</Menu.Item>}
-        {view === "user" && <Menu.Item leftSection={<IconEye size={16} />} onClick={() => void switchView("sysadmin").catch(() => undefined)}>Back to sysadmin view</Menu.Item>}
-        <Menu.Item onClick={() => pick(signOut)}>Sign out</Menu.Item>
+          <Menu.Label>Signed in with Google</Menu.Label>
+          <Menu.Item disabled>{who}</Menu.Item>
+          <Menu.Divider />
+          <Menu.Item component={RouterLink} to="/settings" leftSection={<IconSettings size={16} />}>Settings</Menu.Item>
+          {view === "sysadmin" && <Menu.Item leftSection={<IconEye size={16} />} onClick={() => pick((run) => switchView(run, "user"))}>View as a regular user</Menu.Item>}
+          {view === "user" && <Menu.Item leftSection={<IconEye size={16} />} onClick={() => pick((run) => switchView(run, "sysadmin"))}>Back to sysadmin view</Menu.Item>}
+          <Menu.Item onClick={() => pick(signOut)}>Sign out</Menu.Item>
         </>
       )}
     </ActionMenu>

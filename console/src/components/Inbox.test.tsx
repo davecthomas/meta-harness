@@ -2,7 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
-import { NEEDS_YOU_POLL_MS, forgetNeeds, reloadNeeds } from "../features/overview/needsYou";
+import { forgetNeeds, reloadNeeds } from "../features/overview/needsYou";
+import { changed } from "../data";
 import { Inbox } from "./Inbox";
 import { theme } from "../theme";
 import { saysOnce } from "../saysOnce";
@@ -251,10 +252,9 @@ function Where() {
   return <div data-testid="where">{useLocation().pathname}</div>;
 }
 
-async function pollAgain() {
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(NEEDS_YOU_POLL_MS + 10);
-  });
+// A goal is met: its event changes the goal and the needs, and the stream tells the store so.
+async function goalMet() {
+  await act(() => changed({ kinds: ["goal", "needs"], goal: "g-new" }));
 }
 
 test("a goal met after the page opened shows one notification, and a click opens the goal", async () => {
@@ -268,8 +268,7 @@ test("a goal met after the page opened shows one notification, and a click opens
   });
   expect(Shown.all).toEqual([]);
   events = [metEvent("g-new", 2), metEvent("g-old", 1)];
-  await pollAgain();
-  await pollAgain();
+  await goalMet();
   vi.useRealTimers();
   await waitFor(() => expect(Shown.all.map((n) => n.options.body)).toEqual(["Goal met: Ship CSV"]));
   vi.spyOn(window, "focus").mockImplementation(() => {});
@@ -317,8 +316,7 @@ test("with the switch off or no permission, a met goal shows nothing", async () 
       await vi.advanceTimersByTimeAsync(50);
     });
     events = [metEvent("g-new", 2)];
-    await pollAgain();
-    await pollAgain();
+    await goalMet();
     vi.useRealTimers();
     expect(Shown.all).toEqual([]);
     cleanup();
