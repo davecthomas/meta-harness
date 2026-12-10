@@ -666,8 +666,10 @@ FIX = "Fix it"
 
 
 def fix_label(problem: dict[str, Any]) -> str:
-    """The fix button's label: File and fix it while the problem has no issue, else Fix it."""
-    return FIX if problem.get("issue_ref") else FIX_AND_FILE
+    """The fix button's label: File and fix it while the problem has no issue, else Fix it. problem: its row, or
+    the row as the Health page serves it, which holds the issue under `issue`."""
+    filed = problem.get("issue_ref") or (problem.get("issue") or {}).get("ref")
+    return FIX if filed else FIX_AND_FILE
 
 
 def buttons(problem: dict[str, Any]) -> list[str]:

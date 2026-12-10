@@ -37,6 +37,12 @@ def test_the_button_of_each_destination():
         "to": "/config?kind=system_health",
     }
     assert destination.button("github_app") == {"label": "Open the GitHub App", "href": destination.GITHUB_APP}
+    own = "https://github.com/organizations/acme/settings/apps/muxxy/permissions"
+    assert destination.button("github_app", own) == {"label": "Open the GitHub App", "href": own}
+    assert destination.button("users") == {"label": "Open Users", "to": "/sysadmin/users"}
+    # The deployment's environment has no page to open: the card's words say what to set.
+    assert problems.FIX_AT.match("environment:MH_SERVICE_KEY")
+    assert destination.button("environment:MH_SERVICE_KEY") is None
     assert destination.button("https://example.com/x") == {"label": "Open the page", "href": "https://example.com/x"}
     assert destination.button(None) is None
     assert destination.button("http://example.com") is None
@@ -66,3 +72,51 @@ def test_the_registered_schemas_hold_version_4_beside_the_older_ones():
     assert "fix_at" in sent.json_schema["properties"]
     assert "outside" in sent.json_schema["properties"]["mark"]["enum"]
     assert problems.VERSION == 5
+
+
+def test_the_github_app_button_opens_the_page_of_the_app_the_problem_is_about():
+    pages = {"acme": "https://github.com/organizations/acme/settings/apps/muxxy/permissions"}
+    card = {"kind": rules.SETUP, "buttons": ["open_logs"], "message": "acme/web: the GitHub App lacks a permission"}
+    destination.apply(card, "github_app", pages)
+    assert card["open_fix"] == {"label": "Open the GitHub App", "href": pages["acme"]}
+
+    two = {**pages, "octo": "https://github.com/settings/apps/octo-bot/permissions"}
+    theirs = {"kind": rules.SETUP, "buttons": [], "message": "octo/api: the GitHub App lacks a permission"}
+    destination.apply(theirs, "github_app", two)
+    assert theirs["open_fix"]["href"] == two["octo"]
+    # Several Apps and a message that names none of their owners: the page that lists a person's Apps.
+    unnamed = {"kind": rules.SETUP, "buttons": [], "message": "the GitHub App lacks a permission"}
+    destination.apply(unnamed, "github_app", two)
+    assert unnamed["open_fix"]["href"] == destination.GITHUB_APP
+
+
+def test_an_environment_setting_gets_no_button_and_keeps_its_card(monkeypatch):
+    card = {"kind": rules.SETUP, "buttons": ["open_logs"], "recommended": "", "why_first": ""}
+    destination.apply(card, "environment:MH_GITHUB_APPS")
+    assert card == {"kind": rules.SETUP, "buttons": ["open_logs"], "recommended": "", "why_first": ""}
+
+
+def test_the_apps_pages_are_read_once_an_hour_and_a_failed_read_leaves_the_general_page(monkeypatch, caplog):
+    monkeypatch.setattr(destination, "_pages", None)
+    asked: list[int] = []
+    clock = [0.0]
+
+    def read() -> dict[str, str]:
+        asked.append(1)
+        return {"acme": "https://github.com/settings/apps/muxxy/permissions"}
+
+    assert destination.app_pages(read, lambda: clock[0]) == {
+        "acme": "https://github.com/settings/apps/muxxy/permissions"
+    }
+    clock[0] = destination.PAGES_SECONDS - 1
+    destination.app_pages(read, lambda: clock[0])
+    assert len(asked) == 1, "kept for the hour"
+    clock[0] = destination.PAGES_SECONDS + 1
+
+    def failing() -> dict[str, str]:
+        raise RuntimeError("GitHub did not answer")
+
+    with caplog.at_level(logging.WARNING):
+        assert destination.app_pages(failing, lambda: clock[0]) == {}
+    assert problems.mark(caplog.records[-1]) == "outside"
+    assert destination.app_pages(read, lambda: clock[0] + 1) == {}, "a failed read is not repeated at once"

@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from meta_harness import db
+import meta_harness.planner.service  # noqa: F401 - loads the planner's modules in an order with no import cycle
 from meta_harness.planner import repo_health, repos
 from meta_harness import code_hosts
 
@@ -284,3 +285,89 @@ def test_a_read_with_a_running_check_is_kept_briefly() -> None:
     running = [{"name": "deploy", "status": "in_progress"}, {"name": "tests", "status": "completed"}]
     assert service.checks_kept_for(settled) == service.USUAL_CHECKS_SECONDS
     assert service.checks_kept_for(running) == service.RUNNING_CHECKS_SECONDS < 60
+
+
+def _kept_world() -> None:
+    """The kept answers start empty and the event stream counts as just read."""
+    import time
+
+    from meta_harness import kept
+
+    kept.reset()
+    kept._heard = time.monotonic()
+
+
+def test_an_unreachable_code_host_leaves_the_kept_answer_and_a_change_to_checks_builds_it_again(
+    world,  # noqa: F811
+    named,
+    monkeypatch,
+):
+    from meta_harness import kept
+
+    client, _, _, _ = world
+    red, green = named
+    _kept_world()
+    _feature(client, repos=[green], statement="Tidy the docs")
+    reads = []
+    gather = repo_health.gather
+
+    def counting(*args, **kwargs):
+        reads.append(1)
+        return gather(*args, **kwargs)
+
+    monkeypatch.setattr(repo_health, "gather", counting)
+    first = _health(client, green)[green]
+    assert first["usual_seconds"] == 300 and len(reads) == 1
+
+    async def down(repo, ref):
+        raise code_hosts.CodeHostError("unreachable")
+
+    monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(down))
+    assert _health(client, green)[green] == first and len(reads) == 1, "the page waits on nobody"
+
+    kept.drop("repo")  # what an event that changes a repo's checks does
+    again = _health(client, green)[green]
+    assert len(reads) == 2, "the next read builds it again"
+    assert again["usual_seconds"] == 300, "from the checks read before, with the host unreachable"
+    kept.reset()
+
+
+def test_an_answer_kept_for_an_admin_is_not_served_to_a_user(named, monkeypatch):
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from meta_harness import kept
+    from meta_harness.planner.service import create_app
+
+    from .test_planner import Events, FakeTasks, _no_title
+    from .test_planning import WritingTracker
+
+    app = create_app(
+        Events(), WritingTracker(), FakeTasks(), operator_keys={}, service_keys={"edge-key": "edge"},
+        sweep_seconds=0, titler=_no_title,
+    )  # fmt: skip
+    kept.reset()
+    kept._heard = time.monotonic()
+    reads = []
+    gather = repo_health.gather
+
+    def counting(*args, **kwargs):
+        reads.append(1)
+        return gather(*args, **kwargs)
+
+    monkeypatch.setattr(repo_health, "gather", counting)
+
+    def ask(who: str, role: str) -> None:
+        headers = {"Authorization": "Bearer edge-key", "X-MH-Actor": who, "X-MH-Role": role}
+        assert client.get("/v1/repos/health", headers=headers).status_code == 200
+
+    with TestClient(app) as client:
+        ask("root@example.com", "admin")
+        ask("root@example.com", "admin")
+        assert len(reads) == 1
+        ask("ana@example.com", "user")
+        assert len(reads) == 2, "the admin's answer is not served to a user"
+        ask("ana@example.com", "user")
+        assert len(reads) == 2
+    kept.reset()

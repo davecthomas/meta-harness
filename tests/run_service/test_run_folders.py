@@ -88,7 +88,7 @@ def test_a_low_disk_records_one_problem_and_none_once_space_is_back(tmp_path, ca
     errors = [r for r in caplog.records if r.levelno == logging.ERROR]
     assert len(errors) == 1
     assert "t-big" in errors[0].getMessage() and "free" in errors[0].getMessage()
-    assert errors[0].problem == "setup"
+    assert errors[0].problem == "setup" and errors[0].fix_at == run_folders.DISKS_PAGE
     caplog.clear()
     with caplog.at_level(logging.ERROR):
         assert not run_folders.check_disk(tmp_path, lambda _: Usage(100, 50, 50))

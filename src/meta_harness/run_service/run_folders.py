@@ -40,6 +40,8 @@ EGRESS_PREFIX = "egress-check-"
 ENDED = {"closed": "closed_run_days", "canceled": "closed_run_days", "failed": "failed_run_days"}
 # Less than this share of the data disk free is a problem.
 LOW_FREE = 0.15
+# Where the VM's disks are listed and enlarged, for the Health card's button (problems.FIX_AT).
+DISKS_PAGE = "https://console.cloud.google.com/compute/disks"
 LARGEST = 5
 SWEEP_SECONDS = fallback.seconds("RUN_FOLDER_SWEEP_SECONDS", 3600.0)
 
@@ -130,7 +132,7 @@ def delete_old(root: Path, statuses: dict[str, str], policy: dict[str, Any], now
         try:
             shutil.rmtree(folder)
         except OSError as err:
-            log.warning("run folder %s could not be deleted: %s", folder.name, err, extra={"problem": "setup"})
+            log.warning("run folder %s could not be deleted: %s", folder.name, err, extra={"problem": "defect"})
             continue
         gone.append(folder.name)
     if gone:
@@ -143,7 +145,7 @@ def check_disk(root: Path, usage: Callable[[Any], Any] = shutil.disk_usage) -> b
     try:
         total, _, free = usage(root if root.exists() else root.parent)
     except OSError as err:
-        log.warning("the data disk could not be read: %s", err, extra={"problem": "setup"})
+        log.warning("the data disk could not be read: %s", err, extra={"problem": "defect"})
         return False
     if not total or free / total >= LOW_FREE:
         return False
@@ -157,7 +159,7 @@ def check_disk(root: Path, usage: Callable[[Any], Any] = shutil.disk_usage) -> b
         100 * free / total,
         100 * LOW_FREE,
         largest,
-        extra={"problem": "setup"},
+        extra={"problem": "setup", "fix_at": DISKS_PAGE},
     )
     return True
 
@@ -189,7 +191,7 @@ def sweep(
     try:
         check_disk(root)
     except Exception as err:  # noqa: BLE001
-        log.warning("the data disk could not be checked: %s", err, extra={"problem": "setup"})
+        log.warning("the data disk could not be checked: %s", err, extra={"problem": "defect"})
     return gone
 
 

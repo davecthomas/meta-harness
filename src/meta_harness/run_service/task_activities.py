@@ -56,7 +56,7 @@ def _ceiling(task: dict) -> str:
             activity.logger.error(
                 "the router's default tier could not be read, so the task has no ceiling: %s",
                 err,
-                extra={"problem": "setup"},
+                extra={"problem": "setup", "fix_at": "config:tiers"},
             )
     return ""
 
@@ -73,7 +73,9 @@ def _floor(task: dict) -> str:
         return routing.default_tier()
     except Exception as err:  # noqa: BLE001 - a router that cannot be read floors nothing; routing reports it
         activity.logger.error(
-            "the router's default tier could not be read, so the task has no floor: %s", err, extra={"problem": "setup"}
+            "the router's default tier could not be read, so the task has no floor: %s",
+            err,
+            extra={"problem": "setup", "fix_at": "config:tiers"},
         )
     return ""
 

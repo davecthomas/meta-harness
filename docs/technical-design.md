@@ -676,7 +676,7 @@ issues](#sizing-and-splitting-issues)). The progress figure counts the parts and
 base first. Its Health tab reads `GET /v1/repos/health` (`planner/repo_health.py`): whether the base's newest
 checked commit passes on the code host and in the sandbox, the fix task for a failing base, how long the checks
 usually take, the checks rerun in the last seven days, the repo's goals, tasks and pull requests, and the last change
-that went live. It asks the code host only for the checks' usual times, which it keeps ten minutes. The Activity tab
+that went live. The answer is kept by who may see it (`kept.py`) and dropped when an event changes a repo's base or checks. A repeating pass, every 30 seconds, reads the checks from the code host, so a page never waits on it once a repo has been read, and an unreachable code host leaves the last answer in place. The Activity tab
 shows each repo's pull requests from `GET /v1/activity`, and the Settings tab holds the repositories' configuration.
 The sidebar counts the repos whose base fails. New goal and a goal's fields show the same base marker beside each
 repo (`RepoMarker.tsx`).
@@ -1716,6 +1716,8 @@ system is down, and when it last happened before the system came back (`actions.
 Muxxy's own systems stays the sysadmin's. `GET /v1/outside` (`planner/outside_api.py`) answers every page: the
 systems that are down, each with its id, name, sentence, status page, since when, and how much of the caller's own
 work it holds.
+
+For an admin, `GET /v1/needs` keeps System health's part in `kept.py`, dropped by `health` events, so System health is read once between two of them.
 
 `GET /v1/needs` serves the held work apart, as `waiting`: each item has a need's shape and `held_by`, the system's
 id. It asks nothing and is not counted. `GET /v1/tasks?has_it=outside` lists the held tasks. Repo health gives each
@@ -2791,11 +2793,21 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   a line marked `defect` named a task in the last day, which it stopped. One the setting lines made high falls only
   after a day under all of them, so it never flaps.
   A setup problem names where it is fixed: the `SettingError` the line carries says first
-  (`SettingError.fix_at`), then its call, `extra={"problem": "setup", "fix_at": ...}`. The place is
-  `config:<kind>` (a console settings page), `github_app` (the GitHub App's permissions page) or an https
-  address outside Muxxy.
+  (`SettingError.fix_at`), then its call, `extra={"problem": "setup", "fix_at": ...}`. Every log call marked
+  `setup` names one (`tests/health/test_marks.py`). The place is `config:<kind>` (a console settings page),
+  `users` (the console's Users page), `github_app` (the GitHub App's permissions page), `environment:<NAME>` (a
+  setting of the deployment's environment, which has no page to open) or an https address outside Muxxy. A line
+  with no place a sysadmin can go is no setup problem. It is marked for what it is: `defect` for a shipped file
+  that is missing or a credential that reached text about to be posted, `work` for a goal's own setting. The
+  filing of a security alert is one: it is for no goal, so a tracker that asks for a goal's project is Muxxy's
+  own fault (`planner/security_alerts.py`).
   Version 4 of `service_problem` carries it, the row keeps it in `health_problem.fix_at`, and the card draws one
-  button for it, first and recommended (`health/destination.py`). A setup problem that names none keeps its card.
+  button for it, first and recommended (`health/destination.py`). The GitHub App's button opens the App's own
+  permissions page, which is under its organization's settings when an organization owns it
+  (`github_app.permissions_page`, from `GET /app`, read once an hour). With several Apps it is the page of the
+  App whose owner the problem's message names. A place in the environment gets no button.
+  The fix button says "File and fix it" while the problem has no issue and "Fix it" once it is filed
+  (`store.fix_label`).
   The sysadmin's settings for it are the `system_health` configuration kind, and its model is the `health_issue` job.
   A defect moves to suggested while `suggestions` is on. The sysadmin's Health page (`/sysadmin/health`,
   `planner/health_api.py`) lists each problem of the week by kind, opening on those the planner marks as needing
