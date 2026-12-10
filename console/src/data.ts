@@ -336,6 +336,10 @@ export function sent(about: SendAbout, answer: unknown): Promise<void> {
   // A list the row joins is read again whole, and the press is carried out once it shows the row.
   const joined = about.row && isRow(answer) ? putRow(about.row.kind, answer) : Promise.resolve();
   if (about.gone) removeRow(about.gone.kind, about.gone.id);
+  if (about.shows) {
+    const now = shown(about.shows.read);
+    if (now !== null) put(about.shows.read, about.shows.as(answer, now));
+  }
   return Promise.all([joined, about.changes?.length ? changed(about.changes) : undefined]).then(() => undefined);
 }
 

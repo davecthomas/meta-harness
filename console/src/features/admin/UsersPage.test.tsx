@@ -15,10 +15,13 @@ const USERS = [
 
 function show() {
   const asked: { method: string; url: string; body: unknown }[] = [];
+  // The domains as the service keeps them: a read after a save answers the saved ones.
+  let kept = ["example.com"];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     if (method !== "GET") asked.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : null });
-    const domains = url === "/v1/admin/invite-domains" ? { domains: method === "GET" ? ["example.com"] : (JSON.parse(String(init?.body)) as { domains: string[] }).domains } : null;
+    if (url === "/v1/admin/invite-domains" && method === "PUT") kept = (JSON.parse(String(init?.body)) as { domains: string[] }).domains;
+    const domains = url === "/v1/admin/invite-domains" ? { domains: kept } : null;
     const answer = domains ?? (url === "/v1/me" ? { identity: "dave@example.com", roles: ["operator", "admin"] } : method === "GET" ? { users: USERS } : USERS[1]);
     return Promise.resolve(new Response(JSON.stringify(answer), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
@@ -110,4 +113,81 @@ test("each user also shows as a card with every column and every row button", as
   const dave = screen.getByTestId("card-user-dave@example.com");
   expect(dave.textContent).toContain("(you)");
   expect(within(dave).getByRole("button", { name: "End access" })).toBeTruthy();
+});
+
+// Every send on the page waits for `answer`, so a test sees the control while the send is out.
+function held() {
+  const users = [
+    ...USERS,
+    { email: "sam@example.com", role: "admin", status: "active", invited_by: "dave@example.com", invited_at: "2026-11-02T10:00:00Z", last_sign_in_at: null },
+    { email: "gone@example.com", role: "user", status: "deprovisioned", invited_by: "dave@example.com", invited_at: "2026-11-03T10:00:00Z", last_sign_in_at: null },
+  ];
+  const sends: ((status: number, body: unknown) => void)[] = [];
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if ((init?.method ?? "GET") !== "GET") return new Promise<Response>((resolve) => sends.push((status, body) => resolve(json(body, status))));
+    if (url === "/v1/admin/invite-domains") return Promise.resolve(json({ domains: ["example.com"] }));
+    if (url === "/v1/me") return Promise.resolve(json({ identity: "dave@example.com" }));
+    return Promise.resolve(json({ users }));
+  });
+  render(<MantineProvider theme={theme}><MemoryRouter><UsersPage /></MemoryRouter></MantineProvider>);
+  return sends;
+}
+
+// Whether the failure sits beside the control: in the same small part of the page.
+function beside(control: HTMLElement, failed: HTMLElement): boolean {
+  for (let at = control.parentElement, up = 0; at && up < 5; at = at.parentElement, up++) if (at.contains(failed)) return true;
+  return false;
+}
+
+const CONTROLS: [string, () => Promise<HTMLElement>][] = [
+  ["Invite", async () => {
+    fireEvent.change(screen.getByLabelText("Invite a user"), { target: { value: "new@example.com" } });
+    const button = screen.getByRole("button", { name: "Invite" });
+    fireEvent.click(button);
+    return button;
+  }],
+  ["Save of the domains", async () => {
+    fireEvent.change(await screen.findByLabelText("Only allow invites to these email domains"), { target: { value: "example.com, partner.org" } });
+    const button = screen.getByRole("button", { name: "Save" });
+    fireEvent.click(button);
+    return button;
+  }],
+  ["Invite again", async () => {
+    const button = within(screen.getByTestId("user-gone@example.com")).getByRole("button", { name: "Invite again" });
+    fireEvent.click(button);
+    return button;
+  }],
+  ["Confirm: end their access", async () => {
+    const row = screen.getByTestId("user-pat@example.com");
+    fireEvent.click(within(row).getByRole("button", { name: "Remove" }));
+    const button = within(row).getByRole("button", { name: "Confirm: end their access" });
+    fireEvent.click(button);
+    return button;
+  }],
+  ["the role select", async () => {
+    const select = within(screen.getByTestId("user-sam@example.com")).getByLabelText("Role of sam@example.com");
+    fireEvent.change(select, { target: { value: "user" } });
+    return select;
+  }],
+  ["Make admin", async () => {
+    fireEvent.change(within(screen.getByTestId("user-pat@example.com")).getByLabelText("Role of pat@example.com"), { target: { value: "admin" } });
+    const button = await screen.findByRole("button", { name: "Make admin" });
+    fireEvent.click(button);
+    return button;
+  }],
+];
+
+test.each(CONTROLS)("%s is busy from the press, and a refusal shows beside it", async (_name, press) => {
+  const sends = held();
+  await screen.findByTestId("user-gone@example.com");
+  const control = await press();
+  // The same frame as the press: no answer has come.
+  expect(control.getAttribute("aria-busy")).toBe("true");
+  expect(sends).toHaveLength(1);
+  sends[0](409, { detail: "Muxxy turned it down." });
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain("Muxxy turned it down. Nothing changed.");
+  expect(beside(control, failed)).toBe(true);
+  await waitFor(() => expect(control.getAttribute("aria-busy")).toBeNull());
 });
