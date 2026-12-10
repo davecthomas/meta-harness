@@ -7,7 +7,6 @@ import { type ReactNode, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Alert, Anchor, Badge, Button, Group, SegmentedControl, Stack, Table, Text } from "@mantine/core";
 import { reloadNeeds, useNeedsYou } from "../../overview/needsYou";
-import { Said } from "../../../components/Said";
 import { UnstickGoal } from "../Unstick";
 import { GoalBoard, GoalGraph, GoalProgress, needOf } from "../GoalBoard";
 import { NeedButton } from "../needActions";
@@ -26,7 +25,7 @@ import { DataTable, Empty, IssueLink, ScrollFold, SectionTitle, when } from "../
 import { useInfinite } from "../../../hooks";
 import { useNow } from "../../../clock";
 import type { GoalTabProps } from "./types";
-import { planningOf, watching } from "../watch";
+import { noTasksSaid } from "../noTasks";
 
 // When the board last refreshed, counted up each second, or why its latest refresh failed.
 function Refreshed({ at, error }: { at: number | null; error: string | null }) {
@@ -211,22 +210,8 @@ export function WorkTab(props: GoalTabProps) {
             );
           }}
         />
-      ) : status === "not_started" ? (
-        <Empty>No tasks yet. They appear when the goal starts.</Empty>
-      ) : watching(goal) && goal.status === "active" && !planningOf(goal) ? (
-        <Empty>{`Watching ${goal.label ?? "its label"}. No open issues.`}</Empty>
-      ) : planningOf(goal) ? (
-        // What comes once the plan is approved, as the planner says it (said.awaited): who approves it, and whether
-        // approving builds anything.
-        <Empty>{goal.awaited ? <Said served={goal.awaited.tasks} /> : "Muxxy is planning this goal."}</Empty>
-      ) : goal.ended ? (
-        <Empty>The goal ended before it had any tasks.</Empty>
-      ) : goal.tracker === "mh" ? (
-        <Empty>{goal.awaited ? <Said served={goal.awaited.tasks} /> : "No tasks yet."}</Empty>
       ) : (
-        <Empty>
-          No issues yet. {goal.label ? <>Label an open issue <Badge variant="outline" tt="none" radius="sm">{goal.label}</Badge> in one of the goal's repos, or pick issues with Add issues.</> : "Pick issues with Add issues."} {goal.awaited && <Said served={goal.awaited.issues} />}
-        </Empty>
+        <Empty>{noTasksSaid(goal, status)}</Empty>
       )}
       </ListBox>
       <div ref={shown.sentinel} />
