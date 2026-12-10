@@ -27,6 +27,6 @@ export const GOAL_TABS: GoalTab[] = [
 ];
 
 // The tab a goal opens on: its plan while it is planned, its work while it runs, otherwise the overview.
-export function openingTab(status: string): string {
-  return status === "planning" ? "plan" : status === "active" ? "work" : "overview";
+export function openingTab(status: string, planning?: boolean): string {
+  return (planning ?? status === "planning") ? "plan" : status === "active" ? "work" : "overview";
 }

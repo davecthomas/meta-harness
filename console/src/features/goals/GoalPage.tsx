@@ -13,6 +13,8 @@ import { STEP_EVENTS } from "../tasks/path";
 import { api, trackerTitle, goalStatus, goalTitle, type Goal, type GoalMove, type IssueLink as Issue, type IssueProgress, type LabelIssue, type MhEvent, type Task } from "../../api";
 import { goalSource } from "../trackers/refs";
 import { RunningTimer } from "./RunningTimer";
+import { WatchLine } from "./WatchLine";
+import { planningOf } from "./watch";
 import { CancelGoal } from "./CancelGoal";
 import { ImproveGoal } from "./ImproveGoal";
 import { NoSuchRecord, isNotFound } from "../../components/NoSuchRecord";
@@ -128,7 +130,7 @@ export function GoalPage() {
   // the budget, the issues (needActions.tsx). The tab that holds it opens, the action is done once the goal is
   // shown, and then ?do= is taken off the address, so a reload does not do it again. Other values stay.
   const arrived = goal?.id === goalId;
-  const planning = !!goal?.planning;
+  const planning = goal ? planningOf(goal) : false;
   // How many of the goal's needs are in each tab, for its mark; and a need's button opens its tab at it.
   const marks = useTabNeeds(goalId, goTab, arrived);
   // The goal's needs, from the one list every page reads (needsYou.ts).
@@ -299,7 +301,7 @@ export function GoalPage() {
   const open = !goal.ended;
   const status = goalStatus(goal);
   const editable = { goal, readOnly: !open, save: saveField };
-  const active = picked ?? openingTab(goal.status);
+  const active = picked ?? openingTab(goal.status, planning);
   shown.current = active;
   const reload = () => void Promise.all([load(), loadProgress()]);
   const tabProps: GoalTabProps = {
@@ -448,6 +450,7 @@ export function GoalPage() {
             )}
             <Group gap="xs"><StatusBadge status={goalBadge(goal)} /><Text size="sm" c="dimmed" ff="monospace">{goal.id}</Text></Group>
           </Stack>
+      <WatchLine goal={goal} open={open} onChanged={reload} />
       <WaitsFor goal={goal} />
       <ErrorAlert error={error} />
       <BudgetAlert goal={goal} onResumed={() => void act(async () => undefined)} />

@@ -113,3 +113,9 @@ test("under the track budget policy a goal over its budget keeps going, with not
   expect(container.textContent).toContain("this budget does not stop the goal for now");
   expect(screen.queryByRole("button", { name: "Raise budget" })).toBeNull();
 });
+
+test("a watching goal's budget says per month, with the month's spend", () => {
+  const issues = [{ ref: "github:o/r#1", repo: "o/r", state: "open", depends_on: [], refused_reason: null, task_id: "t-1", task_status: "running", task_status_reason: null, pr_url: null, pr_state: null, checks: null }];
+  inPage(<GoalProgress issues={issues} spend={{ "t-1": 99 }} budget="10" goal={goal({ budget_period: "month", spent_usd: "3.5000", cost_usd: "99.00" })} />);
+  expect(screen.getByTestId("goal-progress").textContent).toContain("$3.50 spent this month of $10.00 per month");
+});

@@ -18,7 +18,9 @@ const usd = (value: string | number | null | undefined) => `$${Number(value ?? 0
 
 // What the goal has spent, the one figure every page shows for it: what its tasks' runs cost (cost_usd, the
 // total of its Spend window). Before that is read, the spend the planner recorded at its last look.
-export function spentOf(goal: Pick<Goal, "spent_usd" | "cost_usd">): number {
+export function spentOf(goal: Pick<Goal, "spent_usd" | "cost_usd" | "budget_period">): number {
+  // A watching goal's budget counts one month, so what it has spent is the month's, as the planner counts it.
+  if (goal.budget_period === "month") return Number(goal.spent_usd ?? 0) || 0;
   return Number(goal.cost_usd ?? goal.spent_usd ?? 0) || 0;
 }
 
