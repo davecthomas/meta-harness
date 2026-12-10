@@ -144,7 +144,6 @@ RAW_FIELD_RULES_ALLOWED = {
     + "which list shows a served goal: the status filter its query sends, so the store moves a row as the service lists it",
     "features/goals/RunningTimer.tsx": DISPLAY + "the timer's label by whether the goal ended or paused",
     "features/goals/sizing.tsx": OTHER + "an HTTP 409, when a split was claimed first and its drafts are kept",
-    "features/goals/tabs/OverviewTab.tsx": DISPLAY + "which panels a goal being planned shows",
     "features/goals/tabs/SettingsTab.tsx": DISPLAY + "Met or Ended beside the date the goal closed",
     "features/goals/tabs/WorkTab.tsx": DISPLAY
     + "the view a goal opens on, a running row's edge and the empty list's words; Remove shows while the goal is open",

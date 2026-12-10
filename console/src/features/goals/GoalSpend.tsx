@@ -9,7 +9,7 @@ const KINDS: [string, string][] = [["task", "Tasks' own runs"], ["review", "Revi
 // Where a goal's money went, shown in its Spend tab: how much went to the tasks' own runs, to reviews and
 // to fixes, and each task with what its runs spent, the most expensive first. It reads when the tab opens and
 // again when the goal changes.
-export function GoalSpend({ goalId }: { goalId: string }) {
+export function GoalSpend({ goalId, unit = "" }: { goalId: string; unit?: string }) {
   const { data: spend, error } = useData(api.goalSpend(goalId));
   const tasks = spend?.tasks ?? [];
   const total = spend ? Number(spend.usd) : 0;
@@ -21,7 +21,7 @@ export function GoalSpend({ goalId }: { goalId: string }) {
       {spend && (
         <>
           <Text size="sm">
-            <Text span fw={650}>${total.toFixed(2)}</Text> spent{spend.max_usd ? ` of a $${Number(spend.max_usd).toFixed(2)} budget` : ""}, across {tasks.length} tasks.
+            <Text span fw={650}>${total.toFixed(2)}</Text> spent{spend.max_usd ? ` of a $${Number(spend.max_usd).toFixed(2)} budget${unit}` : ""}, across {tasks.length} tasks.
           </Text>
           <Group gap="xl" data-testid="goal-spend-kinds">
             {KINDS.map(([kind, name]) => {

@@ -538,6 +538,9 @@ export const goalsApi = {
   goalSpec: (id: string) => read<{ name: string; text: string }>(`/v1/goals/${id}/spec`, { on: [] }),
   // What getting the goal's stuck tasks moving would do, and doing it: each takes its recommended step.
   unstickPlan: (id: string) => read<UnstickPlan>(`/v1/goals/${id}/unstick`, { on: ["task", "goal"], goal: id }),
+  // Stops a watching goal's watch (on: false), or starts it again while the goal is open (on: true).
+  setWatch: (id: string, on: boolean) =>
+    send<Goal>(`/v1/goals/${id}/watch`, { method: "POST", body: JSON.stringify({ on }) }, { changes: [{ kinds: ["goal", "needs"], goal: id }] }),
   unstick: (id: string) => send<UnstickResult>(`/v1/goals/${id}/unstick`, { method: "POST" }, { changes: [{ kinds: ["task", "goal", "plan", "needs"], goal: id }] }),
   // items: the decisions on the goal's issues; left out, those of the version before stay.
   savePlan: (id: string, drafts: PlanDraft[], items?: PlanItem[]) =>

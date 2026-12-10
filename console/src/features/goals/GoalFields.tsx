@@ -11,6 +11,7 @@ import { RepoPick } from "./RepoPick";
 import { RepoMarker } from "../repos/RepoMarker";
 import { PARALLEL_HELP, parallelLabel } from "./parallel";
 import { notMoved } from "../../client";
+import { budgetUnit } from "./watch";
 
 // Each field an operator set on a goal, edited where the goal page shows it. A save sends only that field.
 export interface FieldProps {
@@ -161,7 +162,7 @@ export function BudgetEdit({ goal, readOnly, save }: FieldProps) {
       label="budget"
       readOnly={readOnly}
       value={goal.max_usd ? Number(goal.max_usd) : ""}
-      display={<Text size="sm">{goal.max_usd ? `$${Number(goal.max_usd).toFixed(2)}` : "None"}</Text>}
+      display={<Text size="sm">{goal.max_usd ? `$${Number(goal.max_usd).toFixed(2)}${budgetUnit(goal)}` : "None"}</Text>}
       same={sameAmount}
       check={(v) => (v === "" || Number(v) > 0 ? null : "Enter an amount over $0, or leave it empty for no budget: each task still stops at its own spend limit.")}
       // Emptied: the goal has no budget.

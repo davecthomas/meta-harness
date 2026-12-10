@@ -26,6 +26,7 @@ import { DataTable, Empty, IssueLink, ScrollFold, SectionTitle, when } from "../
 import { useInfinite } from "../../../hooks";
 import { useNow } from "../../../clock";
 import type { GoalTabProps } from "./types";
+import { planningOf, watching } from "../watch";
 
 // When the board last refreshed, counted up each second, or why its latest refresh failed.
 function Refreshed({ at, error }: { at: number | null; error: string | null }) {
@@ -189,7 +190,12 @@ export function WorkTab(props: GoalTabProps) {
               refusedReason: i.refused_reason,
               dependsOn: i.depends_on,
               wasSplit: !!read?.was_split,
-              note: read && <SplitNote issue={read} from={splitFrom.get(i.ref)} />,
+              note: (read || i.repo_reason) && (
+                <>
+                  {read && <SplitNote issue={read} from={splitFrom.get(i.ref)} />}
+                  {i.repo_reason && <Text size="xs" c="dimmed" data-testid="repo-reason">{i.repo_reason}</Text>}
+                </>
+              ),
             };
           })}
           actions={(row) => {
@@ -204,7 +210,9 @@ export function WorkTab(props: GoalTabProps) {
         />
       ) : status === "not_started" ? (
         <Empty>No tasks yet. They appear when the goal starts.</Empty>
-      ) : goal.status === "planning" ? (
+      ) : watching(goal) && goal.status === "active" && !planningOf(goal) ? (
+        <Empty>{`Watching ${goal.label ?? "its label"}. No open issues.`}</Empty>
+      ) : planningOf(goal) ? (
         // What comes once the plan is approved, as the planner says it (said.awaited): who approves it, and whether
         // approving builds anything.
         <Empty>{goal.awaited ? <Said served={goal.awaited.tasks} /> : "Muxxy is planning this goal."}</Empty>
