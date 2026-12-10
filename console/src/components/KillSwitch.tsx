@@ -3,10 +3,10 @@ import { Alert, Button, Group, Modal, Stack, Text, TextInput, Tooltip } from "@m
 import { IconAlertTriangle, IconHourglass, IconPlayerPlay, IconPlayerStop } from "@tabler/icons-react";
 import { api } from "../api";
 import { forget as forgetData, put, readNow, useData } from "../data";
-import { errorMore, errorOpen } from "./ReadFailed";
-import { Details, Said, SaidDetails } from "./Said";
+import { Said, SaidDetails } from "./Said";
 import { when } from "./ui";
-import { notMovedSend } from "../action";
+import { useAction } from "../action";
+import { Failed } from "./Failed";
 
 // The kill switch on every page: a Stop everything button in the header for an admin, and while it is on, or a
 // deploy drains, a banner over every page saying so, with who did it, when and why, and the way back.
@@ -49,46 +49,37 @@ const ASK: Record<Change, { title: string; says: string; button: string; color: 
   },
 };
 
-// Asks before changing the switch, with an optional reason that is recorded with the change.
+// Asks before changing the switch, with an optional reason that is recorded with the change. The switch's own
+// button is busy from the press until the banner shows the new state, and a failure shows beside it.
 function Confirm(props: { change: Change | null; onClose: () => void }) {
   const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [more, setMore] = useState("");
+  const { busy, failed, act, clear } = useAction();
   useEffect(() => {
     setReason("");
-    setError(null);
-  }, [props.change]);
+    clear();
+  }, [props.change, clear]);
   if (!props.change) return null;
   const ask = ASK[props.change];
   const change = props.change;
   async function go() {
-    setBusy(true);
-    try {
-      const reasonGiven = reason.trim() || ask.fallback;
-      const state =
-        change === "stop" ? await notMovedSend(api.setKillSwitch(true, reasonGiven))
-        : change === "lift" ? await notMovedSend(api.setKillSwitch(false, reasonGiven))
-        : await notMovedSend(api.setKillSwitchMode("off", reasonGiven));
+    const reasonGiven = reason.trim() || ask.fallback;
+    const done = await act(async (run) => {
+      const state = await run(change === "end-drain" ? api.setKillSwitchMode("off", reasonGiven) : api.setKillSwitch(change === "stop", reasonGiven));
+      // The answer is the switch as it now stands: every part showing it shows it, with no second read.
       put(api.killSwitch(), state);
-      props.onClose();
-    } catch (err) {
-      setError(`${errorOpen(err)}. Try again; if it keeps failing, Sysadmin, Logs has the warning that says why.`);
-      setMore(errorMore(err));
-    } finally {
-      setBusy(false);
-    }
+    });
+    if (done) props.onClose();
   }
   return (
-    <Modal opened onClose={props.onClose} title={ask.title} centered>
+    <Modal opened onClose={() => !busy && props.onClose()} title={ask.title} centered>
       <Stack gap="md">
         <Text size="sm">{ask.says}</Text>
         <TextInput label="Reason" description="Recorded with the change, and shown to everyone while it lasts." value={reason} onChange={(e) => setReason(e.currentTarget.value)} data-autofocus />
-        {error && <Alert color="red">{error}{more && <Details>{more}</Details>}</Alert>}
         <Group justify="flex-end">
-          <Button variant="default" onClick={props.onClose}>Cancel</Button>
-          <Button color={ask.color} loading={busy} onClick={go}>{ask.button}</Button>
+          <Button variant="default" disabled={busy} onClick={props.onClose}>Cancel</Button>
+          <Button color={ask.color} loading={busy} aria-busy={busy || undefined} onClick={() => void go()}>{ask.button}</Button>
         </Group>
+        {failed && <Failed failure={failed} />}
       </Stack>
     </Modal>
   );

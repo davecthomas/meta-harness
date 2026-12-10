@@ -1,19 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useReread } from "../data";
+import { useData } from "../data";
+import { useNow } from "../clock";
 import { Text } from "@mantine/core";
 import { useLocation } from "react-router-dom";
 import { api } from "../api";
 import { anyUnsaved } from "./UnsavedChanges";
-import { notMoved } from "../client";
 
 // A page open across a deploy keeps running the console it loaded, so new buttons and fixes stay out of it: an
-// operator back at a tab left open overnight saw a page that two fixes had already changed. This reads the
-// deployed commit every minute, and at once when the tab is shown again. Once it is not the one the page loaded
-// with, the page loads the new console by itself. There is nothing to press: a button for it was one more thing
+// operator back at a tab left open overnight saw a page that two fixes had already changed. This shows the
+// deployed commit from the store, which reads it again whenever the stream of changes opens again: a deploy
+// restarts the service that sends it (api.version). A tab out of view reads it when it is shown again. Once it
+// is not the one the page loaded with, the page loads the new console by itself. There is nothing to press: a button for it was one more thing
 // asked of the operator. It waits only while loading would cost them something (an unsaved edit, a field being
 // typed in, an open dialog), and says it updated in a line in the header that goes after a few seconds.
-
-export const EVERY_MS = 60_000;
 
 // Loads the console again. Kept apart so a test can see it asked.
 export const reloader = { reload: () => window.location.reload() };
@@ -59,8 +58,10 @@ export function busy(): boolean {
 
 export function NewVersion() {
   const loaded = useRef<string | null>(null);
+  const { data: running } = useData(api.version());
+  if (running?.commit && loaded.current === null) loaded.current = running.commit;
   // The version now deployed, once it is not the one this page loaded: "" when the service names none.
-  const [newer, setNewer] = useState<string | null>(null);
+  const newer = running?.commit && running.commit !== loaded.current ? running.version ?? "" : null;
   const where = useLocation();
 
   // A quiet line in the header for a few seconds: no box over the page, nothing to close.
@@ -73,30 +74,18 @@ export function NewVersion() {
     return () => clearTimeout(timer);
   }, []);
 
-  const look = useCallback(
-    () =>
-      notMoved(api.version()).then(
-        (running) => {
-          if (!running.commit) return;
-          if (loaded.current === null) loaded.current = running.commit;
-          else if (running.commit !== loaded.current) setNewer(running.version ?? "");
-        },
-        () => undefined,
-      ),
-    [],
-  );
-  useEffect(() => void look(), [look]);
-  // In view or not, as before: a tab left open learns of the new version and loads it when it is next seen.
-  useReread(() => void look(), EVERY_MS, true, true);
-
   // The new console loads by itself, with nothing to press, as soon as loading it would cost the operator
   // nothing: no unsaved edit, no field being typed in, no dialog open. Until then it looks again every few
-  // seconds, and when the tab is shown again or the operator moves to another page.
+  // seconds, and when the operator moves to another page.
+  const now = useNow(newer !== null, RETRY_MS);
+  // Whether the reload has been asked for: once is enough while the page goes.
+  const reloading = useRef(false);
   const go = useCallback(() => {
-    if (newer !== null && !document.hidden && !busy()) reloadBySelf(newer);
+    if (newer === null || reloading.current || document.hidden || busy()) return;
+    reloading.current = true;
+    reloadBySelf(newer);
   }, [newer]);
-  useEffect(go, [go, where.key]);
-  useReread(go, RETRY_MS, newer !== null);
+  useEffect(go, [go, where.key, now]);
 
   if (!updated) return null;
   return (

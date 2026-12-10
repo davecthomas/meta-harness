@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
@@ -133,4 +133,26 @@ test("an admin can still stop everything when the switch cannot be read at all",
   show(true);
   expect(await screen.findByRole("button", { name: "Stop everything" })).toBeTruthy();
   expect(await screen.findByText("Could not read the kill switch")).toBeTruthy();
+});
+
+test("the dialog's button is busy from the press until the answer, and a refusal shows beside it", async () => {
+  let answer!: (response: Response) => void;
+  vi.stubGlobal("fetch", (_url: string, init?: RequestInit) =>
+    init?.method === "POST" ? new Promise<Response>((done) => (answer = done)) : respond({ ...OFF, running: 2 }),
+  );
+  show(true);
+  fireEvent.click(await screen.findByRole("button", { name: "Stop everything" }));
+  const dialog = await screen.findByRole("dialog");
+  const confirm = within(dialog).getByRole("button", { name: "Stop everything" });
+
+  fireEvent.click(confirm);
+  // In the same frame as the press, before any answer.
+  expect(confirm.getAttribute("aria-busy")).toBe("true");
+
+  await act(async () => answer(new Response(JSON.stringify({ detail: "The scheduler is restarting." }), { status: 409 })));
+  const failed = await within(dialog).findByTestId("action-failed");
+  expect(failed.textContent).toContain("The scheduler is restarting.");
+  expect(failed.textContent).toContain("Nothing changed.");
+  expect(confirm.getAttribute("aria-busy")).toBeNull();
+  expect(screen.getByRole("dialog")).toBeTruthy();
 });
