@@ -94,8 +94,9 @@ export function LogsPage() {
   const [older, setOlder] = useState<Older>(() => fresh(""));
   const mine = older.of === viewPath ? older : fresh(viewPath);
   const olderRead = useData(from_ && mine.asking ? api.logs({ ...from_, page: mine.asking }) : null);
-  // An answer kept from an earlier read of the same token is taken only once a read after the press has landed.
-  if (mine.asking && olderRead.data && !olderRead.refreshing) {
+  // An answer kept from an earlier read of the same token is taken only once a read after the press has landed,
+  // and never when that read failed: the page keeps asking and shows the error.
+  if (mine.asking && olderRead.data && !olderRead.refreshing && !olderRead.error) {
     const page = olderRead.data;
     setOlder({ of: viewPath, pages: [...mine.pages, page], asking: null, empties: page.entries.length ? 0 : mine.empties + 1 });
   }

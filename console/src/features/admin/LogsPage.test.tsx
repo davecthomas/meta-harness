@@ -118,3 +118,29 @@ test("after empty older pages, Read older entries asks Cloud Logging again for t
   expect(older).toContain("after");
   expect(screen.getByText("Newest line.")).toBeTruthy();
 });
+
+test("after empty older pages, a refused read shows its error and the press reads again", async () => {
+  // Empty pages keep the same token, then Cloud Logging refuses the read after the press, then answers.
+  let state: "empty" | "refuse" | "answer" = "empty";
+  vi.stubGlobal("fetch", (url: string) => {
+    if (!url.includes("page=e")) return page([line("Newest line.", "2026-11-09T10:00:00Z")], "e");
+    if (state === "refuse") return answer({ detail: "Google's limit of 60 log reads a minute for this project is reached. The entries shown stay." }, 409);
+    return state === "answer" ? page([line("Older line.", "2026-11-09T08:00:00Z")]) : page([], "e");
+  });
+  show();
+
+  const more = await screen.findByRole("button", { name: "Read older entries" });
+  state = "refuse";
+  fireEvent.click(more);
+  // The earlier empty answer is not taken: the error shows, and the button stays to read again.
+  expect(await screen.findByText(/60 log reads a minute/)).toBeTruthy();
+  await new Promise((done) => setTimeout(done, 200));
+  expect(screen.getByText(/60 log reads a minute/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Read older entries" })).toBeTruthy();
+  expect(screen.queryByText("Reading older entries")).toBeNull();
+
+  state = "answer";
+  fireEvent.click(screen.getByRole("button", { name: "Read older entries" }));
+  expect(await screen.findByText("Older line.")).toBeTruthy();
+  await waitFor(() => expect(screen.queryByText(/60 log reads a minute/)).toBeNull());
+});
