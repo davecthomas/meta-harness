@@ -905,11 +905,16 @@ def create_app(
             lines,
             suggestions,
             # The causes Muxxy can check: a problem with one applies while the check fails (health/checks.py).
-            health_checks.checker(
-                lambda: health_checks.app_grants(lambda: asyncio.run(apps.granted())) if apps is not None else None,
-                held_settings,
-            ),
+            health_checks.checker(app_grants, held_settings),
         )
+
+    def app_grants() -> dict[str, dict[str, str]] | None:
+        """What each GitHub App's installation grants now, read at most once in five minutes. None with no App
+        set up, or when the read failed, so a problem about a permission keeps its last answer."""
+        if apps is None:
+            return None
+        found = apps
+        return health_checks.app_grants(lambda: asyncio.run(found.granted()))
 
     def held_settings() -> set[str] | None:
         """The settings the services still run on a default for, from each one's newest report. None when the
