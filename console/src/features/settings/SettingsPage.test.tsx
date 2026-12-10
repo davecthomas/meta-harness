@@ -227,3 +227,62 @@ test("every setting name on Settings has an i tip with text", async () => {
     fireEvent.mouseLeave(tip as Element);
   }
 });
+
+function page() {
+  render(
+    <MantineProvider theme={theme}>
+      <Notifications />
+      <MemoryRouter>
+        <SettingsPage />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+}
+
+test("the autonomy picker is busy from the press, and a refusal shows under it", async () => {
+  // The save waits for its answer, so the test sees the picker while the save is out.
+  const answers: ((status: number, body: unknown) => void)[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url === "/v1/me/settings" && init?.method === "PUT") {
+      return new Promise<Response>((resolve) => answers.push((status, body) => resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }))));
+    }
+    if (url === "/v1/me/settings") return respond(SAVED);
+    if (url === "/v1/repos") return respond({ repos: [] });
+    return respond({});
+  });
+  page();
+  const assertive = (await screen.findByRole("radio", { name: "Assertive" })) as HTMLInputElement;
+  fireEvent.click(assertive);
+  expect(assertive.disabled).toBe(true);
+  await waitFor(() => expect(answers).toHaveLength(1));
+  answers[0](409, { detail: "Assertive is not offered here." });
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain("Assertive is not offered here.");
+  expect(screen.getByTestId("autonomy").parentElement?.contains(failed)).toBe(true);
+  expect(assertive.disabled).toBe(false);
+});
+
+test("a field saves nothing when the settings cannot be read first, and says why beside it", async () => {
+  // A save is built on the settings as they are now: with none to build on, it sends nothing.
+  let reads = 0;
+  const put: unknown[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url === "/v1/me/settings" && init?.method === "PUT") {
+      put.push(init.body);
+      return respond(SAVED);
+    }
+    if (url === "/v1/me/settings") {
+      reads += 1;
+      return reads === 1 ? respond(SAVED) : Promise.resolve(new Response(JSON.stringify({ detail: "down" }), { status: 503, headers: { "Content-Type": "application/json" } }));
+    }
+    if (url === "/v1/repos") return respond({ repos: [] });
+    return respond({});
+  });
+  page();
+  const notify = (await screen.findByRole("switch", { name: "Browser notifications when something needs me" })) as HTMLInputElement;
+  fireEvent.click(notify);
+  expect(notify.disabled).toBe(true);
+  expect(await screen.findByText("Muxxy could not read your settings, so it saved nothing. Try again.")).toBeTruthy();
+  expect(put).toHaveLength(0);
+  expect(notify.checked).toBe(SAVED.notifications);
+});
