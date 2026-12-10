@@ -226,7 +226,15 @@ function parseRun(body: Record<string, unknown>): RunRequest {
 		grant_key: text(body, "grant_key"),
 		skills: parseSkills(body.skills),
 		guidance: parseGuidance(body.guidance),
+		needs_work: parseNeedsWork(body.needs_work),
 	};
+}
+
+/** Whether the control plane reads the needs_work outcome: true or false, false when absent. */
+function parseNeedsWork(value: unknown): boolean {
+	if (value === undefined || value === null) return false;
+	if (typeof value !== "boolean") throw new HttpError(400, `"needs_work" must be true or false.`);
+	return value;
 }
 
 // The control plane caps the guidance at 32 KB of files, and its framing adds a few lines.
