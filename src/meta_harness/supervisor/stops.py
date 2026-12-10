@@ -1,9 +1,10 @@
-"""Each task that stops stuck, logged once for System health, which groups the stops by cause.
+"""Each task that stops stuck, logged once.
 
 A task the Task Manager sets aside, or hands to a person because every step it may take is used, is a stop.
-Its log line's template holds the cause (the situation it stopped in), so System health keeps one problem for
-each cause, counts the tasks it named, and offers File issue and Fix it, as it does for any logged defect. A stop
-is marked a defect: Muxxy did not take the task home.
+A stop is the task's own state. The task's page and the list of what needs the operator say it, and System
+health lists only Muxxy's own errors, so the line is INFO with no problem mark. Its template holds the cause (the
+situation it stopped in). The next planning run for the repo reads its stops from each task's standing
+(planner/stuck_causes.py).
 """
 
 import logging
@@ -26,6 +27,6 @@ def stopped(owner: str, situation: str, kind: str) -> bool:
 
 
 def logged(task_id: str, cause: str, reason: str) -> None:
-    """Logs one stop. cause: the situation the task stopped in, before any set aside; it names the problem."""
+    """Logs one stop. cause: the situation the task stopped in, before any set aside."""
     template = "a task stopped stuck (" + cause.replace("%", "") + "): %s, because %s"
-    log.warning(template, task_id, reason, extra={"problem": "defect"})
+    log.info(template, task_id, reason)

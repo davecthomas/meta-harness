@@ -2571,11 +2571,10 @@ Assertive and YOLO, it also ends a hold for a task's own limit that it can't rai
 | `rerun_checks` | Rerun failed jobs; on the base, newest commit only, so old code isn't deployed | Policy, by run attempts |
 | `restart_checks` | Close and reopen a pull request whose required checks never started | Policy, per head commit |
 
-**Stuck tasks in System health.** The Task Manager logs a stuck task once as a defect (`supervisor/stops.py`): one
-it sets aside, or one it hands to a person in a stuck situation. The line's template holds the situation it stopped
-in, so System health keeps one problem for each cause. Its card counts the tasks it named and what they spent, and
-offers File issue and Fix it. The next planning run for a repo gets that repo's stops of the last two weeks, as data
-between random markers (`planner/stuck_causes.py`).
+**Stuck tasks.** The Task Manager logs a stuck task once (`supervisor/stops.py`): one it sets aside, or one it
+hands to a person in a stuck situation. The line's template holds the situation it stopped in. A stop is the task's
+own state, so the line is INFO with no problem mark, and System health never lists it. The next planning run for a
+repo gets that repo's stops of the last two weeks, as data between random markers (`planner/stuck_causes.py`).
 
 **A task that loosens a guard.** The planning run asks about a task that removes or loosens a check, a limit or a
 review: a gap that starts `Loosens a guard:` (`plans.GUARD_GAP`). While one is open the plan offers no approval at
@@ -2775,8 +2774,12 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   chosen kind wins, and the kinds a sysadmin picks from leave out `deploy`.
   The cause decides the kind. Every warning and error log call says what it means (`problems.MARKS`,
   `tests/health/test_marks.py`): `defect` (Muxxy's own code is wrong), `outside` (another system, a sibling service
-  included, failed or did not answer), `setup` (a sysadmin fixes a setting), `work` (a task's or goal's own failure)
-  or `person` (Muxxy refused a person's request, never sent). An error of the family carries its class's mark, which
+  included, failed or did not answer), `setup` (a sysadmin fixes a setting), `work` (Muxxy failed at something for
+  one task or goal, such as a read of its earlier rounds) or `person` (Muxxy refused a person's request, never
+  sent). A task's own state is no problem: a task that stopped stuck, a run that failed or ended with its review
+  unresolved, the Task Manager's decision on a task and a budget hold log at INFO with no mark, since the task's
+  page and the list of what needs the operator say them (`tests/health/test_marks.py` fails one that is louder).
+  An error of the family carries its class's mark, which
   wins over the call's, so one call that catches several kinds marks each for its own; an exception no code caught,
   which a library logs, is a defect. One log line has one mark, since a problem's mark is its newest sighting's.
   A `defect`, `setup` or `work` mark makes that kind, except a `work` mark on a problem that named 10 or more tasks
