@@ -346,28 +346,12 @@ def create_app(
     def emit_status(task: dict, previous: str, actor: str) -> None:
         if task["status"] != previous:
             if task["status"] in LOGGED_STATUSES:
-                # A problem's mark is its newest sighting's, so each mark has its own line (and so its own problem
-                # in System health): one line for both let a failed task make a pattern across tasks fixable.
+                # A task's state, which its page shows: INFO with no problem mark, so System health, which lists
+                # Muxxy's own errors, never lists it. The workflow's log names a bug in Muxxy itself.
                 if task["status"] == "failed":
-                    # The task's own failure, which its page shows. One that fails across many tasks is Muxxy's
-                    # (health/rules.py WORK_SPREAD), and the workflow's log names a bug in Muxxy itself.
-                    log.error(
-                        "task %s failed (was %s): %s",
-                        task["id"],
-                        previous,
-                        task["status_reason"],
-                        extra={"problem": "work"},
-                    )
+                    log.info("task %s failed (was %s): %s", task["id"], previous, task["status_reason"])
                 else:
-                    # A task's own outcome is work (docs/technical-design.md).
-                    log.warning(
-                        "task %s is %s (was %s): %s",
-                        task["id"],
-                        task["status"],
-                        previous,
-                        task["status_reason"],
-                        extra={"problem": "work"},
-                    )
+                    log.info("task %s is %s (was %s): %s", task["id"], task["status"], previous, task["status_reason"])
             cause, next_step = said.failure(task) if task["status"] == "failed" else (None, None)
             events.emit(
                 "task_status_changed",
@@ -991,7 +975,7 @@ def create_app(
             task, previous = store.set_status(conn, task_id, body.status, body.reason, **fields)
         emit_status(task, previous, who.actor)
         if task["waiting_on"] == "budget" and before.get("waiting_on") != "budget":
-            log.warning("task %s is held for budget: %s", task_id, task["status_reason"], extra={"problem": "work"})
+            log.info("task %s is held for budget: %s", task_id, task["status_reason"])
             events.emit("budget_hold", {"reason": task["status_reason"] or ""}, task_id=task_id, actor=who.actor)
         # A review held before its fix run, or a round waiting for the verdict of the operator who took it over.
         if task["waiting_on"] in ("review", "operator_review") and before.get("waiting_on") != task["waiting_on"]:

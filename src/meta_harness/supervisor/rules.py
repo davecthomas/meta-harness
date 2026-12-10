@@ -496,7 +496,7 @@ def decide(facts: Facts) -> Decision:
             situation=SET_ASIDE,
             ask="",
             kind=SET_ASIDE,
-            # The situation it stopped in, which System health groups stops by (stops.py).
+            # The situation it stopped in, which its stop is logged with (stops.py).
             facts={**decision.facts, "cause": decision.situation},
         )
     return replace(decision, moves=offered, saw=moves.account(facts))
