@@ -92,7 +92,7 @@ def test_a_filed_problem_the_sweep_now_calls_an_outage_offers_no_fix_and_its_iss
 
     assert (shown["kind"], shown["state"]) == (rules.OUTAGE, rules.FILED)
     assert shown["buttons"] == ["dismiss", "open_logs"]
-    with pytest.raises(store.Refused, match="now calls this problem outage, and a goal starts only for a defect"):
+    with pytest.raises(store.Refused, match="now calls this problem an outage, and a goal starts only for a defect"):
         fixing.start("sig-loud", Emitted(), "root@example.com", HEALTH, NOW)
     follow = lambda at: asyncio.run(filing.follow(tracker, at))  # noqa: E731
     # At its next update, a day after its filing, its issue is told, and never again while the kind holds.
@@ -121,5 +121,7 @@ def test_a_filed_problem_whose_issue_is_gone_is_filed_again_only_while_it_is_a_d
     conn.execute("UPDATE planner.health_problem SET issue_missing_at = %s, kind = %s", (NOW, rules.SETUP))
 
     assert "file_issue" not in store.one(conn, "sig-loud", NOW)["buttons"]
-    with pytest.raises(store.Refused, match="now calls this problem setup, and an issue is filed only for a defect"):
+    with pytest.raises(
+        store.Refused, match="now calls this problem a setup problem, and an issue is filed only for a defect"
+    ):
         _file(tracker, Emitted(), Model())

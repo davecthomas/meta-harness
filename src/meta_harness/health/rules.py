@@ -26,6 +26,14 @@ KINDS = (OUTAGE, SETUP, WORK, DEFECT)
 # A problem seen only while a deploy restarted the services (health/deploys.py). The sweep alone decides it: a
 # sysadmin picks one of KINDS.
 DEPLOY = "deploy"
+# Each kind as a sentence names it: "System health now calls this problem an outage".
+CALLED = {
+    OUTAGE: "an outage",
+    SETUP: "a setup problem",
+    WORK: "a problem of the work it names",
+    DEFECT: "a defect",
+    DEPLOY: "one seen only during a deploy",
+}
 HIGH, NORMAL = "high", "normal"
 # What made a problem high: the sysadmin's lines, or a defect that stopped a task.
 BY_LINES, BY_TASK = "lines", "task"

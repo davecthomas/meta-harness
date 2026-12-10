@@ -773,7 +773,7 @@ def not_a_defect(kind: str, what: str) -> str:
     """Why a press from a page that is out of date is refused for a problem the sweep no longer calls a defect.
     what: what a defect alone gets, as "an issue is filed"."""
     return (
-        f"System health now calls this problem {kind}, and {what} only for a defect. "
+        f"System health now calls this problem {rules.CALLED.get(kind, kind)}, and {what} only for a defect. "
         "Read the Muxxy Health page again for its kind"
     )
 

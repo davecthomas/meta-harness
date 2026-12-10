@@ -37,6 +37,7 @@ import logging
 import re
 import threading
 import time
+import traceback
 from collections.abc import Callable
 from typing import Any
 
@@ -147,8 +148,6 @@ def frames(record: logging.LogRecord) -> list[str]:
     """Where the exception a record carries was raised, as `file:line in function`, the innermost frame last and
     at most FRAMES of them. Empty for a record that carries none. The line that logs a failure only reports it:
     these say where it began, which a filed issue names a cause from (health/filing.py)."""
-    import traceback
-
     found = _carried(record)
     if found is None or found.__traceback__ is None:
         return []
