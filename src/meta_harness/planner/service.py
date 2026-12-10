@@ -1027,6 +1027,7 @@ def create_app(
                 started.append(passes.every("cost harvest", costs_api.harvest_seconds(), app.state.harvest_costs))
             stream = clients.events("planner")
             started.append(passes.every("kept answers", kept.EVERY_SECONDS, lambda: kept.follow(stream)))
+            started.append(passes.every("repo health", repo_health.RENEW_SECONDS, app.state.renew_repo_health))
             started.append(passes.once("the VM's size", asyncio.to_thread(costs_api.record_size, events)))
             if supervise_seconds > 0:
                 started.append(passes.every("supervisor", supervise_seconds, supervise_turn))

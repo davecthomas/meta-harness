@@ -7,7 +7,8 @@ A repo's own checks and deploy say what its owners count as good and as live (do
 This reads what the run service and the planner already record of them, and decides nothing: the base's
 standing checks (`base_check_ran`), the fix task for a failing base (`planner.base_fix`), the checks re-run
 for failing by chance (`remedy_applied`), and the merges a deploy check said were live (`merge_checks`).
-Reading it asks the code host only for how long the checks usually take, which is kept ten minutes.
+The answer is kept by who may see it and dropped by a change to a repo's base or checks (`kept.py`). The code
+host is read by a repeating pass, never while a page waits, once a repo has been read.
 """
 
 import asyncio
@@ -18,7 +19,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI
 
-from meta_harness import db
+from meta_harness import db, kept, owners
 from meta_harness.planner import base_fix, repos, store
 from meta_harness.run_service import base_repair
 from meta_harness.supervisor.goals import goal_standing
@@ -246,6 +247,12 @@ def gather(
     return sorted(found, key=lambda r: (not (r["base"] and r["base"]["state"] == "failing"), r["repo"].lower()))
 
 
+# How often the checks each repo shows are read again from the code host, off any page's wait.
+RENEW_SECONDS = 30.0
+# The most a kept answer stands without an event dropping it.
+KEPT_SECONDS = 60.0
+
+
 def register(
     app: FastAPI,
     operator: Any,
@@ -255,34 +262,77 @@ def register(
     last_deploy: Callable[[str, str], Awaitable[dict | None]] | None = None,
     check_names: Callable[[str], Awaitable[list[str]]] | None = None,
 ) -> None:
-    @app.get("/v1/repos/health")
-    async def repos_health(who: str = Depends(operator)) -> dict:
-        """Each repo with an open goal or a registry entry, a failing base first: how its base stands, how long
-        its checks usually take and which were re-run for failing by chance, the work there, the last change
-        its deploy check said was live, and its settings. `failing` counts the repos whose base fails."""
+    """Adds the route and `app.state.renew_repo_health`, the turn of the pass that reads the code host again.
 
-        def names() -> list[str]:
-            with db.session(autocommit=True) as conn:
-                goals = store.list_goals(conn, list(OPEN))
-            return sorted(
-                {name for g in goals for name in g.get("repos") or []} | {r.name for r in repos.registry().values()}
+    The answer is kept by who may see it (`kept.py`) and dropped by a change to a repo's base or checks. What
+    the code host said of each repo is kept apart and renewed by the pass, so a page's read never waits on the
+    code host once it has been read, and an unreachable host leaves the last answer in place."""
+    answers = kept.Answers()
+    # Each repo's usual check times, check names and last deploy as the code host last said them.
+    host: dict[str, tuple[dict[str, int], list[str], dict | None]] = {}
+
+    def names() -> list[str]:
+        with db.session(autocommit=True) as conn:
+            goals = store.list_goals(conn, list(OPEN))
+        return sorted(
+            {name for g in goals for name in g.get("repos") or []} | {r.name for r in repos.registry().values()}
+        )
+
+    async def read_host(name: str) -> tuple[dict[str, int], list[str], dict | None]:
+        usual = await usual_seconds(name)
+        every = await check_names(name) if check_names is not None else []
+        listed = repos.get(name)
+        deploy = (listed.deploy_check if listed else "") or repos.found_deploy_check(every or usual)
+        ran = await last_deploy(name, deploy) if deploy and last_deploy is not None else None
+        return usual, every, ran or None
+
+    async def renew_one(name: str) -> None:
+        """Read one repo from the code host. A read that fails, or finds no checks, leaves what was kept."""
+        key = name.lower()
+        try:
+            found = await read_host(name)
+        except Exception as err:  # noqa: BLE001 - the code host's failure leaves the last answer in place
+            log.warning(
+                "repo health: could not read %s from the code host: %s", name, err, extra={"problem": "outside"}
             )
+            return
+        if found[0] or key not in host:
+            host[key] = found
 
+    async def renew() -> None:
+        """One turn of the pass that reads every repo's checks again."""
+        for name in await asyncio.to_thread(names):
+            if "/" in name and not name.startswith(("/", ".")):
+                await renew_one(name)
+
+    app.state.renew_repo_health = renew
+
+    async def build() -> tuple[dict, bool]:
         usual: dict[str, dict[str, int]] = {}
         deploys: dict[str, dict] = {}
         every: dict[str, list[str]] = {}
         for name in await asyncio.to_thread(names):
             if "/" in name and not name.startswith(("/", ".")):
-                usual[name.lower()] = await usual_seconds(name)
-                listed = repos.get(name)
-                if check_names is not None:
-                    every[name.lower()] = await check_names(name)
-                deploy = (listed.deploy_check if listed else "") or repos.found_deploy_check(
-                    every.get(name.lower()) or usual[name.lower()]
-                )
-                if deploy and last_deploy is not None and (ran := await last_deploy(name, deploy)):
-                    deploys[name.lower()] = ran
+                key = name.lower()
+                if key not in host:
+                    await renew_one(name)
+                usual[key], every[key], ran = host.get(key) or ({}, [], None)
+                if ran:
+                    deploys[key] = ran
         found = await asyncio.to_thread(gather, tasks, events, usual, deploys, every)
         # A base whose failed checks an outage holds is not counted as failing (run_service/base_repair.py).
         failing = sum(1 for r in found if r["base"] and r["base"]["state"] == "failing" and not r["held_by"])
-        return {"repos": found, "failing": failing}
+        return {"repos": found, "failing": failing}, True
+
+    @app.get("/v1/repos/health")
+    async def repos_health(who: str = Depends(operator)) -> dict:
+        """Each repo with an open goal or a registry entry, a failing base first: how its base stands, how long
+        its checks usually take and which were re-run for failing by chance, the work there, the last change
+        its deploy check said was live, and its settings. `failing` counts the repos whose base fails."""
+        return await answers.answer_async(
+            ("repos",),
+            kept.audience(owners.asking_admin(), who),
+            build,
+            kinds=("repo",),
+            seconds=KEPT_SECONDS,
+        )
