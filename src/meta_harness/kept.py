@@ -71,7 +71,8 @@ class Answers:
         self._limit = limit
         self._entries: OrderedDict[tuple, _Entry] = OrderedDict()
         self._flights: dict[tuple, _Flight] = {}
-        self._generation = 0
+        self._clears = 0
+        self._bumps: dict[str, int] = {}
         self._lock = threading.Lock()
         _sets.add(self)
 
@@ -79,6 +80,10 @@ class Answers:
         if entry.expires is not None and time.monotonic() >= entry.expires:
             return False
         return not (entry.kinds & EVENT_KINDS) or heard_recently()
+
+    def _stamp(self, kinds: tuple[str, ...]) -> tuple[int, tuple[int, ...]]:
+        """What a build checks at the end: the clear count and the drop count of each kind it names."""
+        return self._clears, tuple(self._bumps.get(kind, 0) for kind in kinds)
 
     def _look(self, key: tuple) -> _Entry | None:
         entry = self._entries.get(key)
@@ -94,12 +99,12 @@ class Answers:
         value: Any,
         kinds: frozenset[str],
         seconds: float | Callable[[Any], float] | None,
-        generation: int,
+        stamp: tuple[int, tuple[int, ...]],
     ) -> None:
-        """Keep a built answer, unless a change dropped answers while it was built."""
+        """Keep a built answer, unless a clear or a drop of one of its kinds came while it was built."""
         lasts = seconds(value) if callable(seconds) else seconds
         with self._lock:
-            if generation != self._generation:
+            if stamp != self._stamp(tuple(sorted(kinds))):
                 return
             self._entries[key] = _Entry(value, kinds, None if lasts is None else time.monotonic() + lasts)
             while len(self._entries) > self._limit:
@@ -126,7 +131,7 @@ class Answers:
             mine = flight is None
             if flight is None:
                 flight = self._flights[full] = _Flight()
-            generation = self._generation
+            stamp = self._stamp(tuple(sorted(kinds)))
         if not mine:
             flight.done.wait()
             if flight.error is not None:
@@ -135,7 +140,7 @@ class Answers:
         try:
             value, keep = build()
             if keep:
-                self._put(full, value, frozenset(kinds), seconds, generation)
+                self._put(full, value, frozenset(kinds), seconds, stamp)
             flight.value = value
             return value
         except BaseException as err:
@@ -164,7 +169,7 @@ class Answers:
             mine = flight is None
             if flight is None:
                 flight = self._flights[full] = _Flight(waiting=asyncio.get_running_loop().create_future())
-            generation = self._generation
+            stamp = self._stamp(tuple(sorted(kinds)))
         if not mine:
             assert flight.waiting is not None
             value, error = await asyncio.shield(flight.waiting)
@@ -175,7 +180,7 @@ class Answers:
         try:
             value, keep = await build()
             if keep:
-                self._put(full, value, frozenset(kinds), seconds, generation)
+                self._put(full, value, frozenset(kinds), seconds, stamp)
             return value
         except BaseException as err:
             error = err
@@ -191,14 +196,15 @@ class Answers:
         """Drop every answer that names one of these kinds of change, and any being built."""
         named = set(kinds)
         with self._lock:
-            self._generation += 1
+            for kind in named:
+                self._bumps[kind] = self._bumps.get(kind, 0) + 1
             for key in [k for k, entry in self._entries.items() if entry.kinds & named]:
                 del self._entries[key]
 
     def clear(self) -> None:
         """Drop every answer, and any being built."""
         with self._lock:
-            self._generation += 1
+            self._clears += 1
             self._entries.clear()
 
 

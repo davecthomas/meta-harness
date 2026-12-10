@@ -168,6 +168,22 @@ def test_an_answer_built_while_a_change_dropped_answers_is_not_kept():
     assert answers.answer(("k",), "admin", build, kinds=("repo",)) == 2
 
 
+def test_an_answer_built_while_an_unrelated_kind_was_dropped_is_kept():
+    _follow(Stream())
+    answers = kept.Answers()
+    calls = []
+
+    def build() -> tuple[int, bool]:
+        calls.append(1)
+        answers.drop("task")
+        return len(calls), True
+
+    assert answers.answer(("k",), "admin", build, kinds=("repo",)) == 1
+    assert answers.answer(("k",), "admin", build, kinds=("repo",)) == 1
+    assert answers.answer(("j",), "admin", build) == 2
+    assert answers.answer(("j",), "admin", build) == 2
+
+
 def test_an_answer_the_build_says_not_to_keep_is_not_kept():
     answers = kept.Answers()
     calls = []
