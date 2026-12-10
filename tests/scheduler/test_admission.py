@@ -406,7 +406,7 @@ def test_a_goals_spend_counts_every_task_it_has():
     goal_id = f"g-{uuid.uuid4().hex[:8]}"
     ids = [tasks.add("test/spend", status="closed", goal_id=goal_id) for _ in range(1001)]
     admission, _ = _admission(tasks, events=Events({ids[0]: ["1.00"], ids[-1]: ["2.50"]}))
-    assert admission._goal_spend(goal_id)[0] == Decimal("3.50")
+    assert admission._goal_spend(goal_id, {})[0] == Decimal("3.50")
 
 
 async def test_a_cancel_request_stops_that_running_task(repo):
