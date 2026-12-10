@@ -1,11 +1,11 @@
-import { useEffect, useState } from "react";
-import { Anchor, SegmentedControl, Table, Text } from "@mantine/core";
+import { useState } from "react";
+import { Anchor, Group, SegmentedControl, Table, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { api, type MhEvent } from "../../api";
 import { DataTable, ErrorAlert, when } from "../../components/ui";
-import { errorText } from "../../components/ReadFailed";
 import { candidateName } from "../tasks/path";
-import { notMoved } from "../../client";
+import { useData } from "../../data";
+import { Refreshing } from "../../components/Refreshing";
 
 // The decisions a model or Muxxy's own rules made about the work, newest first: which model a task was sent
 // to, what a reviewer said of a pull request, and what was done to get a stuck task moving. Each row says who
@@ -59,22 +59,21 @@ export function decisionOf(e: MhEvent): Decision {
 
 export function Decisions() {
   const [kind, setKind] = useState("all");
-  const [events, setEvents] = useState<MhEvent[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    setEvents(null);
-    const types = kind === "all" ? Object.keys(DECISIONS) : [kind];
-    notMoved(api.recentEvents(types, 200)).then((found) => setEvents([...found].reverse()), (err) => setError(`${errorText(err)}. Reload the page to try again.`));
-  }, [kind]);
+  const types = kind === "all" ? Object.keys(DECISIONS) : [kind];
+  const { data: found, error, refreshing } = useData(api.recentEvents(types, 200));
+  // Newest first.
+  const events = found && [...found].reverse();
   return (
     <>
-      <SegmentedControl
-        mb="md"
-        size="xs"
-        value={kind}
-        onChange={setKind}
-        data={[{ value: "all", label: "All" }, ...Object.entries(DECISIONS).map(([value, label]) => ({ value, label }))]}
-      />
+      <Group mb="md" gap="sm">
+        <SegmentedControl
+          size="xs"
+          value={kind}
+          onChange={setKind}
+          data={[{ value: "all", label: "All" }, ...Object.entries(DECISIONS).map(([value, label]) => ({ value, label }))]}
+        />
+        <Refreshing on={refreshing} />
+      </Group>
       <ErrorAlert error={error} />
       {events && events.length > 0 && (
         <DataTable head={["When", "Task", "About", "Decided by", "What was decided"]} minWidth={900}>

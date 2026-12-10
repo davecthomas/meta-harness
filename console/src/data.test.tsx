@@ -511,12 +511,6 @@ const having = (pattern: RegExp, skip: string[] = []) => Object.keys(files).filt
 // The files that still run a read themselves, outside the store. The list only shrinks: a part that moves shows
 // its read with `useData(api.member())` and leaves it.
 const NOT_MOVED = [
-  "features/admin/AdminPages.tsx",
-  "features/admin/Decisions.tsx",
-  "features/admin/HealthPage.tsx",
-  "features/admin/LogsPage.tsx",
-  "features/admin/ReviewersPage.tsx",
-  "features/admin/UsersPage.tsx",
   "features/goals/ActsAs.tsx",
   "features/goals/AlreadyDone.tsx",
   "features/goals/CancelGoal.tsx",
@@ -568,8 +562,6 @@ test("no new file runs a read outside the store", () => {
 // The files that still run a send themselves, with a busy flag of their own. The list only shrinks: a control
 // that moves runs its send through useAction (action.ts), or is ActionButton, ConfirmButton or InlineField.
 const SENDS_NOT_MOVED = [
-  "features/admin/ScalePage.tsx",
-  "features/admin/UsersPage.tsx",
   "features/goals/ActsAs.tsx",
   "features/goals/budget.tsx",
   "features/goals/ChangeGoal.tsx",
@@ -623,7 +615,6 @@ test("a control that runs a send shows that it is busy", () => {
 // The files that still send or hear a signal from before the store: "this goal changed", "the work changed",
 // "the plan changed", "read the needs again". The store hears every change itself, so the list only shrinks.
 const OLD_SIGNALS = [
-  "features/admin/HealthPage.tsx",
   "features/goals/ChangeGoal.tsx",
   "features/goals/GoalPage.tsx",
   "features/goals/GoalPlan.tsx",
@@ -649,7 +640,6 @@ test("no new file sends or hears a signal from before the store", () => {
 
 // The files that read again on a pace of their own, with a copy of their own. The list only shrinks.
 const OWN_PACE = [
-  "features/admin/LogsPage.tsx",
   "features/goals/GoalPage.tsx",
   "features/goals/GoalPlan.tsx",
   "features/goals/PlannerUpdates.tsx",
