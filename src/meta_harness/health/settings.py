@@ -36,7 +36,6 @@ from typing import Any, Callable
 
 from meta_harness import fallback
 from meta_harness.health import rules
-from meta_harness.health import schedule as fix_schedule
 from meta_harness.planner.store import AUTONOMY
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness.trackers.base import TrackerError
@@ -54,8 +53,9 @@ LEVEL_NAMES = {"ask": "Chill", "standard": "Standard", "full": "Assertive", "yol
 # Settings this kind no longer has, since the system holds them already: a document that names one still loads,
 # and the key is ignored. The repo is the deployment's own, the budget the task policy's, and the level replaced
 # autonomy and auto_merge.
-# starts_per_day went with the schedule: the slots kept for fix goals run them at all times.
-REMOVED = frozenset({"repo", "autonomy", "auto_merge", "goal_budget", "goal_budget_mode", "starts_per_day"})
+# starts_per_day went first, and then the schedule: the slots kept for fix goals run them at all times, and a fix
+# merges as soon as it is ready.
+REMOVED = frozenset({"repo", "autonomy", "auto_merge", "goal_budget", "goal_budget_mode", "starts_per_day", "schedule"})
 SHIPPED_LABEL = "muxxy-sysadmin-system-health"
 # The most a month of System health may spend: a hard cap, as every spend limit is.
 MAX_MONTHLY_USD = Decimal("1000")
@@ -152,8 +152,6 @@ class Settings:
     repo_missing: str = ""
     # Whether the assignee is the sysadmin's matched account, with none picked.
     assignee_matched: bool = False
-    # When fix goals may use more task slots, and when their fixes merge (health/schedule.py).
-    schedule: fix_schedule.Schedule = fix_schedule.SHIPPED
 
 
 def shipped() -> dict[str, Any]:
@@ -290,7 +288,6 @@ def problems(document: dict[str, Any], others: dict[str, dict[str, Any]] | None 
         "assignee",
         "high",
         "monthly_budget",
-        "schedule",
         "level",
         *REMOVED,
     }
@@ -342,7 +339,6 @@ def problems(document: dict[str, Any], others: dict[str, dict[str, Any]] | None 
             f'monthly_budget must be an amount above 0 and at most {MAX_MONTHLY_USD}, such as "200.00": the most '
             "System health may spend by itself in a month"
         )
-    found.update(fix_schedule.problems(document.get("schedule")))
     level = document.get("level", "standard")
     if level not in LEVELS:
         named = ", ".join(f"{value} ({LEVEL_NAMES[value]})" for value in LEVELS)
@@ -476,7 +472,6 @@ def read(
         wrong=tuple(stopping),
         repo_missing=repo_missing,
         assignee_matched=bool(matched) and not document.get("assignee") and "assignee" not in stopping,
-        schedule=fix_schedule.read(document.get("schedule")),
     )
 
 

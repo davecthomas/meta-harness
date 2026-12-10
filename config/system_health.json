@@ -13,16 +13,5 @@
     "hours": 6
   },
   "monthly_budget": "200.00",
-  "level": "standard",
-  "schedule": {
-    "timezone": "America/Chicago",
-    "off_hours": {
-      "from": 19,
-      "to": 5
-    },
-    "quiet": {
-      "from": 0,
-      "to": 4
-    }
-  }
+  "level": "standard"
 }

@@ -24,9 +24,8 @@ from fastapi import Depends, FastAPI, Query
 from pydantic import BaseModel, Field
 
 from meta_harness.work import Work
-from meta_harness import auth, db, outbound, outside, owners
+from meta_harness import auth, db, outbound, outside
 from meta_harness.health import causes, destination, filing, fixing, moves, rules, store
-from meta_harness.health import schedule as fix_schedule
 from meta_harness.health import settings as health_settings
 from meta_harness.planner import actions
 from meta_harness import errors
@@ -156,8 +155,6 @@ def register(
             )
         fixing_off = _fixing()
         auto = _auto_start() if not fixing_off else "off"
-        # A fix merges only in the schedule's off hours: outside them, a problem being fixed says when they begin.
-        opens = fix_schedule.merge_opens({"audience": owners.SYSADMIN})
         # The GitHub App's own page is asked for only when a card's button goes there.
         to_app = any(str(p.get("fix_at") or "").startswith(destination.APP) for p in (*found, *quiet))
         pages = _app_pages() if to_app else {}
@@ -167,7 +164,6 @@ def register(
             moves.rank(problem, fixes)
             # A setup problem whose log call named where it is fixed gets a button there, first (health/destination.py).
             destination.apply(problem, problem.get("fix_at"), pages)
-            problem["merges_at"] = opens if problem.get("goal_id") and not problem.get("fix") else ""
         return {
             # One card for each cause: the lines that logged one missing permission, one setting or one system
             # that did not answer share a card (health/causes.py).

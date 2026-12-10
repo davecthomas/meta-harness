@@ -2621,32 +2621,16 @@ async def goal_auto_merge(goal_id: str) -> bool:
         raise ApplicationError(
             f"could not read goal {goal_id} from the planner: {err}", type="PlannerUnavailable"
         ) from err
-    # A System health fix merges only in off hours (health/schedule.py): outside them its run ends ready, as for a
-    # goal that does not merge by itself, and the Task Manager merges it when they begin.
-    from meta_harness.health import schedule as health_schedule
-
-    if await asyncio.to_thread(health_schedule.merge_opens, goal):
-        return False
+    # A System health fix merges as soon as it is ready, as any goal's does.
     return bool(goal.get("auto_merge"))
 
 
 @activity.defn
 async def goal_merge_opens(goal_id: str) -> str:
-    """When Muxxy merges this goal's clean pull request, as a sentence says it (7 PM Chicago time), for a goal that
-    merges by itself and waits for off hours; "" for every other goal. A run that ends ready says which of the
-    two it is: a merge that waits for off hours is Muxxy's, and nothing is asked of a person."""
-    planner = clients.planner(strict=True)
-    try:
-        goal = await asyncio.to_thread(lambda: planner.get(goal_id))
-    except Exception as err:  # noqa: BLE001 - an unreachable planner is retried by the activity's policy
-        raise ApplicationError(
-            f"could not read goal {goal_id} from the planner: {err}", type="PlannerUnavailable"
-        ) from err
-    from meta_harness.health import schedule as health_schedule
-
-    if not goal.get("auto_merge"):
-        return ""
-    return await asyncio.to_thread(health_schedule.merge_opens, goal)
+    """When Muxxy merges this goal's clean pull request later: always "", since every goal that merges by itself
+    merges at once. Kept registered for RunTask workflows that still call it (the merge-off-hours-said patch),
+    so they replay."""
+    return ""
 
 
 # Paths whose changes run with the control plane's own authority once merged: CI workflows run with the repo's
