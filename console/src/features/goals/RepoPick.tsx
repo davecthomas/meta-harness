@@ -16,6 +16,7 @@ export function RepoPick({
   label,
   description,
   required = false,
+  placeholder,
 }: {
   offered: string[] | null;
   value: string[];
@@ -23,6 +24,8 @@ export function RepoPick({
   label?: string;
   description?: string;
   required?: boolean;
+  // Says what an empty choice means. A field with one is a searchable list, whatever the count.
+  placeholder?: string;
 }) {
   const names = [...new Set([...(offered ?? []), ...value])];
   // Reading the repos can take a few seconds the first time: the field says so, where it will be.
@@ -47,7 +50,7 @@ export function RepoPick({
       </Stack>
     );
   }
-  if (names.length <= CHECKBOXES_UP_TO) {
+  if (names.length <= CHECKBOXES_UP_TO && !placeholder) {
     return (
       <Checkbox.Group label={label} aria-label={label ?? "Repos"} description={description} withAsterisk={required} value={value} onChange={onChange}>
         <Stack gap="xs" mt={label ? "xs" : 0}>
@@ -69,7 +72,7 @@ export function RepoPick({
       clearable
       // Enter picks the closest match, so a typed name is taken without reaching for the mouse.
       selectFirstOptionOnChange
-      placeholder={value.length ? undefined : "Type to find a repo"}
+      placeholder={value.length ? undefined : (placeholder ?? "Type to find a repo")}
       nothingFoundMessage="No repo you can push to has that name. Pick which GitHub accounts Muxxy uses in Settings."
       limit={50}
       styles={{ pill: mono, option: mono }}

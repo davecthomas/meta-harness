@@ -51,7 +51,7 @@ function show() {
   );
 }
 
-async function pick(source: "issues" | "spec" | "describe") {
+async function pick(source: "issues" | "spec" | "describe" | "watch") {
   const card = await screen.findByTestId(`source-${source}`);
   await waitFor(() => expect(card.hasAttribute("disabled")).toBe(false));
   fireEvent.click(card);
@@ -935,4 +935,44 @@ test("a closed, answered step is compact and an open step has the full padding",
   await next(2);
   expect(screen.getByTestId("step-1").style.padding).toBe("var(--mantine-spacing-sm)");
   expect(screen.getByTestId("step-3").style.padding).toBe("var(--mantine-spacing-lg)");
+});
+
+test("New goal offers Watch a label, saves with Repositories empty, and sends watch", async () => {
+  const created: Record<string, unknown>[] = [];
+  stub(created);
+  show();
+  expect(await screen.findByText("Watch a label")).toBeTruthy();
+  await pick("watch");
+  // Repositories is optional and starts empty, whatever the one registered repo.
+  expect(await screen.findByPlaceholderText("Every repo you can push to")).toBeTruthy();
+  await next(2);
+  fireEvent.change(await within(await screen.findByTestId("watch-label")).findByPlaceholderText("muxxy:bootstrap"), { target: { value: "bug" } });
+  await next(3);
+  fireEvent.change(await screen.findByLabelText(/Budget per month/), { target: { value: "50" } });
+  fireEvent.click(screen.getByRole("button", { name: "Start watching" }));
+  expect(await screen.findByText("Goal page")).toBeTruthy();
+  expect(created[0]).toMatchObject({
+    statement: "Fix each open issue labeled bug as it appears.",
+    label: "bug",
+    repos: [],
+    watch: { repos: [] },
+    modality: "fix",
+    max_usd: "50",
+    start: true,
+  });
+  expect(created[0]).not.toHaveProperty("title");
+});
+
+test("a watching goal refuses to start without a budget", async () => {
+  const created: Record<string, unknown>[] = [];
+  stub(created);
+  show();
+  await pick("watch");
+  await next(2);
+  fireEvent.change(await within(await screen.findByTestId("watch-label")).findByPlaceholderText("muxxy:bootstrap"), { target: { value: "bug" } });
+  await next(3);
+  const start = (await screen.findByRole("button", { name: "Start watching" })) as HTMLButtonElement;
+  expect(start.disabled).toBe(true);
+  expect(screen.getByTestId("goal-lacking").textContent).toBe("Set a budget per month in step 4.");
+  expect(created).toHaveLength(0);
 });

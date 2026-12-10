@@ -176,6 +176,7 @@ export const TOPICS: Topic[] = [
           ["Issues that already exist", "Muxxy works on open issues in GitHub or Jira."],
           ["A spec or an epic", "A planner splits a document, an epic or an issue into tasks."],
           ["I'll describe it", "A planner splits your description into tasks."],
+          ["Watch a label", "Muxxy takes in each open issue with the label, and plans and fixes it. See A goal that watches a label, below."],
         ],
       },
       { kind: "heading", text: "Step 2: Which repositories and issue tracker?" },
@@ -204,6 +205,8 @@ export const TOPICS: Topic[] = [
       { kind: "text", text: "If Assignee is empty, the issues go to your own account. If you haven't chosen a Jira account or connected GitHub, they stay unassigned. If the tracker can't assign you in this project or these repositories, the field stays empty and says why." },
       { kind: "text", text: "For a Jira goal from a spec or your own description, keep Create an epic for this goal, and add child work items turned on. When you approve the plan, Muxxy creates one epic with the goal's label and puts every new Jira issue under it. When the goal is met, Muxxy moves the epic to Done. If you use an existing epic as the spec, the new issues go under that one." },
       { kind: "text", text: "To get the issues without the work, turn on Plan and decompose the work only. Don't build yet. When you approve the plan, Muxxy creates the issues, and the epic when there is one, then the goal stops as Planned. Nothing is built, and the epic stays open. People can schedule and edit the issues in the tracker. When you want Muxxy to build them, press Build this plan on the goal's page. Muxxy then builds the issues as they are in the tracker, without planning again." },
+      { kind: "heading", text: "Watch a label" },
+      { kind: "text", text: "Repositories is optional. Left empty, the goal watches every repo you can push to. Pick repos to limit it. In step 3, pick the label from the tracker's labels. In step 4, choose how much Muxxy does without asking, and set a budget per month. The budget is required. Start watching makes the goal active at once, even when no open issue has the label yet." },
       { kind: "heading", text: "Step 4: How should it run?" },
       {
         kind: "terms",
@@ -218,6 +221,8 @@ export const TOPICS: Topic[] = [
       { kind: "text", text: "When the goal takes only the issues assigned to Muxxy, Muxxy writes the description when you press Continue. The description says that the goal runs those issues." },
       { kind: "text", text: "To change the title, press the pencil beside it at the top of the page. Improve with AI adds detail to the description. Undo brings back your earlier text." },
       { kind: "text", text: "If similar goals are turned on, Muxxy may show open goals of yours that look like this one. If it asks whether one is the same work, choose an answer to continue." },
+      { kind: "heading", text: "A goal that watches a label" },
+      { kind: "text", text: "A goal that watches a label takes in each open issue with that label, as it appears. It plans and fixes each one. Its autonomy level decides who approves each plan and whether each fix merges. The goal keeps a budget for each month. It ends when you stop watching and its work is done." },
       { kind: "heading", text: "Save the goal" },
       {
         kind: "terms",
