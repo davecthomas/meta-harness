@@ -1,11 +1,11 @@
 import { IssueLink } from "../../components/ui";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Anchor, Group, List, Paper, Text, Title, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronRight, IconCircleCheck } from "@tabler/icons-react";
 import { api, type IssueProgress } from "../../api";
 import type { GoalPlan } from "./api";
-import { notMoved } from "../../client";
+import { useData } from "../../data";
 
 const PLANNED = /^already done:\s*/i;
 const SAME = /^same work as\b/i;
@@ -46,18 +46,10 @@ export function found(plan: GoalPlan["plan"] | null | undefined, issues: IssuePr
 // On a goal's page: the work the goal asked for that needed no building, each with where it already is. So an
 // operator sees that an issue was looked at and found done, and can check the place named, without opening the
 // plan or each task. Nothing is shown for a goal with none.
-export function AlreadyDone({ goalId, issues, watch }: { goalId: string; issues: IssueProgress[]; watch?: string }) {
-  const [plan, setPlan] = useState<GoalPlan["plan"] | null>(null);
+export function AlreadyDone({ goalId, issues }: { goalId: string; issues: IssueProgress[]; watch?: string }) {
+  // A goal with no plan answers with none, and one whose plan cannot be read still lists its tasks.
+  const plan: GoalPlan["plan"] | null = useData(api.goalPlan(goalId)).data?.plan ?? null;
   const [opened, setOpened] = useState(false);
-
-  useEffect(() => {
-    let stale = false;
-    // A goal with no plan answers with none, and one whose plan cannot be read still lists its tasks.
-    notMoved(api.goalPlan(goalId)).then((read) => !stale && setPlan(read.plan ?? null), () => undefined);
-    return () => {
-      stale = true;
-    };
-  }, [goalId, watch]);
 
   const items = useMemo(() => found(plan, issues), [plan, issues]);
   if (!items.length) return null;

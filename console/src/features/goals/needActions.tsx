@@ -1,5 +1,5 @@
 import { OpenHealthButton } from "../admin/OpenHealthButton";
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Button, Group, List, Stack, Text } from "@mantine/core";
 import { Link, useNavigate } from "react-router-dom";
 import { IconCheck, IconGitMerge, IconPlayerPlay, IconRefresh } from "@tabler/icons-react";
@@ -16,7 +16,7 @@ import { HeldActions } from "./sizing";
 import { ActionButton } from "../../components/ActionButton";
 import { goalChanged } from "./goalSync";
 import { reloadNeeds } from "../overview/needsYou";
-import { notMoved, type Send } from "../../client";
+import { type Send } from "../../client";
 import type { Run } from "../../action";
 import { useData } from "../../data";
 
@@ -179,18 +179,8 @@ function StartHealthGoal({ signature, label, onDone }: { signature: string; labe
 // The buttons that lift what holds an issue (HeldActions draws the ones its hold allows), or its task's.
 // fallback: shown until the issue is read, and when it cannot be, so the need always has a button.
 export function HeldIssueAction({ goalId, issueRef, action, label, fallback, onDone }: { goalId: string; issueRef: string; action: NeedAction | ""; label: string | null; fallback: ReactNode; onDone: () => void }) {
-  const [issue, setIssue] = useState<IssueProgress | null>(null);
-  useEffect(() => {
-    // An answer that comes after the button is gone is dropped. One with no list of issues shows the fallback.
-    let stale = false;
-    notMoved(api.goalIssuesChecked(goalId)).then(
-      (found) => !stale && setIssue((found?.issues ?? []).find((i) => i.ref === issueRef) ?? null),
-      () => !stale && setIssue(null),
-    );
-    return () => {
-      stale = true;
-    };
-  }, [goalId, issueRef]);
+  // One with no list of issues, or that cannot be read, shows the fallback.
+  const issue: IssueProgress | null = (useData(api.goalIssuesChecked(goalId)).data?.issues ?? []).find((i) => i.ref === issueRef) ?? null;
   if (!issue) return <>{fallback}</>;
   if (issue.task_id) return <TaskNeedAction taskId={issue.task_id} action={action} onDone={onDone} />;
   // Not held, or held for nothing there is a choice about: what the update offered.
