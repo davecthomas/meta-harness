@@ -140,6 +140,8 @@ RAW_FIELD_RULES_ALLOWED = {
     "features/goals/GoalHistory.tsx": DISPLAY
     + "folds ended goals and finished tasks, and lists moving tasks before waiting ones; which need you is read from the list",
     "features/goals/GoalStanding.tsx": DISPLAY + "draws the served goal.standing.state; reads no status",
+    "features/goals/noTasks.tsx": DISPLAY
+    + "picks the sentence that says why a goal has no tasks; it asks nothing of anyone",
     "features/goals/api.ts": DISPLAY
     + "which list shows a served goal: the status filter its query sends, so the store moves a row as the service lists it",
     "features/goals/RunningTimer.tsx": DISPLAY + "the timer's label by whether the goal ended or paused",
