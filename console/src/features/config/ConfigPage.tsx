@@ -3,7 +3,6 @@ import { Navigate, useSearchParams } from "react-router-dom";
 import { Alert, Badge, Button, Center, Code, Group, List, Loader, Modal, Paper, Popover, Stack, Table, Tabs, Text } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconArrowBackUp, IconCode, IconInfoCircle } from "@tabler/icons-react";
-import { errorText } from "../../components/ReadFailed";
 import { api, ApiError, type ConfigKind, type ConfigSummary, type ConfigVersion } from "../../api";
 import { useAdmin } from "../../components/Role";
 import { SideScroll } from "../../components/SideScroll";
@@ -86,6 +85,7 @@ export function KindPanel({ summary, maxSandboxes }: { summary: ConfigSummary; m
   // The document with the staged changes, or null while nothing is staged.
   const [staged, setStaged] = useState<Record<string, any> | null>(null);
   const [reasons, setReasons] = useState<string[]>([]);
+  const [rollbackReasons, setRollbackReasons] = useState<string[]>([]);
   const [reviewing, setReviewing] = useState(false);
   // When the review was opened by the unsaved-changes prompt: answers it once the review saves or closes.
   const reviewDone = useRef<((saved: boolean) => void) | null>(null);
@@ -173,20 +173,16 @@ export function KindPanel({ summary, maxSandboxes }: { summary: ConfigSummary; m
   }
 
   async function makeActive(version: number) {
-    try {
-      await rollbackAction.act(async (run) => {
+    setRollbackReasons([]);
+    await rollbackAction.act(async (run) => {
+      try {
         const saved = await run(api.rollbackConfig(summary.kind, version));
         await changed(saved, `rolled back to version ${version}`);
-      });
-    } catch (err) {
-      const why = err instanceof ApiError && err.reasons.length ? err.reasons : null;
-      notifications.show({
-        color: "red",
-        title: `Muxxy could not make version ${version} active`,
-        message: why ? why.join("; ") : errorText(err),
-        autoClose: false,
-      });
-    }
+      } catch (err) {
+        if (err instanceof ApiError && err.reasons.length) setRollbackReasons(err.reasons);
+        throw err;
+      }
+    });
   }
 
   if (!current) return currentError || versionsError || error ? <ErrorAlert error={currentError ?? versionsError ?? error} /> : <Center h={160}><Loader /></Center>;
@@ -228,6 +224,11 @@ export function KindPanel({ summary, maxSandboxes }: { summary: ConfigSummary; m
         </Alert>
       )}
       <ErrorAlert error={error ?? saveAction.failed?.said ?? rollbackAction.failed?.said ?? null} />
+      {rollbackReasons.length > 0 && (
+        <Alert color="red" mb="md" title="This version was not made active">
+          <List size="sm" spacing={4}>{rollbackReasons.map((reason) => <List.Item key={reason}>{reason}</List.Item>)}</List>
+        </Alert>
+      )}
 
       {summary.kind === "ai_models" && (
         <AiModelsView
@@ -306,7 +307,7 @@ function RollbackButton({ version, onConfirm, busy, failure }: { version: number
   return (
     <Popover opened={opened} onChange={setOpened} position="bottom-end" withArrow shadow="md">
       <Popover.Target>
-        <Button size="compact-sm" variant="light" color="orange" leftSection={<IconArrowBackUp size={14} />} onClick={() => setOpened((o) => !o)}>
+        <Button loading={busy} size="compact-sm" variant="light" color="orange" leftSection={<IconArrowBackUp size={14} />} onClick={() => setOpened((o) => !o)}>
           Make active
         </Button>
       </Popover.Target>
