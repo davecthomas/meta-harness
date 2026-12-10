@@ -72,6 +72,8 @@ function Standing({ problem }: { problem: HealthProblem }) {
   const state: State = problem.standing === "Fix first" ? "attention" : problem.standing === "Watching" ? "info" : stateTone;
   const label = problem.dismissed
     ? <span title={until ? when(until) : undefined}><StateLabel state="info">{until ? `Dismissed until ${shortWhen(until)}` : "Dismissed for good"}</StateLabel></span>
+    : problem.applies === false
+    ? <StateLabel state="good">No longer applies</StateLabel>
     : <StateLabel state={state}>{issue && problem.state === "filed" ? "Filed as" : problem.standing || words}</StateLabel>;
   const name = issue ? issue.ref.split(":").slice(1).join(":") || issue.ref : "";
   return (
@@ -373,6 +375,8 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
   const said = !!problem.summary || !!cause;
   // Every line that logged it: one for a problem that is its own cause.
   const places: HealthPlace[] = problem.places?.length ? problem.places : [problem];
+  // One that no longer applies says why, and offers nothing to do: a new sighting brings its buttons back.
+  const over = problem.applies === false;
   return (
     <Paper
       withBorder
@@ -393,7 +397,7 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
           <Stack gap={4} align="flex-end">
             {/* Why the first button is first, as the planner says it, above the buttons it explains. */}
             {problem.why_first && <Text size="xs" ta="right" data-testid="health-why-first" style={BREAKS}>{problem.why_first}</Text>}
-            <Actions problem={problem} list={list} onDone={onDone} />
+            {!over && <Actions problem={problem} list={list} onDone={onDone} />}
             {/* Said once, in the page's banner, when the settings turn filing and fixing off for every card. */}
             {problem.fix_off && !(list.suggestions && list.filing?.mode === "off" && !/task polic/i.test(problem.fix_off)) && (
               <Group gap={6} justify="flex-end" wrap="wrap" data-testid="health-fix-off-why">
@@ -407,8 +411,15 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
         {cause && (
           <Box data-testid="health-cause">
             <Text size="sm" fw={600} style={BREAKS}>{cause.title}</Text>
-            <Text size="sm" component="div" data-testid="health-next-step" style={BREAKS}>{cause.remedy}</Text>
+            {!over && <Text size="sm" component="div" data-testid="health-next-step" style={BREAKS}>{cause.remedy}</Text>}
           </Box>
+        )}
+        {/* Why it no longer applies: what its check found, or, for one that went quiet, its last sighting in the
+            reader's own time, as the card's counts say it. */}
+        {over && (
+          <Text size="sm" data-testid="health-applies" style={BREAKS}>
+            {problem.applies_reason ? `${problem.applies_reason}.` : `Not seen since ${shortWhen(problem.last_seen)}.`}
+          </Text>
         )}
         {/* The planner's few plain sentences on it, first, when it wrote them: model text, drawn through Said. */}
         {problem.summary && !cause && (

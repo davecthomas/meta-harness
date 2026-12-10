@@ -126,6 +126,12 @@ def _sighted(conn: psycopg.Connection, event: dict[str, Any], at: datetime) -> N
     ).fetchone()
     if made and made[0] and template and template != name:
         _inherit(conn, name, template)
+    raised = payload.get("frames")
+    if isinstance(raised, list) and raised:
+        # Where the exception the record carried was raised (problems.frames), kept from the newest report that
+        # carried one: a filed issue names a cause from these alone (health/filing.py).
+        kept = [str(frame)[: problems.FRAME_CHARS] for frame in raised[-problems.FRAMES :]]
+        conn.execute("UPDATE planner.health_problem SET frames = %s WHERE signature = %s", (kept, name))
     count = max(1, int(payload.get("count") or 1))
     held = _at({"time_utc": payload.get("held_since")}) if payload.get("held_since") else None
     if held is not None and count > 1 and held < at:
@@ -384,8 +390,13 @@ def _worked(
     now: datetime,
     may_rise: bool = True,
     windows: list[deploys.Window] | None = None,
-) -> None:
+    decides: bool = False,
+    check: Callable[[dict[str, Any]], rules.CauseCheck | None] | None = None,
+) -> rules.Applies | None:
     """Works out one problem's kind, priority and state again, keeps what changed, and updates the row in place.
+    decides: this is a sweep, which also decides whether the problem still applies (rules.applies). check: what a
+    check of its cause found, or None for a cause that cannot be checked. Returns the answer it had before when
+    this pass changed it, so the sweep records the change.
     A kind a sysadmin chose wins over the rules'. may_rise: whether a rise to high may end a timed dismissal. Only
     a sweep's new sightings may: a kind changed by hand never lifts a dismissal. windows: the deploys of the week.
     A problem seen only inside them is the deploy's, unless it is filed or a fix is under way for it, which keep
@@ -430,6 +441,19 @@ def _worked(
     problem.update(
         kind=of_kind, priority=now_is.priority, high_by=now_is.high_by, quiet_since=now_is.quiet_since, state=state
     )
+    if not decides:
+        return None
+    had = rules.Applies(applying(problem), str(problem.get("applies_reason") or ""))
+    answer = rules.applies(state, of_kind, problem["last_seen"], now, check(problem) if check else None, had)
+    if answer == had:
+        return None
+    conn.execute(
+        "UPDATE planner.health_problem SET applies = %s, applies_reason = %s, updated_at = now() WHERE signature = %s",
+        (answer.yes, answer.why, problem["signature"]),
+    )
+    problem.update(applies=answer.yes, applies_reason=answer.why)
+    # Only whether it applies is news to the pages and to what needs the operator: a new reason alone is not.
+    return had if answer.yes != had.yes else None
 
 
 def refresh(
@@ -438,11 +462,15 @@ def refresh(
     lines: rules.Lines = rules.Lines(),
     now: datetime | None = None,
     suggestions: bool = True,
+    check: Callable[[dict[str, Any]], rules.CauseCheck | None] | None = None,
+    changed: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Works out each problem's kind, priority and state again from its last week, forgets what is older than
-    that, and returns the problems. outage: whether an outside system's outage is behind a problem
-    (actions.waits_out, given the problem's service, message and last_at). suggestions: the System health setting,
-    which lets a defect move on to suggested.
+    """Works out each problem's kind, priority and state again from its last week, decides whether each still
+    applies, forgets what is older than a week, and returns the problems. outage: whether an outside system's
+    outage is behind a problem (actions.waits_out, given the problem's service, message and last_at). suggestions:
+    the System health setting, which lets a defect move on to suggested. check: what a check of a problem's cause
+    found (health/checks.py). changed: filled with each problem whose answer to "does it still apply" this pass
+    changed.
 
     The rows are locked while they are worked out, so a dismissal or a kind the Health page commits meanwhile
     waits for this pass and is never written over with what the pass read before it. The page's calls lock one
@@ -466,7 +494,12 @@ def refresh(
         windows = deploys.windows(conn, now - WEEK)
         for problem in found:
             behind = outage({**problem, "last_at": problem["last_seen"].isoformat()})
-            _worked(conn, problem, week.get(problem["signature"], []), behind, lines, suggestions, now, windows=windows)
+            seen = week.get(problem["signature"], [])
+            had = _worked(
+                conn, problem, seen, behind, lines, suggestions, now, windows=windows, decides=True, check=check
+            )
+            if had is not None and changed is not None:
+                changed.append(problem)
     return [p for p in found if now - p["last_seen"] <= WEEK]
 
 
@@ -480,15 +513,19 @@ def sweep(
     outage: Callable[[dict[str, Any]], bool] = lambda problem: False,
     lines: rules.Lines = rules.Lines(),
     suggestions: bool = True,
+    check: Callable[[dict[str, Any]], rules.CauseCheck | None] | None = None,
+    now: datetime | None = None,
 ) -> None:
     """Reads what was reported since the last sweep and works out every problem again, with the sysadmin's lines
-    for a high defect (the System health settings' `high.*`) and their `suggestions`. Never raises: system
+    for a high defect (the System health settings' `high.*`) and their `suggestions`. It records each problem
+    whose answer to "does it still apply" changed, so every open page follows. Never raises: system
     health is worth no sweep of the planner's, and a failure here is logged and tried again at the next."""
+    changed: list[dict[str, Any]] = []
     try:
         with db.session(autocommit=True) as conn:
             try:
                 deploys.ingest(conn, events)
-                ingest(conn, events)
+                ingest(conn, events, now)
             except Exception as err:  # noqa: BLE001 - what is already kept is still worked out below
                 # The event service's own reads retry and log their failure; this says what it held up.
                 log.warning(
@@ -496,7 +533,13 @@ def sweep(
                     err,
                     extra={"problem": "outside"},
                 )
-            refresh(conn, outage, lines, suggestions=suggestions)
+            refresh(conn, outage, lines, now=now, suggestions=suggestions, check=check, changed=changed)
+        from meta_harness.health import verifying
+
+        for problem in changed:
+            why = problem["applies_reason"] or "it was not seen again"
+            reason = "it applies again" if applying(problem) else f"it no longer applies: {why}"
+            verifying.record(events, problem["signature"], problem["state"], problem["state"], reason, None)
     except Exception as err:  # noqa: BLE001 - the planner's sweep goes on whatever happens here
         # Most often the rules or the rows Muxxy keeps, which only a code change fixes; a database outage is rarer.
         log.error(
@@ -647,6 +690,7 @@ def _files_itself(problem: dict[str, Any]) -> bool:
         and problem["kind"] == rules.DEFECT
         and problem["priority"] == rules.HIGH
         and not problem.get("filing_error")
+        and applying(problem)
     )
 
 
@@ -672,6 +716,12 @@ def fix_label(problem: dict[str, Any]) -> str:
     return FIX if filed else FIX_AND_FILE
 
 
+def applying(problem: dict[str, Any]) -> bool:
+    """Whether the problem still applies, as the last sweep decided it (rules.applies). One that does not has no
+    buttons, needs no sysadmin, makes no ask and starts no fix. problem: its row, or the row as served."""
+    return problem.get("applies") is not False
+
+
 def buttons(problem: dict[str, Any]) -> list[str]:
     """What the Health page offers on a problem's row, by its state: File issue for a suggested one, or a filed one
     whose issue is gone, Fix it for a filed one whose issue is open, Dismiss for
@@ -685,17 +735,27 @@ def dismissable(problem: dict[str, Any]) -> bool:
     """Whether a sysadmin may dismiss the problem: from the states the diagram sends to dismissed, and a setup or
     outage problem that is only seen, which stays on its cause's card until a sysadmin fixes it or says they will
     not (health/causes.py)."""
+    if not applying(problem):
+        return False
     if problem["state"] in rules.DISMISSABLE:
         return True
     return problem["state"] == rules.SEEN and problem.get("kind") in (rules.SETUP, rules.OUTAGE)
 
 
 def _buttons(problem: dict[str, Any]) -> list[str]:
-    if problem["state"] == rules.SUGGESTED or (problem["state"] == rules.FILED and problem.get("issue_missing_at")):
+    if not applying(problem):
+        return ["open_logs"]
+    # An issue is filed and a fix started for a defect alone: a filed problem the sweep now calls an outage, a
+    # setup problem or a task's own is fixed by nobody's pull request.
+    defect = problem.get("kind") == rules.DEFECT
+    if defect and (
+        problem["state"] == rules.SUGGESTED or (problem["state"] == rules.FILED and problem.get("issue_missing_at"))
+    ):
         # A filed problem whose issue is gone from the tracker is offered to be filed again.
         return ["file_issue", "dismiss", "open_logs"]
     if (
-        problem["state"] == rules.FILED
+        defect
+        and problem["state"] == rules.FILED
         and problem.get("issue_ref")
         and not problem.get("issue_closed_at")
         and not problem.get("issue_held_by")
@@ -709,6 +769,15 @@ def _buttons(problem: dict[str, Any]) -> list[str]:
     if problem["state"] == rules.DISMISSED:
         return ["undismiss", "open_logs"]
     return ["open_logs"]
+
+
+def not_a_defect(kind: str, what: str) -> str:
+    """Why a press from a page that is out of date is refused for a problem the sweep no longer calls a defect.
+    what: what a defect alone gets, as "an issue is filed"."""
+    return (
+        f"System health now calls this problem {rules.CALLED.get(kind, kind)}, and {what} only for a defect. "
+        "Read the Muxxy Health page again for its kind"
+    )
 
 
 # The buttons that ask a sysadmin to act on a problem, rather than only read it.
@@ -726,7 +795,7 @@ def attention(problem: dict[str, Any]) -> bool:
     and automatic start it offers now."""
     from meta_harness import outside
 
-    if problem["state"] == rules.DISMISSED:
+    if problem["state"] == rules.DISMISSED or not applying(problem):
         return False
     failed = bool(problem.get("filing_error") or problem.get("fix_error"))
     failed = failed or (problem.get("auto_start") or {}).get("state") == "held"
@@ -816,6 +885,9 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
         "fix_at": problem.get("fix_at"),
         "priority": problem["priority"],
         "state": problem["state"],
+        # Whether it still applies, as the last sweep decided it, and why it does not (rules.applies).
+        "applies": applying(problem),
+        "applies_reason": str(problem.get("applies_reason") or ""),
         "first_seen": _iso(problem["first_seen"]),
         "last_seen": _iso(problem["last_seen"]),
         "counts": {k: counted[k] for k in ("hour", "day", "week")},
@@ -919,6 +991,9 @@ def next_step(problem: dict[str, Any]) -> str:
     problem: as the Health page shows it, after final."""
     from meta_harness.health import causes
 
+    if not applying(problem):
+        # Its card says it no longer applies and why: nothing is left to do.
+        return ""
     cause = causes.of(problem)
     if cause is not None:
         return cause.remedy

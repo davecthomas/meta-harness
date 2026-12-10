@@ -369,7 +369,8 @@ def _fell_back(name: str, value: Any, default: Any, rule: str) -> Any:
     raw = json.dumps(value)
     if fallback.DEFAULTED.get(key, {}).get("value") == raw[:200]:
         return default
-    return fallback.defaulted(key, raw, default, rule)
+    # The place names the setting, so System health knows the problem is over once the setting is fixed.
+    return fallback.defaulted(key, raw, default, rule, place=f"{PLACE}.{name}")
 
 
 def _turned_off(name: str, value: Any, why: str) -> None:
@@ -380,7 +381,7 @@ def _turned_off(name: str, value: Any, why: str) -> None:
     if fallback.DEFAULTED.get(key, {}).get("value") == raw:
         return
     # The log call's template is kept, so the Health page's problem for it, and a dismissal of it, still apply.
-    log.error("System health is off: %s. %s", *_said(why), extra={"problem": "setup", "fix_at": PLACE})
+    log.error("System health is off: %s. %s", *_said(why), extra={"problem": "setup", "fix_at": f"{PLACE}.{name}"})
     fallback.DEFAULTED[key] = {"setting": key, "value": raw, "default": "System health off", "fix": remedied(why)}
 
 

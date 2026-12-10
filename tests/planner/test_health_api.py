@@ -167,12 +167,13 @@ def test_a_high_problem_and_one_with_muxxys_own_database_are_a_sysadmins_needs_a
             conn.execute(
                 "INSERT INTO planner.health_problem (signature, service, level, message, first_seen, last_seen) "
                 "VALUES (%s, 'planner', 'ERROR', %s, %s, %s)",
-                (signature, message, now - timedelta(hours=1), now - timedelta(hours=1)),
+                (signature, message, now - timedelta(hours=1), now - timedelta(minutes=30)),
             )
+            # Seen in the last hour: an outage with Muxxy's own database still applies (rules.applies).
             conn.execute(
                 "INSERT INTO planner.health_sighting (signature, position, at, service, level, count) "
                 "VALUES (%s, 2, %s, 'planner', 'ERROR', %s)",
-                (signature, now - timedelta(hours=1), count),
+                (signature, now - timedelta(minutes=30), count),
             )
         store.refresh(conn)
     needs = client.get("/v1/needs", headers=ROOT).json()["needs"]
@@ -261,7 +262,7 @@ def filing_on(monkeypatch) -> Iterator[tuple[TestClient, Filed]]:
 
     monkeypatch.setattr(health_settings, "current", lambda: replace(HEALTH))
 
-    async def drafted(problem, code, transport=None, named=None):
+    async def drafted(problem, code, transport=None, named=None, at_raise=""):
         return filing.Draft("The update cannot be written", "It fails.", "Write it.", "A test.", "claude:m", "0.01")
 
     async def check_all(texts, transport=None, **how):

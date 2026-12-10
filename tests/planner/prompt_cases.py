@@ -72,6 +72,14 @@ PROBLEM = {
     "row": {"samples": ["goal g-1 failed: ```boom``` at 'x'", "goal g-2 failed"]},
 }
 CODE = "   11 def f():\n>  12     raise ValueError('boom')"
+# The same problem, whose newest report carried an exception (problems.frames).
+RAISED = {
+    **PROBLEM,
+    "row": {
+        **PROBLEM["row"],
+        "frames": ["src/meta_harness/planner/sweep.py:40 in run", "src/meta_harness/planner/store.py:12 in f"],
+    },
+}
 WRITTEN = "A short one. This is robust.\n\nKeep $5 here."
 WRITING_HITS = [
     {"line": 1, "match": "robust", "category_name": "excess vocabulary", "fix": "say what it does"},
