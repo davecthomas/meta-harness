@@ -72,3 +72,31 @@ test("a goal with no watch shows no line", () => {
   show({ id: "g-2", status: "active", watch: null } as Goal);
   expect(screen.queryByTestId("watch-line")).toBeNull();
 });
+
+test("Stop watching is busy in the frame of the press", () => {
+  vi.stubGlobal("fetch", () => new Promise(() => {}));
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <WatchLine goal={watched()} open />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Stop watching" }));
+  expect(screen.getByRole("button", { name: /Stopping/ })).toBeTruthy();
+});
+
+test("a failure of Stop watching shows beside the button", async () => {
+  vi.stubGlobal("fetch", () =>
+    Promise.resolve(new Response(JSON.stringify({ detail: "The goal is locked." }), { status: 409, headers: { "Content-Type": "application/json" } })),
+  );
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <WatchLine goal={watched()} open />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Stop watching" }));
+  await waitFor(() => expect(screen.getByTestId("watch-line").textContent).toContain("The goal is locked."));
+});
