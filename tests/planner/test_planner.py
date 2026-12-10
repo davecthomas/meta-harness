@@ -1,13 +1,15 @@
 import asyncio
 import copy
 import dataclasses
+import time
 import uuid
 from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import db, migrations
+from meta_harness import db, migrations, passes
+from meta_harness.planner import label_watch
 from meta_harness.planner import service as planner_service
 from meta_harness.planner import tracker as tracker_module
 from meta_harness.planner.service import create_app
@@ -72,6 +74,24 @@ class Events:
         return [t for t, _ in self.events]
 
 
+def looks() -> int:
+    """How many looks at one goal's label a request has started behind it (label_watch.look): one when a
+    watching goal is made, when its watch is turned on again and when it resumes."""
+    return passes.status(label_watch.ONE_GOAL).runs
+
+
+def look_ended(before: int) -> None:
+    """Wait for the look a request started behind it, after `before` of them, to end: a test then reads what
+    the look did, and its own next look of the goal is not turned away as a second one."""
+    status = passes.status(label_watch.ONE_GOAL)
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if status.runs > before and status.last_ended is not None and status.last_ended >= status.last_started:
+            return
+        time.sleep(0.01)
+    raise AssertionError("the look the request started did not end")
+
+
 class FakeTracker:
     def __init__(self):
         self.issues: dict[str, Issue] = {}
@@ -101,6 +121,15 @@ class FakeTracker:
 
     async def list_assigned(self, repo):
         return []
+
+    async def list_labeled(self, label, repos):
+        """The open issues with the label, for a watching goal's look: in the repos given, or in every repo."""
+        limit = {r.lower() for r in repos}
+        return [
+            i
+            for i in self.issues.values()
+            if i.state == "open" and label in i.labels and (not limit or not i.repo or i.repo.lower() in limit)
+        ]
 
     async def read(self, ref):
         return self.issues[ref]

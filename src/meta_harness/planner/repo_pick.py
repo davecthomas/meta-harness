@@ -11,6 +11,11 @@ first, at most `max_repos`. The model's names are checked against that list, so 
 Its reasons go through the writing pass as the plan's summary does. An answer with no listed repo is
 `{}`, so the goal's owner is asked to choose (actions.py `no_repo_found`) and the model is not asked again.
 
+An issue a label watch takes in from a tracker that holds no repos (Jira) needs one repo. `place` asks the same
+model which of the repos offered the issue's work is done in. Beside the repos it gets where the owner's
+earlier issues of the same tracker project did their work, since a repo's name and description alone sent
+issues to the wrong repo.
+
 Settings: config/planner.json's repo_pick (engine, model, max_response_tokens, max_repos).
 """
 
@@ -19,10 +24,11 @@ import json
 from functools import cache
 from typing import Any
 
-from meta_harness import errors, github_user, outbound, owners, prompts, work
+from meta_harness import db, errors, github_user, outbound, owners, prompts, work
 from meta_harness import ai
 from meta_harness.outbound import rules as writing_rules
-from meta_harness.planner import planning, reach, specs
+from meta_harness.planner import planning, reach, specs, store
+from meta_harness.planner.tracker import Issue
 from meta_harness.run_service.paths import REPO_ROOT
 
 PLANNER_CONFIG_PATH = REPO_ROOT / "config" / "planner.json"
@@ -46,6 +52,18 @@ SCHEMA = {
     "required": ["repos"],
     "additionalProperties": False,
 }
+
+PLACE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "repo": {"type": "string", "description": "The repo's name exactly as listed. Empty when no listed repo fits."},
+        "reason": {"type": "string", "description": "One short line on why the issue's work is done there."},
+    },
+    "required": ["repo", "reason"],
+    "additionalProperties": False,
+}
+# How much of an issue's text the model is given: where its work is done shows early.
+MOST_TEXT = 6000
 
 
 @cache
@@ -148,6 +166,73 @@ async def pick(goal: dict[str, Any], spec_text: str | None = None, request: work
         return {}
     plain = await outbound.plain(list(chosen.values()))
     return {name: str(made).strip() or reason for (name, reason), made in zip(chosen.items(), plain, strict=True)}
+
+
+def project_prefix(ref: str) -> str:
+    """How the refs of an issue's tracker project start: `jira:VL-` for `jira:VL-12`, and the scheme alone for a
+    ref with no project key."""
+    scheme, _, rest = ref.partition(":")
+    key, dash, _ = rest.rpartition("-")
+    return f"{scheme}:{key}{dash}"
+
+
+def _earlier(goal: dict[str, Any], ref: str, listed: set[str]) -> list[dict[str, Any]]:
+    """Where the owner's earlier issues of the issue's tracker project did their work, among the repos listed.
+    Read as the goal's owner, so the row rules give only their own goals' issues: a goal's own work reads every
+    row, and another person's issue titles are not this owner's model's to read."""
+    with db.session(work.Work.as_user(owners.owner_of(goal)), autocommit=True) as conn:
+        return [found for found in store.repos_of_earlier(conn, project_prefix(ref)) if found["repo"] in listed]
+
+
+async def place(goal: dict[str, Any], issue: Issue, repos: list[dict[str, Any]]) -> tuple[str, str] | None:
+    """The one repo of `repos` the issue's work is done in, with a reason; None when the model named none of
+    them. `repos` are the ones the goal's owner can push to, as the code host lists them; the most recently
+    pushed `max_repos` are offered.
+
+    Raises:
+        planning.PlanError: The model call failed.
+    """
+    config = settings()
+    offered = sorted(repos, key=lambda r: str(r.get("pushed_at") or ""), reverse=True)[: int(config["max_repos"])]
+    if not offered:
+        return None
+    listed = {str(r["name"]) for r in offered}
+    shown = [
+        {
+            "name": r["name"],
+            "description": r.get("description") or "",
+            "language": r.get("language") or "",
+            "last_push": r.get("pushed_at") or "",
+        }
+        for r in offered
+    ]
+    earlier = await asyncio.to_thread(_earlier, goal, issue.ref, listed)
+    try:
+        answer = await ai.ask(
+            work.Work.for_goal(goal),
+            "write",
+            f"{config['engine']}:{config['model']}",
+            writing_rules.after(prompts.render("place-issue")),
+            prompts.render(
+                "place-issue-input",
+                title=issue.title,
+                body=(issue.body or "")[:MOST_TEXT],
+                repos=json.dumps(shown, indent=1),
+                earlier=json.dumps(earlier, indent=1),
+            ),
+            PLACE_SCHEMA,
+            max_tokens=int(config["max_response_tokens"]),
+        )
+    except errors.MuxxyError as err:
+        raise planning.PlanError(
+            f"the repo for {issue.ref} could not be picked: {err}. The watch picks it again at its next look"
+        ) from err
+    name = str(answer.data.get("repo") or "").strip()
+    if name not in listed:
+        return None
+    reason = str(answer.data.get("reason") or "").strip()
+    plain = await outbound.plain([reason])
+    return name, str(plain[0]).strip() or reason
 
 
 async def _spec_text(goal: dict[str, Any]) -> str:
