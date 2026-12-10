@@ -1,0 +1,15 @@
+--- issue title ---
+$title
+--- end of issue title ---
+
+--- issue text ---
+$body
+--- end of issue text ---
+
+--- repos the owner can push to, as JSON, most recently pushed first ---
+$repos
+--- end of repos ---
+
+--- where the owner's earlier issues of this tracker project did their work, as JSON, most issues first ---
+$earlier
+--- end of earlier issues ---
