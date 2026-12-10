@@ -13,6 +13,7 @@ import { settingsApi } from "./features/settings/api";
 import { githubApi } from "./features/github/api";
 import { tasksApi } from "./features/tasks/api";
 import { reposApi } from "./features/repos/api";
+import { keysReads } from "./features/keys/api";
 
 export { ApiError, call, query };
 // Each feature's own types, so `import { ... } from "../api"` finds them too.
@@ -492,6 +493,7 @@ export const api = {
   ...githubApi,
   ...tasksApi,
   ...reposApi,
+  ...keysReads,
 };
 
 // One server-sent-event stream for many tasks: the event service's tail, filtered by task ids.
