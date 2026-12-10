@@ -29,7 +29,6 @@ import dataclasses
 from dataclasses import dataclass
 from typing import Any
 
-from meta_harness import outside as systems
 
 TRANSIENT = "transient"
 PERMANENT = "permanent"
@@ -362,6 +361,8 @@ def from_words(reason: str | None) -> Read:
     permanent = bool(_PERMANENT.search(text))
     outside = None
     if text and not permission:
+        from meta_harness import outside as systems  # not at module level: of_run runs in the workflow sandbox
+
         found = systems.classify(text)
         if found is not None and ("(outside_system " in text or not permanent):
             outside = found.id
@@ -425,3 +426,58 @@ def kind(reason: str | None) -> str:
     """transient when the reason's words name a failure of the system, else permanent: for a reason with no
     record beside it, such as one a model is asked about (diagnose.py)."""
     return from_words(reason).kind
+
+
+# --- One answer for a run's failure: whose it is and what the workflow does next (of_run). ---
+# This part uses only the standard library, since the workflow imports this module inside the Temporal sandbox.
+MUXXY = "muxxy"
+PROVIDER = "provider"
+WORK = "work"
+TAKE_UP_AGAIN = "take_up_again"
+NEXT_CANDIDATE = "next_candidate"
+FINAL = "final"
+
+# Error types an activity raised when Muxxy's side failed: the worker stopped, a timeout or lost heartbeat, or the
+# sandbox, the harness server or the HTTP Gateway did not answer. ServiceLost is a service the run was given
+# (its database, the egress proxy) stopping under it.
+MUXXY_ERROR_TYPES = frozenset(
+    {
+        "WorkerShutdown",
+        "TimeoutError",
+        "SandboxUnavailable",
+        "HarnessUnavailable",
+        "GatewayUnavailable",
+        "ServiceLost",
+    }
+)
+# Run end reasons that are Muxxy's: the harness or its server failed, not the model.
+MUXXY_END_REASONS = frozenset({"harness_error", "server_shutdown"})
+# Run end reasons that are the model provider's.
+PROVIDER_END_REASONS = frozenset({"model_error"})
+# Words of a detail that name the model provider's failure, for a record with no end reason.
+_PROVIDER_WORDS = re.compile(r"model_error|every candidate failed|none of the \d+ attempts finished", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class RunFailure:
+    """What a run's failure comes to: whose it is, the next step, and the cause to log and show."""
+
+    # MUXXY, PROVIDER or WORK.
+    whose: str
+    # TAKE_UP_AGAIN, NEXT_CANDIDATE or FINAL.
+    step: str
+    # The error type or end reason that decided it; the detail when neither was given.
+    cause: str
+
+
+def of_run(error_type: str, end_reason: str, detail: str) -> RunFailure:
+    """Whose a run's failure is and what to do next, from the error type an activity raised, the reason the run
+    ended and the detail. Muxxy's own failures take the run up again, whatever the model; the provider's move to
+    the next candidate; a failure of the work ends the task, as the workflow does today."""
+    if error_type in MUXXY_ERROR_TYPES:
+        return RunFailure(MUXXY, TAKE_UP_AGAIN, error_type)
+    if end_reason in MUXXY_END_REASONS:
+        return RunFailure(MUXXY, TAKE_UP_AGAIN, end_reason)
+    if end_reason in PROVIDER_END_REASONS or (not end_reason and _PROVIDER_WORDS.search(detail or "")):
+        return RunFailure(PROVIDER, NEXT_CANDIDATE, end_reason or detail)
+    return RunFailure(WORK, FINAL, error_type or end_reason or detail)

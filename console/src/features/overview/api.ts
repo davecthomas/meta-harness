@@ -67,7 +67,10 @@ export interface SuggestedAction extends Omit<GoalAction, "action"> {
 
 // The overview feature's calls; src/api.ts spreads them into `api`.
 export const overviewApi = {
-  overviewReport: (since?: string | null) => read<WorkReportAnswer>("/v1/overview/report" + query({ since }), { on: ["report", "needs"] }),
+  // Read again when a new report is written, and when the work moves: a read is what asks the planner for a
+  // newer report once the goals have changed.
+  overviewReport: (since?: string | null) =>
+    read<WorkReportAnswer>("/v1/overview/report" + query({ since }), { on: ["report", "needs", "task", "issue", "goal", "plan"] }),
   overviewAsk: (question: string, since?: string | null) =>
     send<WorkAnswer>("/v1/overview/ask", { method: "POST", body: JSON.stringify({ question, since: since ?? undefined }) }, {}),
 };
