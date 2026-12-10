@@ -17,6 +17,7 @@ from meta_harness.planner.service import create_app
 
 from .test_label_watch import OTHER, Tasks, Tracker, _goal, _link, _turn
 from .test_planner import OPERATOR, REPO, Events, _label, _no_title, _number, migrated, registry  # noqa: F401
+from .test_planner import look_ended, looks
 
 pytestmark = pytest.mark.db
 CHECKS = "Do it.\n\n## Acceptance checks\n\n- make test"
@@ -66,8 +67,11 @@ def _made(client, label, autonomy="standard", repos=(REPO,)):
         "repos": list(repos),
         "autonomy": autonomy,
     }
+    before = looks()
     made = client.post("/v1/goals", json=body, headers=OPERATOR)
     assert made.status_code == 201, made.text
+    # The look a watching goal starts with has ended, so the test's own turn of the watch looks at the goal.
+    look_ended(before)
     return made.json()
 
 

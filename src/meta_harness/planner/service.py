@@ -1018,9 +1018,10 @@ def create_app(
             started.append(passes.every("sweep", interval, sweep_turn))
             started.append(passes.once("titling of goals", title_untitled()))
             if label_watch.every_seconds() > 0:
-                hooks = label_watch.Hooks(tracker, events, change_with, sweep_one, swept)
                 started.append(
-                    passes.every("label watch", label_watch.every_seconds(), lambda: label_watch.turn(hooks))
+                    passes.every(
+                        "label watch", label_watch.every_seconds(), lambda: label_watch.turn(app.state.label_watch)
+                    )
                 )
             if costs_api.harvest_seconds() > 0:
                 started.append(passes.every("cost harvest", costs_api.harvest_seconds(), app.state.harvest_costs))
@@ -1160,8 +1161,14 @@ def create_app(
             events.emit("issue_dropped", {"ref": ref, "goal_id": goal_id}, actor=who, tags={"goal_id": goal_id})
         return goal, changed
 
-    # The label watch's way into this service, for its pass and for a test that runs a turn.
+    # The label watch's way into this service: for its pass, for the looks at one goal, and for a test that
+    # runs a turn. One object, so a goal is looked at by one look at a time whoever starts it.
     app.state.label_watch = label_watch.Hooks(tracker, events, change_with, sweep_one, swept)
+
+    def look_at_once(goal: dict) -> None:
+        """Look at a watching goal's label now, behind the request, so its issues join without waiting for the
+        watch's next turn."""
+        passes.once(label_watch.ONE_GOAL, label_watch.look(app.state.label_watch, goal))
 
     def move(goal_id: str, who: str, status: str, origins: set[str]) -> dict:
         """Change a goal's status, but only from one of origins: resume is not reopen."""
@@ -2227,6 +2234,8 @@ def create_app(
         goals.announce(events, goal, held, who)
         if started is not None:
             watch.announce_start(events, goal, *started, who)
+            # The open issues that already have its label join now.
+            look_at_once(goal)
         if goal["status"] == "planning":
             # Before the answer goes back, so the goal it shows already names its planning task.
             await plan_one(goal, who)
@@ -2795,6 +2804,9 @@ def create_app(
             goal = await asyncio.to_thread(change, goal_id, who, plan_only=False)
         if "started_at" in changed:
             passes.once("sweep of one goal", sweep_one(goal))
+        if watch.watching(goal) and current["status"] != "active":
+            # What its label gained while the goal was stopped joins now.
+            look_at_once(goal)
         return {**goal, "said": said} if said else goal
 
     @app.post("/v1/goals/{goal_id}/cancel")
@@ -2860,7 +2872,11 @@ def create_app(
         goal = await asyncio.to_thread(load, goal_id)
         if goal["status"] not in ("active", "budget_exhausted"):
             raise errors.NotNow(f"the goal is {goal['status']}")
-        return asdict(await sweep_one(goal))
+        # A watching goal's sweep reads no label (sweep.py), so its label is read first: a look takes in what
+        # the label gained and sweeps the goal when it took anything.
+        looked = await label_watch.look(app.state.label_watch, goal)
+        result = looked.swept or await sweep_one(await asyncio.to_thread(load, goal_id))
+        return {**asdict(result), "errors": [*looked.problems, *result.errors]}
 
     async def activate(goal_id: str, who: str) -> None:
         """An approved plan's goal becomes active, and its first sweep takes the created issues in. A goal that
@@ -2919,7 +2935,7 @@ def create_app(
     reach.register(app, operator, github_transport)
     lessons_api.register(app, operator)
     acts_as_api.register(app, operator, load, events, github_transport)
-    watch.register(app, operator, load, events)
+    watch.register(app, operator, load, events, look_at_once)
     similar_goals.register(app, operator, events, gateway_transport)
     speech_api.register(app, operator, gateway_transport)
     # An operator waits on this sizing (Fix with AI sizes the changed issue), so it keeps the default deadline.

@@ -101,6 +101,8 @@
  "paths-version-review": [],
  "pick-repos-input": ["repos", "specification", "statement", "title"],
  "pick-repos": [],
+ "place-issue-input": ["body", "earlier", "repos", "title"],
+ "place-issue": [],
  "plan-continue": ["plan_summary"],
  "plan-goal-budget-block": ["policy"],
  "plan-goal-budget-track": ["policy"],

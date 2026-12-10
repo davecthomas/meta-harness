@@ -1,13 +1,12 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Group, Loader, Center, Modal, Stack, Text } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
 import { api } from "../../api";
 import { ChartTable } from "../../components/ChartTable";
 import { ErrorAlert } from "../../components/ui";
-import { errorText } from "../../components/ReadFailed";
 import { axisTicks, bucketLabel } from "./CostChart";
-import type { MetricSeries, PerformanceSeries } from "./api";
-import { notMoved } from "../../client";
+import type { MetricSeries } from "./api";
+import { useData } from "../../data";
 
 // One big Performance figure over the days in view: its value each day (or week, over a long range), the
 // median beside it where it has one, the whole range's average and median as flat lines, and the trend line
@@ -149,11 +148,8 @@ export function MetricLines({ series, metric, show, bucket, buckets, label }: { 
 export function MetricDialog({ figure, from, to, onClose }: { figure: ChartedFigure; from: string; to: string; onClose: () => void }) {
   const days = Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1;
   const bucket: "day" | "week" = days > 35 ? "week" : "day";
-  const [found, setFound] = useState<PerformanceSeries | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    notMoved(api.performanceSeries({ from, to, bucket })).then(setFound, (err) => setError(`${errorText(err).replace(/\.$/, "")}. Close this and press the figure again.`));
-  }, [from, to, bucket]);
+  const { data: found, error: failed } = useData(api.performanceSeries({ from, to, bucket }));
+  const error = failed && `${failed.replace(/\.$/, "")}. Close this and press the figure again.`;
   const series = found?.metrics[figure.metric];
   return (
     <Modal opened onClose={onClose} title={`${figure.label}, ${from} to ${to}`} size="xl" data-testid="metric-dialog">

@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from meta_harness.planner import service as planner_service
 from meta_harness.planner import store, sweep
 from meta_harness.planner.service import create_app
+from meta_harness.planner.tracker import Issue
 
 OPERATOR = {"Authorization": "Bearer op-key"}
 REPO = "davecthomas/meta-harness"
@@ -114,7 +115,7 @@ async def test_a_sweep_makes_no_task_for_a_picked_issue_outside_the_goals_repos(
     class Tracker:
         async def read(self, ref):
             read.append(ref)
-            return SimpleNamespace(ref=ref, state="open")
+            return SimpleNamespace(ref=ref, state="open", repo=REPO)
 
     async def take_in(goal, issue, *args):
         taken.append(issue.ref)
@@ -126,6 +127,34 @@ async def test_a_sweep_makes_no_task_for_a_picked_issue_outside_the_goals_repos(
     await sweep._take_in_added(goal, set(), Tracker(), None, None, sweep.SweepResult("g-1"))
 
     assert read == taken == [f"github:{REPO}#6"]
+
+
+async def test_a_sweep_works_in_the_repo_the_planner_picked_for_an_issue_whose_tracker_names_none(monkeypatch):
+    other = "davecthomas/ai-api-unified"
+    open_link = {"task_id": None, "refused_reason": None, "state": "open"}
+    links = [
+        {**open_link, "ref": "jira:PICK-1", "repo": other, "repo_reason": "It changes the client."},
+        # No pick: its repo only stands in for one, as the goal's first does for an issue added by key.
+        {**open_link, "ref": "jira:PICK-2", "repo": REPO, "repo_reason": None},
+    ]
+    taken: list[tuple[str, str]] = []
+
+    class Tracker:
+        async def read(self, ref):
+            # A goal with two repos: Jira cannot tell which the issue is for.
+            return Issue(ref=ref, repo="", number=1, title="t", body="", labels=[], state="open")
+
+    async def take_in(goal, issue, *args):
+        taken.append((issue.ref, issue.repo))
+
+    monkeypatch.setattr(sweep, "_links", lambda goal_id: links)
+    monkeypatch.setattr(sweep, "_take_in", take_in)
+
+    await sweep._take_in_added(
+        {"id": "g-1", "repos": [REPO, other]}, set(), Tracker(), None, None, sweep.SweepResult("g-1")
+    )
+
+    assert taken == [("jira:PICK-1", other), ("jira:PICK-2", "")], "only a picked repo is the issue's"
 
 
 @pytest.mark.parametrize(

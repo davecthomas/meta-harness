@@ -1,14 +1,13 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Anchor, Collapse, Group, Paper, RingProgress, Stack, Table, Text, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronRight } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
 import { DataTable, ErrorAlert, SectionTitle } from "../../components/ui";
-import { errorText } from "../../components/ReadFailed";
 import { usd } from "../../money";
 import { seriesColor } from "./CostChart";
 import type { GoalCosts as Found } from "./api";
-import { notMoved } from "../../client";
+import { useData } from "../../data";
 
 // Goal Cost Composition: of what a goal costs, the share that goes to each stage of its work, averaged over the
 // completed goals in the days in view (GET /v1/costs/goals). A ring shows the shares, beside the average dollars
@@ -47,13 +46,8 @@ export function composition(goals: Goal[]): { stage: string; share: number; usd:
 }
 
 export function GoalCosts({ from, to }: { from: string; to: string }) {
-  const [found, setFound] = useState<Found | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { data: found, error } = useData(api.goalCosts({ from, to }));
   const [listed, setListed] = useState(false);
-  useEffect(() => {
-    setError(null);
-    notMoved(api.goalCosts({ from, to })).then(setFound, (err) => setError(errorText(err)));
-  }, [from, to]);
   if (error) return <ErrorAlert error={error} />;
   if (!found || !found.goals.length) return null;
   // Completed goals say what a goal costs from start to end; with none yet, every goal with a cost stands in.
