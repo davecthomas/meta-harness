@@ -666,8 +666,9 @@ class JiraTracker:
         )
 
     async def list_labeled(self, label: str, repos: Sequence[str]) -> list[Issue]:
-        """Not built for Jira yet: the label watch cannot read a goal's label here (docs/specs/watch-a-label.md)."""
-        raise TrackerError("the label watch cannot read Jira yet", retryable=False)
+        """The open issues of the goal's project with the label, in one search. `repos` does not narrow it: a
+        Jira issue names its repo in its text, and the label watch places it from there."""
+        return await self._search(f" AND labels = {_quoted(label)}")
 
     async def list_open(self, repo: str, label: str | None) -> list[Issue]:
         """The open issues of the goal's project that are for the repo. One that names none of the goal's

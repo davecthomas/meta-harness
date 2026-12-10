@@ -77,6 +77,18 @@ async def test_open_issues_are_read_by_project_and_label_a_page_at_a_time():
     assert jira.asked[1][2]["nextPageToken"] == "p2"
 
 
+async def test_jira_lists_a_projects_open_labeled_issues_with_one_search():
+    jira = Jira({("POST", "/rest/api/2/search/jql"): {"issues": [issue("VL-7"), issue("VL-8")]}})
+
+    found = await tracker(jira).list_labeled("watch", [])
+
+    assert [i.ref for i in found] == ["jira:VL-7", "jira:VL-8"]
+    assert len(jira.asked) == 1
+    assert jira.asked[0][2]["jql"] == (
+        'project = "VL" AND statusCategory != Done AND labels = "watch" ORDER BY created ASC'
+    )
+
+
 async def test_an_issue_is_read_with_what_blocks_it_and_done_is_closed():
     blocked = [
         {"type": {"inward": "is blocked by"}, "inwardIssue": {"key": "VL-2"}},
