@@ -126,6 +126,12 @@ def _sighted(conn: psycopg.Connection, event: dict[str, Any], at: datetime) -> N
     ).fetchone()
     if made and made[0] and template and template != name:
         _inherit(conn, name, template)
+    raised = payload.get("frames")
+    if isinstance(raised, list) and raised:
+        # Where the exception the record carried was raised (problems.frames), kept from the newest report that
+        # carried one: a filed issue names a cause from these alone (health/filing.py).
+        kept = [str(frame)[: problems.FRAME_CHARS] for frame in raised[-problems.FRAMES :]]
+        conn.execute("UPDATE planner.health_problem SET frames = %s WHERE signature = %s", (kept, name))
     count = max(1, int(payload.get("count") or 1))
     held = _at({"time_utc": payload.get("held_since")}) if payload.get("held_since") else None
     if held is not None and count > 1 and held < at:
@@ -446,7 +452,8 @@ def _worked(
         (answer.yes, answer.why, problem["signature"]),
     )
     problem.update(applies=answer.yes, applies_reason=answer.why)
-    return had
+    # Only whether it applies is news to the pages and to what needs the operator: a new reason alone is not.
+    return had if answer.yes != had.yes else None
 
 
 def refresh(
@@ -530,7 +537,8 @@ def sweep(
         from meta_harness.health import verifying
 
         for problem in changed:
-            reason = "it applies again" if applying(problem) else f"it no longer applies: {problem['applies_reason']}"
+            why = problem["applies_reason"] or "it was not seen again"
+            reason = "it applies again" if applying(problem) else f"it no longer applies: {why}"
             verifying.record(events, problem["signature"], problem["state"], problem["state"], reason, None)
     except Exception as err:  # noqa: BLE001 - the planner's sweep goes on whatever happens here
         # Most often the rules or the rows Muxxy keeps, which only a code change fixes; a database outage is rarer.
@@ -737,11 +745,17 @@ def dismissable(problem: dict[str, Any]) -> bool:
 def _buttons(problem: dict[str, Any]) -> list[str]:
     if not applying(problem):
         return ["open_logs"]
-    if problem["state"] == rules.SUGGESTED or (problem["state"] == rules.FILED and problem.get("issue_missing_at")):
+    # An issue is filed and a fix started for a defect alone: a filed problem the sweep now calls an outage, a
+    # setup problem or a task's own is fixed by nobody's pull request.
+    defect = problem.get("kind") == rules.DEFECT
+    if defect and (
+        problem["state"] == rules.SUGGESTED or (problem["state"] == rules.FILED and problem.get("issue_missing_at"))
+    ):
         # A filed problem whose issue is gone from the tracker is offered to be filed again.
         return ["file_issue", "dismiss", "open_logs"]
     if (
-        problem["state"] == rules.FILED
+        defect
+        and problem["state"] == rules.FILED
         and problem.get("issue_ref")
         and not problem.get("issue_closed_at")
         and not problem.get("issue_held_by")
@@ -755,6 +769,15 @@ def _buttons(problem: dict[str, Any]) -> list[str]:
     if problem["state"] == rules.DISMISSED:
         return ["undismiss", "open_logs"]
     return ["open_logs"]
+
+
+def not_a_defect(kind: str, what: str) -> str:
+    """Why a press from a page that is out of date is refused for a problem the sweep no longer calls a defect.
+    what: what a defect alone gets, as "an issue is filed"."""
+    return (
+        f"System health now calls this problem {rules.CALLED.get(kind, kind)}, and {what} only for a defect. "
+        "Read the Muxxy Health page again for its kind"
+    )
 
 
 # The buttons that ask a sysadmin to act on a problem, rather than only read it.

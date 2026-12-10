@@ -47,10 +47,10 @@ def _swept(conn: psycopg.Connection, events: list[dict], now=NOW, check=None) ->
     ("state", "kind", "quiet", "expected"),
     [
         (rules.SEEN, rules.OUTAGE, timedelta(minutes=5), rules.Applies()),
-        (rules.SEEN, rules.OUTAGE, timedelta(minutes=61), rules.Applies(False, "Not seen since December 4, 10:59 UTC")),
+        (rules.SEEN, rules.OUTAGE, timedelta(minutes=61), rules.Applies(False)),
         (rules.SEEN, rules.SETUP, timedelta(hours=23), rules.Applies()),
-        (rules.SUGGESTED, rules.DEFECT, timedelta(hours=25), rules.Applies(False, "Not seen since December 3")),
-        (rules.FILED, rules.DEFECT, timedelta(days=5), rules.Applies(False, "Not seen since November 29")),
+        (rules.SUGGESTED, rules.DEFECT, timedelta(hours=25), rules.Applies(False)),
+        (rules.FILED, rules.DEFECT, timedelta(days=5), rules.Applies(False)),
         # A fix under way, one that waits on its deploy, one that came back and a dismissal stand as they are.
         (rules.FIXING, rules.DEFECT, timedelta(days=6), rules.Applies()),
         (rules.FIX_MERGED, rules.DEFECT, timedelta(days=30), rules.Applies()),
@@ -166,7 +166,8 @@ def test_an_outage_seen_61_minutes_ago_no_longer_applies_and_a_new_sighting_brin
     if rows["sig-old"]["kind"] != rules.OUTAGE:
         pytest.skip("the message is not one the rules call an outage")
     old, new = rows["sig-old"], rows["sig-new"]
-    assert (old["applies"], old["applies_reason"]) == (False, "Not seen since December 4, 10:59 UTC")
+    # Its card says since when from its last sighting, in the reader's own time.
+    assert (old["applies"], old["applies_reason"]) == (False, "")
     assert old["buttons"] == ["open_logs"] and old["attention"] is False
     assert new["applies"] is True and "dismiss" in new["buttons"]
     # The two share a cause and not a card: one applies and one does not.
@@ -297,5 +298,19 @@ def test_a_press_to_file_a_problem_that_no_longer_applies_is_refused_with_why(co
     fields = {"level": "ERROR", "mark": "defect", "named": [], "logger": "l", "path": "src/a.py", "line": 1}
     _swept(conn, [problem(1, 2, "sig-a", **fields)])
     _swept(conn, [], now=NOW + timedelta(hours=23))
-    with pytest.raises(store.Refused, match=r"no longer applies \(Not seen since December 4\)"):
+    with pytest.raises(store.Refused, match=r"no longer applies, so no issue is filed for it"):
         filing._claim("sig-a", NOW + timedelta(hours=23))
+
+
+def test_a_new_reason_alone_updates_the_row_and_records_no_event(conn):
+    """Only whether a problem applies is news to the pages and to what needs the operator: a row that kept an older
+    reason takes the new one at the next sweep, silently."""
+    store.ingest(conn, Events([problem(1, 30, "sig-old", level="ERROR", mark="defect", named=[])]), now=NOW)
+    store.refresh(conn, now=NOW)
+    conn.execute("UPDATE planner.health_problem SET applies = false, applies_reason = 'Not seen since December 3'")
+    changed: list[dict] = []
+
+    store.refresh(conn, now=NOW, changed=changed)
+
+    assert changed == []
+    assert conn.execute("SELECT applies, applies_reason FROM planner.health_problem").fetchone() == (False, "")

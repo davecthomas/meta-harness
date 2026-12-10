@@ -262,7 +262,7 @@ def filing_on(monkeypatch) -> Iterator[tuple[TestClient, Filed]]:
 
     monkeypatch.setattr(health_settings, "current", lambda: replace(HEALTH))
 
-    async def drafted(problem, code, transport=None, named=None):
+    async def drafted(problem, code, transport=None, named=None, at_raise=""):
         return filing.Draft("The update cannot be written", "It fails.", "Write it.", "A test.", "claude:m", "0.01")
 
     async def check_all(texts, transport=None, **how):

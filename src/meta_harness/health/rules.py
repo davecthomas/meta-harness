@@ -26,6 +26,14 @@ KINDS = (OUTAGE, SETUP, WORK, DEFECT)
 # A problem seen only while a deploy restarted the services (health/deploys.py). The sweep alone decides it: a
 # sysadmin picks one of KINDS.
 DEPLOY = "deploy"
+# Each kind as a sentence names it: "System health now calls this problem an outage".
+CALLED = {
+    OUTAGE: "an outage",
+    SETUP: "a setup problem",
+    WORK: "a problem of the work it names",
+    DEFECT: "a defect",
+    DEPLOY: "one seen only during a deploy",
+}
 HIGH, NORMAL = "high", "normal"
 # What made a problem high: the sysadmin's lines, or a defect that stopped a task.
 BY_LINES, BY_TASK = "lines", "task"
@@ -216,12 +224,6 @@ class CauseCheck:
     passed: str = ""
 
 
-def _since(at: datetime, quiet: timedelta) -> str:
-    """When a problem was last seen, as its card says it: the day, with the time for one seen in the last day."""
-    day = f"{at.strftime('%B')} {at.day}"
-    return day if quiet >= DAY else f"{day}, {at.strftime('%H:%M')} UTC"
-
-
 def applies(
     state: str,
     of_kind: str,
@@ -236,7 +238,8 @@ def applies(
     A problem seen in the last hour applies. After that, a cause Muxxy can check (checked) applies while the
     check fails, and the last answer (was) stands while the check cannot be made. Any other outage is over, and
     any other problem applies for a day after its last sighting. A problem whose fix is under way, or that a
-    sysadmin dismissed, is served as it stands (STANDS)."""
+    sysadmin dismissed, is served as it stands (STANDS). A problem that went quiet has no reason: its card says
+    since when from its last sighting, in the reader's own time."""
     quiet = now - last_seen
     if state in STANDS or quiet <= SEEN_LATELY:
         return Applies()
@@ -246,7 +249,7 @@ def applies(
         return Applies() if checked.fails else Applies(False, checked.passed)
     if of_kind != OUTAGE and quiet <= DAY:
         return Applies()
-    return Applies(False, f"Not seen since {_since(last_seen, quiet)}")
+    return Applies(False)
 
 
 def state(

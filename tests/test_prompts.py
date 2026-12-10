@@ -131,7 +131,7 @@ def test_every_prompt_in_the_folder_is_one_the_code_uses():
         activities.PLAN_TEMPLATE,
         activities.PLAN_REVIEW_TEMPLATE,
         security_review.TEMPLATE,
-        filing.INPUT,
+        *filing.PROMPTS,
         summary.INPUT,
         DEFAULT_TEMPLATE,
         *LOOP_TEMPLATES.values(),
