@@ -15,6 +15,7 @@ import { WaitsOnOutside } from "../../components/Outside";
 import { useGoalChanged } from "./goalSync";
 import { AiTyping } from "../../components/AiWriting";
 import { notMoved } from "../../client";
+import { notMovedSend } from "../../action";
 
 // The need's shape, its actions and the events a need's button sends live with the buttons (needActions.tsx).
 // They are named here too, for the pages that have always read them from the planner's panel.
@@ -151,7 +152,7 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
     setAsking(true);
     setRefused(null);
     try {
-      await api.askForGoalUpdate(goalId);
+      await notMovedSend(api.askForGoalUpdate(goalId));
       await load();
     } catch (err) {
       setRefused(errorText(err));

@@ -31,6 +31,7 @@ import { DescriptionField, TitleField } from "./GoalFields";
 import { ErrorAlert, PageHeader, StatusBadge, usePageTitle, usePhone } from "../../components/ui";
 import { afterFailedChange, notMoved } from "../../client";
 import { sayEach } from "./sayEach";
+import { notMovedSend } from "../../action";
 
 // How often an open goal's page rereads its issues.
 const REFRESH_MS = 5000;
@@ -274,7 +275,7 @@ export function GoalPage() {
 
   // Save one field the operator edited in place, and show the saved goal. A refusal throws, for the field to show.
   async function saveField(fields: Partial<Goal>) {
-    const saving = api.patchGoal(goalId, fields);
+    const saving = notMovedSend(api.patchGoal(goalId, fields));
     // Improve waits for this, so it reads the description as saved.
     const pending = saving.then((saved) => saved.statement, () => undefined);
     lastSave.current = pending;
@@ -325,9 +326,9 @@ export function GoalPage() {
         key: move,
         label: button.label,
         icon: button.icon,
-        run: () => void doingThen(button.doing, () => act(() => api.goalAction(goal.id, button.action))),
+        run: () => void doingThen(button.doing, () => act(() => notMovedSend(api.goalAction(goal.id, button.action)))),
         node: (
-          <ActionButton key={move} variant={button.variant} leftSection={button.icon} doing={button.doing} run={() => act(() => api.goalAction(goal.id, button.action))}>
+          <ActionButton key={move} variant={button.variant} leftSection={button.icon} doing={button.doing} run={() => act(() => notMovedSend(api.goalAction(goal.id, button.action)))}>
             {button.label}
           </ActionButton>
         ),
@@ -368,7 +369,7 @@ export function GoalPage() {
           onCancel={async (closeIssues) => {
             let left: string[] = [];
             await act(async () => {
-              left = (await api.cancelGoal(goal.id, closeIssues)).issues?.errors ?? [];
+              left = (await notMovedSend(api.cancelGoal(goal.id, closeIssues))).issues?.errors ?? [];
             });
             // The goal is canceled all the same: say which of its issues are still open, and why.
             if (left.length) setError(`The goal is canceled, and ${left.length === 1 ? "one of its issues" : `${left.length} of its issues`} could not be closed: ${left.join("; ")}. Close ${left.length === 1 ? "it" : "them"} in ${trackerTitle(goal.tracker ?? "github")}.`);
@@ -440,7 +441,7 @@ export function GoalPage() {
                 context={{ goal_id: goal.id }}
                 settle={() => lastSave.current}
                 onAccept={async (statement) => {
-                  const saved = await api.acceptEnrichment(goal.id, statement);
+                  const saved = await notMovedSend(api.acceptEnrichment(goal.id, statement));
                   setGoal((now) => (now ? { ...now, ...saved, issues: now.issues } : now));
                 }}
               />
@@ -464,7 +465,7 @@ export function GoalPage() {
         onPick={async (refs) => {
           const held = new Set(issues.map((i) => i.ref));
           const added = refs.filter((r) => !held.has(r));
-          if (added.length) sayEach((await api.addIssues(goal.id, added)).said);
+          if (added.length) sayEach((await notMovedSend(api.addIssues(goal.id, added))).said);
           await load();
           await loadProgress();
         }}

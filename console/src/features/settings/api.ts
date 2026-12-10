@@ -1,4 +1,4 @@
-import { call, read } from "../../client";
+import { read, send } from "../../client";
 
 // The signed-in user's own settings, from GET /v1/me/settings.
 export interface UserSettings {
@@ -38,5 +38,5 @@ export interface SettingDefaults {
 export const settingsApi = {
   settings: () => read<UserSettings>("/v1/me/settings", { on: ["account"] }),
   settingDefaults: () => read<SettingDefaults>("/v1/me/defaults", { on: ["account", "config"] }),
-  saveSettings: (settings: UserSettings) => call<UserSettings>("/v1/me/settings", { method: "PUT", body: JSON.stringify(settings) }),
+  saveSettings: (settings: UserSettings) => send<UserSettings>("/v1/me/settings", { method: "PUT", body: JSON.stringify(settings) }, { changes: [{ kinds: ["account"] }] }),
 };

@@ -17,6 +17,7 @@ import { IconSparkles } from "@tabler/icons-react";
 import { api, ApiError, type FixDraft, type IssueGap, type IssueProgress, type SizingRecord } from "../../api";
 import { doubtText } from "./sizing";
 import { conflicted } from "../../client";
+import { notMovedSend } from "../../action";
 
 const PART_WORDS: Record<IssueGap, string> = {
   acceptance_checks: "Acceptance checks",
@@ -96,7 +97,7 @@ export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepte
     setLater(null);
     setDone(null);
     try {
-      const found = await api.fixDraft(props.goalId, issue.ref, fresh);
+      const found = await notMovedSend(api.fixDraft(props.goalId, issue.ref, fresh));
       setDrafts(found.drafts);
       setKept(Boolean(found.kept));
       setTexts(Object.fromEntries(found.drafts.map((d) => [d.part, d.text])));
@@ -129,7 +130,7 @@ export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepte
     setWaiting(null);
     setSaveError(null);
     try {
-      const made = await api.fixAccept(props.goalId, issue.ref, parts);
+      const made = await notMovedSend(api.fixAccept(props.goalId, issue.ref, parts));
       setDrafts(null);
       setKept(false);
       setTexts({});

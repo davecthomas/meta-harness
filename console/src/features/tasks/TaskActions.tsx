@@ -4,6 +4,7 @@ import { IconGitMerge } from "@tabler/icons-react";
 import { api, type Task } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { offeredMoves } from "./TaskManagerPanel";
+import { notMovedSend } from "../../action";
 
 // The supervisor's moves (supervisor/moves.py) each button here stands for. A button shows when the task's
 // served standing offers one of its moves to a person (moves.served): a step Muxxy takes itself is never among
@@ -70,7 +71,7 @@ export function TaskActions({ task, merged, onChanged }: {
           color="teal"
           variant="light"
           leftSection={<IconGitMerge size={16} />}
-          onConfirm={async () => onChanged(await api.mergeTask(task.id))}
+          onConfirm={async () => onChanged(await notMovedSend(api.mergeTask(task.id)))}
         />
       )}
     </>

@@ -14,6 +14,7 @@ import { RemoveIssue } from "./RemoveIssue";
 import { InlineSwitch } from "./InlineEdit";
 import { SIGNED_ISSUES } from "./provenance";
 import { errorText } from "../../components/ReadFailed";
+import { notMovedSend } from "../../action";
 
 const GAP_WORDS: Record<IssueGap, string> = {
   acceptance_checks: "acceptance checks",
@@ -99,7 +100,7 @@ export function SplitModal(props: {
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    api.splitDrafts(props.goalId, props.issue.ref).then(
+    notMovedSend(api.splitDrafts(props.goalId, props.issue.ref)).then(
       (found) => live && found.drafts.length > 0 && setDrafts(found.drafts),
       (err) => live && setDraftError(errorText(err)),
     ).finally(() => live && setDrafting(false));
@@ -118,7 +119,7 @@ export function SplitModal(props: {
   async function create() {
     setSaving(true);
     try {
-      const made = await api.splitIssue(props.goalId, props.issue.ref, drafts.map((d) => ({ title: d.title.trim(), body: d.body })));
+      const made = await notMovedSend(api.splitIssue(props.goalId, props.issue.ref, drafts.map((d) => ({ title: d.title.trim(), body: d.body }))));
       setError(null);
       props.onSplit(made.created);
       props.onClose();
@@ -254,7 +255,7 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
   async function stepDone() {
     setRunning(true);
     try {
-      await api.closeRemovedIssue(props.goalId, props.issue.ref);
+      await notMovedSend(api.closeRemovedIssue(props.goalId, props.issue.ref));
       setError(null);
       props.onChanged();
     } catch (err) {
@@ -267,7 +268,7 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
   async function runAnyway() {
     setRunning(true);
     try {
-      await api.runAnyway(props.goalId, props.issue.ref);
+      await notMovedSend(api.runAnyway(props.goalId, props.issue.ref));
       setError(null);
       props.onChanged();
     } catch (err) {

@@ -7,6 +7,7 @@ import { api } from "../../api";
 import { Said } from "../../components/Said";
 import type { LeftOpen } from "./api";
 import { notMoved } from "../../client";
+import { notMovedSend } from "../../action";
 
 const SHOWN = 8;
 
@@ -60,7 +61,7 @@ export function LeftOpenIssues({ goalId, tracker, onClosed }: { goalId: string; 
             confirm={`Close ${many ? "them" : "it"}`}
             cancel="Leave them open"
             onConfirm={async () => {
-              const done = await api.closeLeftOpen(goalId);
+              const done = await notMovedSend(api.closeLeftOpen(goalId));
               setKept(done.errors);
               load();
               onClosed();

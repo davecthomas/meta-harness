@@ -1,12 +1,13 @@
 import { type FocusEvent, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { ActionIcon, Badge, Box, Checkbox, Code, Group, Loader, NumberInput, Select, Stack, Switch, TagsInput, Text, TextInput, Textarea } from "@mantine/core";
 import { IconPencil } from "@tabler/icons-react";
-import { errorMore, errorText } from "./ReadFailed";
+import { useAction, type Run } from "../action";
 import { Details } from "./Said";
 
 // What a commit answers: nothing when the value is taken, or the reasons it is refused. A thrown error refuses too.
 export type CommitResult = void | null | undefined | string | string[];
-type Commit<T> = (value: T) => CommitResult | Promise<CommitResult>;
+// A commit runs each of its sends through `run` (action.ts), so the field is busy until the page shows them.
+type Commit<T> = (value: T, run: Run) => CommitResult | Promise<CommitResult>;
 export type FieldOption = string | { value: string; label: string };
 
 interface Base {
@@ -100,13 +101,21 @@ function refusal(result: CommitResult): string[] | null {
 export function InlineField(props: InlineFieldProps) {
   const [editing, setEditing] = useState(false);
   const editingRef = useRef(false);
-  const busyRef = useRef(false);
-  const [busy, setBusy] = useState(false);
+  const action = useAction();
+  const busy = action.busy;
   const [draft, setDraft] = useState<any>(null);
   const [search, setSearch] = useState("");
-  const [errors, setErrors] = useState<string[]>([]);
+  // Why the draft cannot be committed, or why its commit was refused.
+  const [refused, setRefused] = useState<string[]>([]);
+  // A commit that failed: the service's reason, and what to do next when no answer came back.
+  const failed = action.failed;
+  const errors = failed ? [...refused, failed.answered ? failed.said : `${failed.said} ${failed.next}`] : refused;
   // What an error that was no API answer said of itself, shown under Details.
-  const [more, setMore] = useState("");
+  const more = failed?.more ?? "";
+  const setErrors = (next: string[]) => {
+    action.clear();
+    setRefused(next);
+  };
   const [hover, setHover] = useState(false);
   const [saved, setSaved] = useState(false);
   // A switch's or the checkboxes' value while its commit is in flight.
@@ -160,7 +169,7 @@ export function InlineField(props: InlineFieldProps) {
   }
 
   async function commit(next: any, opts: { direct?: boolean } = {}) {
-    if (busyRef.current) return;
+    if (busy) return;
     if (!opts.direct && !editingRef.current) return;
     const local = normalize(next);
     if ("error" in local) {
@@ -176,30 +185,23 @@ export function InlineField(props: InlineFieldProps) {
       setErrors([why]);
       return;
     }
-    busyRef.current = true;
-    setBusy(true);
     if (opts.direct) setPending(local.value);
-    try {
-      const refused = refusal(await (props.onCommit as Commit<unknown>)(local.value));
-      if (refused) {
-        setErrors(refused);
+    setRefused([]);
+    await action.act(async (run) => {
+      const reasons = refusal(await (props.onCommit as Commit<unknown>)(local.value, run));
+      if (reasons) {
+        setRefused(reasons);
         return;
       }
-      if (opts.direct) setErrors([]);
+      if (opts.direct) setRefused([]);
       else close();
       flash();
-    } catch (err) {
-      setErrors([errorText(err)]);
-      setMore(errorMore(err));
-    } finally {
-      busyRef.current = false;
-      setBusy(false);
-      if (opts.direct) setPending(undefined);
-    }
+    });
+    if (opts.direct) setPending(undefined);
   }
 
   function cancel() {
-    if (busyRef.current) return;
+    if (busy) return;
     close();
   }
 

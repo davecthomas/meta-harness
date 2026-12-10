@@ -398,10 +398,10 @@ test("a list whose rows only the service picks shows each row's news, and a chan
   render(<Shows name="mine" of={mine} />);
   await waitFor(() => expect(text("mine")).toBe(JSON.stringify(page(T1))));
   const renamed = { ...T1, title: "One, renamed" };
-  act(() => putRow("task", renamed));
+  act(() => void putRow("task", renamed));
   expect(text("mine")).toBe(JSON.stringify(page(renamed)));
   // A row it lacks is not its to place.
-  act(() => putRow("task", T2));
+  act(() => void putRow("task", T2));
   expect(text("mine")).toBe(JSON.stringify(page(renamed)));
   expect(times("/tasks?has_it=operator")).toBe(1);
   // Whether a changed task now belongs in it is the service's to say.
@@ -591,6 +591,71 @@ test("no new file runs a read outside the store", () => {
   const found = having(/\bnotMoved\(/, ["client.ts"]);
   expect(found.filter((path) => !NOT_MOVED.includes(path)), "show the read with useData(api.member()) (data.ts)").toEqual([]);
   expect(NOT_MOVED.filter((path) => !found.includes(path)), "moved to the store: take it off NOT_MOVED").toEqual([]);
+});
+
+// The files that still run a send themselves, with a busy flag of their own. The list only shrinks: a control
+// that moves runs its send through useAction (action.ts), or is ActionButton, ConfirmButton or InlineField.
+const SENDS_NOT_MOVED = [
+  "App.tsx",
+  "changes.ts",
+  "components/KillSwitch.tsx",
+  "components/ViewAs.tsx",
+  "features/admin/ScalePage.tsx",
+  "features/admin/UsersPage.tsx",
+  "features/auth/SignIn.tsx",
+  "features/config/ConfigPage.tsx",
+  "features/config/SkillsView.tsx",
+  "features/github/GitHubConnect.tsx",
+  "features/goals/ActsAs.tsx",
+  "features/goals/budget.tsx",
+  "features/goals/ChangeGoal.tsx",
+  "features/goals/DeleteCanceled.tsx",
+  "features/goals/FixIssue.tsx",
+  "features/goals/GoalPage.tsx",
+  "features/goals/GoalPlan.tsx",
+  "features/goals/ImproveGoal.tsx",
+  "features/goals/LeftOpenIssues.tsx",
+  "features/goals/NewGoal.tsx",
+  "features/goals/NotReady.tsx",
+  "features/goals/PlannerUpdates.tsx",
+  "features/goals/RemoveIssue.tsx",
+  "features/goals/SetAside.tsx",
+  "features/goals/sizing.tsx",
+  "features/goals/SpecDraft.tsx",
+  "features/goals/UndoSplit.tsx",
+  "features/goals/Unstick.tsx",
+  "features/overview/WorkReport.tsx",
+  "features/plan/PlanPage.tsx",
+  "features/settings/SettingsPage.tsx",
+  "features/setup/Setup.tsx",
+  "features/tasks/Attempts.tsx",
+  "features/tasks/BudgetHold.tsx",
+  "features/tasks/Changes.tsx",
+  "features/tasks/OperatorReview.tsx",
+  "features/tasks/Remedies.tsx",
+  "features/tasks/Reviews.tsx",
+  "features/tasks/SteerBox.tsx",
+  "features/tasks/TaskActions.tsx",
+  "features/tasks/TaskManagerPanel.tsx",
+  "features/tasks/TaskPage.tsx",
+  "features/tasks/TasksPage.tsx",
+  "features/tasks/WorkflowApproval.tsx",
+  "hooks.ts",
+];
+
+test("no new file runs a send outside useAction", () => {
+  const found = having(/\bnotMovedSend\(/, ["action.ts"]);
+  expect(found.filter((path) => !SENDS_NOT_MOVED.includes(path)), "run the send through useAction (action.ts), or use ActionButton").toEqual([]);
+  expect(SENDS_NOT_MOVED.filter((path) => !found.includes(path)), "moved to useAction: take it off SENDS_NOT_MOVED").toEqual([]);
+});
+
+test("only useAction runs a described send", () => {
+  expect(having(/\btransmit\(/, ["client.ts", "action.ts"]), "run the send through useAction (action.ts)").toEqual([]);
+});
+
+test("a control that runs a send shows that it is busy", () => {
+  const silent = having(/\buseAction\(\)/, ["action.ts"]).filter((path) => !/\bbusy\b/.test(files[path]));
+  expect(silent, "show the action's busy on the control, from the press until the page shows the result").toEqual([]);
 });
 
 // The files that still send or hear a signal from before the store: "this goal changed", "the work changed",

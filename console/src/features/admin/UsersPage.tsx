@@ -8,6 +8,7 @@ import { DataTable, Empty, ErrorAlert, PageHeader, when, NameCell, usePageTitle 
 import { errorText } from "../../components/ReadFailed";
 import { RowCards } from "../../components/RowCards";
 import { notMoved } from "../../client";
+import { notMovedSend } from "../../action";
 
 // The console's users, for an admin: invite one, set each one's role, and end one's access. There is always an
 // admin: the last one's row says why it cannot be changed, and the server refuses it too.
@@ -64,7 +65,7 @@ export function UsersPage() {
   const admins = (users ?? []).filter((u) => u.role === "admin" && u.status !== "deprovisioned").length;
   const invite = () =>
     act(async () => {
-      await api.inviteUser(email.trim(), role);
+      await notMovedSend(api.inviteUser(email.trim(), role));
       setEmail("");
       setRole("user");
     });
@@ -89,7 +90,7 @@ export function UsersPage() {
             onChange={(e) => {
               const next = e.currentTarget.value;
               if (next === "admin") setPromoting(u.email);
-              else void act(() => api.setUserRole(u.email, next));
+              else void act(() => notMovedSend(api.setUserRole(u.email, next)));
             }}
           />
           {lastAdmin && <Text size="sm" c="dimmed">The only admin: make someone else an admin first.</Text>}
@@ -102,9 +103,9 @@ export function UsersPage() {
         <>
           {u.status === "invited" && <Button size="compact-xs" onClick={() => setInviting(u)}>Email invite</Button>}
           {gone ? (
-            <Button size="compact-xs" variant="light" loading={busy} onClick={() => void act(() => api.inviteUser(u.email, u.role))}>Invite again</Button>
+            <Button size="compact-xs" variant="light" loading={busy} onClick={() => void act(() => notMovedSend(api.inviteUser(u.email, u.role)))}>Invite again</Button>
           ) : confirming === u.email ? (
-            <Button size="compact-xs" color="red" loading={busy} onClick={() => void act(() => api.deprovisionUser(u.email))}>Confirm: end their access</Button>
+            <Button size="compact-xs" color="red" loading={busy} onClick={() => void act(() => notMovedSend(api.deprovisionUser(u.email)))}>Confirm: end their access</Button>
           ) : (
             <Button size="compact-xs" variant="light" color="red" disabled={lastAdmin} onClick={() => setConfirming(u.email)}>
               {u.status === "invited" ? "Remove" : "End access"}
@@ -137,7 +138,7 @@ export function UsersPage() {
               onClick={() => {
                 const target = promoting;
                 setPromoting(null);
-                if (target) void act(() => api.setUserRole(target, "admin"));
+                if (target) void act(() => notMovedSend(api.setUserRole(target, "admin")));
               }}
             >
               Make admin
@@ -164,7 +165,7 @@ export function UsersPage() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            void act(async () => took(await api.setInviteDomains(typedDomains)));
+            void act(async () => took(await notMovedSend(api.setInviteDomains(typedDomains))));
           }}
         >
           <Group gap="sm" align="flex-end" mt="md">

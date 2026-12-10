@@ -8,6 +8,7 @@ import { ErrorAlert } from "../../components/ui";
 import { CandidateName, DecisionBadge } from "./words";
 import { ActionButton } from "../../components/ActionButton";
 import { notMoved } from "../../client";
+import { notMovedSend } from "../../action";
 
 // On a task that has not started: run it as several attempts at once, for an operator to compare and pick one.
 export function RunAttempts({ taskId, attempts, onSet }: { taskId: string; attempts: number; onSet: () => void }) {
@@ -23,7 +24,7 @@ export function RunAttempts({ taskId, attempts, onSet }: { taskId: string; attem
           doing="Setting…"
           run={async () => {
             try {
-              await api.setAttempts(taskId, Number(count));
+              await notMovedSend(api.setAttempts(taskId, Number(count)));
               notifications.show({ color: "teal", title: `${count} attempts`, message: "The task runs them at the same time on its tier's models, then waits for you to pick one." });
               onSet();
             } catch (err) {
@@ -112,7 +113,7 @@ export function CompareAttempts({ taskId }: { taskId: string }) {
                     doing="Picking…"
                     run={async () => {
                       try {
-                        await api.messageTask(taskId, String(a.attempt), "choose");
+                        await notMovedSend(api.messageTask(taskId, String(a.attempt), "choose"));
                         setPicked(a.attempt);
                         notifications.show({ color: "teal", title: `Attempt ${a.attempt} picked`, message: "Its changes become the pull request." });
                       } catch (err) {

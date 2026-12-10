@@ -4,8 +4,9 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { expect, test, vi } from "vitest";
 import { theme } from "../../theme";
 import { saysOnce } from "../../saysOnce";
-import { githubApi } from "../github/api";
 import { NeedButton, needLink, type Need } from "./needActions";
+import { forget, useData } from "../../data";
+import { tasksApi } from "../tasks/api";
 
 function Where() {
   const { pathname, search } = useLocation();
@@ -72,7 +73,9 @@ test("a setting a service runs on the default for opens the logs", () => {
 test("a missing GitHub permission has a button that opens GitHub's approval page", async () => {
   const assign = vi.fn();
   vi.stubGlobal("location", { ...window.location, assign });
-  vi.spyOn(githubApi, "githubConnect").mockResolvedValue({ url: "https://github.com/login/oauth/authorize?scope=repo+workflow" });
+  vi.stubGlobal("fetch", async (url: string) =>
+    url.endsWith("/v1/github/connect") ? new Response(JSON.stringify({ url: "https://github.com/login/oauth/authorize?scope=repo+workflow" })) : new Response("{}", { status: 404 }),
+  );
   show({ what: "Muxxy needs one more GitHub permission: to change workflow files", ref: "", action: "grant_github", scope: "workflow", issues: ["mh:i-1"] }, "g-1");
   fireEvent.click(screen.getByRole("button", { name: "Give the permission" }));
   await vi.waitFor(() => expect(assign).toHaveBeenCalledWith("https://github.com/login/oauth/authorize?scope=repo+workflow"));
@@ -117,5 +120,79 @@ test("Retry says it is retrying from the press until the needs have been read ag
   needsAnswered!();
   await waitFor(() => expect(button.textContent).toBe("Retry"));
   expect(asked.filter((a) => a === "GET /v1/needs")).toHaveLength(1);
+  vi.unstubAllGlobals();
+});
+
+test("Retry's answer shows the task's new row in every list at once, and the need goes when the needs land", async () => {
+  const failed = { id: "t-1", goal_id: "g-1", status: "failed", max_usd: "5.00" };
+  const queued = { ...failed, status: "queued" };
+  const asked: string[] = [];
+  let retried = false;
+  let needsAnswered: (() => void) | undefined;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    asked.push(`${init?.method ?? "GET"} ${url}`);
+    const answer = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
+    if (url === "/v1/tasks/t-1/retry") {
+      retried = true;
+      return answer(queued);
+    }
+    const now = retried ? queued : failed;
+    if (url === "/v1/tasks/t-1") return answer(now);
+    for (const status of ["failed", "queued"]) {
+      if (url.startsWith(`/v1/tasks?status=${status}`)) return answer(now.status === status ? { tasks: [now], total: 1 } : { tasks: [], total: 0 });
+    }
+    if (url === "/v1/needs") return new Promise<Response>((done) => (needsAnswered = () => void answer({ needs: [], informs: [] }).then(done)));
+    return answer({});
+  });
+  function List({ status }: { status: string }) {
+    const { data } = useData(tasksApi.tasks({ statuses: [status], goalId: "g-1" }, 0, 50));
+    return <p data-testid={status}>{data?.items.map((t) => `${t.id} ${t.status}`).join(", ")}</p>;
+  }
+  function Own() {
+    const { data } = useData(tasksApi.task("t-1"));
+    return <p data-testid="own">{data?.status}</p>;
+  }
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <NeedButton need={{ what: "Export failed.", ref: "", action: "retry", task_id: "t-1" }} planning={false} goalId="g-1" label={null} onDone={() => undefined} />
+        <List status="failed" />
+        <List status="queued" />
+        <Own />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  await waitFor(() => expect(screen.getByTestId("failed").textContent).toBe("t-1 failed"));
+  await waitFor(() => expect(screen.getByTestId("own").textContent).toBe("failed"));
+  const button = screen.getByRole("button", { name: "Retry" });
+  fireEvent.click(button);
+  expect(button.textContent).toBe("Retrying…");
+  await waitFor(() => expect(screen.getByTestId("own").textContent).toBe("queued"));
+  // The answer held the new row: the failed list dropped it, and the queued list it joined is read again.
+  expect(screen.getByTestId("failed").textContent).toBe("");
+  await waitFor(() => expect(screen.getByTestId("queued").textContent).toBe("t-1 queued"));
+  expect(asked.filter((a) => a === "GET /v1/tasks/t-1")).toHaveLength(1);
+  expect(button.textContent).toBe("Retrying…");
+  await waitFor(() => expect(needsAnswered).toBeDefined());
+  needsAnswered!();
+  await waitFor(() => expect(button.textContent).toBe("Retry"));
+  forget();
+  vi.unstubAllGlobals();
+});
+
+test("a send that fails gives the button back with the reason beside it", async () => {
+  vi.stubGlobal("fetch", (_url: string, init?: RequestInit) =>
+    Promise.resolve(
+      init?.method === "POST"
+        ? new Response(JSON.stringify({ detail: "The task's run is still going. Wait for it to end, then retry." }), { status: 409 })
+        : new Response(JSON.stringify({ id: "t-1", status: "failed", max_usd: "5.00" }), { status: 200 }),
+    ),
+  );
+  show({ what: "Export failed.", ref: "", action: "retry", task_id: "t-1" }, "g-1");
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  const said = await screen.findByTestId("action-failed");
+  expect(said.textContent).toBe("The task's run is still going. Wait for it to end, then retry. Nothing changed.");
+  expect(screen.getByRole("button", { name: "Retry" }).hasAttribute("disabled")).toBe(false);
+  forget();
   vi.unstubAllGlobals();
 });

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { MhEvent, Page } from "./api";
 import { api, tailUrl } from "./api";
 import { errorText } from "./components/ReadFailed";
+import { notMovedSend } from "./action";
 
 // A list that reads ahead: it loads the first page, then the next whenever the sentinel element
 // (put it after the last item) comes within a screen of view.
@@ -100,7 +101,7 @@ export function useEventStream(taskIds: string[], from: number | null, onEvent: 
     let position = from;
 
     const open = () =>
-      api.streamTicket().then(
+      notMovedSend(api.streamTicket()).then(
         ({ base, ticket }) => {
           if (!live) return;
           stream = new EventSource(tailUrl(key.split(","), position, base, ticket));

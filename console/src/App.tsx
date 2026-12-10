@@ -50,6 +50,7 @@ import { RouteFocus } from "./components/RouteFocus";
 import lockup from "./brand/muxxy-lockup.svg";
 import symbol from "./brand/muxxy-symbol.svg";
 import { LOGO_HEIGHT } from "./brand/sizes";
+import { notMovedSend } from "./action";
 
 // The navigation's entries, from the features, in order; admin entries only for an admin. The Admin section's
 // entries go in one menu at the bottom of the pane.
@@ -369,7 +370,7 @@ function ColorSchemeToggle() {
   function choose(next: "light" | "dark") {
     setColorScheme(next);
     // Saved on what the settings hold now; a failed save leaves the theme changed for this visit only.
-    notMoved(api.settings()).then((now) => api.saveSettings({ ...now, appearance: next }), () => undefined).catch(() => undefined);
+    notMoved(api.settings()).then((now) => notMovedSend(api.saveSettings({ ...now, appearance: next })), () => undefined).catch(() => undefined);
   }
   return (
     <Tooltip label={dark ? "Light theme" : "Dark theme"}>

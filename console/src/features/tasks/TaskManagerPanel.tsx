@@ -13,6 +13,7 @@ import { heldBy, WaitsOnOutside } from "../../components/Outside";
 import { stepOwner } from "./owners";
 import { Said, SaidDetails } from "../../components/Said";
 import { errorText } from "../../components/ReadFailed";
+import { notMovedSend } from "../../action";
 
 // The Task Manager, at the head of a task's page: who has the task, what the Task Manager saw, and for a task
 // that waits on a person, the moves it offers as buttons. The moves and their order are the supervisor's
@@ -53,7 +54,7 @@ function movesFor(task: Task): Record<string, Move> {
       label: "Merge",
       icon: <IconGitMerge size={14} />,
       asks: { title: "Merge the pull request?", says: `The review passed. The pull request merges once its checks pass on the latest code of the branch it merges into.${deploys}` },
-      run: (t) => api.mergeTask(t.id),
+      run: (t) => notMovedSend(api.mergeTask(t.id)),
     },
     resolve_and_merge: {
       label: "Resolve the conflict and merge",
@@ -62,15 +63,15 @@ function movesFor(task: Task): Record<string, Move> {
         title: "Resolve the conflict and merge?",
         says: `Muxxy first runs a fix to resolve the conflict with the branch the pull request merges into. Then it runs the checks and a new review, and the pull request merges once that review is clean. The task can spend up to ${limit}.${deploys}`,
       },
-      run: (t) => api.mergeTask(t.id),
+      run: (t) => notMovedSend(api.mergeTask(t.id)),
     },
-    retry_stronger: { label: "Retry with a stronger model", icon: <IconArrowBackUp size={14} />, run: (t) => api.retryTask(t.id, retryLimit(t, false), true) },
-    retry: { label: "Retry", icon: <IconArrowBackUp size={14} />, run: (t) => api.retryTask(t.id, retryLimit(t, false)) },
+    retry_stronger: { label: "Retry with a stronger model", icon: <IconArrowBackUp size={14} />, run: (t) => notMovedSend(api.retryTask(t.id, retryLimit(t, false), true)) },
+    retry: { label: "Retry", icon: <IconArrowBackUp size={14} />, run: (t) => notMovedSend(api.retryTask(t.id, retryLimit(t, false))) },
     merge_as_is: {
       label: "Merge as it is",
       icon: <IconGitMerge size={14} />,
       asks: { title: "Merge as it is?", says: "The last review's findings stay unfixed, and the pull request merges once its checks pass." },
-      run: (t) => api.mergeTask(t.id),
+      run: (t) => notMovedSend(api.mergeTask(t.id)),
     },
     start_over: {
       label: "Start over on main",
@@ -79,13 +80,13 @@ function movesFor(task: Task): Record<string, Move> {
         title: "Start over on main?",
         says: `This closes the pull request and deletes its branch. The task then starts again from the latest code and opens a new pull request. It can spend up to ${limit}.`,
       },
-      run: (t) => api.restartTask(t.id, retryLimit(t, false)),
+      run: (t) => notMovedSend(api.restartTask(t.id, retryLimit(t, false))),
     },
     cancel: {
       label: "Cancel the task",
       icon: <IconX size={14} />,
       asks: { title: "Cancel the task?", says: "The task ends and no more runs start for it. Its pull request stays open on GitHub." },
-      run: (t) => api.cancelTask(t.id),
+      run: (t) => notMovedSend(api.cancelTask(t.id)),
     },
     open_pull_request: {
       label: "Open the pull request",
@@ -97,7 +98,7 @@ function movesFor(task: Task): Record<string, Move> {
       label: "Restart the checks",
       icon: <IconRefresh size={14} />,
       asks: { title: "Restart the checks?", says: "Muxxy closes the pull request and opens it again, so GitHub runs its checks again from the start. The pull request merges once they pass." },
-      run: (t) => api.restartChecks(t.id),
+      run: (t) => notMovedSend(api.restartChecks(t.id)),
     },
     // What only the person's own account settles: each opens Settings at its section.
     reconnect_github: { label: "Reconnect GitHub", to: () => ({ href: "/settings#github" }) },

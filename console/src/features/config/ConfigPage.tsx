@@ -23,6 +23,7 @@ import { useClassifierEngines } from "./ClassifierFields";
 import { TrackersView } from "../trackers/TrackersView";
 import { countChanges, reasonTarget, setIn, shapeProblems } from "./staging";
 import { notMoved } from "../../client";
+import { notMovedSend } from "../../action";
 
 const ORIGIN_COLORS: Record<string, string> = { seed: "gray", edit: "indigo", rollback: "orange" };
 
@@ -159,7 +160,7 @@ export function KindPanel({ summary, onSaved, maxSandboxes }: { summary: ConfigS
     setReasons([]);
     setError(null);
     try {
-      const saved = await api.saveConfig(summary.kind, staged, note);
+      const saved = await notMovedSend(api.saveConfig(summary.kind, staged, note));
       unsaved.release();
       setStaged(null);
       await changed(saved, "saved");
@@ -210,7 +211,7 @@ export function KindPanel({ summary, onSaved, maxSandboxes }: { summary: ConfigS
 
   async function makeActive(version: number) {
     try {
-      await changed(await api.rollbackConfig(summary.kind, version), `rolled back to version ${version}`);
+      await changed(await notMovedSend(api.rollbackConfig(summary.kind, version)), `rolled back to version ${version}`);
     } catch (err) {
       const why = err instanceof ApiError && err.reasons.length ? err.reasons : null;
       notifications.show({
