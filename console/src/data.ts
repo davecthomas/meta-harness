@@ -287,6 +287,15 @@ export function readNow<T>(described: Read<T>): Promise<void> {
   return read(entry(described), true);
 }
 
+// Reads now and gives the answer: for a send built from the newest state, such as a whole document saved with
+// one field changed. A read that fails rejects with why, so no send is built on an old copy.
+export async function fresh<T>(described: Read<T>): Promise<T> {
+  const found = entry(described);
+  await read(found, true);
+  if (found.shown.error !== null) throw new Error(found.shown.error);
+  return found.shown.data as T;
+}
+
 // Shows `data` as the read's answer, for every part showing it: a send's own answer is the newest reading, so
 // no second read follows it.
 export function put<T>(described: Read<T>, data: T): void {

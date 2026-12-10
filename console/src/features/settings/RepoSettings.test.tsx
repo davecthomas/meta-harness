@@ -33,7 +33,7 @@ function show(checks: string[] | null) {
   });
   const save = (change: (s: UserSettings) => UserSettings) => {
     saved.push(change(saved.at(-1) ?? SETTINGS));
-    return Promise.resolve(null);
+    return Promise.resolve();
   };
   render(
     <MantineProvider theme={theme}>
