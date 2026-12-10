@@ -676,7 +676,7 @@ issues](#sizing-and-splitting-issues)). The progress figure counts the parts and
 base first. Its Health tab reads `GET /v1/repos/health` (`planner/repo_health.py`): whether the base's newest
 checked commit passes on the code host and in the sandbox, the fix task for a failing base, how long the checks
 usually take, the checks rerun in the last seven days, the repo's goals, tasks and pull requests, and the last change
-that went live. It asks the code host only for the checks' usual times, which it keeps ten minutes. The Activity tab
+that went live. The answer is kept by who may see it (`kept.py`) and dropped when an event changes a repo's base or checks. A repeating pass, every 30 seconds, reads the checks from the code host, so a page never waits on it once a repo has been read, and an unreachable code host leaves the last answer in place. The Activity tab
 shows each repo's pull requests from `GET /v1/activity`, and the Settings tab holds the repositories' configuration.
 The sidebar counts the repos whose base fails. New goal and a goal's fields show the same base marker beside each
 repo (`RepoMarker.tsx`).
@@ -1716,6 +1716,8 @@ system is down, and when it last happened before the system came back (`actions.
 Muxxy's own systems stays the sysadmin's. `GET /v1/outside` (`planner/outside_api.py`) answers every page: the
 systems that are down, each with its id, name, sentence, status page, since when, and how much of the caller's own
 work it holds.
+
+For an admin, `GET /v1/needs` keeps System health's part in `kept.py`, dropped by `health` events, so System health is read once between two of them.
 
 `GET /v1/needs` serves the held work apart, as `waiting`: each item has a need's shape and `held_by`, the system's
 id. It asks nothing and is not counted. `GET /v1/tasks?has_it=outside` lists the held tasks. Repo health gives each

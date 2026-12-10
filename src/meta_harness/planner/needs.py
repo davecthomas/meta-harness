@@ -28,7 +28,7 @@ from typing import Any
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
-from meta_harness import auth, db, github_user, outside, owners
+from meta_harness import auth, db, github_user, kept, outside, owners
 from meta_harness import said as plain_words
 from meta_harness.planner import actions, budget, goal_moves, informs, plan_pass, plans, start_after, store
 from meta_harness.supervisor import failures
@@ -184,6 +184,39 @@ def waiting_of_goal(goal: dict, tasks: list[dict], links: list[dict] | None = No
     return found
 
 
+# System health's needs, kept for admins alone and dropped by a health event. The settings they read change
+# without an event, so a kept answer also stands for this long at most.
+_health_answers = kept.Answers()
+HEALTH_KEPT_SECONDS = 60.0
+
+
+def _health_needs() -> list[dict]:
+    """System health's needs, read from its rows and settings. The caller keeps them."""
+    from meta_harness.health import filing as health_filing
+    from meta_harness.health import settings as health_settings
+    from meta_harness.health import store as health_store
+
+    with db.session(autocommit=True) as conn:
+        rows = health_store.listed(conn)
+    health_now = None
+    try:
+        health_now = health_settings.current()
+        how, auto = health_filing.mode(health_now), health_now.auto_start
+    except Exception as err:  # noqa: BLE001 - the problems' needs still show, as with filing off
+        log.warning("could not read System health's settings: %s", err, extra={"problem": "setup"})
+        how, auto = health_filing.OFF, "off"
+    from meta_harness.health import fixing as health_fixing
+
+    slots = health_fixing.slots_refusal() or ""
+    # What a fix may spend, said in the ask whose button starts one; none while the settings stop a start.
+    most = ""
+    if health_now is not None and how != health_filing.OFF and not health_fixing.refusal(health_now):
+        from meta_harness.health import starting as health_starting
+
+        most = f"up to ${health_starting.ceiling():,.0f}"
+    return actions.for_health(rows, how, slots, auto, most)
+
+
 def gather(tasks: Any, events: Any = None) -> list[dict]:
     """Everything that needs the operator now (gather_both, without what waits on nobody)."""
     return gather_both(tasks, events)[0]
@@ -250,30 +283,17 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
     if owners.asking_admin():
         try:
             # System health's high problems and problems with Muxxy's own systems: the deployment's, so a
-            # sysadmin's alone (health/store.py, the Health page's rows).
-            from meta_harness.health import filing as health_filing
-            from meta_harness.health import settings as health_settings
-            from meta_harness.health import store as health_store
-
-            with db.session(autocommit=True) as conn:
-                rows = health_store.listed(conn)
-            health_now = None
-            try:
-                health_now = health_settings.current()
-                how, auto = health_filing.mode(health_now), health_now.auto_start
-            except Exception as err:  # noqa: BLE001 - the problems' needs still show, as with filing off
-                log.warning("could not read System health's settings: %s", err, extra={"problem": "setup"})
-                how, auto = health_filing.OFF, "off"
-            from meta_harness.health import fixing as health_fixing
-
-            slots = health_fixing.slots_refusal() or ""
-            # What a fix may spend, said in the ask whose button starts one; none while the settings stop a start.
-            most = ""
-            if health_now is not None and how != health_filing.OFF and not health_fixing.refusal(health_now):
-                from meta_harness.health import starting as health_starting
-
-                most = f"up to ${health_starting.ceiling():,.0f}"
-            found += [{**need, "goal": ""} for need in actions.for_health(rows, how, slots, auto, most)]
+            # sysadmin's alone. Kept for admins until a health event drops it (health/store.py's rows).
+            found += [
+                {**need, "goal": ""}
+                for need in _health_answers.answer(
+                    ("health",),
+                    kept.audience(True, ""),
+                    lambda: (_health_needs(), True),
+                    kinds=("health",),
+                    seconds=HEALTH_KEPT_SECONDS,
+                )
+            ]
         except Exception as err:  # noqa: BLE001 - the goals' and tasks' needs are still the answer
             log.warning("could not read System health's problems: %s", err, extra={"problem": "defect"})
             # An empty list must not read as a clean one: the Health page itself says what it cannot read.
