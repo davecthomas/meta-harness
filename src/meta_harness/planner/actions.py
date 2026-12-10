@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 from meta_harness import github_user, outside
 from meta_harness import said as plain_words
 from meta_harness.health import destination
-from meta_harness.planner import aside, goal_moves, person_steps, plan_pass, plans, ready, splits, yolo
+from meta_harness.planner import aside, goal_moves, intake, person_steps, plan_pass, plans, ready, splits, yolo
 from meta_harness import code_hosts
 from meta_harness.supervisor import failures, moves
 from meta_harness.tasks import spend
@@ -152,8 +152,13 @@ def held_view(link: dict) -> dict:
 
 
 def lifts_itself(goal: dict, link: dict | None) -> bool:
-    """Whether Muxxy lifts what holds this issue by itself at the goal's autonomy, so no button offers it."""
-    return bool(link) and aside.asks_nobody(goal) and failures.hold_of(link or {}) in LIFTED_WHEN_ASKING_NOBODY
+    """Whether Muxxy lifts what holds this issue by itself at the goal's autonomy, so no button offers it. A
+    watching goal's issue that waits for a plan is planned by an intake at every level (intake.py): the
+    intake's plan is what asks its owner."""
+    hold = failures.hold_of(link or {})
+    if link and hold == "after_plan" and intake.takes_in(goal):
+        return True
+    return bool(link) and aside.asks_nobody(goal) and hold in LIFTED_WHEN_ASKING_NOBODY
 
 
 def actionable(
@@ -408,7 +413,9 @@ def _around(
         "note": _drafting_note(goal, plan) if planning and goal.get("plan_task_id") else "",
         "starts": _first_stage_starts(goal),
     }
-    if goal["status"] in REPLANNABLE and goal.get("plan_approved_at") and plan is not None:
+    # A goal at work under its approved plan offers Plan again. One with an open intake (intake.py) is at work
+    # too, and its intake's plan asks as any plan in the making does.
+    if goal["status"] in REPLANNABLE and goal.get("plan_approved_at") and plan is not None and not planning:
         again = f" (up to {_usd(planning_usd)})" if planning_usd is not None else ""
         around["buttons"] = [{"action": "replan", "label": f"Plan again{again}"}]
     return around

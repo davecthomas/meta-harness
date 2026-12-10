@@ -1,0 +1,160 @@
+# Created by the meta-harness in run t-0a58c4559386:run-1 on harness:pi-careful/claude:claude-opus-5-5.
+
+"""A watching goal's intake: its new issues planned while the goal stays active (docs/specs/watch-a-label.md, 3).
+
+A watching goal (watch.py) takes in issues while it works. An issue no plan decided on never becomes a task
+(store.plan_covers), so each new one needs a plan. An intake is that planning run, and the plan it writes,
+for a goal that stays `active` throughout: its queued tasks start, its sweep runs and its budget is checked
+as on any other minute. `planner.goal.intake_at` holds when the open intake started, and while it is set
+`plan_pass.planning` says the goal has a plan in the making.
+
+- The sweep starts one (`due`, then `start`) when it held an issue no plan decided on, the goal has no open
+  intake and no planning task, and it is inside its budget. Every autonomy level does.
+- The run plans the goal's open issues no plan decided on that joined before the intake started (`refs`), at
+  most the planning configuration's `max_issues`, oldest first, in the repos those issues name. An issue that
+  joins while one is open waits for the next.
+- Plan again runs the open intake again with the person's note (`again`), and moves no status.
+- Approving the plan applies it, ends the intake (`close`) and sweeps the goal.
+"""
+
+from datetime import UTC, datetime
+from typing import Any
+
+import psycopg
+
+from meta_harness import db, errors
+
+# planning.py is imported where it is used: the sweep reads HELD and takes_in, and planning.py imports the sweep.
+from meta_harness.planner import person_steps, planning_spend, plans, store
+
+# Why an issue waits while its goal's intake plans it, or until the next intake does. Written to the issue's
+# tracker too (tracker_replies.py).
+HELD = "Muxxy is planning it."
+
+
+def takes_in(goal: dict[str, Any]) -> bool:
+    """Whether the goal takes its new issues in by an intake: it has a watch, stopped or not (watch.watching).
+    Such a goal never moves to planning."""
+    return bool(goal.get("watch"))
+
+
+def opened_at(goal: dict[str, Any]) -> datetime | None:
+    """When the goal's open intake started; None when none is open."""
+    at = goal.get("intake_at")
+    if not at:
+        return None
+    found = at if isinstance(at, datetime) else datetime.fromisoformat(str(at).replace("Z", "+00:00"))
+    return found if found.tzinfo else found.replace(tzinfo=UTC)
+
+
+def due(goal: dict[str, Any]) -> bool:
+    """Whether an intake may start for the goal now: it watches, it is active, it has no open intake and no
+    planning task, and its budget is not spent."""
+    return (
+        takes_in(goal)
+        and goal["status"] == "active"
+        and opened_at(goal) is None
+        and not goal.get("plan_task_id")
+        and planning_spend.over_budget(goal) is None
+    )
+
+
+def refs(conn: psycopg.Connection, goal: dict[str, Any], most: int) -> list[str]:
+    """The issues the goal's intake plans: its open ones that no plan decided on, have a repo and no task, oldest
+    first and at most `most`. While an intake is open, only those that joined before it started: the rest go
+    into the next one."""
+    since = opened_at(goal)
+    found = []
+    for link in store.links(conn, goal["id"]):
+        if link["state"] != "open" or link["task_id"] or link.get("split_into") is not None or not link["repo"]:
+            continue
+        # An issue a plan left for a person was decided on: its step stands until a person does it.
+        if link.get("held_kind") == person_steps.HOLD:
+            continue
+        if since is not None and datetime.fromisoformat(link["first_seen_at"]) > since:
+            continue
+        if store.plan_covers(conn, goal["id"], link["ref"]):
+            continue
+        found.append(link["ref"])
+    return found[:most]
+
+
+def most() -> int:
+    """How many issues one intake plans: as many as a planning run is shown (the planning configuration)."""
+    from meta_harness.planner import planning
+
+    return int(planning.settings().get("max_issues", planning.MAX_ISSUES))
+
+
+def _open(goal_id: str, at: datetime | None) -> None:
+    with db.session(autocommit=True) as conn:
+        store.set_intake(conn, goal_id, at)
+
+
+def close(goal_id: str) -> None:
+    """Ends the goal's open intake, once its plan is approved or its run did not start."""
+    _open(goal_id, None)
+
+
+async def start(goal: dict[str, Any], tasks: Any, events: Any, issues_of: Any) -> dict | None:
+    """Opens an intake for the goal and starts its planning run, as Muxxy's own. issues_of(goal): the issues
+    the run plans (service.issues_to_plan), read for the goal with its intake open. Returns the planning task,
+    or None when no issue is left to plan, and then no intake stays open.
+
+    Raises:
+        PlanError: The run could not start, or no planning run may start for the goal now.
+        TrackerError: The goal's tracker could not be read.
+    """
+    from meta_harness.planner import plan_review, planning
+
+    at = datetime.now(UTC)
+    _open(goal["id"], at)
+    opened = {**goal, "intake_at": at.isoformat()}
+    try:
+        issues = await issues_of(opened)
+        if not issues:
+            close(goal["id"])
+            return None
+        return await planning.start(opened, tasks, events, plan_review.PLANNER, issues=issues, unasked=True)
+    except BaseException:
+        close(goal["id"])
+        raise
+
+
+def again(goal_id: str) -> dict:
+    """Plan again on a watching goal: its open intake, or a new one, runs again. No status moves. Returns the
+    goal with its intake open.
+
+    Raises:
+        NotNow: No issue of the goal waits for a plan.
+    """
+    with db.session(autocommit=True) as conn:
+        goal = store.get(conn, goal_id)
+        opened = goal if opened_at(goal) else {**goal, "intake_at": datetime.now(UTC).isoformat()}
+        if not refs(conn, opened, most()):
+            raise errors.NotNow("No new issue waits for a plan, so there is nothing to plan again.")
+        if opened is not goal:
+            store.set_intake(conn, goal_id, opened_at(opened))
+            goal = store.get(conn, goal_id)
+    return goal
+
+
+def back(goal_id: str) -> dict:
+    """A Plan again whose run did not start: an intake that has no plan of its own yet ends, so the next sweep
+    starts a new one. One whose plan waits stays open with it. Returns the goal."""
+    with db.session(autocommit=True) as conn:
+        goal = store.get(conn, goal_id)
+        since, latest = opened_at(goal), plans.latest(conn, goal_id)
+        made = _created(latest or {})
+        if since is not None and (made is None or made < since):
+            store.set_intake(conn, goal_id, None)
+            goal = store.get(conn, goal_id)
+    return goal
+
+
+def _created(plan: dict[str, Any]) -> datetime | None:
+    at = plan.get("created_at")
+    if not at:
+        return None
+    found = at if isinstance(at, datetime) else datetime.fromisoformat(str(at).replace("Z", "+00:00"))
+    return found if found.tzinfo else found.replace(tzinfo=UTC)

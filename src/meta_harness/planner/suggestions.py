@@ -440,7 +440,14 @@ def accept(goal: dict, who: str, events: Any) -> dict:
                 "this goal has no fix waiting for its current plan: the plan changed since it was suggested. "
                 "Ask for an update to see where the plan stands"
             )
-        invalid = plans.validate(row["drafts"], goal["repos"], row["items"], row["issues"], split_rule.max_parts())
+        invalid = plans.validate(
+            row["drafts"],
+            goal["repos"],
+            row["items"],
+            row["issues"],
+            split_rule.max_parts(),
+            bool(goal.get("intake_at")),
+        )
         note = "The planner's suggested fix: " + "; ".join(f["change"] for f in row["fixes"])
         plan = plans.save(
             conn,

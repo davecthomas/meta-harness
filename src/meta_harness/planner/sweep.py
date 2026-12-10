@@ -105,6 +105,7 @@ from meta_harness.planner import (
     cost_facts,
     covered,
     epics,
+    intake,
     repos,
     sizing,
     ready,
@@ -652,14 +653,15 @@ async def _take_in_one(
         return
     # No plan, no start: a goal runs only what its approved plan decided on, or a part of such an issue
     # (docs/technical-design.md, "Creating a goal"). An issue that joins after the plan was approved (its label put on later,
-    # assigned or picked later) is planned before it runs. A goal that asks nobody plans again itself
-    # (service.sweep_one); any other asks its owner to.
+    # assigned or picked later) is planned before it runs. A watching goal plans it by an intake, at every level
+    # (intake.py). Any other goal that asks nobody plans again itself (service.sweep_one); any other asks its owner to.
     if not await asyncio.to_thread(_plan_covers, goal["id"], issue.ref):
-        reason = (
-            "it joined the goal after its plan was approved. The goal is planned again to take it in"
-            if aside.asks_nobody(goal)
-            else "it joined the goal after its plan was approved, so the plan does not cover it. Press Plan again"
-        )
+        if intake.takes_in(goal):
+            reason = intake.HELD
+        elif aside.asks_nobody(goal):
+            reason = "it joined the goal after its plan was approved. The goal is planned again to take it in"
+        else:
+            reason = "it joined the goal after its plan was approved, so the plan does not cover it. Press Plan again"
         if not existing:
             await asyncio.to_thread(
                 _save, issue.ref, goal["id"], issue.repo, "open", issue.depends_on, None, None, title, labels
