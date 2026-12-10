@@ -157,7 +157,7 @@ def check_settings() -> None:
         log.error(
             "the harnesses the costs are compared with could not be read: %s. Open Configuration, Other harnesses",
             err,
-            extra={"problem": "setup"},
+            extra={"problem": "setup", "fix_at": "config:other_harnesses"},
         )
 
 

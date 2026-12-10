@@ -65,8 +65,11 @@ MARKS = (SETUP, WORK, DEFECT, OUTSIDE, PERSON)
 # A task's or a goal's id in a message: what the problem is about.
 NAMED = re.compile(r"\b[tg]-[0-9a-f]{12}\b")
 # Where a setup problem is fixed, as `extra={"problem": "setup", "fix_at": ...}`: a console settings page
-# (`config:<kind>`), the GitHub App's permissions page, or a page outside Muxxy (an https address).
-FIX_AT = re.compile(r"^(config:[a-z][a-z_]*|github_app|https://\S+)$")
+# (`config:<kind>`), the console's Users page, the GitHub App's permissions page, a setting of the deployment's
+# environment (`environment:<NAME>`, which has no page to open), or a page outside Muxxy (an https address).
+# Every log call marked setup names one (tests/health/test_marks.py): a line with no place a sysadmin can go is
+# no setup problem.
+FIX_AT = re.compile(r"^(config:[a-z][a-z_]*|users|github_app|environment:[A-Z][A-Z0-9_]*|https://\S+)$")
 # The event's version whose mark may say outside, beside where a setup problem is fixed (`fix_at`).
 VERSION = 5
 

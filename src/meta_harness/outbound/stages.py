@@ -75,7 +75,7 @@ class Redact(Stage):
             context.kind,
             context.destination,
             kinds,
-            extra={"problem": "setup"},
+            extra={"problem": "defect"},
         )
         return Result(cleaned, note=f"{count} credential{'' if count == 1 else 's'} redacted", extra=dict(found))
 

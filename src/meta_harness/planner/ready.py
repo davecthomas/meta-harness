@@ -126,7 +126,7 @@ async def make_ready(goal: dict[str, Any], tracker: Any, ref: str, events: Any) 
             goal["id"],
             ref,
             err,
-            extra={"problem": "setup"},
+            extra={"problem": "setup", "fix_at": "config:trackers"},
         )
         events.emit(
             EVENT,

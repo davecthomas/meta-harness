@@ -45,6 +45,8 @@ class GitHubAppError(errors.OutsideError, RuntimeError):
 class AppNotSet(errors.SettingError, GitHubAppError):
     """The deployment's GitHub App setting is missing or unreadable: an admin fixes the deployment's settings."""
 
+    fix_at = "environment:MH_GITHUB_APPS"
+
     def __init__(self, message: str) -> None:
         super().__init__(message, retryable=False)
 
@@ -54,6 +56,19 @@ class AppConfig:
     owner: str
     app_id: str
     key_file: Path
+
+
+def permissions_page(app: dict[str, Any]) -> str:
+    """The page where an App's permissions are granted, from what `GET /app` answers. An App that an organization
+    owns is under that organization's settings, and one a person owns is under their own. "" when the answer
+    names no App."""
+    slug = str(app.get("slug") or "")
+    owner = app.get("owner") or {}
+    if not slug:
+        return ""
+    if owner.get("type") == "Organization" and owner.get("login"):
+        return f"https://github.com/organizations/{owner['login']}/settings/apps/{slug}/permissions"
+    return f"https://github.com/settings/apps/{slug}/permissions"
 
 
 def parse_apps(value: str) -> dict[str, AppConfig]:
@@ -135,6 +150,20 @@ class GitHubApps:
         async with self._client(f"Bearer {self._jwt(self.app_for(repo))}") as http:
             found = await _call(http, "GET", f"/repos/{repo}/installation")
         return (found.get("permissions") or {}).get(permission) == "write"
+
+    async def pages(self) -> dict[str, str]:
+        """Each configured App's permissions page, by the owner whose repos it is configured for. An App that
+        cannot be read is left out, so one broken key does not hide the others' pages."""
+        found: dict[str, str] = {}
+        for owner, app in self.apps.items():
+            try:
+                async with self._client(f"Bearer {self._jwt(app)}") as http:
+                    page = permissions_page((await _call(http, "GET", "/app")) or {})
+            except GitHubAppError:
+                continue
+            if page:
+                found[owner] = page
+        return found
 
     async def installed(self) -> list[dict[str, Any]]:
         """Every repo each configured app is installed on, with the page that installs the app on more.

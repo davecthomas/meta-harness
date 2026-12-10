@@ -309,7 +309,11 @@ async def test_alerts_turned_off_are_skipped_without_a_word(monkeypatch, caplog)
     assert _marks(caplog) == []
 
 
-def test_a_jira_goal_with_no_project_is_setup_and_the_other_alerts_are_still_filed(repo, monkeypatch, caplog):
+def test_a_filing_with_no_place_to_fix_is_muxxys_own_fault_and_the_other_alerts_are_still_filed(
+    repo, monkeypatch, caplog
+):
+    """On 2026-12-10 this filing failed 41 times in a day as a setup problem: it asks for a goal's project, and
+    the filing is for no goal, so the sysadmin had no setting to change."""
     from meta_harness.trackers import TrackerSettingError
 
     tracker = WritingTracker()
@@ -328,4 +332,22 @@ def test_a_jira_goal_with_no_project_is_setup_and_the_other_alerts_are_still_fil
 
     assert len(filed) == 1 and tracker.created[0].title.startswith("Dependency")
     [record] = [r for r in caplog.records if "could not be filed" in r.getMessage()]
-    assert problems.mark(record) == "setup" and "no Jira project is named" in record.getMessage()
+    assert problems.mark(record) == "defect" and "no Jira project is named" in record.getMessage()
+
+
+def test_a_filing_refused_for_a_setting_with_a_place_is_setup_with_that_place(repo, monkeypatch, caplog):
+    from meta_harness.trackers import TrackerSettingError
+
+    tracker = WritingTracker()
+
+    async def create_issue(repo_name, title, body, labels, *args, **kwargs):
+        raise TrackerSettingError("Jira's site is not set", fix_at="config:trackers")
+
+    tracker.create_issue = create_issue
+    _serve_kinds(monkeypatch, [CODE_ALERT], [])
+
+    with caplog.at_level("WARNING"):
+        asyncio.run(security_alerts.file_all(tracker, Events()))
+
+    [record] = [r for r in caplog.records if "could not be filed" in r.getMessage()]
+    assert (problems.mark(record), problems.fix_at(record)) == ("setup", "config:trackers")

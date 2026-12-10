@@ -455,6 +455,6 @@ def for_run(skills: dict[str, Any], names: list[str]) -> list[dict[str, Any]]:
             "a run's profile names skills the configuration lacks: %s. The run goes on without them. Import them "
             "on the Skills page, or take them off the profile",
             ", ".join(missing),
-            extra={"problem": "setup"},
+            extra={"problem": "setup", "fix_at": "config:skills"},
         )
     return [{"name": name, "files": skills[name]["files"]} for name in wanted if name in skills]

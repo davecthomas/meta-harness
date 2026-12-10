@@ -568,7 +568,7 @@ class JiraTracker:
                 value,
                 ", ".join(names),
                 "be created" if setting == "issue_type" else "move to it",
-                extra={"problem": "setup"},
+                extra={"problem": "setup", "fix_at": "config:trackers"},
             )
 
     def _project(self) -> str:
@@ -604,7 +604,8 @@ class JiraTracker:
         if not self.email or not self.token:
             raise TrackerSettingError(
                 "Jira is not signed in: add the secrets MH_JIRA_EMAIL (the Jira account) and MH_JIRA_TOKEN (an "
-                "API token of that account) to the deployment, then deploy"
+                "API token of that account) to the deployment, then deploy",
+                fix_at="environment:MH_JIRA_TOKEN",
             )
         try:
             data = await self.connections.client(self.transport).call(
@@ -851,12 +852,12 @@ class JiraTracker:
                 # Only a refusal of the parent itself is worth a second try; anything else would fail again.
                 if err.status != 400 or "parent" not in str(err).lower():
                     raise
-                # The goal's parent is a setting: said as one, so Muxxy Health shows it as setup.
-                refused = TrackerSettingError(f"Jira refused {parent} as the parent of a new issue: {err}")
+                # The parent is the goal's own, which its owner changes on the goal: no sysadmin page fixes it, so it
+                # is the goal's work. Said as text, so no error's kind marks the line.
                 log.warning(
                     "%s. It is created without one. Choose another parent for the goal",
-                    refused,
-                    extra={"problem": "setup"},
+                    f"Jira refused {parent} as the parent of a new issue: {err}",
+                    extra={"problem": "work"},
                 )
                 made = await self._call("POST", "/issue", json={"fields": fields})
         else:

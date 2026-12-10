@@ -6,6 +6,7 @@ import json
 import httpx
 import pytest
 
+from meta_harness import problems
 from meta_harness.issue_text import acceptance_checks
 from meta_harness.trackers import DONE, IN_PROGRESS, IN_REVIEW, TODO, Source, TrackerError, TrackerSettingError
 from meta_harness.trackers.jira import JiraTracker, Site, check_goal, markdown, repo_for, wiki
@@ -213,7 +214,7 @@ async def test_an_issue_is_created_under_its_parent_and_read_with_it():
     assert (await tracker(jira).read("jira:VL-100")).parent is None, "an issue with no parent has none"
 
 
-async def test_a_parent_jira_refuses_is_left_off_and_the_issue_is_still_created():
+async def test_a_parent_jira_refuses_is_left_off_and_the_issue_is_still_created(caplog):
     refused = httpx.Response(
         400, json={"errorMessages": [], "errors": {"parent": "Could not find issue by id or key."}}
     )
@@ -224,9 +225,13 @@ async def test_a_parent_jira_refuses_is_left_off_and_the_issue_is_still_created(
         }
     )
 
-    made = await tracker(jira).create_issue("o/r", "Split 1", "Body.", ["mh"], parent="jira:VL-100")
+    with caplog.at_level("WARNING"):
+        made = await tracker(jira).create_issue("o/r", "Split 1", "Body.", ["mh"], parent="jira:VL-100")
 
     assert (made.ref, made.parent) == ("jira:VL-9", None), "the caller can tell the parent was not set"
+    # The parent is the goal's own to change: the goal's work, and no setting a sysadmin has a page for.
+    [said] = [r for r in caplog.records if "created without one" in r.getMessage()]
+    assert problems.mark(said) == "work"
     first, second = _created(jira)
     assert first["parent"] == {"key": "VL-100"} and "parent" not in second
     assert {k: v for k, v in first.items() if k != "parent"} == second, "the same issue, without the parent"

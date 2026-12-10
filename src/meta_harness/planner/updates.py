@@ -149,6 +149,8 @@ class UpdateLimitReached(errors.SettingError):
     """The goal has had all the updates the configuration allows. A person raises the limit to have more, so
     Muxxy Health shows it as a setting to change, never as a fault in Muxxy."""
 
+    fix_at = "config:planning"
+
 
 @dataclass
 class Written:
