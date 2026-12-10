@@ -297,6 +297,27 @@ def test_a_jira_issue_with_no_pick_or_a_repo_its_owner_cannot_push_to_is_held_as
     assert _goal(goal["id"])["repos"] == [REPO], "a held issue adds no repo"
 
 
+def test_an_own_tracker_issue_in_a_repo_the_owner_cannot_push_to_is_left_alone(api, app, parts, swept, monkeypatch):
+    events, tracker, _ = parts
+    _owner_can_push_to(monkeypatch, REPO)
+    label = _label()
+    goal = _made(api, label, repos=[REPO])
+    ref = f"mh:{_number()}"
+    tracker.issues[ref] = Issue(
+        ref=ref, repo=THIRD, number=_number(), title="Theirs", body="", labels=[label], state="open"
+    )
+    mine = f"mh:{_number()}"
+    tracker.issues[mine] = Issue(
+        ref=mine, repo=REPO, number=_number(), title="Mine", body="", labels=[label], state="open"
+    )
+
+    _turn(app)
+
+    assert _link(ref) is None and _added(events, ref) == []
+    assert _link(mine)["goal_id"] == goal["id"]
+    assert _goal(goal["id"])["repos"] == [REPO]
+
+
 def test_an_issue_outside_the_goals_limit_is_left_alone(api, app, parts, swept, monkeypatch):
     events, tracker, _ = parts
     _owner_can_push_to(monkeypatch, REPO, OTHER, THIRD)

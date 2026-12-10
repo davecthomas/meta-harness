@@ -211,8 +211,14 @@ def _matching(name: str, repos: list[str]) -> list[str]:
 async def _place(goal: dict, issue: Issue, limit: list[str], writable: _Writable) -> Placed | None:
     """The repo the issue's work is done in. None leaves it alone: it is in, or names, a repo outside the goal's
     limit."""
-    if issue.ref.partition(":")[0] in IN_THEIR_REPO and issue.repo:
-        return None if limit and not _has(limit, issue.repo) else Placed(issue.repo)
+    scheme = issue.ref.partition(":")[0]
+    if scheme in IN_THEIR_REPO and issue.repo:
+        if limit and not _has(limit, issue.repo):
+            return None
+        # A GitHub issue is in a repo its owner's access reaches. Muxxy's own tracker holds every repo's issues.
+        if scheme == own.SCHEME and not _has(await writable.names(), issue.repo):
+            return None
+        return Placed(issue.repo)
     pushable = await writable.names()
     if limit:
         pushable = [r for r in pushable if _has(limit, r)]

@@ -1225,7 +1225,7 @@ next. A paused goal is skipped. For a goal that is not paused it:
    This goal's closed link goes back to open with no task and no plan decision (`store.reopen_link`), and the goal is
    swept, so planning runs again. When a plan keeps the issue, `sweep.new_task` finds the closed task that
    `tasks.create` answers with and calls the Task API's `reopen` in place of making a task.
-3. Gives it a repo. An issue of GitHub or of Muxxy's own tracker stays in its own repo. Any other names its repo
+3. Gives it a repo. A GitHub issue stays in its own repo. An issue of Muxxy's own tracker stays in its own repo too, and is left alone when the owner cannot push there. Any other names its repo
    with a `Repo:` line or a `repo:<name>` label, checked against the repos the owner can push to
    (`reach.offered`) and the watch's limit. One that names none goes to `repo_pick.pick`, with the issue's title and
    text, and the reason is kept in `issue_link.repo_reason`. No pick, or a named repo the owner cannot push to,
