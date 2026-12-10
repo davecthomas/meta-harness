@@ -139,3 +139,21 @@ def test_a_text_whose_context_asks_for_it_is_redacted_whatever_the_policy_says(m
     assert made.startswith("The log shows [redacted].") and outbound.redactions([made]) == 1
     # Without it, the policy decides.
     assert GH_TOKEN in _prepare(f"The log shows {GH_TOKEN}.")
+
+
+def _env(monkeypatch, variables: dict) -> None:
+    monkeypatch.setattr(credentials.environment, "everything", lambda: variables)
+
+
+def test_a_labeled_entry_holds_a_secret_only_in_its_value(monkeypatch):
+    _env(monkeypatch, {"HTTP_API_KEYS": "meta-harness:abcdef0123456789xyz"})
+    values = credentials.own_values()
+    assert "abcdef0123456789xyz" in values and "meta-harness" not in values
+    text, found = credentials.redact("davecthomas/meta-harness/pull/1")
+    assert text == "davecthomas/meta-harness/pull/1" and not found
+    assert credentials.redact("key abcdef0123456789xyz")[0] == "key [redacted]"
+
+
+def test_a_list_of_bare_keys_gives_each_key(monkeypatch):
+    _env(monkeypatch, {"X_TOKENS": "aaaaaaaaaaaa1, bbbbbbbbbbbb2;cccccccccccc3 dddddddddddd4"})
+    assert set(credentials.own_values()) >= {"aaaaaaaaaaaa1", "bbbbbbbbbbbb2", "cccccccccccc3", "dddddddddddd4"}
