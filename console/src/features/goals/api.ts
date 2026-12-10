@@ -4,7 +4,7 @@ import { rowsAre } from "../../data";
 import { pageWith } from "../tasks/api";
 import { OPEN_STATUSES } from "./startAfter";
 import { sourceQuery, type IssueSource } from "../trackers/api";
-import type { Diagnosis, Goal, IssueLink, Page } from "../../api";
+import type { Diagnosis, Goal, IssueLink, MhEvent, Page } from "../../api";
 import type { Served } from "../../said";
 import type { PlannerUpdate, PlannerUpdatesRead } from "./PlannerUpdates";
 
@@ -438,6 +438,14 @@ export const goalsApi = {
   // The goals that have not ended: one read for every part that shows them, each picking its own.
   openGoals: (): Read<Page<Goal>> => goalsApi.goals(OPEN_STATUSES, 0, OPEN_MOST),
   goal: (id: string) => read<Goal & { issues: IssueLink[] }>(`/v1/goals/${id}`, { on: GOAL_ROW, goal: id, row: "goal" }),
+  // The newest goals met, as their events, oldest first: the Inbox tells the person of each new one, so it is
+  // read in view or not.
+  goalsMet: () =>
+    read<MhEvent[]>(
+      "/v1/events" + query({ event_type: "goal_met", limit: 100, before_position: Number.MAX_SAFE_INTEGER }),
+      { on: ["goal"], always: true },
+      (r: unknown) => listed<MhEvent>(r, "events"),
+    ),
   // The system's parallel limit, which a goal inherits and may lower.
   limits: () => read<{ max_parallel: number | null; max_sandboxes: number | null; track_new_tasks?: boolean }>("/v1/limits", { on: ["config"] }),
   createGoal: (body: Record<string, unknown>) => send<Goal>("/v1/goals", { method: "POST", body: JSON.stringify(body) }, { changes: [{ kinds: ["goal", "needs"] }] }),

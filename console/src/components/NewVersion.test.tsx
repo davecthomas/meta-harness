@@ -4,6 +4,7 @@ import { useState } from "react";
 import { MemoryRouter, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { theme } from "../theme";
+import { streamIs } from "../data";
 import { NewVersion, RELOADED_FOR, reloader, RETRY_MS } from "./NewVersion";
 import { useUnsavedChanges } from "./UnsavedChanges";
 
@@ -51,10 +52,18 @@ function show() {
   );
 }
 
+const settle = () => act(async () => vi.advanceTimersByTimeAsync(10));
+
+// A deploy restarts the service that sends the stream of changes, so the stream ends and opens again.
 const deploy = async () => {
+  await settle();
   commit = "bbbbbbb";
   version = "0.2.0";
-  await act(async () => vi.advanceTimersByTimeAsync(61_000));
+  act(() => {
+    streamIs(false);
+    streamIs(true);
+  });
+  await settle();
 };
 
 test("a page open across a deploy loads the new version by itself, with nothing to press, and not before", async () => {
@@ -67,17 +76,6 @@ test("a page open across a deploy loads the new version by itself, with nothing 
   expect(window.sessionStorage.getItem(RELOADED_FOR)).toBe("0.2.0");
   // No button asks for it.
   expect(screen.queryByRole("button", { name: /Load|Reload/ })).toBeNull();
-});
-
-test("a tab left open loads the new version when the operator comes back to it", async () => {
-  const reload = vi.spyOn(reloader, "reload").mockImplementation(() => undefined);
-  show();
-  hidden = true;
-  await deploy();
-  expect(reload).not.toHaveBeenCalled();
-  hidden = false;
-  await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
-  expect(reload).toHaveBeenCalledTimes(1);
 });
 
 test("unsaved changes hold the reload off, and it goes ahead by itself once they are saved", async () => {
@@ -122,5 +120,18 @@ test("a tab left open loads the new version when the operator comes back to it",
   expect(reload).not.toHaveBeenCalled();
   hidden = false;
   await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+  await settle();
   expect(reload).toHaveBeenCalledTimes(1);
+});
+
+test("with nothing deployed, an hour passes with no read of the version", async () => {
+  const asked = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ version, commit }), { status: 200 })));
+  vi.stubGlobal("fetch", asked);
+  show();
+  await settle();
+  act(() => streamIs(true));
+  await settle();
+  const before = asked.mock.calls.length;
+  await act(async () => vi.advanceTimersByTimeAsync(60 * 60 * 1000));
+  expect(asked.mock.calls.length).toBe(before);
 });

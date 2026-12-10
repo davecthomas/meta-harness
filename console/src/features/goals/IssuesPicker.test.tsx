@@ -376,3 +376,97 @@ test("a title word stays when one of its results is checked", async () => {
   expect(await screen.findByText("1 selected")).toBeTruthy();
   expect(field.value).toBe("tabs");
 });
+
+const sleep = (ms: number) => act(() => new Promise<void>((done) => void setTimeout(done, ms)));
+const box = (ref: string) => screen.getByLabelText(`Pick ${ref}`) as HTMLInputElement;
+
+test("a full key typed is picked after the pause, and the field clears", async () => {
+  const picked: string[][] = [];
+  serve({ list: { issues: [VL(12, "Twelve"), VL(123, "Other")], age_seconds: 0, error: "" } });
+  const field = open((refs) => void picked.push(refs));
+  await sleep(20);
+  type(field, "VL-12");
+  expect(screen.queryByText("1 selected")).toBeNull();
+  expect(await screen.findByText("1 selected", {}, { timeout: 2000 })).toBeTruthy();
+  expect(field.value).toBe("");
+  expect(box("jira:VL-12").checked).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Add to goal" }));
+  await waitFor(() => expect(picked).toEqual([["jira:VL-12"]]));
+});
+
+test("typing on within the pause takes an automatic pick back", async () => {
+  serve({ list: { issues: [VL(1, "One"), VL(12, "Twelve")], age_seconds: 0, error: "" } });
+  const field = open();
+  await sleep(20);
+  type(field, "VL-1");
+  expect(await screen.findByText("1 selected", {}, { timeout: 2000 })).toBeTruthy();
+  type(field, "2");
+  expect(field.value).toBe("VL-12");
+  expect(await screen.findByText("1 selected", {}, { timeout: 2000 })).toBeTruthy();
+  expect(field.value).toBe("");
+  expect(screen.queryByLabelText("Pick jira:VL-1")).toBeNull();
+  expect(box("jira:VL-12").checked).toBe(true);
+});
+
+test("a key missing from the list is picked once find reads it", async () => {
+  serve({ list: { issues: [], age_seconds: 0, error: "" }, find: () => [{ key: "VL-99", issue: VL(99, "New one"), why: "" }] });
+  const field = open();
+  await sleep(20);
+  type(field, "VL-99");
+  expect(await screen.findByText("1 selected", {}, { timeout: 3000 })).toBeTruthy();
+  expect(field.value).toBe("");
+});
+
+test("a pasted link is picked without the pause", async () => {
+  serve({ list: { issues: [VL(15491, "Linked")], age_seconds: 0, error: "" }, find: () => [{ key: "VL-15491", issue: VL(15491, "Linked"), why: "" }] });
+  const field = open();
+  await sleep(20);
+  paste(field, "https://x.atlassian.net/browse/VL-15491");
+  type(field, "https://x.atlassian.net/browse/VL-15491");
+  expect(await screen.findByText("1 selected", {}, { timeout: 250 })).toBeTruthy();
+  expect(field.value).toBe("");
+});
+
+test("an issue another goal holds and a closed one are not picked, and say why", async () => {
+  serve({
+    list: { issues: [VL(5, "Held", "g-other")], age_seconds: 0, error: "" },
+    find: () => [{ key: "VL-6", issue: null, why: "VL-6 is closed" }],
+  });
+  const field = open();
+  await sleep(20);
+  type(field, "VL-5");
+  expect(await inTable("Held")).toBeTruthy();
+  await sleep(500);
+  expect(screen.getByText("0 selected")).toBeTruthy();
+  expect(box("jira:VL-5").disabled).toBe(true);
+  expect(screen.getByText("g-other")).toBeTruthy();
+  type(field, "VL-6");
+  expect(await screen.findByText("VL-6 is closed", {}, { timeout: 3000 })).toBeTruthy();
+  expect(screen.getByText("0 selected")).toBeTruthy();
+});
+
+test("unchecking an automatic pick is not undone", async () => {
+  serve({ list: { issues: [VL(12, "Twelve")], age_seconds: 0, error: "" } });
+  const field = open();
+  await sleep(20);
+  type(field, "VL-12");
+  expect(await screen.findByText("1 selected", {}, { timeout: 2000 })).toBeTruthy();
+  fireEvent.click(box("jira:VL-12"));
+  expect(screen.getByText("0 selected")).toBeTruthy();
+  type(field, "VL-12");
+  await sleep(600);
+  expect(screen.getByText("0 selected")).toBeTruthy();
+});
+
+test("a title word and a bare number pick nothing", async () => {
+  serve({ list: { issues: [VL(12, "Twelve")], age_seconds: 0, error: "" } });
+  const field = open();
+  await sleep(20);
+  type(field, "twelve");
+  expect(await inTable("Twelve")).toBeTruthy();
+  await sleep(600);
+  expect(screen.getByText("0 selected")).toBeTruthy();
+  type(field, "12");
+  await sleep(600);
+  expect(screen.getByText("0 selected")).toBeTruthy();
+});
