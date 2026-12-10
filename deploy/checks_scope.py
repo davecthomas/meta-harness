@@ -8,8 +8,10 @@ that a task's review then waits on.
 
 A change that touches only documentation needs no check at all: no test, build or image reads those files.
 A change to the console's source and documentation alone, such as a string's wording, needs only the console's
-own check: no Python file, service or image changed. The console check also scans the console's strings for
-slop then, the part of the Python suite that reads them (tests/outbound/test_fixed_strings.py).
+own check: no Python file, service or image changed. The console check then also runs every Python test that reads
+the console's source, the files marked console_source, such as the slop scan of its strings
+(tests/outbound/test_fixed_strings.py) and the rule that no page decides from a record's raw fields
+(tests/planner/test_needs.py).
 
 So the answer has four values. Reads the changed files' paths on stdin, one a line, and prints `docs` when
 every one is documentation (every check is skipped), `console` when every one is the console's source or

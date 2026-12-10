@@ -5,9 +5,13 @@ sends that with each event to a stream that asks for what changed, and the conso
 import re
 from pathlib import Path
 
+import pytest
+
 from meta_harness.costs import model_source
 from meta_harness.events.types import CHANGED, CHANGES, EVERYONES, OWN, REGISTRY, naming
 from meta_harness.tasks import run_times, spend
+
+pytestmark = pytest.mark.console_source
 
 CLIENT = Path(__file__).resolve().parents[2] / "console/src/client.ts"
 
