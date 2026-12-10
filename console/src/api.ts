@@ -2,7 +2,7 @@ import type { Served } from "./said";
 // The console's only way to Muxxy: the /v1 REST API, through the edge (src/meta_harness/edge).
 // In the cloud the edge needs a Google sign-in session (/auth); locally it names the operator itself.
 
-import { ApiError, call, listed, query, read, send } from "./client";
+import { ApiError, call, listed, query, read, send, type Kind } from "./client";
 import { adminApi } from "./features/admin/api";
 import { performanceApi } from "./features/performance/api";
 import { trackersApi } from "./features/trackers/api";
@@ -422,10 +422,11 @@ export const api = {
   viewAs: (to: "user" | "sysadmin") => send<{ identity: string; view: string }>("/auth/view", { method: "POST", body: JSON.stringify({ as: to }) }, { changes: [{ kinds: ["account"] }] }),
   // The newest `limit` events of these types, oldest first.
   // every: how often to read them again, for a part that follows runs as they start and end.
-  recentEvents: (eventTypes: string[], limit: number, every?: { ms: number; why: string }) =>
+  // on: the kinds of change that bring a new event of these types, when fewer than every task change.
+  recentEvents: (eventTypes: string[], limit: number, every?: { ms: number; why: string }, on: readonly Kind[] = ["task"]) =>
     read<MhEvent[]>(
       "/v1/events" + query({ event_type: eventTypes.join(","), limit, before_position: Number.MAX_SAFE_INTEGER }),
-      { on: ["task"], every },
+      { on, every },
       (r: unknown) => listed<MhEvent>(r, "events"),
     ),
   // Read before anyone is signed in, when no stream is open.

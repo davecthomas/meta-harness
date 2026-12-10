@@ -1,27 +1,26 @@
 import { Narrative } from "../narratives/Narrative";
-import { useEffect, useRef, useState } from "react";
+import { useRef } from "react";
 import { TaskName } from "../../components/TaskName";
 import { Link } from "react-router-dom";
 import { Badge, Button, Group, Paper, Stack, Text } from "@mantine/core";
 import { VoiceMark } from "../../components/Voice";
-import { api, type MhEvent } from "../../api";
+import { api } from "../../api";
 import { ReviewsInProgress } from "../tasks/reviewing";
 import { ResumeBudget, budgetOf, spentOf } from "../goals/budget";
 import { WaitsOnOutside } from "../../components/Outside";
-import { useInfinite } from "../../hooks";
 import { Empty, ErrorAlert, IssueLink, PageHeader, PrLink, SectionTitle, TitleLink, when, usePageTitle } from "../../components/ui";
 import { FAILED_NEEDS, FailureGroups, groupFailures } from "../tasks/FailureGroups";
 import { RetryAll, retryAllPlan } from "../tasks/Remedies";
 import { AwayNeedButton } from "../goals/needActions";
 import { needsYouNote, useNeedsYou, type NeedsYouItem } from "./needsYou";
-import { useWorkChanged } from "../goals/goalSync";
 import { WorkReport } from "./WorkReport";
 import { GettingStarted } from "./GettingStarted";
 import { SupervisorHealth } from "./SupervisorHealth";
-import { errorText, ReadFailed } from "../../components/ReadFailed";
+import { ReadFailed } from "../../components/ReadFailed";
 import { Said } from "../../components/Said";
 import { StatGrid, StatTile } from "../../components/StatTile";
-import { notMoved } from "../../client";
+import { Refreshing } from "../../components/Refreshing";
+import { useData } from "../../data";
 
 // A goal that is open: taking in issues, planning them, or waiting on someone. The same list the Goals page's
 // Open filter uses.
@@ -29,22 +28,16 @@ const OPEN_GOALS = ["planning", "active", "paused", "stalled", "budget_exhausted
 
 export function Overview() {
   usePageTitle("Overview");
-  // Counted up by each action taken here, so the list rereads.
-  const [acted, setActed] = useState(0);
-  // What needs the operator: the one list, which the header's inbox counts too (needsYou.ts).
-  const { items, waiting, error } = useNeedsYou(acted);
-  const goals = useInfinite((offset, limit) => notMoved(api.goals(OPEN_GOALS, offset, limit)), 1, "open-goals");
+  // What needs the operator: the one list, which the header's inbox counts too (needsYou.ts). Each button that
+  // acts on a need says what its send changes, so the list reads again by itself.
+  const { items, waiting, error } = useNeedsYou();
+  // The counts, each read as one row and the total: the store reads them again when the work changes.
+  const goals = useData(api.goals(OPEN_GOALS, 0, 1));
   // Running counts work an agent is doing now: a task held for a budget or a review is the Needs list's, not this
   // tile's, so each task counts once.
-  const running = useInfinite((offset, limit) => notMoved(api.tasks({ stages: ["running"], waiting: false }, offset, limit)), 1, "running");
-  const queued = useInfinite((offset, limit) => notMoved(api.tasks({ statuses: ["queued", "blocked"] }, offset, limit)), 1, "queued");
-
-  // The counts read again the moment anything in the work changes, with the list and the report (goalSync.ts).
-  useWorkChanged(() => {
-    goals.reload();
-    running.reload();
-    queued.reload();
-  });
+  const running = useData(api.tasks({ stages: ["running"], waiting: false }, 0, 1));
+  const queued = useData(api.tasks({ statuses: ["queued", "blocked"] }, 0, 1));
+  const total = { goals: goals.data?.total ?? null, running: running.data?.total ?? null, queued: queued.data?.total ?? null };
 
   const needsYou = useRef<HTMLDivElement | null>(null);
   const count = items?.length ?? null;
@@ -59,7 +52,7 @@ export function Overview() {
 
   return (
     <>
-      <PageHeader title="Overview" />
+      <PageHeader title="Overview" actions={<Refreshing on={goals.refreshing || running.refreshing || queued.refreshing} />} />
 
       <WorkReport />
       <Narrative title="Narrative of the running goals" path="/v1/overview/narrative" />
@@ -68,12 +61,12 @@ export function Overview() {
         <StatTile label="Needs you" value={count} link={count ? "See what to do" : undefined} alert={!!count}
           onClick={count ? () => needsYou.current?.scrollIntoView({ behavior: "smooth", block: "start" }) : undefined}
           note={needsYouNote(items)} />
-        <StatTile label="Running" value={running.total} to={running.total ? "/tasks?view=tiles" : undefined} link={running.total ? "Watch them" : undefined}
-          note={running.total === null ? "" : running.total ? "Tasks whose agent is writing the change, before a pull request." : "No task is running. A task starts when a goal has an open issue and Muxxy has room to run it."} />
-        <StatTile label="Queued or blocked" value={queued.total} to="/tasks?show=waiting" link="See what each is waiting for"
-          note={queued.total === null ? "" : queued.total ? "Tasks that have not started. Each one says what it is waiting for." : "No task is waiting to start."} />
-        <StatTile label="Open goals" value={goals.total} to="/goals?show=open" link="All goals"
-          note={goals.total === null ? "" : goals.total ? "Goals that are not finished yet." : "No goal is open. Create one to start."} />
+        <StatTile label="Running" value={total.running} to={total.running ? "/tasks?view=tiles" : undefined} link={total.running ? "Watch them" : undefined}
+          note={total.running === null ? "" : total.running ? "Tasks whose agent is writing the change, before a pull request." : "No task is running. A task starts when a goal has an open issue and Muxxy has room to run it."} />
+        <StatTile label="Queued or blocked" value={total.queued} to="/tasks?show=waiting" link="See what each is waiting for"
+          note={total.queued === null ? "" : total.queued ? "Tasks that have not started. Each one says what it is waiting for." : "No task is waiting to start."} />
+        <StatTile label="Open goals" value={total.goals} to="/goals?show=open" link="All goals"
+          note={total.goals === null ? "" : total.goals ? "Goals that are not finished yet." : "No goal is open. Create one to start."} />
       </StatGrid>
 
       <div ref={needsYou} />
@@ -87,13 +80,13 @@ export function Overview() {
       )}
       {failed.length > 0 && (
         <Paper withBorder p="md" mb="md" data-testid="needs-you-failures" style={{ borderColor: "var(--mantine-color-red-6)" }}>
-          <Group justify="flex-end" mb="sm"><RetryAll plan={retryAllPlan(failed)} onChanged={() => setActed((n) => n + 1)} /></Group>
-          <FailureGroups groups={failed} onChanged={() => setActed((n) => n + 1)} />
+          <Group justify="flex-end" mb="sm"><RetryAll plan={retryAllPlan(failed)} /></Group>
+          <FailureGroups groups={failed} />
         </Paper>
       )}
       {rest.length > 0 && (
         <Stack gap="xs" mb="lg" data-testid="needs-you-list">
-          {rest.map((item) => <NeedsYouRow key={item.key} item={item} onActed={() => setActed((n) => n + 1)} />)}
+          {rest.map((item) => <NeedsYouRow key={item.key} item={item} />)}
         </Stack>
       )}
       {items !== null && items.length === 0 && !error && (
@@ -122,7 +115,7 @@ export function Overview() {
 
 // One thing that needs the operator: what it asks for, what it is about, why, and the action where there is one
 // to take from here.
-function NeedsYouRow({ item, onActed }: { item: NeedsYouItem; onActed: () => void }) {
+function NeedsYouRow({ item }: { item: NeedsYouItem }) {
   const { goal, task } = item;
   // The goal's budget is what the need asks to raise, or what the task's own request names (budget_request).
   const raisesGoal = item.need.action === "raise_budget" || (task?.budget_request?.for === "goal" && !!task.goal_id);
@@ -143,9 +136,9 @@ function NeedsYouRow({ item, onActed }: { item: NeedsYouItem; onActed: () => voi
           </Group>
         </Stack>
         <Group gap="xs">
-          {raisesGoal && <ResumeBudget goalId={(goal?.id ?? task?.goal_id)!} goal={goal} size="xs" variant="light" onResumed={onActed} />}
+          {raisesGoal && <ResumeBudget goalId={(goal?.id ?? task?.goal_id)!} goal={goal} size="xs" variant="light" />}
           {/* The button that does what the need asks: the same one the report's row and the goal's page show. */}
-          {!raisesGoal && <AwayNeedButton need={item.need} onDone={onActed} />}
+          {!raisesGoal && <AwayNeedButton need={item.need} onDone={() => undefined} />}
           <Button component={Link} to={item.to} size="xs" variant="default">Open</Button>
         </Group>
       </Group>
@@ -155,12 +148,9 @@ function NeedsYouRow({ item, onActed }: { item: NeedsYouItem; onActed: () => voi
 
 // Today's spend across every goal, and the five tasks that cost the most today, from today's attempts.
 export function TodaySpend() {
-  const [attempts, setAttempts] = useState<MhEvent[] | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
-  useEffect(() => {
-    notMoved(api.recentEvents(["attempt_finished"], 2000)).then(setAttempts, (err) => setFailed(errorText(err)));
-  }, []);
-  if (failed) return <ReadFailed what="today's spend" error={failed} />;
+  // A finished attempt is a change to spend: read again only then, since a change to any task would read 2000 events.
+  const { data: attempts, error: failed } = useData(api.recentEvents(["attempt_finished"], 2000, undefined, ["spend"]));
+  if (failed && !attempts) return <ReadFailed what="today's spend" error={failed} />;
   if (!attempts) return null;
   const today = new Date().toISOString().slice(0, 10);
   const byTask: Record<string, number> = {};
