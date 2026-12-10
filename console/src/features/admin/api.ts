@@ -43,6 +43,19 @@ export interface ReviewerRow {
   cost_usd: string;
 }
 
+// One line that logged a cause, as its card's technical details list it (health/causes.py).
+export interface HealthPlace {
+  signature: string;
+  service: string;
+  level: string;
+  path: string;
+  line: number | null;
+  message: string;
+  search: string;
+  counts: { hour: number; day: number; week: number };
+  last_seen: string;
+}
+
 // One problem the services logged, as the Health page shows it (GET /v1/sysadmin/health).
 export interface HealthProblem {
   signature: string;
@@ -57,6 +70,10 @@ export interface HealthProblem {
   kind_chosen: boolean;
   priority: "high" | "normal";
   state: string;
+  // Whether it still applies, as the planner's last sweep decided it, and why it does not: "Not seen since
+  // December 5", or "The GitHub App has the permission now". One that does not has no buttons (health/rules.py).
+  applies?: boolean;
+  applies_reason?: string;
   first_seen: string;
   last_seen: string;
   counts: { hour: number; day: number; week: number };
@@ -74,6 +91,11 @@ export interface HealthProblem {
   summary: string;
   // What happens next, written by the planner from where the problem stands now; shown with a summary.
   next_step: string;
+  // What a setup or outage problem is about, when its record says: the card's heading and what to do about it,
+  // both written by code. Every line that logged the cause is on this one card, with its counts added up, and a
+  // press on the card acts on all of them (health/causes.py). places: those lines, the newest first.
+  cause?: { key: string; title: string; remedy: string };
+  places?: HealthPlace[];
   // A task's own failure that many tasks shared: filed for a person to fix, never fixed by Muxxy.
   pattern?: boolean;
   // Whether it needs the sysadmin's attention, as the planner decides it: the Health page's first view.

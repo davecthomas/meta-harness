@@ -10,7 +10,7 @@ import { Said } from "../../components/Said";
 import { StateLabel, type State } from "../../components/StateLabel";
 import { TaskName } from "../../components/TaskName";
 import { when } from "../../components/ui";
-import type { HealthList, HealthProblem } from "./api";
+import type { HealthList, HealthPlace, HealthProblem } from "./api";
 import { covered, sentences } from "../../covered";
 import { shortWhen } from "./healthTime";
 import { HealthTrend } from "./HealthTrend";
@@ -48,11 +48,11 @@ const BREAKS = { overflowWrap: "anywhere" } as const;
 const kindLabel = (kind: string) => KINDS[kind]?.label ?? kind;
 
 // The line that logged it, on GitHub at the deployed commit, when both are known.
-function Location({ problem, repo, commit }: { problem: HealthProblem; repo: string; commit: string | null }) {
-  if (!problem.path) return null;
-  const at = problem.line ? `${problem.path}:${problem.line}` : problem.path;
+function Location({ place, repo, commit }: { place: { path: string; line: number | null }; repo: string; commit: string | null }) {
+  if (!place.path) return null;
+  const at = place.line ? `${place.path}:${place.line}` : place.path;
   if (!repo || !commit) return <Code fz="xs" style={BREAKS}>{at}</Code>;
-  const href = `https://github.com/${repo}/blob/${commit}/${problem.path}${problem.line ? `#L${problem.line}` : ""}`;
+  const href = `https://github.com/${repo}/blob/${commit}/${place.path}${place.line ? `#L${place.line}` : ""}`;
   return <Anchor href={href} target="_blank" rel="noreferrer" size="xs" ff="monospace" style={BREAKS}>{at}</Anchor>;
 }
 
@@ -72,6 +72,8 @@ function Standing({ problem }: { problem: HealthProblem }) {
   const state: State = problem.standing === "Fix first" ? "attention" : problem.standing === "Watching" ? "info" : stateTone;
   const label = problem.dismissed
     ? <span title={until ? when(until) : undefined}><StateLabel state="info">{until ? `Dismissed until ${shortWhen(until)}` : "Dismissed for good"}</StateLabel></span>
+    : problem.applies === false
+    ? <StateLabel state="good">No longer applies</StateLabel>
     : <StateLabel state={state}>{issue && problem.state === "filed" ? "Filed as" : problem.standing || words}</StateLabel>;
   const name = issue ? issue.ref.split(":").slice(1).join(":") || issue.ref : "";
   return (
@@ -93,6 +95,10 @@ const firstHold = (choices: string[]) => (choices.includes("week") ? "week" : ch
 function Dismiss({ problem, choices, first }: { problem: HealthProblem; choices: string[]; first: boolean }) {
   const [holdFor, setHoldFor] = useState<string | null>(null);
   const [reason, setReason] = useState("");
+  // A cause's card is no defect, so no fix is suggested for it: dismissing it stops it asking for a sysadmin.
+  const says = problem.cause
+    ? `Muxxy stops asking a sysadmin about it${(problem.places?.length ?? 1) > 1 ? ", in every place that logged it" : ""}. It comes back when the time you pick ends. One dismissed for good stays dismissed.`
+    : "Muxxy stops suggesting a fix for it. It comes back when the time you pick ends, or when it turns high priority before then. One dismissed for good stays dismissed.";
   // The default follows the planner's choices as they are now, and a pick they no longer offer falls back to it.
   const picked = holdFor && choices.includes(holdFor) ? holdFor : firstHold(choices);
   return (
@@ -103,7 +109,7 @@ function Dismiss({ problem, choices, first }: { problem: HealthProblem; choices:
       title="Dismiss this problem?"
       says={
         <Stack gap="sm">
-          <Text size="sm">Muxxy stops suggesting a fix for it. It comes back when the time you pick ends, or when it turns high priority before then. One dismissed for good stays dismissed.</Text>
+          <Text size="sm">{says}</Text>
           <Select label="How long" data={choices.map((value) => ({ value, label: HOW_LONG[value] ?? value }))} value={picked} onChange={setHoldFor} allowDeselect={false} />
           <Textarea label="Why" value={reason} onChange={(e) => setReason(e.currentTarget.value)} autosize minRows={2} />
         </Stack>
@@ -194,7 +200,7 @@ function Actions({ problem, list }: { problem: HealthProblem; list: HealthList }
 // What was logged, folded to two lines with a Show all when it runs past them. It is shown as it was logged, ids
 // and all, for a sysadmin finding the task, goal or run it names: never cleaned into a sentence, which drops the
 // ids, and never cut, since the card folds it (saidRules.test.ts PERMANENT).
-function Message({ problem, dimmed }: { problem: HealthProblem; dimmed: boolean }) {
+function Message({ message, dimmed }: { message: string; dimmed: boolean }) {
   const [open, setOpen] = useState(false);
   const [folds, setFolds] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -203,18 +209,41 @@ function Message({ problem, dimmed }: { problem: HealthProblem; dimmed: boolean 
   useLayoutEffect(() => {
     const el = box.current;
     // Before layout (a test's page) nothing has a height: a message that cannot fit two lines folds all the same.
-    if (el && !open) setFolds(el.clientHeight ? el.scrollHeight > el.clientHeight + 1 : problem.message.length > 160 || problem.message.includes("\n"));
-  }, [problem.message, open]);
+    if (el && !open) setFolds(el.clientHeight ? el.scrollHeight > el.clientHeight + 1 : message.length > 160 || message.includes("\n"));
+  }, [message, open]);
   return (
     <Box>
       {open ? (
-        <Text size="sm" c={tone} component="div" style={{ ...BREAKS, whiteSpace: "pre-wrap" }}>{problem.message}</Text>
+        <Text size="sm" c={tone} component="div" style={{ ...BREAKS, whiteSpace: "pre-wrap" }}>{message}</Text>
       ) : (
-        <Text ref={box} size="sm" c={tone} component="div" lineClamp={2} style={BREAKS}>{problem.message}</Text>
+        <Text ref={box} size="sm" c={tone} component="div" lineClamp={2} style={BREAKS}>{message}</Text>
       )}
       {(folds || open) && (
         <Anchor component="button" type="button" size="xs" onClick={() => setOpen((o) => !o)}>{open ? "Show less" : "Show all"}</Anchor>
       )}
+    </Box>
+  );
+}
+
+// One line that logged the problem: the service and level, where in the code, its logs, and what it said. A card
+// for a cause lists each of its lines this way, with how often that line was logged.
+function Place({ place, list, commit, logs, dimmed, counted }: { place: HealthPlace; list: HealthList; commit: string | null; logs: boolean; dimmed: boolean; counted: boolean }) {
+  return (
+    <Box data-testid="health-place">
+      <Group gap={6} wrap="wrap">
+        <Text size="xs" c="dimmed">{`${place.service} · ${place.level.toLowerCase()}`}</Text>
+        <Location place={place} repo={list.repo} commit={commit} />
+        {logs && (
+          <Anchor component={Link} to={`/sysadmin/logs?minutes=10080&q=${encodeURIComponent(place.search)}`} size="xs" data-testid="health-open-logs">Open logs</Anchor>
+        )}
+        {counted && (
+          <Text size="xs" c="dimmed">
+            {`${place.counts.week} in the last week · last seen `}
+            <span title={when(place.last_seen)}>{shortWhen(place.last_seen)}</span>
+          </Text>
+        )}
+      </Group>
+      <Message message={place.message} dimmed={dimmed} />
     </Box>
   );
 }
@@ -334,6 +363,13 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
   const { problem, list, commit } = props;
   const [detail, setDetail] = useState(false);
   const { summary, next } = told(problem);
+  // A cause's card says what is wrong and what to do in words code wrote, as a summary does in a model's.
+  const cause = problem.cause;
+  const said = !!problem.summary || !!cause;
+  // Every line that logged it: one for a problem that is its own cause.
+  const places: HealthPlace[] = problem.places?.length ? problem.places : [problem];
+  // One that no longer applies says why, and offers nothing to do: a new sighting brings its buttons back.
+  const over = problem.applies === false;
   return (
     <Paper
       withBorder
@@ -354,7 +390,7 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
           <Stack gap={4} align="flex-end">
             {/* Why the first button is first, as the planner says it, above the buttons it explains. */}
             {problem.why_first && <Text size="xs" ta="right" data-testid="health-why-first" style={BREAKS}>{problem.why_first}</Text>}
-            <Actions problem={problem} list={list} />
+            {!over && <Actions problem={problem} list={list} />}
             {/* Said once, in the page's banner, when the settings turn filing and fixing off for every card. */}
             {problem.fix_off && !(list.suggestions && list.filing?.mode === "off" && !/task polic/i.test(problem.fix_off)) && (
               <Group gap={6} justify="flex-end" wrap="wrap" data-testid="health-fix-off-why">
@@ -364,34 +400,40 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
             )}
           </Stack>
         </Group>
+        {/* What it is about and what to do, when its record says: one card for every line that logged the cause. */}
+        {cause && (
+          <Box data-testid="health-cause">
+            <Text size="sm" fw={600} style={BREAKS}>{cause.title}</Text>
+            {!over && <Text size="sm" component="div" data-testid="health-next-step" style={BREAKS}>{cause.remedy}</Text>}
+          </Box>
+        )}
+        {/* Why it no longer applies: what its check found, or, for one that went quiet, its last sighting in the
+            reader's own time, as the card's counts say it. */}
+        {over && (
+          <Text size="sm" data-testid="health-applies" style={BREAKS}>
+            {problem.applies_reason ? `${problem.applies_reason}.` : `Not seen since ${shortWhen(problem.last_seen)}.`}
+          </Text>
+        )}
         {/* The planner's few plain sentences on it, first, when it wrote them: model text, drawn through Said. */}
-        {problem.summary && (
+        {problem.summary && !cause && (
           <Box data-testid="health-summary">
             {summary && <Text size="sm" component="div" style={BREAKS}><Said raw={summary} inline /></Text>}
             {next && <Text size="sm" component="div" data-testid="health-next-step" style={BREAKS}>{next}</Text>}
           </Box>
         )}
-        {problem.pattern && !problem.summary && (
+        {problem.pattern && !said && (
           <Text size="sm" data-testid="health-pattern">Many tasks ended this way, so it needs a person to fix it. Press File issue to file an issue for them.</Text>
         )}
-        {/* With a summary, what a service logged is the technical detail: closed until asked for. */}
-        {problem.summary && (
+        {/* With a summary or a cause, what a service logged is the technical detail: closed until asked for. */}
+        {said && (
           <Anchor component="button" type="button" size="xs" aria-expanded={detail} onClick={() => setDetail((o) => !o)} data-testid="health-detail-toggle" style={{ alignSelf: "flex-start" }}>
-            {detail ? "Hide technical details" : "Technical details"}
+            {detail ? "Hide technical details" : places.length > 1 ? `Technical details: logged in ${places.length} places` : "Technical details"}
           </Anchor>
         )}
-        {(!problem.summary || detail) && (
-          <>
-            <Group gap={6} wrap="wrap">
-              <Text size="xs" c="dimmed">{`${problem.service} · ${problem.level.toLowerCase()}`}</Text>
-              <Location problem={problem} repo={list.repo} commit={commit} />
-              {problem.buttons.includes("open_logs") && (
-                <Anchor component={Link} to={`/sysadmin/logs?minutes=10080&q=${encodeURIComponent(problem.search)}`} size="xs" data-testid="health-open-logs">Open logs</Anchor>
-              )}
-            </Group>
-            <Message problem={problem} dimmed={!!problem.summary} />
-          </>
-        )}
+        {(!said || detail) &&
+          places.map((place) => (
+            <Place key={place.signature} place={place} list={list} commit={commit} logs={problem.buttons.includes("open_logs")} dimmed={said} counted={places.length > 1} />
+          ))}
         {problem.trend && <HealthTrend trend={problem.trend} />}
         <Seen problem={problem} />
         {problem.fix && <Fix fix={problem.fix} goal={problem.goal_id || problem.goal_ended?.id || ""} error={problem.fix_error} />}

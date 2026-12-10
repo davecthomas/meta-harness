@@ -55,11 +55,20 @@ def _send_again() -> None:
         log.warning("could not send the settings report again: %s", err, extra={"problem": "outside"})
 
 
-def defaulted(name: str, raw: str, default: Any, rule: str) -> Any:
-    """Record that a setting fell back, log it as an error, and return the default."""
+def defaulted(name: str, raw: str, default: Any, rule: str, place: str | None = None) -> Any:
+    """Record that a setting fell back, log it as an error, and return the default. place: where it is fixed
+    (problems.FIX_AT) when that is no setting of the environment, such as a console settings page."""
     fix = f"Set {name} to {rule}, or remove it to keep {default}, then restart the service"
     # A setting set wrong is the sysadmin's to fix, not a defect (docs/technical-design.md).
-    log.error("%s is %r, which is not %s: using %s. %s", name, raw, rule, default, fix, extra={"problem": "setup"})
+    log.error(
+        "%s is %r, which is not %s: using %s. %s",
+        name,
+        raw,
+        rule,
+        default,
+        fix,
+        extra={"problem": "setup", "fix_at": place or f"environment:{name}"},
+    )
     DEFAULTED[name] = {"setting": name, "value": raw[:200], "default": str(default), "fix": fix}
     return default
 

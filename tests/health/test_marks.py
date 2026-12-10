@@ -198,3 +198,65 @@ def test_each_task_state_line_is_still_logged():
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and _logger(node.func.value)
     }
     assert TASK_STATE <= said, sorted(TASK_STATE - said)
+
+
+def _place(call: ast.Call) -> ast.expr | None:
+    """What a call's literal `extra` names as `fix_at`, or None when it names none."""
+    for keyword in call.keywords:
+        if keyword.arg == "extra" and isinstance(keyword.value, ast.Dict):
+            for key, value in zip(keyword.value.keys, keyword.value.values, strict=True):
+                if isinstance(key, ast.Constant) and key.value == "fix_at":
+                    return value
+    return None
+
+
+def _setup_calls() -> list[tuple[str, ast.Call]]:
+    found = []
+    for path in sorted(SRC.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and _logger(node.func.value):
+                if _mark(node) == "setup":
+                    found.append((f"{path.relative_to(ROOT)}: {_message(node)[:NAMED]}", node))
+    return found
+
+
+def test_every_setup_mark_names_where_it_is_fixed():
+    """On 2026-12-10 seven of production's 13 open setup cards offered Open logs alone: their log calls said a
+    sysadmin fixes a setting and not where."""
+    found = [name for name, call in _setup_calls() if _place(call) is None]
+    assert not found, (
+        "these log calls say a sysadmin fixes a setting and name no place, so the Health card has no button that "
+        "fixes it. Name the place in the same extra, as fix_at: config:<kind>, users, github_app, "
+        "environment:<NAME> or an https page (problems.FIX_AT). A line with no place a sysadmin can go is no setup "
+        f"problem: mark it defect, outside or work: {found}"
+    )
+
+
+def test_a_place_written_out_is_one_the_card_can_use():
+    from meta_harness.config import kinds
+
+    wrong = []
+    for name, call in _setup_calls():
+        place = _place(call)
+        if not (isinstance(place, ast.Constant) and isinstance(place.value, str)):
+            continue
+        if not problems.FIX_AT.match(place.value):
+            wrong.append(f"{name}: {place.value} is not a place (problems.FIX_AT)")
+        elif place.value.startswith("config:") and place.value[len("config:") :].split(".", 1)[0] not in kinds.KINDS:
+            wrong.append(f"{name}: {place.value} names no configuration kind")
+    assert not wrong, wrong
+
+
+def test_a_setup_call_with_no_place_is_found():
+    tree = ast.parse(
+        'log.warning("a %s", x, extra={"problem": "setup"})\n'
+        'log.warning("b %s", x, extra={"problem": "setup", "fix_at": "config:trackers"})\n'
+        'log.warning("c %s", x, extra={"problem": "setup", "fix_at": err.fix_at})\n'
+        'log.warning("d %s", x, extra={"problem": "defect"})'
+    )
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and _logger(n.func.value)]
+    assert {_message(c): _place(c) is None for c in calls if _mark(c) == "setup"} == {
+        "a %s": True,
+        "b %s": False,
+        "c %s": False,
+    }

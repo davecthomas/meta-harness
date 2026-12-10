@@ -40,6 +40,12 @@ def test_every_card_draws_the_same_moves_in_the_same_order_whatever_is_recommend
         assert ranked["fix_label"] == "File and fix it"
 
 
+def test_a_served_problem_that_is_filed_has_the_fix_label_fix_it() -> None:
+    served = _problem(state=rules.FILED, issue={"ref": "PROJ-7", "url": ""}, buttons=["fix_it", "dismiss", "open_logs"])
+    del served["issue_ref"]
+    assert _ranked(served)["fix_label"] == "Fix it"
+
+
 def test_a_high_defect_is_fixed_and_its_badge_says_so() -> None:
     card = _ranked(_problem(), moves.Record(held=7, tried=9))
     assert (card["recommended"], card["standing"]) == ("fix_it", "Suggested for a fix")

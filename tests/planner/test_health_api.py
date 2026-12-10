@@ -167,12 +167,13 @@ def test_a_high_problem_and_one_with_muxxys_own_database_are_a_sysadmins_needs_a
             conn.execute(
                 "INSERT INTO planner.health_problem (signature, service, level, message, first_seen, last_seen) "
                 "VALUES (%s, 'planner', 'ERROR', %s, %s, %s)",
-                (signature, message, now - timedelta(hours=1), now - timedelta(hours=1)),
+                (signature, message, now - timedelta(hours=1), now - timedelta(minutes=30)),
             )
+            # Seen in the last hour: an outage with Muxxy's own database still applies (rules.applies).
             conn.execute(
                 "INSERT INTO planner.health_sighting (signature, position, at, service, level, count) "
                 "VALUES (%s, 2, %s, 'planner', 'ERROR', %s)",
-                (signature, now - timedelta(hours=1), count),
+                (signature, now - timedelta(minutes=30), count),
             )
         store.refresh(conn)
     needs = client.get("/v1/needs", headers=ROOT).json()["needs"]
@@ -261,7 +262,7 @@ def filing_on(monkeypatch) -> Iterator[tuple[TestClient, Filed]]:
 
     monkeypatch.setattr(health_settings, "current", lambda: replace(HEALTH))
 
-    async def drafted(problem, code, transport=None, named=None):
+    async def drafted(problem, code, transport=None, named=None, at_raise=""):
         return filing.Draft("The update cannot be written", "It fails.", "Write it.", "A test.", "claude:m", "0.01")
 
     async def check_all(texts, transport=None, **how):
@@ -389,3 +390,50 @@ def test_a_filing_that_fails_in_an_unforeseen_way_answers_with_what_to_do(filing
     monkeypatch.setattr(filing, "file", broken)
     failed = client.post("/v1/sysadmin/health/sig-err/file", headers=ROOT)
     assert failed.status_code == 500 and "Try File issue again later" in failed.json()["detail"]
+
+
+def test_a_press_on_a_causes_card_acts_on_every_line_that_logged_it(client: TestClient) -> None:
+    """Five lines met one missing permission: one card, and dismissing it dismisses all five."""
+    now = datetime.now(UTC)
+    said = "o/muxxy: the GitHub App lacks a permission (actions: read): Resource not accessible by integration"
+    with db.connect(autocommit=True) as conn:
+        for n in range(5):
+            conn.execute(
+                "INSERT INTO planner.health_problem (signature, service, logger, level, path, line, message, mark, "
+                "fix_at, first_seen, last_seen) VALUES (%s, 'worker', 'meta_harness.run_service', 'WARNING', %s, 7, "
+                "%s, 'setup', %s, %s, %s)",
+                (f"sig-app-{n}", f"src/a{n}.py", said, "github_app:actions=read", now - timedelta(hours=3), now),
+            )
+            conn.execute(
+                "INSERT INTO planner.health_sighting (signature, position, at, service, level, count, named) "
+                "VALUES (%s, %s, %s, 'worker', 'WARNING', 2, '{}')",
+                (f"sig-app-{n}", 10 + n, now - timedelta(minutes=5)),
+            )
+        store.refresh(conn)
+
+    found = client.get("/v1/sysadmin/health", headers=ROOT).json()["problems"]
+    [card] = [p for p in found if p.get("cause", {}).get("key") == "github_app:actions"]
+    assert len(card["signatures"]) == 5 and card["counts"]["day"] == 10
+    assert card["cause"]["title"] == "The GitHub App has no access to Actions"
+    assert card["buttons"] == ["open_fix", "dismiss", "open_logs"]
+
+    lead = card["signature"]
+    pressed = client.post(
+        f"/v1/sysadmin/health/{lead}/dismiss", json={"for": "week", "reason": "its owner is asked"}, headers=ROOT
+    )
+    assert pressed.status_code == 200, pressed.text
+    with db.connect(autocommit=True) as conn:
+        states = conn.execute(
+            "SELECT state, dismissed_reason FROM planner.health_problem WHERE signature LIKE 'sig-app-%'"
+        ).fetchall()
+    assert states == [(rules.DISMISSED, "its owner is asked")] * 5
+
+    found = client.get("/v1/sysadmin/health", headers=ROOT).json()["problems"]
+    [card] = [p for p in found if p.get("cause", {}).get("key") == "github_app:actions"]
+    assert card["state"] == rules.DISMISSED and len(card["signatures"]) == 5
+
+    undone = client.post(f"/v1/sysadmin/health/{card['signature']}/undismiss", headers=ROOT)
+    assert undone.status_code == 200, undone.text
+    with db.connect(autocommit=True) as conn:
+        states = conn.execute("SELECT state FROM planner.health_problem WHERE signature LIKE 'sig-app-%'").fetchall()
+    assert states == [(rules.SEEN,)] * 5

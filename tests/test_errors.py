@@ -153,7 +153,11 @@ def test_a_missing_setting_is_setup_with_its_place_and_still_caught_where_its_sy
 
     grant = GrantMissing("GitHub answered 422", {"security_events": "read"})
     assert isinstance(grant, CodeHostError) and grant.retryable is False
-    assert (problems.mark(_record(grant)), problems.fix_at(_record(grant))) == ("setup", "github_app")
+    # The place names the permission, so every line that met it shares one System health card.
+    assert (problems.mark(_record(grant)), problems.fix_at(_record(grant))) == (
+        "setup",
+        "github_app:security_events=read",
+    )
     project = TrackerSettingError("no Jira project is named", fix_at="config:trackers")
     assert isinstance(project, TrackerError) and grant.kind == project.kind == errors.SETTING
     assert problems.fix_at(_record(project)) == "config:trackers"
@@ -189,7 +193,7 @@ def test_the_app_lacking_a_permission_is_a_missing_grant_and_anything_else_a_cod
     found = app_failed(GitHubAppError(said, retryable=status == 502, status=status), {"security_events": "read"})
     assert isinstance(found, GrantMissing) is missing
     if missing:
-        assert "security_events: read" in str(found) and found.fix_at == "github_app"
+        assert "security_events: read" in str(found) and found.fix_at == "github_app:security_events=read"
 
 
 @pytest.mark.parametrize(

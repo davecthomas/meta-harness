@@ -606,3 +606,32 @@ def test_one_failure_several_services_logged_is_asked_about_once() -> None:
     # A normal problem stands for no high one.
     normal = {**by_tasks, "priority": "normal"}
     assert [need["signature"] for need in actions.for_health([normal, by_runs], filing="ask")] == ["s-runs"]
+
+
+def test_three_lines_about_one_of_muxxys_own_systems_are_one_ask() -> None:
+    """On 2026-12-10 the event record not answering was two outage cards and a defect card, and three asks."""
+    from meta_harness import outside
+
+    said = "Muxxy got no answer from its database: OperationalError: connection refused"
+    system = outside.classify(said)
+    assert system is not None and system.ours
+
+    def row(signature: str, service: str, day: int, kind: str) -> dict:
+        return {
+            "signature": signature, "service": service, "message": said, "kind": kind, "state": "seen",
+            "priority": "normal", "counts": {"hour": 0, "day": day, "week": day}, "tasks": [], "goals": [],
+            "buttons": ["open_logs"],
+        }  # fmt: skip
+
+    rows = [
+        row("sig-b", "planner", 2, "outage"),
+        row("sig-a", "tasks", 3, "outage"),
+        row("sig-c", "planner", 1, "defect"),
+    ]
+
+    needs = [n for n in actions.for_health(rows, "ask") if n["action"] == "check_health"]
+
+    assert [n["signature"] for n in needs] == ["health:sig-a"], "one ask, named the same whichever line is newest"
+    assert f"The planner and tasks logged a problem with {system.name} 6 times in the last day" in needs[0]["what"]
+    again = [n for n in actions.for_health(list(reversed(rows)), "ask") if n["action"] == "check_health"]
+    assert [n["signature"] for n in again] == ["health:sig-a"]

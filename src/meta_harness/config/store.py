@@ -221,7 +221,7 @@ def raise_shipped_size_limits(conn: psycopg.Connection) -> list[dict[str, Any]]:
                 "the task policy's spend limits by size were not raised to the shipped ones: the policy with them "
                 "would be refused (%s). Fix the task policy under Configuration, then set max_usd_by_size there",
                 err,
-                extra={"problem": "setup"},
+                extra={"problem": "setup", "fix_at": "config:task_policy"},
             )
             return []
         note = f"{SIZE_LIMITS_RAISED}: {', '.join(f'{size} to ${raised[size]}' for size in sorted(raised))}"
@@ -256,7 +256,7 @@ def sync_locked(conn: psycopg.Connection) -> list[dict[str, Any]]:
                 "Fix what the error names on the Skills page, then restart the planner",
                 ", ".join(stale),
                 err,
-                extra={"problem": "setup"},
+                extra={"problem": "setup", "fix_at": "config:skills"},
             )
             return []
         note = f"locked skills set to the shipped files: {', '.join(stale)}"
@@ -337,7 +337,7 @@ def rename_skills(conn: psycopg.Connection) -> list[dict[str, Any]]:
             "to the shipped files was refused: fix the error logged for that on the Skills page, then restart the "
             "planner",
             ", ".join(absent),
-            extra={"problem": "setup"},
+            extra={"problem": "setup", "fix_at": "config:skills"},
         )
         return []
     saved = []
@@ -365,7 +365,7 @@ def rename_skills(conn: psycopg.Connection) -> list[dict[str, Any]]:
                     "what the error names in the profiles on the Configuration page, then restart the planner",
                     "; ".join(notes),
                     err,
-                    extra={"problem": "setup"},
+                    extra={"problem": "setup", "fix_at": "config:profiles"},
                 )
                 return []
             saved.append(
@@ -385,7 +385,7 @@ def rename_skills(conn: psycopg.Connection) -> list[dict[str, Any]]:
                     "Take them off every profile on the Configuration page, then restart the planner",
                     ", ".join(gone),
                     err,
-                    extra={"problem": "setup"},
+                    extra={"problem": "setup", "fix_at": "config:profiles"},
                 )
                 return saved
             note = f"dropped renamed skills: {', '.join(f'{old} (now {moves[old]})' for old in gone)}"
@@ -664,7 +664,7 @@ def _more_than_the_vm(asked: int, room: int) -> None:
         room,
         room,
         fix,
-        extra={"problem": "setup"},
+        extra={"problem": "setup", "fix_at": "config:task_policy"},
     )
 
 

@@ -69,6 +69,7 @@ from meta_harness.code_hosts.base import (
     ChecksState,
     PullRequest,
     Release,
+    app_place,
 )
 from meta_harness import environment
 from meta_harness import issue_text
@@ -138,7 +139,7 @@ def app_failed(err: GitHubAppError, permissions: dict[str, str]) -> CodeHostErro
     else a CodeHostError, an outage or a bug. Each keeps GitHub's status."""
     said = str(err)
     if isinstance(err, errors.SettingError):
-        return CodeHostSettingError(said, status=err.status)
+        return CodeHostSettingError(said, status=err.status, fix_at=err.fix_at)
     refused = (err.status in (403, 422) or REFUSED_POST.match(said)) and not RATE_LIMITED.search(said)
     if refused and NOT_GRANTED.search(said):
         return GrantMissing(said, permissions, err.status)
@@ -1318,7 +1319,7 @@ class GitHub:
                     err = AlertsOff(
                         err.said,
                         f'Grant the GitHub App "{grant}" in its settings, then accept it on its installation',
-                        "github_app",
+                        app_place(permissions),
                     )
                 elif err.status == 403 and not RATE_LIMITED.search(said) and not REFUSED_POST.match(said):
                     # Any other refusal of the read itself is the repo's setting or the App's grant. A refused token
@@ -1329,7 +1330,7 @@ class GitHub:
                         err = AlertsOff(said, "Turn those alerts on for the repo", where_on)
                     else:
                         either = f'Grant the GitHub App "{grant}", or turn those alerts on for the repo'
-                        err = AlertsOff(said, either, "github_app")
+                        err = AlertsOff(said, either, app_place(permissions))
                 if isinstance(err, CodeHostSettingError):
                     # A setting: the error says so, and where it is fixed. The other kind and repos are still read.
                     log.warning(
@@ -1337,7 +1338,7 @@ class GitHub:
                         kind.replace("_", " "),
                         repo,
                         err,
-                        extra={"problem": "setup"},
+                        extra={"problem": "setup", "fix_at": err.fix_at},
                     )
                     continue
                 failed.append((kind, err))
