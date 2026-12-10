@@ -511,7 +511,6 @@ const having = (pattern: RegExp, skip: string[] = []) => Object.keys(files).filt
 // The files that still run a read themselves, outside the store. The list only shrinks: a part that moves shows
 // its read with `useData(api.member())` and leaves it.
 const NOT_MOVED = [
-  "App.tsx",
   "components/CommandPalette.tsx",
   "components/Footer.tsx",
   "components/Inbox.tsx",
@@ -524,8 +523,6 @@ const NOT_MOVED = [
   "features/admin/LogsPage.tsx",
   "features/admin/ReviewersPage.tsx",
   "features/admin/UsersPage.tsx",
-  "features/auth/SignIn.tsx",
-  "features/github/GitHubConnect.tsx",
   "features/goals/ActsAs.tsx",
   "features/goals/AlreadyDone.tsx",
   "features/goals/CancelGoal.tsx",
@@ -577,14 +574,10 @@ test("no new file runs a read outside the store", () => {
 // The files that still run a send themselves, with a busy flag of their own. The list only shrinks: a control
 // that moves runs its send through useAction (action.ts), or is ActionButton, ConfirmButton or InlineField.
 const SENDS_NOT_MOVED = [
-  "App.tsx",
-  "changes.ts",
   "components/KillSwitch.tsx",
   "components/ViewAs.tsx",
   "features/admin/ScalePage.tsx",
   "features/admin/UsersPage.tsx",
-  "features/auth/SignIn.tsx",
-  "features/github/GitHubConnect.tsx",
   "features/goals/ActsAs.tsx",
   "features/goals/budget.tsx",
   "features/goals/ChangeGoal.tsx",
@@ -618,7 +611,6 @@ const SENDS_NOT_MOVED = [
   "features/tasks/TaskPage.tsx",
   "features/tasks/TasksPage.tsx",
   "features/tasks/WorkflowApproval.tsx",
-  "hooks.ts",
 ];
 
 test("no new file runs a send outside useAction", () => {
@@ -659,7 +651,7 @@ const OLD_SIGNALS = [
 ];
 
 test("no new file sends or hears a signal from before the store", () => {
-  const found = having(/\b(useWorkChanged|useGoalChanged|goalChanged|workChanged|reloadNeeds)\(|PLAN_CHANGED/, ["features/goals/goalSync.ts", "features/overview/needsYou.ts", "changes.ts"]);
+  const found = having(/\b(useWorkChanged|useGoalChanged|goalChanged|workChanged|reloadNeeds)\(|PLAN_CHANGED/, ["features/goals/goalSync.ts", "features/overview/needsYou.ts"]);
   expect(found.filter((path) => !OLD_SIGNALS.includes(path)), "say what changed with changed({ kinds, goal, task }) (data.ts)").toEqual([]);
   expect(OLD_SIGNALS.filter((path) => !found.includes(path)), "moved to the store: take it off OLD_SIGNALS").toEqual([]);
 });
