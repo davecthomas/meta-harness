@@ -130,6 +130,8 @@ export function IssuesPicker(props: {
   }, [indexed, asked, link, looked, sent]);
   const full = keys.length === 1 && (!/^\d+$/.test(asked) || !matched.length);
   const listed = full && matched.some((i) => keyOf(i.ref).toLowerCase() === asked.toLowerCase() || String(i.number) === asked.replace(/^#/, ""));
+  // Set while a single pasted key or link is in the field: it is picked without the pause.
+  const pasted = useRef(false);
   const lookUp = props.opened && available.length > 0 && (list !== null || failed !== "") && full && !listed && looked?.text !== sent;
   useEffect(() => {
     if (!lookUp) return;
@@ -139,7 +141,7 @@ export function IssuesPicker(props: {
         ({ found }) => !stale && keep(found, sent),
         (err) => !stale && setLooked({ text: sent, found: [{ key: asked, issue: null, why: errorText(err) }] }),
       );
-    }, PAUSE_MS);
+    }, pasted.current ? 0 : PAUSE_MS);
     return () => {
       stale = true;
       clearTimeout(pause);
@@ -188,10 +190,41 @@ export function IssuesPicker(props: {
       return all ? "" : now;
     });
   }
+  // Issues the person unchecked by hand: the picker does not pick these again by itself.
+  const byHand = useRef(new Set<string>());
+  // The last issue the picker picked by itself, the text that named it and when, so typing on can take it back.
+  const auto = useRef<{ ref: string; text: string; at: number } | null>(null);
+  function release(ref: string) {
+    byHand.current.add(ref);
+    toggle(ref, false);
+  }
   function check(row: FoundIssue, on: boolean) {
     if (on) take([row]);
-    else toggle(row.ref, false);
+    else release(row.ref);
   }
+
+  // The one open issue a full key or link names. A bare number, part of a key and a title word name none.
+  const exact = useMemo(() => {
+    const name = asked.replace(/^(?:jira|github):/i, "").toLowerCase();
+    if (keys.length !== 1 || /^#?\d+$/.test(name)) return undefined;
+    const hits = matched.filter((i) => keyOf(i.ref).toLowerCase() === name);
+    return hits.length === 1 ? hits[0] : undefined;
+  }, [keys, asked, matched]);
+  const exactRef = exact?.ref;
+  const exactFree = exact ? free(exact) : false;
+  // A key passes through shorter keys that may be issues, so a typed key is picked once the typing pauses. A
+  // pasted one is whole, and is picked at once.
+  useEffect(() => {
+    if (!props.opened || !exactRef || !exactFree || picked.has(exactRef) || labeled.has(exactRef) || byHand.current.has(exactRef)) return;
+    const whole = pasted.current;
+    const pick = setTimeout(() => {
+      auto.current = whole ? null : { ref: exactRef, text, at: Date.now() };
+      pasted.current = false;
+      take([exact!]);
+    }, whole ? 0 : PAUSE_MS);
+    return () => clearTimeout(pick);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [exactRef, exactFree, text, picked, labeled, props.opened]);
 
   function toggle(ref: string, on: boolean) {
     setPicked((now) => {
@@ -214,7 +247,7 @@ export function IssuesPicker(props: {
     const added = refs.filter((ref) => !picked.has(ref));
     // What the search found stays known once the text is cleared, so its chip and row stay too.
     setByKey((now) => ({ ...now, ...Object.fromEntries(added.flatMap((ref) => (byRef.has(ref) ? [[ref, byRef.get(ref)!]] : []))) }));
-    gone.forEach((ref) => toggle(ref, false));
+    gone.forEach(release);
     added.forEach((ref) => toggle(ref, true));
     // A suggestion chosen is what the text asked for, even when it was picked already.
     if (added.length || (!gone.length && refs.length)) {
@@ -278,19 +311,31 @@ export function IssuesPicker(props: {
               return;
             }
             cleared.current = null;
+            // Typing on soon after an automatic pick: the key was not finished. Take the pick back.
+            const before = auto.current;
+            auto.current = null;
+            if (before && value && !leaving.current && Date.now() - before.at < PAUSE_MS) {
+              toggle(before.ref, false);
+              setText(before.text + value);
+              return;
+            }
             if (!leaving.current) setText(value);
             leaving.current = false;
           }}
           onKeyDown={(e) => {
-            if (e.key !== "Enter") cleared.current = null;
+            if (e.key !== "Enter") {
+              cleared.current = null;
+              pasted.current = false;
+            }
           }}
           onPaste={(e) => {
             cleared.current = null;
             const clip = e.clipboardData.getData("text");
-            const pasted = keysIn(clip);
-            if (pasted.length < 2) return;
+            const found = keysIn(clip);
+            pasted.current = found.length === 1;
+            if (found.length < 2) return;
             e.preventDefault();
-            void addKeys(pasted, linksIn(clip));
+            void addKeys(found, linksIn(clip));
           }}
           renderOption={({ option: { value } }) => {
             const row = byRef.get(value);
@@ -331,7 +376,7 @@ export function IssuesPicker(props: {
                 <Checkbox
                   aria-label="Select every issue on this page"
                   checked={allOnPage}
-                  onChange={(e) => (e.currentTarget.checked ? take(pickable) : pickable.forEach((r) => toggle(r.ref, false)))}
+                  onChange={(e) => (e.currentTarget.checked ? take(pickable) : pickable.forEach((r) => release(r.ref)))}
                 />
               </Table.Th>
               <Table.Th>Issue</Table.Th>
