@@ -46,27 +46,31 @@ function failure(err: unknown): Failure {
   return { said: errorText(err), more: errorMore(err), next: shown ? CHECK_FIRST : afterFailedChange(err), answered: false };
 }
 
-const run: Run = async (described) => {
-  let answer;
+// Runs a send and shows its answer. With no answer, the store reads again all the send would change, so a part
+// that shows a store's read shows which happened. `shown` says whether the page shows only the store's reads.
+async function carry<T>(described: Send<T>, shown: boolean): Promise<T> {
+  let answer: T;
   try {
     answer = await transmit(described);
   } catch (err) {
-    // The page reads again all the send would change, so it shows which happened.
     if (!refused(err)) {
       await unanswered(described.about);
-      if (err && typeof err === "object") readAgain.add(err);
+      if (shown && err && typeof err === "object") readAgain.add(err);
     }
     throw err;
   }
   await sent(described.about, answer);
   return answer;
-};
+}
+
+const run: Run = (described) => carry(described, true);
 
 // A call site not yet moved onto useAction runs its send here. The page shows the answer as it would for a moved
-// one, and the call site keeps its own busy flag and its own words for a failure. The files that call this are
-// listed in data.test.tsx, and the list only shrinks.
+// one, and the call site keeps its own busy flag and its own words for a failure. Its page keeps a copy of its
+// own that the store does not read again, so its failure never says the page shows where things stand. The
+// files that call this are listed in data.test.tsx, and the list only shrinks.
 export function notMovedSend<T>(described: Send<T>): Promise<T> {
-  return run(described);
+  return carry(described, false);
 }
 
 export function useAction(): Action {

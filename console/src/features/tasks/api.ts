@@ -229,7 +229,7 @@ export const tasksApi = {
   restartTask: (id: string, max_usd: number) =>
     send<Task>(`/v1/tasks/${id}/restart`, { method: "POST", body: JSON.stringify({ max_usd }) }, { row: { kind: "task", id }, changes: [{ kinds: ["needs"] }] }),
   // Closes and reopens the task's pull request, so the code host starts its checks again from nothing.
-  restartChecks: (id: string) => send<Task>(`/v1/tasks/${id}/restart-checks`, { method: "POST" }, { row: { kind: "task", id }, changes: [{ kinds: ["needs"] }] }),
+  restartChecks: (id: string) => send<{ task_id: string; restarted: boolean }>(`/v1/tasks/${id}/restart-checks`, { method: "POST" }, { changes: [{ kinds: ["task"], task: id }, { kinds: ["needs"] }] }),
   // Asks for the task's pull request to be merged through the merge queue.
   mergeTask: (id: string) => send<Task>(`/v1/tasks/${id}/merge`, { method: "POST" }, { row: { kind: "task", id }, changes: [{ kinds: ["needs"] }] }),
   // An operator's answer to a task held for budget: raise (with a new limit, or none to look again) or end.

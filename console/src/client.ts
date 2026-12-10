@@ -194,8 +194,9 @@ export function run<T>(described: Read<T>): Promise<T> {
 
 // What a send's answer means (data.ts `sent`).
 export interface SendAbout {
-  // The answer is this task's or goal's row as it now stands: every page shows it at once. A send that makes the
-  // row names no id: the answer holds it.
+  // The answer is this task's or goal's whole row as it now stands, as the row's own read answers it: every page
+  // shows it at once. A send that makes the row names no id: the answer holds it. A route that answers less than
+  // the whole row names the row in `changes` instead, so it is read again.
   row?: { kind: RowKind; id?: string };
   // The send deleted this row.
   gone?: { kind: RowKind; id: string };

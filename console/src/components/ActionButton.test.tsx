@@ -30,3 +30,11 @@ test("a refusal gives the button back, for the caller to say why", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(false));
 });
+
+test("a failure shows under the button, and the button is the same one it was, so it keeps the keyboard's focus", async () => {
+  render(<MantineProvider theme={theme}><ActionButton doing="Saving…" run={() => Promise.reject(new Error("The service did not answer."))}>Save</ActionButton></MantineProvider>);
+  const button = screen.getByRole("button", { name: "Save" });
+  fireEvent.click(button);
+  await screen.findByTestId("action-failed");
+  expect(screen.getByRole("button", { name: "Save" })).toBe(button);
+});

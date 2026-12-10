@@ -20,11 +20,12 @@ export function ActionMenu(props: Omit<MenuProps, "children"> & {
       <Menu.Dropdown>{children((handler) => void action.act(handler))}</Menu.Dropdown>
     </Menu>
   );
-  if (!action.failed) return drawn;
+  // One wrapper, failed or not, so the control is never drawn anew and keeps the keyboard's focus. With no
+  // failure it makes no box of its own: the control sits in the page's row as if it had none.
   return (
-    <Stack gap={4} align="flex-end">
+    <Stack gap={4} align="flex-end" style={action.failed ? undefined : { display: "contents" }}>
       {drawn}
-      <Failed failure={action.failed} />
+      {action.failed && <Failed failure={action.failed} />}
     </Stack>
   );
 }

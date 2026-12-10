@@ -28,11 +28,12 @@ export function ActionButton(props: ButtonProps & {
       {action.busy ? doing : children}
     </Button>
   );
-  if (!action.failed) return control;
+  // One wrapper, failed or not, so the control is never drawn anew and keeps the keyboard's focus. With no
+  // failure it makes no box of its own: the control sits in the page's row as if it had none.
   return (
-    <Stack gap={4} align="flex-start">
+    <Stack gap={4} align="flex-start" style={action.failed ? undefined : { display: "contents" }}>
       {control}
-      <Failed failure={action.failed} />
+      {action.failed && <Failed failure={action.failed} />}
     </Stack>
   );
 }

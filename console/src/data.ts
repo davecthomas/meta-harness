@@ -294,15 +294,17 @@ export function put<T>(described: Read<T>, data: T): void {
 }
 
 // Shows a row that came in a send's answer, in every read that holds it.
-export function putRow(kind: RowKind, row: Row): void {
+export function putRow(kind: RowKind, row: Row): Promise<void> {
   const told = new Set<Kept>();
   const lacking = new Set<Kept>();
   arrived(kind, row, ++began, null, told, lacking);
   for (const other of told) for (const tell of other.watching) tell();
+  const reads: Promise<void>[] = [];
   for (const other of lacking) {
-    if (other.watching.size) void read(other, true);
+    if (other.watching.size) reads.push(read(other, true));
     else drop(other.read.path, other);
   }
+  return Promise.all(reads).then(() => undefined);
 }
 
 // A row was deleted: every list drops it, and its own read is read again, which says it is gone.
@@ -328,9 +330,10 @@ function removeRow(kind: RowKind, id: string): void {
 // A send's answer came back: shows what it says at once, and reads again what else the send changed. The
 // promise ends when those reads have landed, so a busy control stays busy until the page shows the result.
 export function sent(about: SendAbout, answer: unknown): Promise<void> {
-  if (about.row && isRow(answer)) putRow(about.row.kind, answer);
+  // A list the row joins is read again whole, and the press is carried out once it shows the row.
+  const joined = about.row && isRow(answer) ? putRow(about.row.kind, answer) : Promise.resolve();
   if (about.gone) removeRow(about.gone.kind, about.gone.id);
-  return about.changes?.length ? changed(about.changes) : Promise.resolve();
+  return Promise.all([joined, about.changes?.length ? changed(about.changes) : undefined]).then(() => undefined);
 }
 
 // A send that got no answer may have been done: everything it would change is read again, its row included, so

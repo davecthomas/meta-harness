@@ -440,7 +440,7 @@ export const goalsApi = {
   goal: (id: string) => read<Goal & { issues: IssueLink[] }>(`/v1/goals/${id}`, { on: GOAL_ROW, goal: id, row: "goal" }),
   // The system's parallel limit, which a goal inherits and may lower.
   limits: () => read<{ max_parallel: number | null; max_sandboxes: number | null; track_new_tasks?: boolean }>("/v1/limits", { on: ["config"] }),
-  createGoal: (body: Record<string, unknown>) => send<Goal>("/v1/goals", { method: "POST", body: JSON.stringify(body) }, { row: { kind: "goal" }, changes: [{ kinds: ["needs"] }] }),
+  createGoal: (body: Record<string, unknown>) => send<Goal>("/v1/goals", { method: "POST", body: JSON.stringify(body) }, { changes: [{ kinds: ["goal", "needs"] }] }),
   // Goals from labels: every label on the registered repos' open issues, a label's issues, and a drafted goal.
   // source, here and below: which tracker's issues, and what it asks of a goal; the default tracker's when left out.
   labels: (repo?: string, source?: IssueSource) =>
@@ -461,7 +461,7 @@ export const goalsApi = {
     send<{ added: string[]; said?: string[] }>(`/v1/goals/${goalId}/issues`, { method: "POST", body: JSON.stringify({ refs }) }, { changes: [{ kinds: ["issue", "plan", "goal", "needs"], goal: goalId }] }),
   // Save a described change on the goal; the answer is the goal with its changes.
   changeGoal: (goalId: string, text: string) =>
-    send<Goal & { issues: IssueLink[] }>(`/v1/goals/${goalId}/changes`, { method: "POST", body: JSON.stringify({ text }) }, { row: { kind: "goal", id: goalId }, changes: [{ kinds: ["issue", "plan", "needs"], goal: goalId }] }),
+    send<Goal & { issues: IssueLink[] }>(`/v1/goals/${goalId}/changes`, { method: "POST", body: JSON.stringify({ text }) }, { changes: [{ kinds: ["goal", "issue", "plan", "needs"], goal: goalId }] }),
   labelIssues: (repo: string, label: string, source?: IssueSource) =>
     read<LabelIssue[]>(`/v1/repos/${repo}/issues` + query({ label, ...sourceQuery(source) }), { on: ["issue"] }, (r: unknown) => listed(r, "issues")),
   // The title a goal with this description would get, saved nowhere: the New goal page shows it as its title.
@@ -499,9 +499,9 @@ export const goalsApi = {
   // A proposed statement for a goal, saved nowhere; and saving the one the operator accepted on a goal.
   enrichGoal: (body: EnrichRequest) => send<GoalProposal>("/v1/goals/enrich", { method: "POST", body: JSON.stringify(body), headers: SAVES_NOTHING }, {}),
   acceptEnrichment: (id: string, statement: string) =>
-    send<Goal>(`/v1/goals/${id}/enrich/accept`, { method: "POST", body: JSON.stringify({ statement }) }, { row: { kind: "goal", id }, changes: [{ kinds: ["plan", "needs"], goal: id }] }),
+    send<Goal>(`/v1/goals/${id}/enrich/accept`, { method: "POST", body: JSON.stringify({ statement }) }, { changes: [{ kinds: ["goal", "plan", "needs"], goal: id }] }),
   patchGoal: (id: string, fields: Record<string, unknown>) =>
-    send<Goal>(`/v1/goals/${id}`, { method: "PATCH", body: JSON.stringify(fields) }, { row: { kind: "goal", id }, changes: [{ kinds: ["needs"], goal: id }] }),
+    send<Goal>(`/v1/goals/${id}`, { method: "PATCH", body: JSON.stringify(fields) }, { changes: [{ kinds: ["goal", "needs"], goal: id }] }),
   // Raise the budget of a goal over it or stopped by it: by addUsd, or by an amount the planner works out.
   resumeBudget: (id: string, toUsd?: number) =>
     send<BudgetResume>(`/v1/goals/${id}/resume-budget`, {
@@ -527,7 +527,7 @@ export const goalsApi = {
   dismissPlanGap: (id: string, version: number, gap: string) =>
     send<GoalPlan>(`/v1/goals/${id}/plan/gaps/dismiss`, { method: "POST", body: JSON.stringify({ version, gap }) }, { changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
   dismissPlanFinding: (id: string, finding: string) => send<GoalPlan>(`/v1/goals/${id}/plan/review/findings/${encodeURIComponent(finding)}/dismiss`, { method: "POST" }, { changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
-  setPlanReview: (id: string, on: boolean) => send<Goal>(`/v1/goals/${id}/plan/review-setting`, { method: "PUT", body: JSON.stringify({ on }) }, { row: { kind: "goal", id }, changes: [{ kinds: ["plan"], goal: id }] }),
+  setPlanReview: (id: string, on: boolean) => send<Goal>(`/v1/goals/${id}/plan/review-setting`, { method: "PUT", body: JSON.stringify({ on }) }, { changes: [{ kinds: ["goal", "plan"], goal: id }] }),
   planVersions: (id: string) => read<{ versions: PlanVersion[] }>(`/v1/goals/${id}/plan/versions`, { on: ["plan"], goal: id }),
   // The specification a goal was planned from: its name and text.
   // A repo's Markdown and text files, the likeliest specifications first. complete: false when there are more.
