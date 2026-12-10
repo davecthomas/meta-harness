@@ -7,6 +7,7 @@ import { ConfirmButton } from "../../components/ConfirmButton";
 import { api } from "../../api";
 import type { UnstickPlan, UnstickResult } from "./api";
 import { notMoved } from "../../client";
+import { notMovedSend } from "../../action";
 
 const many = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : more}`;
 
@@ -37,7 +38,7 @@ export function UnstickGoal({ goalId, watch, onChanged }: {
   const task = (id: string, name: string) => <Anchor component={Link} to={`/tasks/${id}`} size="sm">{name}</Anchor>;
 
   async function go() {
-    const did = await api.unstick(goalId);
+    const did = await notMovedSend(api.unstick(goalId));
     setResult(did);
     onChanged?.();
   }

@@ -11,6 +11,7 @@ import type { LeftOut } from "./api";
 import { goalChanged, useGoalChanged } from "./goalSync";
 import { NeedButton } from "./needActions";
 import { notMoved } from "../../client";
+import { notMovedSend } from "../../action";
 
 // A planner's reason as a sentence of its own.
 const sentence = (text: string): string => {
@@ -23,7 +24,7 @@ function Item({ goalId, issue, onChanged }: { goalId: string; issue: IssueProgre
   const [error, setError] = useState<string | null>(null);
   const name = issue.title || refLabel(issue.ref);
   const retry = async () => {
-    await api.retrySetAside(goalId, issue.ref);
+    await notMovedSend(api.retrySetAside(goalId, issue.ref));
     void reloadNeeds();
     goalChanged(goalId);
     onChanged();

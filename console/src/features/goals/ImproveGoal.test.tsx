@@ -8,6 +8,7 @@ import { theme } from "../../theme";
 import { NewGoal } from "./NewGoal";
 import { ImproveGoal } from "./ImproveGoal";
 import { api } from "../../api";
+import { notMovedSend } from "../../action";
 
 function respond(body: unknown, status = 200) {
   return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
@@ -122,7 +123,7 @@ test("on a goal's page the new description is saved at once, and a refusal says 
         statement="Fix the save bugs"
         context={{ goal_id: "g-1" }}
         onAccept={async (statement) => {
-          const goal = await api.acceptEnrichment("g-1", statement);
+          const goal = await notMovedSend(api.acceptEnrichment("g-1", statement));
           saved.push(goal.statement);
         }}
       />

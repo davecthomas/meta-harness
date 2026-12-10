@@ -3,10 +3,9 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Button, Group, List, Stack, Text } from "@mantine/core";
 import { Link, useNavigate } from "react-router-dom";
 import { IconCheck, IconGitMerge, IconPlayerPlay, IconRefresh } from "@tabler/icons-react";
-import { api, type IssueProgress } from "../../api";
+import { api, type IssueProgress, type Task } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { errorText } from "../../components/ReadFailed";
-import { ErrorAlert } from "../../components/ui";
 import { githubApi } from "../github/api";
 import { tasksApi } from "../tasks/api";
 import { retryLimit } from "../tasks/Remedies";
@@ -17,7 +16,9 @@ import { HeldActions } from "./sizing";
 import { ActionButton } from "../../components/ActionButton";
 import { goalChanged } from "./goalSync";
 import { reloadNeeds } from "../overview/needsYou";
-import { notMoved } from "../../client";
+import { notMoved, type Send } from "../../client";
+import type { Run } from "../../action";
+import { useData } from "../../data";
 
 // The buttons for a need about a task or an issue, from the action the need carries (planner/actions.py decides
 // it from the records): a review no fix settled is merged as is or sent back for another fix right here, a
@@ -27,48 +28,23 @@ const findings = (taskId: string) => `/tasks/${taskId}?tab=reviews`;
 
 // A GitHub connection missing a permission Muxxy asks for: the button opens GitHub's approval page.
 export function GrantGitHub() {
-  const [error, setError] = useState<Error | null>(null);
-  const go = async () => {
-    try {
-      const { url } = await githubApi.githubConnect();
-      setError(null);
-      window.location.assign(url);
-    } catch (err) {
-      setError(err instanceof Error ? err : new Error(String(err)));
-    }
+  const go = async (run: Run) => {
+    const { url } = await run(githubApi.githubConnect());
+    window.location.assign(url);
   };
-  return (
-    <Group gap="xs" wrap="wrap">
-      <ActionButton size="xs" color="teal" doing="Opening GitHub…" leftSection={<IconCheck size={14} />} run={go}>Give the permission</ActionButton>
-      <ErrorAlert error={error} />
-    </Group>
-  );
+  return <ActionButton size="xs" color="teal" doing="Opening GitHub…" leftSection={<IconCheck size={14} />} run={go}>Give the permission</ActionButton>;
 }
 
 export function TaskNeedAction({ taskId, action, onDone }: { taskId: string; action: NeedAction | ""; onDone: () => void }) {
   // The task is read only for the spend limit a retry starts from. Which buttons show is the need's action.
-  const [limit, setLimit] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    // An answer that comes after the button is gone, or for another task, is dropped.
-    let stale = false;
-    notMoved(tasksApi.task(taskId)).then((found) => !stale && setLimit(found.max_usd ?? null), () => !stale && setLimit(null));
-    return () => {
-      stale = true;
-    };
-  }, [taskId]);
+  const limit = useData(tasksApi.task(taskId)).data?.max_usd ?? null;
   const open = <Button size="xs" variant="default" component={Link} to={`/tasks/${taskId}`}>Open the task</Button>;
-  const run = (act: () => Promise<unknown>) => async () => {
-    try {
-      await act();
-      setError(null);
-      onDone();
-      // The need is settled. Its button stays busy until every page that lists the needs has read them again,
-      // so the press is answered from the click until the need is gone.
-      await reloadNeeds();
-    } catch (err) {
-      setError(errorText(err));
-    }
+  // The answer is the task's new row, shown at once in every list. The need is settled: the button stays busy
+  // until every page that lists the needs has read them again, so the press is answered until the need is gone.
+  const settle = (described: () => Send<Task>) => async (run: Run) => {
+    await run(described());
+    onDone();
+    await reloadNeeds();
   };
   const merge = (label: string) => (
     <ConfirmButton
@@ -79,11 +55,11 @@ export function TaskNeedAction({ taskId, action, onDone }: { taskId: string; act
       says="The pull request merges once its checks pass. You cannot undo a merge to main from here."
       confirm="Merge"
       leftSection={<IconGitMerge size={14} />}
-      onConfirm={run(() => tasksApi.mergeTask(taskId))}
+      onConfirm={settle(() => tasksApi.mergeTask(taskId))}
     />
   );
   const retry = (label: string) => (
-    <ActionButton size="xs" variant="default" doing="Retrying…" leftSection={<IconRefresh size={14} />} run={run(() => tasksApi.retryTask(taskId, retryLimit({ max_usd: limit }, false)))}>
+    <ActionButton size="xs" variant="default" doing="Retrying…" leftSection={<IconRefresh size={14} />} run={settle(() => tasksApi.retryTask(taskId, retryLimit({ max_usd: limit }, false)))}>
       {label}
     </ActionButton>
   );
@@ -110,7 +86,6 @@ export function TaskNeedAction({ taskId, action, onDone }: { taskId: string; act
   return (
     <Group gap="xs" wrap="wrap">
       {buttons}
-      {error && <Text size="xs" c="red">{error}</Text>}
     </Group>
   );
 }
@@ -118,31 +93,22 @@ export function TaskNeedAction({ taskId, action, onDone }: { taskId: string; act
 // Starts the work of a goal that only planned: the same move as the goal page's Build this plan. A refusal says why
 // beside the button.
 function BuildPlan({ goalId, onDone, label = "Build this plan", reloads = false }: { goalId: string; onDone: () => void; label?: string; reloads?: boolean }) {
-  const [error, setError] = useState<string | null>(null);
   return (
-    <Group gap="xs" wrap="wrap">
-      <ActionButton
-        size="xs"
-        color="teal"
-        doing="Starting…"
-        leftSection={<IconPlayerPlay size={14} />}
-        run={async () => {
-          try {
-            await api.goalAction(goalId, "resume");
-            setError(null);
-            goalChanged(goalId);
-            // The need is settled: every page that lists the needs reads them again.
-            if (reloads) await reloadNeeds();
-            onDone();
-          } catch (err) {
-            setError(errorText(err));
-          }
-        }}
-      >
-        {label}
-      </ActionButton>
-      {error && <Text size="xs" c="red" role="alert">{error}</Text>}
-    </Group>
+    <ActionButton
+      size="xs"
+      color="teal"
+      doing="Starting…"
+      leftSection={<IconPlayerPlay size={14} />}
+      run={async (run) => {
+        await run(api.goalAction(goalId, "resume"));
+        goalChanged(goalId);
+        // The need is settled: every page that lists the needs reads them again.
+        if (reloads) await reloadNeeds();
+        onDone();
+      }}
+    >
+      {label}
+    </ActionButton>
   );
 }
 
@@ -156,9 +122,9 @@ function FileHealthIssue({ signature, onDone }: { signature: string; onDone: () 
         size="xs"
         color="teal"
         doing="Filing…"
-        run={async () => {
+        run={async (run) => {
           try {
-            await api.fileProblem(signature);
+            await run(api.fileProblem(signature));
             setError(null);
             onDone();
           } catch (err) {
@@ -188,9 +154,9 @@ function StartHealthGoal({ signature, label, onDone }: { signature: string; labe
         size="xs"
         color="teal"
         doing="Starting…"
-        run={async () => {
+        run={async (run) => {
           try {
-            await api.fixProblem(signature);
+            await run(api.fixProblem(signature));
             setError(null);
             onDone();
           } catch (err) {
@@ -331,8 +297,8 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
             }
             confirm="Accept"
             leftSection={<IconCheck size={14} />}
-            onConfirm={async () => {
-              await api.acceptFix(goalId);
+            onConfirm={async (run) => {
+              await run(api.acceptFix(goalId));
               changed();
             }}
           />
@@ -341,8 +307,8 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
             variant="default"
             color="gray"
             doing="Dismissing…"
-            run={async () => {
-              await api.dismissFix(goalId);
+            run={async (run) => {
+              await run(api.dismissFix(goalId));
               changed();
             }}
           >
@@ -389,8 +355,8 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
               color="teal"
               leftSection={<IconRefresh size={14} />}
               doing="Rerunning…"
-              run={async () => {
-                await api.rerunBase(goalId);
+              run={async (run) => {
+                await run(api.rerunBase(goalId));
                 onDone();
               }}
             >
@@ -403,8 +369,8 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
             variant={need.rerun ? "default" : "filled"}
             leftSection={<IconCheck size={14} />}
             doing="Starting the fix…"
-            run={async () => {
-              await api.fixBase(goalId);
+            run={async (run) => {
+              await run(api.fixBase(goalId));
               onDone();
             }}
           >

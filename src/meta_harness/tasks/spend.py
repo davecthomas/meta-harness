@@ -13,8 +13,12 @@ outside the task's spend limit. The totals name that cost beside the runs', and 
 figure the cost service gives for the task.
 """
 
+from collections.abc import Callable
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
+
+from meta_harness.events import pages
 
 SPEND_EVENT_TYPES = ("attempt_finished", "run_finished", "writing_checked")
 # The kinds a run is counted under. A run that is neither a review nor a fix is one of the task's own runs.
@@ -89,3 +93,56 @@ def totals(rows: list[dict[str, Any]], writing_usd: Decimal = Decimal(0)) -> dic
         "cached_input_tokens": added("cached_input_tokens"),
         "output_tokens": added("output_tokens"),
     }
+
+
+def watching(goal: dict[str, Any]) -> bool:
+    """Whether the goal watches a label, so its budget is per month (docs/specs/watch-a-label.md, part 4)."""
+    return bool(goal.get("watch"))
+
+
+def month_start(now: datetime | None = None) -> datetime:
+    """The first moment of the calendar month, in UTC, that `now` falls in."""
+    now = (now or datetime.now(UTC)).astimezone(UTC)
+    return now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+
+def goal_costs(
+    goal_id: str,
+    goal: dict[str, Any],
+    tasks: list[dict[str, Any]],
+    read: Callable[..., dict[str, Any]],
+    now: datetime | None = None,
+) -> dict[str, Decimal]:
+    """What each task of the goal spent that its budget counts, by task id. The one sum of a goal's spend, for
+    admission, the planner's check and the run service's hold.
+
+    A goal that watches a label counts the runs that ended since the first of the month, in one read of the goal's
+    events from then on, however many tasks it has had. Any other goal counts every run of the tasks it is given.
+    read: the event client's read. tasks: the goal's tasks, as the Task API serves them.
+    """
+    costs: dict[str, Decimal] = {}
+    if watching(goal):
+        since = month_start(now).isoformat()
+        for event in pages.every(read, goal_id=goal_id, event_type="attempt_finished", since=since):
+            task_id = str(event.get("task_id") or "")
+            costs[task_id] = costs.get(task_id, Decimal(0)) + _spent(event)
+        return costs
+    for task in tasks:
+        ended = pages.every(read, task_id=task["id"], event_type="attempt_finished")
+        costs[task["id"]] = sum((_spent(event) for event in ended), Decimal(0))
+    return costs
+
+
+def goal_spent(
+    goal_id: str,
+    goal: dict[str, Any],
+    tasks: list[dict[str, Any]],
+    read: Callable[..., dict[str, Any]],
+    now: datetime | None = None,
+) -> Decimal:
+    """The goal's counted spend: the sum of goal_costs."""
+    return sum(goal_costs(goal_id, goal, tasks, read, now).values(), Decimal(0))
+
+
+def _spent(event: dict[str, Any]) -> Decimal:
+    return Decimal(str((event["payload"] or {}).get("spent_usd") or 0))

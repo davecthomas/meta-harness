@@ -1,5 +1,8 @@
 """Where a task's money went: its runs, with what each cost and did, from the events they recorded."""
 
+from datetime import UTC, datetime, timedelta, timezone
+from decimal import Decimal
+
 from meta_harness.tasks import spend
 
 
@@ -85,3 +88,66 @@ def test_the_writing_pass_is_named_beside_the_runs_and_added_in_all():
 def test_a_task_with_no_run_yet_spent_nothing():
     assert spend.runs([]) == []
     assert spend.totals([])["usd"] == "0" and spend.totals([])["by_kind"]["review"] == "0"
+
+
+class _Log:
+    """The event service's read, for attempt_finished events with a time, a task and a goal."""
+
+    def __init__(self) -> None:
+        self.events: list[dict] = []
+        self.reads: list[dict] = []
+
+    def add(self, task_id: str, usd: str, time_utc: datetime, goal_id: str = "g-1") -> None:
+        self.events.append(
+            {
+                "position": len(self.events) + 1,
+                "task_id": task_id,
+                "goal_id": goal_id,
+                "time_utc": time_utc.isoformat(),
+                "payload": {"spent_usd": usd},
+            }
+        )
+
+    def read(self, from_position=0, limit=500, **filters):
+        self.reads.append(filters)
+        found = [e for e in self.events if e["position"] > from_position]
+        if "task_id" in filters:
+            found = [e for e in found if e["task_id"] == filters["task_id"]]
+        if "goal_id" in filters:
+            found = [e for e in found if e["goal_id"] == filters["goal_id"]]
+        if "since" in filters:
+            found = [e for e in found if e["time_utc"] >= filters["since"]]
+        return {"events": found[:limit]}
+
+
+NOW = datetime(2025, 3, 15, 12, 0, tzinfo=UTC)
+
+
+def test_the_month_starts_on_the_first_in_utc():
+    assert spend.month_start(NOW) == datetime(2025, 3, 1, tzinfo=UTC)
+    late = datetime(2025, 3, 31, 23, 30, tzinfo=timezone(timedelta(hours=-5)))
+    assert spend.month_start(late) == datetime(2025, 4, 1, tzinfo=UTC), "04-01 04:30 in UTC"
+
+
+def test_a_watching_goals_spend_leaves_out_a_run_that_ended_last_month():
+    log = _Log()
+    log.add("t-1", "4.00", datetime(2025, 2, 28, 23, 59, tzinfo=UTC))
+    log.add("t-1", "1.50", datetime(2025, 3, 2, tzinfo=UTC))
+    log.add("t-2", "2.25", datetime(2025, 3, 10, tzinfo=UTC))
+    tasks = [{"id": "t-1"}, {"id": "t-2"}]
+
+    costs = spend.goal_costs("g-1", {"watch": {"repos": []}}, tasks, log.read, NOW)
+
+    assert costs == {"t-1": Decimal("1.50"), "t-2": Decimal("2.25")}
+    assert spend.goal_spent("g-1", {"watch": {"repos": []}}, tasks, log.read, NOW) == Decimal("3.75")
+    assert all("task_id" not in read for read in log.reads), "one read of the goal's events, not one for each task"
+
+
+def test_a_goal_that_does_not_watch_counts_every_run():
+    log = _Log()
+    log.add("t-1", "4.00", datetime(2025, 2, 28, tzinfo=UTC))
+    log.add("t-2", "2.25", datetime(2024, 1, 10, tzinfo=UTC))
+    tasks = [{"id": "t-1"}, {"id": "t-2"}]
+
+    for goal in ({"watch": None}, {}):
+        assert spend.goal_spent("g-1", goal, tasks, log.read, NOW) == Decimal("6.25")

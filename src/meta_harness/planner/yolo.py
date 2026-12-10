@@ -46,6 +46,7 @@ BOUNDED = ("fix_findings", "replan", "review_plan")
 KEEP_SOUND = "keep_sound"
 STOPS = {
     "raise_budget": "YOLO stopped at the budget: only you can raise it.",
+    "raise_or_stop_watching": "YOLO stopped at the month's budget: only you can raise it.",
     "fix_findings": (
         f"YOLO stopped: the planner tried {MAX_TRIES} times to fix the plan. Every part of it still has a "
         "serious problem or waits on one."

@@ -15,6 +15,7 @@ import { Said } from "../../components/Said";
 import { errorText } from "../../components/ReadFailed";
 import type { GoalAction, ReportItem, SuggestedAction, WorkAnswer, WorkReportAnswer } from "./api";
 import { notMoved } from "../../client";
+import { notMovedSend } from "../../action";
 
 const VISIT_KEY = "mh:overview:last-visit";
 // How often the open page asks for a newer report.
@@ -145,7 +146,7 @@ export function WorkReport() {
     setAsking(true);
     setAskFailed(null);
     try {
-      setAnswer(await api.overviewAsk(text, since.current));
+      setAnswer(await notMovedSend(api.overviewAsk(text, since.current)));
     } catch (err) {
       setAnswer(null);
       setAskFailed(errorMessage(err));

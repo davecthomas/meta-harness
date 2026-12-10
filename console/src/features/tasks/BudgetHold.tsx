@@ -11,6 +11,7 @@ import type { BudgetResume } from "../goals/api";
 import { useBudgetAnswer } from "./budgetAnswer";
 import { offers } from "./TaskManagerPanel";
 import { notMoved } from "../../client";
+import { notMovedSend } from "../../action";
 
 const usd = (value: string | number) => `$${Number(value).toFixed(2)}`;
 
@@ -68,7 +69,7 @@ export function BudgetHold({ task, onAnswered }: { task: Task; onAnswered: (task
     setBusy(true);
     setError(null);
     try {
-      const answered = await api.decideBudget(task.id, action, max_usd);
+      const answered = await notMovedSend(api.decideBudget(task.id, action, max_usd));
       onAnswered(answered);
       send(
         action === "end"
@@ -98,7 +99,7 @@ export function BudgetHold({ task, onAnswered }: { task: Task; onAnswered: (task
     setBusy(true);
     setError(null);
     try {
-      const answered = await api.decideBudget(task.id, "raise");
+      const answered = await notMovedSend(api.decideBudget(task.id, "raise"));
       onAnswered(answered);
       send(says, answered.updated_at);
     } catch (err) {

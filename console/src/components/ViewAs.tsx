@@ -4,6 +4,7 @@ import { IconEye } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { errorText } from "./ReadFailed";
+import { notMovedSend } from "../action";
 
 // A sysadmin can see the console as a regular user does: the admin menus and pages go, and the edge and the
 // services treat every request as a regular user's until they switch back. The edge keeps which view it is in
@@ -17,7 +18,7 @@ export const VIEW_BANNER_HEIGHT = 40;
 // Switches the view and loads the console again, so every page, menu and count is read for the new view.
 // As a regular user the page they were on may not exist, so that view opens on the Overview.
 export async function switchView(to: View): Promise<void> {
-  await api.viewAs(to);
+  await notMovedSend(api.viewAs(to));
   if (to === "user") window.location.assign("/");
   else window.location.reload();
 }

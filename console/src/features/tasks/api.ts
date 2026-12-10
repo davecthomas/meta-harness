@@ -1,4 +1,4 @@
-import { call, listed, query, read, type Read, type Rows } from "../../client";
+import { listed, query, read, type Read, type Rows, send } from "../../client";
 import { rowsAre } from "../../data";
 import type { MhEvent, Page, Task, TaskStage } from "../../api";
 import type { Served } from "../../said";
@@ -201,46 +201,46 @@ export const tasksApi = {
       every: { ms: going ? CHECKS_GOING_MS : CHECKS_ENDED_MS, why: "the checks run on GitHub, and this read is how the page follows them" },
     }),
   commentOnLines: (taskId: string, body: { path: string; line: number; start_line: number | null; body: string }) =>
-    call<{ url: string }>(`/v1/pulls/${taskId}/comments`, { method: "POST", body: JSON.stringify(body) }),
+    send<{ url: string }>(`/v1/pulls/${taskId}/comments`, { method: "POST", body: JSON.stringify(body) }, { changes: [{ kinds: ["task"], task: taskId }] }),
   messageTask: (id: string, text: string, when: "next_turn" | "after_stop" | "stop" | "choose") =>
-    call<{ message_id: number }>(`/v1/tasks/${id}/messages`, { method: "POST", body: JSON.stringify({ text, when }) }),
+    send<{ message_id: number }>(`/v1/tasks/${id}/messages`, { method: "POST", body: JSON.stringify({ text, when }) }, { changes: [{ kinds: ["task"], task: id }] }),
   // Muxxy's answer to a question about a task, from the task's record, between its runs.
   askTask: (id: string, question: string) =>
-    call<{ question: string; answer: string; in_record: boolean }>(`/v1/tasks/${id}/questions`, { method: "POST", body: JSON.stringify({ question }) }),
-  setAttempts: (id: string, count: number) => call<Task>(`/v1/tasks/${id}/attempts`, { method: "POST", body: JSON.stringify({ count }) }),
+    send<{ question: string; answer: string; in_record: boolean }>(`/v1/tasks/${id}/questions`, { method: "POST", body: JSON.stringify({ question }) }, { changes: [{ kinds: ["task"], task: id }] }),
+  setAttempts: (id: string, count: number) => send<Task>(`/v1/tasks/${id}/attempts`, { method: "POST", body: JSON.stringify({ count }) }, { row: { kind: "task", id }, changes: [{ kinds: ["needs"] }] }),
   attempts: (taskId: string) => read<AttemptsCompare>(`/v1/pulls/${taskId}/attempts`, { on: ["task"], task: taskId }),
   // An operator's word on a review its task holds for them: dismiss a finding with why, or go on to the fix now.
   dismissFinding: (id: string, round: number, finding: number, reason: string) =>
-    call<Task>(`/v1/tasks/${id}/reviews/${round}/findings/${finding}/dismiss`, { method: "POST", body: JSON.stringify({ reason }) }),
+    send<Task>(`/v1/tasks/${id}/reviews/${round}/findings/${finding}/dismiss`, { method: "POST", body: JSON.stringify({ reason }) }, { row: { kind: "task", id }, changes: [{ kinds: ["needs"] }] }),
   // An operator's own review: take the round over, give it back, or give the verdict it waits for.
-  claimReview: (id: string) => call<Task>(`/v1/tasks/${id}/review/claim`, { method: "POST" }),
-  releaseReview: (id: string) => call<Task>(`/v1/tasks/${id}/review/release`, { method: "POST" }),
+  claimReview: (id: string) => send<Task>(`/v1/tasks/${id}/review/claim`, { method: "POST" }, { row: { kind: "task", id }, changes: [{ kinds: ["needs"] }] }),
+  releaseReview: (id: string) => send<Task>(`/v1/tasks/${id}/review/release`, { method: "POST" }, { row: { kind: "task", id }, changes: [{ kinds: ["needs"] }] }),
   reviewVerdict: (id: string, body: { verdict: "clean" | "changes"; keep: number[]; findings: { body: string; path?: string; line?: number }[] }) =>
-    call<Task>(`/v1/tasks/${id}/review/verdict`, { method: "POST", body: JSON.stringify(body) }),
-  proceedReview: (id: string, round: number) => call<Task>(`/v1/tasks/${id}/reviews/${round}/proceed`, { method: "POST" }),
+    send<Task>(`/v1/tasks/${id}/review/verdict`, { method: "POST", body: JSON.stringify(body) }, { row: { kind: "task", id }, changes: [{ kinds: ["needs"] }] }),
+  proceedReview: (id: string, round: number) => send<Task>(`/v1/tasks/${id}/reviews/${round}/proceed`, { method: "POST" }, { row: { kind: "task", id }, changes: [{ kinds: ["needs"] }] }),
   // Where the task's money went: its runs, with their turns, tokens and cost.
   taskSpend: (id: string) => read<TaskSpend>(`/v1/tasks/${id}/spend`, { on: ["task", "spend"], task: id }),
-  clearTask: (id: string) => call<Task>(`/v1/tasks/${id}/clear`, { method: "POST" }),
+  clearTask: (id: string) => send<Task>(`/v1/tasks/${id}/clear`, { method: "POST" }, { row: { kind: "task", id }, changes: [{ kinds: ["needs"] }] }),
   // Sends an ended task back to the queue, with a spend limit for the retry's runs.
   // stronger: its next runs on the complex tier, a stronger model.
   retryTask: (id: string, max_usd: number, stronger = false) =>
-    call<Task>(`/v1/tasks/${id}/retry`, { method: "POST", body: JSON.stringify(stronger ? { max_usd, complexity: "high" } : { max_usd }) }),
+    send<Task>(`/v1/tasks/${id}/retry`, { method: "POST", body: JSON.stringify(stronger ? { max_usd, complexity: "high" } : { max_usd }) }, { row: { kind: "task", id }, changes: [{ kinds: ["needs"] }] }),
   // Starts a task with a pull request over: the pull request is closed and the task runs fresh from the base.
   restartTask: (id: string, max_usd: number) =>
-    call<Task>(`/v1/tasks/${id}/restart`, { method: "POST", body: JSON.stringify({ max_usd }) }),
+    send<Task>(`/v1/tasks/${id}/restart`, { method: "POST", body: JSON.stringify({ max_usd }) }, { row: { kind: "task", id }, changes: [{ kinds: ["needs"] }] }),
   // Closes and reopens the task's pull request, so the code host starts its checks again from nothing.
-  restartChecks: (id: string) => call<Task>(`/v1/tasks/${id}/restart-checks`, { method: "POST" }),
+  restartChecks: (id: string) => send<{ task_id: string; restarted: boolean }>(`/v1/tasks/${id}/restart-checks`, { method: "POST" }, { changes: [{ kinds: ["task"], task: id }, { kinds: ["needs"] }] }),
   // Asks for the task's pull request to be merged through the merge queue.
-  mergeTask: (id: string) => call<Task>(`/v1/tasks/${id}/merge`, { method: "POST" }),
+  mergeTask: (id: string) => send<Task>(`/v1/tasks/${id}/merge`, { method: "POST" }, { row: { kind: "task", id }, changes: [{ kinds: ["needs"] }] }),
   // An operator's answer to a task held for budget: raise (with a new limit, or none to look again) or end.
   // The change to the repo's workflow files a task's push waits with, and the approval of exactly that change.
   workflowChange: (id: string) => read<WorkflowChange>(`/v1/tasks/${id}/workflow-change`, { on: ["task"], task: id }),
   approveWorkflowChange: (id: string, digest: string) =>
-    call<Task>(`/v1/tasks/${id}/workflow-change/approve`, { method: "POST", body: JSON.stringify({ digest }) }),
+    send<Task>(`/v1/tasks/${id}/workflow-change/approve`, { method: "POST", body: JSON.stringify({ digest }) }, { row: { kind: "task", id }, changes: [{ kinds: ["needs"] }] }),
   decideBudget: (id: string, action: "raise" | "end", max_usd?: number) =>
-    call<Task>(`/v1/tasks/${id}/budget`, { method: "POST", body: JSON.stringify({ action, ...(max_usd ? { max_usd } : {}) }) }),
+    send<Task>(`/v1/tasks/${id}/budget`, { method: "POST", body: JSON.stringify({ action, ...(max_usd ? { max_usd } : {}) }) }, { row: { kind: "task", id }, changes: [{ kinds: ["needs", "spend"] }] }),
   cancelTask: (id: string) =>
-    call<Task>(`/v1/tasks/${id}/cancel`, { method: "POST", body: JSON.stringify({ reason: "canceled from the console" }) }),
+    send<Task>(`/v1/tasks/${id}/cancel`, { method: "POST", body: JSON.stringify({ reason: "canceled from the console" }) }, { row: { kind: "task", id }, changes: [{ kinds: ["needs"] }] }),
 };
 
 rowsAre("task", tasksApi.task);

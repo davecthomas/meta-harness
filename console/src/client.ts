@@ -31,9 +31,14 @@ export function conflicted(err: unknown): err is ApiError {
   return err instanceof ApiError && err.status === 409;
 }
 
+// A refusal: the service answered no, so nothing changed. A timeout and a server's failure may come after the
+// work was done.
+export function refused(err: unknown): boolean {
+  return err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408;
+}
+
 export function afterFailedChange(err: unknown): string {
-  const refused = err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408;
-  return refused
+  return refused(err)
     ? "Nothing changed."
     : "No answer came back, so Muxxy may have made the change anyway. Reload the page to check before you try again.";
 }
@@ -63,7 +68,7 @@ function waitBefore(attempt: number, response?: Response): number {
 
 // A transient failure is tried again with backoff before the page hears of it. A read is repeated after any of
 // them; a change only when the edge marks it as never sent. Every retry is logged to the browser's console.
-async function send(path: string, init: RequestInit): Promise<Response> {
+async function exchange(path: string, init: RequestInit): Promise<Response> {
   const method = (init.method ?? "GET").toUpperCase();
   const reads = method === "GET" || method === "HEAD";
   for (let attempt = 1; ; attempt++) {
@@ -91,7 +96,7 @@ async function send(path: string, init: RequestInit): Promise<Response> {
 }
 
 export async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await send(path, {
+  const response = await exchange(path, {
     ...init,
     headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
   });
@@ -117,6 +122,13 @@ export async function call<T>(path: string, init?: RequestInit): Promise<T> {
 // tests/events/test_changes.py fails this list when the two differ.
 export const KINDS = ["task", "issue", "goal", "plan", "needs", "spend", "report", "repo", "account", "config", "outside", "users", "health"] as const;
 export type Kind = (typeof KINDS)[number];
+
+// Something changed: its kinds, and the task and the goal it names when it names one.
+export interface Change {
+  kinds: readonly Kind[];
+  task?: string | null;
+  goal?: string | null;
+}
 
 // What a task or a goal is on every page: one row, held once (data.ts).
 export type RowKind = "task" | "goal";
@@ -180,8 +192,38 @@ export function run<T>(described: Read<T>): Promise<T> {
   return call<unknown>(described.path).then((answer) => (described.shape ? described.shape(answer) : (answer as T)));
 }
 
-// A call site not yet moved to the store runs its read here, and gets the promise it had before. The files that
-// call this are listed in data.test.tsx, and the list only shrinks.
+// What a send's answer means (data.ts `sent`).
+export interface SendAbout {
+  // The answer is this task's or goal's whole row as it now stands, as the row's own read answers it: every page
+  // shows it at once. A send that makes the row names no id: the answer holds it. A route that answers less than
+  // the whole row names the row in `changes` instead, so it is read again.
+  row?: { kind: RowKind; id?: string };
+  // The send deleted this row.
+  gone?: { kind: RowKind; id: string };
+  // What else the send changes: read again at the answer.
+  changes?: readonly Change[];
+}
+
+// A send, described once where its path is: what it sends and what its answer means. Like a read, it is no
+// promise: `useAction` runs it (action.ts).
+export interface Send<T> {
+  readonly path: string;
+  readonly init: RequestInit;
+  readonly about: SendAbout;
+  readonly shape?: (answer: any) => T;
+}
+
+export function send<T>(path: string, init: RequestInit, about: SendAbout = {}, shape?: (answer: any) => T): Send<T> {
+  return { path, init, about, shape };
+}
+
+// Runs a described send, for useAction and nothing else.
+export function transmit<T>(described: Send<T>): Promise<T> {
+  return call<unknown>(described.path, described.init).then((answer) => (described.shape ? described.shape(answer) : (answer as T)));
+}
+
+// A call site not yet moved onto the store runs its read here, and gets the promise it had before. The files
+// that call this are listed in data.test.tsx, and the list only shrinks.
 export function notMoved<T>(described: Read<T>): Promise<T> {
   return run(described);
 }

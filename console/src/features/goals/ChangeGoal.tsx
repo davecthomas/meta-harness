@@ -8,6 +8,7 @@ import { errorText } from "../../components/ReadFailed";
 import { reloadNeeds } from "../overview/needsYou";
 import { speaking } from "../speech/SpeakButton";
 import { notMoved } from "../../client";
+import { notMovedSend } from "../../action";
 
 // The most a described change may hold, as the planner takes it (planner/goal_changes.py MAX_TEXT).
 const MAX_TEXT = 4000;
@@ -42,7 +43,7 @@ export function ChangeGoal({ goalId, onAddIssues, onSaved }: { goalId: string; o
     setBusy(true);
     setError(null);
     try {
-      const saved = await api.changeGoal(goalId, text.trim());
+      const saved = await notMovedSend(api.changeGoal(goalId, text.trim()));
       setOpened(false);
       setText("");
       onSaved(saved);

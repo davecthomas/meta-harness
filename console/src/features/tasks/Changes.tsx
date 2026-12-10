@@ -5,6 +5,7 @@ import { notifications } from "@mantine/notifications";
 import { api, type PullDiff } from "../../api";
 import { ErrorAlert } from "../../components/ui";
 import { notMoved } from "../../client";
+import { notMovedSend } from "../../action";
 
 // One line of a file's patch, with its line numbers on the old and new side.
 export interface PatchLine {
@@ -82,7 +83,7 @@ export function Changes({ taskId }: { taskId: string }) {
     if (!range || !file) return;
     setPosting(true);
     try {
-      await api.commentOnLines(taskId, { path: file.path, line: range[1], start_line: range[0] < range[1] ? range[0] : null, body: comment });
+      await notMovedSend(api.commentOnLines(taskId, { path: file.path, line: range[1], start_line: range[0] < range[1] ? range[0] : null, body: comment }));
       notifications.show({ color: "teal", title: "Comment posted", message: `${file.path}:${range[0]}${range[1] > range[0] ? `-${range[1]}` : ""}` });
       setRange(null);
       setComment("");

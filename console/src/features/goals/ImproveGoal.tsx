@@ -7,6 +7,7 @@ import { IconSparkles } from "@tabler/icons-react";
 import { api } from "../../api";
 import type { EnrichRequest, GoalProposal } from "./api";
 import { SubTitle } from "../../components/ui";
+import { notMovedSend } from "../../action";
 
 function message(err: unknown): string {
   return errorText(err);
@@ -48,7 +49,7 @@ export function ImproveGoal({
     const original = (await settle?.()) ?? statement;
     let made: GoalProposal;
     try {
-      made = await api.enrichGoal({ ...context, statement: original.trim() });
+      made = await notMovedSend(api.enrichGoal({ ...context, statement: original.trim() }));
     } catch (err) {
       setError(`${message(err)} The description is kept as you typed it, and the goal can still be saved. Try again later.`);
       setAsking(false);

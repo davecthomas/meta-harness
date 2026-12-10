@@ -4,6 +4,7 @@ import { Anchor, Text } from "@mantine/core";
 import { api } from "../../api";
 import { errorText } from "../../components/ReadFailed";
 import type { GoalSpec } from "./SpecField";
+import { notMovedSend } from "../../action";
 
 
 // What a specification is called on the form: a file's name, or an issue's ref.
@@ -53,13 +54,13 @@ export function useSpecDraft({ spec, repos, tracker, trackerSettings, title, sta
     let stale = false;
     setWriting(true);
     const form = now.current;
-    api
+    notMovedSend(api
       .draftFromSpec({
         spec,
         repos: form.repos,
         ...(form.tracker ? { tracker: form.tracker } : {}),
         ...(Object.keys(form.trackerSettings).length ? { tracker_settings: form.trackerSettings } : {}),
-      })
+      }))
       .then(
         (found) => {
           if (stale) return;

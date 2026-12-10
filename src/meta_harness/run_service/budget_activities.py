@@ -22,6 +22,7 @@ from temporalio.exceptions import ApplicationError
 
 from meta_harness.run_service import goal_grants
 from meta_harness.run_service.task_activities import _spend_limit, _task_api_error, _tasks
+from meta_harness.tasks import spend as task_spend
 from meta_harness.tasks.client import TaskApiError
 from meta_harness import clients
 
@@ -77,8 +78,6 @@ def _goal_budget(goal_id: str, task_id: str = "", runs: int = 0, run_usd: Decima
     no task_id nothing is written: the budget is only read. With runs, the task asks for that many parallel runs
     of run_usd each instead: as many as fit in what the goal has left are written down as granted, as one grant,
     and the budget says how many (fit)."""
-    from meta_harness.events import pages
-
     goal = clients.planner().get(goal_id)
     # No blocking line: the goal only warns at its budget, or the budget policy only tracks spend.
     if goal.get("max_usd") is None or ("budget_block_at" in goal and goal["budget_block_at"] is None):
@@ -88,10 +87,7 @@ def _goal_budget(goal_id: str, task_id: str = "", runs: int = 0, run_usd: Decima
     def read() -> tuple[GoalBudget, set[str]]:
         """The budget with nothing granted to others yet, and the goal's running tasks."""
         tasks = _tasks().list(None, goal_id, None)
-        spent = Decimal(0)
-        for task in tasks:
-            ended = pages.every(events.read, task_id=task["id"], event_type="attempt_finished")
-            spent += sum((Decimal(e["payload"]["spent_usd"]) for e in ended), Decimal(0))
+        spent = task_spend.goal_spent(goal_id, goal, tasks, events.read)
         running = {task["id"] for task in tasks if task["status"] == "running"}
         mine = next((task for task in tasks if task["id"] == task_id), None)
         budget = GoalBudget(

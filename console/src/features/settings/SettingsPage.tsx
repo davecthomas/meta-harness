@@ -11,6 +11,7 @@ import { AutonomyPicker, autonomyOf, mergesItself } from "../goals/autonomy";
 import { errorText } from "../../components/ReadFailed";
 import { ErrorAlert, Facts, PageHeader, usePageTitle } from "../../components/ui";
 import { notMoved } from "../../client";
+import { notMovedSend } from "../../action";
 
 const APPEARANCES = [
   { value: "light", label: "Light" },
@@ -75,7 +76,7 @@ export function SettingsPage() {
         // From the settings as they are now, not as this page loaded them: a page left open saved its old copy
         // over a choice made since, and a user's YOLO went back to Standard (2026-11-29).
         const now = await notMoved(api.settings());
-        const stored = await api.saveSettings(change(now));
+        const stored = await notMovedSend(api.saveSettings(change(now)));
         latest.current = stored;
         setSettings(stored);
         // What Muxxy says on every page follows the voice just saved, without a reload.

@@ -59,6 +59,7 @@ import { sayEach } from "./sayEach";
 import { DescriptionIssues, useDescriptionKeys, type TakenKeys } from "./DescriptionKeys";
 import { keysInText, withoutKeys } from "./findIssues";
 import { notMoved } from "../../client";
+import { notMovedSend } from "../../action";
 
 // A new goal, one decision at a time (docs/technical-design.md): where the work comes from, where it
 // is, what the goal is made of, and how it runs. Each panel opens once the one before is answered, and folds to
@@ -415,14 +416,14 @@ export function NewGoal() {
     let stale = false;
     setDrafting(true);
     const wait = setTimeout(() => {
-      api
+      notMovedSend(api
         .draftGoal({
           labels: label.trim() ? [label.trim()] : [],
           repos: chosen,
           refs: label.trim() ? [] : refs,
           ...(tracker ? { tracker } : {}),
           ...(Object.keys(trackerSettings).length ? { tracker_settings: trackerSettings } : {}),
-        })
+        }))
         .then(
           (drafted) => {
             if (stale || own.current.statement) return;
@@ -454,14 +455,14 @@ export function NewGoal() {
     const stale = () => asked !== keyDrafts.current;
     setDraftError(null);
     setDrafting(true);
-    api
+    notMovedSend(api
       .draftGoal({
         labels: [],
         repos: chosen,
         refs: from,
         ...(tracker ? { tracker } : {}),
         ...(Object.keys(trackerSettings).length ? { tracker_settings: trackerSettings } : {}),
-      })
+      }))
       .then(
         (drafted) => {
           if (stale() || own.current.statement) return;
@@ -500,7 +501,7 @@ export function NewGoal() {
     const words = withoutKeys(statement, keysInText(statement));
     if (source === "describe" && !titleOwn && words.trim() && draftedFor.current !== statement) {
       setTitling(true);
-      api.goalTitle(words).then(
+      notMovedSend(api.goalTitle(words)).then(
         (t) => !titleOwn && setTitle(t.title),
         () => undefined,
       ).finally(() => setTitling(false));
@@ -550,7 +551,7 @@ export function NewGoal() {
   useEffect(() => {
     if (!askedFor) return setPermission([]);
     let stale = false;
-    api.newGoalNeeds({ labels: label.trim() ? [label.trim()] : [], repos: chosen, refs, ...(tracker ? { tracker } : {}), tracker_settings: trackerSettings }).then(
+    notMovedSend(api.newGoalNeeds({ labels: label.trim() ? [label.trim()] : [], repos: chosen, refs, ...(tracker ? { tracker } : {}), tracker_settings: trackerSettings })).then(
       (found) => !stale && setPermission(found),
       () => !stale && setPermission([]),
     );
@@ -574,7 +575,7 @@ export function NewGoal() {
     }
     setSaving(started);
     try {
-      const goal = await api.createGoal({
+      const goal = await notMovedSend(api.createGoal({
         ...(title.trim() ? { title: title.trim() } : {}),
         statement,
         repos: chosen,
@@ -596,7 +597,7 @@ export function NewGoal() {
         ...(source === "spec" && spec ? { spec } : {}),
         // Where its issues come from: issues that exist, which its plan decides on, or its plan's own.
         modality: source === "issues" && !untracked ? "fix" : "feature",
-      });
+      }));
       // What happened to an issue another goal had, said once the goal page opens.
       sayEach(goal.said);
       if (started && waits) sayEach([startsWhen(startAfter.map((id) => startNames[id] ?? id))]);
@@ -612,7 +613,7 @@ export function NewGoal() {
         // Applied to the settings as they are now, so nothing else this form did not choose is put back.
         void notMoved(api
           .settings())
-          .then((now) => api.saveSettings({ ...now, planner: { ...now.planner, autonomy, plan_review: reviews, auto_merge: mergesItself(autonomy), repos: chosen.length ? chosen : now.planner.repos, tracker_settings: { ...(now.planner.tracker_settings ?? {}), ...(sameProject ? {} : { [tracker]: { ...((now.planner.tracker_settings ?? {})[tracker] ?? {}), project } }) } } }))
+          .then((now) => notMovedSend(api.saveSettings({ ...now, planner: { ...now.planner, autonomy, plan_review: reviews, auto_merge: mergesItself(autonomy), repos: chosen.length ? chosen : now.planner.repos, tracker_settings: { ...(now.planner.tracker_settings ?? {}), ...(sameProject ? {} : { [tracker]: { ...((now.planner.tracker_settings ?? {})[tracker] ?? {}), project } }) } } })))
           .then((s) => (saved.current = s), () => undefined);
       }
       return goal.id;

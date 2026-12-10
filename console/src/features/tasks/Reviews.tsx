@@ -7,6 +7,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { api, type ReviewRound, type Task } from "../../api";
 import { Empty, when } from "../../components/ui";
 import { CandidateName, OutcomeBadge, VerdictBadge } from "./words";
+import { notMovedSend } from "../../action";
 
 function repoOf(prUrl: string | null): string | null {
   const m = /github\.com\/([^/]+\/[^/]+)\/pull\//.exec(prUrl ?? "");
@@ -75,7 +76,7 @@ export function Reviews({ task, rounds, onAnswered }: { task: Task; rounds: Revi
             <Text size="sm"><Said served={task.said} raw={task.status_reason} inline /></Text>
             <Text size="sm">Dismiss any wrong finding and say why. The fix run handles the rest; if none are left, the round counts as clean.</Text>
             <Group gap="sm">
-              <Button size="xs" loading={busy} onClick={() => void answer(() => api.proceedReview(task.id, held))}>Send to fix now</Button>
+              <Button size="xs" loading={busy} onClick={() => void answer(() => notMovedSend(api.proceedReview(task.id, held)))}>Send to fix now</Button>
               {error && <Text size="sm" c="red">{error}</Text>}
             </Group>
           </Stack>
@@ -166,7 +167,7 @@ export function Reviews({ task, rounds, onAnswered }: { task: Task; rounds: Revi
               color="orange"
               loading={busy}
               disabled={!reason.trim()}
-              onClick={() => dismissing && void answer(() => api.dismissFinding(task.id, dismissing.round, dismissing.n, reason.trim()))}
+              onClick={() => dismissing && void answer(() => notMovedSend(api.dismissFinding(task.id, dismissing.round, dismissing.n, reason.trim())))}
             >
               Dismiss the finding
             </Button>

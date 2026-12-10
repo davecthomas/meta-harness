@@ -1512,6 +1512,16 @@ don't count. The task policy's `max_goal_usd` caps the budget plus overage: $100
 - With no `max_usd`, a goal has no total cap. Each task still stops at its own limit.
 - At the line, no more tasks start, and the next check makes the goal `budget_exhausted`. It becomes `active` once a
   check finds its line is above its spend.
+- **One sum.** A goal's counted spend comes from `goal_spent` in `tasks/spend.py`. Admission, the planner's check
+  (`budget_api.figures`) and the run service's hold (`budget_activities._goal_budget`) all read it. It adds the goal's
+  `attempt_finished` events. A goal that watches a label (`watch` is set) counts only the runs that ended since
+  the first of the calendar month in UTC, from one events read of the goal since then. Every other goal counts all
+  its runs.
+- **A watching goal's budget is per month.** `max_usd`, the overage and `max_goal_usd` apply to the month, and the
+  goal's budget read says `budget_period: "month"` so the console can label it. At the line the goal becomes
+  `budget_exhausted` as any goal does: nothing starts, issues still join and wait. Needs you offers
+  `raise_or_stop_watching`, "Raise the budget or stop watching". The first check of the next month finds the line
+  above the spend and makes the goal `active`.
 - Before each run, running tasks share what is left, so they can't spend the same money. If a task's share is too
   small, it waits for an operator. [Spend](#spend) gives the exceptions.
 
@@ -2964,7 +2974,14 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
   hour; one that keeps failing waits longer each time. A stream that opens reads everything shown once. A list
   on its first read, and the lists holding a row whose own read failed, are read again whole. Pages not yet moved run their reads through `notMoved` and hear the old signals
   (`goals/goalSync.ts`), which the stream still sends for the work's kinds; `data.test.tsx` lists both, and the
-  lists only shrink. Each event type declares in code what it changes of what a page shows, as kinds (`events/types.py` `CHANGES`,
+  lists only shrink. A send is described the same way, with `send(path, init, about)`: whether its answer is a
+  task's or a goal's row, which row it deleted, and what else it changes. Only `useAction` (`action.ts`) runs
+  one, and `ActionButton`, `ConfirmButton`, `ActionMenu` and `InlineField` are built on it. The control is busy
+  from the press until the answer is shown and the reads the send named have landed; the answer's row goes into
+  every list at once, with no read. A refusal shows beside the control with the service's reason and that
+  nothing changed. A send that got no answer reads again all it would change, then says to check the page
+  before trying again. Pages not yet moved run their sends through `notMovedSend`, which shows the answer the
+  same way, and `data.test.tsx` lists them. Each event type declares in code what it changes of what a page shows, as kinds (`events/types.py` `CHANGES`,
   the kinds in `CHANGED`): a task, an issue, a goal, the plan, the needs, spend, a report, a repo, an account, the
   configuration, an outside system, the users, System health, or nothing. A type names a kind when a route a page
   reads answers differently once the event is recorded. `GET /v1/events/tail?shown=true` sends only the events
