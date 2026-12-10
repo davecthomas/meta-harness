@@ -1101,8 +1101,7 @@ def dismiss(
         problem = _row(conn, signature)
         if not dismissable(problem):
             raise Refused(
-                f"the problem is {problem['state']}, and only a suggested, filed or fixing one, a fix that waits on "
-                f"its deploy or came back, or a setup or outage problem is dismissed. "
+                f"the problem is {problem['state']}, and a problem in that state is not dismissed. "
                 "Read the Muxxy Health page again for its state"
             )
         conn.execute(

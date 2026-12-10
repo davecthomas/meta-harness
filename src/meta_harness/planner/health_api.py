@@ -259,8 +259,9 @@ def register(
 
     @app.post("/v1/sysadmin/health/{signature}/dismiss", dependencies=[Depends(auth.admin_only)])
     def dismiss(signature: str, body: Dismissal, who: str = Depends(operator)) -> dict:
-        """Dismisses the problem for the time picked, with the sysadmin's reason. It comes back as suggested
-        when that time ends, or when it reaches high after a dismissal that was not for good."""
+        """Dismisses the problem for the time picked, with the sysadmin's reason. It comes back when that time
+        ends, or when it reaches high after a dismissal that was not for good. A press on a cause's card
+        dismisses every problem on it."""
         with app.state.pool.connection() as conn:
             try:
                 # A cause's card is dismissed whole: every line that logged the cause, or none of them.
@@ -273,7 +274,8 @@ def register(
 
     @app.post("/v1/sysadmin/health/{signature}/undismiss", dependencies=[Depends(auth.admin_only)])
     def undismiss(signature: str, who: str = Depends(operator)) -> dict:
-        """Undoes the problem's dismissal: it is seen again, and suggested at once when it is a defect."""
+        """Undoes the problem's dismissal: it is seen again, and suggested at once when it is a defect. A press on
+        a cause's card undoes it for every problem on it."""
         lines, suggestions, _ = _settings()
         with app.state.pool.connection() as conn:
             try:
@@ -287,7 +289,7 @@ def register(
     @app.put("/v1/sysadmin/health/{signature}/kind", dependencies=[Depends(auth.admin_only)])
     def choose_kind(signature: str, body: KindChoice, who: str = Depends(operator)) -> dict:
         """Sets the problem's kind. Muxxy keeps that choice for the signature from then on, over its rules. With
-        no kind, the rules decide again."""
+        no kind, the rules decide again. A press on a cause's card sets it for every problem on it."""
         lines, suggestions, _ = _settings()
         with app.state.pool.connection() as conn:
             try:
@@ -304,8 +306,12 @@ def register(
 def _card(conn: Any, signature: str) -> list[str]:
     """The problems a press on a card acts on: the one named, and every other on its cause's card
     (health/causes.py). A problem that shares no card, or is not listed, is alone."""
-    listed = [*store.listed(conn), *store.listed(conn, quiet=True)]
-    return causes.members(listed, store.current(conn, signature))
+    signature = store.current(conn, signature)
+    # The page's two lists group apart, so a card holds the problems of one list.
+    for listed in (store.listed(conn), store.listed(conn, quiet=True)):
+        if any(problem["signature"] == signature for problem in listed):
+            return causes.members(listed, signature)
+    return [signature]
 
 
 def _final(problem: dict, how: str, fixing_off: str, auto: str) -> None:
