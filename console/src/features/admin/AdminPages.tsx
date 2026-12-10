@@ -1,24 +1,20 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Alert, Anchor, Code, Paper, SimpleGrid, Stack, Table, Tabs, Text } from "@mantine/core";
 import { Decisions } from "./Decisions";
 import { api, type MhEvent } from "../../api";
 import { DataTable, ErrorAlert, Facts, PageHeader, when, usePageTitle } from "../../components/ui";
 import { Details } from "../../components/Said";
-import { errorText } from "../../components/ReadFailed";
-import { notMoved } from "../../client";
+import { Refreshing } from "../../components/Refreshing";
+import { useData } from "../../data";
 
 const REPO_URL = "https://github.com/davecthomas/meta-harness";
 
 export function DeploysPage() {
   usePageTitle("Deploys");
-  const [deployed, setDeployed] = useState<{ version: string; commit: string | null; revision: string | null } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    notMoved(api.deploys()).then(setDeployed, (err) => setError(errorText(err)));
-  }, []);
+  const { data: deployed, error, refreshing } = useData(api.deploys());
   return (
     <>
-      <PageHeader title="Deploys" />
+      <PageHeader title="Deploys" actions={<Refreshing on={refreshing} />} />
       <ErrorAlert error={error} />
       {deployed && (
         <Facts
@@ -39,14 +35,12 @@ const AUDITED = ["config_changed", "kill_switch_changed", "user_invited", "user_
 export function AuditPage() {
   usePageTitle("Audit");
   const [view, setView] = useState("changes");
-  const [events, setEvents] = useState<MhEvent[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    notMoved(api.recentEvents(AUDITED, 200)).then((found) => setEvents([...found].reverse()), (err) => setError(errorText(err)));
-  }, []);
+  const { data: found, error, refreshing } = useData(api.recentEvents(AUDITED, 200));
+  // Newest first.
+  const events = found && [...found].reverse();
   return (
     <>
-      <PageHeader title="Audit" />
+      <PageHeader title="Audit" actions={view === "changes" && <Refreshing on={refreshing} />} />
       <Tabs value={view} onChange={(v) => setView(v ?? "changes")} mb="md">
         <Tabs.List>
           <Tabs.Tab value="changes">Changes by people</Tabs.Tab>
@@ -89,13 +83,8 @@ export function describeAudit(e: MhEvent): string {
 export function CloudPage() {
   usePageTitle("Google Cloud");
   // Where the deployment runs, as the edge reports it (deploy/environment.json, through the release stack).
-  const [where, setWhere] = useState<{ project: string; region: string | null; zone: string | null } | null>(null);
-  useEffect(() => {
-    notMoved(api.deploys()).then(
-      (d) => setWhere(d.project ? { project: d.project, region: d.region ?? null, zone: d.zone ?? null } : null),
-      () => setWhere(null),
-    );
-  }, []);
+  const { data: deployed } = useData(api.deploys());
+  const where = deployed?.project ? { project: deployed.project, region: deployed.region ?? null, zone: deployed.zone ?? null } : null;
   const p = where?.project;
   const links: [string, string, string][] = [
     ...(p

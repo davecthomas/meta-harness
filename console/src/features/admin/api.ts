@@ -10,6 +10,15 @@ export interface LogEntry {
   entry: Record<string, unknown>;
 }
 
+// A page of log entries (GET /v1/admin/logs): `next` reads the next older page, null when none is left.
+export interface LogPage {
+  entries: LogEntry[];
+  next: string | null;
+  start: string;
+  end: string | null;
+  units: string[];
+}
+
 // One of the console's users, as the Users page shows it.
 export interface ConsoleUser {
   email: string;
@@ -241,6 +250,55 @@ export interface Scale {
   sizes: ScaleSize[];
 }
 
+// The invite's words as the planner keeps them: the sysadmin's, or the ones Muxxy ships with.
+export interface InviteWords {
+  subject: string;
+  body: string;
+  shipped?: boolean;
+  saved_by?: string | null;
+  saved_at?: string | null;
+  placeholders?: string[];
+}
+
+// The privacy policy or the terms of service, as the sysadmin writes it (planner/public_pages.py).
+export interface PublicPage {
+  name: string;
+  title: string;
+  path: string;
+  body: string;
+  shipped: boolean;
+  saved_by: string | null;
+  saved_at: string | null;
+}
+
+// One user as the sysadmin sees them: who they are and how much they use. Counts only, never their work.
+export interface UserStats {
+  email: string;
+  role: string;
+  status: string;
+  invited_at: string | null;
+  last_sign_in_at: string | null;
+  goals: number;
+  open_goals: number;
+  tasks: number;
+  running_tasks: number;
+  spent_usd: string;
+  key_providers: string[];
+  github_login: string | null;
+}
+
+// Muxxy's own work on the problems it logged: the sysadmin goals, which count toward no user.
+export type SystemStats = Pick<UserStats, "goals" | "open_goals" | "tasks" | "running_tasks" | "spent_usd">;
+
+export interface UserStatsAnswer {
+  users: UserStats[];
+  // Absent from an older planner.
+  system?: SystemStats;
+  totals: { users: number; signed_in: number; open_goals: number; running_tasks: number; spent_usd: string };
+  // How full the deployment is. sandboxes: the most it runs at once, null when it sets no limit.
+  capacity?: { sandboxes_in_use: number; sandboxes: number | null; waiting_for_sandbox: number };
+}
+
 // The admin feature's calls; src/api.ts spreads them into `api`.
 export const adminApi = {
   // source "model": Muxxy's cost is its AI calls alone, and the days run to the day asked for.
@@ -249,12 +307,16 @@ export const adminApi = {
   costsScale: () =>
     read<Scale>("/v1/costs/scale", { on: ["config"], every: { ms: 60_000, why: "so an ask's progress shows as the deploy brings the VM to it" } }),
   costsRestart: (machine_type: string) =>
-    send<SizeRestart>("/v1/costs/scale/restart", { method: "POST", body: JSON.stringify({ machine_type }) }, {}),
+    // The ask shows on the Scale and cost page, which is read again at the answer.
+    send<SizeRestart>("/v1/costs/scale/restart", { method: "POST", body: JSON.stringify({ machine_type }) }, { changes: [{ kinds: ["config"] }] }),
   // A page of log entries: the newest, or with `page` the next older ones, read with the `start` the first page
   // answered and the same filters. `next` is the token for the next older page, null when none is left.
   logs: (params: { unit?: string; severity?: string; minutes?: number; q?: string; start?: string; end?: string; page?: string }) =>
     // The person pages and refreshes the log themselves: no event names a log line.
-    read<{ entries: LogEntry[]; next: string | null; start: string; end: string | null; units: string[] }>("/v1/admin/logs" + query(params), { on: [] }),
+    read<LogPage>("/v1/admin/logs" + query(params), { on: [] }),
+  // The newest page from `start`, read on a pace while the person follows the log, in view or not.
+  logsFollowed: (params: { unit?: string; severity?: string; q?: string; start: string; end?: string }) =>
+    read<LogPage>("/v1/admin/logs" + query(params), { on: [], every: { ms: 5000, why: "no event names a log line, and Follow shows each as it is logged" }, always: true }),
   deploys: () =>
     read<{ version: string; commit: string | null; revision: string | null; project?: string | null; region?: string | null; zone?: string | null }>(
       "/v1/admin/deploys",
@@ -270,6 +332,18 @@ export const adminApi = {
   setUserRole: (email: string, role: string) =>
     send<ConsoleUser>(`/v1/admin/users/${encodeURIComponent(email)}`, { method: "PATCH", body: JSON.stringify({ role }) }, { changes: [{ kinds: ["users"] }] }),
   deprovisionUser: (email: string) => send<ConsoleUser>(`/v1/admin/users/${encodeURIComponent(email)}`, { method: "DELETE" }, { changes: [{ kinds: ["users"] }] }),
+  // How much each user uses Muxxy, for the sysadmin.
+  userStats: () => read<UserStatsAnswer>("/v1/sysadmin/users", { on: ["users", "account", "goal", "task", "spend"] }),
+  // The invite email's words, and saving or resetting them.
+  inviteEmail: () => read<InviteWords>("/v1/admin/invite-email", { on: ["users"] }),
+  saveInviteEmail: (subject: string, body: string) =>
+    send<InviteWords>("/v1/admin/invite-email", { method: "PUT", body: JSON.stringify({ subject, body }) }, { changes: [{ kinds: ["users"] }] }),
+  resetInviteEmail: () => send<InviteWords>("/v1/admin/invite-email", { method: "DELETE" }, { changes: [{ kinds: ["users"] }] }),
+  // The privacy policy and the terms of service, and saving or resetting one.
+  publicPages: () => read<{ pages: PublicPage[]; max_chars: number }>("/v1/admin/pages", { on: ["config"] }),
+  savePublicPage: (name: string, body: string) =>
+    send<PublicPage>(`/v1/admin/pages/${name}`, { method: "PUT", body: JSON.stringify({ body }) }, { changes: [{ kinds: ["config"] }] }),
+  resetPublicPage: (name: string) => send<PublicPage>(`/v1/admin/pages/${name}`, { method: "DELETE" }, { changes: [{ kinds: ["config"] }] }),
   health: () => read<HealthList>("/v1/sysadmin/health", { on: ["health"] }),
   // Which of the week's defects these lines for a high defect would make high, saving nothing.
   healthPreview: (lines: { per_day: number; spread: number; hours: number }) =>
@@ -279,19 +353,20 @@ export const adminApi = {
     ),
   // Who System health's issues go to: the account picked, or the sysadmin's own, matched by email.
   healthAssignee: () => read<{ account: string; matched: boolean }>("/v1/sysadmin/health-assignee", { on: ["config"] }),
+  // A change to a problem can change what needs the sysadmin, so each send names the needs too.
   dismissProblem: (signature: string, holdFor: string, reason: string) =>
-    send<{ signature: string; state: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/dismiss`, { method: "POST", body: JSON.stringify({ for: holdFor, reason }) }, { changes: [{ kinds: ["health"] }] }),
+    send<{ signature: string; state: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/dismiss`, { method: "POST", body: JSON.stringify({ for: holdFor, reason }) }, { changes: [{ kinds: ["health", "needs"] }] }),
   undismissProblem: (signature: string) =>
-    send<{ signature: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/undismiss`, { method: "POST" }, { changes: [{ kinds: ["health"] }] }),
+    send<{ signature: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/undismiss`, { method: "POST" }, { changes: [{ kinds: ["health", "needs"] }] }),
   // Files the problem as an issue, or links it to the open issue that already holds its signature.
   fileProblem: (signature: string) =>
-    send<{ signature: string; state: string; ref: string; url: string; linked: boolean }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/file`, { method: "POST" }, { changes: [{ kinds: ["health"] }] }),
+    send<{ signature: string; state: string; ref: string; url: string; linked: boolean }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/file`, { method: "POST" }, { changes: [{ kinds: ["health", "needs"] }] }),
   // Starts a sysadmin goal on the filed problem's issue.
   fixProblem: (signature: string) =>
-    send<{ signature: string; state: string; goal_id: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/fix`, { method: "POST" }, { changes: [{ kinds: ["health", "goal"] }] }),
+    send<{ signature: string; state: string; goal_id: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/fix`, { method: "POST" }, { changes: [{ kinds: ["health", "goal", "needs"] }] }),
   // kind null gives the problem's kind back to the rules.
   setProblemKind: (signature: string, kind: string | null) =>
-    send<{ signature: string; kind: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/kind`, { method: "PUT", body: JSON.stringify({ kind }) }, { changes: [{ kinds: ["health"] }] }),
+    send<{ signature: string; kind: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/kind`, { method: "PUT", body: JSON.stringify({ kind }) }, { changes: [{ kinds: ["health", "needs"] }] }),
   reviewers: (days: number) => read<{ since: string; until: string; reviewers: ReviewerRow[] }>("/v1/reviewers" + query({ days }), { on: ["task"] }),
   // The names of the checks on the newest commit of a repo's default branch: what its deploy check is picked from.
   repoChecks: (repo: string) => read<{ repo: string; checks: string[] }>(`/v1/repos/${repo}/checks`, { on: ["repo"] }),

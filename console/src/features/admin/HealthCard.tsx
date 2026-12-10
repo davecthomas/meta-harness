@@ -90,7 +90,7 @@ function Standing({ problem }: { problem: HealthProblem }) {
 // A week when the planner offers it, else its first choice.
 const firstHold = (choices: string[]) => (choices.includes("week") ? "week" : choices[0] ?? null);
 
-function Dismiss({ problem, choices, onDone, first }: { problem: HealthProblem; choices: string[]; onDone: () => Promise<void>; first: boolean }) {
+function Dismiss({ problem, choices, first }: { problem: HealthProblem; choices: string[]; first: boolean }) {
   const [holdFor, setHoldFor] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   // The default follows the planner's choices as they are now, and a pick they no longer offer falls back to it.
@@ -109,21 +109,17 @@ function Dismiss({ problem, choices, onDone, first }: { problem: HealthProblem; 
         </Stack>
       }
       confirm="Dismiss"
-      onConfirm={async (run) => {
-        await run(api.dismissProblem(problem.signature, picked ?? "", reason));
-        await onDone();
-      }}
+      onConfirm={(run) => run(api.dismissProblem(problem.signature, picked ?? "", reason))}
     />
   );
 }
 
 // The card's "..." menu: the kind, picked from the planner's kinds. A kind a sysadmin has not chosen is the rules'
 // own, so picking that same kind pins it; a chosen one can be given back to the rules.
-function More({ problem, kinds, onDone }: { problem: HealthProblem; kinds: string[]; onDone: () => Promise<void> }) {
+function More({ problem, kinds }: { problem: HealthProblem; kinds: string[] }) {
   const pick = (kind: string) => async (run: Run) => {
     if (problem.kind_chosen && kind === problem.kind) return;
     await run(api.setProblemKind(problem.signature, kind === RULES ? null : kind));
-    await onDone();
   };
   const mark = (on: boolean) => (on ? <IconCheck size={14} /> : <Box w={14} />);
   return (
@@ -153,12 +149,10 @@ function More({ problem, kinds, onDone }: { problem: HealthProblem; kinds: strin
   );
 }
 
-function Actions({ problem, list, onDone }: { problem: HealthProblem; list: HealthList; onDone: () => Promise<void> }) {
-  // A press's failure shows beside its button (ActionButton).
-  const settle = (described: () => Send<unknown>) => async (run: Run) => {
-    await run(described());
-    await onDone();
-  };
+function Actions({ problem, list }: { problem: HealthProblem; list: HealthList }) {
+  // A press's failure shows beside its button (ActionButton). The send names what it changes (api.ts), so the
+  // list and the needs are read again before the button lets go.
+  const settle = (described: () => Send<unknown>) => (run: Run) => run(described());
   // The planner's fixed order (health/moves.py), the same on every card: the one it recommends is the filled button.
   // Reading the logs is no move: it sits with the technical details.
   const look = (move: string) => (problem.recommended ? (problem.recommended === move ? "filled" : "default") : undefined);
@@ -181,7 +175,7 @@ function Actions({ problem, list, onDone }: { problem: HealthProblem; list: Heal
     fix_it: () => (
       <ActionButton key="fix_it" size="xs" variant={look("fix_it")} doing="Starting…" run={settle(() => api.fixProblem(problem.signature))}>{fixLabel}</ActionButton>
     ),
-    dismiss: () => <Dismiss key="dismiss" problem={problem} choices={list.dismiss_for} onDone={onDone} first={problem.recommended === "dismiss"} />,
+    dismiss: () => <Dismiss key="dismiss" problem={problem} choices={list.dismiss_for} first={problem.recommended === "dismiss"} />,
     undismiss: () => (
       <ActionButton key="undismiss" size="xs" variant="default" doing="Undoing…" run={settle(() => api.undismissProblem(problem.signature))}>Undo dismissal</ActionButton>
     ),
@@ -192,7 +186,7 @@ function Actions({ problem, list, onDone }: { problem: HealthProblem; list: Heal
       {problem.fix_off && (
         <Button size="xs" disabled title={problem.fix_off} data-testid="health-fix-off">{fixLabel}</Button>
       )}
-      <More problem={problem} kinds={list.kinds} onDone={onDone} />
+      <More problem={problem} kinds={list.kinds} />
     </Group>
   );
 }
@@ -336,10 +330,9 @@ function Names({ ids }: { ids: string[] }) {
   );
 }
 
-export function HealthCard(props: { problem: HealthProblem; list: HealthList; commit: string | null; onDone: () => Promise<void> }) {
+export function HealthCard(props: { problem: HealthProblem; list: HealthList; commit: string | null }) {
   const { problem, list, commit } = props;
   const [detail, setDetail] = useState(false);
-  const onDone = props.onDone;
   const { summary, next } = told(problem);
   return (
     <Paper
@@ -361,7 +354,7 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
           <Stack gap={4} align="flex-end">
             {/* Why the first button is first, as the planner says it, above the buttons it explains. */}
             {problem.why_first && <Text size="xs" ta="right" data-testid="health-why-first" style={BREAKS}>{problem.why_first}</Text>}
-            <Actions problem={problem} list={list} onDone={onDone} />
+            <Actions problem={problem} list={list} />
             {/* Said once, in the page's banner, when the settings turn filing and fixing off for every card. */}
             {problem.fix_off && !(list.suggestions && list.filing?.mode === "off" && !/task polic/i.test(problem.fix_off)) && (
               <Group gap={6} justify="flex-end" wrap="wrap" data-testid="health-fix-off-why">
