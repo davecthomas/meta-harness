@@ -13,7 +13,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 test("Use this account is busy from the press, and a refusal shows under it", async () => {
   // The save waits for its answer, so the test sees the button while the save is out.
   const answers: ((status: number, body: unknown) => void)[] = [];
-  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+  vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => {
     if (init?.method === "PUT") return new Promise<Response>((resolve) => answers.push((status, body) => resolve(json(body, status))));
     return Promise.resolve(json({ choices: [{ value: "acc-me", label: "Pat Lee (pat@example.com)" }], suggested: "acc-me" }));
   });
