@@ -61,7 +61,7 @@ const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.
 // The service the import form asks: the registered repos, what a repository offers at each ref, and the read.
 // A list given as a string cannot be read, and answers 422 with it as the reason. A request held answers only
 // once release is called.
-function serve({ repos = ["acme/skills", "acme/tools"] as string[] | string, source = "listed" as "listed" | string, skills = null as string[] | null, held = (_path: string): boolean => false } = {}) {
+function serve({ repos = ["acme/skills", "acme/tools"] as string[] | string, source = "listed" as "listed" | string, skills = null as string[] | null, readError = null as string | null, held = (_path: string): boolean => false } = {}) {
   const read: unknown[] = [];
   const listed: string[] = [];
   let release = () => {};
@@ -82,7 +82,7 @@ function serve({ repos = ["acme/skills", "acme/tools"] as string[] | string, sou
       return json({ branches: ["main", "next"], tags: ["v2"], default_branch: "main", ref, paths });
     }
     read.push(JSON.parse(String(init?.body)));
-    return json({ name: "tidy-notes", skill: TIDY });
+    return readError ? json({ detail: readError }, 422) : json({ name: "tidy-notes", skill: TIDY });
   });
   return { read, listed, release };
 }
@@ -144,6 +144,30 @@ test("the import offers the registered repos, then the repository's branches and
   fireEvent.click(screen.getByRole("button", { name: "Read the skill" }));
   expect(await screen.findByText("scripts/tidy.py")).toBeTruthy();
   expect(read).toEqual([{ url: URL, ref: "v2", path: "skills/tidy-notes" }]);
+});
+
+test("reading a skill shows busy in the same frame as the press", async () => {
+  const service = serve({ held: (path) => path === "/v1/config/skills/read" });
+  openImport();
+  await commit("Repository", URL);
+  await commit("Path to the skill", "skills/tidy-notes");
+
+  const readButton = screen.getByRole("button", { name: "Read the skill" });
+  fireEvent.click(readButton);
+  expect((readButton as HTMLButtonElement).disabled).toBe(true);
+
+  service.release();
+  expect(await screen.findByText("scripts/tidy.py")).toBeTruthy();
+});
+
+test("a refused skill read shows its reason beside the control", async () => {
+  serve({ readError: "the repository did not return a SKILL.md" });
+  openImport();
+  await commit("Repository", URL);
+  await commit("Path to the skill", "skills/tidy-notes");
+
+  fireEvent.click(screen.getByRole("button", { name: "Read the skill" }));
+  await waitFor(() => expect(screen.getAllByRole("alert").some((alert) => alert.textContent?.includes("the repository did not return a SKILL.md"))).toBe(true));
 });
 
 test("a repository, branch or tag, or path the list lacks is refused; an empty branch is the default branch", async () => {
