@@ -6,7 +6,9 @@ round, a fix for the plan's gaps. Each is the obvious next step and is taken wit
 they had no limit. So they share one, `max_unasked_usd`: what planning may spend on a goal by itself.
 
 The count starts again with each planning run an operator asks for (a new goal's first plan, Plan again), since
-that is a person choosing to spend, and a replan can be as large as the plan before it. Reaching the limit
+that is a person choosing to spend, and a replan can be as large as the plan before it. For a watching goal it
+starts again with each intake too (intake.py): a goal that runs for months plans its new issues by itself, and
+what one intake may spend unasked is what one plan may. Reaching the limit
 starts nothing more: the plan stays as it is, and its page asks the operator, whose asking starts the count
 again.
 
@@ -101,13 +103,17 @@ def runaway(goal_id: str, tasks: Any, now: datetime | None = None) -> str | None
     )
 
 
-def unasked(goal_id: str, tasks: Any, events: Any) -> Decimal:
-    """What the planner's own runs have spent on the goal since the last planning run an operator asked for."""
+def unasked(goal_id: str, tasks: Any, events: Any, since: datetime | None = None) -> Decimal:
+    """What the planner's own runs have spent on the goal since the last planning run an operator asked for.
+    since: when the goal's open intake started, before which no run is counted (intake.py)."""
     planning = [t for t in tasks.list(None, goal_id, None) if t.get("task_type") in PLANNING_TYPES]
+    if since is not None:
+        # A run whose start is unknown is counted: a limit errs toward stopping.
+        planning = [t for t in planning if (at := _started(t)) is None or at >= since]
     planning.sort(key=lambda t: str(t.get("created_at") or ""))
-    since = max((i for i, t in enumerate(planning) if not is_unasked(t, events)), default=-1)
+    last_asked = max((i for i, t in enumerate(planning) if not is_unasked(t, events)), default=-1)
     spent = Decimal(0)
-    for task in planning[since + 1 :]:
+    for task in planning[last_asked + 1 :]:
         ended = pages.every(events.read, task_id=task["id"], event_type="attempt_finished")
         spent += sum((Decimal(str((e.get("payload") or {}).get("spent_usd") or 0)) for e in ended), Decimal(0))
     return spent
@@ -120,13 +126,23 @@ def refusal(goal: dict, config: dict[str, Any], tasks: Any, events: Any) -> str 
     if why := runaway(goal["id"], tasks):
         return why
     most = limit(config)
-    spent = unasked(goal["id"], tasks, events)
+    spent = unasked(goal["id"], tasks, events, _intake_start(goal))
     if spent >= most:
         return (
             f"planning has spent ${spent.quantize(Decimal('0.01'))} of the ${most} it may spend on this goal "
             "without asking. Plan again on the plan's page starts the count again"
         )
+    return over_budget(goal)
+
+
+def over_budget(goal: dict) -> str | None:
+    """Why the goal's budget allows no more planning; None when it does. Also asked before an intake starts."""
     budget, used = goal.get("max_usd"), goal.get("spent_usd")
     if budget is not None and used is not None and Decimal(str(used)) >= Decimal(str(budget)):
         return f"the goal has spent its ${budget} budget. Raise the budget on the goal's page to plan further"
     return None
+
+
+def _intake_start(goal: dict) -> datetime | None:
+    """When the goal's open intake started (intake.py); None when it has none."""
+    return _started({"created_at": goal["intake_at"]}) if goal.get("intake_at") else None

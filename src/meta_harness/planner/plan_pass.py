@@ -13,20 +13,23 @@ pass, before the review or the approval had their turn (VL-15333).
     REVIEWING   a second model is reading the newest version: the planner collects what it finds
     REVIEW_DUE  the newest version is owed a review that has not started: the planner starts it now
     DECISION    the plan waits for its decision, which is its owner's, or Muxxy's for a yolo goal (yolo.py)
+    STARTING    a watching goal's intake opened and its planning run is starting: its newest plan is the one
+                approved before, which is nobody's to decide, so the planner does nothing (intake.starting)
 
 Only FIRST_RUN and CHOICE start a planning run with nobody asking, and only while the goal has no plan at all.
 Every other planning run is asked for by a person or by a step that is bounded (planning_spend.py).
 """
 
 from meta_harness import db, work
-from meta_harness.planner import plan_review, plans, ready
+from meta_harness.planner import intake, plan_review, plans, ready
 
 NOT_PLANNING = ""
 PLANNING_STATUS = "planning"
 FIRST_RUN, CHOICE, DRAFT, APPROVING = "first_run", "choice", "draft", "approving"
 REVIEWING, REVIEW_DUE, DECISION = "reviewing", "review_due", "decision"
+STARTING = "starting"
 # Every state a planning goal rests in, for the test that leaves each one alone and finds nothing started.
-STATES = (FIRST_RUN, CHOICE, DRAFT, APPROVING, REVIEWING, REVIEW_DUE, DECISION)
+STATES = (FIRST_RUN, CHOICE, DRAFT, APPROVING, REVIEWING, REVIEW_DUE, DECISION, STARTING)
 # The states in which the planner starts the goal's first planning run.
 STARTS_FIRST_RUN = (FIRST_RUN, CHOICE)
 
@@ -47,6 +50,8 @@ def waits_on(goal: dict, plan: dict | None, review: str, choosing: bool, approvi
         return DRAFT
     if plan is None:
         return CHOICE if choosing else FIRST_RUN
+    if intake.starting(goal, plan):
+        return STARTING
     if approving:
         return APPROVING
     if review == plan_review.RUNNING:

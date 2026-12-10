@@ -379,6 +379,13 @@ def stopped_at(task: dict) -> str | None:
     return _LIMITS.get(named)
 
 
+def intake_repos(repos: list[str], issues: list[Issue]) -> list[str]:
+    """The goal's repos that an intake's issues name, in the goal's order; all of them when the issues name
+    none of them."""
+    named = {issue.repo.lower() for issue in issues if issue.repo}
+    return [repo for repo in repos if repo.lower() in named] or list(repos)
+
+
 def _plan_count(goal_id: str) -> int:
     with db.session(autocommit=True) as conn:
         latest = plans.latest(conn, goal_id)
@@ -409,6 +416,9 @@ async def start(
         PlanError: The task could not be started, or no planning run may start for the goal now.
     """
     config = settings()
+    if goal.get("intake_at") and issues:
+        # A watching goal's intake works in the repos its new issues name, not in every repo it took in (intake.py).
+        goal = {**goal, "repos": intake_repos(goal["repos"], issues)}
     if why := await asyncio.to_thread(planning_spend.runaway, goal["id"], tasks):
         log.error("goal %s: no planning run was started: %s", goal["id"], why, extra={"problem": "defect"})
         raise PlanError(why)
@@ -801,7 +811,9 @@ async def gather(
             else {"kind": "ended", "status": task["status"]}
         )
     else:
-        invalid = plans.validate(drafts, goal["repos"], items, issues, split_rule.max_parts(settings()))
+        invalid = plans.validate(
+            drafts, goal["repos"], items, issues, split_rule.max_parts(settings()), bool(goal.get("intake_at"))
+        )
     return {
         "drafts": drafts,
         "items": items,
@@ -847,7 +859,9 @@ def edit(
         decided = plans.complete(
             [plans.clean_item(i) for i in items] if items is not None else list(before.get("items") or []), issues
         )
-        invalid = plans.validate(cleaned, goal["repos"], decided, issues, split_rule.max_parts(settings()))
+        invalid = plans.validate(
+            cleaned, goal["repos"], decided, issues, split_rule.max_parts(settings()), bool(goal.get("intake_at"))
+        )
         plan = plans.save(
             conn,
             goal["id"],

@@ -324,11 +324,14 @@ def validate(
     items: list[dict[str, Any]] | None = None,
     issues: list[dict[str, Any]] | None = None,
     max_parts: int = split_rule.DEFAULT_MAX_PARTS,
+    intake: bool = False,
 ) -> list[str]:
     """Why the plan cannot be approved; empty when it can. repos: the goal's. items and issues: its decisions
-    on the issues the goal already had, and those issues.
+    on the issues the goal already had, and those issues. intake: the plan is a watching goal's intake
+    (intake.py), whose goal works on under the plans before it.
 
-    A plan runs something: at least one draft, or one issue it keeps. Each draft has its own draft_id, a title,
+    A plan runs something: at least one draft, or one issue it keeps. An intake's may leave out every issue it
+    was made over, which decides them all. Each draft has its own draft_id, a title,
     a body that states its acceptance checks, and a repo of the goal. Each decision is on an issue the plan was
     made over; a split names the drafts that replace the issue, at most max_parts of them. Whatever a task waits on is a draft or an issue
     of the plan that it does not leave out, and nothing waits on itself, directly or around a cycle.
@@ -336,7 +339,7 @@ def validate(
     The reasons are written for the planning model, which is sent back with them: they name its draft ids
     and the exact form it got wrong. A person reads `said` instead.
     """
-    return [model for model, _ in problems(drafts, repos, items, issues, max_parts)]
+    return [model for model, _ in problems(drafts, repos, items, issues, max_parts, intake)]
 
 
 def issue_name(ref: str, issues: list[dict[str, Any]] | None = None) -> str:
@@ -367,6 +370,7 @@ def problems(
     items: list[dict[str, Any]] | None = None,
     issues: list[dict[str, Any]] | None = None,
     max_parts: int = split_rule.DEFAULT_MAX_PARTS,
+    intake: bool = False,
 ) -> list[tuple[str, str]]:
     """Why the plan cannot be approved, each as (what the planning model is told, what a person reads). The
     person's reason names a new task by its title and an issue by its key, never an internal id, and says
@@ -377,7 +381,7 @@ def problems(
     for_person = [
         i for i in items if i["decision"] == LEAVE_OUT and i["ref"] in refs and person_steps.wanted(i["reason"])
     ]
-    if not drafts and not kept and not for_person:
+    if not drafts and not kept and not for_person and not (intake and issues):
         if issues:
             return [
                 (
@@ -822,17 +826,19 @@ def claim_approval(
     with conn.transaction():
         claimed = conn.execute(
             "UPDATE planner.goal SET approving_at = now(), approve_error = NULL, approving_by = %s, "
-            "approving_track = %s, approving_version = %s WHERE id = %s AND status = 'planning' "
+            "approving_track = %s, approving_version = %s WHERE id = %s "
+            "AND (status = 'planning' OR intake_at IS NOT NULL) "
             "AND (approving_at IS NULL OR approving_at < now() - make_interval(mins => %s))",
             (by, track, version, goal_id, APPROVAL_CLAIM_MINUTES),
         )
         return claimed.rowcount == 1
 
 
-# A claim a planner carries on after a restart: it names who approved, its goal is still planning, it is fresh, and
-# the plan version it approved is still the newest. Any other claim a stopped planner left is let go.
+# A claim a planner carries on after a restart: it names who approved, its goal is still planning or its intake is
+# open (intake.py), it is fresh, and the plan version it approved is still the newest. Any other claim a stopped planner left is let go.
 _RESUMABLE = (
-    "SELECT g.id FROM planner.goal g WHERE g.approving_by IS NOT NULL AND g.status = 'planning' "
+    "SELECT g.id FROM planner.goal g WHERE g.approving_by IS NOT NULL "
+    "AND (g.status = 'planning' OR g.intake_at IS NOT NULL) "
     "AND g.approving_at >= now() - make_interval(mins => %s) "
     "AND g.approving_version = (SELECT max(p.version) FROM planner.plan p WHERE p.goal_id = g.id)"
 )

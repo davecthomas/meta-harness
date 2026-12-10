@@ -111,12 +111,16 @@ def for_goal(goal: dict) -> list[str]:
 
 def give(goals: list[dict]) -> None:
     """Put on each goal what the console draws of it without deciding: `moves`, `budget_alert`, and `ended`
-    and `planning`, which say which phase the page shows. Called after the goal's cost is on it (goal_costs)."""
+    and `planning`, which say which phase the page shows. Called after the goal's cost is on it (goal_costs).
+    `planning` is plan_pass.planning, so a watching goal's open intake shows its plan while the goal works."""
+    # Imported here: plan_pass imports planning, which imports this module.
+    from meta_harness.planner import plan_pass
+
     for goal in goals:
         goal["moves"] = for_goal(goal)
         goal["budget_alert"] = budget_alert(goal)
         goal["ended"] = goal.get("status") in ENDED
-        goal["planning"] = goal.get("status") == "planning"
+        goal["planning"] = plan_pass.planning(goal)
 
 
 def cancel_effect(tasks: list[dict]) -> dict[str, list[str]]:

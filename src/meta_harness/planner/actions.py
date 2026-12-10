@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 from meta_harness import github_user, outside
 from meta_harness import said as plain_words
 from meta_harness.health import destination
-from meta_harness.planner import aside, goal_moves, person_steps, plan_pass, plans, ready, splits, yolo
+from meta_harness.planner import aside, goal_moves, intake, person_steps, plan_pass, plans, ready, splits, yolo
 from meta_harness import code_hosts
 from meta_harness.supervisor import failures, moves
 from meta_harness.tasks import spend
@@ -152,8 +152,13 @@ def held_view(link: dict) -> dict:
 
 
 def lifts_itself(goal: dict, link: dict | None) -> bool:
-    """Whether Muxxy lifts what holds this issue by itself at the goal's autonomy, so no button offers it."""
-    return bool(link) and aside.asks_nobody(goal) and failures.hold_of(link or {}) in LIFTED_WHEN_ASKING_NOBODY
+    """Whether Muxxy lifts what holds this issue by itself at the goal's autonomy, so no button offers it. A
+    watching goal's issue that waits for a plan is planned by an intake at every level (intake.py): the
+    intake's plan is what asks its owner."""
+    hold = failures.hold_of(link or {})
+    if link and hold == "after_plan" and intake.takes_in(goal):
+        return True
+    return bool(link) and aside.asks_nobody(goal) and hold in LIFTED_WHEN_ASKING_NOBODY
 
 
 def actionable(
@@ -181,7 +186,8 @@ def actionable(
     by_ref = {link["ref"]: link for link in links}
     by_id = {task["id"]: task for task in tasks}
     planning = plan_pass.planning(goal)
-    replanning = planning and bool(goal.get("plan_task_id"))
+    # An intake whose run is starting has no plan of its own yet: the newest is the one approved before it.
+    replanning = planning and (bool(goal.get("plan_task_id")) or intake.starting(goal, plan))
     of_plan = (
         "fix_plan"
         if planning and (plan or {}).get("invalid")
@@ -339,7 +345,8 @@ REPLANNABLE = ("active", "stalled")
 
 def _drafting_note(goal: dict, plan: dict | None) -> str:
     """While the planner drafts: what stays on the page, and what happens once the plan is ready at the goal's
-    autonomy (a YOLO goal approves its own plan, and plans again by itself when a version had problems)."""
+    autonomy (a YOLO goal approves its own plan, and plans again by itself when a version had problems). A
+    watching goal's intake (intake.py) holds only its new issues: the goal's other tasks keep starting."""
     yolo = goal.get("autonomy") == "yolo"
     if plan is None:
         shown = ""
@@ -347,6 +354,9 @@ def _drafting_note(goal: dict, plan: dict | None) -> str:
         shown = f"Version {plan.get('version')} had problems, so Muxxy is planning again. "
     else:
         shown = f"Version {plan.get('version')} stays below until the new one is ready. The new one then shows here by itself. "
+    if intake.takes_in(goal) and goal.get("intake_at"):
+        then = "Muxxy approves this plan itself." if yolo else "They start once you approve it."
+        return shown + f"New issues wait for this plan. {then} The goal's other tasks keep running."
     if yolo:
         return shown + (
             "Muxxy approves the plan itself and starts its tasks. It stops only at the budget, or at a serious "
@@ -383,7 +393,13 @@ def _around(
     this_version = review is not None and plan is not None and review.get("version") == plan.get("version")
     up_to = f" (up to {_usd(review_usd)})" if review_usd is not None else ""
     review_button = None
-    if planning and plan is not None and state != "running" and (not this_version or state in ("failed", "canceled")):
+    if (
+        planning
+        and plan is not None
+        and not intake.starting(goal, plan)
+        and state != "running"
+        and (not this_version or state in ("failed", "canceled"))
+    ):
         review_button = {
             "action": "review_plan",
             "label": f"{'Review again' if this_version else 'Review this plan'}{up_to}",
@@ -408,7 +424,9 @@ def _around(
         "note": _drafting_note(goal, plan) if planning and goal.get("plan_task_id") else "",
         "starts": _first_stage_starts(goal),
     }
-    if goal["status"] in REPLANNABLE and goal.get("plan_approved_at") and plan is not None:
+    # A goal at work under its approved plan offers Plan again. One with an open intake (intake.py) is at work
+    # too, and its intake's plan asks as any plan in the making does.
+    if goal["status"] in REPLANNABLE and goal.get("plan_approved_at") and plan is not None and not planning:
         again = f" (up to {_usd(planning_usd)})" if planning_usd is not None else ""
         around["buttons"] = [{"action": "replan", "label": f"Plan again{again}"}]
     return around
@@ -478,6 +496,13 @@ def _decision(
                 "buttons": [],
             }
         return {"state": "none", "says": "This goal has no plan.", "buttons": []}
+    if intake.starting(goal, plan):
+        # The newest plan is the one approved before the intake opened: nothing about it is asked again.
+        return {
+            "state": "waiting",
+            "says": "Muxxy is starting the planner task for the new issues. Their plan shows here once the planner writes it.",
+            "buttons": [],
+        }
     tasks = len(plan.get("drafts") or [])
     if not plan_pass.planning(goal):
         # A goal canceled or paused while it was planning never had its plan approved, and the page said it had.

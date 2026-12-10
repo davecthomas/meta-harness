@@ -310,6 +310,20 @@ async def test_a_goal_in_planning_runs_its_planning_task_and_nothing_else(repo):
     assert result.held[other] == "goal g-plan is planning"
 
 
+async def test_a_watching_goals_queued_task_is_admitted_while_its_intakes_plan_waits(repo):
+    """An intake (planner/intake.py) plans a watching goal's new issues while the goal stays active."""
+    tasks, goals = Tasks(), Goals()
+    goals.goals["g-intake"] = {"status": "active", "intake_at": "2026-01-01T00:00:00+00:00", "max_usd": None}
+    plan = tasks.add(f"{repo}-plan", goal_id="g-intake")
+    tasks.tasks[plan]["task_type"] = "plan"
+    queued = tasks.add(f"{repo}-fix", goal_id="g-intake")
+    admission, started = _admission(tasks, goals)
+
+    result = await admission.pass_once()
+
+    assert sorted(started) == sorted([plan, queued]) and result.held == {}
+
+
 async def test_the_kill_switch_admits_nothing_and_stops_running_tasks(repo):
     from meta_harness.scheduler.admission import set_kill_switch
 

@@ -100,6 +100,7 @@ from meta_harness.planner import (
     epics,
     fix_issue,
     goal_costs,
+    intake,
     goal_moves,
     board,
     merge_checks,
@@ -487,10 +488,18 @@ def create_app(
                     err,
                     extra={"problem": "defect"},
                 )
-            # No plan, no start: an issue that joined after the plan was approved waits for a plan. A goal that
-            # asks nobody plans again now, as the planner presses Plan again for a yolo goal (yolo.py); any
-            # other asks its owner.
-            if result.unplanned and aside.asks_nobody(goal) and goal["status"] == "active":
+            # No plan, no start: an issue that joined after the plan was approved waits for a plan. A watching
+            # goal plans it by an intake, at every level, and stays active (intake.py). Any other goal that asks
+            # nobody plans again now, as the planner presses Plan again for a yolo goal (yolo.py); any other
+            # asks its owner.
+            if result.unplanned and intake.takes_in(goal):
+                fresh, latest = await asyncio.to_thread(with_latest, goal["id"])
+                if intake.due(fresh, latest):
+                    try:
+                        await intake.start(fresh, tasks, events, issues_to_plan)
+                    except (planning.PlanError, TrackerError) as err:
+                        result.errors.append(f"the goal's new issues could not be planned: {err}")
+            elif result.unplanned and aside.asks_nobody(goal) and goal["status"] == "active":
                 try:
                     await app.state.press_plan(goal["id"], "replan", plan_review.PLANNER)
                 except (errors.NotNow, planning.PlanError, TrackerError, TaskApiError) as err:
@@ -547,7 +556,10 @@ def create_app(
         """
         source = goal_tracker(tracker, goal)
         found: dict[str, Any] = {}
-        for repo in goal["repos"]:
+        # A watching goal plans only its intake's issues, read one by one (intake.py): its label's issues reach
+        # it through the label watch, and one that joined after the intake started waits for the next.
+        taken = await asyncio.to_thread(intake_refs, goal) if intake.takes_in(goal) else None
+        for repo in goal["repos"] if taken is None else []:
             listed = await source.list_open(repo, goal["label"]) if goal["label"] else []
             for issue in await epics.without([*listed, *await source.list_assigned(repo)]):
                 found.setdefault(issue.ref, issue)
@@ -562,7 +574,11 @@ def create_app(
 
         links, holders, removed = await asyncio.to_thread(held)
         for link in links:
-            if link["ref"] not in found and link["state"] == "open":
+            if taken is not None and link["ref"] in taken:
+                # In the repo the label watch gave it, which the intake's run works in.
+                issue = await source.read(link["ref"])
+                found[link["ref"]] = dataclasses.replace(issue, repo=link["repo"] or issue.repo)
+            elif taken is None and link["ref"] not in found and link["state"] == "open":
                 found[link["ref"]] = await source.read(link["ref"])
         # One whose task is already under way is not the plan's to decide: a goal planned again plans the rest.
         # Nor is one removed from the goal, by an operator or by a plan before this one.
@@ -594,6 +610,16 @@ def create_app(
             if i.ref not in left_out
         ]
         return planned, waiting
+
+    def with_latest(goal_id: str) -> tuple[dict, dict | None]:
+        """The goal and its newest plan, which tells a stranded intake from one with a plan of its own."""
+        with app.state.pool.connection() as conn:
+            return store.get(conn, goal_id), plans.latest(conn, goal_id)
+
+    def intake_refs(goal: dict) -> list[str]:
+        """The issues a watching goal's intake plans (intake.refs)."""
+        with app.state.pool.connection() as conn:
+            return intake.refs(conn, goal, intake.most())
 
     async def must_be_complete(goal: dict) -> bool:
         """Whether the goal's project asks for a status, so each issue Muxxy creates there must be complete."""
@@ -743,8 +769,11 @@ def create_app(
             )
 
     def planning_goals() -> list[dict]:
+        """The goals with a plan in the making: those planning, and those working with an open intake
+        (intake.py)."""
         with app.state.pool.connection() as conn:
-            return [g for g in store.list_goals(conn, ["planning"]) if plan_pass.planning(g)]
+            listed = store.list_goals(conn, ["planning", "active", "stalled", "budget_exhausted"])
+            return [g for g in listed if plan_pass.planning(g)]
 
     def paused_drafting() -> list[dict]:
         """The goals that only planned, paused, with a revising run drafting (a saved change started it)."""
@@ -762,10 +791,14 @@ def create_app(
         nothing for a goal that does not wait on it: an ended planning task becomes the plan, an ended review
         is read, a review that is due starts, and a yolo goal takes its plan's recommended step
         (planner/yolo.py). No step is skipped because an earlier one returned: a plan the page's read saved
-        used to miss its review that way."""
-        if await asyncio.to_thread(plan_pass.now, goal) in plan_pass.STARTS_FIRST_RUN:
+        used to miss its review that way. An intake whose run is starting has nothing of its own to collect,
+        review or approve yet (plan_pass.STARTING)."""
+        waits = await asyncio.to_thread(plan_pass.now, goal)
+        if waits in plan_pass.STARTS_FIRST_RUN:
             # Its issues' statuses, or the goal's autonomy, may have changed since its owner was asked.
             await plan_one(goal, owners.owner_of(goal) or "planner")
+            return
+        if waits == plan_pass.STARTING:
             return
         await planning.collect(goal, tasks, events, sizer=size, issues_of=issues_to_plan, complete_of=must_be_complete)
         await suggest(goal)
@@ -2825,7 +2858,12 @@ def create_app(
     async def activate(goal_id: str, who: str) -> None:
         """An approved plan's goal becomes active, and its first sweep takes the created issues in. A goal that
         only plans stops instead, paused: its issues exist, and nothing is built until Build this plan
-        resumes it. No sweep takes a paused goal's issues in, and its epic stays open."""
+        resumes it. No sweep takes a paused goal's issues in, and its epic stays open. An intake's plan
+        (intake.py) ends the intake and sweeps the goal, which was active all along: no status moves."""
+        if load(goal_id).get("intake_at"):
+            await asyncio.to_thread(intake.close, goal_id)
+            passes.once("sweep of one goal", sweep_one(await asyncio.to_thread(load, goal_id)))
+            return
         if load(goal_id).get("plan_only"):
             await asyncio.to_thread(move_with, goal_id, who, "paused", {"planning"})
             return
@@ -2841,7 +2879,10 @@ def create_app(
     async def plan_again(goal_id: str, who: str, back: bool = False) -> dict:
         """A planned goal that is under way goes back to planning: its running tasks go on, and the scheduler
         starts none of its others until the new plan is approved. back: its new planning run did not start, so
-        it goes back to work under the plan it has."""
+        it goes back to work under the plan it has. A watching goal moves no status: its intake runs again
+        (intake.again), and ends when it has no plan of its own and its run did not start (intake.back)."""
+        if intake.takes_in(await asyncio.to_thread(load, goal_id)):
+            return await asyncio.to_thread(intake.back if back else intake.again, goal_id)
         if back:
             goal, _ = await asyncio.to_thread(move_with, goal_id, who, "active", {"planning"})
         else:

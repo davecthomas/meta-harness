@@ -1188,7 +1188,7 @@ first" (409). `GET /v1/goals/{id}` returns `changes`, oldest first.
 is JSON, `{"repos", "since", "stopped_at"}`. `planner.goal.intake_at` is when the goal's open intake started.
 `planner.issue_link.repo_reason` is why the planner chose the issue's repo. `store.set_watch`, `store.set_intake`
 and `store.set_link_repo_reason` save them. `store.watching_goals` lists open goals whose watch has no `stopped_at`,
-oldest `since` first. `planner.goal.watch` is set by the route below. `repo_reason` is set by the label watch below. No pass uses `intake_at` yet.
+oldest `since` first. `planner.goal.watch` is set by the route below. `repo_reason` is set by the label watch below. `intake_at` is set by the intake below.
 
 **Watching a label.** `POST /v1/goals` takes `watch` (`{"repos": [...]}`) for a goal with a label
 (`planner/watch.py`). Such a goal may name no repo, since its repos are the ones its issues are in. The route saves
@@ -1240,10 +1240,36 @@ A sweep of a watching goal reads from the tracker only the issues that are open 
 issue whose task ended, as it does for a met goal's issues. A watching goal that is paused, stalled or canceled has no sweep, so
 its follow-up is the full one.
 
+**The intake** (`planner/intake.py`) plans a watching goal's new issues while the goal stays `active` and its tasks
+run. A watching goal never moves to `planning`. When the sweep of an active watching goal holds an issue no plan
+decided on, `service.sweep_one` starts one if `intake.due`: no open intake, no planning task, and budget left. It
+does so at every autonomy level, and asks nobody. Starting sets `intake_at` (`store.set_intake`) and runs
+`plan-goal`, unchanged, through `planning.start` as Muxxy's own run. The run gets the open issues no plan decided
+on, at most `max_issues`, oldest first, read through `issues_to_plan`, so an outsider's text is withheld. It works
+in the repos those issues name (`planning.intake_repos`). An issue that joins while the intake is open is left for
+the next one. Each such issue is held as `after_plan` with "Muxxy is planning it." (`intake.HELD`), and the hold
+lifts by itself (`actions.lifts_itself`), so only the plan asks. `plan_pass.planning` is true while `intake_at` is
+set: the planner's turn collects, reviews and suggests fixes as for any plan, the goal serves `planning`, and the
+scheduler still admits its tasks (`_goal_hold` holds only a goal whose status is `planning`). While its run
+drafts, the Plan page says new issues wait for its plan and the goal's other tasks keep running. Between setting
+`intake_at` and recording the planning task, the newest plan is the one approved before the intake
+(`intake.starting`): the planner's turn does nothing, no page or need offers to approve it, and the approve route
+refuses it. Approving it there would close the intake and leave its run uncollected. If the planner stops in
+that window, the intake opened before the new process started (`intake.SINCE`). No start is in flight for it
+(`intake.stranded`). The next sweep starts its run again with the same `intake_at`. The run's `external_ref` finds
+the task the stopped planner may have made. The result is the
+next plan version. `plans.problems` accepts an intake plan that leaves out every issue. YOLO approves it with
+`yolo.step`; at the other levels the owner approves it from Needs you or the Plan page. Approving applies the plan,
+clears `intake_at` and sweeps the goal, with no status move (`service.activate`). Plan again on a watching goal
+reruns the intake with the note and moves no status (`intake.again`). A Plan again whose run does not start
+closes an intake that has no plan of its own yet (`intake.back`). Every intake run counts against the budget, and
+`max_unasked_usd` counts from `intake_at` (`planning_spend.refusal`). `planning_spend.runaway` still applies.
+
 A saved change then revises the plan (`planner/goal_changes_apply.py`), by the goal's state. A planning goal with no
 run drafting starts a revising run now, with the change as its note. One with a run drafting starts none, and the
 change waits for that run's plan. An `active` or `stalled` goal does what Plan again with a note does: it goes back to
-planning, running tasks go on, nothing new starts until the revised plan is approved. A paused goal that only planned
+planning, running tasks go on, nothing new starts until the revised plan is approved. A watching goal reruns its
+intake instead and stays `active`. A paused goal that only planned
 gets a revising run and stays paused (the planner's pass saves that plan, `service.collect_paused`). Any other goal
 only keeps the change. The run spends from the goal's planning budget, as Plan again does. A revising run's input
 marks each task `[not started]`, `[running]` or `[done]` on its heading line (`planning.draft_heading`,
@@ -1268,6 +1294,7 @@ thing, read from its records by `plan_pass.waits_on`:
 | A review that is due | Starts the review |
 | A running review | Reads it when it has ended, and sends the planner back for what blocks |
 | An approval that is creating its tasks | Nothing |
+| A watching goal's intake whose run is starting (`intake.starting`) | Nothing |
 | Its owner's decision | A YOLO goal's recommended step, and nothing else |
 
 A goal that has a plan is planned again only by Plan again, a fix its owner accepts, or a bounded step of the
@@ -1292,7 +1319,7 @@ and the rule.
 They include continuations, resize runs, suggested fixes, automatic reviews and their fixes, and YOLO's replans and
 review fixes. Muxxy records whether a person or Muxxy requested each run. No more starts once that limit or the goal's
 budget, without overage, is spent. The plan's page then says why and asks the owner. A run or review a person asks for
-starts the count again.
+starts the count again. For a watching goal, the count starts at its open intake.
 
 Every start of a planning run says whether the planner started it itself (`planning.start`, `unasked`, with no
 default), and a test fails a call that leaves it out. Whoever asks, one goal starts at most 20 planning runs and
@@ -1412,7 +1439,8 @@ Before making a task, a sweep holds an issue if:
 - It's the same work as an earlier issue in the goal (`planner/copies.py`).
 - Its goal's approved plan never decided on it: it joined after the plan was approved, by its label, by assignment
   or picked by ref. A part of a split issue the plan covered is exempt (`store.plan_covers`). Plan again takes it
-  in. At Assertive and YOLO the sweep presses Plan again itself; YOLO approves the new plan as it approves any,
+  in. A watching goal takes it in with an intake ("The intake", above). For any other goal, at Assertive and
+  YOLO the sweep presses Plan again itself; YOLO approves the new plan as it approves any,
   and an Assertive goal's plan waits for its owner.
 - It's large, or has gaps and the goal sets `strict_issues`. Kept plan issues and split parts are exempt.
 
