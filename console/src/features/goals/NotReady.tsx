@@ -1,11 +1,11 @@
 import { IssueLink } from "../../components/ui";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Alert, Button, Checkbox, Group, List, Loader, Modal, Paper, Stack, Text } from "@mantine/core";
 import { api, type IssueProgress } from "../../api";
 import { errorText, ReadFailed } from "../../components/ReadFailed";
 import { reloadNeeds } from "../overview/needsYou";
 import { goalChanged } from "./goalSync";
-import { notMoved } from "../../client";
+import { useData } from "../../data";
 import { useAction } from "../../action";
 
 // The goal's issues that stay where they are because they are not in the status their project needs. The
@@ -25,14 +25,12 @@ function Issue({ issue }: { issue: IssueProgress }) {
 // The dialog: only the issues that are not ready, each with a checkbox. A checked one is included, and the rest
 // are left out. It reads them when it opens, so it never offers one that became ready since.
 function ChooseDialog({ goalId, onClose, onDone }: { goalId: string; onClose: () => void; onDone: () => void }) {
-  const [issues, setIssues] = useState<IssueProgress[] | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
+  const read = useData(api.goalIssuesChecked(goalId));
+  const issues: IssueProgress[] | null = read.data ? notReady(read.data.issues) : null;
+  const failed = issues ? null : read.error;
   const [error, setError] = useState<string | null>(null);
   const { busy: saving, act } = useAction();
   const [included, setIncluded] = useState<string[]>([]);
-  useEffect(() => {
-    notMoved(api.goalIssuesChecked(goalId)).then((r) => r.issues).then((found) => setIssues(notReady(found)), (err) => setFailed(errorText(err)));
-  }, [goalId]);
 
   const save = () =>
     act(async (run) => {

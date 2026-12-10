@@ -14,7 +14,7 @@ import { reloadNeeds, useWaitingNeeds } from "../overview/needsYou";
 import { WaitsOnOutside } from "../../components/Outside";
 import { useGoalChanged } from "./goalSync";
 import { AiTyping } from "../../components/AiWriting";
-import { notMoved } from "../../client";
+import { readNow, useData } from "../../data";
 import { useAction } from "../../action";
 
 // The need's shape, its actions and the events a need's button sends live with the buttons (needActions.tsx).
@@ -126,13 +126,13 @@ function NeedsYou({ needs, planning, goalId, label, onDone }: { needs: Need[]; p
 // it, and a way to ask for one now. open: the goal is not closed, so its updates are reread as it moves.
 // Nothing is shown when updates are off, or for a goal that never had one and will not get one.
 export function PlannerUpdates({ goalId, open, planning = false, label = null }: { goalId: string; open: boolean; planning?: boolean; label?: string | null }) {
-  const [read, setRead] = useState<PlannerUpdatesRead | null>(null);
+  const read: PlannerUpdatesRead | null = useData(api.goalUpdates(goalId)).data;
   const [refused, setRefused] = useState<string | null>(null);
   const [acted, setActed] = useState(false);
   const [earlier, setEarlier] = useState(false);
   const [, setNow] = useState(0);
 
-  const load = useCallback(() => notMoved(api.goalUpdates(goalId)).then(setRead, () => undefined), [goalId]);
+  const load = useCallback(() => readNow(api.goalUpdates(goalId)), [goalId]);
   // Read again the moment the goal changes, with the rest of its page (goalSync.ts).
   useGoalChanged(goalId, () => void load());
 

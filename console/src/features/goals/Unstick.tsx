@@ -1,12 +1,12 @@
 import { Said } from "../../components/Said";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Anchor, Group, List, Stack, Text } from "@mantine/core";
 import { IconPlayerPlay } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { api } from "../../api";
 import type { UnstickPlan, UnstickResult } from "./api";
-import { notMoved } from "../../client";
+import { useData } from "../../data";
 import type { Run } from "../../action";
 
 const many = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : more}`;
@@ -15,23 +15,15 @@ const many = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : m
 // recommends for it (the planner's POST /v1/goals/{id}/unstick), so nobody presses Retry on each in turn. The
 // dialog names every task and its step before anything runs, and the ones only a person can move. Shown only
 // when at least one task has a step to take.
-export function UnstickGoal({ goalId, watch, onChanged }: {
+export function UnstickGoal({ goalId, onChanged }: {
   goalId: string;
   // Changes when the goal's tasks do, so what the button would do is read again.
   watch: string;
   onChanged?: () => void;
 }) {
-  const [plan, setPlan] = useState<UnstickPlan | null>(null);
+  // The button is an extra: a goal's page still shows each task's own actions when this cannot be read.
+  const plan: UnstickPlan | null = useData(api.unstickPlan(goalId)).data;
   const [result, setResult] = useState<UnstickResult | null>(null);
-
-  useEffect(() => {
-    let current = true;
-    notMoved(api.unstickPlan(goalId))
-      .then((read) => { if (current) setPlan(read); })
-      // The button is an extra: a goal's page still shows each task's own actions when this cannot be read.
-      .catch(() => { if (current) setPlan(null); });
-    return () => { current = false; };
-  }, [goalId, watch]);
 
   const moves = plan?.moves ?? [];
   const left = plan?.left ?? [];

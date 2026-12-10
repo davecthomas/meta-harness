@@ -1,6 +1,6 @@
 import { speaking } from "../speech/SpeakButton";
 import { errorText } from "../../components/ReadFailed";
-import { useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 import { AUTONOMY, AutonomyPicker, autonomyOf } from "./autonomy";
 import { Badge, Group, NumberInput, Stack, Text, TextInput, Textarea } from "@mantine/core";
 import { api, goalTitle, type Goal } from "../../api";
@@ -10,7 +10,7 @@ import { LabelField } from "./LabelField";
 import { RepoPick } from "./RepoPick";
 import { RepoMarker } from "../repos/RepoMarker";
 import { PARALLEL_HELP, parallelLabel } from "./parallel";
-import { notMoved } from "../../client";
+import { useData } from "../../data";
 import { budgetUnit } from "./watch";
 
 // Each field an operator set on a goal, edited where the goal page shows it. A save sends only that field.
@@ -113,14 +113,9 @@ export function LabelEdit({ goal, readOnly, save }: FieldProps) {
 
 // The registered repos as checkboxes, with any of the goal's the registry no longer lists.
 function RepoChoice({ value, onChange }: { value: string[]; onChange: (repos: string[]) => void }) {
-  const [registered, setRegistered] = useState<string[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    notMoved(api.goalRepos()).then(
-      (r) => setRegistered(r.map((x) => x.name)),
-      (err) => setError(errorText(err)),
-    );
-  }, []);
+  const read = useData(api.goalRepos());
+  const registered = useMemo(() => read.data?.map((x) => x.name) ?? null, [read.data]);
+  const error = read.error;
   return (
     <Stack gap={4}>
       <RepoPick offered={error ? [] : registered} value={value} onChange={onChange} />
@@ -271,21 +266,9 @@ export function AssigneeField({ goal }: { goal: FieldProps["goal"] }) {
   const named = (goal.tracker_settings?.assignee ?? "").trim();
   const project = (goal.tracker_settings?.project ?? "").trim();
   const repos = goal.repos.join(",");
-  const [people, setPeople] = useState<{ value: string; label: string }[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    let stale = false;
-    setPeople(null);
-    setError(null);
-    if (!named) return;
-    notMoved(api.trackerChoiceList(scheme, "assignee", { ...(project ? { project } : {}), ...(repos ? { repos } : {}) })).then((r) => r.choices).then(
-      (found) => !stale && setPeople(found),
-      (err) => !stale && setError(errorText(err)),
-    );
-    return () => {
-      stale = true;
-    };
-  }, [scheme, named, project, repos]);
+  const read = useData(named ? api.trackerChoiceList(scheme, "assignee", { ...(project ? { project } : {}), ...(repos ? { repos } : {}) }) : null);
+  const people = read.data?.choices ?? null;
+  const error = read.error;
   if (!named) {
     return <Text size="sm">{scheme === "github" ? "The goal's owner, once they connect GitHub." : scheme === OWN ? "The goal's owner." : `The goal's owner, once they choose their ${trackerTitle(scheme)} account in Settings.`}</Text>;
   }
@@ -311,21 +294,9 @@ export function ParentField({ goal }: { goal: FieldProps["goal"] }) {
   const scheme = goal.tracker ?? "github";
   const named = (goal.tracker_settings?.parent ?? "").trim();
   const project = (goal.tracker_settings?.project ?? "").trim();
-  const [epics, setEpics] = useState<{ value: string; label: string }[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    let stale = false;
-    setEpics(null);
-    setError(null);
-    if (!named || !project) return;
-    notMoved(api.trackerChoiceList(scheme, "parent", { project })).then((r) => r.choices).then(
-      (found) => !stale && setEpics(found),
-      (err) => !stale && setError(errorText(err)),
-    );
-    return () => {
-      stale = true;
-    };
-  }, [scheme, named, project]);
+  const read = useData(named && project ? api.trackerChoiceList(scheme, "parent", { project }) : null);
+  const epics = read.data?.choices ?? null;
+  const error = read.error;
   if (!named) {
     return <Text size="sm">None: the issues its plan creates have no parent.</Text>;
   }

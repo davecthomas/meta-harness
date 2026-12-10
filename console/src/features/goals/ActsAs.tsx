@@ -1,12 +1,12 @@
 import { errorText } from "../../components/ReadFailed";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Badge, Button, Group, Stack, Text } from "@mantine/core";
 import { IconBrandGithub } from "@tabler/icons-react";
 import { api, type Goal } from "../../api";
 import { ErrorAlert } from "../../components/ui";
 import { ConnectButton } from "../github/GitHubConnect";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
-import { notMoved } from "../../client";
+import { useData } from "../../data";
 import { useAction } from "../../action";
 
 // Whose GitHub access the goal uses, from GET /v1/goals/{id}/acts-as.
@@ -24,17 +24,17 @@ const say = (err: unknown) => errorText(err);
 // from, or the GitHub App. A connection that no longer works says so, with the button that fixes it. Another
 // operator with a connection can take the goal over.
 export function ActsAs({ goal, readOnly }: { goal: Goal; readOnly: boolean }) {
-  const [found, setFound] = useState<ActsAsShown | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { data: read, error: unread } = useData(api.goalActsAs(goal.id));
+  const [taken, setTaken] = useState<ActsAsShown | null>(null);
+  const [failed, setError] = useState<string | null>(null);
   const { busy, act } = useAction();
-  useEffect(() => {
-    notMoved(api.goalActsAs(goal.id)).then(setFound, (err) => setError(`${say(err)}. Reload the page to try again.`));
-  }, [goal.id]);
+  const found = taken ?? read;
+  const error = failed ?? (found || !unread ? null : `${unread}. Reload the page to try again.`);
   const take = () =>
     act(async (run) => {
       setError(null);
       try {
-        setFound(await run(api.goalActAsMe(goal.id)));
+        setTaken(await run(api.goalActAsMe(goal.id)));
       } catch (err) {
         setError(`${say(err)}.`);
       }

@@ -1,12 +1,11 @@
 import { IssueLink } from "../../components/ui";
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { Alert, Group, List, Stack, Text } from "@mantine/core";
 import { ConfirmButton } from "../../components/ConfirmButton";
-import { errorText, ReadFailed } from "../../components/ReadFailed";
+import { ReadFailed } from "../../components/ReadFailed";
 import { api } from "../../api";
 import { Said } from "../../components/Said";
-import type { LeftOpen } from "./api";
-import { notMoved } from "../../client";
+import { useData } from "../../data";
 
 const SHOWN = 8;
 
@@ -14,19 +13,10 @@ const SHOWN = 8;
 // that closes them as not planned. A goal canceled without closing them, or met with duplicates left over,
 // otherwise keeps them open for nobody. Nothing shows when it left none.
 export function LeftOpenIssues({ goalId, tracker, onClosed }: { goalId: string; tracker: string; onClosed: () => void }) {
-  const [issues, setIssues] = useState<LeftOpen[] | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
+  const read = useData(api.leftOpen(goalId));
+  const issues = read.data?.issues ?? null;
+  const failed = read.error;
   const [kept, setKept] = useState<string[]>([]);
-  const load = useCallback(() => {
-    notMoved(api.leftOpen(goalId)).then(
-      (found) => {
-        setIssues(found.issues);
-        setFailed(null);
-      },
-      (err) => setFailed(errorText(err)),
-    );
-  }, [goalId]);
-  useEffect(load, [load]);
 
   if (failed) return <ReadFailed what="the issues this goal left open" error={failed} />;
   if (!issues?.length) return null;
@@ -62,7 +52,6 @@ export function LeftOpenIssues({ goalId, tracker, onClosed }: { goalId: string; 
             onConfirm={async (run) => {
               const done = await run(api.closeLeftOpen(goalId));
               setKept(done.errors);
-              load();
               onClosed();
             }}
           />
