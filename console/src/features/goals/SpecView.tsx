@@ -1,23 +1,17 @@
 import { useState } from "react";
 import { Anchor, Code, Loader, Modal, ScrollArea, Text } from "@mantine/core";
 import { api } from "../../api";
-import { errorText } from "../../components/ReadFailed";
-import { notMoved } from "../../client";
+import { useData } from "../../data";
 
 // The specification a goal was planned from, on the goal's page: its name, and its text when asked for.
 export function SpecView({ goalId, spec }: { goalId: string; spec: { name: string; chars: number } }) {
   const [opened, setOpened] = useState(false);
-  const [text, setText] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { data: read, error: unread } = useData(opened ? api.goalSpec(goalId) : null);
+  const text = read?.text ?? null;
+  const error = text === null && unread ? `The specification could not be read: ${unread}. Close this and open it again.` : null;
 
   function open() {
     setOpened(true);
-    if (text !== null) return;
-    setError(null);
-    notMoved(api.goalSpec(goalId)).then(
-      (read) => setText(read.text),
-      (err) => setError(`The specification could not be read: ${errorText(err)}. Close this and open it again.`),
-    );
   }
 
   return (
