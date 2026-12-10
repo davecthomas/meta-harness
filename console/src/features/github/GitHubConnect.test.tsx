@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
@@ -128,15 +128,78 @@ test("picking accounts saves them, and the count follows", async () => {
   await waitFor(() => expect(screen.getByTestId("github-owners").textContent).toContain("You can use 3 repos in Muxxy"));
 });
 
-test("a failed connect shows no raw message outside Details", async () => {
+test("a failed connect shows beside the button, with no raw message outside Details", async () => {
   vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => (init?.method === "POST" ? Promise.reject(new TypeError("socket hang up 10.0.0.7")) : json(CONNECTION)));
   show(<GitHubSection />);
 
   fireEvent.click(await screen.findByRole("button", { name: "Connect GitHub" }));
 
-  const alert = await screen.findByTestId("error-alert");
-  expect(alert.textContent).toContain("Muxxy could not be reached. Try again.");
-  expect(alert.textContent).toContain("Press Connect GitHub to try again.");
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain("Muxxy could not be reached. Try again.");
   const details = screen.getByText("socket hang up 10.0.0.7");
   expect(details.closest("details")).not.toBeNull();
+  expect(screen.getByRole("button", { name: "Connect GitHub" }).hasAttribute("disabled")).toBe(false);
+});
+
+// An answer the test gives when it chooses, for a send held back.
+function held(): { promise: Promise<Response>; give: (body: unknown, status?: number) => void } {
+  let done!: (r: Response) => void;
+  const promise = new Promise<Response>((resolve) => (done = resolve));
+  return { promise, give: (body, status = 200) => done(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })) };
+}
+
+test("Connect GitHub is busy in the same frame as the press, and a refusal shows beside it", async () => {
+  const answer = held();
+  vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => (init?.method === "POST" ? answer.promise : json(CONNECTION)));
+  show(<GitHubSection />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Connect GitHub" }));
+  const busy = screen.getByRole("button", { name: "Connecting…" });
+  expect(busy.hasAttribute("disabled")).toBe(true);
+
+  await act(async () => answer.give({ detail: "connecting GitHub is not set up on this deployment" }, 409));
+  expect((await screen.findByTestId("action-failed")).textContent).toContain("connecting GitHub is not set up on this deployment");
+  expect(screen.getByRole("button", { name: "Connect GitHub" }).hasAttribute("disabled")).toBe(false);
+});
+
+test("Disconnect is busy in the same frame as the press until the page shows the result, and a refusal shows beside it", async () => {
+  let connection: Record<string, unknown> = { ...CONNECTION, state: "connected", connected: true, login: "octo-dave" };
+  let answer = held();
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (String(url).includes("/v1/repos/reachable")) return json(REACH);
+    if (init?.method === "DELETE") return answer.promise;
+    return json(connection);
+  });
+  show(<GitHubSection />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Disconnect" }));
+  expect(screen.getByRole("button", { name: "Disconnecting…" }).hasAttribute("disabled")).toBe(true);
+  await act(async () => answer.give({ detail: "the task service did not answer" }, 409));
+  expect((await screen.findByTestId("action-failed")).textContent).toContain("the task service did not answer");
+
+  answer = held();
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+  expect(screen.getByRole("button", { name: "Disconnecting…" })).toBeTruthy();
+  connection = CONNECTION;
+  await act(async () => answer.give(CONNECTION));
+  expect(await screen.findByRole("button", { name: "Connect GitHub" })).toBeTruthy();
+});
+
+test("picking accounts is busy in the same frame as the pick, and a refusal shows beside the field", async () => {
+  const answer = held();
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (String(url).includes("/v1/repos/reachable")) return json(REACH);
+    if (init?.method === "PUT") return answer.promise;
+    return json({ ...CONNECTION, state: "connected", connected: true, login: "octo-dave" });
+  });
+  show(<GitHubSection />);
+  const box = (await screen.findByTestId("github-owners")).querySelector("input:not([type=hidden])") as HTMLElement;
+  await waitFor(() => expect(screen.getByTestId("github-owners").textContent).toContain("You can use 15 repos in Muxxy"));
+  fireEvent.click(box);
+  fireEvent.click(await screen.findByRole("option", { name: "acme (12)", hidden: true }));
+  expect(screen.getByTestId("github-owners-saved").textContent).toBe("Saving…");
+
+  await act(async () => answer.give({ detail: "acme is not an account this connection reaches" }, 400));
+  expect((await screen.findByTestId("action-failed")).textContent).toContain("acme is not an account this connection reaches");
+  expect(screen.getByTestId("github-owners-saved").textContent).toBe("Each change saves as you make it.");
 });

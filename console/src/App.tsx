@@ -1,4 +1,3 @@
-import { errorText } from "./components/ReadFailed";
 import { setVoice } from "./said";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useChanges } from "./changes";
@@ -18,6 +17,7 @@ import {
   Loader,
   Menu,
   NavLink,
+  Popover,
   ScrollArea,
   Text,
   Tooltip,
@@ -27,8 +27,8 @@ import {
 } from "@mantine/core";
 import { useDisclosure, useHotkeys } from "@mantine/hooks";
 import { IconEye, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconMoon, IconPlus, IconSettings, IconSun } from "@tabler/icons-react";
-import { api, ApiError } from "./api";
-import { SIGNED_OUT, notMoved } from "./client";
+import { api } from "./api";
+import { SIGNED_OUT } from "./client";
 import { SignIn, signOut } from "./features/auth/SignIn";
 import { Inbox } from "./components/Inbox";
 import { FEATURES } from "./features";
@@ -50,7 +50,11 @@ import { RouteFocus } from "./components/RouteFocus";
 import lockup from "./brand/muxxy-lockup.svg";
 import symbol from "./brand/muxxy-symbol.svg";
 import { LOGO_HEIGHT } from "./brand/sizes";
-import { notMovedSend } from "./action";
+import { useAction } from "./action";
+import { useData } from "./data";
+import { ActionButton } from "./components/ActionButton";
+import { ActionMenu } from "./components/ActionMenu";
+import { Failed } from "./components/Failed";
 
 // The navigation's entries, from the features, in order; admin entries only for an admin. The Admin section's
 // entries go in one menu at the bottom of the pane.
@@ -117,12 +121,16 @@ function MenuToggle({ hidden, onToggle }: { hidden: boolean; onToggle: () => voi
 }
 
 export function App() {
-  const [who, setWho] = useState<string | null>(null);
-  const [admin, setAdmin] = useState(false);
+  // Who is signed in. A read that fails keeps the identity it had, so a session that ends says it ended.
+  const me = useData(api.me());
+  const identity = me.data?.identity ?? null;
+  const admin = (me.data?.roles ?? []).includes("admin");
   // A sysadmin's view: their own, or the console as a regular user sees it. Null for everyone else.
-  const [view, setView] = useState<View | null>(null);
-  const [refused, setRefused] = useState<string | null>(null);
-  const [notAllowed, setNotAllowed] = useState(false);
+  const view = me.data?.view ?? null;
+  // Refused (403) is not the same as unreachable: each says what to do. A read that fails once someone is
+  // signed in leaves the page as it is. Nobody signed in (401) is the sign-in screen's.
+  const refused = me.data === null && me.error !== null && me.status !== 401 ? me.error : null;
+  const notAllowed = me.status === 403;
   const [signIn, setSignIn] = useState(false);
   // Why the sign-in screen shows, when it is not the first visit: the session ended while the console was open.
   const [expired, setExpired] = useState(false);
@@ -138,66 +146,50 @@ export function App() {
   const location = useLocation();
   const { setColorScheme } = useMantineColorScheme();
 
-  // A signed-in user's saved appearance applies wherever they sign in: once for each person who signs in.
+  // The trackers first, so every page can link an issue whichever tracker it is in. refs.ts keeps them.
+  const [trackersRead, setTrackersRead] = useState(false);
+  useEffect(() => {
+    if (identity) void loadTrackers().then(() => setTrackersRead(true));
+  }, [identity]);
+  const who = trackersRead ? identity : null;
+
+  // A signed-in user's saved appearance applies wherever they sign in, and again when they save another.
   // setColorScheme is not a dependency: Mantine makes a new one each time the theme changes, so the effect
-  // ran again on every toggle, read the settings before the toggle's save had landed, and put the old theme
-  // back. The toggle took two presses.
+  // ran again on every toggle and put the theme it last read back. The toggle took two presses.
+  const settings = useData(identity ? api.settings() : null);
+  const defaults = useData(identity ? api.settingDefaults() : null);
+  const appearance = settings.data?.appearance;
   const applyScheme = useRef(setColorScheme);
   applyScheme.current = setColorScheme;
   useEffect(() => {
-    if (!who) return;
-    notMoved(api.settings()).then((s) => {
-      applyScheme.current(s.appearance === "system" ? "auto" : s.appearance);
-      // What Muxxy says on every page follows this person's voice: their own setting, else the sysadmin's.
-      notMoved(api.settingDefaults()).then(
-        (d) => setVoice({ tone: s.overrides?.voice?.tone ?? d.voice?.tone, detail: s.overrides?.voice?.detail ?? d.voice?.detail }),
-        () => setVoice(s.overrides?.voice),
-      );
-    }, () => undefined);
-  }, [who]);
-
+    if (appearance) applyScheme.current(appearance === "system" ? "auto" : appearance);
+  }, [appearance]);
+  // What Muxxy says on every page follows this person's voice: their own setting, else the sysadmin's.
+  const own = settings.data?.overrides?.voice;
+  const given = defaults.data?.voice;
+  const defaultsSettled = defaults.data !== null || defaults.error !== null;
   useEffect(() => {
-    notMoved(api.me()).then(
-      async (me) => {
-        // The trackers first, so every page can link an issue whichever tracker it is in.
-        await loadTrackers();
-        setWho(me.identity);
-        setAdmin((me.roles ?? []).includes("admin"));
-        setView(me.view ?? null);
-      },
-      (err) => {
-        if (err instanceof ApiError && err.status === 401) setSignIn(true);
-        else {
-          // Refused (403) is not the same as unreachable: each says what to do.
-          setNotAllowed(err instanceof ApiError && err.status === 403);
-          setRefused(errorText(err));
-        }
-      },
-    );
-  }, []);
-  // A request any page makes may find the session gone: sign in again, and come back to the same page.
+    if (!settings.data || !defaultsSettled) return;
+    setVoice({ tone: own?.tone ?? given?.tone, detail: own?.detail ?? given?.detail });
+  }, [settings.data, defaultsSettled, own?.tone, own?.detail, given?.tone, given?.detail]);
+
+  // A request any page makes may find the session gone: sign in again, and come back to the same page. Who was
+  // signed in is read when it happens: on a first visit nobody was, and no session ended.
+  const signedInAs = useRef(identity);
+  signedInAs.current = identity;
   useEffect(() => {
     const ended = () => {
-      setExpired(true);
+      setExpired(signedInAs.current !== null);
       setSignIn(true);
     };
     window.addEventListener(SIGNED_OUT, ended);
     return () => window.removeEventListener(SIGNED_OUT, ended);
   }, []);
-  const signedIn = useCallback((identity: string) => {
+  // The sign-in's send has the store read who signed in before it calls this.
+  const signedIn = useCallback(() => {
     setSignIn(false);
     setExpired(false);
-    setWho(identity);
-    void loadTrackers();
-    notMoved(api.me()).then(
-      (me) => {
-        setAdmin((me.roles ?? []).includes("admin"));
-        setView(me.view ?? null);
-      },
-      () => setAdmin(false),
-    );
   }, []);
-
 
   // On a phone, following a link closes the menu: a tab's link changes only the address's query.
   useEffect(close, [location.pathname, location.search, close]);
@@ -293,7 +285,7 @@ export function App() {
             {notAllowed ? (
               <Group gap="sm">
                 <Text size="sm">Ask an admin to invite this Google account, or sign in with an invited one.</Text>
-                <Button size="compact-sm" variant="white" color="red" onClick={() => void signOut()}>Sign out and use another account</Button>
+                <ActionButton size="compact-sm" variant="white" color="red" doing="Signing out…" run={signOut}>Sign out and use another account</ActionButton>
               </Group>
             ) : (
               <Group gap="sm">
@@ -363,41 +355,56 @@ function NoSuchPage() {
 }
 
 // The theme, changed here or under Settings, Appearance: both keep it in the person's settings, so it is the
-// same on the next visit and on another machine.
+// same on the next visit and on another machine. The theme changes at the press; a save that fails says so
+// beside the button, and the theme stays changed for this visit only.
 function ColorSchemeToggle() {
   const { setColorScheme } = useMantineColorScheme();
   const dark = useComputedColorScheme("light", { getInitialValueInEffect: true }) === "dark";
+  const settings = useData(api.settings());
+  const action = useAction();
   function choose(next: "light" | "dark") {
     setColorScheme(next);
-    // Saved on what the settings hold now; a failed save leaves the theme changed for this visit only.
-    notMoved(api.settings()).then((now) => notMovedSend(api.saveSettings({ ...now, appearance: next })), () => undefined).catch(() => undefined);
+    const now = settings.data;
+    if (now) void action.act((run) => run(api.saveSettings({ ...now, appearance: next })));
   }
   return (
-    <Tooltip label={dark ? "Light theme" : "Dark theme"}>
-      <ActionIcon variant="default" size="lg" className="header-touch" onClick={() => choose(dark ? "light" : "dark")} aria-label="Toggle theme">
-        {dark ? <IconSun size={18} stroke={1.6} /> : <IconMoon size={18} stroke={1.6} />}
-      </ActionIcon>
-    </Tooltip>
+    <Popover opened={action.failed !== null} onChange={(open) => open || action.clear()} position="bottom-end" withArrow width={280}>
+      <Popover.Target>
+        <Tooltip label={dark ? "Light theme" : "Dark theme"}>
+          <ActionIcon variant="default" size="lg" className="header-touch" loading={action.busy} aria-busy={action.busy || undefined} onClick={() => choose(dark ? "light" : "dark")} aria-label="Toggle theme">
+            {dark ? <IconSun size={18} stroke={1.6} /> : <IconMoon size={18} stroke={1.6} />}
+          </ActionIcon>
+        </Tooltip>
+      </Popover.Target>
+      <Popover.Dropdown>{action.failed && <Failed failure={action.failed} />}</Popover.Dropdown>
+    </Popover>
   );
 }
 
+// The account menu. Signing out is carried out from the pick until the console opens again: the avatar says so,
+// and a failure shows under it.
 function UserMenu({ who, view }: { who: string; view: View | null }) {
   return (
-    <Menu position="bottom-end" width={280}>
-      <Menu.Target>
-        <UnstyledButton aria-label="Your account" className="header-touch">
-          <Avatar name={who} color="initials" radius="xl" size={34} />
+    <ActionMenu
+      position="bottom-end"
+      width={280}
+      target={(busy) => (
+        <UnstyledButton aria-label="Your account" className="header-touch" aria-busy={busy || undefined} disabled={busy}>
+          {busy ? <Loader size={24} aria-label="Signing out" /> : <Avatar name={who} color="initials" radius="xl" size={34} />}
         </UnstyledButton>
-      </Menu.Target>
-      <Menu.Dropdown>
+      )}
+    >
+      {(pick) => (
+        <>
         <Menu.Label>Signed in with Google</Menu.Label>
         <Menu.Item disabled>{who}</Menu.Item>
         <Menu.Divider />
         <Menu.Item component={RouterLink} to="/settings" leftSection={<IconSettings size={16} />}>Settings</Menu.Item>
         {view === "sysadmin" && <Menu.Item leftSection={<IconEye size={16} />} onClick={() => void switchView("user").catch(() => undefined)}>View as a regular user</Menu.Item>}
         {view === "user" && <Menu.Item leftSection={<IconEye size={16} />} onClick={() => void switchView("sysadmin").catch(() => undefined)}>Back to sysadmin view</Menu.Item>}
-        <Menu.Item onClick={() => void signOut()}>Sign out</Menu.Item>
-      </Menu.Dropdown>
-    </Menu>
+        <Menu.Item onClick={() => pick(signOut)}>Sign out</Menu.Item>
+        </>
+      )}
+    </ActionMenu>
   );
 }
