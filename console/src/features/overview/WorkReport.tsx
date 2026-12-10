@@ -1,25 +1,21 @@
 // Created by Muxxy in run t-33d72d7e8075:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useReread } from "../../data";
+import { useRef, useState } from "react";
+import { useData } from "../../data";
 import { Anchor, Button, Group, Paper, Stack, Text, TextInput, Title } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
 import { SubTitle, when } from "../../components/ui";
 import { NeedButton } from "../goals/needActions";
-import { reloadNeeds, useGoalNeeds, useWaitingGoals } from "./needsYou";
+import { useGoalNeeds, useWaitingGoals } from "./needsYou";
 import { WaitsOnOutside } from "../../components/Outside";
-import { useWorkChanged } from "../goals/goalSync";
 import { AiTyping } from "../../components/AiWriting";
 import { Said } from "../../components/Said";
-import { errorText } from "../../components/ReadFailed";
-import type { GoalAction, ReportItem, SuggestedAction, WorkAnswer, WorkReportAnswer } from "./api";
-import { notMoved } from "../../client";
-import { notMovedSend } from "../../action";
+import { ActionButton } from "../../components/ActionButton";
+import { useAction, type Run } from "../../action";
+import type { GoalAction, ReportItem, SuggestedAction, WorkAnswer } from "./api";
 
 const VISIT_KEY = "mh:overview:last-visit";
-// How often the open page asks for a newer report.
-export const POLL_MS = 60_000;
 // On a first visit, with no mark stored, the report covers the last day. The server writes a new report only
 // when it is sent a since, so a first visit sends one too.
 export const FIRST_LOOK_MS = 24 * 60 * 60 * 1000;
@@ -36,10 +32,6 @@ function markVisit(): string {
     before = null;
   }
   return before && !Number.isNaN(Date.parse(before)) ? before : new Date(now.getTime() - FIRST_LOOK_MS).toISOString();
-}
-
-function errorMessage(err: unknown): string {
-  return errorText(err);
 }
 
 // The rows of one part of the report. A row about a goal names it as a link to its page. actions: what each
@@ -115,44 +107,15 @@ export function WorkReport() {
   const since = useRef<string | undefined>(undefined);
   if (since.current === undefined) since.current = markVisit();
 
-  const [found, setFound] = useState<WorkReportAnswer | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
+  // Read again whenever the work changes or a new report is written (overview/api.ts).
+  const { data: found, error: failed } = useData(api.overviewReport(since.current));
   const [question, setQuestion] = useState("");
-  const [asking, setAsking] = useState(false);
   const [answer, setAnswer] = useState<WorkAnswer | null>(null);
-  const [askFailed, setAskFailed] = useState<string | null>(null);
+  const asking = useAction();
 
-  const live = useRef(true);
-  const read = useCallback(
-    () =>
-      notMoved(api.overviewReport(since.current)).then(
-        (got) => { if (live.current) { setFound(got); setFailed(null); } },
-        (err) => { if (live.current) setFailed(errorMessage(err)); },
-      ),
-    [],
-  );
-  useEffect(() => {
-    live.current = true;
-    void read();
-    return () => { live.current = false; };
-  }, [read]);
-  useReread(() => void read(), POLL_MS);
-  // Read again the moment anything in the work changes, with the rest of the page (goals/goalSync.ts).
-  useWorkChanged(() => void read());
-
-  const ask = async () => {
-    const text = question.trim();
-    if (!text || asking) return;
-    setAsking(true);
-    setAskFailed(null);
-    try {
-      setAnswer(await notMovedSend(api.overviewAsk(text, since.current)));
-    } catch (err) {
-      setAnswer(null);
-      setAskFailed(errorMessage(err));
-    } finally {
-      setAsking(false);
-    }
+  const ask = async (run: Run) => {
+    setAnswer(null);
+    setAnswer(await run(api.overviewAsk(question.trim(), since.current)));
   };
 
   const report = found?.report ?? null;
@@ -164,7 +127,8 @@ export function WorkReport() {
   // A goal whose only needs wait on an outside system is not under Needs you: its row moves to Waiting.
   const waitsOn = useWaitingGoals();
   const calm = (report?.needs_you ?? []).filter((row) => row.goal_id && waitsOn(row.goal_id));
-  const reread = () => void reloadNeeds();
+  // A need's button reads the needs again itself once it acted (goals/needActions.tsx).
+  const acted = () => undefined;
   const goalsNamed = [...(report?.needs_you ?? []), ...(report?.not_moving ?? [])].map((row) => row.goal_id).filter(Boolean);
   const actions: Record<string, GoalAction[]> = Object.fromEntries(goalsNamed.map((id) => [id, needsOf(id).slice(0, 3)]));
   return (
@@ -189,31 +153,30 @@ export function WorkReport() {
             <Text fw={600}>{report.headline}</Text>
             {/* A goal is under Needs you only while the one list of needs asks something of it: the report's model may
                 word the row, and never decides that it is there. */}
-            <Items title="Needs you" items={report.needs_you.filter((row) => !calm.includes(row) && !!row.goal_id && needsOf(row.goal_id).length > 0)} actions={actions} shown={withButtons} onDone={reread} />
+            <Items title="Needs you" items={report.needs_you.filter((row) => !calm.includes(row) && !!row.goal_id && needsOf(row.goal_id).length > 0)} actions={actions} shown={withButtons} onDone={acted} />
             <Items title="In progress" items={report.moving} />
             {/* A goal already under Needs you is not said again here: the report's model writes both lists. */}
-            <Items title="Waiting" items={[...calm.map((row) => ({ ...row, what: "", why: "" })), ...report.not_moving.filter((row) => !row.goal_id || !report.needs_you.some((n) => n.goal_id === row.goal_id))]} actions={actions} shown={withButtons} onDone={reread} waits={waitsOn} />
+            <Items title="Waiting" items={[...calm.map((row) => ({ ...row, what: "", why: "" })), ...report.not_moving.filter((row) => !row.goal_id || !report.needs_you.some((n) => n.goal_id === row.goal_id))]} actions={actions} shown={withButtons} onDone={acted} waits={waitsOn} />
             {report.spend && <Text size="sm">{report.spend}</Text>}
             {report.finished && <Text size="sm">{report.finished}</Text>}
           </>
         )}
         {found?.error && (found.said ? <div><Said served={found.said} /></div> : <div><Text size="xs" c="dimmed" span>Muxxy could not write a new report: </Text><Said raw={found.error} /></div>)}
         {found?.note && <Text size="xs" c="dimmed">{found.note}</Text>}
-        <form onSubmit={(e) => { e.preventDefault(); void ask(); }}>
-          <Group gap="xs" align="flex-end" wrap="nowrap">
+        <form onSubmit={(e) => { e.preventDefault(); if (question.trim()) void asking.act(ask); }}>
+          <Group gap="xs" align="flex-start" wrap="nowrap">
             <TextInput style={{ flex: 1 }} aria-label="Ask a question about the goals and tasks" placeholder="Ask a question about the goals and tasks" value={question}
-              onChange={(e) => setQuestion(e.currentTarget.value)} maxLength={2000} />
-            <Button type="submit" loading={asking} disabled={!question.trim()}>Ask</Button>
+              onChange={(e) => setQuestion(e.currentTarget.value)} maxLength={2000} readOnly={asking.busy} />
+            <ActionButton action={asking} run={ask} doing="Asking…" disabled={!question.trim()}>Ask</ActionButton>
           </Group>
         </form>
         {answer && (
           <div data-testid="work-answer">
             {answer.said ? <Said served={answer.said} /> : <Text size="sm">{answer.answer}</Text>}
             {!answer.in_record && <Text size="xs" c="dimmed">Muxxy's records do not have the answer.</Text>}
-            <Suggested actions={answer.actions ?? []} onDone={reread} />
+            <Suggested actions={answer.actions ?? []} onDone={acted} />
           </div>
         )}
-        {askFailed && <Text size="sm" c="red" role="alert" data-testid="work-ask-error">{askFailed}</Text>}
       </Stack>
     </Paper>
   );

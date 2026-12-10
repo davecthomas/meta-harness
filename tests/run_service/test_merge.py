@@ -207,30 +207,9 @@ async def test_auto_merge_is_read_from_the_goal_as_the_planner_has_it(monkeypatc
     assert await ActivityEnvironment().run(activities.goal_auto_merge, "g-off") is False
 
 
-async def test_a_system_health_fix_does_not_merge_by_itself_outside_off_hours(monkeypatch):
-    from meta_harness.health import schedule
-    from meta_harness.planner import client
-
-    class Goals:
-        def __init__(self, api_key=None, **kwargs):
-            pass
-
-        def get(self, goal_id):
-            return {"id": goal_id, "auto_merge": True, "audience": "sysadmin" if goal_id == "g-fix" else None}
-
-    monkeypatch.setenv("MH_SERVICE_KEY", "svc")
-    monkeypatch.setattr(client, "GoalsClient", Goals)
-    opens = {"at": "7 PM Chicago time"}
-    monkeypatch.setattr(schedule, "merge_opens", lambda goal: opens["at"] if goal.get("audience") else "")
-    assert await ActivityEnvironment().run(activities.goal_auto_merge, "g-fix") is False
-    assert await ActivityEnvironment().run(activities.goal_auto_merge, "g-user") is True
-    opens["at"] = ""
-    assert await ActivityEnvironment().run(activities.goal_auto_merge, "g-fix") is True
-
-
-async def test_a_run_reads_when_its_goals_held_merge_opens_and_nothing_for_a_goal_a_person_merges(monkeypatch):
-    """VL-15336: a run that ended ready outside off hours said its goal left merging to the person."""
-    from meta_harness.health import schedule
+async def test_a_system_health_fix_merges_by_itself_at_any_hour_as_any_goals_does(monkeypatch):
+    """A System health fix waited for off hours to merge, and met a merge conflict there. It merges as soon as it
+    is ready now, and goal_merge_opens, kept for running workflows, names no later time."""
     from meta_harness.planner import client
 
     class Goals:
@@ -242,9 +221,9 @@ async def test_a_run_reads_when_its_goals_held_merge_opens_and_nothing_for_a_goa
 
     monkeypatch.setenv("MH_SERVICE_KEY", "svc")
     monkeypatch.setattr(client, "GoalsClient", Goals)
-    monkeypatch.setattr(schedule, "merge_opens", lambda goal: "7 PM Chicago time")
-    assert await ActivityEnvironment().run(activities.goal_merge_opens, "g-fix") == "7 PM Chicago time"
-    # A goal that leaves merging to a person waits for no hour: its run says to press Merge.
+    assert await ActivityEnvironment().run(activities.goal_auto_merge, "g-fix") is True
+    assert await ActivityEnvironment().run(activities.goal_auto_merge, "g-asks") is False
+    assert await ActivityEnvironment().run(activities.goal_merge_opens, "g-fix") == ""
     assert await ActivityEnvironment().run(activities.goal_merge_opens, "g-asks") == ""
 
 

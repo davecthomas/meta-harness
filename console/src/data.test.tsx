@@ -535,11 +535,6 @@ const NOT_MOVED = [
   "features/goals/SpecField.tsx",
   "features/goals/StartAfter.tsx",
   "features/goals/budget.tsx",
-  "features/overview/GettingStarted.tsx",
-  "features/overview/Overview.tsx",
-  "features/overview/WorkReport.tsx",
-  "features/setup/Setup.tsx",
-  "features/setup/state.ts",
   "features/tasks/Attempts.tsx",
   "features/tasks/BudgetHold.tsx",
   "features/tasks/Changes.tsx",
@@ -560,8 +555,6 @@ test("no new file runs a read outside the store", () => {
 // The files that still run a send themselves, with a busy flag of their own. The list only shrinks: a control
 // that moves runs its send through useAction (action.ts), or is ActionButton, ConfirmButton or InlineField.
 const SENDS_NOT_MOVED = [
-  "features/overview/WorkReport.tsx",
-  "features/setup/Setup.tsx",
   "features/tasks/Attempts.tsx",
   "features/tasks/BudgetHold.tsx",
   "features/tasks/Changes.tsx",
@@ -605,8 +598,6 @@ const OLD_SIGNALS = [
   "features/goals/needActions.tsx",
   "features/goals/tabs/PlanTab.tsx",
   "features/goals/tabs/WorkTab.tsx",
-  "features/overview/Overview.tsx",
-  "features/overview/WorkReport.tsx",
   "features/tasks/TaskPage.tsx",
   "features/tasks/TasksPage.tsx",
 ];
@@ -622,7 +613,6 @@ const OWN_PACE = [
   "features/goals/GoalPage.tsx",
   "features/goals/GoalPlan.tsx",
   "features/goals/PlannerUpdates.tsx",
-  "features/overview/WorkReport.tsx",
   "features/tasks/budgetAnswer.ts",
 ];
 

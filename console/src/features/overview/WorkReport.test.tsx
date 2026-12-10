@@ -1,6 +1,7 @@
 // Created by the meta-harness in run t-33d72d7e8075:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { changed } from "../../data";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -94,17 +95,21 @@ test("the report is the first thing on the Overview", async () => {
 });
 
 test("a failed refresh keeps the last report and says so", async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
-  try {
-    let n = 0;
-    renderPanel(() => (n++ === 0 ? json({ report, written: false }) : json({ detail: "down" }, 400)));
-    await screen.findByText("Two goals are moving.");
-    await vi.advanceTimersByTimeAsync(61_000);
-    expect((await screen.findByRole("alert")).textContent).toContain("Could not refresh the report");
-    expect(screen.getByText("Two goals are moving.")).toBeTruthy();
-  } finally {
-    vi.useRealTimers();
-  }
+  let n = 0;
+  renderPanel(() => (n++ === 0 ? json({ report, written: false }) : json({ detail: "down" }, 400)));
+  await screen.findByText("Two goals are moving.");
+  // A task moved: the report is read again, as the work changed.
+  await act(() => changed({ kinds: ["task"] }));
+  expect((await screen.findByRole("alert")).textContent).toContain("Could not refresh the report");
+  expect(screen.getByText("Two goals are moving.")).toBeTruthy();
+});
+
+test("a new report written is read at once", async () => {
+  let n = 0;
+  renderPanel(() => json({ report: n++ === 0 ? report : { ...report, headline: "One goal needs you." }, written: true }));
+  await screen.findByText("Two goals are moving.");
+  await act(() => changed({ kinds: ["report"] }));
+  expect(await screen.findByText("One goal needs you.")).toBeTruthy();
 });
 
 test("a question shows its answer, and a 429 shows its message", async () => {
@@ -124,8 +129,14 @@ test("a question shows its answer, and a 429 shows its message", async () => {
   expect(JSON.parse(String(post.init!.body)).question).toBe("What merged today?");
 
   fireEvent.change(box, { target: { value: "And yesterday?" } });
-  fireEvent.click(screen.getByRole("button", { name: "Ask" }));
-  await waitFor(() => expect(screen.getByTestId("work-ask-error").textContent).toContain("limit resets at 2026-11-10"));
+  const button = screen.getByRole("button", { name: "Ask" });
+  fireEvent.click(button);
+  // Busy from the press: a second press sends nothing.
+  expect(button.getAttribute("aria-busy")).toBe("true");
+  expect(button.textContent).toBe("Asking…");
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain("limit resets at 2026-11-10");
+  expect(button.parentElement?.contains(failed)).toBe(true);
   expect(screen.queryByText("Exports merged today.")).toBeNull();
 });
 

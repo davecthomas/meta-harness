@@ -354,16 +354,6 @@ KINDS: dict[str, Kind] = {
         "The merge of {pr} has waited a day on {on}.", "Press Restart checks to run its checks again, or press Merge."
     ),
     "merge_waiting": Kind("The merge of {pr} waits on {on}.", "Muxxy merges it once GitHub says it can."),
-    "merge_off_hours": Kind(
-        "Muxxy merges {pr} at {opens}.",
-        "System health fixes merge in off hours, so they deploy outside work hours.",
-        "Press Merge to merge it now.",
-    ),
-    "merge_off_hours_conflict": Kind(
-        "{Pr} conflicts with the default branch, and Muxxy resolves the conflict and merges it at {opens}.",
-        "System health fixes merge in off hours, so they deploy outside work hours.",
-        "Press Resolve and merge to do both now.",
-    ),
     "merge_refused": Kind(
         "GitHub says {pr} can merge, and refused the merge when Muxxy asked.",
         "Press Merge to try again: if GitHub refuses, the task's page says why.",
@@ -514,6 +504,8 @@ KINDS: dict[str, Kind] = {
     ),
     "unreviewed": Kind("No model could review {pr}.", "Press Merge if the change is what you want."),
     "ready_for_merge": Kind("The review of {pr} passed, and its goal leaves merging to you.", "Press Merge."),
+    # Serves runs from before System health fixes stopped waiting for off hours: the RunTask workflow still names
+    # it behind its merge-off-hours-said patch, so those runs replay.
     "ready_off_hours": Kind(
         "The review of {pr} passed, and Muxxy merges it at {opens}.",
         "System health fixes merge in off hours, so they deploy outside work hours.",
@@ -1092,8 +1084,6 @@ SAYS_WHAT = frozenset(
         "run_started",
         "run_canceled",
         "checks_missing_waiting",
-        "merge_off_hours",
-        "merge_off_hours_conflict",
         "ready_off_hours",
         "spend_limit_used",
         "run_ended_for_good",

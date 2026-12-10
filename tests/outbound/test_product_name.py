@@ -14,7 +14,11 @@ an allowed case. Each allowed case below names its reason. Every other hit fails
 
 import re
 
+import pytest
+
 from .test_fixed_strings import console_strings, python_strings
+
+pytestmark = pytest.mark.console_source
 
 PRODUCT_NAME = re.compile(r"meta[\s_-]*harness", re.IGNORECASE)
 TAGLINE = "The Open Meta-Harness for Converting Ideas to Deployed Code, at Scale"

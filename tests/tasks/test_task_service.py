@@ -1396,13 +1396,10 @@ def test_a_task_shows_its_goals_pause_on_the_next_read_and_the_resume_too(api):
     assert shown() == ("running",) * 3
 
 
-def test_a_persons_merge_of_a_system_health_fix_is_taken_outside_off_hours(api, monkeypatch):
-    """VL-15336: the task said to press Merge, and the press was refused until 7 PM. Only Muxxy's own merge waits
-    for off hours (supervisor/rules.py); a person's is theirs at any hour."""
-    from meta_harness.health import schedule
-
+def test_a_persons_merge_of_a_ready_task_is_taken_at_once(api):
+    """VL-15336: the task said to press Merge, and the press was refused until 7 PM. A person's merge is theirs
+    at any hour."""
     ready = _ended(api, "ready")
-    monkeypatch.setattr(schedule, "merge_opens", lambda goal: "7 PM Chicago time")
     asked = api.post(f"/v1/tasks/{ready['id']}/merge", headers=_as(CALLER_KEY))
     assert asked.status_code == 202
     assert (asked.json()["status"], asked.json()["resume"]) == ("queued", "merge")

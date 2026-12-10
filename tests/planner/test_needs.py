@@ -1,62 +1,22 @@
-"""What needs the operator is decided in one place, and every page reads that one answer."""
+"""What needs the operator is decided in one place, and every page reads that one answer.
+
+These checks read the console's source and need no database, so a console-only pull request runs them in the
+console's own check (the console_source mark). The needs the planner serves, which do need one, are tested in
+test_needs_served.py.
+"""
 
 import re
-import uuid
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 
-from meta_harness import remote
 from meta_harness.planner import actions
 from meta_harness.supervisor.goals import goal_standing
 
-from .test_planner import OPERATOR, Events, FakeTasks, _no_title, migrated, registry  # noqa: F401
-from .test_planning import WritingTracker, _feature, _planned, draft
+pytestmark = pytest.mark.console_source
 
 ROOT = Path(__file__).resolve().parents[2]
 PR = "https://github.com/o/r/pull/7"
-
-
-@pytest.fixture
-def world():
-    from meta_harness.planner.service import create_app
-
-    events, tasks = Events(), FakeTasks()
-    app = create_app(
-        events, WritingTracker(), tasks, operator_keys={"op-key": "dave"}, service_keys={}, sweep_seconds=0,
-        titler=_no_title,
-    )  # fmt: skip
-    with TestClient(app) as client:
-        yield client, events, tasks
-
-
-def _mine(client, goal_id: str) -> list[dict]:
-    return [n for n in client.get("/v1/needs", headers=OPERATOR).json()["needs"] if n["goal_id"] == goal_id]
-
-
-def test_a_plan_waiting_for_approval_needs_the_operator_everywhere_at_once(world):
-    """The Overview's report said a plan waited for approval while the list under it, the tile and the goal's
-    own badge said nothing needed anyone: each had its own rules."""
-    client, events, tasks = world
-    goal = _feature(client, statement="Add exports")
-    assert _mine(client, goal["id"]) == [], "a plan still being drafted needs nobody"
-    assert client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["standing"]["state"] == "held"
-
-    _planned(client, events, tasks, goal, [draft("store"), draft("api", ("store",))])
-
-    [need] = _mine(client, goal["id"])
-    assert (need["action"], need["asks"], need["goal"]) == ("approve_plan", "Approve the plan", "Add exports")
-    assert need["what"] == "The plan is ready, with 2 new tasks. None of its tasks start until you approve it."
-    assert need["key"] == f"approve_plan:{goal['id']}"
-    # The goal's own badge, its panel and the Overview's report rows say the same, from the same list.
-    standing = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["standing"]
-    assert (standing["state"], standing["reason"]) == ("needs_you", "its plan waits for you")
-    panel = client.get(f"/v1/goals/{goal['id']}/updates", headers=OPERATOR).json()["needs"]
-    assert [n["action"] for n in panel] == ["approve_plan"]
-
-    assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
-    assert not [n for n in _mine(client, goal["id"]) if n["action"] == "approve_plan"], "approved: asked no more"
 
 
 def test_a_tasks_place_in_the_list_is_the_task_managers_word_not_its_status():
@@ -243,155 +203,3 @@ def test_every_place_that_says_what_needs_the_operator_reads_the_one_list():
         and re.search(r"owner\s*[!=]==\s*\"outside\"|standing\??\.outside\b|\brepo\??\.held_by\b", p.read_text())
     ]
     assert askers == ["components/Outside.tsx"], f"only heldBy reads what an outside system holds: {askers}"
-
-
-def _real_events():
-    """The planner over the real event service's access rules: an EventClient whose HTTP goes to that app."""
-    from meta_harness.events.client import EventClient, new_event
-    from meta_harness.events.service import create_app as events_app
-
-    events_key = {"ev-key": "planner"}
-    app = events_app(service_keys=events_key)
-    with TestClient(app, headers={"Authorization": "Bearer ev-key"}) as http:
-        reader = EventClient(base_url="http://events.test")
-        reader.http = remote.SyncRemote("events", http)
-        reader.append(
-            [
-                new_event(
-                    "service_problem",
-                    "planner",
-                    {
-                        "service": "tasks",
-                        "level": "ERROR",
-                        "count": 2,
-                        "signature": f"sig-{uuid.uuid4().hex}",
-                        "message": "could not read the thing",
-                    },
-                ),
-                new_event(
-                    "settings_checked",
-                    "planner",
-                    {
-                        "service": f"svc-{uuid.uuid4().hex[:6]}",
-                        "defaulted": [{"setting": "MH_X", "value": "z", "default": "5", "fix": "Set MH_X to a number"}],
-                    },
-                ),
-            ]
-        )
-        yield reader
-
-
-@pytest.fixture
-def edge(migrated):  # noqa: F811
-    from meta_harness.planner.service import create_app
-
-    for reader in _real_events():
-        app = create_app(
-            reader, WritingTracker(), FakeTasks(), operator_keys={}, service_keys={"edge-key": "edge"},
-            sweep_seconds=0, titler=_no_title,
-        )  # fmt: skip
-        with TestClient(app) as client:
-            yield client
-
-
-def _as(who: str, role: str) -> dict:
-    return {"Authorization": "Bearer edge-key", "X-MH-Actor": who, "X-MH-Role": role}
-
-
-def _actions(client, who: str, role: str) -> set[str]:
-    response = client.get("/v1/needs", headers=_as(who, role))
-    assert response.status_code == 200
-    return {n["action"] for n in response.json()["needs"]}
-
-
-def test_a_sysadmin_sees_bad_settings_and_another_user_does_not_and_a_logged_problem_is_no_need(edge):
-    # A service's logged error is listed on the Health page, never as a need (docs/technical-design.md).
-    admin = _actions(edge, "root@example.com", "admin")
-    assert "fix_setting" in admin and "fix_problem" not in admin
-    assert not {"fix_problem", "fix_setting"} & _actions(edge, "ana@example.com", "user")
-
-
-def test_the_planner_passes_the_role_on_for_an_admin_and_for_another_user(monkeypatch):
-    from meta_harness import owners
-    from meta_harness.planner.service import create_app
-
-    seen: list[dict] = []
-
-    class Spy(Events):
-        def read(self, *args, **kwargs):
-            seen.append(owners.for_headers())
-            return super().read(*args, **kwargs)
-
-    app = create_app(
-        Spy(), WritingTracker(), FakeTasks(), operator_keys={}, service_keys={"edge-key": "edge"},
-        sweep_seconds=0, titler=_no_title,
-    )  # fmt: skip
-    with TestClient(app) as client:
-        client.get("/v1/needs", headers=_as("root@example.com", "admin"))
-        admin_seen, seen[:] = list(seen), []
-        client.get("/v1/needs", headers=_as("ana@example.com", "user"))
-    assert admin_seen and all(h == {"X-MH-For": "root@example.com", "X-MH-For-Admin": "1"} for h in admin_seen)
-    assert seen and all(h == {"X-MH-For": "ana@example.com"} for h in seen)
-
-
-def test_an_unreadable_event_service_is_said_to_a_sysadmin_only():
-    from meta_harness.planner.service import create_app
-
-    class Broken(Events):
-        def read(self, *args, **kwargs):
-            raise RuntimeError("down")
-
-    app = create_app(
-        Broken(), WritingTracker(), FakeTasks(), operator_keys={}, service_keys={"edge-key": "edge"},
-        sweep_seconds=0, titler=_no_title,
-    )  # fmt: skip
-    with TestClient(app) as client:
-        served = client.get("/v1/needs", headers=_as("root@example.com", "admin")).json()["needs"]
-        # System health's needs come from its own table, which other tests may leave rows in: these are the
-        # event service's.
-        events = [n for n in served if n["action"] != "check_health"]
-        assert [(n["action"], n["title"]) for n in events] == [("check_events", "Cannot read settings reports")]
-        assert client.get("/v1/needs", headers=_as("ana@example.com", "user")).json()["needs"] == []
-
-
-def test_a_sysadmin_does_not_see_another_users_goals(edge):
-    from .test_planning import REPO
-
-    body = {"statement": "Add exports", "repos": [REPO], "modality": "feature"}
-    made = edge.post("/v1/goals", json=body, headers=_as("ana@example.com", "user"))
-    assert made.status_code == 201, made.text
-    root = _as("root@example.com", "admin")
-
-    assert edge.get(f"/v1/goals/{made.json()['id']}", headers=root).status_code == 404
-    assert all(n["goal_id"] != made.json()["id"] for n in edge.get("/v1/needs", headers=root).json()["needs"])
-
-
-def test_an_admins_needs_read_system_health_once_between_two_health_events_and_a_user_is_not_served_them(
-    edge, monkeypatch
-):
-    import time
-
-    from meta_harness import kept
-    from meta_harness.health import store as health_store
-
-    kept.reset()
-    kept._heard = time.monotonic()
-    reads = []
-    listed = health_store.listed
-
-    def counting(*args, **kwargs):
-        reads.append(1)
-        return listed(*args, **kwargs)
-
-    monkeypatch.setattr(health_store, "listed", counting)
-    for _ in range(3):
-        _actions(edge, "root@example.com", "admin")
-    assert len(reads) == 1
-    kept.drop("health")  # what a health event does
-    _actions(edge, "root@example.com", "admin")
-    assert len(reads) == 2
-    _actions(edge, "ana@example.com", "user")
-    assert len(reads) == 2, "a user's needs hold no part of System health"
-    _actions(edge, "root@example.com", "admin")
-    assert len(reads) == 2, "a user's read dropped nothing of the admin's"
-    kept.reset()

@@ -3,11 +3,10 @@ import { api } from "../../api";
 import { InlineField } from "../../components/InlineField";
 import { ActionButton } from "../../components/ActionButton";
 import { useData } from "../../data";
-import { NotSent, type Run } from "../../action";
+import type { Run } from "../../action";
 
-// What a field does with a value: saves it, its send through `run`. A reason it gives back is a refusal, shown
-// beside the field.
-type Commit = (v: string | null, run: Run) => Promise<string | null | void>;
+// What a field does with a value: saves it, its send through `run`.
+type Commit = (v: string | null, run: Run) => Promise<void>;
 
 // What the signed-in user's new goals start with for a tracker, where it asks a choice of each goal: the Jira
 // project. Every user shares the Jira site the sysadmin set up, and each works in a project of their own. The
@@ -62,11 +61,7 @@ export function AccountChoice({ scheme, title, project, value, onCommit }: { sch
       {suggested && (
         <Group gap="xs" mt={4} data-testid={`account-suggested-${scheme}`}>
           <Text size="sm">{suggested.label}</Text>
-          <ActionButton size="compact-sm" variant="default" doing="Saving…" run={async (run) => {
-              const refused = await onCommit(suggested.value, run);
-              if (refused) throw new NotSent(refused, "");
-            }}
-          >Use this account</ActionButton>
+          <ActionButton size="compact-sm" variant="default" doing="Saving…" run={(run) => onCommit(suggested.value, run)}>Use this account</ActionButton>
         </Group>
       )}
     </>
