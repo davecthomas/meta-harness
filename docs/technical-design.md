@@ -1254,7 +1254,10 @@ scheduler still admits its tasks (`_goal_hold` holds only a goal whose status is
 drafts, the Plan page says new issues wait for its plan and the goal's other tasks keep running. Between setting
 `intake_at` and recording the planning task, the newest plan is the one approved before the intake
 (`intake.starting`): the planner's turn does nothing, no page or need offers to approve it, and the approve route
-refuses it. Approving it there would close the intake and leave its run uncollected. The result is the
+refuses it. Approving it there would close the intake and leave its run uncollected. If the planner stops in
+that window, the intake opened before the new process started (`intake.SINCE`). No start is in flight for it
+(`intake.stranded`). The next sweep starts its run again with the same `intake_at`. The run's `external_ref` finds
+the task the stopped planner may have made. The result is the
 next plan version. `plans.problems` accepts an intake plan that leaves out every issue. YOLO approves it with
 `yolo.step`; at the other levels the owner approves it from Needs you or the Plan page. Approving applies the plan,
 clears `intake_at` and sweeps the goal, with no status move (`service.activate`). Plan again on a watching goal

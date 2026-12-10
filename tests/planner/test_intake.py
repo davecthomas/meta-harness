@@ -183,6 +183,38 @@ def test_a_plan_turn_while_the_intake_reads_its_issues_offers_no_approval_of_the
     assert "plan_approval_started" not in events.types()
 
 
+def test_an_intake_left_starting_by_a_planner_that_stopped_starts_its_run_on_the_next_sweep(client, parts, monkeypatch):
+    events, tracker, tasks = parts
+    label = _label()
+    goal = _made(client, label)
+    opened_at = {}
+
+    async def stops(goal, *args):
+        """The planner stops after opening the intake, before reading its issues or recording a task."""
+        opened_at["at"] = datetime.now(UTC)
+        intake._open(goal["id"], opened_at["at"])
+
+    with monkeypatch.context() as stopped:
+        stopped.setattr(intake, "start", stops)
+        ref = _joins(client, tracker, label)
+    assert _goal(goal["id"])["intake_at"] and _planning(tasks, goal) == []
+
+    _sweep(client, goal)
+    assert _planning(tasks, goal) == [], "a start this planner has in flight is left alone"
+
+    monkeypatch.setattr(intake, "SINCE", datetime.now(UTC))  # The planner started again.
+    _sweep(client, goal)
+
+    [run] = _planning(tasks, goal)
+    resumed = _goal(goal["id"])
+    assert resumed["plan_task_id"] == run["id"] and _plan_issues(goal) == [ref]
+    assert intake.opened_at(resumed) == opened_at["at"], "the intake keeps the time it opened"
+    assert resumed["status"] == "active" and _link(ref)["held_reason"] == intake.HELD
+
+    _sweep(client, goal)
+    assert _planning(tasks, goal) == [run], "an intake with its run recorded starts no other"
+
+
 def test_an_intake_starting_waits_on_its_run_and_a_drafting_intake_says_the_other_tasks_keep_running():
     opened = datetime(2026, 1, 2, tzinfo=UTC)
     goal = {"id": "g-1", "status": "active", "watch": {"repos": []}, "intake_at": opened.isoformat()}
@@ -312,9 +344,19 @@ def test_a_watching_goals_unasked_planning_spend_counts_from_its_open_intake():
 def test_no_intake_starts_for_a_goal_that_spent_its_budget_or_has_one_open():
     goal = {"id": "g-1", "watch": {"repos": []}, "status": "active", "max_usd": "20", "spent_usd": "1"}
 
-    assert intake.due(goal)
-    assert not intake.due({**goal, "spent_usd": "20"})
-    assert not intake.due({**goal, "intake_at": datetime.now(UTC).isoformat()})
-    assert not intake.due({**goal, "plan_task_id": "t-1"})
-    assert not intake.due({**goal, "watch": None}), "a goal that does not watch plans again as before"
-    assert not intake.due({**goal, "status": "paused"})
+    before = intake.SINCE - timedelta(minutes=5)
+    approved = {"version": 1, "created_at": (before - timedelta(days=1)).isoformat()}
+
+    assert intake.due(goal, approved)
+    assert not intake.due({**goal, "spent_usd": "20"}, approved)
+    assert not intake.due({**goal, "intake_at": datetime.now(UTC).isoformat()}, approved)
+    assert not intake.due({**goal, "plan_task_id": "t-1"}, approved)
+    assert not intake.due({**goal, "watch": None}, approved), "a goal that does not watch plans again as before"
+    assert not intake.due({**goal, "status": "paused"}, approved)
+
+    # An intake opened before this planner started, with no task and no plan of its own, was left starting.
+    stranded = {**goal, "intake_at": before.isoformat()}
+    assert intake.due(stranded, approved)
+    assert not intake.due({**stranded, "plan_task_id": "t-1"}, approved)
+    own = {"version": 2, "created_at": (before + timedelta(minutes=1)).isoformat()}
+    assert not intake.due(stranded, own), "an intake whose plan waits for approval is not starting"

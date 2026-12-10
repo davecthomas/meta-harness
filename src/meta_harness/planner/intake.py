@@ -9,7 +9,8 @@ as on any other minute. `planner.goal.intake_at` holds when the open intake star
 `plan_pass.planning` says the goal has a plan in the making.
 
 - The sweep starts one (`due`, then `start`) when it held an issue no plan decided on, the goal has no open
-  intake and no planning task, and it is inside its budget. Every autonomy level does.
+  intake and no planning task, and it is inside its budget. Every autonomy level does. It also starts again the
+  run of an intake a planner that stopped left starting (`stranded`).
 - The run plans the goal's open issues no plan decided on that joined before the intake started (`refs`), at
   most the planning configuration's `max_issues`, oldest first, in the repos those issues name. An issue that
   joins while one is open waits for the next.
@@ -31,6 +32,12 @@ from meta_harness.planner import person_steps, planning_spend, plans, store
 # tracker too (tracker_replies.py).
 HELD = "Muxxy is planning it."
 
+# When this planner process started. An intake opens before its planning task is recorded, so one opened before
+# this process with no task and no plan of its own was being started by a planner that stopped. The planner is one
+# process, and its sweep lock keeps two starts of one goal apart (service.sweep_one), so no start of this
+# process is in flight for it.
+SINCE = datetime.now(UTC)
+
 
 def takes_in(goal: dict[str, Any]) -> bool:
     """Whether the goal takes its new issues in by an intake: it has a watch, stopped or not (watch.watching).
@@ -47,13 +54,13 @@ def opened_at(goal: dict[str, Any]) -> datetime | None:
     return found if found.tzinfo else found.replace(tzinfo=UTC)
 
 
-def due(goal: dict[str, Any]) -> bool:
-    """Whether an intake may start for the goal now: it watches, it is active, it has no open intake and no
-    planning task, and its budget is not spent."""
+def due(goal: dict[str, Any], latest: dict[str, Any] | None) -> bool:
+    """Whether an intake may start for the goal now: it watches, it is active, it has no open intake, or only
+    one left stranded (latest: the goal's newest plan), no planning task, and its budget is not spent."""
     return (
         takes_in(goal)
         and goal["status"] == "active"
-        and opened_at(goal) is None
+        and (opened_at(goal) is None or stranded(goal, latest))
         and not goal.get("plan_task_id")
         and planning_spend.over_budget(goal) is None
     )
@@ -69,6 +76,16 @@ def starting(goal: dict[str, Any], plan: dict[str, Any] | None) -> bool:
         return False
     made = _created(plan)
     return made is not None and made < since
+
+
+def stranded(goal: dict[str, Any], plan: dict[str, Any] | None) -> bool:
+    """Whether the goal's open intake was left starting by a planner that stopped (SINCE): it opened before this
+    process, and has no planning task and no plan of its own. Nothing else starts its run, and its issues stay
+    held for it, so the sweep starts the run again (`start`). plan: the goal's newest."""
+    since = opened_at(goal)
+    if since is None or since >= SINCE or goal.get("plan_task_id"):
+        return False
+    return plan is None or starting(goal, plan)
 
 
 def refs(conn: psycopg.Connection, goal: dict[str, Any], most: int) -> list[str]:
@@ -109,9 +126,10 @@ def close(goal_id: str) -> None:
 
 
 async def start(goal: dict[str, Any], tasks: Any, events: Any, issues_of: Any) -> dict | None:
-    """Opens an intake for the goal and starts its planning run, as Muxxy's own. issues_of(goal): the issues
-    the run plans (service.issues_to_plan), read for the goal with its intake open. Returns the planning task,
-    or None when no issue is left to plan, and then no intake stays open.
+    """Opens an intake for the goal and starts its planning run, as Muxxy's own. A stranded intake keeps the
+    time it opened, so its run plans the issues it was opened for. issues_of(goal): the issues the run plans
+    (service.issues_to_plan), read for the goal with its intake open. Returns the planning task, or None when
+    no issue is left to plan, and then no intake stays open.
 
     Raises:
         PlanError: The run could not start, or no planning run may start for the goal now.
@@ -119,8 +137,10 @@ async def start(goal: dict[str, Any], tasks: Any, events: Any, issues_of: Any) -
     """
     from meta_harness.planner import plan_review, planning
 
-    at = datetime.now(UTC)
-    _open(goal["id"], at)
+    at = opened_at(goal)
+    if at is None:
+        at = datetime.now(UTC)
+        _open(goal["id"], at)
     opened = {**goal, "intake_at": at.isoformat()}
     try:
         issues = await issues_of(opened)

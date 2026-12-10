@@ -493,8 +493,8 @@ def create_app(
             # nobody plans again now, as the planner presses Plan again for a yolo goal (yolo.py); any other
             # asks its owner.
             if result.unplanned and intake.takes_in(goal):
-                fresh = await asyncio.to_thread(load, goal["id"])
-                if intake.due(fresh):
+                fresh, latest = await asyncio.to_thread(with_latest, goal["id"])
+                if intake.due(fresh, latest):
                     try:
                         await intake.start(fresh, tasks, events, issues_to_plan)
                     except (planning.PlanError, TrackerError) as err:
@@ -610,6 +610,11 @@ def create_app(
             if i.ref not in left_out
         ]
         return planned, waiting
+
+    def with_latest(goal_id: str) -> tuple[dict, dict | None]:
+        """The goal and its newest plan, which tells a stranded intake from one with a plan of its own."""
+        with app.state.pool.connection() as conn:
+            return store.get(conn, goal_id), plans.latest(conn, goal_id)
 
     def intake_refs(goal: dict) -> list[str]:
         """The issues a watching goal's intake plans (intake.refs)."""
