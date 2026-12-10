@@ -105,6 +105,8 @@
  "pick-repos": [],
  "place-issue-input": ["body", "earlier", "repos", "title"],
  "place-issue": [],
+ "place-issue-goal-input": ["body", "earlier", "goal_repos", "repos", "title"],
+ "place-issue-goal": [],
  "plan-continue": ["plan_summary"],
  "plan-goal-budget-block": ["policy"],
  "plan-goal-budget-track": ["policy"],
