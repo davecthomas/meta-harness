@@ -2,9 +2,10 @@ import { useState } from "react";
 import { waitReason } from "../tasks/WaitingToStart";
 import { taskName } from "../../components/TaskName";
 import { useLocation } from "react-router-dom";
-import { api, goalTitle, type Goal, type Task } from "../../api";
+import { api, goalStatus, goalTitle, type Goal, type Task } from "../../api";
 import { goalBadge } from "../../components/Outside";
 import { LeafItem, MoreLink, PastGroup, readFailed, StatusDot, TreeItem, TreeNote, useRows } from "../../components/NavTree";
+import { noTasksSaid } from "./noTasks";
 import { statusOf, useNeededTasks } from "../tasks/shownStatus";
 
 // Every goal, current and past, under Goals in the left pane. Each one opens to show its tasks.
@@ -67,7 +68,7 @@ function GoalItem({ goal }: { goal: Goal }) {
       opened={opened}
       onToggle={() => setOpened(!opened)}
     >
-      <GoalTasks goalId={goal.id} />
+      <GoalTasks goal={goal} />
     </TreeItem>
   );
 }
@@ -92,8 +93,8 @@ const waiting = (t: Task) => {
   return why ? `${t.title}. It ${why}` : t.title;
 };
 
-function GoalTasks({ goalId }: { goalId: string }) {
-  const { rows, error } = useRows(api.tasks({ goalId }, 0, MOST));
+function GoalTasks({ goal }: { goal: Goal }) {
+  const { rows, error } = useRows(api.tasks({ goalId: goal.id }, 0, MOST));
   const needed = useNeededTasks();
   if (!rows) return <TreeNote error={!!error}>{error ? readFailed("its tasks", error) : "Loading…"}</TreeNote>;
   const tasks = rows
@@ -107,6 +108,7 @@ function GoalTasks({ goalId }: { goalId: string }) {
   return (
     <>
       {error && <TreeNote error>{readFailed("its tasks", error)}</TreeNote>}
+      {!error && tasks.length === 0 && <TreeNote>{noTasksSaid(goal, goalStatus(goal))}</TreeNote>}
       {done.length > 0 && <PastGroup label={`${done.length} of ${tasks.length} done`}>{done.map(leaf)}</PastGroup>}
       {live.map(leaf)}
     </>
