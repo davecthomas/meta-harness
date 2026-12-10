@@ -432,8 +432,10 @@ export const api = {
   signIn: (credential: string) =>
     send<{ identity: string }>("/auth/google", { method: "POST", body: JSON.stringify({ credential }) }, { changes: [{ kinds: ["account"] }] }),
   signOut: () => send<{ signed_out: boolean }>("/auth/logout", { method: "POST" }, {}),
-  // Where to open the live event stream, and the ticket that opens it (null locally).
-  streamTicket: () => send<{ base: string; ticket: string | null }>("/auth/stream-ticket", { method: "POST" }, {}),
+  // Where to open the live event stream, and the ticket that opens it (null locally). No press asks for it and it
+  // changes nothing a page shows, so it is no described send: only the code that opens a stream calls it
+  // (changes.ts, hooks.ts).
+  streamTicket: () => call<{ base: string; ticket: string | null }>("/auth/stream-ticket", { method: "POST" }),
   repos: () => read<{ name: string }[]>("/v1/repos", { on: ["repo", "config"] }, (r: unknown) => listed(r, "repos")),
   // The repos a goal may name: the registry's, and every one the operator can push to with their GitHub connection.
   goalRepos: () => read<{ name: string }[]>("/v1/repos?pushable=1", { on: ["repo", "account"] }, (r: unknown) => listed(r, "repos")),
