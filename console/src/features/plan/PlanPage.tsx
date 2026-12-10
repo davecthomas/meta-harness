@@ -219,7 +219,7 @@ function FindingCard({ finding, busy, onDismiss }: { finding: PlanFinding; busy:
           <Text size="sm">{finding.says}</Text>
           {finding.change && <Text size="sm">To fix it: {finding.change}</Text>}
         </Stack>
-        <Button size="xs" variant="default" disabled={busy} onClick={onDismiss}>Not a problem</Button>
+        <Button size="xs" variant="default" disabled={busy} loading={busy} onClick={onDismiss}>Not a problem</Button>
       </Group>
     </Paper>
   );
@@ -353,7 +353,7 @@ export function OpenQuestions({ gaps, busy = false, onSend, onDismiss, onDismiss
       {gaps.length > shown.length && <Anchor component="button" size="sm" mt={4} onClick={() => setAll(true)}>Show the other {gaps.length - shown.length}</Anchor>}
       {onDismissAll && gaps.length > 1 && (
         <Group justify="flex-end" mt={6}>
-          <Button size="xs" color="teal" variant="light" disabled={busy} onClick={() => onDismissAll(gaps)}>All fine as planned</Button>
+          <Button size="xs" color="teal" variant="light" disabled={busy} loading={busy} onClick={() => onDismissAll(gaps)}>All fine as planned</Button>
         </Group>
       )}
     </Alert>
@@ -378,15 +378,15 @@ function QuestionActions({ gap, busy, onSend, onDismiss, planningUsd, options }:
         <Group gap="xs" wrap="wrap" data-testid="question-answers">
           {offered ? (
             <>
-              <Button size="xs" color="teal" variant="light" disabled={busy} onClick={() => onDismiss(gap)}>{offered[0]}, as planned</Button>
+              <Button size="xs" color="teal" variant="light" disabled={busy} loading={busy} onClick={() => onDismiss(gap)}>{offered[0]}, as planned</Button>
               {offered.slice(1).map((option) => (
-                <Button key={option} size="xs" variant="default" disabled={busy} onClick={() => onSend(gap, option)}>{option}</Button>
+                <Button key={option} size="xs" variant="default" disabled={busy} loading={busy} onClick={() => onSend(gap, option)}>{option}</Button>
               ))}
             </>
           ) : (
-            <Button size="xs" color="teal" variant="light" disabled={busy} onClick={() => onDismiss(gap)}>Fine as planned</Button>
+            <Button size="xs" color="teal" variant="light" disabled={busy} loading={busy} onClick={() => onDismiss(gap)}>Fine as planned</Button>
           )}
-          <Button size="xs" variant="default" disabled={busy} onClick={() => setChanging(true)}>{offered ? "Something else" : "Change it"}</Button>
+          <Button size="xs" variant="default" disabled={busy} loading={busy} onClick={() => setChanging(true)}>{offered ? "Something else" : "Change it"}</Button>
         </Group>
         {offered && <Text size="xs" c="dimmed">If you pick any answer but the first, the planner writes the plan again{again}.</Text>}
       </Stack>
@@ -395,10 +395,10 @@ function QuestionActions({ gap, busy, onSend, onDismiss, planningUsd, options }:
   return (
     <Group gap="xs" mt={4} wrap="wrap" align="flex-end">
       <TextInput size="xs" style={{ flex: "1 1 220px" }} aria-label={`What to change: ${gap}`} placeholder="What you want instead" autoFocus value={answer} onChange={(event) => setAnswer(event.currentTarget.value)} />
-      <Button size="xs" variant="default" disabled={busy || !text} onClick={() => onSend(gap, text)}>
+      <Button size="xs" variant="default" disabled={busy || !text} loading={busy} onClick={() => onSend(gap, text)}>
         {`Send to the planner${again}`}
       </Button>
-      <Button size="xs" variant="subtle" color="gray" disabled={busy} onClick={() => { setChanging(false); setAnswer(""); }}>Cancel</Button>
+      <Button size="xs" variant="subtle" color="gray" disabled={busy} loading={busy} onClick={() => { setChanging(false); setAnswer(""); }}>Cancel</Button>
     </Group>
   );
 }
@@ -526,7 +526,7 @@ export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApprov
       <Group justify="space-between" wrap="wrap" gap="sm">
         {/* Left out when the decision's own sentence already says it. */}
         {decision && covered(again.says, [decision.says]) ? <span /> : <Text size="sm">{again.says}</Text>}
-        <Button size="xs" variant="default" disabled={action.busy} onClick={() => void reviewAgainNow()}>
+        <Button size="xs" variant="default" disabled={action.busy} loading={action.busy} onClick={() => void reviewAgainNow()}>
           {again.label}
         </Button>
       </Group>

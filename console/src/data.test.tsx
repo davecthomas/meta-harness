@@ -559,14 +559,6 @@ const NOT_MOVED = [
   "features/overview/GettingStarted.tsx",
   "features/overview/Overview.tsx",
   "features/overview/WorkReport.tsx",
-  "features/performance/GoalCosts.tsx",
-  "features/performance/KeyNumbers.tsx",
-  "features/performance/MetricChart.tsx",
-  "features/performance/PerformancePage.tsx",
-  "features/performance/RecordsStart.tsx",
-  "features/repos/Activity.tsx",
-  "features/repos/ReposPage.tsx",
-  "features/repos/health.ts",
   "features/settings/RepoSettings.tsx",
   "features/settings/SettingsPage.tsx",
   "features/settings/TrackerDefaults.tsx",
@@ -581,9 +573,6 @@ const NOT_MOVED = [
   "features/tasks/TasksPage.tsx",
   "features/tasks/WaitingToStart.tsx",
   "features/tasks/WorkflowApproval.tsx",
-  "features/trackers/GoalTrackerFields.tsx",
-  "features/trackers/TrackersView.tsx",
-  "features/trackers/refs.ts",
 ];
 
 test("no new file runs a read outside the store", () => {
@@ -674,8 +663,6 @@ const OLD_SIGNALS = [
   "features/goals/tabs/WorkTab.tsx",
   "features/overview/Overview.tsx",
   "features/overview/WorkReport.tsx",
-  "features/repos/Activity.tsx",
-  "features/repos/health.ts",
   "features/tasks/TaskPage.tsx",
   "features/tasks/TasksPage.tsx",
 ];

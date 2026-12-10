@@ -24,7 +24,9 @@ call marked it with, if any (`extra={"problem": "setup"}`), and the task and goa
 health (meta_harness/health) keeps each problem for a week from these, and works out its kind and priority.
 Version 4 adds `fix_at`, where a setup problem is fixed (`extra={"problem": "setup", "fix_at":
 "config:system_health"}`), which the Health card draws as a button. Version 3's signature includes the file, and `template_signature` is the version 2 signature (the logger and the
-message template alone), which an issue System health filed before version 3 names.
+message template alone), which an issue System health filed before version 3 names. Version 6 adds `frames`,
+where the exception the record carried was raised, which a filed issue names a cause from: the log line itself
+only reports the failure.
 
 A service calls `install` once at startup. Nothing here raises: a problem that cannot be reported is dropped,
 since reporting it is not worth a service.
@@ -35,6 +37,7 @@ import logging
 import re
 import threading
 import time
+import traceback
 from collections.abc import Callable
 from typing import Any
 
@@ -65,17 +68,34 @@ MARKS = (SETUP, WORK, DEFECT, OUTSIDE, PERSON)
 # A task's or a goal's id in a message: what the problem is about.
 NAMED = re.compile(r"\b[tg]-[0-9a-f]{12}\b")
 # Where a setup problem is fixed, as `extra={"problem": "setup", "fix_at": ...}`: a console settings page
-# (`config:<kind>`), the GitHub App's permissions page, or a page outside Muxxy (an https address).
-FIX_AT = re.compile(r"^(config:[a-z][a-z_]*|github_app|https://\S+)$")
+# (`config:<kind>`), the console's Users page, the GitHub App's permissions page, a setting of the deployment's
+# environment (`environment:<NAME>`, which has no page to open), or a page outside Muxxy (an https address).
+# The App's place may name the permissions a call asked for (`github_app:actions=write`), so every line that met
+# the same missing permission names the same place, which System health shows as one card (health/causes.py).
+# A settings page's place may name the setting (`config:system_health.assignee`), for one the settings check
+# holds until it is fixed, so System health knows when it is (health/checks.py).
+# Every log call marked setup names one (tests/health/test_marks.py): a line with no place a sysadmin can go is
+# no setup problem.
+_GRANT = r"[a-z_]+=(?:read|write)"
+FIX_AT = re.compile(
+    rf"^(config:[a-z][a-z_]*(?:\.[a-z][a-z_.]*)?|users|github_app(?::{_GRANT}(?:,{_GRANT})*)?|environment:[A-Z][A-Z0-9_]*|https://\S+)$"
+)
 # The event's version whose mark may say outside, beside where a setup problem is fixed (`fix_at`).
-VERSION = 5
+VERSION = 6
+# How many frames of a carried exception a report holds, the innermost last, and how long each may be.
+FRAMES, FRAME_CHARS = 8, 200
+
+
+def _own(path: str) -> str | None:
+    """A file of Muxxy's own, from the package down, as GitHub shows it under src/; None for any other file."""
+    found = path.rfind("/meta_harness/")
+    return f"src{path[found:]}" if found >= 0 else None
 
 
 def where(record: logging.LogRecord) -> str:
     """The file that logged the record, from the package down, as GitHub shows it under src/."""
     path = str(record.pathname or "").replace("\\", "/")
-    found = path.rfind("/meta_harness/")
-    return f"src{path[found:]}" if found >= 0 else path.rsplit("/", 1)[-1]
+    return _own(path) or path.rsplit("/", 1)[-1]
 
 
 # Exceptions that say another system, Muxxy's database included, did not answer: whatever block caught one.
@@ -113,6 +133,39 @@ def _code_mistake() -> tuple[type[BaseException], ...]:
 
 NO_ANSWER = _no_answer()
 CODE_MISTAKE = _code_mistake()
+
+
+def _file(path: str) -> str:
+    """A file as a frame names it: Muxxy's own as `where` names it, a library's from its package's folder."""
+    path = path.replace("\\", "/")
+    if own := _own(path):
+        return own
+    found = path.rfind("/site-packages/")
+    return path[found + len("/site-packages/") :] if found >= 0 else path.rsplit("/", 1)[-1]
+
+
+def frames(record: logging.LogRecord) -> list[str]:
+    """Where the exception a record carries was raised, as `file:line in function`, the innermost frame last and
+    at most FRAMES of them. Empty for a record that carries none. The line that logs a failure only reports it:
+    these say where it began, which a filed issue names a cause from (health/filing.py). An exception raised
+    from another is followed to that one, so the last frame is where the first of them was raised."""
+    found, walked, met = _carried(record), [], set()
+    while found is not None and id(found) not in met:
+        met.add(id(found))
+        walked += traceback.extract_tb(found.__traceback__)
+        found = found.__cause__ or (None if found.__suppress_context__ else found.__context__)
+    return [f"{_file(frame.filename)}:{frame.lineno} in {frame.name}"[:FRAME_CHARS] for frame in walked[-FRAMES:]]
+
+
+def own_frame(raised: list[str]) -> tuple[str, int] | None:
+    """The innermost frame in Muxxy's own code among those `frames` gave, as its file and line: where a fault in
+    Muxxy most likely is. None when no frame is in Muxxy's code."""
+    for frame in reversed(raised):
+        place = frame.rsplit(" in ", 1)[0]
+        path, _, line = place.rpartition(":")
+        if path.startswith("src/") and line.isdigit():
+            return path, int(line)
+    return None
 
 
 def _carried(record: logging.LogRecord) -> BaseException | None:
@@ -249,6 +302,7 @@ class Reporter(logging.Handler):
             try:
                 marked = mark(record)
                 fixed_at = fix_at(record)
+                raised = frames(record)
                 self._emit(
                     EVENT,
                     {
@@ -263,6 +317,7 @@ class Reporter(logging.Handler):
                         "line": record.lineno,
                         **({"mark": marked} if marked else {}),
                         **({"fix_at": fixed_at} if fixed_at else {}),
+                        **({"frames": raised} if raised else {}),
                         "named": sorted(named | held_named),
                         # When the first held record happened: the held part of `count` is counted then.
                         **({"held_since": _iso(held_since)} if waiting and held_since is not None else {}),

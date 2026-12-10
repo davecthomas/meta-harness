@@ -3,19 +3,24 @@
 """The label watch (docs/specs/watch-a-label.md, part 2): the one reader of a watching goal's label.
 
 A repeating pass of the planner, every MH_LABEL_WATCH_SECONDS (300). Each turn takes the goals that watch and
-have not stopped, oldest watch first, and for each, as that goal's work and in a part of its own so one goal's
-failure never stops the next:
+have not stopped, oldest watch first, and looks at each (`look`), as that goal's work and in a part of its own
+so one goal's failure never stops the next. The planner service also looks at one goal at once: when it starts
+watching, when its watch is turned on again, when it resumes, and when its owner presses Check for new issues
+now. A goal is looked at by one look at a time. A look:
 
 1. reads the open issues with the goal's label (`Tracker.list_labeled`), unless the goal is paused;
 2. routes each by its link: no link, or a link to a goal that has ended, joins this goal; a link to another
    open goal stays there; this goal's dropped link stays out and never goes through `store.add_refs`, which
-   would clear a plan's decision; this goal's closed link goes back to open, to be planned again;
+   would clear a plan's decision; this goal's closed link goes back to open, to be planned again; this
+   goal's open link that is held for its repo (`no_repo`) is placed again when the issue now names a repo, or
+   when the planner picked a repo for it that was never used;
 3. gives it a repo: an issue of GitHub or Muxxy's own tracker is in its own repo; any other names it (a
-   `Repo:` line or a `repo:<name>` label) among the repos its owner can push to, or goes to `repo_pick`,
-   whose reason is kept on the link; with no pick, or a repo the owner cannot push to, it joins held
-   (`no_repo`); one naming a repo outside the goal's limit is left alone;
+   `Repo:` line or a `repo:<name>` label) among the repos its owner can push to, or goes to
+   `repo_pick.place`, whose one repo and reason are kept on the link; with no pick, or a repo the owner cannot
+   push to, it joins held (`no_repo`); one naming a repo outside the goal's limit is left alone;
 4. adds it: a new repo joins the goal's `repos` (a `goal_changed` event), the issue joins through
-   `store.add_refs` with an `issue_added` event, and the goal is swept at once.
+   `store.add_refs` with an `issue_added` event, and the goal is swept at once. The sweep works in the repo
+   the link holds (sweep._take_in_added).
 
 A read that still fails after the transport's retries goes into the goal's sweep errors, nobody is asked, and
 the next turn reads again.
@@ -24,11 +29,12 @@ the next turn reads again.
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Any
 
 from meta_harness import db, environment, fallback, github_user, goal_repos, owners, passes, work
 from meta_harness.events.client import Events
-from meta_harness.planner import epics, planning, reach, repo_pick, store
+from meta_harness.planner import epics, planning, reach, repo_pick, store, watch
 from meta_harness.planner.sweep import SweepResult, goal_tracker
 from meta_harness.planner.tracker import Issue, Tracker
 from meta_harness.trackers import github, jira, own
@@ -36,7 +42,11 @@ from meta_harness.trackers.base import TrackerError
 
 log = logging.getLogger("meta_harness.planner")
 
-JOIN, REOPEN, LEAVE = "join", "reopen", "leave"
+JOIN, REOPEN, PLACE, LEAVE = "join", "reopen", "place", "leave"
+# What holds an issue that has no repo to work in (failures.HOLDS).
+NO_REPO = "no_repo"
+# The name of the pass that looks at one goal behind a request (passes.once).
+ONE_GOAL = "label watch of one goal"
 # The trackers whose issues are in a code repo already: the issue's `repo` is where its work is done.
 IN_THEIR_REPO = (github.SCHEME, own.SCHEME)
 
@@ -58,6 +68,8 @@ class Hooks:
     change_with: Callable[..., tuple[dict, dict]]
     sweep_one: Callable[[dict], Awaitable[SweepResult]]
     swept: Callable[[str, list[str]], None]
+    # The goals a look is at work on now: a goal is looked at by one look at a time.
+    looking: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -70,11 +82,20 @@ class Placed:
     held: str | None = None
 
 
+@dataclass
+class Looked:
+    """What one look did: the sweep that followed when the goal took an issue in or gave one its repo (None
+    when it did neither), and what the look itself could not do."""
+
+    swept: SweepResult | None = None
+    problems: list[str] = field(default_factory=list)
+
+
 async def turn(hooks: Hooks) -> None:
     """One turn of the pass: each goal that watches, oldest watch first, in a part of its own."""
     goals = await asyncio.to_thread(_watching)
     for goal in goals:
-        await passes.part(f"label watch of goal {goal['id']}", lambda goal=goal: _goal_turn(hooks, goal))
+        await passes.part(f"label watch of goal {goal['id']}", lambda goal=goal: look(hooks, goal))
 
 
 def _watching() -> list[dict]:
@@ -82,22 +103,31 @@ def _watching() -> list[dict]:
         return store.watching_goals(conn)
 
 
-async def _goal_turn(hooks: Hooks, goal: dict) -> None:
-    """One goal's turn, as that goal's work: its keys pay for the model calls, its operator's access reads GitHub."""
-    with work.Work.for_goal(goal).run():
-        await _watch_goal(hooks, goal)
+async def look(hooks: Hooks, goal: dict) -> Looked:
+    """One look at one goal's label, as that goal's work: its keys pay for the model calls, its operator's
+    access reads GitHub. A goal that is not watching, is paused or has ended is not looked at, and nor is one
+    another look is at work on: that look is the look."""
+    if not watch.watching(goal) or goal["status"] == "paused" or goal["status"] not in store.OPEN_GOAL_STATUSES:
+        return Looked()
+    if goal["id"] in hooks.looking:
+        return Looked()
+    hooks.looking.add(goal["id"])
+    try:
+        with work.Work.for_goal(goal).run():
+            return await _watch_goal(hooks, goal)
+    finally:
+        hooks.looking.discard(goal["id"])
 
 
-async def _watch_goal(hooks: Hooks, goal: dict) -> None:
-    if goal["status"] == "paused":
-        return
+async def _watch_goal(hooks: Hooks, goal: dict) -> Looked:
     limit = list((goal.get("watch") or {}).get("repos") or [])
     tracker = goal_tracker(hooks.tracker, goal)
     try:
         issues = await epics.without(await tracker.list_labeled(goal["label"], limit))
     except TrackerError as err:
-        hooks.swept(goal["id"], [f"{goal['label']}: the issues with the label could not be read: {err}"])
-        return
+        problem = f"{goal['label']}: the issues with the label could not be read: {err}"
+        hooks.swept(goal["id"], [problem])
+        return Looked(problems=[problem])
     problems: list[str] = []
     writable = _Writable(goal)
     changed = False
@@ -111,13 +141,10 @@ async def _watch_goal(hooks: Hooks, goal: dict) -> None:
             changed = True
             # Its repos may have grown.
             goal = await asyncio.to_thread(_reload, goal)
-    if changed:
-        result = await hooks.sweep_one(goal)
-        problems.extend(result.errors)
-    if problems:
-        hooks.swept(goal["id"], problems)
-    elif changed:
-        hooks.swept(goal["id"], [])
+    result = await hooks.sweep_one(goal) if changed else None
+    if problems or result is not None:
+        hooks.swept(goal["id"], [*problems, *(result.errors if result is not None else [])])
+    return Looked(result, problems)
 
 
 def _reload(goal: dict) -> dict:
@@ -126,8 +153,9 @@ def _reload(goal: dict) -> dict:
 
 
 async def _route(hooks: Hooks, goal: dict, issue: Issue, limit: list[str], writable: "_Writable") -> bool:
-    """Route one issue by its link. Returns whether the goal took it in or took it up again, for a sweep."""
-    how = await asyncio.to_thread(_how, goal["id"], issue.ref)
+    """Route one issue by its link. Returns whether the goal took it in, took it up again or gave it its repo,
+    for a sweep."""
+    how = await asyncio.to_thread(_how, goal["id"], issue)
     if how == LEAVE:
         return False
     if how == REOPEN:
@@ -138,6 +166,8 @@ async def _route(hooks: Hooks, goal: dict, issue: Issue, limit: list[str], writa
     if placed.held is None and not _has(goal["repos"], placed.repo):
         goal, _ = await asyncio.to_thread(hooks.change_with, goal["id"], "planner", repos=[*goal["repos"], placed.repo])
     repo = placed.repo if placed.held is None else goal_repos.item_repo(goal["repos"])
+    if how == PLACE:
+        return await asyncio.to_thread(_place_again, goal["id"], issue.ref, repo, placed)
     added = await asyncio.to_thread(_add, goal["id"], issue.ref, repo, placed)
     if not added:
         return False
@@ -147,17 +177,31 @@ async def _route(hooks: Hooks, goal: dict, issue: Issue, limit: list[str], writa
     return True
 
 
-def _how(goal_id: str, ref: str) -> str:
+def _how(goal_id: str, issue: Issue) -> str:
     """What the issue's link says to do with it, for this goal."""
+    ref = issue.ref
     with db.session(autocommit=True) as conn:
         found = store.link(conn, ref)
         if found is None:
             return JOIN
         if found["goal_id"] == goal_id:
             # Dropped: a person removed it, or a plan left it out. It stays out while it is open and labeled.
-            return REOPEN if found["state"] == "closed" and not found["dropped"] else LEAVE
+            if found["dropped"]:
+                return LEAVE
+            if found["state"] == "closed":
+                return REOPEN
+            return PLACE if _placed_again(found, issue) else LEAVE
         # Another goal's: it stays there while that goal is open and has not dropped it.
         return LEAVE if ref in store.holders(conn, [ref]) else JOIN
+
+
+def _placed_again(link: dict[str, Any], issue: Issue) -> bool:
+    """Whether an issue the goal holds for its repo is placed again: only with something new to go on. Either
+    the issue now names a repo, or the planner picked a repo for it that was never used, as the sweep once held
+    every picked issue of a goal with two repos. One with neither waits for its text to name a repo, so no
+    model is asked about it turn after turn."""
+    waits = link["state"] == "open" and not link["task_id"] and link.get("held_kind") == NO_REPO
+    return waits and bool(link.get("repo_reason") or named_repo(issue))
 
 
 def _reopen(goal_id: str, ref: str) -> bool:
@@ -173,8 +217,20 @@ def _add(goal_id: str, ref: str, repo: str, placed: Placed) -> bool:
         if placed.reason:
             store.set_link_repo_reason(conn, ref, placed.reason)
         if placed.held:
-            store.set_link_held(conn, ref, placed.held, "no_repo")
+            store.set_link_held(conn, ref, placed.held, NO_REPO)
         return True
+
+
+def _place_again(goal_id: str, ref: str, repo: str, placed: Placed) -> bool:
+    """Give an issue the goal holds for its repo the repo it was placed in now, and let it go on. One that
+    still has none keeps its hold, with why, and loses the pick that was not used. Returns whether it has a
+    repo now."""
+    with db.session(autocommit=True) as conn:
+        if placed.held:
+            store.set_link_repo_reason(conn, ref, None)
+            store.set_link_held(conn, ref, placed.held, NO_REPO)
+            return False
+        return store.place_link(conn, goal_id, ref, repo, placed.reason)
 
 
 def _has(repos: list[str], repo: str) -> bool:
@@ -186,13 +242,17 @@ class _Writable:
 
     def __init__(self, goal: dict) -> None:
         self.owner = owners.owner_of(goal)
-        self._names: list[str] | None = None
+        self._repos: list[dict[str, Any]] | None = None
+
+    async def repos(self) -> list[dict[str, Any]]:
+        """Each with what the code host says of it: its name, description, language and last push."""
+        if self._repos is None:
+            found = await reach.offered(self.owner)
+            self._repos = [r for r in found.get("repos") or [] if r.get("access") == "write"]
+        return self._repos
 
     async def names(self) -> list[str]:
-        if self._names is None:
-            found = await reach.offered(self.owner)
-            self._names = [str(r["name"]) for r in found.get("repos") or [] if r.get("access") == "write"]
-        return self._names
+        return [str(r["name"]) for r in await self.repos()]
 
 
 def named_repo(issue: Issue) -> str:
@@ -233,8 +293,7 @@ async def _place(goal: dict, issue: Issue, limit: list[str], writable: _Writable
         if found:
             return Placed("", held=f"it names the repo {named}, which fits more than one repo {who} can push to")
         return Placed("", held=f"it names the repo {named}, which {who} cannot push to")
-    picked = await repo_pick.pick({**goal, "title": issue.title, "statement": issue.body}, "")
-    for name, reason in picked.items():
-        if _has(pushable, name):
-            return Placed(name, reason=reason)
+    picked = await repo_pick.place(goal, issue, [r for r in await writable.repos() if _has(pushable, str(r["name"]))])
+    if picked is not None:
+        return Placed(picked[0], reason=picked[1])
     return Placed("", held="it names no repo, and none of the repos its owner can push to was picked for it")

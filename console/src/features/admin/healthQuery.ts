@@ -61,7 +61,10 @@ export function matches(p: HealthProblem, q: string, titles: Record<string, stri
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return true;
   const named = [...p.tasks, ...p.goals];
-  const text = [p.message, p.service, p.logger, p.path, p.signature, ...named, ...named.map((id) => titles[id] ?? "")].join("\n").toLowerCase();
+  // A cause's card is found by its title and remedy, and by any line that logged it.
+  const logged = (p.places ?? []).flatMap((place) => [place.message, place.service, place.path, place.signature]);
+  const cause = p.cause ? [p.cause.title, p.cause.remedy] : [];
+  const text = [p.message, p.service, p.logger, p.path, p.signature, ...cause, ...logged, ...named, ...named.map((id) => titles[id] ?? "")].join("\n").toLowerCase();
   return words.every((w) => text.includes(w));
 }
 
@@ -74,6 +77,9 @@ export function inView(p: HealthProblem, view: View): boolean {
 
 const seenIn = (p: HealthProblem, seen: Seen) => (seen === "week" ? true : p.counts[seen] > 0);
 
+// The services that logged a problem: every one whose line is on a cause's card.
+export const servicesOf = (p: HealthProblem): string[] => [...new Set([p.service, ...(p.places ?? []).map((place) => place.service)])];
+
 type Facet = "view" | "kinds" | "priority" | "service" | "seen";
 
 // Whether a problem passes the search and every filter but the one left out, which its own counts are for.
@@ -83,7 +89,7 @@ function passes(p: HealthProblem, f: Filters, titles: Record<string, string>, wi
     (without === "view" || inView(p, f.view)) &&
     (without === "kinds" || !f.kinds.length || f.kinds.includes(p.kind)) &&
     (without === "priority" || f.priority === "any" || p.priority === "high") &&
-    (without === "service" || !f.service || p.service === f.service) &&
+    (without === "service" || !f.service || servicesOf(p).includes(f.service)) &&
     (without === "seen" || seenIn(p, f.seen))
   );
 }
@@ -112,16 +118,16 @@ export interface Counts {
 // How many problems each choice would show, with the search and the other filters as they are.
 export function counts(problems: HealthProblem[], f: Filters, titles: Record<string, string>): Counts {
   const by = (facet: Facet) => problems.filter((p) => passes(p, f, titles, facet));
-  const tally = (rows: HealthProblem[], key: (p: HealthProblem) => string) =>
-    rows.reduce<Record<string, number>>((all, p) => ({ ...all, [key(p)]: (all[key(p)] ?? 0) + 1 }), {});
+  const tally = (rows: HealthProblem[], keys: (p: HealthProblem) => string[]) =>
+    rows.reduce<Record<string, number>>((all, p) => keys(p).reduce((sum, key) => ({ ...sum, [key]: (sum[key] ?? 0) + 1 }), all), {});
   const forView = by("view");
   const forPriority = by("priority");
   const forSeen = by("seen");
   return {
     views: Object.fromEntries(VIEWS.map(([v]) => [v, forView.filter((p) => inView(p, v)).length])) as Record<View, number>,
-    kinds: tally(by("kinds"), (p) => p.kind),
+    kinds: tally(by("kinds"), (p) => [p.kind]),
     priority: { any: forPriority.length, high: forPriority.filter((p) => p.priority === "high").length },
-    services: tally(by("service"), (p) => p.service),
+    services: tally(by("service"), servicesOf),
     seen: Object.fromEntries(SEEN.map(([s]) => [s, forSeen.filter((p) => seenIn(p, s)).length])) as Record<Seen, number>,
   };
 }

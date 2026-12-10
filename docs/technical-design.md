@@ -676,7 +676,7 @@ issues](#sizing-and-splitting-issues)). The progress figure counts the parts and
 base first. Its Health tab reads `GET /v1/repos/health` (`planner/repo_health.py`): whether the base's newest
 checked commit passes on the code host and in the sandbox, the fix task for a failing base, how long the checks
 usually take, the checks rerun in the last seven days, the repo's goals, tasks and pull requests, and the last change
-that went live. It asks the code host only for the checks' usual times, which it keeps ten minutes. The Activity tab
+that went live. The answer is kept by who may see it (`kept.py`) and dropped when an event changes a repo's base or checks. A repeating pass, every 30 seconds, reads the checks from the code host, so a page never waits on it once a repo has been read, and an unreachable code host leaves the last answer in place. The Activity tab
 shows each repo's pull requests from `GET /v1/activity`, and the Settings tab holds the repositories' configuration.
 The sidebar counts the repos whose base fails. New goal and a goal's fields show the same base marker beside each
 repo (`RepoMarker.tsx`).
@@ -845,7 +845,9 @@ plan for an issue that joined after the plan was approved, Run again for a task 
 written for any other hold. Pressing it (`POST /v1/goals/{id}/set-aside/retry`) reopens a met goal and starts that work at once:
 the row already says why it was set aside, so the button asks nothing more. If that is refused, Muxxy
 puts the goal and issue back as they were. No sweep makes a goal `met` if it got nothing done: the goal stays open,
-and its owner is asked.
+and its owner is asked. The list of needs then asks about each issue the goal set aside, so the Board shows each in
+Needs attention with its button. `board.place` serves such a row with no `set_aside`, so the goal's page counts it
+once, as needing its owner, and does not list it under Set aside too.
 
 These go to a person at every level:
 
@@ -1187,7 +1189,8 @@ first" (409). `GET /v1/goals/{id}` returns `changes`, oldest first.
 **Watch columns.** Three nullable columns hold the label watch (`docs/specs/watch-a-label.md`). `planner.goal.watch`
 is JSON, `{"repos", "since", "stopped_at"}`. `planner.goal.intake_at` is when the goal's open intake started.
 `planner.issue_link.repo_reason` is why the planner chose the issue's repo. `store.set_watch`, `store.set_intake`
-and `store.set_link_repo_reason` save them. `store.watching_goals` lists open goals whose watch has no `stopped_at`,
+and `store.set_link_repo_reason` save them, and `store.place_link` gives an issue held for its repo the repo and
+the reason together. `store.watching_goals` lists open goals whose watch has no `stopped_at`,
 oldest `since` first. `planner.goal.watch` is set by the route below. `repo_reason` is set by the label watch below. `intake_at` is set by the intake below.
 
 **Watching a label.** `POST /v1/goals` takes `watch` (`{"repos": [...]}`) for a goal with a label
@@ -1206,31 +1209,47 @@ refuses an empty plan for any other goal. `POST /v1/goals/{id}/watch` with `{"on
 `goal_watch_set` (`goal_id`, `on`, `by`). `GET /v1/goals/{id}` serves `watch` with `last`, `{"at", "refs"}`: the
 planner's latest `issue_added` events, those within five minutes of the newest, or null when it took none in. The
 sweep never meets a goal that watches, and reads no label for a goal with `watch`: it takes in the issues added to
-it, as it does for issues added by key. Once the goal stops watching, it is met when its work ends, and one that
+it, as it does for issues added by key. An issue whose tracker cannot tell its repo works in the repo the planner
+picked for it, the one its link holds with `repo_reason` (`sweep._take_in_added`). The sweep holds an issue as
+`no_repo` only when it has neither. It once read each issue again and held every picked issue of a goal with two
+repos, which asked the owner what the watch had decided. Once the goal stops watching, it is met when its work ends, and one that
 stopped before any issue came is met once none of its tasks has work left.
 
 **The label watch** (`planner/label_watch.py`) is the one reader of a watching goal's label. The planner starts it
 with `passes.every("label watch", ...)` every `MH_LABEL_WATCH_SECONDS` (300; 0 turns it off; a bad value falls back
 to 300 and is logged as an error that names it, `fallback.py`). Each turn takes `store.watching_goals`, oldest
-watch first, and runs each goal as `Work.for_goal` in its own `passes.part`, so one goal's failure never stops the
-next. A paused goal is skipped. For a goal that is not paused it:
+watch first, and looks at each goal (`label_watch.look`) as `Work.for_goal` in its own `passes.part`, so one goal's
+failure never stops the next. The planner service also looks at one goal at once, behind the request
+(`passes.once("label watch of one goal", ...)`): when a watching goal is created, when its watch is turned on
+again, and when it resumes. `POST /v1/goals/{id}/sweep` (Check for new issues now) waits for a look of a watching
+goal before it sweeps, and its answer's `errors` start with what the look could not do. A goal is looked at by one
+look at a time (`Hooks.looking`): a second that starts while one runs does nothing. A paused goal is skipped. For
+a goal that is not paused a look:
 
 1. Reads the open issues with the label: `Tracker.list_labeled(label, repos)`, where `repos` is the watch's limit.
    Muxxy's own tracker reads its table. A read that still fails after the transport's retries goes into the goal's
-   sweep errors (`service.swept`), nobody is asked, and the next turn reads again. The Jira and GitHub adapters
-   answer with a `TrackerError` until a later change builds their reads.
+   sweep errors (`service.swept`), nobody is asked, and the next turn reads again.
 2. Routes each issue by `store.link`. No link, or a link to a goal that has ended, joins this goal. A link to
    another open goal stays there, so an issue with two watched labels goes to the goal that has watched longer. This
    goal's dropped link stays out and never goes through `store.add_refs`, which would clear the plan's decision.
    This goal's closed link goes back to open with no task and no plan decision (`store.reopen_link`), and the goal is
    swept, so planning runs again. When a plan keeps the issue, `sweep.new_task` finds the closed task that
-   `tasks.create` answers with and calls the Task API's `reopen` in place of making a task.
+   `tasks.create` answers with and calls the Task API's `reopen` in place of making a task. This goal's open link
+   held as `no_repo`, with no task, is placed again by step 3 when there is something new to go on: the issue now
+   names a repo, or its link has a `repo_reason` for a pick that was never used. `store.place_link` then saves the
+   repo and lifts the hold, and the goal is swept. A second pick that names no repo clears `repo_reason`, so no
+   model is asked about the issue again until its text names a repo.
 3. Gives it a repo. A GitHub issue stays in its own repo. An issue of Muxxy's own tracker stays in its own repo too, and is left alone when the owner cannot push there. Any other names its repo
    with a `Repo:` line or a `repo:<name>` label, checked against the repos the owner can push to
-   (`reach.offered`) and the watch's limit. One that names none goes to `repo_pick.pick`, with the issue's title and
-   text, and the reason is kept in `issue_link.repo_reason`. No pick, or a named repo the owner cannot push to,
-   joins the goal held as `no_repo`, with a reason that says which. An issue that is in or names a repo outside the
-   limit is left alone.
+   (`reach.offered`) and the watch's limit. One that names none goes to `repo_pick.place`, which asks one model
+   (job `write`, prompts `place-issue` and `place-issue-input`) for the one repo the issue's work is done in. The
+   model gets the issue's title and text, the repos the owner can push to within the limit, and where the owner's
+   earlier issues of the same tracker project did their work (`store.repos_of_earlier`): each repo with how many
+   of them became a task there and the titles of the latest. Earlier issues weigh more than a repo's name or
+   description, which alone sent issues to the wrong repo. The repo and its reason are kept on the link
+   (`issue_link.repo`, `issue_link.repo_reason`). No pick, or a named repo the owner cannot push to, joins the
+   goal held as `no_repo`, with a reason that says which. An issue that is in or names a repo outside the limit is
+   left alone.
 4. Adds it. A repo new to the goal joins its `repos` through `change_with` (a `goal_changed` event). The issue joins
    through `store.add_refs`, with an `issue_added` event from the planner, and the goal is swept at once.
 
@@ -1697,6 +1716,8 @@ system is down, and when it last happened before the system came back (`actions.
 Muxxy's own systems stays the sysadmin's. `GET /v1/outside` (`planner/outside_api.py`) answers every page: the
 systems that are down, each with its id, name, sentence, status page, since when, and how much of the caller's own
 work it holds.
+
+For an admin, `GET /v1/needs` keeps System health's part in `kept.py`, dropped by `health` events, so System health is read once between two of them.
 
 `GET /v1/needs` serves the held work apart, as `waiting`: each item has a need's shape and `held_by`, the system's
 id. It asks nothing and is not counted. `GET /v1/tasks?has_it=outside` lists the held tasks. Repo health gives each
@@ -2550,11 +2571,10 @@ Assertive and YOLO, it also ends a hold for a task's own limit that it can't rai
 | `rerun_checks` | Rerun failed jobs; on the base, newest commit only, so old code isn't deployed | Policy, by run attempts |
 | `restart_checks` | Close and reopen a pull request whose required checks never started | Policy, per head commit |
 
-**Stuck tasks in System health.** The Task Manager logs a stuck task once as a defect (`supervisor/stops.py`): one
-it sets aside, or one it hands to a person in a stuck situation. The line's template holds the situation it stopped
-in, so System health keeps one problem for each cause. Its card counts the tasks it named and what they spent, and
-offers File issue and Fix it. The next planning run for a repo gets that repo's stops of the last two weeks, as data
-between random markers (`planner/stuck_causes.py`).
+**Stuck tasks.** The Task Manager logs a stuck task once (`supervisor/stops.py`): one it sets aside, or one it
+hands to a person in a stuck situation. The line's template holds the situation it stopped in. A stop is the task's
+own state, so the line is INFO with no problem mark, and System health never lists it. The next planning run for a
+repo gets that repo's stops of the last two weeks, as data between random markers (`planner/stuck_causes.py`).
 
 **A task that loosens a guard.** The planning run asks about a task that removes or loosens a check, a limit or a
 review: a gap that starts `Loosens a guard:` (`plans.GUARD_GAP`). While one is open the plan offers no approval at
@@ -2754,8 +2774,12 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   chosen kind wins, and the kinds a sysadmin picks from leave out `deploy`.
   The cause decides the kind. Every warning and error log call says what it means (`problems.MARKS`,
   `tests/health/test_marks.py`): `defect` (Muxxy's own code is wrong), `outside` (another system, a sibling service
-  included, failed or did not answer), `setup` (a sysadmin fixes a setting), `work` (a task's or goal's own failure)
-  or `person` (Muxxy refused a person's request, never sent). An error of the family carries its class's mark, which
+  included, failed or did not answer), `setup` (a sysadmin fixes a setting), `work` (Muxxy failed at something for
+  one task or goal, such as a read of its earlier rounds) or `person` (Muxxy refused a person's request, never
+  sent). A task's own state is no problem: a task that stopped stuck, a run that failed or ended with its review
+  unresolved, the Task Manager's decision on a task and a budget hold log at INFO with no mark, since the task's
+  page and the list of what needs the operator say them (`tests/health/test_marks.py` fails one that is louder).
+  An error of the family carries its class's mark, which
   wins over the call's, so one call that catches several kinds marks each for its own; an exception no code caught,
   which a library logs, is a defect. One log line has one mark, since a problem's mark is its newest sighting's.
   A `defect`, `setup` or `work` mark makes that kind, except a `work` mark on a problem that named 10 or more tasks
@@ -2769,11 +2793,56 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   a line marked `defect` named a task in the last day, which it stopped. One the setting lines made high falls only
   after a day under all of them, so it never flaps.
   A setup problem names where it is fixed: the `SettingError` the line carries says first
-  (`SettingError.fix_at`), then its call, `extra={"problem": "setup", "fix_at": ...}`. The place is
-  `config:<kind>` (a console settings page), `github_app` (the GitHub App's permissions page) or an https
-  address outside Muxxy.
+  (`SettingError.fix_at`), then its call, `extra={"problem": "setup", "fix_at": ...}`. Every log call marked
+  `setup` names one (`tests/health/test_marks.py`). The place is `config:<kind>` (a console settings page),
+  `users` (the console's Users page), `github_app` (the GitHub App's permissions page), `environment:<NAME>` (a
+  setting of the deployment's environment, which has no page to open) or an https address outside Muxxy. A missing
+  permission of the App names the permissions its call asked for, as `github_app:actions=write`
+  (`code_hosts.base.app_place`). A line
+  with no place a sysadmin can go is no setup problem. It is marked for what it is: `defect` for a shipped file
+  that is missing or a credential that reached text about to be posted, `work` for a goal's own setting. The
+  filing of a security alert is one: it is for no goal, so a tracker that asks for a goal's project is Muxxy's
+  own fault (`planner/security_alerts.py`).
   Version 4 of `service_problem` carries it, the row keeps it in `health_problem.fix_at`, and the card draws one
-  button for it, first and recommended (`health/destination.py`). A setup problem that names none keeps its card.
+  button for it, first and recommended (`health/destination.py`). The GitHub App's button opens the App's own
+  permissions page, which is under its organization's settings when an organization owns it
+  (`github_app.permissions_page`, from `GET /app`, read once an hour). With several Apps it is the page of the
+  App whose owner the problem's message names. A place in the environment gets no button.
+  The fix button says "File and fix it" while the problem has no issue and "Fix it" once it is filed
+  (`store.fix_label`).
+  The Health page serves one card for each cause (`health/causes.py`). A setup problem's cause is the place it
+  is fixed. For the GitHub App that is the permissions named, whatever the level, so a line that asked to read
+  Actions and one that asked to write share a card. An outage's cause is the system that did not answer
+  (`outside.classify`). A problem with neither is its own cause and keeps its own card, and so does one that is
+  filed or being fixed, which has an issue or a goal of its own. The card is its newest problem, with the counts
+  of all of them added up, the tasks and goals any of them named, and each line that logged it under `places`.
+  Dismissed problems of a cause share a card apart from the open ones. Code writes the card's title ("The GitHub
+  App has no access to Actions") and its remedy: for a permission, the level to grant (the highest any line asked
+  for) and where; for a setting, its Configuration page or its name in the environment; for an outage, since when
+  the system did not answer and how many tasks and goals met it. The remedy is the problem's next step
+  (`store.next_step`), and a model writes no summary for a problem on a cause's card (`store.summarized`). A
+  sysadmin may dismiss a setup or outage problem that is only seen (`store.dismissable`). A press on a card
+  (dismiss, undo, change kind) acts on every problem on it, in one transaction (`health_api._card`). What needs
+  the operator holds one ask for each of Muxxy's own systems, however many lines logged it
+  (`actions.for_health`).
+  Each sweep decides whether a problem still applies (`rules.applies`), and keeps the answer on its row
+  (`health_problem.applies`, `applies_reason`). A problem seen in the last hour applies. After that, a cause
+  Muxxy can check applies while the check fails (`health/checks.py`): a permission the GitHub App lacked, against
+  what its installation grants now (`GitHubApps.granted`, read at most once in five minutes), and a setting the
+  settings check holds, against each service's newest `settings_checked` report. A settings page's place names
+  such a setting, as `config:system_health.assignee`. While a check cannot be made, the last answer stands. Any
+  other outage is over after that hour, and any other problem applies for a day after its last sighting. A
+  problem whose fix is under way, waits on its deploy, was verified or came back, and one a sysadmin dismissed,
+  is served as it stands (`rules.STANDS`). A problem that no longer applies stays listed until its week ends.
+  Its card says "No longer applies" and why: what its check found ("The GitHub App has the permission now"), or,
+  for one that went quiet, "Not seen since" its last sighting in the reader's own time, which the console writes
+  from `last_seen`. It has no buttons (`store.buttons`, `destination.apply`). It needs no sysadmin (`store.attention`),
+  makes no ask (`actions.for_health`), and the sweep neither files it nor starts a fix for it (`filing._due`,
+  `starting`, which reads its buttons). A press to file it from a page that is out of date is refused with why.
+  Problems of one cause that no longer apply share a card apart from the ones that do. A new sighting makes a
+  problem apply again. The sweep records `health_problem_changed` each time whether a problem applies changes, with
+  the state it is in as both `state` and `from`, so every open page and the list of what needs the operator
+  follow.
   The sysadmin's settings for it are the `system_health` configuration kind, and its model is the `health_issue` job.
   A defect moves to suggested while `suggestions` is on. The sysadmin's Health page (`/sysadmin/health`,
   `planner/health_api.py`) lists each problem of the week by kind, opening on those the planner marks as needing
@@ -2786,11 +2855,21 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   file, is linked and commented on instead. The tracker is checked (label, issue
   type) before the `health_issue` job drafts the title and the Problem, Fix and Tests sections; the draft is kept
   on the row until filed, so a retry pays for no other, and a failed draft waits a day (three a day in all).
+  An issue says only what is known. The line that logs a failure only reports it, so version 6 of
+  `service_problem` adds `frames`: where the exception the record carried was raised, as `file:line in function`,
+  the innermost last and at most 8 (`problems.frames`), kept on the row from the newest report that carried one
+  (`health_problem.frames`). An exception raised from another is followed to where the first was raised. For such a record the model is given the frames and the code around the innermost
+  one in Muxxy's code (`health-issue-exception-input`), and writes the fix from them. For a record with no
+  exception nothing shown says why, so the model is asked for a title, the problem and the tests alone
+  (`health-issue-no-exception`), and code writes the Fix section (`filing.find_why`): find why it happens,
+  starting from the code that calls the logging line. The issue lists the frames under what the services logged,
+  and its `Paths:` line names the logging file's directory and that of the innermost frame in Muxxy's code.
   Before the model or the issue sees a log message, credentials, email addresses, addresses other than the code
   host's and the titles of named goals and tasks are taken out, and the issue quotes one message as its template.
   Every text goes through `outbound.prepare` with `Context(redact=True)`. A filed issue is read hourly (daily once
-  a read failed) and commented on at most once a day, when the priority changed or a count rose by half, and once
-  when the problem goes quiet. Closed as not to be done by a person, with no goal holding it, it dismisses the
+  a read failed) and commented on at most once a day, when the priority changed or a count rose by half, once
+  when the problem goes quiet, and once when the sweep gives it another kind (`filing.NOW_CALLED`): the comment
+  says what System health calls it now and that it starts no fix on the issue while that holds. Closed as not to be done by a person, with no goal holding it, it dismisses the
   problem for good, and reopened brings it back; any other close keeps the problem filed, and its return reopens
   the issue. An issue that is gone is offered to be filed again. `health_issue_filed` records each filing.
   Suggestions or System health off files nothing.
@@ -2808,7 +2887,9 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   a fixed next step. A summary the issue was not given rides on the next comment, at most one a day; when no comment
   is due, the planner posts it by itself (`summary_told`). A refused comment holds that issue's comments for a day.
   A card's buttons come in one fixed order on every card (`health/moves.py`): File and fix it (Fix it once the issue
-  is filed), File issue, Dismiss. The planner fills the one it recommends: a fix for a high defect or a normal one
+  is filed), File issue, Dismiss. File issue and Fix it are a defect's alone (`store._buttons`): a filed problem
+  the sweep now calls an outage, a setup problem or a task's own keeps its issue and offers neither, and a press
+  from a page that is out of date is refused with why (`store.not_a_defect`). The planner fills the one it recommends: a fix for a high defect or a normal one
   seen 4 times in a day; File issue, for a person, for a pattern across tasks, a problem 2 of whose fixes did not
   hold, or a normal defect while Muxxy's fixes rarely hold; Dismiss for one seen less. The card says why, and a
   suggested problem's badge agrees with the filled button: Fix first (a high defect that hit 3 or more tasks in the
@@ -2909,9 +2990,18 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   each day's own figure at that day's column. The Hourly button is on for AI over 7 days at most.
 - **Kept until the next harvest:** only a harvest writes the cost store, so `GET /v1/costs` and `GET /v1/costs/goals`
   keep each answer, by what was asked and whose costs it shows, until the next harvest or a recorded VM size
-  (`Kept` in `costs/api.py`). The tasks' labels, outcomes and titles (`planner/cost_facts.py`) take seconds to
+  (`kept.Answers`, `kept.py`). The tasks' labels, outcomes and titles (`planner/cost_facts.py`) take seconds to
   gather from the Task API and the event service, so each harvest gathers them once. A request reads that copy,
   and gathers them itself only when no harvest has yet. An answer built while they could not be read is not kept.
+- **Kept answers (`kept.py`):** one module keeps what a route is slow to build. An answer is kept by what was asked
+  and who may see it, so an answer kept for an admin is never served to a user, nor one user's to another. When
+  several ask at once it is built once, and an error is never kept. An answer names the kinds of change that drop
+  it (`CHANGES` in `events/types.py`). The planner's `kept answers` pass (`passes.every`) follows the event stream
+  with `clients.events` every 2 seconds and drops what each event's kinds name. While the stream cannot be read it
+  drops everything, and an answer that names an event's kind is not served until the stream is read again. The
+  goal list's costs (`planner/goal_costs.py`) are kept until a run ends (`spend`), and a repo's checks on its
+  default branch (`head_checks` in `planner/service.py`) until a check runs on the repo (`repo`) or for 10 minutes
+  (30 seconds while one still runs). The cost routes name no event kind: a harvest drops them.
 - **Cost pages:** Performance shows the AI cost of the work: every user's to an admin, and their own work's to
   anyone else. The sysadmin's Costs page (`console/src/features/admin/CostsPage.tsx`) shows what Muxxy costs in all,
   every user's AI cost and the cloud bill, picked as All, AI or Cloud. It opens on AI, and the URL keeps a pick of All

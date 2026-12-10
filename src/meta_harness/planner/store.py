@@ -771,6 +771,33 @@ def set_link_repo_reason(conn: psycopg.Connection, ref: str, reason: str | None)
     conn.execute("UPDATE planner.issue_link SET repo_reason = %s WHERE ref = %s", (reason, ref))
 
 
+def place_link(conn: psycopg.Connection, goal_id: str, ref: str, repo: str, reason: str | None) -> bool:
+    """Give an issue the goal holds for its repo (held `no_repo`) the repo its work is done in, with why the
+    planner chose it when it did, and let it go on. Returns False, changing nothing, unless the goal holds the
+    issue open, with no task, for its repo."""
+    with conn.transaction():
+        done = conn.execute(
+            "UPDATE planner.issue_link SET repo = %s, repo_reason = %s, held_reason = NULL, held_kind = NULL, "
+            "held_system = NULL WHERE ref = %s AND goal_id = %s AND state = 'open' AND task_id IS NULL "
+            "AND NOT dropped AND held_kind = 'no_repo' AND split_into IS NULL",
+            (repo, reason, ref, goal_id),
+        )
+        return done.rowcount > 0
+
+
+def repos_of_earlier(conn: psycopg.Connection, prefix: str, titles: int = 3) -> list[dict]:
+    """Where the earlier issues whose ref starts with `prefix` did their work, as the asker may read them: each
+    repo with how many of those issues became a task there and the titles of its latest, most issues first.
+    An issue with no task says nothing of where its work belongs, so it is not counted."""
+    rows = conn.execute(
+        "SELECT repo, count(*), (array_agg(title ORDER BY last_seen_at DESC) FILTER (WHERE title IS NOT NULL))[1:%s] "
+        "FROM planner.issue_link WHERE starts_with(ref, %s) AND task_id IS NOT NULL AND NOT dropped AND repo <> '' "
+        "GROUP BY repo ORDER BY count(*) DESC, repo",
+        (titles, prefix),
+    ).fetchall()
+    return [{"repo": repo, "issues": count, "latest_titles": list(latest or [])} for repo, count, latest in rows]
+
+
 def set_link_replied(conn: psycopg.Connection, ref: str, reason: str) -> None:
     """Note the reason the issue's tracker was last given for the issue not being started."""
     conn.execute("UPDATE planner.issue_link SET replied = %s WHERE ref = %s", (reason, ref))

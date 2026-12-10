@@ -44,7 +44,8 @@
 
 New goal offers a fourth start, **Watch a label**. The person picks the issue tracker, the label, the autonomy
 level and the budget per month. Repositories starts empty, which means every repo they can push to, and they may
-pick repos to limit the goal. Start makes the goal active at once, with or without open issues.
+pick repos to limit the goal. The label may be one that no issue has yet: the field offers the labels of open
+issues and takes any other typed. Start makes the goal active at once, with or without open issues.
 
 From then on Muxxy adds each open issue with the label to the goal, plans it and runs it. The goal's autonomy
 decides who approves each plan and whether each fix merges, as for any goal. The goal page says what the goal
@@ -74,7 +75,9 @@ watches and what it took in last. **Stop watching** lets the goal finish what it
 - `_complete_if_met` skips a goal that watches. A goal that stopped watching is met once its work ends, with no
   look at its label.
 - The sweep of a goal with `watch` reads no label. It takes in what the watch added, as it takes in issues
-  added by ref (`sweep._take_in_added`).
+  added by ref (`sweep._take_in_added`). An issue whose tracker cannot tell its repo works in the repo the watch
+  picked for it, which its link holds with `repo_reason`. The sweep holds an issue as `no_repo` only when it has
+  neither.
 
 ### 2. The label watch
 
@@ -99,20 +102,30 @@ oldest watch first, as that goal's work (`Work.for_goal`):
      the issue's text and sends it back to the queue. `renew` cannot: it takes only a canceled or failed task
      (`tasks/store.py`, `RENEWABLE`). The task keeps its external ref, so its new pull request closes the issue
      again, and its earlier runs and pull request stay in its history.
+   - This goal's link, open, with no task and held as `no_repo`: the issue is given a repo again (step 3) when
+     there is something new to go on. Either its text now names a repo, or its link has a `repo_reason` for a
+     pick that was never used. `store.place_link` saves the repo and lifts the hold. A second pick that names no
+     repo clears `repo_reason`, so no model is asked about the issue again until its text names a repo.
 3. **Give it a repo.**
    - A GitHub issue is in its own repo.
    - Any other issue names it, as now (`Repo:` line, `repo:<name>` label), among the repos the owner can push
      to, or among the goal's limit.
-   - One that names none is given to `repo_pick`, which picks one repo from the issue's title and text. The
-     reason is kept on the link, in a new nullable column `issue_link.repo_reason`, and shown beside the issue.
+   - One that names none is given to `repo_pick.place`, which asks a model for one repo. The model gets the
+     issue's title and text, the repos the owner can push to, and where the owner's earlier issues of the same
+     tracker project did their work: each repo with how many of them became a task there, and the titles of the
+     latest (`store.repos_of_earlier`). Earlier issues weigh more than a repo's name or description. The reason
+     is kept on the link, in a new nullable column `issue_link.repo_reason`, and shown beside the issue.
    - With no repo picked, or a named repo the owner cannot push to, the issue joins held (`no_repo`), and the
      reason says which. An issue that names a repo outside the goal's limit is left alone.
 4. **Add.** The repo joins the goal's `repos` through `change_with` when it is new there. The issue joins
    through `store.add_refs`, with an `issue_added` event from the planner. The goal is then swept at once
    (`sweep_one`).
 
-**Every 5 minutes.** The watch only looks for new issues. A fix takes tens of minutes, so a few minutes more
-before one starts changes little. The goal's sweep still runs every minute (`MH_PLANNER_SWEEP_SECONDS`), so the
+**At once, then every 5 minutes.** The planner looks at one goal at once (`label_watch.look`) when the goal is
+created, when its watch is turned on again, when it resumes, and when its owner presses Check for new issues now,
+which waits for the look and then sweeps. A goal is looked at by one look at a time. Beside those, the pass looks
+at every watching goal every 5 minutes. The watch only looks for new issues. A fix takes tens of minutes, so a
+few minutes more before one starts changes little. The goal's sweep still runs every minute (`MH_PLANNER_SWEEP_SECONDS`), so the
 work a watching goal holds moves on as fast as any goal's. One turn makes one Jira search for each watching goal in
 Jira, one list call for each repo in a goal's limit, and one GitHub search for each account of a goal with no limit.
 The interval sets how often a turn comes.

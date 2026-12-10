@@ -362,3 +362,34 @@ def test_a_sysadmin_does_not_see_another_users_goals(edge):
 
     assert edge.get(f"/v1/goals/{made.json()['id']}", headers=root).status_code == 404
     assert all(n["goal_id"] != made.json()["id"] for n in edge.get("/v1/needs", headers=root).json()["needs"])
+
+
+def test_an_admins_needs_read_system_health_once_between_two_health_events_and_a_user_is_not_served_them(
+    edge, monkeypatch
+):
+    import time
+
+    from meta_harness import kept
+    from meta_harness.health import store as health_store
+
+    kept.reset()
+    kept._heard = time.monotonic()
+    reads = []
+    listed = health_store.listed
+
+    def counting(*args, **kwargs):
+        reads.append(1)
+        return listed(*args, **kwargs)
+
+    monkeypatch.setattr(health_store, "listed", counting)
+    for _ in range(3):
+        _actions(edge, "root@example.com", "admin")
+    assert len(reads) == 1
+    kept.drop("health")  # what a health event does
+    _actions(edge, "root@example.com", "admin")
+    assert len(reads) == 2
+    _actions(edge, "ana@example.com", "user")
+    assert len(reads) == 2, "a user's needs hold no part of System health"
+    _actions(edge, "root@example.com", "admin")
+    assert len(reads) == 2, "a user's read dropped nothing of the admin's"
+    kept.reset()

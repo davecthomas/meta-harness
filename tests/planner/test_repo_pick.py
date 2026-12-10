@@ -8,8 +8,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from meta_harness import db, github_user
-from meta_harness.planner import actions, plan_pass, planning, reach, repo_pick
+from meta_harness import db, errors, github_user
+from meta_harness.planner import actions, plan_pass, planning, reach, repo_pick, store
+from meta_harness.planner.tracker import Issue
 
 from .test_plan_pass import _MADE, _passes, _planning_tasks
 from .test_plan_pass import _only_this_tests_goals  # noqa: F401
@@ -29,6 +30,7 @@ class Model:
 
     def __init__(self) -> None:
         self.answer: list[dict] = []
+        self.placed: dict = {"repo": "", "reason": ""}
         self.fail: Exception | None = None
         self.calls: list[tuple] = []
 
@@ -36,7 +38,8 @@ class Model:
         self.calls.append((who, job, str(prompt)))
         if self.fail:
             raise self.fail
-        return SimpleNamespace(data={"repos": self.answer}, model=model, usd="0", raw={})
+        # One answer serves both questions: the repos a goal needs, and the one repo an issue's work is done in.
+        return SimpleNamespace(data={"repos": self.answer, **self.placed}, model=model, usd="0", raw={})
 
 
 @pytest.fixture
@@ -150,6 +153,78 @@ def test_an_answer_with_no_listed_repo_asks_the_owner_and_the_model_is_not_asked
     assert [n["action"] for n in found] == ["no_repo_found"]
     assert found[0]["asks"] == actions.ASKS["no_repo_found"] and found[0]["what"]
     assert plan_pass.first_run_missing(saved)
+
+
+def _issue(ref: str, title: str = "The console shows a stale count", body: str = "Fix the count.") -> Issue:
+    return Issue(ref=ref, repo="", number=1, title=title, body=body, labels=[], state="open")
+
+
+def _earlier_issue(goal: dict, ref: str, repo: str, title: str, task_id: str | None) -> None:
+    """An issue the goal holds from before, in `repo`, with the task it became when it became one."""
+    with db.connect(autocommit=True) as conn:
+        store.add_refs(conn, goal["id"], [(ref, repo)])
+        conn.execute("UPDATE planner.issue_link SET title = %s, task_id = %s WHERE ref = %s", (title, task_id, ref))
+
+
+def test_place_names_one_listed_repo_and_shows_where_the_projects_earlier_issues_went(world, model, offered):  # noqa: F811
+    client, *_ = world
+    goal = _feature(client)
+    key = f"PLACE{abs(hash(goal['id'])) % 10**8}"
+    _earlier_issue(goal, f"jira:{key}-1", REPO, "The planner counts a task twice", "t-1")
+    _earlier_issue(goal, f"jira:{key}-2", REPO, "A page shows an old status", "t-2")
+    _earlier_issue(goal, f"jira:{key}-3", OTHER, "Never ran, so it says nothing", None)
+    _earlier_issue(goal, f"jira:OTHERS{key}-1", OTHER, "Another project's issue", "t-3")
+    model.placed = {"repo": REPO, "reason": "Its project's earlier issues were done there."}
+
+    placed = asyncio.run(repo_pick.place(goal, _issue(f"jira:{key}-9"), offered.repos))
+
+    assert placed == (REPO, "Its project's earlier issues were done there.")
+    # The reason then goes through the writing pass, which is another call.
+    [prompt] = [prompt for _, job, prompt in model.calls if job == "write"]
+    assert "The console shows a stale count" in prompt and "Fix the count." in prompt
+    assert prompt.index(OTHER) < prompt.index(REPO), "the most recent push is listed first"
+    assert '"issues": 2' in prompt and "The planner counts a task twice" in prompt
+    assert "Never ran" not in prompt, "an issue that made no task says nothing of where work belongs"
+    assert "Another project's issue" not in prompt
+
+
+def test_place_shows_only_the_owners_own_earlier_issues(world, model, offered):  # noqa: F811
+    client, *_ = world
+    mine, theirs = _feature(client), _feature(client)
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.goal SET owner = 'someone@example.com' WHERE id = %s", (theirs["id"],))
+    key = f"OWN{abs(hash(mine['id'])) % 10**8}"
+    _earlier_issue(theirs, f"jira:{key}-1", OTHER, "Another person's issue", "t-1")
+    model.placed = {"repo": REPO, "reason": "It fits."}
+
+    asyncio.run(repo_pick.place(mine, _issue(f"jira:{key}-9"), offered.repos))
+
+    [prompt] = [prompt for _, job, prompt in model.calls if job == "write"]
+    assert "Another person's issue" not in prompt, "a goal's own work reads every row, so this read is the owner's"
+
+
+def test_place_answers_none_for_a_repo_that_was_not_offered_or_no_repo(model, offered):
+    goal = {"id": "g-1", "title": "t", "statement": "s", "owner": "dave"}
+    model.placed = {"repo": "someone/else", "reason": "Not listed."}
+    assert asyncio.run(repo_pick.place(goal, _issue("jira:NONE-1"), offered.repos)) is None
+    model.placed = {"repo": "", "reason": ""}
+    assert asyncio.run(repo_pick.place(goal, _issue("jira:NONE-1"), offered.repos)) is None
+    asked = len(model.calls)
+    assert asyncio.run(repo_pick.place(goal, _issue("jira:NONE-1"), [])) is None and len(model.calls) == asked, (
+        "with no repo to offer, no model is asked"
+    )
+
+
+def test_a_model_failure_while_placing_names_the_issue(model, offered):
+    model.fail = errors.OutsideError("the model did not answer")
+    with pytest.raises(planning.PlanError, match="jira:NONE-2"):
+        asyncio.run(repo_pick.place({"id": "g-1", "owner": "dave"}, _issue("jira:NONE-2"), offered.repos))
+
+
+def test_a_refs_project_is_how_its_trackers_refs_start():
+    assert repo_pick.project_prefix("jira:VL-15546") == "jira:VL-"
+    assert repo_pick.project_prefix("jira:MY-TEAM-7") == "jira:MY-TEAM-"
+    assert repo_pick.project_prefix("other:12") == "other:"
 
 
 def test_check_settings_accepts_the_shipped_settings():

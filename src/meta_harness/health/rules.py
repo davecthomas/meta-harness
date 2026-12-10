@@ -26,6 +26,14 @@ KINDS = (OUTAGE, SETUP, WORK, DEFECT)
 # A problem seen only while a deploy restarted the services (health/deploys.py). The sweep alone decides it: a
 # sysadmin picks one of KINDS.
 DEPLOY = "deploy"
+# Each kind as a sentence names it: "System health now calls this problem an outage".
+CALLED = {
+    OUTAGE: "an outage",
+    SETUP: "a setup problem",
+    WORK: "a problem of the work it names",
+    DEFECT: "a defect",
+    DEPLOY: "one seen only during a deploy",
+}
 HIGH, NORMAL = "high", "normal"
 # What made a problem high: the sysadmin's lines, or a defect that stopped a task.
 BY_LINES, BY_TASK = "lines", "task"
@@ -34,7 +42,8 @@ OUTSIDE = "outside"
 # How many different tasks or goals a warning may name in a week and still belong to that work.
 SPREAD_WEEK = 3
 # How many different tasks or goals a problem its log call marked work may name in a week and still be theirs.
-# Past it, one template that every task shares (a run that failed, a review left unresolved) is Muxxy's.
+# Past it, one template that every task shares (its earlier rounds could not be read, its guidance could not be
+# recorded) is Muxxy's. A task's state is never logged as a problem, so no such line is a failed or stuck task.
 WORK_SPREAD = 10
 # The longest gap between two sightings of a problem that goes on: the reporter holds a problem an hour, then
 # sends at its next record, so a problem every fifty minutes is sent about every hundred.
@@ -188,6 +197,59 @@ class Dismissal:
     """A dismissal's end, or None for one that is for good."""
 
     until: datetime | None
+
+
+# The states a problem is served in as it stands, however quiet: a fix is under way, waits on its deploy, was
+# verified or came back, or a sysadmin dismissed it.
+STANDS = (*KEPT, VERIFIED, DISMISSED)
+# How long after its last sighting any problem still applies, and how long an outage does: the system answered
+# again once an hour passes with no failure.
+SEEN_LATELY = timedelta(hours=1)
+
+
+@dataclass(frozen=True)
+class Applies:
+    """Whether a problem still applies, and why it does not, as its card says it."""
+
+    yes: bool = True
+    why: str = ""
+
+
+@dataclass(frozen=True)
+class CauseCheck:
+    """What a check of a problem's cause found (health/checks.py). fails: whether the cause is still there, or
+    None when the check could not be made this pass. passed: what the card says once it is gone."""
+
+    fails: bool | None
+    passed: str = ""
+
+
+def applies(
+    state: str,
+    of_kind: str,
+    last_seen: datetime,
+    now: datetime,
+    checked: CauseCheck | None = None,
+    was: Applies = Applies(),
+) -> Applies:
+    """Whether a problem still applies: the one decision the Health page, what needs the operator and the sweep's
+    own filing and fixing read. One that does not applies again at its next sighting.
+
+    A problem seen in the last hour applies. After that, a cause Muxxy can check (checked) applies while the
+    check fails, and the last answer (was) stands while the check cannot be made. Any other outage is over, and
+    any other problem applies for a day after its last sighting. A problem whose fix is under way, or that a
+    sysadmin dismissed, is served as it stands (STANDS). A problem that went quiet has no reason: its card says
+    since when from its last sighting, in the reader's own time."""
+    quiet = now - last_seen
+    if state in STANDS or quiet <= SEEN_LATELY:
+        return Applies()
+    if checked is not None:
+        if checked.fails is None:
+            return was
+        return Applies() if checked.fails else Applies(False, checked.passed)
+    if of_kind != OUTAGE and quiet <= DAY:
+        return Applies()
+    return Applies(False)
 
 
 def state(

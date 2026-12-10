@@ -230,7 +230,7 @@ def _ended(api, status: str) -> dict:
     return task
 
 
-def test_a_task_that_fails_or_ends_unresolved_is_logged_as_an_error_or_a_warning(api, caplog):
+def test_a_task_that_fails_or_ends_unresolved_is_logged_at_info_with_no_problem_mark(api, caplog):
     import logging
 
     caplog.set_level(logging.INFO, logger="meta_harness.tasks")
@@ -243,11 +243,12 @@ def test_a_task_that_fails_or_ends_unresolved_is_logged_as_an_error_or_a_warning
     )
     unresolved = _ended(api, "review_unresolved")
 
-    logged = [(r.levelname, r.getMessage()) for r in caplog.records if r.name == "meta_harness.tasks"]
-    assert logged == [
-        ("ERROR", f"task {failed['id']} failed (was running): deploy failed on the merge commit"),
-        ("WARNING", f"task {unresolved['id']} is review_unresolved (was running): None"),
-    ], "running is not logged; failed is an error; review_unresolved a warning"
+    records = [r for r in caplog.records if r.name == "meta_harness.tasks"]
+    assert [(r.levelname, r.getMessage()) for r in records] == [
+        ("INFO", f"task {failed['id']} failed (was running): deploy failed on the merge commit"),
+        ("INFO", f"task {unresolved['id']} is review_unresolved (was running): None"),
+    ], "running is not logged; a task's state is no error of Muxxy's, so System health never lists it"
+    assert not any(hasattr(r, "problem") for r in records)
 
 
 def _held(api) -> dict:
