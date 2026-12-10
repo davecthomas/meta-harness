@@ -691,14 +691,14 @@ async def _checked(written: Written) -> dict | None:
         except outbound.Blocked as err:
             if err.stage != "deslop":
                 raise
-            log.warning("an Overview line is shown as the model wrote it: %s", err, extra={"problem": "work"})
+            log.warning("The Overview shows a line as the model wrote it: %s", err, extra={"problem": "work"})
             # The text as it reached the writing pass: a credential redaction took out stays out.
             return err.text
 
     try:
         checked = list(await asyncio.gather(*(one(get(*slot)) for slot in slots)))
     except outbound.Blocked as err:
-        log.warning("an Overview report was left out: %s", err, extra={"problem": "work"})
+        log.warning("The Overview could not save a report: %s", err, extra={"problem": "work"})
         raise OverviewError(f"the report was left out: {err}") from err
     for (holder, key), text in zip(slots, checked, strict=True):
         if isinstance(holder, dict):
