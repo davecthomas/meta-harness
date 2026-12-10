@@ -277,6 +277,7 @@ export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { 
                 label="Review this goal's plans"
                 checked={!!goal.adversarial_review}
                 disabled={action.busy}
+                aria-busy={action.busy || undefined}
                 onChange={(event) => void run((send) => send(planApi.setPlanReview(goal.id, event.currentTarget.checked)))}
               />
               {reviewButton && (
