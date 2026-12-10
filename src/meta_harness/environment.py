@@ -67,6 +67,8 @@ MH_JIRA_EMAIL = Setting("MH_JIRA_EMAIL")
 MH_JIRA_TOKEN = Setting("MH_JIRA_TOKEN")
 # How often the label watch looks for new issues of the goals that watch a label (planner/label_watch.py).
 MH_LABEL_WATCH_SECONDS = Setting("MH_LABEL_WATCH_SECONDS", "300")
+# How long a read through the edge may take before it counts as slow (edge/slow.py).
+MH_EDGE_SLOW_READ_SECONDS = Setting("MH_EDGE_SLOW_READ_SECONDS", "0.5")
 MH_OPERATOR_KEY = Setting("MH_OPERATOR_KEY")
 MH_PLANNER_URL = Setting("MH_PLANNER_URL")
 # The deployment's own Google Cloud project. The cost service keeps only its rows of the bill, and queries from it.

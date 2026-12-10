@@ -59,12 +59,14 @@ from typing import Any
 import httpx
 import jwt
 from fastapi import Body, FastAPI, Query, Request
+from starlette.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 
-from meta_harness import said
+from meta_harness import fallback, said
 from meta_harness import __version__, remote, retrying
 from meta_harness.edge.directory import Directory
+from meta_harness.edge.slow import SlowReads
 from meta_harness.edge.logs import EDGE, MAX_MINUTES, UNITS, BadRange, LogsError, read_logs, time_range
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import errors
@@ -441,10 +443,19 @@ def create_app(
 
     app = FastAPI(title="meta-harness edge", docs_url=None, redoc_url=None)
     said.install_scrubber(app)
+    # A bad value falls back to 0.5 seconds and is logged (fallback.py).
+    slow_reads = SlowReads(
+        fallback.seconds(
+            environment.MH_EDGE_SLOW_READ_SECONDS.name, float(environment.MH_EDGE_SLOW_READ_SECONDS.default)
+        )
+    )
 
     @app.middleware("http")
     async def log_refusals(request: Request, call_next: Callable[[Request], Any]) -> Response:
+        started = time.monotonic()
         response = await call_next(request)
+        if request.method == "GET" and request.url.path.startswith("/v1/"):
+            slow_reads.saw(request.url.path, time.monotonic() - started)
         if response.status_code in REFUSALS:
             level, meaning = REFUSALS[response.status_code]
             log.log(
@@ -457,6 +468,9 @@ def create_app(
                 extra={"problem": "setup"},
             )
         return response
+
+    # Added last, so it is outermost: it compresses a JSON answer for a browser that takes it, and leaves a stream.
+    app.add_middleware(GZipMiddleware, exclude_content_types=("text/event-stream",))
 
     def signed_in(request: Request) -> tuple[str, JSONResponse | None]:
         """Who is asking, and the refusal to send when they may not. With Google sign-in on, only a
