@@ -59,7 +59,15 @@ def defaulted(name: str, raw: str, default: Any, rule: str) -> Any:
     """Record that a setting fell back, log it as an error, and return the default."""
     fix = f"Set {name} to {rule}, or remove it to keep {default}, then restart the service"
     # A setting set wrong is the sysadmin's to fix, not a defect (docs/technical-design.md).
-    log.error("%s is %r, which is not %s: using %s. %s", name, raw, rule, default, fix, extra={"problem": "setup"})
+    log.error(
+        "%s is %r, which is not %s: using %s. %s",
+        name,
+        raw,
+        rule,
+        default,
+        fix,
+        extra={"problem": "setup", "fix_at": f"environment:{name}"},
+    )
     DEFAULTED[name] = {"setting": name, "value": raw[:200], "default": str(default), "fix": fix}
     return default
 
