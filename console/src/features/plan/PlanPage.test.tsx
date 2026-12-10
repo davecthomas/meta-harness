@@ -5,6 +5,8 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { Goal, GoalPlan as Plan, PlanAsk } from "../../api";
 import { theme } from "../../theme";
 import { saysOnce } from "../../saysOnce";
+import { ActionButton } from "../../components/ActionButton";
+import { planApi } from "./api";
 import { DecisionBar, Glance, History, ReviewPart, OpenQuestions, SHOWN_BEFORE_COUNTING, WhatChanged } from "./PlanPage";
 
 afterEach(() => {
@@ -13,6 +15,32 @@ afterEach(() => {
 });
 
 const shown = (ui: React.ReactNode) => render(<MantineProvider theme={theme}><MemoryRouter>{ui}</MemoryRouter></MantineProvider>);
+
+test.each([
+  ["Undo the fix", "Undoing…", (id: string) => planApi.undoFix(id)],
+  ["Not a problem", "Dismissing…", (id: string) => planApi.dismissPlanFinding(id, "finding")],
+  ["Fine as planned", "Dismissing…", (id: string) => planApi.dismissPlanGap(id, 3, "gap")],
+  ["All fine as planned", "Dismissing…", (id: string) => planApi.dismissPlanGap(id, 3, "gap")],
+  ["Send to the planner", "Sending…", (id: string) => planApi.replan(id, "About gap: change")],
+  ["Accept the fix", "Saving…", (id: string) => planApi.acceptFix(id)],
+  ["Keep the plan as it is", "Saving…", (id: string) => planApi.dismissFix(id)],
+  ["Review this plan", "Asking for the review…", (id: string) => planApi.reviewPlan(id)],
+  ["Review again", "Asking for the review…", (id: string) => planApi.reviewPlan(id)],
+])("%s shows busy at press and its refusal beside it", async (label, doing, describe) => {
+  let answer!: (response: Response) => void;
+  vi.stubGlobal("fetch", () => new Promise<Response>((resolve) => { answer = resolve; }));
+  const view = shown(<ActionButton doing={doing} run={(run) => run(describe("g-1"))}>{label}</ActionButton>);
+
+  const button = screen.getByRole("button", { name: label });
+  fireEvent.click(button);
+  expect(button.getAttribute("aria-busy")).toBe("true");
+  expect(button.textContent).toContain(doing);
+
+  answer(new Response(JSON.stringify({ detail: "The plan is locked." }), { status: 409, headers: { "Content-Type": "application/json" } }));
+  const failure = await screen.findByTestId("action-failed");
+  expect(failure.textContent).toContain("The plan is locked.");
+  view.unmount();
+});
 
 const READY: PlanAsk = {
   state: "ready",
@@ -174,6 +202,21 @@ const reviewed = (findings: import("../../api").PlanFinding[], more: { state?: s
     ...more,
   },
 }) as unknown as Plan;
+
+test("the plan-review switch shows busy at press and its refusal beside it", async () => {
+  let answer!: (response: Response) => void;
+  vi.stubGlobal("fetch", () => new Promise<Response>((resolve) => { answer = resolve; }));
+  shown(<ReviewPart plan={reviewed([])} goal={GOAL} onChanged={() => undefined} />);
+
+  const toggle = screen.getByRole("switch", { name: "Review this goal's plans" });
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-busy")).toBe("true");
+  expect((toggle as HTMLInputElement).disabled).toBe(true);
+
+  answer(new Response(JSON.stringify({ detail: "The plan is locked." }), { status: 409, headers: { "Content-Type": "application/json" } }));
+  const failure = await screen.findByTestId("action-failed");
+  expect(failure.textContent).toContain("The plan is locked.");
+});
 
 test("a review says what it found in one line, shows only what is open in full, and counts the rest", async () => {
   const posts: string[] = [];
