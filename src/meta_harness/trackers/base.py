@@ -9,7 +9,7 @@ outside an adapter treats the rest of a ref as opaque: it is stored, compared an
 """
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 from meta_harness import errors
@@ -153,6 +153,16 @@ class Tracker(Protocol):
         """The repo's open issues carrying the label; every open issue when label is None. An issue whose
         repo the tracker cannot tell, among several the goal has, comes with the first repo's and `repo`
         empty: it is held until it names one."""
+        ...
+
+    async def list_labeled(self, label: str, repos: Sequence[str]) -> list[Issue]:
+        """The open issues carrying the label, for the label watch (planner/label_watch.py), which is the one
+        reader of a watching goal's label. repos limits the read to those code repos; empty means every issue
+        the tracker's goal binding covers. An issue whose repo the tracker cannot tell comes with `repo` empty.
+
+        Raises:
+            TrackerError: The tracker could not be read.
+        """
         ...
 
     async def list_assigned(self, repo: str) -> list[Issue]:

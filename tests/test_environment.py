@@ -38,3 +38,10 @@ def test_a_child_process_gets_this_environment_with_its_own_values_over_it(monke
     monkeypatch.setenv("MH_PROJECT", "here")
     child = environment.for_child({"GIT_TERMINAL_PROMPT": "0"})
     assert child["MH_PROJECT"] == "here" and child["GIT_TERMINAL_PROMPT"] == "0"
+
+
+def test_the_label_watch_runs_every_300_seconds_unless_set(monkeypatch):
+    monkeypatch.delenv("MH_LABEL_WATCH_SECONDS", raising=False)
+    assert environment.MH_LABEL_WATCH_SECONDS() == "300"
+    monkeypatch.setenv("MH_LABEL_WATCH_SECONDS", "60")
+    assert environment.MH_LABEL_WATCH_SECONDS() == "60"

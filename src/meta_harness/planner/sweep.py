@@ -796,9 +796,19 @@ async def new_task(tasks: TaskClient, goal: dict, ref: str, ran_before: bool = F
         raise Unplanned(f"{ref}: goal {goal['id']} has no approved plan, so no task starts. Plan it first")
     if not ran_before and not await asyncio.to_thread(_plan_covers, goal["id"], ref):
         raise Unplanned(f"{ref}: goal {goal['id']}'s approved plan does not cover it. Plan the goal again")
-    return await asyncio.to_thread(
+    made = await asyncio.to_thread(
         tasks.create, external_ref=ref, goal_id=goal["id"], priority=goal["priority"], **fields
     )
+    if goal.get("watch") and made.get("status") == "closed":
+        # An issue the goal fixed that was opened again (label_watch.py): the task service answers with the
+        # task it has, closed. Make it over from the issue as it is now, so its new pull request closes the issue
+        # again and its earlier runs stay in its history.
+        return await asyncio.to_thread(
+            tasks.reopen,
+            made["id"],
+            {"external_ref": ref, "goal_id": goal["id"], "priority": goal["priority"], **fields},
+        )
+    return made
 
 
 async def _hold_for_people(goal: dict, tracker: Tracker, tasks: TaskClient, result: SweepResult) -> None:

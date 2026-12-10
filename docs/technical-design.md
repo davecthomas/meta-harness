@@ -1188,7 +1188,7 @@ first" (409). `GET /v1/goals/{id}` returns `changes`, oldest first.
 is JSON, `{"repos", "since", "stopped_at"}`. `planner.goal.intake_at` is when the goal's open intake started.
 `planner.issue_link.repo_reason` is why the planner chose the issue's repo. `store.set_watch`, `store.set_intake`
 and `store.set_link_repo_reason` save them. `store.watching_goals` lists open goals whose watch has no `stopped_at`,
-oldest `since` first. `planner.goal.watch` is set by the route below. No pass uses `intake_at` or `repo_reason` yet.
+oldest `since` first. `planner.goal.watch` is set by the route below. `repo_reason` is set by the label watch below. No pass uses `intake_at` yet.
 
 **Watching a label.** `POST /v1/goals` takes `watch` (`{"repos": [...]}`) for a goal with a label
 (`planner/watch.py`). Such a goal may name no repo, since its repos are the ones its issues are in. The route saves
@@ -1207,8 +1207,32 @@ refuses an empty plan for any other goal. `POST /v1/goals/{id}/watch` with `{"on
 planner's latest `issue_added` events, those within five minutes of the newest, or null when it took none in. The
 sweep never meets a goal that watches, and reads no label for a goal with `watch`: it takes in the issues added to
 it, as it does for issues added by key. Once the goal stops watching, it is met when its work ends, and one that
-stopped before any issue came is met once none of its tasks has work left. The pass that
-adds each new labeled issue (step 2 of the spec) is not built yet.
+stopped before any issue came is met once none of its tasks has work left.
+
+**The label watch** (`planner/label_watch.py`) is the one reader of a watching goal's label. The planner starts it
+with `passes.every("label watch", ...)` every `MH_LABEL_WATCH_SECONDS` (300; 0 turns it off; a bad value falls back
+to 300 and is logged as an error that names it, `fallback.py`). Each turn takes `store.watching_goals`, oldest
+watch first, and runs each goal as `Work.for_goal` in its own `passes.part`, so one goal's failure never stops the
+next. A paused goal is skipped. For a goal that is not paused it:
+
+1. Reads the open issues with the label: `Tracker.list_labeled(label, repos)`, where `repos` is the watch's limit.
+   Muxxy's own tracker reads its table. A read that still fails after the transport's retries goes into the goal's
+   sweep errors (`service.swept`), nobody is asked, and the next turn reads again. The Jira and GitHub adapters
+   answer with a `TrackerError` until a later change builds their reads.
+2. Routes each issue by `store.link`. No link, or a link to a goal that has ended, joins this goal. A link to
+   another open goal stays there, so an issue with two watched labels goes to the goal that has watched longer. This
+   goal's dropped link stays out and never goes through `store.add_refs`, which would clear the plan's decision.
+   This goal's closed link goes back to open with no task and no plan decision (`store.reopen_link`), and the goal is
+   swept, so planning runs again. When a plan keeps the issue, `sweep.new_task` finds the closed task that
+   `tasks.create` answers with and calls the Task API's `reopen` in place of making a task.
+3. Gives it a repo. A GitHub issue stays in its own repo. An issue of Muxxy's own tracker stays in its own repo too, and is left alone when the owner cannot push there. Any other names its repo
+   with a `Repo:` line or a `repo:<name>` label, checked against the repos the owner can push to
+   (`reach.offered`) and the watch's limit. One that names none goes to `repo_pick.pick`, with the issue's title and
+   text, and the reason is kept in `issue_link.repo_reason`. No pick, or a named repo the owner cannot push to,
+   joins the goal held as `no_repo`, with a reason that says which. An issue that is in or names a repo outside the
+   limit is left alone.
+4. Adds it. A repo new to the goal joins its `repos` through `change_with` (a `goal_changed` event). The issue joins
+   through `store.add_refs`, with an `issue_added` event from the planner, and the goal is swept at once.
 
 A sweep of a watching goal reads from the tracker only the issues that are open or whose task has not ended
 (`sweep._record_closed`), so the sweep does not grow with the goal. The hourly follow-up

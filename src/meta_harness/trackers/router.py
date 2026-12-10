@@ -1,7 +1,7 @@
 """The trackers the meta-harness is connected to, as one tracker: each call goes to the adapter of the tracker
 the repo's issues live in, or the one the ref names."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import cast
 
 from meta_harness.trackers import registry
@@ -41,6 +41,9 @@ class WithOwn:
         found = await self.primary.list_open(repo, label)
         # Only by label: with none, the question is what the goal's tracker has to pick from.
         return found if label is None else found + await self.own.list_open(repo, label)
+
+    async def list_labeled(self, label: str, repos: Sequence[str]) -> list[Issue]:
+        return [*await self.primary.list_labeled(label, repos), *await self.own.list_labeled(label, repos)]
 
     async def list_assigned(self, repo: str) -> list[Issue]:
         return await self.primary.list_assigned(repo)
@@ -185,6 +188,9 @@ class Trackers:
 
     async def list_open(self, repo: str, label: str | None) -> list[Issue]:
         return await self.for_repo(repo).list_open(repo, label)
+
+    async def list_labeled(self, label: str, repos: Sequence[str]) -> list[Issue]:
+        return await self.named(self.default(), "the default").list_labeled(label, repos)
 
     async def list_assigned(self, repo: str) -> list[Issue]:
         return await self.for_repo(repo).list_assigned(repo)
