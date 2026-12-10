@@ -8,6 +8,7 @@ import { Refreshing } from "../../components/Refreshing";
 import { ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
 import { errorText } from "../../components/ReadFailed";
 import { ActionButton } from "../../components/ActionButton";
+import { useAction } from "../../action";
 
 // The privacy policy and the terms of service: the two pages anyone can read without signing in, at /privacy
 // and /terms. Google's sign-in screen links to them. The sysadmin writes each one here, in Markdown, with the
@@ -54,6 +55,10 @@ function PageEditor({ page, limit }: { page: PublicPage; limit: number }) {
   const [html, setHtml] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  // While one send is out, nothing else on the form changes: the draft stays as it was sent.
+  const saving = useAction();
+  const restoring = useAction();
+  const sending = saving.busy || restoring.busy;
   // The preview follows the text, a moment after the typing stops. An answer to older text is dropped.
   useEffect(() => {
     if (!body.trim()) {
@@ -73,7 +78,7 @@ function PageEditor({ page, limit }: { page: PublicPage; limit: number }) {
     };
   }, [page.name, body]);
   const changed = body !== page.body;
-  // Each send names the pages' read, so the saved text shows before the button lets go.
+  // Each send's answer is the page as it now stands, which the page shows before the draft goes.
   const settle = (said: string) => {
     setBody(null);
     setDone(said);
@@ -88,6 +93,7 @@ function PageEditor({ page, limit }: { page: PublicPage; limit: number }) {
             label={`Text of the ${page.title.toLowerCase()}`}
             description="Plain text. Markdown works: # and ## for headings, **bold**, - for a list, [words](https://address) for a link."
             value={body}
+            readOnly={sending}
             onChange={(e) => setBody(e.currentTarget.value)}
             maxLength={limit}
             autosize
@@ -97,8 +103,9 @@ function PageEditor({ page, limit }: { page: PublicPage; limit: number }) {
           />
           <Group gap="xs">
             <ActionButton
+              action={saving}
               doing="Saving…"
-              disabled={!changed || !body.trim()}
+              disabled={!changed || !body.trim() || restoring.busy}
               run={async (run) => {
                 setDone(null);
                 await run(api.savePublicPage(page.name, body));
@@ -107,9 +114,11 @@ function PageEditor({ page, limit }: { page: PublicPage; limit: number }) {
             >
               Save
             </ActionButton>
-            {changed && <Button variant="default" onClick={() => setBody(null)}>Undo my changes</Button>}
+            {changed && <Button variant="default" disabled={sending} onClick={() => setBody(null)}>Undo my changes</Button>}
             {!page.shipped && (
               <ActionButton
+                action={restoring}
+                disabled={saving.busy}
                 variant="default"
                 doing="Restoring…"
                 run={async (run) => {

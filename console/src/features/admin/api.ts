@@ -1,4 +1,4 @@
-import { listed, query, read, send } from "../../client";
+import { listed, query, read, send, shows } from "../../client";
 import type { SizeMark } from "../performance/api";
 
 // One log entry, as the Logs page shows it, with the whole Cloud Logging entry.
@@ -321,6 +321,9 @@ export interface UserStatsAnswer {
   capacity?: { sandboxes_in_use: number; sandboxes: number | null; waiting_for_sandbox: number };
 }
 
+// The pages' answer with one page as a send answered it.
+const withPage = (page: PublicPage, found: { pages: PublicPage[]; max_chars: number }) => ({ ...found, pages: found.pages.map((p) => (p.name === page.name ? page : p)) });
+
 // The admin feature's calls; src/api.ts spreads them into `api`.
 export const adminApi = {
   // source "model": Muxxy's cost is its AI calls alone, and the days run to the day asked for.
@@ -357,15 +360,19 @@ export const adminApi = {
   // How much each user uses Muxxy, for the sysadmin.
   userStats: () => read<UserStatsAnswer>("/v1/sysadmin/users", { on: ["users", "account", "goal", "task", "spend"] }),
   // The invite email's words, and saving or resetting them.
+  // Each send answers the words as they now stand, which the page shows at once.
   inviteEmail: () => read<InviteWords>("/v1/admin/invite-email", { on: ["users"] }),
   saveInviteEmail: (subject: string, body: string) =>
-    send<InviteWords>("/v1/admin/invite-email", { method: "PUT", body: JSON.stringify({ subject, body }) }, { changes: [{ kinds: ["users"] }] }),
-  resetInviteEmail: () => send<InviteWords>("/v1/admin/invite-email", { method: "DELETE" }, { changes: [{ kinds: ["users"] }] }),
+    send<InviteWords>("/v1/admin/invite-email", { method: "PUT", body: JSON.stringify({ subject, body }) }, { changes: [{ kinds: ["users"] }], shows: shows(adminApi.inviteEmail(), (words: InviteWords) => words) }),
+  resetInviteEmail: () =>
+    send<InviteWords>("/v1/admin/invite-email", { method: "DELETE" }, { changes: [{ kinds: ["users"] }], shows: shows(adminApi.inviteEmail(), (words: InviteWords) => words) }),
   // The privacy policy and the terms of service, and saving or resetting one.
   publicPages: () => read<{ pages: PublicPage[]; max_chars: number }>("/v1/admin/pages", { on: ["config"] }),
+  // Each send answers the page as it now stands, which the page shows at once.
   savePublicPage: (name: string, body: string) =>
-    send<PublicPage>(`/v1/admin/pages/${name}`, { method: "PUT", body: JSON.stringify({ body }) }, { changes: [{ kinds: ["config"] }] }),
-  resetPublicPage: (name: string) => send<PublicPage>(`/v1/admin/pages/${name}`, { method: "DELETE" }, { changes: [{ kinds: ["config"] }] }),
+    send<PublicPage>(`/v1/admin/pages/${name}`, { method: "PUT", body: JSON.stringify({ body }) }, { changes: [{ kinds: ["config"] }], shows: shows(adminApi.publicPages(), withPage) }),
+  resetPublicPage: (name: string) =>
+    send<PublicPage>(`/v1/admin/pages/${name}`, { method: "DELETE" }, { changes: [{ kinds: ["config"] }], shows: shows(adminApi.publicPages(), withPage) }),
   health: () => read<HealthList>("/v1/sysadmin/health", { on: ["health"] }),
   // Which of the week's defects these lines for a high defect would make high, saving nothing.
   healthPreview: (lines: { per_day: number; spread: number; hours: number }) =>

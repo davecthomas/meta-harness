@@ -97,3 +97,24 @@ test("when Google's limit is reached the page says so and keeps what has loaded"
   expect(screen.getByText("Kept line.")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Read older entries" })).toBeTruthy();
 });
+
+test("after empty older pages, Read older entries asks Cloud Logging again for the next page", async () => {
+  // Cloud Logging answers empty pages that keep the same token while it searches further back.
+  let pressed = false;
+  const older: string[] = [];
+  vi.stubGlobal("fetch", (url: string) => {
+    if (!url.includes("page=e")) return page([line("Newest line.", "2026-11-09T10:00:00Z")], "e");
+    older.push(pressed ? "after" : "before");
+    return pressed ? page([line("Older line.", "2026-11-09T08:00:00Z")]) : page([], "e");
+  });
+  show();
+
+  const more = await screen.findByRole("button", { name: "Read older entries" });
+  expect(screen.queryByText("Older line.")).toBeNull();
+  pressed = true;
+  fireEvent.click(more);
+
+  expect(await screen.findByText("Older line.")).toBeTruthy();
+  expect(older).toContain("after");
+  expect(screen.getByText("Newest line.")).toBeTruthy();
+});

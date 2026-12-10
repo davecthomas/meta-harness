@@ -94,7 +94,8 @@ export function LogsPage() {
   const [older, setOlder] = useState<Older>(() => fresh(""));
   const mine = older.of === viewPath ? older : fresh(viewPath);
   const olderRead = useData(from_ && mine.asking ? api.logs({ ...from_, page: mine.asking }) : null);
-  if (mine.asking && olderRead.data) {
+  // An answer kept from an earlier read of the same token is taken only once a read after the press has landed.
+  if (mine.asking && olderRead.data && !olderRead.refreshing) {
     const page = olderRead.data;
     setOlder({ of: viewPath, pages: [...mine.pages, page], asking: null, empties: page.entries.length ? 0 : mine.empties + 1 });
   }
@@ -203,9 +204,13 @@ export function LogsPage() {
                 variant="default"
                 size="xs"
                 onClick={() => {
-                  // A failed page is read again; after empty pages, the next one is read.
+                  // A failed page is read again; after empty pages, the next one is read, from Cloud Logging and
+                  // never from an answer the page kept for the same token.
                   if (olderFailed && from_ && mine.asking) void readNow(api.logs({ ...from_, page: mine.asking }));
-                  else setOlder({ ...mine, empties: 0 });
+                  else if (from_ && next) {
+                    void readNow(api.logs({ ...from_, page: next }));
+                    setOlder({ ...mine, asking: next, empties: 0 });
+                  }
                 }}
               >
                 Read older entries

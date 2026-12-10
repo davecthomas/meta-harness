@@ -215,3 +215,43 @@ test.each([
   expect(failed.textContent).toContain("The planner turned it down. Nothing changed.");
   expect(button.parentElement?.contains(failed)).toBe(true);
 });
+
+test("a save whose answer came back shows the saved text, though the read after it fails", async () => {
+  let saved = false;
+  vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => {
+    if ((init?.method ?? "GET") !== "GET") {
+      saved = true;
+      return Promise.resolve(json({ ...JSON.parse(String(init?.body)), shipped: false, saved_by: "dave@example.com", saved_at: "2026-11-29T16:00:00Z" }));
+    }
+    return Promise.resolve(saved ? json({ detail: "The planner is restarting." }, 503) : json(WORDS));
+  });
+  render(<MantineProvider theme={theme}><MemoryRouter><InviteEmailEditor /></MemoryRouter></MantineProvider>);
+  const body = (await screen.findByLabelText("Text of the email")) as HTMLTextAreaElement;
+  fireEvent.change(body, { target: { value: "Welcome, {email}." } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  expect((await screen.findByTestId("invite-email-saved")).textContent).toBe("Saved. The next invite uses this text.");
+  expect((screen.getByLabelText("Text of the email") as HTMLTextAreaElement).value).toBe("Welcome, {email}.");
+  expect(screen.getByTestId("invite-email-source").textContent).toContain("Last saved by dave@example.com");
+  expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("while Save is out, Undo and Use Muxxy's own text wait, and a refused save keeps the draft", async () => {
+  const sends = held();
+  fireEvent.change(await screen.findByLabelText("Subject"), { target: { value: "Join us" } });
+  const undo = screen.getByRole("button", { name: "Undo my changes" }) as HTMLButtonElement;
+  const restore = screen.getByRole("button", { name: "Use Muxxy's own text" }) as HTMLButtonElement;
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(undo.disabled).toBe(true);
+  expect(restore.disabled).toBe(true);
+  expect((screen.getByLabelText("Subject") as HTMLInputElement).readOnly).toBe(true);
+  fireEvent.click(undo);
+  fireEvent.click(restore);
+  expect(sends.length).toBe(1);
+
+  sends[0](409, { detail: "The planner turned it down." });
+  expect((await screen.findByTestId("action-failed")).textContent).toContain("The planner turned it down. Nothing changed.");
+  expect((screen.getByLabelText("Subject") as HTMLInputElement).value).toBe("Join us");
+  expect(undo.disabled).toBe(false);
+  expect(restore.disabled).toBe(false);
+});

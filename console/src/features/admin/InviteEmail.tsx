@@ -6,6 +6,7 @@ import { ErrorAlert } from "../../components/ui";
 import { errorText } from "../../components/ReadFailed";
 import { TAGLINE } from "../../brand/Splash";
 import { ActionButton } from "../../components/ActionButton";
+import { useAction } from "../../action";
 
 // The invite an admin sends a new user. This deployment sends no email itself, so the invite goes out from
 // the admin's own mailbox, from a person the invited user knows: the dialog shows the email as it will look,
@@ -243,12 +244,16 @@ export function InviteEmailEditor() {
   // What the sysadmin typed, or null where they typed nothing since the last save: that shows the saved words.
   const [draft, setDraft] = useState<{ subject: string | null; body: string | null }>({ subject: null, body: null });
   const [done, setDone] = useState<string | null>(null);
+  // While one send is out, nothing else on the form changes: the draft stays as it was sent.
+  const saving = useAction();
+  const restoring = useAction();
+  const sending = saving.busy || restoring.busy;
   if (!saved) return <ErrorAlert error={error && `The invite email could not be read: ${error}`} />;
   const subject = draft.subject ?? saved.subject;
   const body = draft.body ?? saved.body;
   const invite: Invite = { ...EXAMPLE, link: window.location.origin };
   const changed = subject !== saved.subject || body !== saved.body;
-  // Each send names the invite email's read, so the saved words show before the button lets go.
+  // Each send's answer is the words as they now stand, which the page shows before the draft goes.
   const settle = (said: string) => {
     setDraft({ subject: null, body: null });
     setDone(said);
@@ -258,11 +263,12 @@ export function InviteEmailEditor() {
       <ErrorAlert error={error} />
       <SimpleGrid cols={{ base: 1, md: 2 }} spacing="lg">
         <Stack gap="sm">
-          <TextInput label="Subject" value={subject} onChange={(e) => setDraft({ ...draft, subject: e.currentTarget.value })} maxLength={150} />
+          <TextInput label="Subject" value={subject} readOnly={sending} onChange={(e) => setDraft({ ...draft, subject: e.currentTarget.value })} maxLength={150} />
           <Textarea
             label="Text of the email"
             description="Plain text. Markdown works: ## for a heading, **bold**, 1. for a numbered list, [words](https://address) for a link."
             value={body}
+            readOnly={sending}
             onChange={(e) => setDraft({ ...draft, body: e.currentTarget.value })}
             autosize
             minRows={14}
@@ -274,8 +280,9 @@ export function InviteEmailEditor() {
           </Text>
           <Group gap="xs">
             <ActionButton
+              action={saving}
               doing="Saving…"
-              disabled={!changed || !subject.trim() || !body.trim()}
+              disabled={!changed || !subject.trim() || !body.trim() || restoring.busy}
               run={async (run) => {
                 setDone(null);
                 await run(api.saveInviteEmail(subject, body));
@@ -284,9 +291,11 @@ export function InviteEmailEditor() {
             >
               Save
             </ActionButton>
-            {changed && <Button variant="default" onClick={() => setDraft({ subject: null, body: null })}>Undo my changes</Button>}
+            {changed && <Button variant="default" disabled={sending} onClick={() => setDraft({ subject: null, body: null })}>Undo my changes</Button>}
             {!saved.shipped && (
               <ActionButton
+                action={restoring}
+                disabled={saving.busy}
                 variant="default"
                 doing="Restoring…"
                 run={async (run) => {

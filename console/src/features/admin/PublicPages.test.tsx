@@ -104,3 +104,51 @@ test.each([
   expect(failed.textContent).toContain("The planner turned it down. Nothing changed.");
   expect(button.parentElement?.contains(failed)).toBe(true);
 });
+
+test("a save whose answer came back shows the saved text, though the read after it fails", async () => {
+  let saved = false;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/preview")) return json({ html: "<h1>drawn</h1>" });
+    if (init?.method === "PUT") {
+      saved = true;
+      return json({ ...PRIVACY, body: JSON.parse(String(init.body)).body, shipped: false, saved_by: "dave@example.com", saved_at: "2026-11-29T10:00:00+00:00" });
+    }
+    return saved ? json({ detail: "The planner is restarting." }, 503) : json({ pages: [PRIVACY, TERMS], max_chars: 20000 });
+  }));
+  show();
+  const text = await screen.findByLabelText("Text of the privacy policy");
+  fireEvent.change(text, { target: { value: "# Ours\n" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  expect((await screen.findByTestId("public-page-saved")).textContent).toBe("Saved. Visitors see this text now.");
+  expect((screen.getByLabelText("Text of the privacy policy") as HTMLTextAreaElement).value).toBe("# Ours\n");
+  expect(screen.getByTestId("public-page-source").textContent).toContain("Last saved by dave@example.com");
+  expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("while Save is out, Undo and Use Muxxy's own text wait, and a refused save keeps the draft", async () => {
+  const sends: ((status: number, body: unknown) => void)[] = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/preview")) return json({ html: "<h1>drawn</h1>" });
+    if ((init?.method ?? "GET") === "GET") return json({ pages: [{ ...PRIVACY, shipped: false }, TERMS], max_chars: 20000 });
+    return new Promise<Response>((resolve) => sends.push((status, body) => resolve(json(body, status))));
+  });
+  show();
+  const text = await screen.findByLabelText("Text of the privacy policy");
+  fireEvent.change(text, { target: { value: "# Mine\n" } });
+  const undo = screen.getByRole("button", { name: "Undo my changes" }) as HTMLButtonElement;
+  const restore = screen.getByRole("button", { name: "Use Muxxy's own text" }) as HTMLButtonElement;
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(undo.disabled).toBe(true);
+  expect(restore.disabled).toBe(true);
+  expect((text as HTMLTextAreaElement).readOnly).toBe(true);
+  fireEvent.click(undo);
+  fireEvent.click(restore);
+  expect(sends.length).toBe(1);
+
+  sends[0](409, { detail: "The planner turned it down." });
+  expect((await screen.findByTestId("action-failed")).textContent).toContain("The planner turned it down. Nothing changed.");
+  expect((screen.getByLabelText("Text of the privacy policy") as HTMLTextAreaElement).value).toBe("# Mine\n");
+  expect(undo.disabled).toBe(false);
+  expect(restore.disabled).toBe(false);
+});
