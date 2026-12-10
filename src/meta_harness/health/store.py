@@ -681,6 +681,15 @@ def buttons(problem: dict[str, Any]) -> list[str]:
     return [b for b in offered if b != "fix_it"] if pattern(problem) else offered
 
 
+def dismissable(problem: dict[str, Any]) -> bool:
+    """Whether a sysadmin may dismiss the problem: from the states the diagram sends to dismissed, and a setup or
+    outage problem that is only seen, which stays on its cause's card until a sysadmin fixes it or says they will
+    not (health/causes.py)."""
+    if problem["state"] in rules.DISMISSABLE:
+        return True
+    return problem["state"] == rules.SEEN and problem.get("kind") in (rules.SETUP, rules.OUTAGE)
+
+
 def _buttons(problem: dict[str, Any]) -> list[str]:
     if problem["state"] == rules.SUGGESTED or (problem["state"] == rules.FILED and problem.get("issue_missing_at")):
         # A filed problem whose issue is gone from the tracker is offered to be filed again.
@@ -695,7 +704,7 @@ def _buttons(problem: dict[str, Any]) -> list[str]:
         # Its issue is open and no other goal holds it: a sysadmin goal may start on it (health/fixing.py), unless
         # the health code logged it.
         return ["fix_it", "dismiss", "open_logs"]
-    if problem["state"] in rules.DISMISSABLE:
+    if dismissable(problem):
         return ["dismiss", "open_logs"]
     if problem["state"] == rules.DISMISSED:
         return ["undismiss", "open_logs"]
@@ -894,7 +903,12 @@ SUMMARIZED = (rules.DEFECT, rules.OUTAGE, rules.SETUP, rules.WORK)
 
 def summarized(problem: dict[str, Any]) -> bool:
     """Whether a problem gets a summary: every problem that is not dismissed, whatever its kind, priority or
-    state. problem: as the Health page shows it."""
+    state, except one on a cause's card, whose title and remedy code writes (health/causes.py). problem: as the
+    Health page shows it."""
+    from meta_harness.health import causes
+
+    if causes.shares(problem):
+        return False
     return problem["state"] != rules.DISMISSED and problem["kind"] in SUMMARIZED
 
 
@@ -1067,8 +1081,8 @@ def _row(conn: psycopg.Connection, signature: str) -> dict[str, Any]:
 def dismiss(
     conn: psycopg.Connection, signature: str, held_for: str, reason: str, by: str, now: datetime | None = None
 ) -> None:
-    """Dismisses a problem for a day, a week or for good, with the sysadmin's reason. Only a suggested, filed or
-    fixing problem is dismissed, as the state diagram says."""
+    """Dismisses a problem for a day, a week or for good, with the sysadmin's reason. Only a problem a sysadmin
+    may dismiss is (dismissable)."""
     now = now or datetime.now(UTC)
     if held_for not in rules.DISMISS_FOR:
         raise Refused(f"a dismissal is for {', '.join(rules.DISMISS_FOR)}, not {held_for!r}. Pick one of those")
@@ -1078,10 +1092,10 @@ def dismiss(
     signature = current(conn, signature)
     with conn.transaction():
         problem = _row(conn, signature)
-        if problem["state"] not in rules.DISMISSABLE:
+        if not dismissable(problem):
             raise Refused(
-                f"the problem is {problem['state']}, and only a suggested, filed or fixing one, or a fix that waits on "
-                f"its deploy or came back, is dismissed. "
+                f"the problem is {problem['state']}, and only a suggested, filed or fixing one, a fix that waits on "
+                f"its deploy or came back, or a setup or outage problem is dismissed. "
                 "Read the Muxxy Health page again for its state"
             )
         conn.execute(
