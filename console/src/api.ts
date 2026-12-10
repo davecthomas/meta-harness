@@ -2,7 +2,7 @@ import type { Served } from "./said";
 // The console's only way to Muxxy: the /v1 REST API, through the edge (src/meta_harness/edge).
 // In the cloud the edge needs a Google sign-in session (/auth); locally it names the operator itself.
 
-import { ApiError, call, listed, query, read } from "./client";
+import { ApiError, call, listed, query, read, send } from "./client";
 import { adminApi } from "./features/admin/api";
 import { performanceApi } from "./features/performance/api";
 import { trackersApi } from "./features/trackers/api";
@@ -403,7 +403,7 @@ export const api = {
   // view: for a sysadmin only, whether they see the console as themselves or as a regular user.
   me: () => read<{ identity: string; roles?: string[]; view?: "user" | "sysadmin" }>("/v1/me", { on: ["account", "users"] }),
   // A sysadmin switches between the console as a regular user sees it and their own.
-  viewAs: (to: "user" | "sysadmin") => call<{ identity: string; view: string }>("/auth/view", { method: "POST", body: JSON.stringify({ as: to }) }),
+  viewAs: (to: "user" | "sysadmin") => send<{ identity: string; view: string }>("/auth/view", { method: "POST", body: JSON.stringify({ as: to }) }, { changes: [{ kinds: ["account"] }] }),
   // The newest `limit` events of these types, oldest first.
   // every: how often to read them again, for a part that follows runs as they start and end.
   recentEvents: (eventTypes: string[], limit: number, every?: { ms: number; why: string }) =>
@@ -415,10 +415,10 @@ export const api = {
   // Read before anyone is signed in, when no stream is open.
   authConfig: () => read<{ google_client_id: string | null; version?: string; commit?: string | null }>("/auth/config", { on: [] }),
   signIn: (credential: string) =>
-    call<{ identity: string }>("/auth/google", { method: "POST", body: JSON.stringify({ credential }) }),
-  signOut: () => call<{ signed_out: boolean }>("/auth/logout", { method: "POST" }),
+    send<{ identity: string }>("/auth/google", { method: "POST", body: JSON.stringify({ credential }) }, { changes: [{ kinds: ["account"] }] }),
+  signOut: () => send<{ signed_out: boolean }>("/auth/logout", { method: "POST" }, {}),
   // Where to open the live event stream, and the ticket that opens it (null locally).
-  streamTicket: () => call<{ base: string; ticket: string | null }>("/auth/stream-ticket", { method: "POST" }),
+  streamTicket: () => send<{ base: string; ticket: string | null }>("/auth/stream-ticket", { method: "POST" }, {}),
   repos: () => read<{ name: string }[]>("/v1/repos", { on: ["repo", "config"] }, (r: unknown) => listed(r, "repos")),
   // The repos a goal may name: the registry's, and every one the operator can push to with their GitHub connection.
   goalRepos: () => read<{ name: string }[]>("/v1/repos?pushable=1", { on: ["repo", "account"] }, (r: unknown) => listed(r, "repos")),
@@ -461,10 +461,10 @@ export const api = {
       (found: Outside) => (Array.isArray(found?.down) ? found.down.filter((d) => typeof d?.id === "string") : []),
     ),
   setKillSwitch: (engaged: boolean, reason: string) =>
-    call<KillSwitch>("/v1/kill-switch", { method: "POST", body: JSON.stringify({ engaged, reason }) }),
+    send<KillSwitch>("/v1/kill-switch", { method: "POST", body: JSON.stringify({ engaged, reason }) }, { changes: [{ kinds: ["config"] }] }),
   // stop: the kill switch on. drain: no new task starts, running ones finish. off: neither.
   setKillSwitchMode: (mode: "stop" | "drain" | "off", reason: string) =>
-    call<KillSwitch>("/v1/kill-switch", { method: "POST", body: JSON.stringify({ mode, reason }) }),
+    send<KillSwitch>("/v1/kill-switch", { method: "POST", body: JSON.stringify({ mode, reason }) }, { changes: [{ kinds: ["config"] }] }),
   ...adminApi,
   ...performanceApi,
   ...trackersApi,

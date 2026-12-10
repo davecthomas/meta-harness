@@ -7,6 +7,7 @@ import { ConfirmButton } from "../../components/ConfirmButton";
 import type { WorkflowChange } from "./api";
 import { offers } from "./TaskManagerPanel";
 import { notMoved } from "../../client";
+import { notMovedSend } from "../../action";
 
 // At the top of the page of a task whose push changes a workflow file: the whole change, with the buttons that
 // push it or end the task. Nothing is approved that is not on the page: the approval names the change by its
@@ -64,7 +65,7 @@ export function WorkflowApproval({ task, onChanged }: { task: Task; onChanged: (
         {error && <Text size="sm" c="red" role="alert">{error}</Text>}
         <Group gap="sm">
           {change && (
-            <Button size="xs" color="teal" loading={busy} leftSection={<IconShieldCheck size={14} />} onClick={() => void act(() => api.approveWorkflowChange(task.id, change.digest), change.digest)}>
+            <Button size="xs" color="teal" loading={busy} leftSection={<IconShieldCheck size={14} />} onClick={() => void act(() => notMovedSend(api.approveWorkflowChange(task.id, change.digest)), change.digest)}>
               Approve and push
             </Button>
           )}
@@ -77,7 +78,7 @@ export function WorkflowApproval({ task, onChanged }: { task: Task; onChanged: (
             title="Cancel this task?"
             says="The task ends, and Muxxy does not push its work."
             confirm="Cancel task"
-            onConfirm={() => act(() => api.cancelTask(task.id))}
+            onConfirm={() => act(() => notMovedSend(api.cancelTask(task.id)))}
           />
         </Group>
       </Stack>

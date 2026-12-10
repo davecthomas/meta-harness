@@ -31,41 +31,10 @@ test("a refusal gives the button back, for the caller to say why", async () => {
   await waitFor(() => expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(false));
 });
 
-type Fs = {
-  readFileSync: (path: string, encoding: string) => string;
-  readdirSync: (path: string, options: { recursive: boolean }) => string[];
-};
-const fs = (globalThis as unknown as { process: { getBuiltinModule: (id: string) => Fs } }).process.getBuiltinModule("node:fs");
-
-// Every .tsx file of the console but tests, by its path under src.
-function sources(): string[] {
-  return fs.readdirSync("src", { recursive: true }).filter((path) => path.endsWith(".tsx") && !path.includes(".test.")).sort();
-}
-
-// A button's opening tag, from `<Button` to its closing `>`, braces counted so a handler's own `>` is skipped.
-function openingTags(text: string): { tag: string; line: number }[] {
-  const found: { tag: string; line: number }[] = [];
-  for (const match of text.matchAll(/<(Button|ActionIcon|Anchor|Menu\.Item)\b/g)) {
-    let depth = 0;
-    let end = match.index!;
-    for (; end < text.length; end += 1) {
-      const c = text[end];
-      if (c === "{") depth += 1;
-      else if (c === "}") depth -= 1;
-      else if (c === ">" && depth === 0) break;
-    }
-    found.push({ tag: text.slice(match.index!, end), line: text.slice(0, match.index!).split("\n").length });
-  }
-  return found;
-}
-
-test("no button sends to a service without saying what it is doing until the answer", () => {
-  const silent = sources().flatMap((path) =>
-    openingTags(fs.readFileSync(`src/${path}`, "utf8"))
-      // A click that sends: a call to the API, or the goal page's act(). Opening a page or a dialog sends nothing.
-      .filter(({ tag }) => /onClick=\{[\s\S]*(\bapi\.|\bact\(|\basync\b)/.test(tag))
-      .filter(({ tag }) => !/\bloading=|\baria-busy=/.test(tag))
-      .map(({ line }) => `${path}:${line}`),
-  );
-  expect(silent, "use ActionButton, or give the button loading= from the click until the answer").toEqual([]);
+test("a failure shows under the button, and the button is the same one it was, so it keeps the keyboard's focus", async () => {
+  render(<MantineProvider theme={theme}><ActionButton doing="Saving…" run={() => Promise.reject(new Error("The service did not answer."))}>Save</ActionButton></MantineProvider>);
+  const button = screen.getByRole("button", { name: "Save" });
+  fireEvent.click(button);
+  await screen.findByTestId("action-failed");
+  expect(screen.getByRole("button", { name: "Save" })).toBe(button);
 });

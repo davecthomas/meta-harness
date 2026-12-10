@@ -6,6 +6,7 @@ import { IconArrowBackUp } from "@tabler/icons-react";
 import { api, issueUrl, trackerTitle, type Diagnosis, type Task } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { usd } from "../../money";
+import { notMovedSend } from "../../action";
 
 // The actions a diagnosis offers where its message covers tasks that failed the same way: Retry for all of
 // them, and links to the task, the issue and Configuration. Which apply is the server's (the diagnosis's
@@ -54,7 +55,7 @@ export function RetryAll({ plan, onChanged }: { plan: { id: string; limit: numbe
     let retried = 0;
     try {
       for (const p of plan) {
-        await api.retryTask(p.id, p.limit);
+        await notMovedSend(api.retryTask(p.id, p.limit));
         retried += 1;
       }
       setDone(true);
@@ -107,7 +108,7 @@ export function Remedies({ diagnosis, tasks, retry: mayRetry = true, issueRef, o
     let retried = 0;
     try {
       for (const task of tasks) {
-        await api.retryTask(task.id, retryLimit(task, more));
+        await notMovedSend(api.retryTask(task.id, retryLimit(task, more)));
         retried += 1;
       }
     } catch (err) {

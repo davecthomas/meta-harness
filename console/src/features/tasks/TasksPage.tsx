@@ -16,6 +16,7 @@ import { useNeededTasks } from "./shownStatus";
 import { TaskList, type TaskRow } from "./TaskList";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { notMoved } from "../../client";
+import { notMovedSend } from "../../action";
 
 // Each tab: its key, its label, the stages it shows (the server's, as the goal Board's columns), and whether it
 // lists only the tasks that wait on a person. A task with a pull request, open or merged, is In review until it
@@ -116,7 +117,7 @@ export function TasksPage() {
     const failed: string[] = [];
     for (const id of picked) {
       try {
-        await api.clearTask(id);
+        await notMovedSend(api.clearTask(id));
       } catch (err) {
         failed.push(`${id}: ${errorText(err)}`);
       }

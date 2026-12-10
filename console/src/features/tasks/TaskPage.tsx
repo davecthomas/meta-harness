@@ -44,6 +44,7 @@ import { NoSuchRecord, isNotFound } from "../../components/NoSuchRecord";
 import { errorText, ReadFailed } from "../../components/ReadFailed";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { notMoved } from "../../client";
+import { notMovedSend } from "../../action";
 
 const FIRST = 400;
 
@@ -319,7 +320,7 @@ export function TaskPage() {
                 color="red"
                 variant="light"
                 leftSection={<IconX size={16} />}
-                onConfirm={async () => setTask(await api.cancelTask(task!.id))}
+                onConfirm={async () => setTask(await notMovedSend(api.cancelTask(task!.id)))}
               />
             )}
             <TaskActions

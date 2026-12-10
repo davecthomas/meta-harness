@@ -7,6 +7,7 @@ import { notifications } from "@mantine/notifications";
 import { api, type MhEvent } from "../../api";
 import { AiTyping } from "../../components/AiWriting";
 import { ErrorAlert, SubTitle } from "../../components/ui";
+import { notMovedSend } from "../../action";
 
 // Whether an agent run is going: the newest run_prompt has no attempt_finished after it.
 export function runInProgress(events: MhEvent[]): boolean {
@@ -47,7 +48,7 @@ function AskMuxxy({ taskId }: { taskId: string }) {
     setAsked({ question, answer: null });
     setText("");
     try {
-      const reply = await api.askTask(taskId, question);
+      const reply = await notMovedSend(api.askTask(taskId, question));
       setAsked({ question, answer: reply.answer });
     } catch (err) {
       setAsked(null);
@@ -86,7 +87,7 @@ function Steering({ taskId, events }: { taskId: string; events: MhEvent[] }) {
     setBusy(when);
     setError(null);
     try {
-      await api.messageTask(taskId, when === "stop" ? "" : text.trim(), when);
+      await notMovedSend(api.messageTask(taskId, when === "stop" ? "" : text.trim(), when));
       notifications.show({
         color: "teal",
         title: when === "stop" ? "Stopping after this turn" : "Message sent",

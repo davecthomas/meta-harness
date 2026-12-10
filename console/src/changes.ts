@@ -3,6 +3,7 @@ import { api } from "./api";
 import { KINDS, query, type Kind } from "./client";
 import { changed, streamIs, type Change } from "./data";
 import { heard, WORK } from "./features/goals/goalSync";
+import { notMovedSend } from "./action";
 
 // The console's one stream of what changed, open while someone is signed in.
 //
@@ -61,7 +62,7 @@ function follow(): () => void {
     if (live) retry = setTimeout(open, reopenAfter(++failures));
   };
   const open = () =>
-    api.streamTicket().then(
+    notMovedSend(api.streamTicket()).then(
       ({ base, ticket }) => {
         if (!live) return;
         stream = new EventSource(changesUrl(base, ticket));

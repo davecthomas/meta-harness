@@ -6,6 +6,7 @@ import { forget as forgetData, put, readNow, useData } from "../data";
 import { errorMore, errorOpen } from "./ReadFailed";
 import { Details, Said, SaidDetails } from "./Said";
 import { when } from "./ui";
+import { notMovedSend } from "../action";
 
 // The kill switch on every page: a Stop everything button in the header for an admin, and while it is on, or a
 // deploy drains, a banner over every page saying so, with who did it, when and why, and the way back.
@@ -66,9 +67,9 @@ function Confirm(props: { change: Change | null; onClose: () => void }) {
     try {
       const reasonGiven = reason.trim() || ask.fallback;
       const state =
-        change === "stop" ? await api.setKillSwitch(true, reasonGiven)
-        : change === "lift" ? await api.setKillSwitch(false, reasonGiven)
-        : await api.setKillSwitchMode("off", reasonGiven);
+        change === "stop" ? await notMovedSend(api.setKillSwitch(true, reasonGiven))
+        : change === "lift" ? await notMovedSend(api.setKillSwitch(false, reasonGiven))
+        : await notMovedSend(api.setKillSwitchMode("off", reasonGiven));
       put(api.killSwitch(), state);
       props.onClose();
     } catch (err) {

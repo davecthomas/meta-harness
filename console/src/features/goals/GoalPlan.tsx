@@ -21,6 +21,7 @@ import { errorText } from "../../components/ReadFailed";
 import { Said } from "../../components/Said";
 import { ErrorAlert, ScrollFold, SectionTitle, SubTitle, when } from "../../components/ui";
 import { ActionButton } from "../../components/ActionButton";
+import { notMovedSend } from "../../action";
 
 const CHECKS = /^##\s+acceptance checks\s*$/im;
 const REFRESH_MS = 5000;
@@ -364,7 +365,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
     setError(null);
     setWatching(true);
     try {
-      setShown(await api.approvePlan(goal.id, tracked));
+      setShown(await notMovedSend(api.approvePlan(goal.id, tracked)));
     } catch (err) {
       // No answer in time, or one saying an approval is already running: the approval goes on, and the count
       // on this page is how it is followed. Any other refusal is the answer, and is shown here.
@@ -399,7 +400,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
 
   const dirty = edited !== null || editedItems !== null;
   const save = () =>
-    dirty ? run(() => api.savePlan(goal.id, edited ?? plan?.drafts ?? [], editedItems ?? undefined)) : Promise.resolve(true);
+    dirty ? run(() => notMovedSend(api.savePlan(goal.id, edited ?? plan?.drafts ?? [], editedItems ?? undefined))) : Promise.resolve(true);
   const unsaved = useUnsavedChanges({
     dirty,
     describe: `the plan of ${goal.title ?? "this goal"}, edited from version ${plan?.version ?? 0}`,
@@ -548,7 +549,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
             <Alert color="blue" variant="light" title={`The planner fixed ${shown.applied_fix.fixes.length === 1 ? "a gap" : `${shown.applied_fix.fixes.length} gaps`} in its plan`} data-testid="plan-applied-fix">
               <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
                 <div style={{ flex: "1 1 280px" }}><FixFacts need={shown.applied_fix} /></div>
-                <ActionButton size="xs" variant="default" disabled={busy} doing="Undoing…" run={() => run(() => api.undoFix(goal.id), () => void reloadNeeds())}>
+                <ActionButton size="xs" variant="default" disabled={busy} doing="Undoing…" run={() => run(() => notMovedSend(api.undoFix(goal.id)), () => void reloadNeeds())}>
                   Undo the fix
                 </ActionButton>
               </Group>
@@ -694,7 +695,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
           <Textarea label="Note for the planner" placeholder="What to do differently" autosize minRows={3} value={note} onChange={(e) => setNote(e.currentTarget.value)} {...speaking(note, setNote)} />
           <Group justify="flex-end">
             <Button variant="default" onClick={() => setAsking(null)}>Cancel</Button>
-            <Button loading={busy} onClick={() => void run(() => api.replan(goal.id, note.trim()))}>Plan again</Button>
+            <Button loading={busy} onClick={() => void run(() => notMovedSend(api.replan(goal.id, note.trim())))}>Plan again</Button>
           </Group>
         </Stack>
       </Modal>
@@ -718,7 +719,7 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
     setBusy(true);
     setError(null);
     try {
-      await api.replan(goal.id, note.trim());
+      await notMovedSend(api.replan(goal.id, note.trim()));
       setAsking(false);
       onPlanAgain?.();
       goalChanged(goal.id);

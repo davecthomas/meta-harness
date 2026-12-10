@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Anchor, Button, Checkbox, Group, Modal, Stack, Text } from "@mantine/core";
 import { api, type IssueProgress } from "../../api";
 import { errorText } from "../../components/ReadFailed";
+import { notMovedSend } from "../../action";
 
 // Remove an issue from its goal, after saying what that stops. The goal lets the issue go for good: it is not
 // taken in again by the goal's label, it no longer counts toward the goal being met, and another goal may
@@ -31,10 +32,10 @@ export function RemoveIssue({ goalId, issueRef, effect = UNREAD, onRemoved }: { 
     setError(null);
     try {
       if (!removed) {
-        await api.removeIssue(goalId, issueRef, effect.leaves_pull_request);
+        await notMovedSend(api.removeIssue(goalId, issueRef, effect.leaves_pull_request));
         setRemoved(true);
       }
-      if (close) await api.closeRemovedIssue(goalId, issueRef);
+      if (close) await notMovedSend(api.closeRemovedIssue(goalId, issueRef));
       setAsking(false);
       onRemoved();
     } catch (err) {

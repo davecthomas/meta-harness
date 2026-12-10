@@ -11,6 +11,7 @@ import { ModelKeysSection } from "../keys/ModelKeys";
 import { AccountChoice, TrackerChoice } from "../settings/TrackerDefaults";
 import { finishLater, useSetup, type Place, type Setup as Found, type SetupStep, type StepKey } from "./state";
 import { notMoved } from "../../client";
+import { notMovedSend } from "../../action";
 
 // What a goal can start from, each with the New goal address that has it chosen.
 export const STARTS = [
@@ -76,7 +77,7 @@ function WorkspaceStep({ found, place, onChanged }: { found: Found; place: Place
   async function save(change: (planner: UserSettings["planner"]) => UserSettings["planner"]): Promise<string | null> {
     try {
       const now = await notMoved(api.settings());
-      await api.saveSettings({ ...now, planner: change(now.planner) });
+      await notMovedSend(api.saveSettings({ ...now, planner: change(now.planner) }));
       await onChanged();
       return null;
     } catch (err) {

@@ -2968,7 +2968,14 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
   hour; one that keeps failing waits longer each time. A stream that opens reads everything shown once. A list
   on its first read, and the lists holding a row whose own read failed, are read again whole. Pages not yet moved run their reads through `notMoved` and hear the old signals
   (`goals/goalSync.ts`), which the stream still sends for the work's kinds; `data.test.tsx` lists both, and the
-  lists only shrink. Each event type declares in code what it changes of what a page shows, as kinds (`events/types.py` `CHANGES`,
+  lists only shrink. A send is described the same way, with `send(path, init, about)`: whether its answer is a
+  task's or a goal's row, which row it deleted, and what else it changes. Only `useAction` (`action.ts`) runs
+  one, and `ActionButton`, `ConfirmButton`, `ActionMenu` and `InlineField` are built on it. The control is busy
+  from the press until the answer is shown and the reads the send named have landed; the answer's row goes into
+  every list at once, with no read. A refusal shows beside the control with the service's reason and that
+  nothing changed. A send that got no answer reads again all it would change, then says to check the page
+  before trying again. Pages not yet moved run their sends through `notMovedSend`, which shows the answer the
+  same way, and `data.test.tsx` lists them. Each event type declares in code what it changes of what a page shows, as kinds (`events/types.py` `CHANGES`,
   the kinds in `CHANGED`): a task, an issue, a goal, the plan, the needs, spend, a report, a repo, an account, the
   configuration, an outside system, the users, System health, or nothing. A type names a kind when a route a page
   reads answers differently once the event is recorded. `GET /v1/events/tail?shown=true` sends only the events

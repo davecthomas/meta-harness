@@ -5,6 +5,7 @@ import { IconTrash } from "@tabler/icons-react";
 import { api } from "../../api";
 import { errorText } from "../../components/ReadFailed";
 import { changed } from "../../data";
+import { notMovedSend } from "../../action";
 
 const NOTICE = "deleted-goals";
 
@@ -22,7 +23,7 @@ export function DeleteCanceled({ ids, titles, onChanged }: { ids: string[]; titl
   async function undo(ids: string[]) {
     notifications.hide(NOTICE);
     try {
-      await api.restoreGoals(ids);
+      await notMovedSend(api.restoreGoals(ids));
       reread();
     } catch (err) {
       setError(`The goals were not brought back: ${errorText(err)}. Press Undo again.`);
@@ -33,7 +34,7 @@ export function DeleteCanceled({ ids, titles, onChanged }: { ids: string[]; titl
     setBusy(true);
     setError(null);
     try {
-      const { deleted, left } = await api.deleteCanceledGoals(ids);
+      const { deleted, left } = await notMovedSend(api.deleteCanceledGoals(ids));
       reread();
       const kept = Object.entries(left ?? {});
       if (kept.length) setError(`${kept.length} ${kept.length === 1 ? "goal was" : "goals were"} not deleted: ${kept.map(([id, why]) => `${titles[id] ?? id}, ${why}`).join("; ")}.`);

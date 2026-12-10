@@ -14,6 +14,7 @@ import { OWN, trackerTitle } from "../trackers/refs";
 import { useGoalChanged } from "../goals/goalSync";
 import { ActionButton } from "../../components/ActionButton";
 import { notMoved } from "../../client";
+import { notMovedSend } from "../../action";
 
 // The plan's page. A plan is what the operator decides on before any work starts, so it has a page of its own,
 // laid out for that decision: what is being asked, with its buttons; a few figures; what changed and why, as
@@ -206,7 +207,7 @@ function UndoFix({ goalId }: { goalId: string }) {
     setBusy(true);
     setError(null);
     try {
-      await api.undoFix(goalId);
+      await notMovedSend(api.undoFix(goalId));
       window.dispatchEvent(new CustomEvent(PLAN_CHANGED));
       void reloadNeeds();
     } catch (err) {
@@ -305,10 +306,10 @@ export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { 
                 label="Review this goal's plans"
                 checked={!!goal.adversarial_review}
                 disabled={busy}
-                onChange={(event) => void run(() => api.setPlanReview(goal.id, event.currentTarget.checked))}
+                onChange={(event) => void run(() => notMovedSend(api.setPlanReview(goal.id, event.currentTarget.checked)))}
               />
               {reviewButton && (
-                <ActionButton size="xs" variant="default" disabled={busy} doing="Asking for the review…" run={() => run(() => api.reviewPlan(goal.id))}>{reviewButton.label}</ActionButton>
+                <ActionButton size="xs" variant="default" disabled={busy} doing="Asking for the review…" run={() => run(() => notMovedSend(api.reviewPlan(goal.id)))}>{reviewButton.label}</ActionButton>
               )}
             </Group>
           )
@@ -324,7 +325,7 @@ export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { 
         <Text size="sm" data-testid="plan-review-says">{said}</Text>
         <ErrorAlert error={error} />
         {/* Open findings are in the decision's box when the decision is about them: not said twice. */}
-        {!openInDecision && !grouped && still.map((f) => <FindingCard key={f.id} finding={f} busy={busy} onDismiss={() => void run(() => api.dismissPlanFinding(goal.id, f.id))} />)}
+        {!openInDecision && !grouped && still.map((f) => <FindingCard key={f.id} finding={f} busy={busy} onDismiss={() => void run(() => notMovedSend(api.dismissPlanFinding(goal.id, f.id)))} />)}
         {!openInDecision && grouped && (
           <Group gap={6} data-testid="plan-finding-kinds">
             {kinds.map((kind) => (
@@ -336,7 +337,7 @@ export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { 
             ))}
           </Group>
         )}
-        {!openInDecision && grouped && open && kinds.includes(open) && still.filter((f) => (f.kind || "other") === open).map((f) => <FindingCard key={f.id} finding={f} busy={busy} onDismiss={() => void run(() => api.dismissPlanFinding(goal.id, f.id))} />)}
+        {!openInDecision && grouped && open && kinds.includes(open) && still.filter((f) => (f.kind || "other") === open).map((f) => <FindingCard key={f.id} finding={f} busy={busy} onDismiss={() => void run(() => notMovedSend(api.dismissPlanFinding(goal.id, f.id)))} />)}
         {(fixed.length > 0 || advice.length > 0) && (
           <Group gap={6}>
             {lists.filter(([, , items]) => items.length > 0).map(([key, label]) => (
@@ -506,7 +507,7 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
     setBusy(true);
     setError(null);
     try {
-      await api.dismissPlanFinding(goalId, id);
+      await notMovedSend(api.dismissPlanFinding(goalId, id));
       window.dispatchEvent(new CustomEvent(PLAN_CHANGED));
       void reloadNeeds();
     } catch (err) {
@@ -520,7 +521,7 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
     setBusy(true);
     setError(null);
     try {
-      await api.replan(goalId, `About ${gap}: ${answer}`);
+      await notMovedSend(api.replan(goalId, `About ${gap}: ${answer}`));
       window.dispatchEvent(new CustomEvent(PLAN_CHANGED));
       void reloadNeeds();
     } catch (err) {
@@ -536,7 +537,7 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
     setBusy(true);
     setError(null);
     try {
-      shown(await api.dismissPlanGap(goalId, version, gap));
+      shown(await notMovedSend(api.dismissPlanGap(goalId, version, gap)));
       void reloadNeeds();
     } catch (err) {
       setError(`${errorText(err)}. Press Fine as planned again to retry.`);
@@ -568,7 +569,7 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
     setBusy(true);
     setError(null);
     try {
-      await api.reviewPlan(goalId);
+      await notMovedSend(api.reviewPlan(goalId));
       window.dispatchEvent(new CustomEvent(PLAN_CHANGED));
     } catch (err) {
       setError(`${errorText(err)}. Press Review again to try once more.`);
@@ -587,7 +588,7 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
     setBusy(true);
     setError(null);
     try {
-      await (action === "review_plan" ? api.reviewPlan(goalId) : action === "fix_findings" ? api.fixFindings(goalId) : action === "accept_fix" ? api.acceptFix(goalId) : api.dismissFix(goalId));
+      await (action === "review_plan" ? notMovedSend(api.reviewPlan(goalId)) : action === "fix_findings" ? notMovedSend(api.fixFindings(goalId)) : action === "accept_fix" ? notMovedSend(api.acceptFix(goalId)) : notMovedSend(api.dismissFix(goalId)));
       window.dispatchEvent(new CustomEvent(PLAN_CHANGED));
       void reloadNeeds();
     } catch (err) {
@@ -646,7 +647,7 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
     <Stack gap="xs" data-testid="decision-findings">
       {openFindings.length > 1 && (
         <Group justify="flex-end">
-          <ActionButton size="xs" variant="default" disabled={busy} doing="Dismissing…" run={() => dismissEvery(openFindings.map((f) => () => api.dismissPlanFinding(goalId, f.id)), "None of these is a problem")}>
+          <ActionButton size="xs" variant="default" disabled={busy} doing="Dismissing…" run={() => dismissEvery(openFindings.map((f) => () => notMovedSend(api.dismissPlanFinding(goalId, f.id))), "None of these is a problem")}>
             None of these is a problem
           </ActionButton>
         </Group>
@@ -666,7 +667,7 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
     <Stack gap="xs" mb="md" data-testid="plan-body">
       <ErrorAlert error={error} />
       {/* A yolo goal's plan that holds nothing for its owner draws no decision: Muxxy takes each step itself. */}
-      {decision && !decision.quiet && <DecisionBar decision={decision} choose={<ChooseIssues goalId={goalId} onDone={onChanged} />} onAct={(action) => void act(action)} busy={busy} gaps={planning ? plan?.plan?.gaps ?? [] : []} extra={inBox} onSend={(g, a) => void sendAnswer(g, a)} onDismissGap={(g) => void dismissGap(g)} onDismissAllGaps={(all) => { const version = plan?.plan?.version; if (version !== undefined) void dismissEvery(all.map((g) => () => api.dismissPlanGap(goalId, version, g)), "All fine as planned"); }} planningUsd={plan?.planning_usd} choices={plan?.plan?.gap_choices} />}
+      {decision && !decision.quiet && <DecisionBar decision={decision} choose={<ChooseIssues goalId={goalId} onDone={onChanged} />} onAct={(action) => void act(action)} busy={busy} gaps={planning ? plan?.plan?.gaps ?? [] : []} extra={inBox} onSend={(g, a) => void sendAnswer(g, a)} onDismissGap={(g) => void dismissGap(g)} onDismissAllGaps={(all) => { const version = plan?.plan?.version; if (version !== undefined) void dismissEvery(all.map((g) => () => notMovedSend(api.dismissPlanGap(goalId, version, g))), "All fine as planned"); }} planningUsd={plan?.planning_usd} choices={plan?.plan?.gap_choices} />}
       {/* The figures once: not under a decision whose sentence already says what the plan may spend. */}
       {plan?.glance && !(decision && plan.glance.may_spend_usd !== null && decision.says.includes(dollars(plan.glance.may_spend_usd))) && <Glance glance={plan.glance} />}
       {/* A review that still asks something (it is running, or left a problem open) comes before the tasks.
