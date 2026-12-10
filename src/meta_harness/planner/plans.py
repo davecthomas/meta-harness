@@ -342,6 +342,10 @@ def validate(
     return [model for model, _ in problems(drafts, repos, items, issues, max_parts, intake)]
 
 
+# What a plan is told that leaves out every issue and adds no task (the planner cancels a System health goal for it).
+DOES_NOTHING = "the plan runs nothing: it has no new task and keeps no issue"
+
+
 def issue_name(ref: str, issues: list[dict[str, Any]] | None = None) -> str:
     """An issue as a person names it: its key in its tracker (VL-12, owner/repo#3), or for a task kept in
     Muxxy alone, which has no key anywhere else, its title."""
@@ -385,7 +389,7 @@ def problems(
         if issues:
             return [
                 (
-                    "the plan runs nothing: it has no new task and keeps no issue",
+                    DOES_NOTHING,
                     "The plan leaves out every issue and adds no new task, so it would do nothing.",
                 )
             ]
