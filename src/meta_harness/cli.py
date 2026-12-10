@@ -550,7 +550,6 @@ def scheduler() -> None:
 
 def _admission():
 
-    from meta_harness.health import schedule as health_schedule
     from meta_harness.scheduler.admission import Admission
     from meta_harness.scheduler.service import cancel_run_task, signal_run_task, start_run_task
 
@@ -570,7 +569,6 @@ def _admission():
         start_run_task,
         max_running=lambda: store.max_parallel(report=True),
         system_running=store.system_parallel,
-        schedule=health_schedule.current,
         cancel=cancel_run_task,
         signal=signal_run_task,
     )

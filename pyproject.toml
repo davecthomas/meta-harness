@@ -50,6 +50,7 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
     "db: needs Postgres at MH_DATABASE_URL (make up starts one)",
+    "console_source: reads the console's source and needs no database; a console-only pull request runs these in the console's check",
 ]
 
 [tool.ruff]

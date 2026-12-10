@@ -54,7 +54,6 @@ FLIPS: dict[str, tuple] = {
     "missing_checks": ((), ("lint", "test")),
     "restart_retries": (0, 2),
     "head": ("", "0123456789abcdef"),
-    "merge_opens": ("", "7 PM Chicago time"),
     **{
         name: FLAGS
         for name in (
@@ -275,8 +274,7 @@ def _obvious(facts: Facts) -> str:
         if facts.status == "ready" and facts.auto_merge and facts.mergeable == "checks_failed":
             return "flaky_check"
         if facts.status == "ready" and facts.auto_merge and facts.mergeable == "clean":
-            # A System health fix outside off hours waits for them: its merge is not due yet.
-            return "" if facts.merge_refused_at_head or facts.merge_opens else "merge"
+            return "" if facts.merge_refused_at_head else "merge"
     failed = facts.status == "failed" and facts.goal in rules.RUNNABLE and not facts.permission
     if failed and facts.failure == "transient" and facts.drives_left and not facts.failed_long_ago:
         return "system_retry"

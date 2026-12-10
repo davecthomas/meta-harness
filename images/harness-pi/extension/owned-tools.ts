@@ -8,7 +8,14 @@
  * code host after the run (technical design, principle 9). Its result asks pi
  * to stop, so the review run ends once the verdict is in.
  *
- * `blocked` ends a run that the sandbox, the run profile or a missing permission stops. It records what stopped\n * the work and what would let it go on, and the harness server ends the run with the outcome `blocked`.\n *\n * `create_issue` lets a planning run propose an issue. It records the draft,
+ * `blocked` ends a run that the sandbox, the run profile or a missing permission stops. It records what stopped
+ * the work and what would let it go on, and the harness server ends the run with the outcome `blocked`.
+ *
+ * `needs_work` ends a run whose work needs a change that is not on the base branch yet, such as another task's
+ * change that has not merged. It records what is missing, and the harness server ends the run with the outcome
+ * `needs_work`. A run offers it only when its request says the control plane reads that outcome.
+ *
+ * `create_issue` lets a planning run propose an issue. It records the draft,
  * which the harness server reports in an `issue_drafted` event, and writes
  * nothing to the code host: the planner creates the issues once an operator
  * approves the plan. A second call with the same draft_id replaces the draft.
@@ -22,7 +29,7 @@
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
-export const OWNED_TOOLS = ["submit_review", "update_plan", "create_issue", "plan_issue", "plan_summary", "blocked"] as const;
+export const OWNED_TOOLS = ["submit_review", "update_plan", "create_issue", "plan_issue", "plan_summary", "blocked", "needs_work"] as const;
 /** The planning tools a profile gets with create_issue, without naming them. */
 export const PLANNING_TOOLS = ["plan_issue", "plan_summary"] as const;
 
@@ -77,19 +84,25 @@ const BlockedSchema = Type.Object({
 /**
  * The blocked tool: the agent says the sandbox, the run profile or a missing permission stops the work. `onBlocked`
  * receives it once, and the result asks pi to stop, so the run ends. It changes nothing in the workspace.
+ * `withNeedsWork`: the run also offers needs_work, so blocked's text sends a missing change there.
  */
-export function blockedTool(onBlocked: (blocked: Blocked) => void): ToolDefinition {
+export function blockedTool(onBlocked: (blocked: Blocked) => void, withNeedsWork = false): ToolDefinition {
 	let called = false;
+	const elsewhere = withNeedsWork
+		? " When the work needs a change that is not on the base branch yet, use needs_work."
+		: "";
 	return defineTool({
 		name: "blocked",
 		label: "Blocked",
 		description:
-			"End the run because the sandbox, the run profile or a missing permission stops the work, such as a host the " +
-			"egress proxy refuses or a tool the profile lacks. Say what stopped you and what you need. Do not use it for " +
-			"a problem you can fix yourself.",
+			"End the run because the sandbox, the run profile or a missing permission stops the work. A host the egress " +
+			"proxy refuses and a tool the profile lacks are such walls. Say what stopped you and what you need. Use it " +
+			"only for these walls, and fix any other problem yourself." +
+			elsewhere,
 		promptSnippet: "blocked: end the run when the sandbox, the run profile or a missing permission stops the work",
 		promptGuidelines: [
-			"Use blocked(what, needs) when the sandbox, the run profile or a missing permission stops the work. It ends the run.",
+			"Use blocked(what, needs) only when the sandbox, the run profile or a missing permission stops the work. It ends the run." +
+				elsewhere,
 			"Never invent what you could not read: if a file, page or output was out of reach, say so with blocked or in your answer, and do not guess its content.",
 		],
 		parameters: BlockedSchema,
@@ -100,6 +113,48 @@ export function blockedTool(onBlocked: (blocked: Blocked) => void): ToolDefiniti
 			called = true;
 			onBlocked({ what: params.what.trim(), needs: params.needs.trim() });
 			return { content: [{ type: "text", text: "Blocked recorded. Stop now." }], details: undefined, terminate: true };
+		},
+	});
+}
+
+export interface NeedsWork {
+	what: string;
+}
+
+const NeedsWorkSchema = Type.Object({
+	what: Type.String({
+		minLength: 1,
+		description:
+			"The change the work needs that is not on the base branch yet: what it is, and the task, issue or pull request " +
+			"that makes it when you know it.",
+	}),
+});
+
+/**
+ * The needs_work tool: the agent says the work needs a change that is not on the base branch yet. `onNeedsWork`
+ * receives it once, and the result asks pi to stop, so the run ends. It changes nothing in the workspace.
+ */
+export function needsWorkTool(onNeedsWork: (needsWork: NeedsWork) => void): ToolDefinition {
+	let called = false;
+	return defineTool({
+		name: "needs_work",
+		label: "Needs work",
+		description:
+			"End the run because the work needs a change that is not on the base branch yet. Another task's change that " +
+			"has not merged is one. Check the base branch first. Say what is missing. For a sandbox, run profile or " +
+			"permission wall, use blocked.",
+		promptSnippet: "needs_work: end the run when the work needs a change that is not on the base branch yet",
+		promptGuidelines: [
+			"Use needs_work(what) when the work needs a change that is not on the base branch yet. Name what is missing. It ends the run.",
+		],
+		parameters: NeedsWorkSchema,
+		async execute(_toolCallId, params) {
+			if (called) {
+				return { content: [{ type: "text", text: "The missing work is already recorded. Stop now." }], details: undefined, isError: true, terminate: true };
+			}
+			called = true;
+			onNeedsWork({ what: params.what.trim() });
+			return { content: [{ type: "text", text: "Missing work recorded. Stop now." }], details: undefined, terminate: true };
 		},
 	});
 }

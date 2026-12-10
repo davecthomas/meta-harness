@@ -147,7 +147,6 @@ def test_a_bad_value_is_logged_once_per_process(document, caplog):
         ("assignee", {"assignee": "two\nlines"}),
         ("monthly_budget", {"monthly_budget": "lots"}),
         ("monthly_budget", {"monthly_budget": "1000.01"}),
-        ("schedule.quiet", {"schedule": {"quiet": {"from": 0, "to": 30}}}),
     ],
 )
 def test_any_other_bad_setting_turns_system_health_off_and_the_planner_starts(
@@ -205,6 +204,8 @@ def test_a_stored_document_with_a_removed_key_loads_and_ignores_it(monkeypatch, 
         "goal_budget_mode": "warn",
         "autonomy": "yolo",
         "auto_merge": "on",
+        # The schedule went too: fixes merge as soon as they are ready, so its windows, even a bad one, say nothing.
+        "schedule": {"timezone": "Mars/Base", "off_hours": {"from": 19, "to": 5}, "quiet": {"from": 0, "to": 30}},
     }
     old.pop("level")
     assert settings.check(old, OTHERS) == []

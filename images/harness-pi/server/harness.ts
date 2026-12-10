@@ -38,6 +38,8 @@ import {
 	createIssueTool,
 	type IssueDecision,
 	type IssueDraft,
+	type NeedsWork,
+	needsWorkTool,
 	PLANNING_TOOLS,
 	planIssueTool,
 	planSummaryTool,
@@ -110,6 +112,11 @@ export interface RunRequest {
 	guidance?: string;
 	/** The most tokens the model may write in one reply: the run's output limit. */
 	max_output_tokens: number;
+	/**
+	 * The control plane reads the `needs_work` outcome, so a run that edits is offered the needs_work tool. Absent:
+	 * false, and an agent whose work waits on an unmerged change has only blocked to stop with.
+	 */
+	needs_work?: boolean;
 }
 
 export interface FollowupRequest {
@@ -138,7 +145,7 @@ export interface RunState {
 	profile: string;
 	acceptance_checks: string[];
 	status: RunStatus;
-	/** Why the run ended: completed, blocked, cut_off, model_error, harness_error, canceled, max_turns, max_minutes, spend_limit, server_shutdown. */
+	/** Why the run ended: completed, blocked, needs_work, cut_off, model_error, harness_error, canceled, max_turns, max_minutes, spend_limit, server_shutdown. */
 	end_reason: string | null;
 	error: string | null;
 	turns: number;
@@ -146,6 +153,8 @@ export interface RunState {
 	review: Review | null;
 	/** What the agent said stopped it, from the blocked tool. Null unless the run ended blocked. */
 	blocked: Blocked | null;
+	/** The change the agent said the work needs, from the needs_work tool. Null unless the run ended needs_work. */
+	needs_work: NeedsWork | null;
 	started_at: string;
 	ended_at: string | null;
 	last_heartbeat_at: string | null;
@@ -334,7 +343,13 @@ export class Harness {
 		this.sessionProfile = request.profile;
 		this.context = { grantKey: request.grant_key, cacheKey: request.harness_session_id, thinking: request.thinking, maxOutputTokens: request.max_output_tokens };
 		this.track(run, async () => {
-			this.session = await this.createSession(request.harness_session_id, request.profile, request.skills ?? [], request.guidance);
+			this.session = await this.createSession(
+				request.harness_session_id,
+				request.profile,
+				request.skills ?? [],
+				request.guidance,
+				request.needs_work === true,
+			);
 			await this.execute(run, request.prompt);
 		});
 		return { created: true, run };
@@ -421,6 +436,7 @@ export class Harness {
 			turns: 0,
 			review: null,
 			blocked: null,
+			needs_work: null,
 			started_at: new Date().toISOString(),
 			ended_at: null,
 			last_heartbeat_at: null,
@@ -461,7 +477,17 @@ export class Harness {
 		return [root];
 	}
 
-	private async createSession(sessionId: string, profile: Profile, skills: RunSkill[], guidance?: string): Promise<AgentSession> {
+	/** `needsWork`: the run request says the control plane reads the needs_work outcome. */
+	private async createSession(
+		sessionId: string,
+		profile: Profile,
+		skills: RunSkill[],
+		guidance?: string,
+		needsWork = false,
+	): Promise<AgentSession> {
+		// needs_work comes with write, as blocked does, but only when the control plane reads its outcome: a
+		// control plane that does not would take the run for a finished one.
+		const offersNeedsWork = needsWork && (profile.tools.includes("write") || profile.tools.includes("needs_work"));
 		const skillPaths = this.writeSkills(sessionId, skills);
 		const settingsManager = SettingsManager.inMemory({
 			// pi's retry would stack on the gateway's fallback chain: a failed turn fails the run.
@@ -505,11 +531,15 @@ export class Harness {
 				...profile.tools,
 				...(profile.tools.includes("write") && !profile.tools.includes("update_plan") ? ["update_plan"] : []),
 				...(profile.tools.includes("write") && !profile.tools.includes("blocked") ? ["blocked"] : []),
+				...(offersNeedsWork && !profile.tools.includes("needs_work") ? ["needs_work"] : []),
 				...(profile.tools.includes("create_issue") ? PLANNING_TOOLS.filter((name) => !profile.tools.includes(name)) : []),
-			],
+			].filter((name) => name !== "needs_work" || offersNeedsWork),
 			customTools: [
 				...(profile.tools.includes("submit_review") ? [submitReviewTool((review) => this.onReview(review))] : []),
-				...(profile.tools.includes("write") || profile.tools.includes("blocked") ? [blockedTool((blocked) => this.onBlocked(blocked))] : []),
+				...(profile.tools.includes("write") || profile.tools.includes("blocked")
+					? [blockedTool((blocked) => this.onBlocked(blocked), offersNeedsWork)]
+					: []),
+				...(offersNeedsWork ? [needsWorkTool((needsWork) => this.onNeedsWork(needsWork))] : []),
 				...(profile.tools.includes("write") || profile.tools.includes("update_plan") ? [updatePlanTool((steps) => this.onPlan(steps))] : []),
 				...(profile.tools.includes("create_issue")
 					? [
@@ -551,7 +581,7 @@ export class Harness {
 				await session.prompt(input, { expandPromptTemplates: false });
 				// pi reads a reply with no tool calls as the end. A cut-off reply is not an end: tell the model.
 				const stoppedNow = this.stopReason as StopReason | undefined;
-				if (!this.lastReplyCutOff || stoppedNow || run.blocked || this.cutOffStreak >= MAX_CUT_OFFS) break;
+				if (!this.lastReplyCutOff || stoppedNow || run.blocked || run.needs_work || this.cutOffStreak >= MAX_CUT_OFFS) break;
 				input = CUT_OFF_MESSAGE;
 			}
 		} catch (error) {
@@ -577,8 +607,9 @@ export class Harness {
 				// Stopped after a turn on an operator's word: the work so far is the run's work, and it publishes.
 				return this.end(run, "FINISHED", "stopped_by_operator", null);
 		}
-		// The agent called blocked: the run ends with that outcome, whatever pi did after the call.
+		// The agent called blocked or needs_work: the run ends with that outcome, whatever pi did after the call.
 		if (run.blocked) return this.end(run, "FINISHED", "blocked", null);
+		if (run.needs_work) return this.end(run, "FINISHED", "needs_work", null);
 		if (thrown) return this.end(run, "ERROR", "harness_error", thrown);
 		if (this.cutOffStreak >= MAX_CUT_OFFS) {
 			return this.end(run, "ERROR", "cut_off", `The model's last ${MAX_CUT_OFFS} replies hit the output limit of ${this.context?.maxOutputTokens} tokens, so nothing in them was applied.`);
@@ -602,6 +633,7 @@ export class Harness {
 			usage: run.usage,
 			review: run.review,
 			blocked: run.blocked,
+			needs_work: run.needs_work,
 		});
 		this.config.log(`run ${run.run_id} ${status} (${endReason})${error ? `: ${error}` : ""}`);
 	}
@@ -629,6 +661,15 @@ export class Harness {
 		run.blocked = blocked;
 		this.emit("run_blocked", run, { ...blocked });
 		this.config.log(`run ${run.run_id}: blocked, ${blocked.what}; needs ${blocked.needs}`);
+	}
+
+	/** The needs_work tool's report, for the run in progress. */
+	private onNeedsWork(needsWork: NeedsWork): void {
+		const run = this.current;
+		if (!run) return;
+		run.needs_work = needsWork;
+		this.emit("run_needs_work", run, { ...needsWork });
+		this.config.log(`run ${run.run_id}: needs work not on the base branch, ${needsWork.what}`);
 	}
 
 	/** One draft from create_issue, for the run in progress. */

@@ -190,3 +190,48 @@ test("a failed setup read returns no raw error message", async () => {
   expect(text).toContain("Muxxy could not be reached");
   expect(text).not.toContain("socket hang up");
 });
+
+// Holds each save of the settings until the test answers it, so the test sees the control while the save is out.
+function holdSaves(): ((status: number, body: unknown) => void)[] {
+  const answers: ((status: number, body: unknown) => void)[] = [];
+  const served = globalThis.fetch;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url === "/v1/me/settings" && init?.method === "PUT") {
+      return new Promise<Response>((resolve) => answers.push((status, body) => resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }))));
+    }
+    return served(url, init);
+  });
+  return answers;
+}
+
+test("the repositories are busy from the pick, and a refusal shows under them with the saved ones back", async () => {
+  serve({ github: true, keys: ["anthropic", "openai"] });
+  const answers = holdSaves();
+  open("/setup");
+  const web = (await screen.findByRole("checkbox", { name: "o/web" })) as HTMLInputElement;
+  fireEvent.click(web);
+  expect(web.disabled).toBe(true);
+  expect(web.checked).toBe(true);
+  await waitFor(() => expect(answers).toHaveLength(1));
+  answers[0](400, { detail: "o/web is not a repository you can push to." });
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain("o/web is not a repository you can push to.");
+  expect(failed.parentElement?.contains(web)).toBe(true);
+  expect(web.disabled).toBe(false);
+  expect(web.checked).toBe(false);
+});
+
+test("Use this account in setup is busy from the press, and a refusal shows under it", async () => {
+  serve({ github: true, keys: ["anthropic", "openai"], repos: ["o/web"] });
+  const answers = holdSaves();
+  open("/setup");
+  const button = await screen.findByRole("button", { name: "Use this account" });
+  fireEvent.click(button);
+  expect(button.getAttribute("aria-busy")).toBe("true");
+  await waitFor(() => expect(answers).toHaveLength(1));
+  answers[0](400, { detail: "That account can't be assigned issues in ABC." });
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain("That account can't be assigned issues in ABC.");
+  expect(button.parentElement?.contains(failed)).toBe(true);
+  expect(done("workspace")).toBe("false");
+});

@@ -40,7 +40,6 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
 from meta_harness import acting, db, fallback, outside, owners, said, user_keys
-from meta_harness.health import schedule as health_schedule
 from meta_harness.planner import cost_facts, store as goal_store
 from meta_harness import code_hosts
 from meta_harness.code_hosts import CodeHostError
@@ -340,8 +339,6 @@ class Supervisor:
         # a conflict or failed checks included, as the supervisor does for a merge of its own.
         if pull_state == "open" and status in ("ready", "review_unresolved"):
             how = await self._how_mergeable(task, pull)
-        # A merge a person asked for is theirs at any hour: only Muxxy's own waits for off hours.
-        by_person = merge_asked and task.get("resume_by") == "operator"
         if how == "clean" and await asyncio.to_thread(_checks_never_ran, task, pull.head_sha if pull else ""):
             # GitHub says it can merge and refuses each merge for a required check that has not run: the checks
             # never started, whatever the pull request's state says.
@@ -394,7 +391,6 @@ class Supervisor:
                 # A planning task is taken up with Plan again, from its goal.
                 stopped_by_switch=bool(task.get("stopped_by_switch")) and task.get("task_type") != "plan",
                 head=pull.head_sha if pull is not None else "",
-                merge_opens="" if by_person else await asyncio.to_thread(health_schedule.merge_opens, goal),
                 merge_refused_at_head=how == "clean"
                 and await asyncio.to_thread(_merge_refused_at, task, pull.head_sha if pull is not None else ""),
                 admitted=admitted,

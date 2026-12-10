@@ -115,6 +115,10 @@ caps its spend, and expires; the caller revokes it when the run ends. A
 `harness_session_id` becomes pi's session id and the gateway's prompt cache
 key. The grant key never appears in run state, events or logs.
 
+`needs_work: true` says the caller reads the `needs_work` end reason, so a
+run that edits gets the `needs_work` tool. Absent or false, the run never
+offers it, even when the profile names it. Any other value is a `400`.
+
 ### Status and end reason
 
 | `status` | `end_reason` | When |
@@ -122,6 +126,8 @@ key. The grant key never appears in run state, events or logs.
 | `CREATING` | | The session is being created |
 | `RUNNING` | | pi is working |
 | `FINISHED` | `completed` | pi ended its turn with no error |
+| `FINISHED` | `blocked` | The agent called `blocked`: the sandbox, the run profile or a missing permission stops the work |
+| `FINISHED` | `needs_work` | The agent called `needs_work`: the work needs a change that is not on the base branch yet |
 | `ERROR` | `model_error` | A gateway call failed. pi's retry is off, so the run ends and the library's fallback chain is the only retry |
 | `ERROR` | `max_turns` | A turn started past the profile's `max_turns` |
 | `ERROR` | `spend_limit` | The gateway refused a turn because the run had spent its grant's limit (`402 run_grant_spend_limit`) |
@@ -145,8 +151,10 @@ Each event has `id`, `type`, `run_id`, `time` and `data`.
 | `model_text` | `turn`, the assistant `text` as its model call returns, before the turn's tools run |
 | `turn_finished` | `turn`, `stop_reason`, the assistant `text`, the number of `tool_calls`, and `text_shown` when `model_text` already sent that text |
 | `review_submitted` | A review run's `verdict` (`clean` or `changes`), `summary`, `findings`, each a `path`, `line`, `body` and `blocking`, and `previous`, each earlier finding's `id` with `fixed` true or false, from `submit_review` |
+| `run_blocked` | `what` and `needs`, from `blocked` |
+| `run_needs_work` | `what`, from `needs_work` |
 | `heartbeat` | `turns`, `elapsed_ms` |
-| `run_finished` | `status`, `end_reason`, `error`, `turns`, `elapsed_ms`, `usage`, `review`: the verdict from `submit_review`, or null, and `blocked`: `what` and `needs` from `blocked`, or null |
+| `run_finished` | `status`, `end_reason`, `error`, `turns`, `elapsed_ms`, `usage`, `review`: the verdict from `submit_review`, or null, `blocked`: `what` and `needs` from `blocked`, or null, and `needs_work`: `what` from `needs_work`, or null |
 
 Text, arguments and tool output over 2,000 characters arrive as
 `{truncated, chars, preview}`.
@@ -169,9 +177,15 @@ Text, arguments and tool output over 2,000 characters arrive as
 - **`blocked(what, needs)`** (`extension/owned-tools.ts`) comes with `write`, like
   `update_plan`. It ends the run with `end_reason` `blocked` and status
   `FINISHED`, and reports `what` and `needs` in a `run_blocked` event, in
-  `run_finished` and in `/status`. Its prompt text says to use it when the
+  `run_finished` and in `/status`. Its prompt text says to use it only when the
   sandbox, the run profile or a missing permission stops the work, and never to
   invent what the agent could not read.
+- **`needs_work(what)`** (`extension/owned-tools.ts`) comes with `write` when
+  the run request sets `needs_work: true`. It ends the run with `end_reason`
+  `needs_work` and status `FINISHED`, and reports `what`, the change missing
+  from the base branch, in a `run_needs_work` event, in `run_finished` and in
+  `/status`. A run that has it gets `blocked` text that sends a missing change
+  to it.
 - **The task text as given.** `prompt()` runs with `expandPromptTemplates: false`.
 
 ## Tests

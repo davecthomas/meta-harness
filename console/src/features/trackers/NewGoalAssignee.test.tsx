@@ -72,22 +72,22 @@ test("with no account saved it guesses nobody, not even the person with their em
 
 test("Settings suggests the person with the user's email, and saves them only when they press the button", async () => {
   serve({ AAA: { choices: [ANA, ME], mine: "", suggested: "acc-me" } });
-  const commit = vi.fn(() => Promise.resolve(null));
+  const commit = vi.fn(() => Promise.resolve());
   wrap(<AccountChoice scheme="jira" title="Jira" project="AAA" value={null} onCommit={commit} />);
   expect((await screen.findByTestId("account-suggested-jira")).textContent).toContain("Pat Lee (pat@example.com)");
   expect(commit).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Use this account" }));
-  expect(commit).toHaveBeenCalledWith("acc-me");
+  expect(commit).toHaveBeenCalledWith("acc-me", expect.any(Function));
 });
 
 test("Settings suggests no one once an account is saved, or when no one has the user's email", async () => {
   serve({ AAA: { choices: [ANA, ME], mine: "acc-ana", suggested: "acc-me" } });
-  const { unmount } = wrap(<AccountChoice scheme="jira" title="Jira" project="AAA" value="acc-ana" onCommit={() => Promise.resolve(null)} />);
+  const { unmount } = wrap(<AccountChoice scheme="jira" title="Jira" project="AAA" value="acc-ana" onCommit={() => Promise.resolve()} />);
   expect(await screen.findByText("Ana Ray")).toBeTruthy();
   expect(screen.queryByTestId("account-suggested-jira")).toBeNull();
   unmount();
   serve({ AAA: { choices: [ANA], mine: "", suggested: "" } });
-  wrap(<AccountChoice scheme="jira" title="Jira" project="AAA" value={null} onCommit={() => Promise.resolve(null)} />);
+  wrap(<AccountChoice scheme="jira" title="Jira" project="AAA" value={null} onCommit={() => Promise.resolve()} />);
   expect(await screen.findByText("Not chosen")).toBeTruthy();
   expect(screen.queryByTestId("account-suggested-jira")).toBeNull();
 });
