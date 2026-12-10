@@ -30,6 +30,7 @@ import {
   IconChevronDown,
   IconChevronRight,
   IconDeviceFloppy,
+  IconEye,
   IconFileDescription,
   IconListCheck,
   IconPencil,
@@ -71,11 +72,12 @@ const SHOWN = 8;
 const SAVE_CANNOT_WAIT = "Save does not start the goal, so it cannot wait. Press Save and start to wait, or clear Start after.";
 
 // Where the goal's work comes from: issues that exist, a spec or an epic, or what the operator describes.
-export type Source = "issues" | "spec" | "describe";
+export type Source = "issues" | "spec" | "describe" | "watch";
 const SOURCES: { value: Source; label: string; says: string; icon: typeof IconListCheck }[] = [
   { value: "issues", label: "Issues that already exist", says: "Muxxy works on open issues as they are. Choose them by label, pick them by hand, or use the ones assigned to Muxxy.", icon: IconListCheck },
   { value: "spec", label: "A spec or an epic", says: "A planner splits a document or an epic into tasks. Planning costs money. You approve the plan before any task runs.", icon: IconFileDescription },
   { value: "describe", label: "I'll describe it", says: "A planner splits your description into tasks. Planning costs money. You approve the plan before any task runs.", icon: IconWriting },
+  { value: "watch", label: "Watch a label", says: "Muxxy takes in each open issue with a label, now and later, and plans and fixes it. You set a budget for each month.", icon: IconEye },
 ];
 
 // What the goal's label brings in: its open issues in the goal's repos, by title. Issues another goal holds
@@ -134,7 +136,7 @@ export function NewGoal() {
   // Which panel is open, and the source chosen, live in the address: Back steps back one panel.
   const [params, setParams] = useSearchParams();
   const step = Math.min(4, Math.max(1, Number(params.get("step")) || 1));
-  const source = (["issues", "spec", "describe"].includes(params.get("from") ?? "") ? params.get("from") : null) as Source | null;
+  const source = (["issues", "spec", "describe", "watch"].includes(params.get("from") ?? "") ? params.get("from") : null) as Source | null;
   function go(next: number, from: Source | null = source) {
     const kept = new URLSearchParams(params);
     kept.set("step", String(next));
@@ -145,6 +147,10 @@ export function NewGoal() {
   // An address that names the source and the second panel (from new user setup) has answered the first.
   const [reached, setReached] = useState(source && params.get("follow") ? 3 : source && step === 2 ? 2 : 1);
 
+  // A watching goal leaves Repositories empty unless the person limits it, so no saved choice fills it.
+  const watching = source === "watch";
+  const watchingNow = useRef(false);
+  watchingNow.current = watching;
   const [repos, setRepos] = useState<string[]>([]);
   // Whether the registered repos have been read: only then does "none" mean there are none.
   const [reposRead, setReposRead] = useState(false);
@@ -291,7 +297,7 @@ export function NewGoal() {
         setRepos(names);
         setReposRead(true);
         // A single registered repo is the only choice there is, so it starts chosen.
-        if (names.length === 1) setChosen((now) => (now.length ? now : names));
+        if (names.length === 1) setChosen((now) => (now.length || watchingNow.current ? now : names));
       },
       (err) => setError(errorText(err)),
     );
@@ -299,7 +305,7 @@ export function NewGoal() {
     notMoved(api.settings()).then(
       (s) => {
         saved.current = s;
-        setChosen((now) => (now.length ? now : s.planner.repos));
+        setChosen((now) => (now.length || watchingNow.current ? now : s.planner.repos));
         setBudget((now) => (now === "" && s.planner.max_usd ? Number(s.planner.max_usd) : now));
         // What was chosen last time is where this goal starts.
         const last = s.planner.autonomy ?? (s.planner.auto_merge ? "full" : "standard");
@@ -373,16 +379,20 @@ export function NewGoal() {
   // A goal planned from its description or from a specification file may leave the repos to Muxxy, which picks
   // them as it saves the goal. A goal over issues or a picked specification issue names them.
   const picksRepos = source === "describe" || (source === "spec" && !(spec && "ref" in spec));
-  const whereReady = (chosen.length > 0 || picksRepos) && missing.length === 0 && (source !== "issues" || !untracked) && (source !== "spec" || !spec || !("ref" in spec) || !untracked);
+  const whereReady = (chosen.length > 0 || picksRepos || watching) && missing.length === 0 && ((source !== "issues" && !watching) || !untracked) && (source !== "spec" || !spec || !("ref" in spec) || !untracked);
   const whereAnswer = `${chosen.length ? chosen.join(", ") : "Muxxy picks the repos"}${untracked ? " · no issue tracker" : ` · ${trackerTitle}`}${asked.filter((s) => s.required).map((s) => trackerSettings[s.name] ? ` ${trackerSettings[s.name]}` : "").join("")}`;
   const madeReady =
-    source === "issues"
+    watching
+      ? Boolean(label.trim())
+      : source === "issues"
       ? Boolean(label.trim() || refs.length || takesAssigned)
       : source === "spec"
         ? Boolean(spec)
         : Boolean(statement.trim());
   const madeAnswer =
-    source === "issues"
+    watching
+      ? `label ${label.trim()}`
+      : source === "issues"
       ? [label.trim() && `label ${label.trim()}${labeled ? ` (${viaLabel.length} open)` : ""}`, refs.length && `${refs.length} picked`, takesAssigned && "assigned to Muxxy"].filter(Boolean).join(" · ")
       : source === "spec"
         ? spec ? specName(spec) : ""
@@ -390,8 +400,8 @@ export function NewGoal() {
   // Every goal is planned before its work starts. The main button names what pressing it sets going: at a level
   // that approves its own plan, the build too.
   const builds = approvesItself(autonomy) && !planOnly;
-  const startLabel = builds ? "Save, plan, and build" : "Save and plan";
-  const runsAnswer = `${planOnly ? "Plan only · " : ""}${AUTONOMY[autonomy].label}${reviews ? " · adversarial plan review" : ""} · ${budget === "" ? "no budget" : `budget $${budget}`}`;
+  const startLabel = watching ? "Start watching" : builds ? "Save, plan, and build" : "Save and plan";
+  const runsAnswer = `${planOnly ? "Plan only · " : ""}${AUTONOMY[autonomy].label}${reviews ? " · adversarial plan review" : ""} · ${budget === "" ? "no budget" : `budget $${budget}${watching ? " per month" : ""}`}`;
 
   // Issues write the title and description as soon as they are chosen, here in the step that chooses them, and
   // again when the choice changes. What the operator wrote is kept, even when they write it while a draft runs.
@@ -526,6 +536,8 @@ export function NewGoal() {
       if (!statementOwn) setStatement("");
       if (!titleOwn) setTitle("");
     }
+    // The repos a watch names are a limit, so a choice made for another start does not carry over.
+    if (next === "watch" && source !== "watch") setChosen([]);
     setReached((now) => Math.max(now, 2));
     go(2, next);
   }
@@ -537,6 +549,10 @@ export function NewGoal() {
       ? "Choose the goal's repositories and tracker in step 2."
       : !madeReady
         ? source === "issues" ? "Choose the goal's issues in step 3." : source === "spec" ? "Choose the spec in step 3." : "Describe the goal in step 3."
+        : watching
+          ? budget === "" || !(Number(budget) > 0)
+            ? "Set a budget per month in step 4."
+            : null
         : writing || specDraft.writing
           ? "Writing the description…"
           : !statement.trim()
@@ -576,8 +592,10 @@ export function NewGoal() {
     setSaving(started);
     try {
       const goal = await notMovedSend(api.createGoal({
-        ...(title.trim() ? { title: title.trim() } : {}),
-        statement,
+        // A watching goal takes its title and words from its label: the server refuses any other.
+        ...(title.trim() && !watching ? { title: title.trim() } : {}),
+        statement: watching ? `Fix each open issue labeled ${label.trim()} as it appears.` : statement,
+        ...(watching ? { watch: { repos: chosen } } : {}),
         repos: chosen,
         ...(label.trim() ? { label: label.trim() } : {}),
         ...(tracker ? { tracker } : {}),
@@ -775,7 +793,7 @@ export function NewGoal() {
       <form onSubmit={submit}>
         <Stack gap="sm">
           <Panel n={1} question="What does the goal start from?" answer={sourceAnswer} open={open(1)} done={!!source} onEdit={() => go(1)}>
-            <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="md">
+            <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }} spacing="md">
               {SOURCES.map((s) => {
                 const blocked = s.value === "issues" && trackersRead && !realTrackers.length;
                 return (
@@ -796,11 +814,11 @@ export function NewGoal() {
           {reached >= 2 && source && (
             <Panel n={2} question="Which repositories and issue tracker?" answer={whereAnswer} open={open(2)} done={done(2)} onEdit={() => go(2)}>
               <SimpleGrid cols={{ base: 1, md: 2 }} spacing="xl">
-                <RepoPick offered={reposRead ? repos : null} value={chosen} onChange={setChosen} label="Repositories" required={!picksRepos} description={picksRepos && !chosen.length ? "Muxxy picks the repos when you save the goal." : undefined} />
+                <RepoPick offered={reposRead ? repos : null} value={chosen} onChange={setChosen} label="Repositories" required={!picksRepos && !watching} description={picksRepos && !chosen.length ? "Muxxy picks the repos when you save the goal." : watching ? "Optional. Pick repos to limit the goal." : undefined} placeholder={watching ? "Every repo you can push to" : undefined} />
                 <FailingBases repos={chosen} />
                 <Stack gap="xs">
                   <GoalTrackerFields
-                    trackers={source === "issues" ? realTrackers : trackers}
+                    trackers={source === "issues" || watching ? realTrackers : trackers}
                     tracker={tracker}
                     onTracker={chooseTracker}
                     settings={trackerSettings}
@@ -809,13 +827,13 @@ export function NewGoal() {
                     shows={(s) => s.required}
                   />
                   <Text size="sm" c="dimmed">
-                    {source === "issues"
+                    {source === "issues" || watching
                       ? "The goal takes its issues from this tracker."
                       : untracked
                         ? "With no tracker, the planned tasks exist only in Muxxy. Outside Muxxy, the pull requests are the only record."
                         : `Muxxy creates the planned tasks as issues in ${trackerTitle}.`}
                   </Text>
-                  {source === "issues" && untracked && <Text size="sm" c="orange">Choose the tracker the issues are in.</Text>}
+                  {(source === "issues" || watching) && untracked && <Text size="sm" c="orange">Choose the tracker the issues are in.</Text>}
                 </Stack>
               </SimpleGrid>
               <Group justify="flex-end">
@@ -825,7 +843,14 @@ export function NewGoal() {
           )}
 
           {reached >= 3 && source && (
-            <Panel n={3} question={source === "issues" ? "Which issues?" : source === "spec" ? "Which spec?" : "What should it do?"} answer={madeAnswer} open={open(3)} done={done(3)} onEdit={() => go(3)}>
+            <Panel n={3} question={watching ? "Which label?" : source === "issues" ? "Which issues?" : source === "spec" ? "Which spec?" : "What should it do?"} answer={madeAnswer} open={open(3)} done={done(3)} onEdit={() => go(3)}>
+              {watching && (
+                <Stack gap="md" data-testid="watch-label">
+                  <LabelField value={label} onChange={setLabel} repos={chosen} source={readable ? issueSource : null} />
+                  <LabelIssues label={label} issues={labeled} />
+                  <Text size="sm" c="dimmed">Muxxy takes in each open issue with this label, and each one labeled later. It plans and fixes each issue. The goal ends when you stop watching.</Text>
+                </Stack>
+              )}
               {source === "issues" && (
                 <Stack gap="md" data-testid="existing-issues">
                   <LabelField value={label} onChange={setLabel} repos={chosen} source={readable ? issueSource : null} required={false} />
@@ -867,12 +892,12 @@ export function NewGoal() {
                   data-testid="create-epic"
                 />
               )}
-              <Checkbox
+              {!watching && <Checkbox
                 label="Plan and decompose the work only. Don't build yet."
                 checked={planOnly}
                 onChange={(e) => setPlanOnly(e.currentTarget.checked)}
                 data-testid="plan-only"
-              />
+              />}
               <Group justify="flex-end">
                 <Button rightSection={<IconArrowRight size={16} />} disabled={!madeReady} onClick={() => answer(3)}>Continue</Button>
               </Group>
@@ -882,7 +907,7 @@ export function NewGoal() {
           {reached >= 4 && source && (
             <Panel n={4} question="How should it run?" answer={runsAnswer} open={open(4)} done={done(4) || reached >= 4} onEdit={() => go(4)}>
               {/* Written by Muxxy from the issues or the spec: shown here, where the goal is looked over before it is saved. */}
-              {source !== "describe" && describing}
+              {source !== "describe" && !watching && describing}
               {asksEpic && createEpic && (
                 <Text size="sm" data-testid="creates-epic">Approving the plan creates an epic in {(trackerSettings.project ?? "").trim() || trackerTitle}, with the plan's tasks under it.</Text>
               )}
@@ -893,9 +918,23 @@ export function NewGoal() {
                 <Text size="sm" fw={500} mb={4}>How much Muxxy does without asking</Text>
                 <AutonomyPicker label="How much Muxxy does without asking" value={autonomy} onChange={setAutonomy} />
               </div>
-              <StartAfter repos={chosen} value={startAfter} onChange={setStartAfter} onNames={setStartNames} />
+              {watching && (
+                <NumberInput
+                  label="Budget per month"
+                  description="The most the goal spends in a month. It stops taking in issues when it reaches this."
+                  required
+                  prefix="$"
+                  min={0}
+                  decimalScale={2}
+                  maw={260}
+                  value={budget}
+                  onChange={setBudget}
+                  data-testid="watch-budget"
+                />
+              )}
+              {!watching && <StartAfter repos={chosen} value={startAfter} onChange={setStartAfter} onNames={setStartNames} />}
               {waits && <Text size="sm" data-testid="starts-when">{startsWhen(startAfter.map((id) => startNames[id] ?? id))}</Text>}
-              <div>
+              {!watching && <div>
                 <UnstyledButton onClick={() => setMore((now) => !now)} aria-expanded={more} data-testid="more-settings">
                   <Group gap={6}>
                     {more ? <IconChevronDown size={16} /> : <IconChevronRight size={16} />}
@@ -959,7 +998,7 @@ export function NewGoal() {
                     )}
                   </Stack>}
                 </Collapse>
-              </div>
+              </div>}
             </Panel>
           )}
 
@@ -968,7 +1007,9 @@ export function NewGoal() {
           {reached >= 4 && (
             <Stack gap="xs" maw={960}>
               <Text size="sm" c="dimmed" ta="right" data-testid="plan-note">
-                {approvesItself(autonomy)
+                {watching
+                  ? "Start watching makes the goal active at once. Muxxy plans each issue as it comes in. Stop watching on the goal's page lets the goal finish what it holds and end."
+                  : approvesItself(autonomy)
                   ? `${startLabel} starts the planner. At ${AUTONOMY[autonomy].label} Muxxy approves the plan itself${untracked ? "" : `, creates its issues in ${trackerTitle}`}${planOnly ? " and stops there" : " and starts the tasks"}. Choose another level to approve the plan yourself.`
                   : `Save and plan starts the planner. The planned tasks then show on the goal's page, where you edit and approve them before any task runs${untracked ? "" : `. Nothing is created in ${trackerTitle} until you approve`}.`}
               </Text>
@@ -992,9 +1033,9 @@ export function NewGoal() {
               {waits && <Text size="sm" c="dimmed" ta="right" data-testid="save-cannot-wait">{SAVE_CANNOT_WAIT}</Text>}
               <Group justify="flex-end">
                 <Button variant="default" onClick={() => navigate(-1)}>Cancel</Button>
-                <Button type="submit" variant="default" leftSection={<IconDeviceFloppy size={16} />} loading={saving === false} disabled={saving === true || !!lacking || waits} onClick={() => (start.current = false)}>
+                {!watching && <Button type="submit" variant="default" leftSection={<IconDeviceFloppy size={16} />} loading={saving === false} disabled={saving === true || !!lacking || waits} onClick={() => (start.current = false)}>
                   Save
-                </Button>
+                </Button>}
                 <Button type="submit" variant="filled" leftSection={<IconPlayerPlay size={16} />} loading={saving === true} disabled={saving === false || !!lacking} onClick={() => (start.current = true)}>
                   {startLabel}
                 </Button>
