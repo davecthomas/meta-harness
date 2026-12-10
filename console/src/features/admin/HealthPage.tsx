@@ -1,16 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Anchor, Button, Group, Stack, Text, Title } from "@mantine/core";
 import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../../api";
-import { errorText } from "../../components/ReadFailed";
+import { Refreshing } from "../../components/Refreshing";
 import { Said } from "../../components/Said";
 import { Empty, ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
-import { reloadNeeds } from "../overview/needsYou";
-import type { HealthList, HealthProblem } from "./api";
+import type { HealthProblem } from "./api";
 import { HealthCard, KINDS, Named } from "./HealthCard";
 import { HealthFilters } from "./HealthFilters";
 import { counts, DEFAULTS, isDefault, quietShown, readFilters, servicesOf, shown, writeFilters, type Filters } from "./healthQuery";
-import { notMoved } from "../../client";
+import { useData } from "../../data";
 
 // The sysadmin's Health page (docs/technical-design.md): each problem the services logged in the last week,
 // by kind, in the planner's order (defects first, dismissed last, high before normal), as a card each. A log line is a fact about the deployment, so it
@@ -19,34 +18,15 @@ import { notMoved } from "../../client";
 
 export function HealthPage() {
   usePageTitle("Muxxy Health");
-  const [list, setList] = useState<HealthList | null>(null);
-  const [commit, setCommit] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { data: list, error, refreshing } = useData(api.health());
+  // The deployed commit, for a link to the line that logged a problem.
+  const commit = useData(api.version()).data?.commit ?? null;
   const [showQuiet, setShowQuiet] = useState(false);
   const [params, setParams] = useSearchParams();
   // Whether the address's last change was typed in the search box.
   const typed = useRef(false);
   // How many times the filters were cleared: a new count draws the search box afresh.
   const [cleared, setCleared] = useState(0);
-
-  const load = useCallback(async () => {
-    try {
-      setList(await notMoved(api.health()));
-      setError(null);
-    } catch (err) {
-      setError(errorText(err));
-    }
-  }, []);
-  // What changed a problem can change what needs the sysadmin, so every page showing that list reads it again.
-  const changed = useCallback(async () => {
-    await load();
-    void reloadNeeds();
-  }, [load]);
-
-  useEffect(() => {
-    void load();
-    notMoved(api.version()).then((v) => setCommit(v.commit), () => setCommit(null));
-  }, [load]);
 
   // The kinds in the planner's section order, defects first, then any other kind it serves.
   const kinds = [...Object.keys(KINDS), ...(list?.kinds ?? []).filter((kind) => !KINDS[kind])];
@@ -73,11 +53,11 @@ export function HealthPage() {
   const groups = kinds.map((kind) => ({ kind, rows: showing.filter((p) => p.kind === kind) })).filter((g) => g.rows.length);
   // Nothing needs attention, with nothing else narrowing the list: what is open is one press away, when any is.
   const calm = filters.view === "attention" && isDefault({ ...filters, view: DEFAULTS.view }) && !showing.length;
-  const card = (problem: HealthProblem) => <HealthCard key={problem.signature} problem={problem} list={list!} commit={commit} onDone={changed} />;
+  const card = (problem: HealthProblem) => <HealthCard key={problem.signature} problem={problem} list={list!} commit={commit} />;
 
   return (
     <>
-      <PageHeader title="Muxxy Health" />
+      <PageHeader title="Muxxy Health" actions={<Refreshing on={refreshing} />} />
       <ErrorAlert error={error} />
       {list && !list.suggestions && (
         <Group gap="sm" mb="sm" data-testid="health-suggestions-off">

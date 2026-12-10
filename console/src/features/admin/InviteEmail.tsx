@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button, Group, Modal, Paper, SimpleGrid, Stack, Text, TextInput, Textarea } from "@mantine/core";
-import { call } from "../../client";
+import { api, type InviteWords } from "../../api";
+import { useData } from "../../data";
 import { ErrorAlert } from "../../components/ui";
 import { errorText } from "../../components/ReadFailed";
 import { TAGLINE } from "../../brand/Splash";
 import { ActionButton } from "../../components/ActionButton";
+import { useAction } from "../../action";
 
 // The invite an admin sends a new user. This deployment sends no email itself, so the invite goes out from
 // the admin's own mailbox, from a person the invited user knows: the dialog shows the email as it will look,
@@ -20,21 +22,8 @@ const INK = "#0a0a14";
 const SOFT = "#5c636a";
 const FONT = "font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif";
 
-// The invite's words as the planner keeps them: the sysadmin's, or the ones Muxxy ships with.
-export interface InviteWords {
-  subject: string;
-  body: string;
-  shipped?: boolean;
-  saved_by?: string | null;
-  saved_at?: string | null;
-  placeholders?: string[];
-}
-
-export const inviteApi = {
-  read: () => call<InviteWords>("/v1/admin/invite-email"),
-  save: (subject: string, body: string) => call<InviteWords>("/v1/admin/invite-email", { method: "PUT", body: JSON.stringify({ subject, body }) }),
-  reset: () => call<InviteWords>("/v1/admin/invite-email", { method: "DELETE" }),
-};
+// The invite's words as the planner keeps them, read and saved through api.ts.
+export type { InviteWords };
 
 const safe = (text: string): string => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -206,12 +195,10 @@ function Preview({ html, height = 470 }: { html: string; height?: number }) {
 
 export function InviteDialog({ email, by, byName, onClose }: { email: string; by: string; byName?: string | null; onClose: () => void }) {
   const invite: Invite = { inviter: by, "inviter-firstname": firstName(by, byName), email, link: window.location.origin };
-  const [words, setWords] = useState<InviteWords | null>(null);
+  const { data: words, error: unread } = useData(api.inviteEmail());
   const [state, setState] = useState<"ready" | "gmail" | "mail">("ready");
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    inviteApi.read().then(setWords, (err) => setError(`The invite email could not be read: ${errorText(err)}. Close this and press Email invite again.`));
-  }, []);
+  const [copyError, setError] = useState<string | null>(null);
+  const error = copyError ?? (unread && !words ? `The invite email could not be read: ${unread}. Close this and press Email invite again.` : null);
   const html = words ? inviteHtml(words, invite) : "";
   const send = async (where: "gmail" | "mail") => {
     if (!words) return;
@@ -253,47 +240,36 @@ const EXAMPLE: Omit<Invite, "link"> = { inviter: "you@example.com", "inviter-fir
 // them, changing as they type. The body is plain text, and Markdown in it is drawn: a heading, bold, a
 // numbered list, a link.
 export function InviteEmailEditor() {
-  const [saved, setSaved] = useState<InviteWords | null>(null);
-  const [subject, setSubject] = useState("");
-  const [body, setBody] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { data: saved, error } = useData(api.inviteEmail());
+  // What the sysadmin typed, or null where they typed nothing since the last save: that shows the saved words.
+  const [draft, setDraft] = useState<{ subject: string | null; body: string | null }>({ subject: null, body: null });
   const [done, setDone] = useState<string | null>(null);
-  const took = (words: InviteWords) => {
-    setSaved(words);
-    setSubject(words.subject);
-    setBody(words.body);
-  };
-  useEffect(() => {
-    inviteApi.read().then(took, (err) => setError(`The invite email could not be read: ${errorText(err)}. Reload the page to try again.`));
-  }, []);
-  if (!saved) return <ErrorAlert error={error} />;
+  // While one send is out, nothing else on the form changes: the draft stays as it was sent.
+  const saving = useAction();
+  const restoring = useAction();
+  const sending = saving.busy || restoring.busy;
+  if (!saved) return <ErrorAlert error={error && `The invite email could not be read: ${error}`} />;
+  const subject = draft.subject ?? saved.subject;
+  const body = draft.body ?? saved.body;
   const invite: Invite = { ...EXAMPLE, link: window.location.origin };
   const changed = subject !== saved.subject || body !== saved.body;
-  const act = async (action: () => Promise<InviteWords>, said: string, again: string) => {
-    setBusy(true);
-    setError(null);
-    setDone(null);
-    try {
-      took(await action());
-      setDone(said);
-    } catch (err) {
-      setError(`${errorText(err)}. Fix it and press ${again} again.`);
-    } finally {
-      setBusy(false);
-    }
+  // Each send's answer is the words as they now stand, which the page shows before the draft goes.
+  const settle = (said: string) => {
+    setDraft({ subject: null, body: null });
+    setDone(said);
   };
   return (
     <Paper p="md" withBorder data-testid="invite-email-editor">
       <ErrorAlert error={error} />
       <SimpleGrid cols={{ base: 1, md: 2 }} spacing="lg">
         <Stack gap="sm">
-          <TextInput label="Subject" value={subject} onChange={(e) => setSubject(e.currentTarget.value)} maxLength={150} />
+          <TextInput label="Subject" value={subject} readOnly={sending} onChange={(e) => setDraft({ ...draft, subject: e.currentTarget.value })} maxLength={150} />
           <Textarea
             label="Text of the email"
             description="Plain text. Markdown works: ## for a heading, **bold**, 1. for a numbered list, [words](https://address) for a link."
             value={body}
-            onChange={(e) => setBody(e.currentTarget.value)}
+            readOnly={sending}
+            onChange={(e) => setDraft({ ...draft, body: e.currentTarget.value })}
             autosize
             minRows={14}
             maxRows={26}
@@ -303,9 +279,34 @@ export function InviteEmailEditor() {
             Muxxy fills these in for each invite. {"{inviter}"} is the sender&apos;s address and {"{inviter-firstname}"} their first name. {"{email}"} is the invited person&apos;s address, and {"{link}"} is where they sign in. Put {"{button}"} on a line of its own where the Sign in button goes. Muxxy adds the logo and the tagline.
           </Text>
           <Group gap="xs">
-            <Button loading={busy} disabled={!changed || !subject.trim() || !body.trim()} onClick={() => void act(() => inviteApi.save(subject, body), "Saved. The next invite uses this text.", "Save")}>Save</Button>
-            {changed && <Button variant="default" disabled={busy} onClick={() => took(saved)}>Undo my changes</Button>}
-            {!saved.shipped && <ActionButton variant="default" disabled={busy} doing="Restoring…" run={() => act(inviteApi.reset, "The email is back to the text Muxxy came with.", "Use Muxxy's own text")}>Use Muxxy&apos;s own text</ActionButton>}
+            <ActionButton
+              action={saving}
+              doing="Saving…"
+              disabled={!changed || !subject.trim() || !body.trim() || restoring.busy}
+              run={async (run) => {
+                setDone(null);
+                await run(api.saveInviteEmail(subject, body));
+                settle("Saved. The next invite uses this text.");
+              }}
+            >
+              Save
+            </ActionButton>
+            {changed && <Button variant="default" disabled={sending} onClick={() => setDraft({ subject: null, body: null })}>Undo my changes</Button>}
+            {!saved.shipped && (
+              <ActionButton
+                action={restoring}
+                disabled={saving.busy}
+                variant="default"
+                doing="Restoring…"
+                run={async (run) => {
+                  setDone(null);
+                  await run(api.resetInviteEmail());
+                  settle("The email is back to the text Muxxy came with.");
+                }}
+              >
+                Use Muxxy&apos;s own text
+              </ActionButton>
+            )}
           </Group>
           {done && <Text size="sm" data-testid="invite-email-saved">{done}</Text>}
           <Text size="xs" c="dimmed" className="mh-wrap-phone" data-testid="invite-email-source">
