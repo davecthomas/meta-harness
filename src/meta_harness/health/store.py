@@ -126,6 +126,12 @@ def _sighted(conn: psycopg.Connection, event: dict[str, Any], at: datetime) -> N
     ).fetchone()
     if made and made[0] and template and template != name:
         _inherit(conn, name, template)
+    raised = payload.get("frames")
+    if isinstance(raised, list) and raised:
+        # Where the exception the record carried was raised (problems.frames), kept from the newest report that
+        # carried one: a filed issue names a cause from these alone (health/filing.py).
+        kept = [str(frame)[: problems.FRAME_CHARS] for frame in raised[-problems.FRAMES :]]
+        conn.execute("UPDATE planner.health_problem SET frames = %s WHERE signature = %s", (kept, name))
     count = max(1, int(payload.get("count") or 1))
     held = _at({"time_utc": payload.get("held_since")}) if payload.get("held_since") else None
     if held is not None and count > 1 and held < at:
@@ -737,11 +743,17 @@ def dismissable(problem: dict[str, Any]) -> bool:
 def _buttons(problem: dict[str, Any]) -> list[str]:
     if not applying(problem):
         return ["open_logs"]
-    if problem["state"] == rules.SUGGESTED or (problem["state"] == rules.FILED and problem.get("issue_missing_at")):
+    # An issue is filed and a fix started for a defect alone: a filed problem the sweep now calls an outage, a
+    # setup problem or a task's own is fixed by nobody's pull request.
+    defect = problem.get("kind") == rules.DEFECT
+    if defect and (
+        problem["state"] == rules.SUGGESTED or (problem["state"] == rules.FILED and problem.get("issue_missing_at"))
+    ):
         # A filed problem whose issue is gone from the tracker is offered to be filed again.
         return ["file_issue", "dismiss", "open_logs"]
     if (
-        problem["state"] == rules.FILED
+        defect
+        and problem["state"] == rules.FILED
         and problem.get("issue_ref")
         and not problem.get("issue_closed_at")
         and not problem.get("issue_held_by")
@@ -755,6 +767,15 @@ def _buttons(problem: dict[str, Any]) -> list[str]:
     if problem["state"] == rules.DISMISSED:
         return ["undismiss", "open_logs"]
     return ["open_logs"]
+
+
+def not_a_defect(kind: str, what: str) -> str:
+    """Why a press from a page that is out of date is refused for a problem the sweep no longer calls a defect.
+    what: what a defect alone gets, as "an issue is filed"."""
+    return (
+        f"System health now calls this problem {kind}, and {what} only for a defect. "
+        "Read the Muxxy Health page again for its kind"
+    )
 
 
 # The buttons that ask a sysadmin to act on a problem, rather than only read it.

@@ -143,7 +143,8 @@ def test_version_2_says_where_it_was_logged_its_mark_and_the_tasks_and_goals_it_
     reporter.emit(record)
 
     payload, fields = sent[0]
-    assert fields["schema_version"] == problems.VERSION == 5
+    assert fields["schema_version"] == problems.VERSION == 6
+    assert "frames" not in payload, "a record that carries no exception names no frames"
     assert payload["logger"] == "meta_harness.planner"
     assert (payload["path"], payload["line"]) == ("src/meta_harness/planner/updates.py", 42)
     assert payload["mark"] == "setup"
@@ -211,3 +212,50 @@ def test_an_exception_s_type_says_its_cause_whatever_block_caught_it():
     # A type that says nothing of its cause leaves the call's own mark.
     assert logged(RuntimeError("odd"), said="work") == "work"
     assert logged(ValueError("odd"), said="outside") == "outside"
+
+
+def _fails() -> None:
+    raise ValueError("no such plan")
+
+
+def test_a_record_that_carries_an_exception_says_where_it_was_raised_the_innermost_frame_last():
+    """The line that logs a failure only reports it: a filed issue names a cause from where the exception was
+    raised (health/filing.py)."""
+    sent: list[dict] = []
+    reporter = problems.Reporter("planner", lambda kind, payload, **fields: sent.append(payload))
+    try:
+        _fails()
+    except ValueError as err:
+        caught = (type(err), err, err.__traceback__)
+    record = logging.LogRecord(
+        "meta_harness.planner",
+        logging.ERROR,
+        "/srv/mh/src/meta_harness/planner/updates.py",
+        42,
+        "it failed",
+        (),
+        caught,
+    )
+
+    reporter.emit(record)
+
+    frames = sent[0]["frames"]
+    assert frames[-1].endswith(" in _fails") and frames[-1].startswith("test_problems.py:")
+    assert frames[0].endswith(
+        " in test_a_record_that_carries_an_exception_says_where_it_was_raised_the_innermost_frame_last"
+    )
+    assert len(frames) <= problems.FRAMES and all(len(frame) <= problems.FRAME_CHARS for frame in frames)
+
+
+def test_a_frame_names_muxxys_files_from_src_and_a_librarys_from_its_package():
+    assert problems._file("/srv/mh/src/meta_harness/planner/store.py") == "src/meta_harness/planner/store.py"
+    assert problems._file("/srv/venv/lib/python3.12/site-packages/httpx/_client.py") == "httpx/_client.py"
+    assert problems._file("/usr/lib/python3.12/asyncio/tasks.py") == "tasks.py"
+    raised = [
+        "src/meta_harness/planner/sweep.py:10 in run",
+        "src/meta_harness/db.py:88 in session",
+        "psycopg/x.py:5 in f",
+    ]
+    # The innermost frame in Muxxy's own code is where a fault in Muxxy most likely is.
+    assert problems.own_frame(raised) == ("src/meta_harness/db.py", 88)
+    assert problems.own_frame(["psycopg/x.py:5 in f"]) is None and problems.own_frame([]) is None

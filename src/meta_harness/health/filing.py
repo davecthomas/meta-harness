@@ -47,7 +47,7 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from meta_harness import charter, db, outbound
-from meta_harness import prompts
+from meta_harness import problems, prompts
 from meta_harness.health import rules, spend, store
 from meta_harness.health import settings as health_settings
 from meta_harness.outbound import credentials
@@ -91,7 +91,28 @@ CLOSED_REASON = "closed in the tracker"
 # How filing is done for the Needs you list: by the File issue button, by the sweep, or not at all.
 ASK, OFF = "ask", "off"
 # What a comment on a filed issue says: linked to it, risen or changed, gone quiet, or back after its close.
-LINKED, ROSE, QUIET, BACK = "linked", "rose", "quiet", "back"
+LINKED, ROSE, QUIET, BACK, KIND = "linked", "rose", "quiet", "back", "kind"
+# What an issue is told, once, when the sweep gives its problem another kind: an issue is filed for a defect, and
+# a fix starts on a defect alone (store._buttons).
+NOW_CALLED = {
+    rules.OUTAGE: (
+        "System health now calls this problem an outage: another system failed or did not answer. "
+        "It starts no fix on this issue while that holds."
+    ),
+    rules.SETUP: (
+        "System health now calls this a setup problem: a setting or a permission is wrong or missing, and a "
+        "sysadmin fixes it. It starts no fix on this issue while that holds."
+    ),
+    rules.WORK: (
+        "System health now calls this a problem of the work it names, which that work's own page handles. "
+        "It starts no fix on this issue while that holds."
+    ),
+    rules.DEPLOY: (
+        "System health now sees this problem only while a deploy restarts the services. "
+        "It starts no fix on this issue while that holds."
+    ),
+    rules.DEFECT: "System health calls this problem a defect in Muxxy again, so a fix can start on this issue.",
+}
 # What opens an issue's body when the problem has a summary, and a comment that carries a new one.
 SUMMARY_HEADING = "## In short"
 IN_SHORT = "In short:"
@@ -134,10 +155,30 @@ SCHEMA = {
     "required": ["title", "problem", "fix", "tests"],
     "additionalProperties": False,
 }
+# What the model drafts for a record that carried no exception: nothing it is shown says why the problem happens,
+# so it writes no fix, and code writes that section (find_why).
+NO_EXCEPTION_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "title": SCHEMA["properties"]["title"],
+        "problem": {"type": "string", "description": "What goes wrong and what it stops, from the facts. No cause."},
+        "tests": {"type": "string", "description": "The test that fails while it happens and passes once it is fixed."},
+    },
+    "required": ["title", "problem", "tests"],
+    "additionalProperties": False,
+}
 
 
-# The prompt the issue is drafted from, filled by within.
+# The prompts the issue is drafted from, filled by within: for a record that carried no exception, and for one
+# that did, which adds where it was raised (problems.frames) and the code there.
 INPUT = "health-issue-input"
+EXCEPTION_INPUT = "health-issue-exception-input"
+# The system prompts beside them.
+SYSTEM, NO_EXCEPTION_SYSTEM = "health-issue", "health-issue-no-exception"
+# Every prompt the draft is made from, picked by whether the record carried an exception.
+PROMPTS = (INPUT, EXCEPTION_INPUT, SYSTEM, NO_EXCEPTION_SYSTEM)
+# What the issue's description says above the frames.
+RAISED_AT = "Where the exception was raised, the innermost frame last:"
 
 
 class FilingError(errors.OutsideError, RuntimeError):
@@ -308,16 +349,47 @@ def facts(problem: dict[str, Any]) -> list[str]:
     return lines
 
 
-def prompt(problem: dict[str, Any], code: str, chars: int, named: dict[str, str] | None = None) -> prompts.Prompt:
-    """The model's prompt (config/prompts/health-issue-input.txt): the facts, the messages as templates and the
-    code, each fenced and labeled as data."""
-    return within(
-        INPUT,
-        chars,
-        facts="\n".join(facts(problem)),
-        messages="\n".join(templates(problem, named or {})),
-        code=code or prompts.render("health-issue-no-code"),
+def raised(problem: dict[str, Any]) -> list[str]:
+    """Where the exception the problem's newest report carried was raised (problems.frames), the innermost frame
+    last. Empty when no report carried one: nothing then says why the problem happens."""
+    return [str(frame) for frame in (problem.get("row") or {}).get("frames") or []]
+
+
+def raised_code(problem: dict[str, Any]) -> str:
+    """The lines around the innermost frame in Muxxy's own code, where a fault in Muxxy most likely is; "" when
+    no frame is in Muxxy's code or the file cannot be read."""
+    place = problems.own_frame(raised(problem))
+    return code_around(*place) if place else ""
+
+
+def find_why(problem: dict[str, Any]) -> str:
+    """The Fix section of an issue whose record carried no exception, written by code: the model is shown nothing
+    that says why the problem happens, and a cause it named from the logging line alone was a guess."""
+    where = f"{problem['path']}:{problem['line']}" if problem["path"] and problem["line"] else problem["path"]
+    calls = f"the code that calls `{where}`" if where else "the code that logs this message"
+    return (
+        "The line that logged this only reports the failure, and its record carried no exception. "
+        f"Find why it happens first, starting from {calls}."
     )
+
+
+def prompt(
+    problem: dict[str, Any], code: str, chars: int, named: dict[str, str] | None = None, at_raise: str = ""
+) -> prompts.Prompt:
+    """The model's prompt: the facts, the messages as templates and the code around the logging line, each fenced
+    and labeled as data (config/prompts/health-issue-input.txt). For a record that carried an exception, also where
+    it was raised and the code there, at_raise (health-issue-exception-input.txt). What is cut for length is cut
+    from the end, so the logging line's code goes first."""
+    parts: dict[str, prompts.Piece] = {
+        "facts": "\n".join(facts(problem)),
+        "messages": "\n".join(templates(problem, named or {})),
+    }
+    missing = prompts.render("health-issue-no-code")
+    if frames := raised(problem):
+        return within(
+            EXCEPTION_INPUT, chars, **parts, frames="\n".join(frames), raised=at_raise or missing, code=code or missing
+        )
+    return within(INPUT, chars, **parts, code=code or missing)
 
 
 def within(name: str, chars: int, **parts: prompts.Piece) -> prompts.Prompt:
@@ -338,29 +410,35 @@ async def draft(
     code: str,
     transport: httpx.AsyncBaseTransport | None = None,
     named: dict[str, str] | None = None,
+    at_raise: str = "",
 ) -> Draft:
-    """One call of the health_issue job that drafts the issue's title and its Problem, Fix and Tests sections.
+    """One call of the health_issue job that drafts the issue's title and its Problem, Fix and Tests sections. The
+    model writes the fix only for a record that carried an exception, from where it was raised and the code there
+    (at_raise). For any other record nothing shown says why, so the model names no cause and code writes the Fix
+    section (find_why).
 
     Raises:
         FilingError: The job has no model, the gateway is not set, cannot be reached after its retries, refused,
             answered what is not JSON, or the model left a part empty.
     """
     config = settings()
+    explained = bool(raised(problem))
+    schema = SCHEMA if explained else NO_EXCEPTION_SCHEMA
     data, model, usd_cost = await structured(
-        prompts.render("health-issue"),
-        prompt(problem, code, int(config["body_chars"]), named),
-        SCHEMA,
+        prompts.render(SYSTEM if explained else NO_EXCEPTION_SYSTEM),
+        prompt(problem, code, int(config["body_chars"]), named, at_raise),
+        schema,
         transport,
         "File the issue again",
     )
     parts = {name: " ".join(str(data.get(name) or "").split()) if name == "title" else str(data.get(name) or "").strip()
-             for name in SCHEMA["required"]}  # fmt: skip
+             for name in schema["required"]}  # fmt: skip
     if empty := [name for name, text in parts.items() if not text]:
         raise FilingError(f"the model left {', '.join(empty)} empty. File the issue again")
     return Draft(
         title=parts["title"][:TITLE_CHARS],
         problem=parts["problem"],
-        fix=parts["fix"],
+        fix=parts["fix"] if explained else find_why(problem),
         tests=parts["tests"],
         model=model,
         usd_cost=usd_cost,
@@ -401,10 +479,13 @@ async def structured(
 
 
 def body(problem: dict[str, Any], drafted: Draft, named: dict[str, str] | None = None) -> str:
-    """The issue's description: the problem's summary when it has one (health/summary.py), the model's Problem, Fix
-    and Tests, then the facts and the newest message as its template, which code writes, and the `Paths:` line, the
-    logging file's directory."""
-    directory = str(PurePosixPath(problem["path"]).parent) if problem["path"] else ""
+    """The issue's description: the problem's summary when it has one (health/summary.py), the Problem, Fix and
+    Tests sections, then what code writes: the facts, the newest message as its template, where the exception was
+    raised when the record carried one, and the `Paths:` line, the directories of the logging file and of the
+    innermost frame in Muxxy's code, where the fault most likely is."""
+    places = [problem["path"], *(place[0] for place in [problems.own_frame(raised(problem))] if place)]
+    directories = list(dict.fromkeys(str(PurePosixPath(path).parent) for path in places if path))
+    directories = [directory for directory in directories if directory != "."]
     summary = str(problem.get("summary") or "")
     lines = [
         *([SUMMARY_HEADING, "", summary, "", NEXT_FILED, ""] if summary else []),
@@ -426,20 +507,25 @@ def body(problem: dict[str, Any], drafted: Draft, named: dict[str, str] | None =
         "",
         *_fenced(templates(problem, named or {})[0]),
     ]
-    if directory and directory != ".":
-        lines += ["", f"Paths: {directory}"]
+    if frames := raised(problem):
+        lines += ["", RAISED_AT, "", *_fenced("\n".join(frames))]
+    if directories:
+        lines += ["", f"Paths: {', '.join(directories)}"]
     return "\n".join(lines)
 
 
 def _noted(problem: dict[str, Any], quiet: bool = False) -> dict[str, Any]:
     """What the issue is told of the problem, kept to compare the next sighting with. quiet: the issue was told it
     went quiet, which is said once."""
-    return {"priority": problem["priority"], **problem["counts"], "quiet": quiet}
+    return {"priority": problem["priority"], **problem["counts"], "quiet": quiet, "kind": problem["kind"]}
 
 
 def news(then: dict[str, Any] | None, now: dict[str, Any]) -> str | None:
-    """What the issue is to be told of the problem since it was last told: ROSE when its priority changed or its
-    day's or week's count rose by half or more, QUIET once when it is seen no more in a day, else None."""
+    """What the issue is to be told of the problem since it was last told: KIND when the sweep gave it another
+    kind, ROSE when its priority changed or its day's or week's count rose by half or more, QUIET once when it is
+    seen no more in a day, else None. An issue told before kinds were kept was filed for a defect."""
+    if then and now.get("kind") in NOW_CALLED and now["kind"] != (then.get("kind") or rules.DEFECT):
+        return KIND
     if not then or then.get("priority") != now["priority"]:
         return ROSE
     for count in ("day", "week"):
@@ -460,6 +546,7 @@ def update_text(problem: dict[str, Any], then: dict[str, Any] | None, what: str 
         ROSE: "System health sees more of this problem.",
         QUIET: "System health has not seen this problem in the last day.",
         BACK: "This problem came back after this issue was closed, so System health opened it again.",
+        KIND: NOW_CALLED.get(str(problem.get("kind")), ""),
     }[what]
     lines = [
         *([f"{IN_SHORT} {summary}", ""] if summary else []),
@@ -596,17 +683,20 @@ def _claim(signature: str, now: datetime) -> None:
         # A pattern across tasks is filed only by a sysadmin's press, for a person to fix: no sweep files one.
         held = conn.execute(
             "UPDATE planner.health_problem SET filing_since = %s WHERE signature = %s "
-            "AND (state = %s OR (state = %s AND issue_missing_at IS NOT NULL)) AND applies "
+            "AND (state = %s OR (state = %s AND issue_missing_at IS NOT NULL)) AND applies AND kind = %s "
             "AND (filing_since IS NULL OR filing_since < %s) RETURNING signature",
-            (now, signature, rules.SUGGESTED, rules.FILED, now - FILING_HOLDS),
+            (now, signature, rules.SUGGESTED, rules.FILED, rules.DEFECT, now - FILING_HOLDS),
         ).fetchone()
         if held:
             return
         row = conn.execute(
-            "SELECT state, applies, applies_reason FROM planner.health_problem WHERE signature = %s", (signature,)
+            "SELECT state, applies, applies_reason, kind FROM planner.health_problem WHERE signature = %s",
+            (signature,),
         ).fetchone()
     if row is None:
         raise store.NotFound(signature)
+    if row[3] != rules.DEFECT:
+        raise store.Refused(store.not_a_defect(row[3], "an issue is filed"))
     if not row[1]:
         raise store.Refused(
             f"the problem no longer applies ({row[2]}), so no issue is filed for it. "
@@ -708,8 +798,9 @@ async def _drafted(
             "Read the planner's log for why, and check the job Write a System health issue under AI models"
         )
     code = await asyncio.to_thread(code_around, problem["path"], problem["line"])
+    at_raise = await asyncio.to_thread(raised_code, problem)
     try:
-        drafted = await draft(problem, code, transport, named)
+        drafted = await draft(problem, code, transport, named, at_raise)
     except FilingError:
         await asyncio.to_thread(_set, problem["signature"], draft_failed_at=now)
         # Counted against the month's budget at a fixed margin: the gateway gives no cost for a failed draft.

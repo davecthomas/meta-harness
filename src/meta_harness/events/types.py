@@ -552,6 +552,42 @@ REGISTRY: list[EventType] = [
             ],
         ),
     ),
+    # The same, with the frames of the exception the record carried (problems.frames), the innermost last: what a
+    # filed issue names a cause from.
+    EventType(
+        "service_problem",
+        6,
+        _object(
+            {
+                "service": {"type": "string"},
+                "level": {"type": "string"},
+                "signature": {"type": "string"},
+                "template_signature": {"type": "string"},
+                "message": {"type": "string"},
+                "count": {"type": "integer"},
+                "logger": {"type": "string"},
+                "path": {"type": "string"},
+                "line": {"type": "integer"},
+                "mark": {"enum": ["setup", "work", "defect", "outside"]},
+                "fix_at": {"type": "string"},
+                "frames": {"type": "array", "items": {"type": "string"}},
+                "named": {"type": "array", "items": {"type": "string"}},
+                "held_since": {"type": "string"},
+            },
+            [
+                "service",
+                "level",
+                "signature",
+                "template_signature",
+                "message",
+                "count",
+                "logger",
+                "path",
+                "line",
+                "named",
+            ],
+        ),
+    ),
     # A person pressed Restart checks: the task's pull request was closed and reopened so GitHub starts its
     # checks again (planner/restart_checks_api.py)
     EventType(
