@@ -1,21 +1,18 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Anchor, Badge, Button, Group, Modal, Paper, Select, Stack, Table, Text, Textarea } from "@mantine/core";
 import { IconPlus, IconTrash } from "@tabler/icons-react";
-import { errorText } from "../../components/ReadFailed";
 import { api } from "../../api";
 import { InlineField } from "../../components/InlineField";
 import { RowCards } from "../../components/RowCards";
 import { DataTable } from "../../components/ui";
 import { changed, Reasons, type Staging } from "./ConfigViews";
 import { RemovedRows, removedEntries } from "./RemovedRows";
-import { notMoved } from "../../client";
+import { useData } from "../../data";
 
 // The repositories goals may change: the one place they are added, removed and edited. A repository is added
 // from those the deployment's GitHub App is installed on. Every change stages, like the other kinds, and is
 // reviewed and saved as one version with its history below.
-
-type Available = { repos: { name: string; private: boolean }[]; install_urls: string[] };
 
 function lines(text: string): string[] {
   return text.split("\n").map((l) => l.trim()).filter(Boolean);
@@ -25,12 +22,9 @@ function lines(text: string): string[] {
 // checks that ran on that branch's newest commit. A saved one that no longer runs there is offered and marked.
 // When the checks cannot be read, the field says why and takes a typed name.
 function DeployCheck({ name, value, staging: s }: { name: string; value: string; staging: Staging }) {
-  const [checks, setChecks] = useState<string[] | null>(null);
-  const [unread, setUnread] = useState<string | null>(null);
-  useEffect(() => {
-    if (s.readOnly) return;
-    notMoved(api.repoChecks(name)).then((found) => setChecks(found.checks ?? []), (err) => setUnread(errorText(err)));
-  }, [name, s.readOnly]);
+  const checkRead = useData(api.repoChecks(name));
+  const checks = checkRead.data?.checks ?? null;
+  const unread = checkRead.error;
   const shared = {
     label: `Deploy job of ${name}`,
     empty: <Text size="sm" c="dimmed">None: a task is done when the checks on its merge commit finish</Text>,
@@ -55,16 +49,12 @@ function DeployCheck({ name, value, staging: s }: { name: string; value: string;
 export function ReposView({ staging: s }: { staging: Staging }) {
   const repos: Record<string, any> = s.document.repos ?? {};
   const names = Object.keys(repos);
-  const [available, setAvailable] = useState<Available | null>(null);
-  const [unlisted, setUnlisted] = useState<string | null>(null);
+  const availableRead = useData(api.reposAvailable());
+  const available = availableRead.data;
+  const unlisted = availableRead.error;
   // The Repos page's Add repository opens this dialog on arrival (`?add=1`).
   const [params] = useSearchParams();
   const [adding, setAdding] = useState(params.get("add") === "1");
-  useEffect(() => {
-    if (s.readOnly) return;
-    notMoved(api.reposAvailable()).then(setAvailable, (err) => setUnlisted(errorText(err)));
-  }, [s.readOnly]);
-
   // The App's repos the registry does not hold yet, staged ones included.
   const taken = new Set(names.map((n) => n.toLowerCase()));
   const addable = (available?.repos ?? []).map((r) => r.name).filter((n) => !taken.has(n.toLowerCase()));

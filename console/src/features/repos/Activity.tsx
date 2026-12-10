@@ -1,12 +1,11 @@
-import { ApiError, notMoved } from "../../client";
-import { useEffect, useState } from "react";
-import { useWorkChanged } from "../goals/goalSync";
+import { useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { Anchor, Box, Center, Group, Loader, Paper, Stack, Text, Title, Tooltip } from "@mantine/core";
 import { api } from "../../api";
+import { useData } from "../../data";
 import { when } from "../../components/ui";
-import type { PullRequestCell, PullRequests, RepoActivity } from "./api";
-import { errorText, ReadFailed } from "../../components/ReadFailed";
+import type { PullRequestCell, RepoActivity } from "./api";
+import { ReadFailed } from "../../components/ReadFailed";
 import { heldBy, useOutside } from "../../components/Outside";
 
 // What each pull request state means, and its color: the two that need an operator are the strongest. Blocked
@@ -84,40 +83,17 @@ function RepoPullRequests({ repo, prs, held }: { repo: RepoActivity; prs: PullRe
   );
 }
 
-// During a deploy, a planner from before this tab answers with no repos. That is a failed read: shown as it
-// is, it would say there are no pull requests.
-async function read(): Promise<PullRequests> {
-  const found = await notMoved(api.pullRequests());
-  if (!Array.isArray(found.repos)) throw new ApiError(502, "Muxxy is being updated");
-  return found;
-}
-
 // Each repo's pull requests of the last 13 weeks, the repos in the planner's order: the most recent
 // contribution first. A cell opens its task's latest run. A failed read keeps what the last one found.
 export function Activity() {
-  const [found, setFound] = useState<PullRequests | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
-  const load = () =>
-    void read().then(
-      (now) => {
-        setFound(now);
-        setFailed(null);
-      },
-      (err) => setFailed(errorText(err)),
-    );
-  useEffect(load, []);
-  useWorkChanged(load);
+  const { data: found, error: failed } = useData(api.pullRequests());
   // While an outside system is down, the tasks it holds: their cells are drawn as waiting on it.
   const down = useOutside().length;
-  const [held, setHeld] = useState<ReadonlySet<string>>(new Set());
-  useEffect(() => {
-    if (!down) return setHeld(new Set());
-    let stale = false;
-    notMoved(api.tasks({ hasIt: "outside" }, 0, 200)).then((page) => !stale && setHeld(new Set(page.items.filter((t) => heldBy(t)).map((t) => t.id))), () => undefined);
-    return () => {
-      stale = true;
-    };
-  }, [down, found]);
+  const outside = useData(down ? api.tasks({ hasIt: "outside" }, 0, 200) : null).data;
+  const held = useMemo<ReadonlySet<string>>(
+    () => new Set(down && outside ? outside.items.filter((t) => heldBy(t)).map((t) => t.id) : []),
+    [down, outside],
+  );
   if (!found && !failed) return <Center h={200}><Loader aria-label="Loading the pull requests" /></Center>;
   return (
     <>

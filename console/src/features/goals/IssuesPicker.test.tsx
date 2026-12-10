@@ -313,3 +313,66 @@ test("a link to another Jira site and a pull request link each say why", async (
   expect(await screen.findByText("o/a#5 is a pull request, not an issue")).toBeTruthy();
   setTrackers(null);
 });
+
+const LIST = { list: { issues: [VL(4321, "Goal tabs"), VL(853, "Docs"), VL(7, "Tabs again")], age_seconds: 0, error: "" } };
+const paste = (field: HTMLElement, text: string) => fireEvent.paste(field, { clipboardData: { getData: () => text } });
+
+test("a pasted key, then its suggestion chosen with a click, leaves one chip and an empty field", async () => {
+  serve(LIST);
+  const field = open();
+  type(field, "VL-4321");
+  const option = await screen.findByRole("option", { name: /VL-4321/, hidden: true });
+  act(() => field.blur());
+  fireEvent.click(option);
+  expect(await screen.findByText("1 selected")).toBeTruthy();
+  expect(field.value).toBe("");
+  await new Promise((done) => setTimeout(done, 20));
+  expect(field.value).toBe("");
+  expect(within(screen.getByRole("table")).getByLabelText("Pick jira:VL-4321")).toHaveProperty("checked", true);
+});
+
+test("a key's suggestion chosen with Enter leaves one chip and an empty field", async () => {
+  serve(LIST);
+  const field = open();
+  type(field, "VL-4321");
+  await screen.findByRole("option", { name: /VL-4321/, hidden: true });
+  fireEvent.click(field);
+  await waitFor(() => expect(field.getAttribute("aria-expanded")).toBe("true"));
+  fireEvent.keyDown(field, { key: "ArrowDown", code: "ArrowDown" });
+  fireEvent.keyDown(field, { key: "Enter", code: "Enter" });
+  expect(await screen.findByText("1 selected")).toBeTruthy();
+  expect(field.value).toBe("");
+});
+
+test("pasting two keys picks both and leaves the field empty", async () => {
+  serve({
+    ...LIST,
+    find: () => [
+      { key: "VL-4321", issue: VL(4321, "Goal tabs"), why: "" },
+      { key: "VL-853", issue: VL(853, "Docs"), why: "" },
+    ],
+  });
+  const field = open();
+  type(field, "VL-4321");
+  paste(field, "VL-4321 VL-853");
+  expect(await screen.findByText("2 selected")).toBeTruthy();
+  await waitFor(() => expect(field.value).toBe(""));
+});
+
+test("typing a key and checking its row leaves one chip and an empty field", async () => {
+  serve(LIST);
+  const field = open();
+  type(field, "VL-4321");
+  fireEvent.click(await screen.findByLabelText("Pick jira:VL-4321"));
+  expect(await screen.findByText("1 selected")).toBeTruthy();
+  expect(field.value).toBe("");
+});
+
+test("a title word stays when one of its results is checked", async () => {
+  serve(LIST);
+  const field = open();
+  type(field, "tabs");
+  fireEvent.click(await screen.findByLabelText("Pick jira:VL-4321"));
+  expect(await screen.findByText("1 selected")).toBeTruthy();
+  expect(field.value).toBe("tabs");
+});

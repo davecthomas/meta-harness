@@ -71,7 +71,11 @@ def test_the_registered_schemas_hold_version_4_beside_the_older_ones():
     sent = next(t for t in types.REGISTRY if t.name == "service_problem" and t.schema_version == 5)
     assert "fix_at" in sent.json_schema["properties"]
     assert "outside" in sent.json_schema["properties"]["mark"]["enum"]
-    assert problems.VERSION == 5
+    # Version 6 keeps both, and says where the exception a record carried was raised.
+    newest = next(t for t in types.REGISTRY if t.name == "service_problem" and t.schema_version == 6)
+    assert {"fix_at", "frames"} <= set(newest.json_schema["properties"])
+    assert "outside" in newest.json_schema["properties"]["mark"]["enum"]
+    assert problems.VERSION == 6
 
 
 def test_the_github_app_button_opens_the_page_of_the_app_the_problem_is_about():

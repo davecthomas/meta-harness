@@ -175,6 +175,24 @@ export function IssuesPicker(props: {
   const pickable = shown.filter((row) => free(row) && !labeled.has(row.ref));
   const allOnPage = pickable.length > 0 && pickable.every((r) => picked.has(r.ref));
 
+  // Set when a pick clears the text: a late search change that repeats the cleared text is dropped.
+  const cleared = useRef<string | null>(null);
+  // Picks issues, and clears the text when it named them: every key in it is one of them. Text that named
+  // something else, such as a title word, stays.
+  function take(issues: { ref: string; number: number }[]) {
+    issues.forEach((i) => toggle(i.ref, true));
+    setText((now) => {
+      const named = keysIn(now.trim());
+      const all = named.length > 0 && named.every((k) => issues.some((i) => keyOf(i.ref).toLowerCase() === k.toLowerCase() || String(i.number) === k.replace(/^#/, "")));
+      if (all) cleared.current = now;
+      return all ? "" : now;
+    });
+  }
+  function check(row: FoundIssue, on: boolean) {
+    if (on) take([row]);
+    else toggle(row.ref, false);
+  }
+
   function toggle(ref: string, on: boolean) {
     setPicked((now) => {
       const next = new Set(now);
@@ -198,7 +216,11 @@ export function IssuesPicker(props: {
     setByKey((now) => ({ ...now, ...Object.fromEntries(added.flatMap((ref) => (byRef.has(ref) ? [[ref, byRef.get(ref)!]] : []))) }));
     gone.forEach((ref) => toggle(ref, false));
     added.forEach((ref) => toggle(ref, true));
-    if (added.length) setText("");
+    // A suggestion chosen is what the text asked for, even when it was picked already.
+    if (added.length || (!gone.length && refs.length)) {
+      cleared.current = text;
+      setText("");
+    }
   }
 
   async function addKeys(pasted: string[], pastedLinks: Record<string, { link: string }>) {
@@ -207,7 +229,7 @@ export function IssuesPicker(props: {
     try {
       const { found, taken, why } = await readKeys(pasted, available, props.source, props.goalId, pastedLinks);
       keep(found);
-      taken.filter(({ issue }) => !labeled.has(issue.ref)).forEach(({ issue }) => toggle(issue.ref, true));
+      take(taken.filter(({ issue }) => !labeled.has(issue.ref)).map(({ issue }) => issue));
       setRefused(why);
     } finally {
       setAdding(false);
@@ -250,10 +272,20 @@ export function IssuesPicker(props: {
             leaving.current = true;
           }}
           onSearchChange={(value) => {
+            // A change that brings back the text a pick cleared is dropped.
+            if (cleared.current !== null && value === cleared.current) {
+              leaving.current = false;
+              return;
+            }
+            cleared.current = null;
             if (!leaving.current) setText(value);
             leaving.current = false;
           }}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter") cleared.current = null;
+          }}
           onPaste={(e) => {
+            cleared.current = null;
             const clip = e.clipboardData.getData("text");
             const pasted = keysIn(clip);
             if (pasted.length < 2) return;
@@ -299,7 +331,7 @@ export function IssuesPicker(props: {
                 <Checkbox
                   aria-label="Select every issue on this page"
                   checked={allOnPage}
-                  onChange={(e) => pickable.forEach((r) => toggle(r.ref, e.currentTarget.checked))}
+                  onChange={(e) => (e.currentTarget.checked ? take(pickable) : pickable.forEach((r) => toggle(r.ref, false)))}
                 />
               </Table.Th>
               <Table.Th>Issue</Table.Th>
@@ -316,7 +348,7 @@ export function IssuesPicker(props: {
                       <Checkbox aria-label={`${row.ref} is in the goal by its label`} checked disabled readOnly />
                     </Tooltip>
                   ) : (
-                    <Checkbox aria-label={`Pick ${row.ref}`} disabled={!free(row)} checked={picked.has(row.ref)} onChange={(e) => toggle(row.ref, e.currentTarget.checked)} />
+                    <Checkbox aria-label={`Pick ${row.ref}`} disabled={!free(row)} checked={picked.has(row.ref)} onChange={(e) => check(row, e.currentTarget.checked)} />
                   )}
                 </Table.Td>
                 <Table.Td>

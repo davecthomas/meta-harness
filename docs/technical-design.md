@@ -2796,7 +2796,9 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   (`SettingError.fix_at`), then its call, `extra={"problem": "setup", "fix_at": ...}`. Every log call marked
   `setup` names one (`tests/health/test_marks.py`). The place is `config:<kind>` (a console settings page),
   `users` (the console's Users page), `github_app` (the GitHub App's permissions page), `environment:<NAME>` (a
-  setting of the deployment's environment, which has no page to open) or an https address outside Muxxy. A line
+  setting of the deployment's environment, which has no page to open) or an https address outside Muxxy. A missing
+  permission of the App names the permissions its call asked for, as `github_app:actions=write`
+  (`code_hosts.base.app_place`). A line
   with no place a sysadmin can go is no setup problem. It is marked for what it is: `defect` for a shipped file
   that is missing or a credential that reached text about to be posted, `work` for a goal's own setting. The
   filing of a security alert is one: it is for no goal, so a tracker that asks for a goal's project is Muxxy's
@@ -2808,6 +2810,39 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   App whose owner the problem's message names. A place in the environment gets no button.
   The fix button says "File and fix it" while the problem has no issue and "Fix it" once it is filed
   (`store.fix_label`).
+  The Health page serves one card for each cause (`health/causes.py`). A setup problem's cause is the place it
+  is fixed. For the GitHub App that is the permissions named, whatever the level, so a line that asked to read
+  Actions and one that asked to write share a card. An outage's cause is the system that did not answer
+  (`outside.classify`). A problem with neither is its own cause and keeps its own card, and so does one that is
+  filed or being fixed, which has an issue or a goal of its own. The card is its newest problem, with the counts
+  of all of them added up, the tasks and goals any of them named, and each line that logged it under `places`.
+  Dismissed problems of a cause share a card apart from the open ones. Code writes the card's title ("The GitHub
+  App has no access to Actions") and its remedy: for a permission, the level to grant (the highest any line asked
+  for) and where; for a setting, its Configuration page or its name in the environment; for an outage, since when
+  the system did not answer and how many tasks and goals met it. The remedy is the problem's next step
+  (`store.next_step`), and a model writes no summary for a problem on a cause's card (`store.summarized`). A
+  sysadmin may dismiss a setup or outage problem that is only seen (`store.dismissable`). A press on a card
+  (dismiss, undo, change kind) acts on every problem on it, in one transaction (`health_api._card`). What needs
+  the operator holds one ask for each of Muxxy's own systems, however many lines logged it
+  (`actions.for_health`).
+  Each sweep decides whether a problem still applies (`rules.applies`), and keeps the answer on its row
+  (`health_problem.applies`, `applies_reason`). A problem seen in the last hour applies. After that, a cause
+  Muxxy can check applies while the check fails (`health/checks.py`): a permission the GitHub App lacked, against
+  what its installation grants now (`GitHubApps.granted`, read at most once in five minutes), and a setting the
+  settings check holds, against each service's newest `settings_checked` report. A settings page's place names
+  such a setting, as `config:system_health.assignee`. While a check cannot be made, the last answer stands. Any
+  other outage is over after that hour, and any other problem applies for a day after its last sighting. A
+  problem whose fix is under way, waits on its deploy, was verified or came back, and one a sysadmin dismissed,
+  is served as it stands (`rules.STANDS`). A problem that no longer applies stays listed until its week ends.
+  Its card says "No longer applies" and why: what its check found ("The GitHub App has the permission now"), or,
+  for one that went quiet, "Not seen since" its last sighting in the reader's own time, which the console writes
+  from `last_seen`. It has no buttons (`store.buttons`, `destination.apply`). It needs no sysadmin (`store.attention`),
+  makes no ask (`actions.for_health`), and the sweep neither files it nor starts a fix for it (`filing._due`,
+  `starting`, which reads its buttons). A press to file it from a page that is out of date is refused with why.
+  Problems of one cause that no longer apply share a card apart from the ones that do. A new sighting makes a
+  problem apply again. The sweep records `health_problem_changed` each time whether a problem applies changes, with
+  the state it is in as both `state` and `from`, so every open page and the list of what needs the operator
+  follow.
   The sysadmin's settings for it are the `system_health` configuration kind, and its model is the `health_issue` job.
   A defect moves to suggested while `suggestions` is on. The sysadmin's Health page (`/sysadmin/health`,
   `planner/health_api.py`) lists each problem of the week by kind, opening on those the planner marks as needing
@@ -2820,11 +2855,21 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   file, is linked and commented on instead. The tracker is checked (label, issue
   type) before the `health_issue` job drafts the title and the Problem, Fix and Tests sections; the draft is kept
   on the row until filed, so a retry pays for no other, and a failed draft waits a day (three a day in all).
+  An issue says only what is known. The line that logs a failure only reports it, so version 6 of
+  `service_problem` adds `frames`: where the exception the record carried was raised, as `file:line in function`,
+  the innermost last and at most 8 (`problems.frames`), kept on the row from the newest report that carried one
+  (`health_problem.frames`). An exception raised from another is followed to where the first was raised. For such a record the model is given the frames and the code around the innermost
+  one in Muxxy's code (`health-issue-exception-input`), and writes the fix from them. For a record with no
+  exception nothing shown says why, so the model is asked for a title, the problem and the tests alone
+  (`health-issue-no-exception`), and code writes the Fix section (`filing.find_why`): find why it happens,
+  starting from the code that calls the logging line. The issue lists the frames under what the services logged,
+  and its `Paths:` line names the logging file's directory and that of the innermost frame in Muxxy's code.
   Before the model or the issue sees a log message, credentials, email addresses, addresses other than the code
   host's and the titles of named goals and tasks are taken out, and the issue quotes one message as its template.
   Every text goes through `outbound.prepare` with `Context(redact=True)`. A filed issue is read hourly (daily once
-  a read failed) and commented on at most once a day, when the priority changed or a count rose by half, and once
-  when the problem goes quiet. Closed as not to be done by a person, with no goal holding it, it dismisses the
+  a read failed) and commented on at most once a day, when the priority changed or a count rose by half, once
+  when the problem goes quiet, and once when the sweep gives it another kind (`filing.NOW_CALLED`): the comment
+  says what System health calls it now and that it starts no fix on the issue while that holds. Closed as not to be done by a person, with no goal holding it, it dismisses the
   problem for good, and reopened brings it back; any other close keeps the problem filed, and its return reopens
   the issue. An issue that is gone is offered to be filed again. `health_issue_filed` records each filing.
   Suggestions or System health off files nothing.
@@ -2842,7 +2887,9 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   a fixed next step. A summary the issue was not given rides on the next comment, at most one a day; when no comment
   is due, the planner posts it by itself (`summary_told`). A refused comment holds that issue's comments for a day.
   A card's buttons come in one fixed order on every card (`health/moves.py`): File and fix it (Fix it once the issue
-  is filed), File issue, Dismiss. The planner fills the one it recommends: a fix for a high defect or a normal one
+  is filed), File issue, Dismiss. File issue and Fix it are a defect's alone (`store._buttons`): a filed problem
+  the sweep now calls an outage, a setup problem or a task's own keeps its issue and offers neither, and a press
+  from a page that is out of date is refused with why (`store.not_a_defect`). The planner fills the one it recommends: a fix for a high defect or a normal one
   seen 4 times in a day; File issue, for a person, for a pattern across tasks, a problem 2 of whose fixes did not
   hold, or a normal defect while Muxxy's fixes rarely hold; Dismiss for one seen less. The card says why, and a
   suggested problem's badge agrees with the filled button: Fix first (a high defect that hit 3 or more tasks in the
