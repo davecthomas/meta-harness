@@ -11,7 +11,9 @@ reading the reason's words:
 - `system_lane`: a sysadmin goal's task, and the slots kept for system health (the task policy's
   `system_parallel`) are full, or there are none
 - `goal_unread`: its goal could not be read, so which slots it runs in is not known
-- `repo_area`: another task holds its repo area
+- `repo_area`: another task holds its repo area, in any goal: it is writing its change there, or its pull request
+  there is open (admission.has_open_pull_request). detail.goals names each holder's goal, and
+  detail.pull_requests each open pull request
 - `kill_switch`, `draining`: no task may start
 - `start_failed`: its RunTask workflow did not start
 - `outside`: a system outside Muxxy that its run needs is down (meta_harness/outside.py); detail.system names
@@ -53,7 +55,8 @@ KINDS = (
 @dataclass
 class Hold:
     """Why an admission pass did not start a task. detail names what a page links to: goal_id, the tasks
-    holding the places (holders), the paths two tasks share (paths), a goal's status."""
+    holding the places (holders), the paths two tasks share (paths), a goal's status, the holders' goals (goals)
+    and open pull requests (pull_requests)."""
 
     kind: str
     reason: str
