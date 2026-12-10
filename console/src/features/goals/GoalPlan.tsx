@@ -21,7 +21,7 @@ import { errorText } from "../../components/ReadFailed";
 import { Said } from "../../components/Said";
 import { ErrorAlert, ScrollFold, SectionTitle, SubTitle, when } from "../../components/ui";
 import { ActionButton } from "../../components/ActionButton";
-import { notMovedSend } from "../../action";
+import { useAction, type Run } from "../../action";
 
 const CHECKS = /^##\s+acceptance checks\s*$/im;
 const REFRESH_MS = 5000;
@@ -310,7 +310,8 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
   const [editing, setEditing] = useState<{ draft: PlanDraft; isNew: boolean } | null>(null);
   const [asking, setAsking] = useState<"approve" | "replan" | null>(null);
   const [note, setNote] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { busy, act } = useAction();
+  const approver = useAction();
   const [error, setError] = useState<string | null>(null);
   // An approval this page started, or found running: its tasks are being created, and the count is watched.
   const [watching, setWatching] = useState(false);
@@ -361,11 +362,12 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
   const plan = shown?.plan ?? null;
   const drafts = useMemo(() => inOrder(edited ?? plan?.drafts ?? []), [edited, plan]);
 
-  async function approve(tracked: boolean) {
+  const approve = (tracked: boolean) =>
+    approver.act(async (send) => {
     setError(null);
     setWatching(true);
     try {
-      setShown(await notMovedSend(api.approvePlan(goal.id, tracked)));
+      setShown(await send(api.approvePlan(goal.id, tracked)));
     } catch (err) {
       // No answer in time, or one saying an approval is already running: the approval goes on, and the count
       // on this page is how it is followed. Any other refusal is the answer, and is shown here.
@@ -376,31 +378,31 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
       // The refusal is said in the approval's dialog, which offers it again.
       setAsking("approve");
     }
-  }
+    });
   const approveNow = (tracked: boolean) => approve(tracked);
 
-  async function run(action: () => Promise<Plan>, after?: () => void): Promise<boolean> {
-    setBusy(true);
-    setError(null);
-    try {
-      setShown(await action());
-      setEdited(null);
-      setEditedItems(null);
-      setAsking(null);
-      setNote("");
-      after?.();
-      return true;
-    } catch (err) {
-      setError(errorText(err));
-      return false;
-    } finally {
-      setBusy(false);
-    }
+  async function run(job: (send: Run) => Promise<Plan>, after?: () => void): Promise<boolean> {
+    let ok = false;
+    await act(async (send) => {
+      setError(null);
+      try {
+        setShown(await job(send));
+        setEdited(null);
+        setEditedItems(null);
+        setAsking(null);
+        setNote("");
+        after?.();
+        ok = true;
+      } catch (err) {
+        setError(errorText(err));
+      }
+    });
+    return ok;
   }
 
   const dirty = edited !== null || editedItems !== null;
   const save = () =>
-    dirty ? run(() => notMovedSend(api.savePlan(goal.id, edited ?? plan?.drafts ?? [], editedItems ?? undefined))) : Promise.resolve(true);
+    dirty ? run((send) => send(api.savePlan(goal.id, edited ?? plan?.drafts ?? [], editedItems ?? undefined))) : Promise.resolve(true);
   const unsaved = useUnsavedChanges({
     dirty,
     describe: `the plan of ${goal.title ?? "this goal"}, edited from version ${plan?.version ?? 0}`,
@@ -549,7 +551,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
             <Alert color="blue" variant="light" title={`The planner fixed ${shown.applied_fix.fixes.length === 1 ? "a gap" : `${shown.applied_fix.fixes.length} gaps`} in its plan`} data-testid="plan-applied-fix">
               <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
                 <div style={{ flex: "1 1 280px" }}><FixFacts need={shown.applied_fix} /></div>
-                <ActionButton size="xs" variant="default" disabled={busy} doing="Undoing…" run={() => run(() => notMovedSend(api.undoFix(goal.id)), () => void reloadNeeds())}>
+                <ActionButton size="xs" variant="default" disabled={busy} doing="Undoing…" run={() => run((send) => send(api.undoFix(goal.id)), () => void reloadNeeds())}>
                   Undo the fix
                 </ActionButton>
               </Group>
@@ -695,7 +697,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
           <Textarea label="Note for the planner" placeholder="What to do differently" autosize minRows={3} value={note} onChange={(e) => setNote(e.currentTarget.value)} {...speaking(note, setNote)} />
           <Group justify="flex-end">
             <Button variant="default" onClick={() => setAsking(null)}>Cancel</Button>
-            <Button loading={busy} onClick={() => void run(() => notMovedSend(api.replan(goal.id, note.trim())))}>Plan again</Button>
+            <Button loading={busy} onClick={() => void run((send) => send(api.replan(goal.id, note.trim())))}>Plan again</Button>
           </Group>
         </Stack>
       </Modal>
@@ -713,22 +715,20 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
   const [open, setOpen] = useState(true);
   const [asking, setAsking] = useState(false);
   const [note, setNote] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { busy, act } = useAction();
   const [error, setError] = useState<string | null>(null);
-  async function planAgain() {
-    setBusy(true);
-    setError(null);
-    try {
-      await notMovedSend(api.replan(goal.id, note.trim()));
-      setAsking(false);
-      onPlanAgain?.();
-      goalChanged(goal.id);
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
-  }
+  const planAgain = () =>
+    act(async (send) => {
+      setError(null);
+      try {
+        await send(api.replan(goal.id, note.trim()));
+        setAsking(false);
+        onPlanAgain?.();
+        goalChanged(goal.id);
+      } catch (err) {
+        setError(errorText(err));
+      }
+    });
   useEffect(() => {
     notMoved(api.goalPlan(goal.id)).then(setShown, () => setShown(null));
   }, [goal.id]);

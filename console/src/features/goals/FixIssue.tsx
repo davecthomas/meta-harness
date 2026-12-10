@@ -11,13 +11,13 @@
 import { refLabel } from "../trackers/refs";
 import { errorText } from "../../components/ReadFailed";
 import { aiWriting } from "../../components/AiWriting";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { Alert, Button, Group, Modal, SimpleGrid, Stack, Text, Textarea } from "@mantine/core";
 import { IconSparkles } from "@tabler/icons-react";
 import { api, ApiError, type FixDraft, type IssueGap, type IssueProgress, type SizingRecord } from "../../api";
 import { doubtText } from "./sizing";
 import { conflicted } from "../../client";
-import { notMovedSend } from "../../action";
+import { useAction } from "../../action";
 
 const PART_WORDS: Record<IssueGap, string> = {
   acceptance_checks: "Acceptance checks",
@@ -73,7 +73,7 @@ function message(err: unknown): string {
 // The Fix with AI button and its draft. onAccepted gets the issue's new sizing, or null when it was not sized again.
 export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepted?: (sizing: SizingRecord | null) => void }) {
   const { issue } = props;
-  const [drafting, setDrafting] = useState(false);
+  const { busy: drafting, act: drafter } = useAction();
   const [drafts, setDrafts] = useState<FixDraft[] | null>(null);
   // The draft shown is the one an accept kept while the issue's task ran, not a new one.
   const [kept, setKept] = useState(false);
@@ -81,23 +81,21 @@ export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepte
   const [failed, setFailed] = useState<string | null>(null);
   // A 409 for a draft: the issue's task is running, so there is nothing to draft for until it ends.
   const [later, setLater] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const { busy: saving, act: accepter } = useAction();
   // A 409: the issue's task is running, so the draft waits until it ends.
   const [waiting, setWaiting] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
-  // Set while an accept is on its way, so a second click before the page redraws sends nothing.
-  const sending = useRef(false);
   if (!fixable(issue) && !drafts) return done ? <Text size="xs" c="teal" data-testid="fix-done">{done}</Text> : null;
 
   // fresh: draft with the model again, past a kept draft.
-  async function draft(fresh = false) {
-    setDrafting(true);
+  const draft = (fresh = false) =>
+    drafter(async (run) => {
     setFailed(null);
     setLater(null);
     setDone(null);
     try {
-      const found = await notMovedSend(api.fixDraft(props.goalId, issue.ref, fresh));
+      const found = await run(api.fixDraft(props.goalId, issue.ref, fresh));
       setDrafts(found.drafts);
       setKept(Boolean(found.kept));
       setTexts(Object.fromEntries(found.drafts.map((d) => [d.part, d.text])));
@@ -107,10 +105,8 @@ export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepte
       if (busyNow(err) && !drafts) setLater(err.detail);
       else if (drafts) setSaveError(`Could not draft again: ${message(err)}. The draft shown is unchanged.`);
       else setFailed(`Fix with AI failed: ${message(err)}. Nothing was changed. Try again.`);
-    } finally {
-      setDrafting(false);
     }
-  }
+    });
 
   function discard() {
     setDrafts(null);
@@ -123,14 +119,13 @@ export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepte
   // The parts the operator left text in; a part emptied is left out.
   const parts = (drafts ?? []).map((d) => ({ part: d.part, text: texts[d.part] ?? "" })).filter((p) => p.text.trim());
 
-  async function accept() {
-    if (sending.current || !parts.length) return;
-    sending.current = true;
-    setSaving(true);
+  const accept = async () => {
+    if (!parts.length) return;
+    await accepter(async (run) => {
     setWaiting(null);
     setSaveError(null);
     try {
-      const made = await notMovedSend(api.fixAccept(props.goalId, issue.ref, parts));
+      const made = await run(api.fixAccept(props.goalId, issue.ref, parts));
       setDrafts(null);
       setKept(false);
       setTexts({});
@@ -141,11 +136,9 @@ export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepte
     } catch (err) {
       if (busyNow(err)) setWaiting(err.detail);
       else setSaveError(`Could not accept: ${message(err)}`);
-    } finally {
-      sending.current = false;
-      setSaving(false);
     }
-  }
+    });
+  };
 
   return (
     // The card opens its task on a click or Enter; nothing here should, the draft's window included.

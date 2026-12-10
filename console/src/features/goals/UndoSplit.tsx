@@ -6,14 +6,14 @@ import { errorText } from "../../components/ReadFailed";
 import { IssueLink } from "../../components/ui";
 import { reloadNeeds } from "../overview/needsYou";
 import { goalChanged } from "./goalSync";
-import { notMovedSend } from "../../action";
+import { useAction } from "../../action";
 
 // Undo split on an open split issue's card, row or Graph line: the issue takes back its parts that are not done and
 // runs as one task (planner/undo_split.py). Whether it is offered, and the confirm's sentence or why it waits, is
 // the planner's to say (splits.undo_offer); this draws it.
 export function UndoSplit({ goalId, issue, onChanged }: { goalId: string; issue: IssueProgress; onChanged: () => void }) {
   const [asking, setAsking] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const { busy, act } = useAction();
   const [error, setError] = useState<string | null>(null);
   // What the tracker would not close, once the undo itself is done.
   const [left, setLeft] = useState<string[]>([]);
@@ -28,24 +28,22 @@ export function UndoSplit({ goalId, issue, onChanged }: { goalId: string; issue:
       onChanged();
     }
   }
-  async function undo() {
-    setBusy(true);
-    setError(null);
-    try {
-      const answer = await notMovedSend(api.undoSplit(goalId, issue.ref));
-      void reloadNeeds();
-      goalChanged(goalId);
-      if (answer.errors.length) setLeft(answer.errors);
-      else {
-        setAsking(false);
-        onChanged();
+  const undo = () =>
+    act(async (run) => {
+      setError(null);
+      try {
+        const answer = await run(api.undoSplit(goalId, issue.ref));
+        void reloadNeeds();
+        goalChanged(goalId);
+        if (answer.errors.length) setLeft(answer.errors);
+        else {
+          setAsking(false);
+          onChanged();
+        }
+      } catch (err) {
+        setError(errorText(err));
       }
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
-  }
+    });
   // The card around it opens the issue, which a press here must not.
   return (
     <span role="presentation" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} data-testid="undo-split">
