@@ -517,12 +517,6 @@ const NOT_MOVED = [
   "components/NewVersion.tsx",
   "components/TaskName.tsx",
   "components/TileGrid.tsx",
-  "features/admin/AdminPages.tsx",
-  "features/admin/Decisions.tsx",
-  "features/admin/HealthPage.tsx",
-  "features/admin/LogsPage.tsx",
-  "features/admin/ReviewersPage.tsx",
-  "features/admin/UsersPage.tsx",
   "features/goals/ActsAs.tsx",
   "features/goals/AlreadyDone.tsx",
   "features/goals/CancelGoal.tsx",
@@ -576,8 +570,6 @@ test("no new file runs a read outside the store", () => {
 const SENDS_NOT_MOVED = [
   "components/KillSwitch.tsx",
   "components/ViewAs.tsx",
-  "features/admin/ScalePage.tsx",
-  "features/admin/UsersPage.tsx",
   "features/goals/ActsAs.tsx",
   "features/goals/budget.tsx",
   "features/goals/ChangeGoal.tsx",
@@ -632,7 +624,6 @@ test("a control that runs a send shows that it is busy", () => {
 // "the plan changed", "read the needs again". The store hears every change itself, so the list only shrinks.
 const OLD_SIGNALS = [
   "components/Inbox.tsx",
-  "features/admin/HealthPage.tsx",
   "features/goals/ChangeGoal.tsx",
   "features/goals/GoalPage.tsx",
   "features/goals/GoalPlan.tsx",
@@ -660,7 +651,6 @@ test("no new file sends or hears a signal from before the store", () => {
 const OWN_PACE = [
   "components/Inbox.tsx",
   "components/NewVersion.tsx",
-  "features/admin/LogsPage.tsx",
   "features/goals/GoalPage.tsx",
   "features/goals/GoalPlan.tsx",
   "features/goals/PlannerUpdates.tsx",

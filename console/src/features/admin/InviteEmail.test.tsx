@@ -136,12 +136,15 @@ test("Copy and open Gmail copies the email and opens a Gmail draft in a new tab"
 
 test("the sysadmin edits the text, sees the email change as they type, and saves it", async () => {
   const asked: { method: string; body: unknown }[] = [];
+  // The planner keeps what was saved, and a read after a save answers it.
+  let kept: InviteWords = WORDS;
   vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
-    if (method === "GET") return Promise.resolve(json(WORDS));
+    if (method === "GET") return Promise.resolve(json(kept));
     const sent = init?.body ? JSON.parse(String(init.body)) : null;
     asked.push({ method, body: sent });
-    return Promise.resolve(json(method === "PUT" ? { ...sent, shipped: false, saved_by: "dave@example.com", saved_at: "2026-11-29T16:00:00Z" } : WORDS));
+    kept = method === "PUT" ? { ...sent, shipped: false, saved_by: "dave@example.com", saved_at: "2026-11-29T16:00:00Z" } : WORDS;
+    return Promise.resolve(json(kept));
   });
   render(<MantineProvider theme={theme}><MemoryRouter><InviteEmailEditor /></MemoryRouter></MantineProvider>);
 
@@ -179,6 +182,76 @@ test("a text the planner refuses stays in the box with the reason and what to pr
   const body = (await screen.findByLabelText("Text of the email")) as HTMLTextAreaElement;
   fireEvent.change(body, { target: { value: "Hello from {invitor}" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  expect(await screen.findByText(/\{invitor\} is not a name Muxxy fills in.*Fix it and press Save again\./)).toBeTruthy();
+  // The reason shows beside Save, which is given back, and what was typed stays.
+  expect((await screen.findByTestId("action-failed")).textContent).toMatch(/\{invitor\} is not a name Muxxy fills in.*Nothing changed\./);
+  expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
   expect(body.value).toBe("Hello from {invitor}");
+});
+
+// Each send waits for `answer`, so a test sees the button while the send is out.
+function held() {
+  const sends: ((status: number, body: unknown) => void)[] = [];
+  vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => {
+    if ((init?.method ?? "GET") === "GET") return Promise.resolve(json({ ...WORDS, shipped: false, saved_by: "dave@example.com", saved_at: "2026-11-29T16:00:00Z" }));
+    return new Promise<Response>((resolve) => sends.push((status, body) => resolve(json(body, status))));
+  });
+  render(<MantineProvider theme={theme}><MemoryRouter><InviteEmailEditor /></MemoryRouter></MantineProvider>);
+  return sends;
+}
+
+test.each([
+  ["Save", "Saving…", () => fireEvent.change(screen.getByLabelText("Subject"), { target: { value: "Join us" } })],
+  ["Use Muxxy's own text", "Restoring…", () => undefined],
+])("%s is busy from the press, and a refusal shows under it", async (name, doing, before) => {
+  const sends = held();
+  await screen.findByLabelText("Subject");
+  before();
+  const button = screen.getByRole("button", { name });
+  fireEvent.click(button);
+  expect(button.getAttribute("aria-busy")).toBe("true");
+  expect(button.textContent).toBe(doing);
+  sends[0](409, { detail: "The planner turned it down." });
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain("The planner turned it down. Nothing changed.");
+  expect(button.parentElement?.contains(failed)).toBe(true);
+});
+
+test("a save whose answer came back shows the saved text, though the read after it fails", async () => {
+  let saved = false;
+  vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => {
+    if ((init?.method ?? "GET") !== "GET") {
+      saved = true;
+      return Promise.resolve(json({ ...JSON.parse(String(init?.body)), shipped: false, saved_by: "dave@example.com", saved_at: "2026-11-29T16:00:00Z" }));
+    }
+    return Promise.resolve(saved ? json({ detail: "The planner is restarting." }, 503) : json(WORDS));
+  });
+  render(<MantineProvider theme={theme}><MemoryRouter><InviteEmailEditor /></MemoryRouter></MantineProvider>);
+  const body = (await screen.findByLabelText("Text of the email")) as HTMLTextAreaElement;
+  fireEvent.change(body, { target: { value: "Welcome, {email}." } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  expect((await screen.findByTestId("invite-email-saved")).textContent).toBe("Saved. The next invite uses this text.");
+  expect((screen.getByLabelText("Text of the email") as HTMLTextAreaElement).value).toBe("Welcome, {email}.");
+  expect(screen.getByTestId("invite-email-source").textContent).toContain("Last saved by dave@example.com");
+  expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("while Save is out, Undo and Use Muxxy's own text wait, and a refused save keeps the draft", async () => {
+  const sends = held();
+  fireEvent.change(await screen.findByLabelText("Subject"), { target: { value: "Join us" } });
+  const undo = screen.getByRole("button", { name: "Undo my changes" }) as HTMLButtonElement;
+  const restore = screen.getByRole("button", { name: "Use Muxxy's own text" }) as HTMLButtonElement;
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(undo.disabled).toBe(true);
+  expect(restore.disabled).toBe(true);
+  expect((screen.getByLabelText("Subject") as HTMLInputElement).readOnly).toBe(true);
+  fireEvent.click(undo);
+  fireEvent.click(restore);
+  expect(sends.length).toBe(1);
+
+  sends[0](409, { detail: "The planner turned it down." });
+  expect((await screen.findByTestId("action-failed")).textContent).toContain("The planner turned it down. Nothing changed.");
+  expect((screen.getByLabelText("Subject") as HTMLInputElement).value).toBe("Join us");
+  expect(undo.disabled).toBe(false);
+  expect(restore.disabled).toBe(false);
 });
