@@ -547,6 +547,15 @@ def test_a_stuck_task_is_set_aside_where_nobody_is_asked_and_a_persons_where_one
     assert paused.situation != "set_aside", "only a goal that is running goes on without it"
 
 
+def test_a_set_aside_review_keeps_its_open_finding_count_in_its_facts():
+    aside = decide(Facts("review_unresolved", pull="open", goal="active", autonomy="yolo", findings_open=1))
+    assert aside.situation == "set_aside"
+    assert aside.facts["cause"] == "review_unresolved"
+    assert aside.facts["findings_open"] == 1
+    clean = decide(Facts("review_unresolved", pull="open", goal="active", autonomy="yolo"))
+    assert "findings_open" not in clean.facts
+
+
 @pytest.mark.parametrize(
     "facts",
     [
