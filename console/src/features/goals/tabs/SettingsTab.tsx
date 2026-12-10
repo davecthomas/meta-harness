@@ -1,6 +1,6 @@
 // Created by the meta-harness in run t-0dc1dc0e11de:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode } from "react";
 import { Stack, Text } from "@mantine/core";
 import { ActsAs } from "../ActsAs";
 import { BudgetRow } from "../budget";
@@ -11,14 +11,11 @@ import { AssigneeField, AutonomyEdit, LabelEdit, ParallelEdit, ParentField, Prio
 import { api, trackerTitle, type Goal } from "../../../api";
 import { Facts, when } from "../../../components/ui";
 import type { GoalTabProps } from "./types";
-import { notMoved } from "../../../client";
+import { useData } from "../../../data";
 
 // The goal's settings, open: what it takes in, who works it, its budget and when it ran.
 export function SettingsTab({ goal, open, saveField }: GoalTabProps) {
-  const [systemParallel, setSystemParallel] = useState<number | null>(null);
-  useEffect(() => {
-    notMoved(api.limits()).then((l) => setSystemParallel(l.max_parallel), () => setSystemParallel(null));
-  }, []);
+  const systemParallel = useData(api.limits()).data?.max_parallel ?? null;
   const editable = { goal, readOnly: !open, save: saveField };
   return (
     <div id="goal-settings-body" data-testid="goal-settings">
