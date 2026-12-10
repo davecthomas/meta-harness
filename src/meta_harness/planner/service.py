@@ -801,6 +801,8 @@ def create_app(
         if waits == plan_pass.STARTING:
             return
         await planning.collect(goal, tasks, events, sizer=size, issues_of=issues_to_plan, complete_of=must_be_complete)
+        if await cancel_empty(goal):
+            return
         await suggest(goal)
         await review(goal)
         if goal.get("autonomy") == yolo.YOLO:
@@ -814,6 +816,19 @@ def create_app(
                 events,
                 lambda plan: app.state.plan_has_sound(fresh["id"], plan),
             )
+
+    async def cancel_empty(goal: dict) -> bool:
+        """Cancels a System health goal whose plan would do nothing, so no need asks for Plan again. Its problem
+        keeps the plan's reason and goes back to filed at the health sweep (health/fixing.close_out). Returns
+        whether the goal was canceled."""
+        fresh = await asyncio.to_thread(load, goal["id"])
+        why = await asyncio.to_thread(plan_pass.empty_health_plan, fresh)
+        if why is None:
+            return False
+        async with locks.setdefault(goal["id"], asyncio.Lock()):
+            await asyncio.to_thread(change, goal["id"], "planner", status="canceled")
+        log.info("goal %s: canceled, its plan would do nothing: %s", goal["id"], why)
+        return True
 
     async def plans_turn() -> None:
         """Every planning goal's turn (plan_turn), one goal's failure never stopping the next goal's."""
