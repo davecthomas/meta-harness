@@ -271,6 +271,8 @@ def says(
             return "Not started, see why above"
         if ended:
             return "Left unfinished" if row.get("task_id") else "Never started"
+        if row.get("set_aside") and not row.get("task_id"):
+            return "Set aside"
     waits_on = next((d for d in row.get("depends_on") or [] if d in by_ref and d in needed), None)
     if waits_on:
         return f"Waits on {_short(waits_on)}, which needs you"
