@@ -72,7 +72,8 @@ and right after a goal first starts: when it is created, or on its first
 resume when it was saved without starting. Webhooks make it immediate later.
 
 A watching goal's sweep reads from the tracker only the issues that are open or whose task has not ended. Its
-follow-up refreshes the closed issues whose task ended, and does no more.
+follow-up refreshes the closed issues whose task ended, and does no more. A watching goal that is paused,
+stalled or canceled has no sweep, so it gets the full follow-up below.
 
 A goal no sweep covers any more, met, canceled, paused or stalled, is
 followed up every FOLLOW_UP_SECONDS instead (follow_up_goal): the title and
@@ -126,6 +127,8 @@ UNFINISHED_TASK_STATUSES = ["queued", "blocked", "running", "taken_over", "ready
 # A task in one of these left its pull request open with no workflow watching it: the sweep watches it.
 PR_WATCHED_STATUSES = ["ready", "review_unresolved"]
 # The goals no sweep covers, which a follow-up looks at instead, and how often.
+# A watching goal in one of these has a timed sweep, which leaves out its ended closed issues.
+SWEPT_WATCHING_STATUSES = ("active", "budget_exhausted")
 FOLLOWED_UP_STATUSES = ["met", "canceled", "paused", "stalled"]
 # Where a repo's workflow files are: GitHub takes a push that changes one only from access that allows it.
 WORKFLOW_FILES = f"{code_hosts.WORKFLOWS_DIR}/"
@@ -251,7 +254,7 @@ async def follow_up_goal(
     work.current().acting(goal.get("acts_as")).begin()
     tracker = goal_tracker(tracker, goal)
     result = SweepResult(goal["id"])
-    if watch.watching(goal):
+    if watch.watching(goal) and goal["status"] in SWEPT_WATCHING_STATUSES:
         # Its sweep reads the issues that are open or whose task has not ended: this reads the rest.
         await _follow_up_ended(goal, tracker, tasks, result)
         return result

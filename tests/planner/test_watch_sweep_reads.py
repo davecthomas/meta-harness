@@ -90,3 +90,35 @@ async def test_the_hourly_follow_up_refreshes_the_ended_ones_of_a_watching_goal(
     result = await sweep.follow_up_goal(_goal(True), tracker, Tasks(["t-2"]), Events())
     assert tracker.reads == [f"github:{REPO}#3"] and not result.errors
     assert links.saved == [f"github:{REPO}#3"]
+
+
+async def test_a_paused_watching_goal_gets_the_full_follow_up(links, monkeypatch):
+    links.extend([_link(1, "open", "t-1"), _link(2, "closed", "t-2")])
+    done = []
+
+    async def write(*args):
+        done.append("progress")
+        return 0
+
+    async def close_done(*args):
+        done.append("splits")
+
+    async def refresh_states(*args):
+        done.append("states")
+        return []
+
+    async def watch_canceled(*args):
+        done.append("canceled")
+
+    async def close_epics(*args):
+        done.append("epics")
+
+    monkeypatch.setattr(sweep.tracker_progress, "write", write)
+    monkeypatch.setattr(sweep.splits, "close_done", close_done)
+    monkeypatch.setattr(sweep, "refresh_states", refresh_states)
+    monkeypatch.setattr(sweep, "_watch_canceled_pull_requests", watch_canceled)
+    monkeypatch.setattr(sweep.epics, "close", close_epics)
+    tracker = Tracker()
+    await sweep.follow_up_goal({**_goal(True), "status": "paused"}, tracker, Tasks([]), Events())
+    assert sorted(tracker.reads) == [f"github:{REPO}#1", f"github:{REPO}#2"]
+    assert done == ["progress", "splits", "states", "canceled", "epics"]
