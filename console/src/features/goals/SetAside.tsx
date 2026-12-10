@@ -1,16 +1,16 @@
 import { IssueLink } from "../../components/ui";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Anchor, Group, Paper, Stack, Text, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronRight } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { api, refLabel, type IssueProgress } from "../../api";
 import { Said } from "../../components/Said";
-import { errorText, ReadFailed } from "../../components/ReadFailed";
+import { ReadFailed } from "../../components/ReadFailed";
 import { reloadNeeds } from "../overview/needsYou";
 import type { LeftOut } from "./api";
 import { goalChanged, useGoalChanged } from "./goalSync";
 import { NeedButton } from "./needActions";
-import { notMoved } from "../../client";
+import { readNow, useData } from "../../data";
 import { SetAsideButton } from "./SetAsideButton";
 
 // A planner's reason as a sentence of its own.
@@ -55,22 +55,19 @@ function Item({ goalId, issue, onChanged }: { goalId: string; issue: IssueProgre
 // under its count, and opens with a click.
 export function SetAsideIssues({ goalId, issues, ended, onChanged }: { goalId: string; issues: IssueProgress[]; ended: boolean; onChanged: () => void }) {
   const aside = issues.filter((i) => i.set_aside);
-  const [left, setLeft] = useState<LeftOut | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
+  const read = useData(api.leftOut(goalId));
+  const left: LeftOut | null = read.data;
+  const failed = read.error;
   const [open, setOpen] = useState(false);
   // Read again when the goal changes, and when what its issues say does. The page reads its issues again every
   // few seconds and hands down a new list each time, so the list itself says nothing: what it holds does.
-  const [changes, setChanges] = useState(0);
-  useGoalChanged(goalId, () => setChanges((n) => n + 1));
+  useGoalChanged(goalId, () => void readNow(api.leftOut(goalId)));
   const said = useMemo(() => JSON.stringify(issues), [issues]);
+  const first = useRef(true);
   useEffect(() => {
-    let current = true;
-    notMoved(api.leftOut(goalId)).then(
-      (found) => { if (current) { setLeft(found); setFailed(null); } },
-      (err) => { if (current) setFailed(errorText(err)); },
-    );
-    return () => { current = false; };
-  }, [goalId, said, ended, changes]);
+    if (first.current) first.current = false;
+    else void readNow(api.leftOut(goalId));
+  }, [goalId, said, ended]);
   const plan = left?.plan ?? [];
   const bases = left?.bases ?? [];
   const count = aside.length + plan.length + bases.length;
