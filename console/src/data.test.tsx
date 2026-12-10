@@ -512,12 +512,6 @@ const having = (pattern: RegExp, skip: string[] = []) => Object.keys(files).filt
 // its read with `useData(api.member())` and leaves it.
 const NOT_MOVED = [
   "App.tsx",
-  "components/CommandPalette.tsx",
-  "components/Footer.tsx",
-  "components/Inbox.tsx",
-  "components/NewVersion.tsx",
-  "components/TaskName.tsx",
-  "components/TileGrid.tsx",
   "features/admin/AdminPages.tsx",
   "features/admin/Decisions.tsx",
   "features/admin/HealthPage.tsx",
@@ -593,8 +587,6 @@ test("no new file runs a read outside the store", () => {
 const SENDS_NOT_MOVED = [
   "App.tsx",
   "changes.ts",
-  "components/KillSwitch.tsx",
-  "components/ViewAs.tsx",
   "features/admin/ScalePage.tsx",
   "features/admin/UsersPage.tsx",
   "features/auth/SignIn.tsx",
@@ -656,7 +648,6 @@ test("a control that runs a send shows that it is busy", () => {
 // The files that still send or hear a signal from before the store: "this goal changed", "the work changed",
 // "the plan changed", "read the needs again". The store hears every change itself, so the list only shrinks.
 const OLD_SIGNALS = [
-  "components/Inbox.tsx",
   "features/admin/HealthPage.tsx",
   "features/goals/ChangeGoal.tsx",
   "features/goals/GoalPage.tsx",
@@ -686,8 +677,6 @@ test("no new file sends or hears a signal from before the store", () => {
 
 // The files that read again on a pace of their own, with a copy of their own. The list only shrinks.
 const OWN_PACE = [
-  "components/Inbox.tsx",
-  "components/NewVersion.tsx",
   "features/admin/LogsPage.tsx",
   "features/goals/GoalPage.tsx",
   "features/goals/GoalPlan.tsx",

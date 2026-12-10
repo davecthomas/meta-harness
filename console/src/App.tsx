@@ -45,6 +45,8 @@ import { NewVersion } from "./components/NewVersion";
 import { switchView, ViewAsBanner, VIEW_BANNER_HEIGHT, type View } from "./components/ViewAs";
 import { Announcer } from "./components/Announcer";
 import { Footer } from "./components/Footer";
+import { ActionButton } from "./components/ActionButton";
+import { ActionMenu } from "./components/ActionMenu";
 import { SkipLink, MAIN_ID } from "./components/SkipLink";
 import { RouteFocus } from "./components/RouteFocus";
 import lockup from "./brand/muxxy-lockup.svg";
@@ -334,7 +336,7 @@ function AdminOnly({ viewing }: { viewing: boolean }) {
       {viewing ? (
         <Group gap="sm">
           <Text size="sm">You are viewing Muxxy as a regular user, who cannot open this page.</Text>
-          <Button size="compact-sm" variant="white" color="dark" onClick={() => void switchView("sysadmin").catch(() => undefined)}>Back to sysadmin view</Button>
+          <ActionButton size="compact-sm" variant="white" color="dark" doing="Switching…" run={(run) => switchView(run, "sysadmin")}>Back to sysadmin view</ActionButton>
         </Group>
       ) : (
         <>
@@ -383,21 +385,26 @@ function ColorSchemeToggle() {
 
 function UserMenu({ who, view }: { who: string; view: View | null }) {
   return (
-    <Menu position="bottom-end" width={280}>
-      <Menu.Target>
-        <UnstyledButton aria-label="Your account" className="header-touch">
+    <ActionMenu
+      position="bottom-end"
+      width={280}
+      target={(busy) => (
+        <UnstyledButton aria-label="Your account" aria-busy={busy || undefined} className="header-touch">
           <Avatar name={who} color="initials" radius="xl" size={34} />
         </UnstyledButton>
-      </Menu.Target>
-      <Menu.Dropdown>
-        <Menu.Label>Signed in with Google</Menu.Label>
-        <Menu.Item disabled>{who}</Menu.Item>
-        <Menu.Divider />
-        <Menu.Item component={RouterLink} to="/settings" leftSection={<IconSettings size={16} />}>Settings</Menu.Item>
-        {view === "sysadmin" && <Menu.Item leftSection={<IconEye size={16} />} onClick={() => void switchView("user").catch(() => undefined)}>View as a regular user</Menu.Item>}
-        {view === "user" && <Menu.Item leftSection={<IconEye size={16} />} onClick={() => void switchView("sysadmin").catch(() => undefined)}>Back to sysadmin view</Menu.Item>}
-        <Menu.Item onClick={() => void signOut()}>Sign out</Menu.Item>
-      </Menu.Dropdown>
-    </Menu>
+      )}
+    >
+      {(pick) => (
+        <>
+          <Menu.Label>Signed in with Google</Menu.Label>
+          <Menu.Item disabled>{who}</Menu.Item>
+          <Menu.Divider />
+          <Menu.Item component={RouterLink} to="/settings" leftSection={<IconSettings size={16} />}>Settings</Menu.Item>
+          {view === "sysadmin" && <Menu.Item leftSection={<IconEye size={16} />} onClick={() => pick((run) => switchView(run, "user"))}>View as a regular user</Menu.Item>}
+          {view === "user" && <Menu.Item leftSection={<IconEye size={16} />} onClick={() => pick((run) => switchView(run, "sysadmin"))}>Back to sysadmin view</Menu.Item>}
+          <Menu.Item onClick={() => void signOut()}>Sign out</Menu.Item>
+        </>
+      )}
+    </ActionMenu>
   );
 }
