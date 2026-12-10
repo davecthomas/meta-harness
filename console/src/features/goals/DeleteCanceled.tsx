@@ -5,14 +5,15 @@ import { IconTrash } from "@tabler/icons-react";
 import { api } from "../../api";
 import { errorText } from "../../components/ReadFailed";
 import { changed } from "../../data";
-import { notMovedSend } from "../../action";
+import { useAction } from "../../action";
 
 const NOTICE = "deleted-goals";
 
 // On the Goals page's Canceled list: deletes the canceled goals the person checked, then offers Undo for a while,
 // so the lists a person reads hold the goals that matter. Their spend still counts on Performance.
 export function DeleteCanceled({ ids, titles, onChanged }: { ids: string[]; titles: Record<string, string>; onChanged: () => void }) {
-  const [busy, setBusy] = useState(false);
+  const { busy, act } = useAction();
+  const restoring = useAction();
   const [error, setError] = useState<string | null>(null);
   // Every list of goals reads again: this page's and the left pane's.
   const reread = () => {
@@ -20,21 +21,22 @@ export function DeleteCanceled({ ids, titles, onChanged }: { ids: string[]; titl
     void changed({ kinds: ["goal"] });
   };
 
-  async function undo(ids: string[]) {
-    notifications.hide(NOTICE);
-    try {
-      await notMovedSend(api.restoreGoals(ids));
-      reread();
-    } catch (err) {
-      setError(`The goals were not brought back: ${errorText(err)}. Press Undo again.`);
-    }
-  }
+  const undo = (ids: string[]) =>
+    restoring.act(async (run) => {
+      notifications.hide(NOTICE);
+      try {
+        await run(api.restoreGoals(ids));
+        reread();
+      } catch (err) {
+        setError(`The goals were not brought back: ${errorText(err)}. Press Undo again.`);
+      }
+    });
 
-  async function remove() {
-    setBusy(true);
+  const remove = () =>
+    act(async (run) => {
     setError(null);
     try {
-      const { deleted, left } = await notMovedSend(api.deleteCanceledGoals(ids));
+      const { deleted, left } = await run(api.deleteCanceledGoals(ids));
       reread();
       const kept = Object.entries(left ?? {});
       if (kept.length) setError(`${kept.length} ${kept.length === 1 ? "goal was" : "goals were"} not deleted: ${kept.map(([id, why]) => `${titles[id] ?? id}, ${why}`).join("; ")}.`);
@@ -52,10 +54,8 @@ export function DeleteCanceled({ ids, titles, onChanged }: { ids: string[]; titl
       });
     } catch (err) {
       setError(`The goals were not deleted: ${errorText(err)}. Press the button again.`);
-    } finally {
-      setBusy(false);
     }
-  }
+    });
 
   return (
     <>

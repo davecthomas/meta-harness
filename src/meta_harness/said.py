@@ -193,7 +193,7 @@ KINDS: dict[str, Kind] = {
     ),
     "retry_due": Kind("The task failed on a problem outside it.", "Muxxy retries it now."),
     "failed_too_large": Kind(
-        "The task failed on the strongest model.", "Muxxy splits its issue into smaller ones, which run in its place."
+        "The task ran out of turns or time.", "Muxxy splits its issue into smaller ones, which run in its place."
     ),
     "failed_try_stronger": Kind("The task failed on its own work.", "Muxxy tries it once more with a stronger model."),
     "failed": Kind("{stopped}", "{goes_on}"),

@@ -11,7 +11,7 @@ import type { LeftOut } from "./api";
 import { goalChanged, useGoalChanged } from "./goalSync";
 import { NeedButton } from "./needActions";
 import { readNow, useData } from "../../data";
-import { notMovedSend } from "../../action";
+import { useAction } from "../../action";
 
 // A planner's reason as a sentence of its own.
 const sentence = (text: string): string => {
@@ -20,26 +20,21 @@ const sentence = (text: string): string => {
 };
 
 function Item({ goalId, issue, onChanged }: { goalId: string; issue: IssueProgress; onChanged: () => void }) {
-  const [busy, setBusy] = useState(false);
+  const { busy, act } = useAction();
   const [error, setError] = useState<string | null>(null);
   const name = issue.title || refLabel(issue.ref);
-  const retry = async () => {
-    await notMovedSend(api.retrySetAside(goalId, issue.ref));
-    void reloadNeeds();
-    goalChanged(goalId);
-    onChanged();
-  };
-  async function press() {
-    setBusy(true);
-    setError(null);
-    try {
-      await retry();
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
-  }
+  const press = () =>
+    act(async (run) => {
+      setError(null);
+      try {
+        await run(api.retrySetAside(goalId, issue.ref));
+        void reloadNeeds();
+        goalChanged(goalId);
+        onChanged();
+      } catch (err) {
+        setError(errorText(err));
+      }
+    });
   // What the button does, named by the planner from why the issue was set aside (planner/actions.py).
   const label = issue.set_aside_button || "Run it";
   // flexShrink 0: the row's text wraps and the button keeps its whole label.
