@@ -266,6 +266,51 @@ test("Save in the prompt before a rollback opens the review, and the rollback go
   await waitFor(() => expect(rolledBack).toEqual([{ version: 1 }]));
 });
 
+test("saving shows busy in the same frame as the press", async () => {
+  let release!: (response: Response) => void;
+  const held = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
+  stub(() => held);
+  renderPage();
+
+  fireEvent.click(await screen.findByRole("button", { name: "Edit When every model in a tier has failed" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Fail the task", hidden: true }));
+  fireEvent.click(await screen.findByRole("button", { name: "Review and save" }));
+  const save = await screen.findByRole("button", { name: "Save as version 2" });
+  fireEvent.click(save);
+  expect((save as HTMLButtonElement).disabled).toBe(true);
+
+  release(await respond({ ...VERSION, version: 2 }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Save as version 2" })).toBeNull());
+});
+
+test("a refused rollback shows every service reason beside the version history", async () => {
+  const reasons = ["the selected version is no longer available", "save the active version first"];
+  let active = { ...VERSION, version: 2, origin: "edit", edited_by: "dave" };
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url === "/v1/config") return respond({ source: "db", kinds: [{ kind: "ai_models", title: "AI models", description: "Every model.", version: active.version, edited_by: "dave", created_at: VERSION.created_at }] });
+    if (url === "/v1/config/ai_models") return respond(active);
+    if (url === "/v1/config/ai_models/versions") return respond({ versions: [active, VERSION] });
+    if (url === "/v1/config/ai_models/rollback") return respond({ detail: { reasons } }, 422);
+    if (url === "/v1/config/profiles") return respond({ ...VERSION, kind: "profiles", document: { profiles: {} } });
+    if (url === "/v1/config/models") return respond({ models: [] });
+    if (url === "/v1/config/ai-models") return respond({ jobs: [], known: [] });
+    if (url === "/v1/config/embedding-models") return respond({ models: [] });
+    return respond({ detail: "not stubbed" }, 404);
+  });
+  renderPage();
+
+  const makeActive = await screen.findByRole("button", { name: "Make active" });
+  fireEvent.click(makeActive);
+  const ask = (await screen.findByText(/Make version 1 active again/)).parentElement as HTMLElement;
+  fireEvent.click(within(ask).getByRole("button", { name: "Make active", hidden: true }));
+  expect((makeActive as HTMLButtonElement).disabled).toBe(true);
+
+  expect(await screen.findByText(reasons[0])).toBeTruthy();
+  expect(screen.getByText(reasons[1])).toBeTruthy();
+});
+
 test("a refused save shows a profile field's reason beside that field, not under the profile name", async () => {
   stub(() => respond({ detail: { reasons: ["pi-lean: resources.memory_gb must be a positive number", "pi-lean: a reason about the whole profile"] } }, 422));
   renderPage();
