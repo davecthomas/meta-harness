@@ -3,10 +3,11 @@ import { useNavigate } from "react-router-dom";
 import { Badge, Group, Kbd, Modal, Stack, Table, Text, TextInput, UnstyledButton } from "@mantine/core";
 import { IconSearch } from "@tabler/icons-react";
 import { api } from "../api";
-import { errorText, ReadFailed } from "./ReadFailed";
+import { ReadFailed } from "./ReadFailed";
 import { Said } from "./Said";
 import { statusLabel } from "./status";
-import { notMoved } from "../client";
+import { useData } from "../data";
+import { useSettled } from "../hooks";
 
 // One thing the palette can do: open a page, a goal or a task, or run an action.
 export interface Command {
@@ -39,8 +40,6 @@ export function CommandPalette({ admin }: { admin: boolean }) {
   const [open, setOpen] = useState(false);
   const [help, setHelp] = useState(false);
   const [q, setQ] = useState("");
-  const [found, setFound] = useState<Command[]>([]);
-  const [searchFailed, setSearchFailed] = useState<string | null>(null);
   const [at, setAt] = useState(0);
   const pending = useRef<string | null>(null);
 
@@ -92,38 +91,20 @@ export function CommandPalette({ admin }: { admin: boolean }) {
     return () => window.removeEventListener("keydown", key);
   }, [navigate]);
 
-  // Goals and tasks matching the text, from the planner's search; pages and actions match by name.
-  useEffect(() => {
-    if (!open) return;
-    const text = q.trim();
-    if (!text) {
-      setFound([]);
-      return;
-    }
-    let stale = false;
-    const wait = setTimeout(() => {
-      notMoved(api.search(text)).then(
-        (r) => {
-          if (stale) return;
-          setSearchFailed(null);
-          setFound([
-            ...r.goals.map((g) => ({ group: "Goals" as const, label: g.title, detail: statusLabel(g.status), run: go(`/goals/${g.id}`) })),
-            ...r.tasks.map((t) => ({ group: "Tasks" as const, label: t.title, detail: statusLabel(t.shown ?? t.status), run: go(`/tasks/${t.id}`) })),
-          ]);
-        },
-        (err) => {
-          if (stale) return;
-          setFound([]);
-          setSearchFailed(errorText(err));
-        },
-      );
-    }, 200);
-    return () => {
-      stale = true;
-      clearTimeout(wait);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, open]);
+  // Goals and tasks matching the text, from the planner's search, once the typing pauses; pages and actions
+  // match by name. Each text is its own read, so a result never answers another text.
+  const asked = useSettled(q.trim(), 200);
+  const search = useData(open && asked ? api.search(asked) : null);
+  // What was last found, kept on screen while the next text's read is under way.
+  const last = useRef<Command[]>([]);
+  const searchFailed = asked ? search.error : null;
+  if (!asked || searchFailed) last.current = [];
+  else if (search.data)
+    last.current = [
+      ...search.data.goals.map((g) => ({ group: "Goals" as const, label: g.title, detail: statusLabel(g.status), run: go(`/goals/${g.id}`) })),
+      ...search.data.tasks.map((t) => ({ group: "Tasks" as const, label: t.title, detail: statusLabel(t.shown ?? t.status), run: go(`/tasks/${t.id}`) })),
+    ];
+  const found = q.trim() ? last.current : [];
 
   const text = q.trim().toLowerCase();
   const shown = [...fixed.filter((c) => !text || c.label.toLowerCase().includes(text)), ...found];
