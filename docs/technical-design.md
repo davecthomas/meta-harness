@@ -2834,12 +2834,13 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   other outage is over after that hour, and any other problem applies for a day after its last sighting. A
   problem whose fix is under way, waits on its deploy, was verified or came back, and one a sysadmin dismissed,
   is served as it stands (`rules.STANDS`). A problem that no longer applies stays listed until its week ends.
-  Its card says "No longer applies" and why ("The GitHub App has the permission now", "Not seen since December
-  5"), and it has no buttons (`store.buttons`, `destination.apply`). It needs no sysadmin (`store.attention`),
+  Its card says "No longer applies" and why: what its check found ("The GitHub App has the permission now"), or,
+  for one that went quiet, "Not seen since" its last sighting in the reader's own time, which the console writes
+  from `last_seen`. It has no buttons (`store.buttons`, `destination.apply`). It needs no sysadmin (`store.attention`),
   makes no ask (`actions.for_health`), and the sweep neither files it nor starts a fix for it (`filing._due`,
   `starting`, which reads its buttons). A press to file it from a page that is out of date is refused with why.
   Problems of one cause that no longer apply share a card apart from the ones that do. A new sighting makes a
-  problem apply again. The sweep records `health_problem_changed` each time a problem's answer changes, with
+  problem apply again. The sweep records `health_problem_changed` each time whether a problem applies changes, with
   the state it is in as both `state` and `from`, so every open page and the list of what needs the operator
   follow.
   The sysadmin's settings for it are the `system_health` configuration kind, and its model is the `health_issue` job.

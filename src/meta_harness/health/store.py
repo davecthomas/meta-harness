@@ -452,7 +452,8 @@ def _worked(
         (answer.yes, answer.why, problem["signature"]),
     )
     problem.update(applies=answer.yes, applies_reason=answer.why)
-    return had
+    # Only whether it applies is news to the pages and to what needs the operator: a new reason alone is not.
+    return had if answer.yes != had.yes else None
 
 
 def refresh(
@@ -536,7 +537,8 @@ def sweep(
         from meta_harness.health import verifying
 
         for problem in changed:
-            reason = "it applies again" if applying(problem) else f"it no longer applies: {problem['applies_reason']}"
+            why = problem["applies_reason"] or "it was not seen again"
+            reason = "it applies again" if applying(problem) else f"it no longer applies: {why}"
             verifying.record(events, problem["signature"], problem["state"], problem["state"], reason, None)
     except Exception as err:  # noqa: BLE001 - the planner's sweep goes on whatever happens here
         # Most often the rules or the rows Muxxy keeps, which only a code change fixes; a database outage is rarer.

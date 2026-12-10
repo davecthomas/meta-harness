@@ -414,8 +414,12 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
             {!over && <Text size="sm" component="div" data-testid="health-next-step" style={BREAKS}>{cause.remedy}</Text>}
           </Box>
         )}
-        {over && problem.applies_reason && (
-          <Text size="sm" data-testid="health-applies" style={BREAKS}>{`${problem.applies_reason}.`}</Text>
+        {/* Why it no longer applies: what its check found, or, for one that went quiet, its last sighting in the
+            reader's own time, as the card's counts say it. */}
+        {over && (
+          <Text size="sm" data-testid="health-applies" style={BREAKS}>
+            {problem.applies_reason ? `${problem.applies_reason}.` : `Not seen since ${shortWhen(problem.last_seen)}.`}
+          </Text>
         )}
         {/* The planner's few plain sentences on it, first, when it wrote them: model text, drawn through Said. */}
         {problem.summary && !cause && (

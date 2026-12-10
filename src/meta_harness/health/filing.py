@@ -700,8 +700,9 @@ def _claim(signature: str, now: datetime) -> None:
         # Its state would let it be filed, and the sweep no longer calls it a defect.
         raise store.Refused(store.not_a_defect(row[3], "an issue is filed"))
     if not row[1]:
+        why = f" ({row[2]})" if row[2] else ""
         raise store.Refused(
-            f"the problem no longer applies ({row[2]}), so no issue is filed for it. "
+            f"the problem no longer applies{why}, so no issue is filed for it. "
             "Read the Muxxy Health page again for its state"
         )
     if row[0] != rules.SUGGESTED:
