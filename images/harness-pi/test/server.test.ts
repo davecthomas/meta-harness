@@ -526,11 +526,52 @@ test("blocked ends the run with the outcome blocked, its what and its needs", as
 	assert.equal(finished.data.status, "FINISHED");
 	assert.equal(finished.data.end_reason, "blocked");
 	assert.deepEqual(finished.data.blocked, input);
+	assert.equal(finished.data.needs_work, null);
 	assert.deepEqual(events.find((e) => e.type === "run_blocked")?.data, input);
 	// The call ends the run: pi asks the gateway for no turn after it.
 	assert.equal(gateway.requests.length, 1);
 	const status = await api(server, "GET", "/status");
 	assert.deepEqual(status.json.blocked, input);
+	await server.stop();
+	await gateway.close();
+});
+
+test("needs_work ends the run with the outcome needs_work and what is missing", async () => {
+	const input = { what: "the useAction hook from the goals folder task, which has not merged" };
+	const gateway = await startGateway((n) => ({
+		body: turn({ finish_reason: "tool_use", tool_calls: [{ id: `toolu_needs_${n}`, name: "needs_work", input }], token: `tok-needs-${n}` }),
+	}));
+	const server = await startServer(gateway.url);
+	const profile = { name: "pi-lean", tools: ["read", "write"], max_turns: 10, max_minutes: 5 };
+	await api(server, "POST", "/run", runBody({ profile, needs_work: true }));
+	const events = await eventsUntilFinished(server, "task-1:0");
+	const finished = events.at(-1)!;
+	assert.equal(finished.data.status, "FINISHED");
+	assert.equal(finished.data.end_reason, "needs_work");
+	assert.deepEqual(finished.data.needs_work, input);
+	assert.equal(finished.data.blocked, null);
+	assert.deepEqual(events.find((e) => e.type === "run_needs_work")?.data, input);
+	const offered = (gateway.requests[0]!.body.tools as { name: string }[]).map((tool) => tool.name);
+	assert.ok(offered.includes("needs_work") && offered.includes("blocked"), `needs_work and blocked are offered: ${offered.join(", ")}`);
+	// The call ends the run: pi asks the gateway for no turn after it.
+	assert.equal(gateway.requests.length, 1);
+	const status = await api(server, "GET", "/status");
+	assert.deepEqual(status.json.needs_work, input);
+	await server.stop();
+	await gateway.close();
+});
+
+test("needs_work is offered only when the run request says the control plane reads it", async () => {
+	const gateway = await startGateway(() => ({ body: DONE_TURN }));
+	const server = await startServer(gateway.url);
+	// The profile names it, but the request does not say the control plane reads its outcome.
+	const profile = { name: "pi-lean", tools: ["read", "write", "needs_work"], max_turns: 5, max_minutes: 5 };
+	await api(server, "POST", "/run", runBody({ profile }));
+	const finished = (await eventsUntilFinished(server, "task-1:0")).at(-1)!;
+	assert.equal(finished.data.end_reason, "completed");
+	const offered = (gateway.requests[0]!.body.tools as { name: string }[]).map((tool) => tool.name);
+	assert.equal(offered.includes("needs_work"), false, `needs_work is not offered: ${offered.join(", ")}`);
+	assert.ok(offered.includes("blocked"), `blocked is offered: ${offered.join(", ")}`);
 	await server.stop();
 	await gateway.close();
 });
@@ -716,6 +757,7 @@ test("rejects bad run requests", async () => {
 	assert.equal((await api(server, "POST", "/run", runBody({ harness_session_id: "../escape" }))).status, 400);
 	assert.equal((await api(server, "POST", "/run", runBody({ grant_key: undefined }))).status, 400);
 	assert.equal((await api(server, "POST", "/run", runBody({ thinking: "extreme" }))).status, 400);
+	assert.equal((await api(server, "POST", "/run", runBody({ needs_work: "yes" }))).status, 400);
 	const noLimit = await api(server, "POST", "/run", runBody({ max_output_tokens: undefined }));
 	assert.equal(noLimit.status, 400);
 	assert.match(JSON.stringify(noLimit.json), /max_output_tokens/);
