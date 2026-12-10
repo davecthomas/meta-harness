@@ -20,6 +20,8 @@ log = logging.getLogger(__name__)
 # The page that lists a person's own GitHub Apps: where the button goes while the App's own page is not known.
 GITHUB_APP = "https://github.com/settings/apps"
 CONFIG = "config:"
+# The GitHub App's permissions page, alone or with the permissions a call asked for (problems.FIX_AT).
+APP = "github_app"
 ENVIRONMENT = "environment:"
 # The console's Users page, where a sysadmin adds a person or raises their role.
 USERS = "/sysadmin/users"
@@ -67,7 +69,7 @@ def button(fix_at: str | None, app: str = "") -> dict[str, str] | None:
         return {"label": "Open the settings", "to": f"/config?kind={fix_at[len(CONFIG) :]}"}
     if fix_at == "users":
         return {"label": "Open Users", "to": USERS}
-    if fix_at == "github_app":
+    if fix_at.startswith(APP):
         return {"label": "Open the GitHub App", "href": app or GITHUB_APP}
     return {"label": "Open the page", "href": fix_at}
 

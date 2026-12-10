@@ -1041,16 +1041,24 @@ def for_health(
                 "signature": "health:high",
             }
         )
+    # One ask for each of Muxxy's own systems, however many lines logged it: the system is the cause
+    # (health/causes.py), and three lines about the event record once made three asks.
+    by_system: dict[str, tuple[outside.System, list[dict]]] = {}
     for problem, system in own:
-        day = int(problem["counts"]["day"])
+        by_system.setdefault(system.id, (system, []))[1].append(problem)
+    for system, about in by_system.values():
+        problem = about[0]
+        day = sum(int(p["counts"]["day"]) for p in about)
         times = "once" if day == 1 else f"{day} times"
         message = str(problem.get("message") or "").strip().rstrip(".")
+        services = sorted({str(p.get("service") or "a service") for p in about})
+        said_by = services[0] if len(services) == 1 else f"{', '.join(services[:-1])} and {services[-1]}"
         out.append(
             {
-                "what": f"The {problem.get('service') or 'a service'} logged a problem with {system.name} {times} "
-                f"in the last day: {message}.",
+                "what": f"The {said_by} logged a problem with {system.name} {times} in the last day: {message}.",
                 "title": f"{system.name}: {_problem_title(problem)}",
-                "signature": f"health:{problem.get('signature')}",
+                # The same name whichever of its lines was seen last, so the ask is one ask all day.
+                "signature": f"health:{min(str(p.get('signature')) for p in about)}",
             }
         )
     if to_fix and slots:

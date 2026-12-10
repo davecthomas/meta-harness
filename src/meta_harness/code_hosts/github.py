@@ -69,6 +69,7 @@ from meta_harness.code_hosts.base import (
     ChecksState,
     PullRequest,
     Release,
+    app_place,
 )
 from meta_harness import environment
 from meta_harness import issue_text
@@ -1318,7 +1319,7 @@ class GitHub:
                     err = AlertsOff(
                         err.said,
                         f'Grant the GitHub App "{grant}" in its settings, then accept it on its installation',
-                        "github_app",
+                        app_place(permissions),
                     )
                 elif err.status == 403 and not RATE_LIMITED.search(said) and not REFUSED_POST.match(said):
                     # Any other refusal of the read itself is the repo's setting or the App's grant. A refused token
@@ -1329,7 +1330,7 @@ class GitHub:
                         err = AlertsOff(said, "Turn those alerts on for the repo", where_on)
                     else:
                         either = f'Grant the GitHub App "{grant}", or turn those alerts on for the repo'
-                        err = AlertsOff(said, either, "github_app")
+                        err = AlertsOff(said, either, app_place(permissions))
                 if isinstance(err, CodeHostSettingError):
                     # A setting: the error says so, and where it is fixed. The other kind and repos are still read.
                     log.warning(
