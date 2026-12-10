@@ -387,10 +387,11 @@ export const adminApi = {
     send<{ signature: string; state: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/dismiss`, { method: "POST", body: JSON.stringify({ for: holdFor, reason }) }, { changes: [{ kinds: ["health", "needs"] }] }),
   undismissProblem: (signature: string) =>
     send<{ signature: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/undismiss`, { method: "POST" }, { changes: [{ kinds: ["health", "needs"] }] }),
-  // Files the problem as an issue, or links it to the open issue that already holds its signature.
+  // Files the problem as an issue, or links it to the open issue that already holds its signature. This settles
+  // the need that asked for it.
   fileProblem: (signature: string) =>
     send<{ signature: string; state: string; ref: string; url: string; linked: boolean }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/file`, { method: "POST" }, { changes: [{ kinds: ["health", "needs"] }] }),
-  // Starts a sysadmin goal on the filed problem's issue.
+  // Starts a sysadmin goal on the filed problem's issue, which settles the need that asked for it.
   fixProblem: (signature: string) =>
     send<{ signature: string; state: string; goal_id: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/fix`, { method: "POST" }, { changes: [{ kinds: ["health", "goal", "needs"] }] }),
   // kind null gives the problem's kind back to the rules.
