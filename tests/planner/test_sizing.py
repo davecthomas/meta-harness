@@ -19,6 +19,7 @@ from meta_harness.planner.service import create_app
 from meta_harness.planner.sizing import size_issue  # as it is, before conftest.py turns it off with no gateway
 from meta_harness.planner.tracker import Issue
 from meta_harness.run_service import provenance
+from meta_harness.trackers import github as github_issues
 
 from .test_planner import OPERATOR, Events, FakeTasks, _label, _no_title, _number, migrated, registry  # noqa: F401
 from .test_planning import WritingTracker
@@ -1185,6 +1186,91 @@ def test_a_split_drafts_complete_parts_links_both_ways_and_closes_the_original_o
     ]
     assert provenance.parse(closed)[-1]["kind"] == "comment"
     assert _shown(client, goal)[ref]["state"] == "closed"
+
+
+async def test_a_split_draft_names_for_each_part_the_earlier_parts_it_waits_for(monkeypatch):
+    monkeypatch.setenv("GATEWAY_URL", "http://gateway")
+    monkeypatch.setenv("GATEWAY_API_KEY", "gw-key")
+
+    def part(title: str, paths: list[str], needs: tuple[int, ...] = (), alone: bool = False) -> dict:
+        return {
+            "title": title,
+            "what": f"Do {title}.",
+            "outcome": f"{title} done.",
+            "paths": paths,
+            "checks": ["make test"],
+            "needs": list(needs),
+            "stands_alone": alone,
+        }
+
+    answer = {
+        "parts": [
+            part("Reads", ["console/src/features/goals"]),
+            # No title: it is dropped, and the part that needs it waits for what it waited for.
+            part("", ["src/meta_harness/x.py"], needs=(1,)),
+            part("Sends", ["src/meta_harness/y.py"], needs=(2,)),
+            part("Docs", ["docs"], alone=True),
+            part("Lists", ["console/src/features/goals/data.test.tsx"]),
+        ]
+    }
+    asked: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(json.loads(request.content))
+        return httpx.Response(200, json={"data": answer, "finish_reason": "complete", "usd_cost": "0.001"})
+
+    drafts, _, _ = await splits.draft(_issue("Everything.", paths=("console", "src")), [], httpx.MockTransport(handler))
+
+    waits = {
+        d["title"]: next((line for line in d["body"].splitlines() if line.startswith("Depends on:")), None)
+        for d in drafts
+    }
+    assert waits == {"Reads": None, "Sends": "Depends on: part 1", "Docs": None, "Lists": "Depends on: part 1"}
+    assert len(asked) == 1
+
+
+def test_a_split_files_each_part_waiting_for_the_earlier_parts_it_needs_and_the_sweep_holds_it(world):
+    client, events, tracker, tasks, sizer = world
+    goal = _goal(client)
+    ref = tracker.add(REPO, _number(), body=f"Everything.\n\nPaths: console, src\n\n{CHECKS}", labels=[goal["label"]])
+    sizer.answers[ref] = {"size": "large", "reasons": [], "missing": [], "split": ["Reads", "Sends", "Docs"]}
+    _sweep(client, goal)
+    create = tracker.create_issue
+
+    async def create_issue(repo, title, text, labels, parent=None):
+        """As GitHub reads an issue it filed: its Depends on: line, paths and checks."""
+        made = await create(repo, title, text, labels, parent)
+        tracker.issues[made.ref] = dataclasses.replace(
+            made, paths=["console"], checks=["make test"], depends_on=github_issues.depends_on(repo, text)
+        )
+        return tracker.issues[made.ref]
+
+    tracker.create_issue = create_issue
+
+    def body(title: str, paths: list[str], after: list[int]) -> str:
+        return splits.compose(f"Do {title}.", f"{title} done.", paths, ["make test"], ref, after)
+
+    parts = [
+        {"title": "Reads", "body": body("Reads", ["console"], [])},
+        {"title": "Sends", "body": body("Sends", ["console/src"], [0])},
+        {"title": "Docs", "body": body("Docs", ["docs"], [])},
+    ]
+    split = client.post(f"/v1/goals/{goal['id']}/issues/split", json={"ref": ref, "issues": parts}, headers=OPERATOR)
+    assert split.status_code == 201, split.text
+    reads, sends, docs = split.json()["created"]
+
+    # Sends names the issue Reads became, in the form GitHub reads; no draft's "part N" reaches the tracker.
+    filed = {issue.ref: issue for issue in tracker.created}
+    assert github_issues.depends_on(REPO, filed[sends].body) == [reads]
+    assert all("part 1" not in issue.body for issue in tracker.created)
+    assert "Depends on" not in filed[reads].body and "Depends on" not in filed[docs].body
+
+    # The tracker reads the line, and the sweep holds Sends until Reads closes.
+    _sweep(client, goal)
+    assert (_task(tasks, sends)["status"], _task(tasks, docs)["status"]) == ("blocked", "queued")
+    tracker.issues[reads] = dataclasses.replace(tracker.issues[reads], state="closed")
+    _sweep(client, goal)
+    assert _task(tasks, sends)["status"] == "queued"
 
 
 def test_a_split_issue_is_never_asked_about_and_counts_done_once_its_parts_are():

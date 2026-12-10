@@ -6,8 +6,9 @@ changes and the commands that prove it done. So the parts are drafted by a model
 (`draft`), the operator edits them, and a split refuses a part that lacks checks or paths (`lacking`).
 
 The tracker shows the split both ways: each part's body says `Split from <original>`, and the original gets a
-comment naming its parts (`announce`). The original then needs nothing from anyone. Once every part is closed,
-the sweep closes it with a comment (`close_done`), and a goal counts it done from then on even where the
+comment naming its parts (`announce`). The parts keep the order drafted: each part's issue has a `Depends on:`
+line naming the earlier parts it waits for (`order`). The original then needs nothing from anyone. Once every part
+is closed, the sweep closes it with a comment (`close_done`), and a goal counts it done from then on even where the
 tracker has no state to move it to (`replaced_done`).
 
 A person may take a split back (undo_split.py). Whether a split issue offers that, and what its card and confirm
@@ -30,6 +31,7 @@ from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import assignees, split_rule
 from meta_harness.issue_text import acceptance_checks, issue_paths
 from meta_harness.run_service.provenance import COMMENT, Provenance
+from meta_harness.scheduler.admission import areas_for, conflicts
 from meta_harness.trackers.base import DONE, Issue, Tracker, TrackerError
 from meta_harness import errors
 from meta_harness import ai, work
@@ -64,8 +66,19 @@ DRAFT_SCHEMA = {
                         "items": {"type": "string"},
                         "description": "Shell commands that pass only when the part is done, such as its tests.",
                     },
+                    "needs": {
+                        "type": "array",
+                        "items": {"type": "integer"},
+                        "description": "The numbers, counting from 1, of the earlier parts that must merge before "
+                        "this part can start. One that adds code this part calls is such a part. Empty for none.",
+                    },
+                    "stands_alone": {
+                        "type": "boolean",
+                        "description": "True only when this part can run before or beside every earlier part. It "
+                        "needs none of their changes, even where it changes the same files.",
+                    },
                 },
-                "required": ["title", "what", "outcome", "paths", "checks"],
+                "required": ["title", "what", "outcome", "paths", "checks", "needs", "stands_alone"],
                 "additionalProperties": False,
             },
         }
@@ -141,12 +154,85 @@ def view(link: dict) -> dict[str, Any]:
     }
 
 
-def compose(what: str, outcome: str, paths: list[str], checks: list[str], original: str) -> str:
-    """A part's body in the sections the planner reads: what to change, the outcome, Paths:, the acceptance
-    checks, and where it came from."""
+# A split's parts keep their order through the Depends on: line every tracker reads (trackers/*.py depends_on).
+DEPENDS = "Depends on:"
+PART = "part"
+# The line and one blank line after it, so taking it out leaves the body's spacing as it was.
+DEPENDS_LINE = re.compile(r"^[ \t]*depends on:[ \t]*(.*)\n?(?:[ \t]*\n)?", re.IGNORECASE | re.MULTILINE)
+PART_ITEM = re.compile(rf"^{PART}\s+(\d+)$", re.IGNORECASE)
+
+
+def compose(
+    what: str, outcome: str, paths: list[str], checks: list[str], original: str, after: list[int] | None = None
+) -> str:
+    """A part's body in the sections the planner reads: what to change, the outcome, Paths:, the earlier parts it
+    waits for (`after`, by place from 0), the acceptance checks, and where it came from. The earlier parts have no
+    issue yet, so the Depends on: line names them as "part N"; `split_issue` writes each as the issue it became."""
     lines = [what.strip(), "", "## Outcome", "", outcome.strip(), "", f"Paths: {', '.join(paths)}", ""]
+    if after:
+        lines += [f"{DEPENDS} {', '.join(f'{PART} {place + 1}' for place in after)}", ""]
     lines += ["## Acceptance checks", "", *[f"- `{c.strip()}`" for c in checks if c.strip()], ""]
     return "\n".join(lines) + f"\nSplit from {short(original)}\n"
+
+
+def order(parts: list[dict[str, Any]], paths: list[list[str]]) -> list[list[int]]:
+    """For each drafted part, the earlier parts it waits for, by place from 0: those the model names, and every
+    earlier part whose paths it shares, so two parts that change the same files run in the order drafted. A part
+    the model says stands alone waits for none. The model counts from 1; a number that is not an earlier part's is
+    dropped. A part whose checks need an earlier part's change cannot pass before that change merges. Paths
+    overlap by the rule admission locks by (`conflicts`)."""
+    areas = [areas_for({"paths": own}) for own in paths]
+    waits: list[list[int]] = []
+    for place, part in enumerate(parts):
+        if part.get("stands_alone") is True:
+            waits.append([])
+            continue
+        named = {n - 1 for n in part.get("needs") or [] if isinstance(n, int) and 1 <= n <= place}
+        shared = {earlier for earlier in range(place) if conflicts(areas[place], areas[earlier])}
+        waits.append(sorted(named | shared))
+    return waits
+
+
+def take_depends(body: str) -> tuple[str, list[str]]:
+    """A part's body without its Depends on: lines, and what those lines name, each as written. The lines are
+    taken out before the writing pass and put back after it, so the pass never rewords a name."""
+    named = [item.strip() for line in DEPENDS_LINE.findall(body) for item in line.split(",") if item.strip()]
+    return DEPENDS_LINE.sub("", body), named
+
+
+def depends_names(named: list[str], created: list[str]) -> list[str]:
+    """What a part's Depends on: line names once its earlier parts exist: "part N" as the issue part N became
+    (`created`, the refs of the parts filed before this one, in order), anything else as the person wrote it. A
+    part number with no issue yet (this part, or a later one) is dropped."""
+    names: list[str] = []
+    for item in named:
+        if match := PART_ITEM.match(item):
+            number = int(match[1])
+            if not 1 <= number <= len(created):
+                continue
+            item = short(created[number - 1])
+        if item not in names:
+            names.append(item)
+    return names
+
+
+def _kept_waits(waits: list[list[int]], kept: list[int]) -> list[list[int]]:
+    """The waits of the parts kept (`kept`, their places among all drafted), by their places among the kept. A
+    part waiting on one dropped for having no title waits on what that one waited on instead."""
+    new = {old: place for place, old in enumerate(kept)}
+
+    def through(old: int) -> set[int]:
+        found: set[int] = set()
+        for earlier in waits[old]:
+            found |= {new[earlier]} if earlier in new else through(earlier)
+        return found
+
+    return [sorted(through(old)) for old in kept]
+
+
+def with_depends(body: str, names: list[str]) -> str:
+    """The body with a Depends on: line naming `names`, or as it is when there are none."""
+    return f"{body.rstrip()}\n\n{DEPENDS} {', '.join(names)}\n" if names else body
 
 
 def with_origin(body: str, original: str) -> str:
@@ -383,13 +469,17 @@ async def draft(
     if result.get("finish_reason") != "complete" or not isinstance(data, dict):
         raise SplitError(f"the model did not finish ({result.get('finish_reason')}). Try Split again")
     drafts = []
-    parts = data.get("parts") or []
-    if len(parts) > (most := split_rule.max_parts()):
+    drafted = data.get("parts") or []
+    if len(drafted) > (most := split_rule.max_parts()):
         raise SplitError(
-            f"the model drafted {len(parts)} parts, more than the {most} one issue may become. Try Split again, "
+            f"the model drafted {len(drafted)} parts, more than the {most} one issue may become. Try Split again, "
             "or raise the planner's Most tasks from one issue setting"
         )
-    parts = [p for p in parts if " ".join(str(p.get("title") or "").split())]
+    paths_of = [[str(p).strip() for p in part.get("paths") or [] if str(p).strip()] or issue.paths for part in drafted]
+    waits = order(drafted, paths_of)
+    kept = [place for place, part in enumerate(drafted) if " ".join(str(part.get("title") or "").split())]
+    parts = [drafted[place] for place in kept]
+    after = _kept_waits(waits, kept)
     # The operator reads the parts before they are filed: each title and each part's own words go through the
     # writing pass here. The lines composed around them (paths, checks, Split from) are fixed and stay exact.
     titles, whats, outcomes = await asyncio.gather(
@@ -397,10 +487,9 @@ async def draft(
         outbound.plain([str(p.get("what") or "") for p in parts], outbound.BODY, outbound.ENGINEER),
         outbound.plain([str(p.get("outcome") or "") for p in parts], outbound.BODY, outbound.ENGINEER),
     )
-    for part, title, what, outcome in zip(parts, titles, whats, outcomes, strict=True):
-        paths = [str(p).strip() for p in part.get("paths") or [] if str(p).strip()] or issue.paths
+    for place, part, title, what, outcome, waits_for in zip(kept, parts, titles, whats, outcomes, after, strict=True):
         checks = [str(c).strip() for c in part.get("checks") or [] if str(c).strip()] or issue.checks
-        text = compose(str(what).strip(), str(outcome).strip(), paths, checks, issue.ref)
+        text = compose(str(what).strip(), str(outcome).strip(), paths_of[place], checks, issue.ref, waits_for)
         drafts.append({"title": str(title).strip(), "body": text})
     if not drafts:
         raise SplitError("the model drafted no parts. Try Split again, or run the issue as one")
