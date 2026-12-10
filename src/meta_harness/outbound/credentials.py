@@ -54,9 +54,10 @@ SHAPES: tuple[tuple[str, str], ...] = (
 _COMPILED = tuple((name, re.compile(pattern)) for name, pattern in SHAPES)
 # An environment variable that holds a secret, by its name's ending.
 SECRET_NAME = re.compile(r"(?:KEYS?|TOKENS?|SECRETS?|PASSWORD|PASSWD)$", re.IGNORECASE)
-# One that holds several, such as MH_SERVICE_KEYS: `label:key` pairs in a list. Each part is a secret by itself.
+# One that holds several, such as MH_SERVICE_KEYS: `label:key` pairs in a list. Each entry's value is a secret by itself.
 SEVERAL = re.compile(r"(?:KEYS|TOKENS|SECRETS)$", re.IGNORECASE)
-PARTS = re.compile(r"[\s,;:=\"'\[\]{}]+")
+ENTRIES = re.compile(r"[\s,;]+")
+WRAPPING = "\"'[]{}"
 URL_PASSWORD = re.compile(r"://[^\s/:@]+:([^\s/@]+)@")
 # The shortest value redacted by value: a shorter one is a word that ordinary text may hold.
 MIN_OWN_CHARS = 12
@@ -83,6 +84,12 @@ def enabled() -> bool:
     return _last is not False
 
 
+def _entry_value(entry: str) -> str:
+    """The secret in one list entry: the text after the first `:` of `label:value`, else the entry. The
+    label is a name, not a secret."""
+    return entry.strip(WRAPPING).partition(":")[2].strip(WRAPPING) if ":" in entry else entry.strip(WRAPPING)
+
+
 def own_values() -> list[str]:
     """The secret values this process holds, longest first: each environment variable named as a secret, and
     the password in each one that is a URL. A path to a file is not a secret, and neither is a short value."""
@@ -92,7 +99,7 @@ def own_values() -> list[str]:
         if SECRET_NAME.search(name) and not value.startswith(("/", "~", ".")):
             found.add(value.strip())
             if SEVERAL.search(name):
-                found.update(PARTS.split(value))
+                found.update(_entry_value(entry) for entry in ENTRIES.split(value))
     return sorted((value for value in found if len(value) >= MIN_OWN_CHARS), key=len, reverse=True)
 
 
