@@ -499,7 +499,11 @@ def decide(facts: Facts) -> Decision:
             ask="",
             kind=SET_ASIDE,
             # The situation it stopped in, which its stop is logged with (stops.py).
-            facts={**decision.facts, "cause": decision.situation},
+            facts={
+                **decision.facts,
+                "cause": decision.situation,
+                **({"findings_open": facts.findings_open} if facts.findings_open > 0 else {}),
+            },
         )
     return replace(decision, moves=offered, saw=moves.account(facts))
 
