@@ -247,6 +247,28 @@ def test_a_record_that_carries_an_exception_says_where_it_was_raised_the_innermo
     assert len(frames) <= problems.FRAMES and all(len(frame) <= problems.FRAME_CHARS for frame in frames)
 
 
+def _wraps() -> None:
+    try:
+        _fails()
+    except ValueError as err:
+        raise RuntimeError("the plan could not be read") from err
+
+
+def test_an_exception_raised_from_another_is_followed_to_where_the_first_was_raised():
+    sent: list[dict] = []
+    reporter = problems.Reporter("planner", lambda kind, payload, **fields: sent.append(payload))
+    try:
+        _wraps()
+    except RuntimeError as err:
+        # Logged as a value, as `log.error("...: %s", err)` does.
+        record = logging.LogRecord("meta_harness.planner", logging.ERROR, "/srv/x.py", 1, "it failed: %s", (err,), None)
+
+    reporter.emit(record)
+
+    names = [frame.rsplit(" in ", 1)[1] for frame in sent[0]["frames"]]
+    assert names[-3:] == ["_wraps", "_wraps", "_fails"], "the wrapper's raise, its call, then the first raise"
+
+
 def test_a_frame_names_muxxys_files_from_src_and_a_librarys_from_its_package():
     assert problems._file("/srv/mh/src/meta_harness/planner/store.py") == "src/meta_harness/planner/store.py"
     assert problems._file("/srv/venv/lib/python3.12/site-packages/httpx/_client.py") == "httpx/_client.py"

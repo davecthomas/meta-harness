@@ -2857,7 +2857,7 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   An issue says only what is known. The line that logs a failure only reports it, so version 6 of
   `service_problem` adds `frames`: where the exception the record carried was raised, as `file:line in function`,
   the innermost last and at most 8 (`problems.frames`), kept on the row from the newest report that carried one
-  (`health_problem.frames`). For such a record the model is given the frames and the code around the innermost
+  (`health_problem.frames`). An exception raised from another is followed to where the first was raised. For such a record the model is given the frames and the code around the innermost
   one in Muxxy's code (`health-issue-exception-input`), and writes the fix from them. For a record with no
   exception nothing shown says why, so the model is asked for a title, the problem and the tests alone
   (`health-issue-no-exception`), and code writes the Fix section (`filing.find_why`): find why it happens,

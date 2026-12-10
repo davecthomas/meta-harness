@@ -147,12 +147,14 @@ def _file(path: str) -> str:
 def frames(record: logging.LogRecord) -> list[str]:
     """Where the exception a record carries was raised, as `file:line in function`, the innermost frame last and
     at most FRAMES of them. Empty for a record that carries none. The line that logs a failure only reports it:
-    these say where it began, which a filed issue names a cause from (health/filing.py)."""
-    found = _carried(record)
-    if found is None or found.__traceback__ is None:
-        return []
-    walked = traceback.extract_tb(found.__traceback__)[-FRAMES:]
-    return [f"{_file(frame.filename)}:{frame.lineno} in {frame.name}"[:FRAME_CHARS] for frame in walked]
+    these say where it began, which a filed issue names a cause from (health/filing.py). An exception raised
+    from another is followed to that one, so the last frame is where the first of them was raised."""
+    found, walked, met = _carried(record), [], set()
+    while found is not None and id(found) not in met:
+        met.add(id(found))
+        walked += traceback.extract_tb(found.__traceback__)
+        found = found.__cause__ or (None if found.__suppress_context__ else found.__context__)
+    return [f"{_file(frame.filename)}:{frame.lineno} in {frame.name}"[:FRAME_CHARS] for frame in walked[-FRAMES:]]
 
 
 def own_frame(raised: list[str]) -> tuple[str, int] | None:
