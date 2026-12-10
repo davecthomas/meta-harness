@@ -2,7 +2,7 @@ import { OpenHealthButton } from "../admin/OpenHealthButton";
 import { CostUser, whose } from "../admin/CostUser";
 import { adminApi } from "../admin/api";
 import { useData } from "../../data";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Alert, Anchor, Button, Center, Group, Loader, MultiSelect, NativeSelect, Paper, SegmentedControl, SimpleGrid, Stack, Table, Text, TextInput } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
@@ -13,13 +13,11 @@ import { DataTable, Empty, ErrorAlert, FoldSection, PageHeader, when, usePageTit
 import { GoalCosts } from "./GoalCosts";
 import { useOutside } from "../../components/Outside";
 import { SideScroll } from "../../components/SideScroll";
-import { errorText } from "../../components/ReadFailed";
 import { Said } from "../../components/Said";
 import { KeyNumbers } from "./KeyNumbers";
 import { RecordsStart } from "./RecordsStart";
 import { CostChart, seriesColor, usd } from "./CostChart";
 import { StatGrid, StatTile } from "../../components/StatTile";
-import { notMoved } from "../../client";
 
 // Performance: what Muxxy costs over time, where the money goes, and where it is heading. An admin
 // sees every cost source; anyone else, the model cost of their own work, and the page says which it is showing.
@@ -165,7 +163,6 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
   // The last 7 days unless the URL names another range: the week is what an owner looks at first.
   const range = params.get("range") ?? DEFAULT_RANGE;
   const asked = params.get("bucket") ?? "day";
-  const [own, setOwn] = useState(false);
   // The picked users, from the URL's comma-separated list; none is all users.
   const users = byUser ? (params.get("user") ?? "").split(",").filter(Boolean) : [];
   const user = users.join(",");
@@ -198,8 +195,9 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
   // Below the sm breakpoint (48em) the filters fold behind a button that says how many are set.
   const phone = useMediaQuery("(max-width: 47.99em)") ?? false;
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [costs, setCosts] = useState<Costs | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const source = SOURCE_OF[category];
+  const { data: costs, error } = useData(api.costs({ ...span, bucket, group_by: breakdown.group_by, ...filters, ...(source ? { source } : {}), ...(user ? { operator: user } : {}) }));
+  const own = costs?.scope === "own";
   // An outside system that is down now: the page says so, since its numbers take in the time it was down.
   const down = useOutside();
 
@@ -211,21 +209,6 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
     }
     setParams(next, { replace: true });
   };
-
-  const source = SOURCE_OF[category];
-  const request = JSON.stringify({ ...span, bucket, group_by: breakdown.group_by, filters, source, user });
-  useEffect(() => {
-    let live = true;
-    notMoved(api.costs({ ...span, bucket, group_by: breakdown.group_by, ...filters, ...(source ? { source } : {}), ...(user ? { operator: user } : {}) })).then(
-      (found) => live && (setCosts(found), setError(null), setOwn(found.scope === "own")),
-      (err) => live && setError(errorText(err)),
-    );
-    return () => {
-      live = false;
-    };
-    // The request is its parameters: request is all of them.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [request]);
 
   // A filter with a value always shows, so it can be cleared; one with a single choice has nothing to pick.
   const shown = costs ? offered.filter((f) => filters[f.name] || (costs.choices[f.name]?.length ?? 0) > 1) : [];

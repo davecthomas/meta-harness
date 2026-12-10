@@ -1,13 +1,12 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Card, Group, SimpleGrid, Text, Tooltip } from "@mantine/core";
 import { api } from "../../api";
 import { ErrorAlert } from "../../components/ui";
-import { errorText } from "../../components/ReadFailed";
 import { usd } from "../../money";
-import type { Both, Performance } from "./api";
+import type { Both } from "./api";
 import { BoardChart, RankCard } from "./Leaderboard";
 import { MetricDialog, type ChartedFigure } from "./MetricChart";
-import { notMoved } from "../../client";
+import { useData } from "../../data";
 
 // The Performance page's key numbers, large: what a task, a pull request and a goal cost, and the dollar-hours a
 // successfully completed task takes, each as an average and a median, for the tasks whose last run finished in
@@ -71,12 +70,7 @@ function pressable(onOpen: () => void, label: string) {
 
 // from, to: the days in view, the page's own time filter.
 export function KeyNumbers({ from, to }: { from: string; to: string }) {
-  const [found, setFound] = useState<Performance | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    setError(null);
-    notMoved(api.performance({ from, to })).then(setFound, (err) => setError(errorText(err)));
-  }, [from, to]);
+  const { data: found, error } = useData(api.performance({ from, to }));
   const money = (value: number | null) => (value === null ? "none" : usd(value));
   const tries = (value: number | null) => (value === null ? "none" : value.toFixed(value % 1 ? 1 : 0));
   const first = found?.first_try_green;
