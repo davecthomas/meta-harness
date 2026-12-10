@@ -1,29 +1,24 @@
 import { trackersApi, type IssueSource, type Trackers } from "./api";
-import { notMoved } from "../../client";
+import { readNow, shown } from "../../data";
 
 // An issue's ref names its tracker by its first part: github:owner/repo#12, jira:PROJ-12. These say what a ref
 // reads as and where its issue is, for any tracker, from what GET /v1/trackers says of each.
 
 let known: Trackers | null = null;
-let loading: Promise<Trackers | null> | null = null;
 
 // The supported trackers, read once and kept. Null when they could not be read: links to another tracker's
 // issues are then left out, and GitHub's still work.
-export function loadTrackers(): Promise<Trackers | null> {
-  loading ??= notMoved(trackersApi.trackers()).then(
-    (found) => (known = found),
-    () => {
-      loading = null;
-      return null;
-    },
-  );
-  return loading;
+export async function loadTrackers(): Promise<Trackers | null> {
+  if (known) return known;
+  const described = trackersApi.trackers();
+  await readNow(described);
+  known = shown(described);
+  return known;
 }
 
 // Sets what loadTrackers found: for tests, and after the configuration is saved.
 export function setTrackers(found: Trackers | null) {
   known = found;
-  loading = found ? Promise.resolve(found) : null;
 }
 
 export function trackerOf(ref: string): string {

@@ -4,10 +4,13 @@ import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import type { PullRequestCell, PullRequests } from "../../api";
 import { theme } from "../../theme";
-import { WORK_CHANGED } from "../goals/goalSync";
+import { changed, forget } from "../../data";
 import { Activity } from "./Activity";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  forget();
+});
 
 const pr = (task: string, repo: string, state: PullRequestCell["state"], run: string | null = null): PullRequestCell => ({
   task_id: task, latest_run_id: run, title: `Task ${task}`, repo, pr_url: `https://github.com/${repo}/pull/${task.slice(2)}`,
@@ -110,14 +113,14 @@ test("a failed read keeps what was found and says what to do, until a read succe
   await screen.findByTestId("repo-activity-o/web");
 
   failing = true;
-  act(() => void window.dispatchEvent(new CustomEvent(WORK_CHANGED)));
+  await act(async () => void (await changed({ kinds: ["task"] })));
   expect((await screen.findByTestId("read-failed")).textContent).toBe(
     "Could not read the pull requests: the planner refused. Reload the page to try again.",
   );
   expect(screen.getByTestId("repo-activity-o/web")).toBeTruthy();
 
   failing = false;
-  act(() => void window.dispatchEvent(new CustomEvent(WORK_CHANGED)));
+  await act(async () => void (await changed({ kinds: ["task"] })));
   await vi.waitFor(() => expect(screen.queryByTestId("read-failed")).toBeNull());
 });
 
@@ -127,4 +130,14 @@ test("an answer with no repos, from a planner not yet updated, is a failed read 
     "Could not read the pull requests: Muxxy is being updated. Reload the page to try again.",
   );
   expect(screen.queryByTestId("no-repo-activity")).toBeNull();
+});
+
+test("a task event shows a new pull request in the list without a reload", async () => {
+  let answer: PullRequests = FOUND;
+  show(() => json(answer));
+  expect((await screen.findByTestId("repo-activity-o/web")).querySelectorAll("[data-testid^=cell-]")).toHaveLength(2);
+
+  answer = { ...FOUND, prs: [...FOUND.prs, pr("t-5", "o/web", "in_review")], repos: [repo("o/web", 3), repo("o/api", 8, 6)] };
+  await act(async () => void (await changed({ kinds: ["task"], task: "t-5" })));
+  await vi.waitFor(() => expect(screen.getByTestId("cell-t-5").getAttribute("data-state")).toBe("in_review"));
 });
