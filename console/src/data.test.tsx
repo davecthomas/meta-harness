@@ -546,7 +546,6 @@ const NOT_MOVED = [
   "features/overview/GettingStarted.tsx",
   "features/overview/Overview.tsx",
   "features/overview/WorkReport.tsx",
-  "features/plan/PlanPage.tsx",
   "features/settings/RepoSettings.tsx",
   "features/settings/SettingsPage.tsx",
   "features/settings/TrackerDefaults.tsx",
@@ -597,7 +596,6 @@ const SENDS_NOT_MOVED = [
   "features/goals/UndoSplit.tsx",
   "features/goals/Unstick.tsx",
   "features/overview/WorkReport.tsx",
-  "features/plan/PlanPage.tsx",
   "features/settings/SettingsPage.tsx",
   "features/setup/Setup.tsx",
   "features/tasks/Attempts.tsx",
@@ -647,7 +645,6 @@ const OLD_SIGNALS = [
   "features/goals/tabs/WorkTab.tsx",
   "features/overview/Overview.tsx",
   "features/overview/WorkReport.tsx",
-  "features/plan/PlanPage.tsx",
   "features/tasks/TaskPage.tsx",
   "features/tasks/TasksPage.tsx",
 ];
