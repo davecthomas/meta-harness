@@ -12,7 +12,7 @@ import { BaseBadge } from "./RepoMarker";
 import { useReposHealth } from "./health";
 import { useRepoTabs } from "./tabs";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
-import { changed, useData } from "../../data";
+import { useData } from "../../data";
 
 // Everything about the repos Muxxy works in, in one place: how each one's own checks and deploy stand (Health),
 // the pull requests Muxxy opened in each (Activity), and the settings Muxxy keeps for it (Settings). Goals stay
@@ -179,7 +179,7 @@ function Settings() {
   const summary = data?.kinds.find((k) => k.kind === "repos") ?? null;
   if (error && !data) return <ErrorAlert error={`${error}. Reload the page to try again.`} />;
   if (!summary) return <Center h={200}><Loader /></Center>;
-  return <KindPanel summary={summary} onSaved={() => void changed({ kinds: ["config"] })} maxSandboxes={null} />;
+  return <KindPanel summary={summary} maxSandboxes={null} />;
 }
 
 export function ReposPage() {
