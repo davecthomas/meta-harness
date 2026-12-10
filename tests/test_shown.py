@@ -176,7 +176,6 @@ WORKFLOW_STATE_READERS = {
     "console/src/features/tasks/TaskPage.tsx",
     # The reviews a live workflow is running now.
     "console/src/features/tasks/reviewing.tsx",
-    "console/src/components/Inbox.tsx",
     # A live workflow waiting for an operator to pick an attempt.
     "src/meta_harness/planner/service.py",
     # A live workflow held for budget.
