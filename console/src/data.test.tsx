@@ -591,7 +591,6 @@ const SENDS_NOT_MOVED = [
   "features/goals/NotReady.tsx",
   "features/goals/PlannerUpdates.tsx",
   "features/goals/RemoveIssue.tsx",
-  "features/goals/SetAside.tsx",
   "features/goals/sizing.tsx",
   "features/goals/SpecDraft.tsx",
   "features/goals/UndoSplit.tsx",

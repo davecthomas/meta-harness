@@ -1,6 +1,6 @@
 import { IssueLink } from "../../components/ui";
 import { useEffect, useMemo, useState } from "react";
-import { Alert, Anchor, Button, Group, Paper, Stack, Text, UnstyledButton } from "@mantine/core";
+import { Anchor, Group, Paper, Stack, Text, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronRight } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { api, refLabel, type IssueProgress } from "../../api";
@@ -11,7 +11,7 @@ import type { LeftOut } from "./api";
 import { goalChanged, useGoalChanged } from "./goalSync";
 import { NeedButton } from "./needActions";
 import { notMoved } from "../../client";
-import { notMovedSend } from "../../action";
+import { SetAsideButton } from "./SetAsideButton";
 
 // A planner's reason as a sentence of its own.
 const sentence = (text: string): string => {
@@ -19,47 +19,34 @@ const sentence = (text: string): string => {
   return /[.!?]$/.test(said) ? said : `${said}.`;
 };
 
+// Why an issue was set aside: the hold's sentence as the planner serves it, naming the button beside it; the
+// recorded reason otherwise.
+export function SetAsideWhy({ issue }: { issue: IssueProgress }) {
+  return <Text size="sm" component="div">{issue.held_said ? <Said served={issue.held_said} raw={issue.set_aside!} inline /> : sentence(issue.set_aside!)}</Text>;
+}
+
 function Item({ goalId, issue, onChanged }: { goalId: string; issue: IssueProgress; onChanged: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const name = issue.title || refLabel(issue.ref);
-  const retry = async () => {
-    await notMovedSend(api.retrySetAside(goalId, issue.ref));
-    void reloadNeeds();
-    goalChanged(goalId);
-    onChanged();
-  };
-  async function press() {
-    setBusy(true);
-    setError(null);
-    try {
-      await retry();
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-  // What the button does, named by the planner from why the issue was set aside (planner/actions.py).
-  const label = issue.set_aside_button || "Run it";
-  // flexShrink 0: the row's text wraps and the button keeps its whole label.
-  const button = { size: "xs", variant: "default", "aria-label": `${label}: ${name}`, style: { flexShrink: 0 } } as const;
   return (
-    <div>
-      <Group justify="space-between" wrap="nowrap" align="flex-start">
-        <div style={{ minWidth: 0 }}>
-          <Text size="sm" fw={500}>
-            {issue.task_id ? <Anchor component={Link} to={`/tasks/${issue.task_id}`} size="sm">{name}</Anchor> : name}{" "}
-            <IssueLink issueRef={issue.ref} mono />
-          </Text>
-          {/* The hold's sentence as the planner serves it, naming the button beside it; the recorded reason otherwise. */}
-          <Text size="sm" component="div">{issue.held_said ? <Said served={issue.held_said} raw={issue.set_aside!} inline /> : sentence(issue.set_aside!)}</Text>
-        </div>
-        {/* The row says why it was set aside, so the press does the whole job and asks nothing more. */}
-        {issue.set_aside_retry && <Button {...button} loading={busy} onClick={() => void press()}>{label}</Button>}
-      </Group>
-      {error && <Alert color="red" variant="light" mt="xs">{error}</Alert>}
-    </div>
+    <Group justify="space-between" wrap="nowrap" align="flex-start">
+      <div style={{ minWidth: 0 }}>
+        <Text size="sm" fw={500}>
+          {issue.task_id ? <Anchor component={Link} to={`/tasks/${issue.task_id}`} size="sm">{name}</Anchor> : name}{" "}
+          <IssueLink issueRef={issue.ref} mono />
+        </Text>
+        <SetAsideWhy issue={issue} />
+      </div>
+      {/* The row says why it was set aside, so the press does the whole job and asks nothing more. */}
+      <SetAsideButton
+        goalId={goalId}
+        issue={issue}
+        onDone={() => {
+          void reloadNeeds();
+          goalChanged(goalId);
+          onChanged();
+        }}
+      />
+    </Group>
   );
 }
 
