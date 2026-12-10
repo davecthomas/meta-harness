@@ -9,7 +9,7 @@ import { SizingDoubts, gapText } from "./sizing";
 import { close, index, keyOf, keysIn, linksIn, match } from "./findIssues";
 import { PAUSE_MS, finder, readKeys, useDescriptions, useOpenIssues, type FoundIssue, type FoundKey } from "./issueFinder";
 import { holderLabel, holderName, isSystemHolder } from "./holder";
-import { notMoved } from "../../client";
+import { useData } from "../../data";
 
 const PAGE = 50;
 // How many issues the field suggests at once. The table has the rest.
@@ -54,7 +54,12 @@ export function IssuesPicker(props: {
   // Which issues to browse: the goal's tracker and what it told it. The default tracker's when left out.
   source?: IssueSource;
 }) {
-  const [available, setAvailable] = useState<string[]>([]);
+  // The repos the picker looks in: the ones given, or every registered one.
+  const registered = useData(props.opened && !props.repos.length ? api.repos() : null);
+  const registeredNames = useMemo(() => registered.data?.map((x) => x.name), [registered.data]);
+  const reposKey = props.repos.join(",");
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const available = useMemo(() => (props.repos.length ? props.repos : registeredNames ?? []), [reposKey, registeredNames]);
   const [text, setText] = useState("");
   // Issues read by key, which the kept list may not have yet, and why a typed or pasted key gave none.
   const [byKey, setByKey] = useState<Record<string, FoundIssue>>({});
@@ -64,22 +69,17 @@ export function IssuesPicker(props: {
   const [page, setPage] = useState(0);
   const [picked, setPicked] = useState<Set<string>>(new Set(props.chosen ?? []));
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [failedAction, setError] = useState<string | null>(null);
+  const error = failedAction ?? registered.error;
   // The goal's own issues as the planner sized them, by ref: a row it marks offers Fix with AI.
-  const [sized, setSized] = useState<Record<string, IssueProgress>>({});
-
-  useEffect(() => {
-    if (!props.opened || !props.goalId) return;
-    let stale = false;
-    // The marks only add to the list: when they cannot be read, the picker works as before without them.
-    notMoved(api.goalIssuesChecked(props.goalId)).then((r) => r.issues).then(
-      (found) => !stale && setSized(Object.fromEntries(found.map((i) => [i.ref, i]))),
-      () => !stale && setSized({}),
-    );
-    return () => {
-      stale = true;
-    };
-  }, [props.opened, props.goalId]);
+  // The marks only add to the list: when they cannot be read, the picker works as before without them.
+  const sizedRead = useData(props.opened && props.goalId ? api.goalIssuesChecked(props.goalId) : null).data;
+  const [fixed, setFixed] = useState<Record<string, IssueProgress>>({});
+  useEffect(() => setFixed({}), [sizedRead]);
+  const sized = useMemo<Record<string, IssueProgress>>(
+    () => ({ ...Object.fromEntries((sizedRead?.issues ?? []).map((i) => [i.ref, i])), ...fixed }),
+    [sizedRead, fixed],
+  );
 
   // The picker starts again each time it opens, and only then. A goal's page rebuilds its lists on each refresh,
   // and starting again on those would wipe what the person typed and picked every few seconds.
@@ -90,13 +90,6 @@ export function IssuesPicker(props: {
     setRefused([]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.opened]);
-  const reposKey = props.repos.join(",");
-  useEffect(() => {
-    if (!props.opened) return;
-    if (props.repos.length) setAvailable(props.repos);
-    else notMoved(api.repos()).then((r) => setAvailable(r.map((x) => x.name)), (err) => setError(errorText(err)));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.opened, reposKey]);
 
   // Set while the field is being left: Mantine then clears its text, which would change the table's rows
   // under a click on one of them.
@@ -406,7 +399,7 @@ export function IssuesPicker(props: {
                     <MarkedRow
                       goalId={props.goalId}
                       issue={sized[row.ref]}
-                      onFixed={(sizing) => sizing && setSized((all) => ({ ...all, [row.ref]: withSizing(all[row.ref], sizing) }))}
+                      onFixed={(sizing) => sizing && setFixed((all) => ({ ...all, [row.ref]: withSizing(sized[row.ref], sizing) }))}
                     />
                   )}
                 </Table.Td>
