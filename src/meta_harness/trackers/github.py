@@ -16,6 +16,8 @@ from meta_harness.code_hosts import CodeHostSettingError, app_failed
 from meta_harness.issue_text import acceptance_checks, issue_paths
 from collections.abc import Callable, Sequence
 
+from meta_harness.github_user import GitHubUserError
+from meta_harness.trackers.spacing import Spacer
 from meta_harness.trackers.base import (
     CLOSED_DONE,
     CLOSED_WONT_DO,
@@ -50,6 +52,8 @@ REPO = re.compile(r"^[\w.-]+/[\w.-]+$")
 # The setting an issue to plan a goal from is listed under, as Jira lists its epics, and the most offered.
 PARENT = "parent"
 PARENT_CHOICES = 300
+# GitHub returns at most 1000 results for a search: ten pages of 100.
+SEARCH_PAGES = 10
 # A GitHub login: letters, digits and single hyphens, up to 39 characters.
 LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 
@@ -117,8 +121,15 @@ class GitHubTracker:
     # A pull request's `Closes` line links it to its issue and closes the issue on merge: nothing to tell.
     writes_progress = False
 
-    def __init__(self, apps: GitHubApps | None = None, label: Callable[[], str] = configured_label) -> None:
+    def __init__(
+        self,
+        apps: GitHubApps | None = None,
+        label: Callable[[], str] = configured_label,
+        spacer: Spacer | None = None,
+    ) -> None:
         self.apps = apps or GitHubApps()
+        # Shared by a turn's searches: the label watch hands the turn's spacer in.
+        self.spacer = spacer or Spacer()
         self.label = label
         self.marked = Marked()
 
@@ -143,8 +154,53 @@ class GitHubTracker:
             raise TrackerError(str(err), retryable=err.retryable, status=err.status) from err
 
     async def list_labeled(self, label: str, repos: Sequence[str]) -> list[Issue]:
-        """Not built for GitHub yet: the label watch cannot read a goal's label here (docs/specs/watch-a-label.md)."""
-        raise TrackerError("the label watch cannot read GitHub yet", retryable=False)
+        """The open issues with the label. With a limit of repos, one list call for each repo. With none, one
+        search for each account of the repos the work's owner can push to, keeping only issues in those repos:
+        an issue in a repo the owner cannot push to never reaches the goal. Searches are spaced by the turn's
+        spacer; list calls are not."""
+        if repos:
+            return [issue for repo in repos for issue in await self.list_open(repo, label)]
+        from meta_harness import work
+        from meta_harness.planner import reach
+
+        who = work.current().acts_as
+        if not who:
+            raise TrackerError("the label watch has no GitHub account to search as", retryable=False)
+        try:
+            offered = await reach.offered(who)
+        except GitHubUserError as err:
+            raise TrackerError(f"the repos {who} can push to could not be read: {err}", retryable=True) from err
+        pushable = {
+            str(r["name"]).lower(): str(r["name"]) for r in offered.get("repos") or [] if r.get("access") == "write"
+        }
+        accounts: dict[str, str] = {}
+        for name in pushable.values():
+            accounts.setdefault(name.split("/")[0].lower(), name)
+        found: list[Issue] = []
+        for repo in accounts.values():
+            account = repo.split("/")[0]
+            for item in await self._search(
+                repo, f'is:issue is:open user:{account} label:"{label.replace(chr(34), "")}"'
+            ):
+                name = item["repository_url"].removeprefix("https://api.github.com/repos/")
+                if name.lower() in pushable and "pull_request" not in item:
+                    found.append(_issue(pushable[name.lower()], item))
+        return found
+
+    async def _search(self, repo: str, query: str) -> list[dict]:
+        """Every result of one issue search, a page at a time. `repo` is one the search may be made through.
+        Each page starts through the spacer, since each counts as a search."""
+        items: list[dict] = []
+        for page in range(1, SEARCH_PAGES + 1):
+            await self.spacer.wait()
+            answer = await self._call(
+                repo, READ_ISSUES, "GET", "/search/issues", params={"q": query, "per_page": 100, "page": page}
+            )
+            batch = answer.get("items") or []
+            items += batch
+            if len(batch) < 100:
+                break
+        return items
 
     async def list_open(self, repo: str, label: str | None) -> list[Issue]:
         issues: list[Issue] = []
