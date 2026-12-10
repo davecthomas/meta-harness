@@ -2909,9 +2909,18 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   each day's own figure at that day's column. The Hourly button is on for AI over 7 days at most.
 - **Kept until the next harvest:** only a harvest writes the cost store, so `GET /v1/costs` and `GET /v1/costs/goals`
   keep each answer, by what was asked and whose costs it shows, until the next harvest or a recorded VM size
-  (`Kept` in `costs/api.py`). The tasks' labels, outcomes and titles (`planner/cost_facts.py`) take seconds to
+  (`kept.Answers`, `kept.py`). The tasks' labels, outcomes and titles (`planner/cost_facts.py`) take seconds to
   gather from the Task API and the event service, so each harvest gathers them once. A request reads that copy,
   and gathers them itself only when no harvest has yet. An answer built while they could not be read is not kept.
+- **Kept answers (`kept.py`):** one module keeps what a route is slow to build. An answer is kept by what was asked
+  and who may see it, so an answer kept for an admin is never served to a user, nor one user's to another. When
+  several ask at once it is built once, and an error is never kept. An answer names the kinds of change that drop
+  it (`CHANGES` in `events/types.py`). The planner's `kept answers` pass (`passes.every`) follows the event stream
+  with `clients.events` every 2 seconds and drops what each event's kinds name. While the stream cannot be read it
+  drops everything, and an answer that names an event's kind is not served until the stream is read again. The
+  goal list's costs (`planner/goal_costs.py`) are kept until a run ends (`spend`), and a repo's checks on its
+  default branch (`head_checks` in `planner/service.py`) until a check runs on the repo (`repo`) or for 10 minutes
+  (30 seconds while one still runs). The cost routes name no event kind: a harvest drops them.
 - **Cost pages:** Performance shows the AI cost of the work: every user's to an admin, and their own work's to
   anyone else. The sysadmin's Costs page (`console/src/features/admin/CostsPage.tsx`) shows what Muxxy costs in all,
   every user's AI cost and the cloud bill, picked as All, AI or Cloud. It opens on AI, and the URL keeps a pick of All

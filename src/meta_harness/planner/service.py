@@ -41,7 +41,6 @@ import dataclasses
 import functools
 import logging
 import json
-import time
 from contextlib import asynccontextmanager
 from collections.abc import Callable
 from dataclasses import asdict
@@ -54,7 +53,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
 
 from meta_harness import inbound
-from meta_harness import passes
+from meta_harness import clients, kept, passes
 from meta_harness import said
 from meta_harness import fallback, outbound
 from meta_harness import charter, prompts
@@ -1025,6 +1024,8 @@ def create_app(
                 )
             if costs_api.harvest_seconds() > 0:
                 started.append(passes.every("cost harvest", costs_api.harvest_seconds(), app.state.harvest_costs))
+            stream = clients.events("planner")
+            started.append(passes.every("kept answers", kept.EVERY_SECONDS, lambda: kept.follow(stream)))
             started.append(passes.once("the VM's size", asyncio.to_thread(costs_api.record_size, events)))
             if supervise_seconds > 0:
                 started.append(passes.every("supervisor", supervise_seconds, supervise_turn))
@@ -1516,30 +1517,36 @@ def create_app(
         files = await code_hosts.of().pull_request_files(repo, number)
         return {"repo": repo, "number": number, "head_sha": pull.head_sha, "state": pull.state, "files": files}
 
-    # How long each of a repo's checks took on its default branch's newest commit, kept a while: what a wait for
-    # checks usually lasts, read once for every task that asks.
-    # Each repo's checks on that commit, and the commit, kept the same while: the Repos page reads its last deploy
-    # from them.
-    usual_checks: dict[str, tuple[float, dict[str, int], list[dict], dict[str, str]]] = {}
+    # How long each of a repo's checks took on its default branch's newest commit, kept (kept.py): what a wait for
+    # checks usually lasts, read once for every task that asks. Each repo's checks on that commit, and the commit,
+    # are kept the same while: the Repos page reads its last deploy from them. A check that ran on the repo
+    # drops them, and a running check shortens how long they stand.
+    checks = kept.Answers()
 
     async def head_checks(repo: str) -> tuple[dict[str, int], list[dict], dict[str, str]]:
-        kept = usual_checks.get(repo)
-        if kept and time.monotonic() - kept[0] < checks_kept_for(kept[2]):
-            return kept[1], kept[2], kept[3]
-        try:
+        async def read() -> tuple[tuple[dict[str, int], list[dict], dict[str, str]], bool]:
             found = await code_hosts.of().check_details(repo, "HEAD")
+            # The commit only names the last deploy: the checks stand without it.
+            try:
+                commit = await code_hosts.of().head_commit(repo)
+            except Exception as err:  # noqa: BLE001 - the deploy is shown by its log, with no title
+                log.warning("could not read %s's newest commit: %s", repo, err, extra={"problem": "outside"})
+                commit = {}
+            usual = {check["name"]: check["seconds"] for check in found if check["seconds"] is not None}
+            return (usual, found, commit), True
+
+        seen = work.current()
+        try:
+            return await checks.answer_async(
+                (repo,),
+                f"{kept.audience(seen.is_admin, seen.for_user or '')}:{seen.acts_as}",
+                read,
+                kinds=("repo",),
+                seconds=lambda value: checks_kept_for(value[1]),
+            )
         except code_hosts.CodeHostError as err:
             log.warning("could not read %s's checks on its default branch: %s", repo, err, extra={"problem": "outside"})
-            return (kept[1], kept[2], kept[3]) if kept else ({}, [], {})
-        # The commit only names the last deploy: the checks stand without it.
-        try:
-            commit = await code_hosts.of().head_commit(repo)
-        except Exception as err:  # noqa: BLE001 - the deploy is shown by its log, with no title
-            log.warning("could not read %s's newest commit: %s", repo, err, extra={"problem": "outside"})
-            commit = {}
-        usual = {check["name"]: check["seconds"] for check in found if check["seconds"] is not None}
-        usual_checks[repo] = (time.monotonic(), usual, found, commit)
-        return usual, found, commit
+            return {}, [], {}
 
     async def usual_seconds(repo: str) -> dict[str, int]:
         return (await head_checks(repo))[0]

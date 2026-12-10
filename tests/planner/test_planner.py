@@ -7,7 +7,8 @@ from decimal import Decimal
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import db, migrations
+import time
+from meta_harness import db, kept, migrations
 from meta_harness.planner import service as planner_service
 from meta_harness.planner import tracker as tracker_module
 from meta_harness.planner.service import create_app
@@ -1630,6 +1631,8 @@ def test_a_tasks_checks_are_listed_with_how_they_stand_and_how_long_they_usually
         return newest["sha"] or sha
 
     newest = {"sha": ""}
+    # The planner's pass that follows the event stream is off in a test: say it has just read it.
+    monkeypatch.setattr(kept, "_heard", time.monotonic())
     monkeypatch.setattr(code_hosts.GitHub, "read_pull_request", staticmethod(read_pull_request))
     monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(check_details))
     monkeypatch.setattr(code_hosts.GitHub, "newest_containing", staticmethod(newest_containing))

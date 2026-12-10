@@ -9,18 +9,16 @@ either total: the Performance page has them.
 """
 
 import logging
-import time
 from decimal import Decimal
 from typing import Any
 
+from meta_harness import kept, work
 from meta_harness.planner import cost_facts
 from meta_harness.said import capped
 
 log = logging.getLogger(__name__)
 
 EVENTS_PER_READ = 5000
-# How long one reading of every goal's cost is kept: the list is read on each page load and each scroll.
-CACHE_SECONDS = 30.0
 
 
 def by_goal(tasks: cost_facts.TaskPages, events: cost_facts.EventReader) -> dict[str, Decimal]:
@@ -42,25 +40,27 @@ def by_goal(tasks: cost_facts.TaskPages, events: cost_facts.EventReader) -> dict
 
 
 class Cache:
-    """The last reading of every goal's cost, kept CACHE_SECONDS. A reading that fails is not kept, and says
-    why, so the next page load tries again."""
+    """The last reading of every goal's cost, kept (kept.py) until a run ends. A reading that fails is not kept,
+    and says why, so the next page load tries again."""
 
-    def __init__(self, tasks: Any, events: Any, seconds: float = CACHE_SECONDS) -> None:
+    def __init__(self, tasks: Any, events: Any) -> None:
         self.tasks = tasks
         self.events = events
-        self.seconds = seconds
-        self._read: tuple[float, dict[str, Decimal]] | None = None
+        self._answers = kept.Answers()
 
     def get(self) -> tuple[dict[str, Decimal] | None, str]:
         """Every goal's cost and "", or None and why it could not be read."""
-        if self._read and time.monotonic() - self._read[0] < self.seconds:
-            return self._read[1], ""
+        seen = work.current()
         try:
-            costs = by_goal(self.tasks, self.events)
+            costs = self._answers.answer(
+                ("goal costs",),
+                kept.audience(seen.is_admin, seen.for_user or ""),
+                lambda: (by_goal(self.tasks, self.events), True),
+                kinds=("spend",),
+            )
         except Exception as err:  # noqa: BLE001 - the goal list still shows, with each cost unknown and why
             log.warning("goal costs could not be read: %s: %s", type(err).__name__, err, extra={"problem": "outside"})
             return None, capped(f"the goal costs could not be read: {err}")
-        self._read = (time.monotonic(), costs)
         return costs, ""
 
 
