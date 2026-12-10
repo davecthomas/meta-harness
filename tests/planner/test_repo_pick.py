@@ -230,3 +230,20 @@ def test_a_refs_project_is_how_its_trackers_refs_start():
 def test_check_settings_accepts_the_shipped_settings():
     repo_pick.check_settings()
     assert repo_pick.settings()["max_repos"] == 200
+
+
+def test_place_gives_the_model_the_goals_repos(model, offered):  # noqa: F811
+    goal = {"id": "g-1", "title": "t", "statement": "s", "owner": "dave", "repos": [REPO]}
+    model.placed = {"repo": REPO, "reason": "The goal works there."}
+    placed = asyncio.run(repo_pick.place(goal, _issue("jira:GOAL-1"), offered.repos))
+    assert placed is not None and placed[0] == REPO
+    [prompt] = [prompt for _, job, prompt in model.calls if job == "write"]
+    assert f'the repos the goal already works in, as JSON; empty when it has none ---\n["{REPO}"]' in prompt
+
+
+def test_place_sends_an_empty_list_for_a_goal_with_no_repos(model, offered):  # noqa: F811
+    goal = {"id": "g-1", "title": "t", "statement": "s", "owner": "dave", "repos": []}
+    model.placed = {"repo": REPO, "reason": "It fits."}
+    assert asyncio.run(repo_pick.place(goal, _issue("jira:GOAL-2"), offered.repos)) is not None
+    [prompt] = [prompt for _, job, prompt in model.calls if job == "write"]
+    assert "empty when it has none ---\n[]\n" in prompt

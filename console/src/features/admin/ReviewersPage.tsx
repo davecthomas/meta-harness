@@ -1,13 +1,13 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button, SegmentedControl, Table, Text, Tooltip } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
 import { DataTable, Empty, ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
-import { errorText } from "../../components/ReadFailed";
+import { Refreshing } from "../../components/Refreshing";
 import { usd } from "../../money";
 import { candidateName } from "../tasks/path";
 import type { ReviewerRow } from "./api";
-import { notMoved } from "../../client";
+import { useData } from "../../data";
 
 // The reviewers set up for pull requests, and what became of the problems each one found (GET /v1/reviewers).
 // A reviewer whose problems are often dismissed or never fixed costs fix runs for nothing, and this is where
@@ -31,18 +31,18 @@ function fixedShare(row: ReviewerRow): string {
 export function ReviewersPage() {
   usePageTitle("Reviewer findings");
   const [days, setDays] = useState("30");
-  const [rows, setRows] = useState<ReviewerRow[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    setRows(null);
-    setError(null);
-    notMoved(api.reviewers(Number(days))).then((found) => setRows(found.reviewers), (err) => setError(errorText(err)));
-  }, [days]);
+  const { data: found, error, refreshing } = useData(api.reviewers(Number(days)));
+  const rows = found?.reviewers ?? null;
   return (
     <>
       <PageHeader
         title="Reviewer findings"
-        actions={<Button component={Link} to="/config?kind=task_policy" size="xs">Change reviewers</Button>}
+        actions={
+          <>
+            <Refreshing on={refreshing} />
+            <Button component={Link} to="/config?kind=task_policy" size="xs">Change reviewers</Button>
+          </>
+        }
       />
       <SegmentedControl mb="md" size="xs" value={days} onChange={setDays} data={RANGES} />
       {rows && rows.length > 0 && rows.every((row) => row.fixed + row.not_fixed + row.dismissed === 0) && (

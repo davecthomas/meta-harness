@@ -146,6 +146,27 @@ def ranked(situation: str, facts: "Facts") -> tuple[str, ...]:
     return ()
 
 
+# The moves Muxxy may take itself at YOLO, each with the fact that says its tries are left. Merge and cancel are
+# never among them.
+TAKEN_AT_YOLO = ("retry_stronger", "retry", "resolve_and_merge")
+
+
+def taken_at_yolo(situation: str, facts: "Facts") -> str | None:
+    """The first move offered for this stop that Muxxy may take itself at YOLO: a retry, a run again or a resolve
+    and merge. It is named only while the move has tries left and its spend fits the goal's budget."""
+    if not facts.fits_budget:
+        return None
+    tries = {
+        "retry_stronger": facts.fix_again_left,
+        "retry": facts.drives_left,
+        "resolve_and_merge": facts.drives_left,
+    }
+    for move in ranked(situation, facts):
+        if move in TAKEN_AT_YOLO and tries[move]:
+            return move
+    return None
+
+
 def account(facts: "Facts") -> str:
     """What the task's reviews came to, in a sentence, for a task parked at its pull request: how many
     passed and what the last left open. Empty when it has had no review."""

@@ -271,6 +271,8 @@ class Facts:
     # review the fixes did not settle.
     stronger_left: bool = False
     fix_again_left: bool = False
+    # Whether the spend of the next run a move would start fits what the task's goal budget has left.
+    fits_budget: bool = True
     # Whether the task may still be started over on the current base by the supervisor: once per task.
     start_over_left: bool = False
     # For an unresolved task: its last review came back clean, and only a conflict with its base kept it from
@@ -497,7 +499,11 @@ def decide(facts: Facts) -> Decision:
             ask="",
             kind=SET_ASIDE,
             # The situation it stopped in, which its stop is logged with (stops.py).
-            facts={**decision.facts, "cause": decision.situation},
+            facts={
+                **decision.facts,
+                "cause": decision.situation,
+                **({"findings_open": facts.findings_open} if facts.findings_open > 0 else {}),
+            },
         )
     return replace(decision, moves=offered, saw=moves.account(facts))
 

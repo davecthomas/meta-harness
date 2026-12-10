@@ -1,9 +1,8 @@
-import { errorText } from "../../components/ReadFailed";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Autocomplete, type AutocompleteProps, Group, Loader, Stack, Text } from "@mantine/core";
 import { api, type IssueSource, type LabelCount } from "../../api";
 import { holderName, isSystemHolder, SYSTEM_HOLDER } from "./holder";
-import { notMoved } from "../../client";
+import { useData } from "../../data";
 
 // A label for the goal, suggested from the labels on the open issues of the picked repos (every
 // registered repo when none is picked). Each suggestion shows its open-issue count, and is marked when
@@ -15,24 +14,12 @@ import { notMoved } from "../../client";
 // source: which tracker's labels, and what it asks of a goal; the default tracker's when left out. null: not
 // known yet, so nothing is read.
 export function useLabelSuggestions(repos: string[], source?: IssueSource | null) {
-  const [labels, setLabels] = useState<LabelCount[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    // An answer for a source no longer asked about is dropped: it arrives after the current one's as easily.
-    let stale = false;
-    setLabels(null);
-    setError(null);
-    if (source === null) return;
-    notMoved(api.labels(undefined, source)).then(
-      (r) => !stale && setLabels(r.labels),
-      (err) => !stale && setError(errorText(err)),
-    );
-    return () => {
-      stale = true;
-    };
-    // The source by what it says, not by which object says it.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [JSON.stringify(source ?? null)]);
+  // Not known yet (null source): nothing is read. The source counts by what it says, not by which object says it.
+  const key = JSON.stringify(source ?? null);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const read = useData(useMemo(() => (source === null ? null : api.labels(undefined, source)), [key]));
+  const labels = read.data?.labels ?? null;
+  const error = read.error;
   const options = useMemo(() => suggestions(labels ?? [], repos), [labels, repos]);
   const byName = useMemo(() => new Map(options.map((o) => [o.label, o])), [options]);
   // Asked for and not answered yet: a Jira project's first read can take a few seconds.

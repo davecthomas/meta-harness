@@ -1,17 +1,16 @@
-import { useEffect, useRef, useState } from "react";
-import { useReread } from "../data";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useData } from "../data";
 import { Link, useNavigate } from "react-router-dom";
 import { ActionIcon, Anchor, Button, Divider, Group, Indicator, Popover, Stack, Text, Tooltip } from "@mantine/core";
 import { IconInbox } from "@tabler/icons-react";
 import { api, goalTitle, type Task } from "../api";
 import { goalsApi } from "../features/goals/api";
 import { mayNotify, newlyMet, showNotice } from "./browserNotice";
-import { NEEDS_YOU_POLL_MS, readInforms, reloadNeeds, useNeedsYou, type InformItem, type NeedsYouItem } from "../features/overview/needsYou";
+import { readInforms, useNeedsYou, type InformItem, type NeedsYouItem } from "../features/overview/needsYou";
 import { ActionButton } from "./ActionButton";
 import { AwayNeedButton } from "../features/goals/needActions";
 import { Said } from "./Said";
-import { reviewLink, reviewsInProgress, type ReviewRun } from "../features/tasks/reviewing";
-import { notMoved } from "../client";
+import { reviewLink, useReviewsInProgress, type ReviewRun } from "../features/tasks/reviewing";
 
 // The header's inbox: the count of what needs the operator and the first few, from the same list the
 // Overview shows in full (features/overview/needsYou.ts), so the two never disagree. Below it, and not
@@ -34,50 +33,35 @@ export function reviewNotes(reviews: { review: ReviewRun; task: Task }[]): Revie
 
 export function Inbox() {
   const { items, waiting, informs, error } = useNeedsYou();
-  const [reviews, setReviews] = useState<ReviewNote[]>([]);
+  const reviews = reviewNotes(useReviewsInProgress());
+  // Whether the person turned notifications on. Until their settings are read, and when they cannot be, none.
+  const notify = useRef(false);
+  notify.current = useData(api.settings()).data?.notifications ?? false;
+  const met = useData(goalsApi.goalsMet()).data;
   const seen = useRef<Set<string> | null>(null);
   // Every informing item already told of, kept for the session: an item listed again after a failed read mark,
   // or after a read that crossed it, is never told twice.
   const told = useRef<Set<string> | null>(null);
   const [allInforms, setAllInforms] = useState(false);
-  const notify = useRef(false);
   const metSeen = useRef<Set<string> | null>(null);
+  // The met goals being told of: each is read for its title, then told.
+  const [telling, setTelling] = useState<string[]>([]);
   const navigate = useNavigate();
   // Opens what a notification is about: an outside address in a new tab, an in-app path in this one.
   const open = (to: string) => (/^https?:/.test(to) ? void window.open(to, "_blank", "noopener") : navigate(to));
 
   const openRef = useRef(open);
   openRef.current = open;
-  const readRef = useRef<() => Promise<void>>(async () => undefined);
+  const openLatest = useCallback((to: string) => openRef.current(to), []);
+  const toldMet = useCallback((id: string) => setTelling((now) => now.filter((other) => other !== id)), []);
 
+  // In view or not: a goal met after the page opened notifies the person.
   useEffect(() => {
-    notMoved(api.settings()).then((s) => (notify.current = s.notifications), () => (notify.current = false));
-    const read = async () => {
-      try {
-        const [events, running] = await Promise.all([notMoved(api.recentEvents(["run_prompt", "attempt_finished", "goal_met"], 500)), notMoved(api.tasks({ statuses: ["running"] }, 0, 200))]);
-        const byId = new Map(running.items.map((t) => [t.id, t]));
-        const met = newlyMet(events, metSeen.current);
-        metSeen.current = met.seen;
-        if (mayNotify(notify.current)) for (const id of met.fresh) void tellMet(id);
-        setReviews(reviewNotes(reviewsInProgress(events).flatMap((review) => (byId.has(review.task_id) ? [{ review, task: byId.get(review.task_id)! }] : []))));
-      } catch {
-        // The reviews are an extra: each task's page shows its own. What needs the operator says when it fails.
-      }
-    };
-    // A met goal the person can read: its title says which. A goal that cannot be read is not theirs to hear of.
-    const tellMet = async (id: string) => {
-      try {
-        const goal = await notMoved(goalsApi.goal(id));
-        showNotice(`Goal met: ${goalTitle(goal)}`, `goal_met:${id}`, openRef.current, `/goals/${id}`);
-      } catch {
-        // No notice: the goal is out of reach.
-      }
-    };
-    readRef.current = read;
-    void read();
-  }, []);
-  // In view or not: a goal that was met notifies the person.
-  useReread(() => void readRef.current(), NEEDS_YOU_POLL_MS, true, true);
+    if (!met) return;
+    const found = newlyMet(met, metSeen.current);
+    metSeen.current = found.seen;
+    if (mayNotify(notify.current) && found.fresh.length) setTelling((now) => [...now, ...found.fresh.filter((id) => !now.includes(id))]);
+  }, [met]);
 
   // A browser notification for each new item, when the operator turned them on and the browser allows them:
   // only for what needs them, never for a review an agent started.
@@ -100,6 +84,8 @@ export function Inbox() {
 
   const count = items?.length ?? 0;
   return (
+    <>
+    {telling.map((id) => <MetNotice key={id} id={id} open={openLatest} done={toldMet} />)}
     <Popover position="bottom-end" width={440} shadow="md">
       <Popover.Target>
         <Tooltip label={count ? `${count} ${count === 1 ? "thing needs" : "things need"} you` : "Nothing needs you"}>
@@ -160,7 +146,18 @@ export function Inbox() {
         </Stack>
       </Popover.Dropdown>
     </Popover>
+    </>
   );
+}
+
+// Tells the person a goal was met, by its title, then goes. A goal that cannot be read is not theirs to hear of.
+function MetNotice({ id, open, done }: { id: string; open: (to: string) => void; done: (id: string) => void }) {
+  const { data: goal, error } = useData(goalsApi.goal(id));
+  useEffect(() => {
+    if (goal) showNotice(`Goal met: ${goalTitle(goal)}`, `goal_met:${id}`, open, `/goals/${id}`);
+    if (goal || error) done(id);
+  }, [goal, error, id, open, done]);
+  return null;
 }
 
 function Item({ item }: { item: NeedsYouItem }) {
@@ -172,7 +169,7 @@ function Item({ item }: { item: NeedsYouItem }) {
       <Text size="sm" c="dimmed"><Said served={item.said} raw={item.detail} /></Text>
       {item.href && <Anchor href={item.href} target="_blank" size="xs">{item.hrefLabel ?? "Open"}</Anchor>}
       {/* The button that does what the need asks, as the Overview's row has it. */}
-      <Group gap="xs"><AwayNeedButton need={item.need} onDone={() => void reloadNeeds()} /></Group>
+      <Group gap="xs"><AwayNeedButton need={item.need} onDone={() => undefined} /></Group>
     </Stack>
   );
 }

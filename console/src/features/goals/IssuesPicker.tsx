@@ -9,7 +9,7 @@ import { SizingDoubts, gapText } from "./sizing";
 import { close, index, keyOf, keysIn, linksIn, match } from "./findIssues";
 import { PAUSE_MS, finder, readKeys, useDescriptions, useOpenIssues, type FoundIssue, type FoundKey } from "./issueFinder";
 import { holderLabel, holderName, isSystemHolder } from "./holder";
-import { notMoved } from "../../client";
+import { useData } from "../../data";
 
 const PAGE = 50;
 // How many issues the field suggests at once. The table has the rest.
@@ -54,7 +54,12 @@ export function IssuesPicker(props: {
   // Which issues to browse: the goal's tracker and what it told it. The default tracker's when left out.
   source?: IssueSource;
 }) {
-  const [available, setAvailable] = useState<string[]>([]);
+  // The repos the picker looks in: the ones given, or every registered one.
+  const registered = useData(props.opened && !props.repos.length ? api.repos() : null);
+  const registeredNames = useMemo(() => registered.data?.map((x) => x.name), [registered.data]);
+  const reposKey = props.repos.join(",");
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const available = useMemo(() => (props.repos.length ? props.repos : registeredNames ?? []), [reposKey, registeredNames]);
   const [text, setText] = useState("");
   // Issues read by key, which the kept list may not have yet, and why a typed or pasted key gave none.
   const [byKey, setByKey] = useState<Record<string, FoundIssue>>({});
@@ -64,22 +69,17 @@ export function IssuesPicker(props: {
   const [page, setPage] = useState(0);
   const [picked, setPicked] = useState<Set<string>>(new Set(props.chosen ?? []));
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [failedAction, setError] = useState<string | null>(null);
+  const error = failedAction ?? registered.error;
   // The goal's own issues as the planner sized them, by ref: a row it marks offers Fix with AI.
-  const [sized, setSized] = useState<Record<string, IssueProgress>>({});
-
-  useEffect(() => {
-    if (!props.opened || !props.goalId) return;
-    let stale = false;
-    // The marks only add to the list: when they cannot be read, the picker works as before without them.
-    notMoved(api.goalIssuesChecked(props.goalId)).then((r) => r.issues).then(
-      (found) => !stale && setSized(Object.fromEntries(found.map((i) => [i.ref, i]))),
-      () => !stale && setSized({}),
-    );
-    return () => {
-      stale = true;
-    };
-  }, [props.opened, props.goalId]);
+  // The marks only add to the list: when they cannot be read, the picker works as before without them.
+  const sizedRead = useData(props.opened && props.goalId ? api.goalIssuesChecked(props.goalId) : null).data;
+  const [fixed, setFixed] = useState<Record<string, IssueProgress>>({});
+  useEffect(() => setFixed({}), [sizedRead]);
+  const sized = useMemo<Record<string, IssueProgress>>(
+    () => ({ ...Object.fromEntries((sizedRead?.issues ?? []).map((i) => [i.ref, i])), ...fixed }),
+    [sizedRead, fixed],
+  );
 
   // The picker starts again each time it opens, and only then. A goal's page rebuilds its lists on each refresh,
   // and starting again on those would wipe what the person typed and picked every few seconds.
@@ -90,13 +90,6 @@ export function IssuesPicker(props: {
     setRefused([]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.opened]);
-  const reposKey = props.repos.join(",");
-  useEffect(() => {
-    if (!props.opened) return;
-    if (props.repos.length) setAvailable(props.repos);
-    else notMoved(api.repos()).then((r) => setAvailable(r.map((x) => x.name)), (err) => setError(errorText(err)));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.opened, reposKey]);
 
   // Set while the field is being left: Mantine then clears its text, which would change the table's rows
   // under a click on one of them.
@@ -130,6 +123,8 @@ export function IssuesPicker(props: {
   }, [indexed, asked, link, looked, sent]);
   const full = keys.length === 1 && (!/^\d+$/.test(asked) || !matched.length);
   const listed = full && matched.some((i) => keyOf(i.ref).toLowerCase() === asked.toLowerCase() || String(i.number) === asked.replace(/^#/, ""));
+  // Set while a single pasted key or link is in the field: it is picked without the pause.
+  const pasted = useRef(false);
   const lookUp = props.opened && available.length > 0 && (list !== null || failed !== "") && full && !listed && looked?.text !== sent;
   useEffect(() => {
     if (!lookUp) return;
@@ -139,7 +134,7 @@ export function IssuesPicker(props: {
         ({ found }) => !stale && keep(found, sent),
         (err) => !stale && setLooked({ text: sent, found: [{ key: asked, issue: null, why: errorText(err) }] }),
       );
-    }, PAUSE_MS);
+    }, pasted.current ? 0 : PAUSE_MS);
     return () => {
       stale = true;
       clearTimeout(pause);
@@ -175,6 +170,55 @@ export function IssuesPicker(props: {
   const pickable = shown.filter((row) => free(row) && !labeled.has(row.ref));
   const allOnPage = pickable.length > 0 && pickable.every((r) => picked.has(r.ref));
 
+  // Set when a pick clears the text: a late search change that repeats the cleared text is dropped.
+  const cleared = useRef<string | null>(null);
+  // Picks issues, and clears the text when it named them: every key in it is one of them. Text that named
+  // something else, such as a title word, stays.
+  function take(issues: { ref: string; number: number }[]) {
+    issues.forEach((i) => toggle(i.ref, true));
+    setText((now) => {
+      const named = keysIn(now.trim());
+      const all = named.length > 0 && named.every((k) => issues.some((i) => keyOf(i.ref).toLowerCase() === k.toLowerCase() || String(i.number) === k.replace(/^#/, "")));
+      if (all) cleared.current = now;
+      return all ? "" : now;
+    });
+  }
+  // Issues the person unchecked by hand: the picker does not pick these again by itself.
+  const byHand = useRef(new Set<string>());
+  // The last issue the picker picked by itself, the text that named it and when, so typing on can take it back.
+  const auto = useRef<{ ref: string; text: string; at: number } | null>(null);
+  function release(ref: string) {
+    byHand.current.add(ref);
+    toggle(ref, false);
+  }
+  function check(row: FoundIssue, on: boolean) {
+    if (on) take([row]);
+    else release(row.ref);
+  }
+
+  // The one open issue a full key or link names. A bare number, part of a key and a title word name none.
+  const exact = useMemo(() => {
+    const name = asked.replace(/^(?:jira|github):/i, "").toLowerCase();
+    if (keys.length !== 1 || /^#?\d+$/.test(name)) return undefined;
+    const hits = matched.filter((i) => keyOf(i.ref).toLowerCase() === name);
+    return hits.length === 1 ? hits[0] : undefined;
+  }, [keys, asked, matched]);
+  const exactRef = exact?.ref;
+  const exactFree = exact ? free(exact) : false;
+  // A key passes through shorter keys that may be issues, so a typed key is picked once the typing pauses. A
+  // pasted one is whole, and is picked at once.
+  useEffect(() => {
+    if (!props.opened || !exactRef || !exactFree || picked.has(exactRef) || labeled.has(exactRef) || byHand.current.has(exactRef)) return;
+    const whole = pasted.current;
+    const pick = setTimeout(() => {
+      auto.current = whole ? null : { ref: exactRef, text, at: Date.now() };
+      pasted.current = false;
+      take([exact!]);
+    }, whole ? 0 : PAUSE_MS);
+    return () => clearTimeout(pick);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [exactRef, exactFree, text, picked, labeled, props.opened]);
+
   function toggle(ref: string, on: boolean) {
     setPicked((now) => {
       const next = new Set(now);
@@ -196,9 +240,13 @@ export function IssuesPicker(props: {
     const added = refs.filter((ref) => !picked.has(ref));
     // What the search found stays known once the text is cleared, so its chip and row stay too.
     setByKey((now) => ({ ...now, ...Object.fromEntries(added.flatMap((ref) => (byRef.has(ref) ? [[ref, byRef.get(ref)!]] : []))) }));
-    gone.forEach((ref) => toggle(ref, false));
+    gone.forEach(release);
     added.forEach((ref) => toggle(ref, true));
-    if (added.length) setText("");
+    // A suggestion chosen is what the text asked for, even when it was picked already.
+    if (added.length || (!gone.length && refs.length)) {
+      cleared.current = text;
+      setText("");
+    }
   }
 
   async function addKeys(pasted: string[], pastedLinks: Record<string, { link: string }>) {
@@ -207,7 +255,7 @@ export function IssuesPicker(props: {
     try {
       const { found, taken, why } = await readKeys(pasted, available, props.source, props.goalId, pastedLinks);
       keep(found);
-      taken.filter(({ issue }) => !labeled.has(issue.ref)).forEach(({ issue }) => toggle(issue.ref, true));
+      take(taken.filter(({ issue }) => !labeled.has(issue.ref)).map(({ issue }) => issue));
       setRefused(why);
     } finally {
       setAdding(false);
@@ -250,15 +298,37 @@ export function IssuesPicker(props: {
             leaving.current = true;
           }}
           onSearchChange={(value) => {
+            // A change that brings back the text a pick cleared is dropped.
+            if (cleared.current !== null && value === cleared.current) {
+              leaving.current = false;
+              return;
+            }
+            cleared.current = null;
+            // Typing on soon after an automatic pick: the key was not finished. Take the pick back.
+            const before = auto.current;
+            auto.current = null;
+            if (before && value && !leaving.current && Date.now() - before.at < PAUSE_MS) {
+              toggle(before.ref, false);
+              setText(before.text + value);
+              return;
+            }
             if (!leaving.current) setText(value);
             leaving.current = false;
           }}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter") {
+              cleared.current = null;
+              pasted.current = false;
+            }
+          }}
           onPaste={(e) => {
+            cleared.current = null;
             const clip = e.clipboardData.getData("text");
-            const pasted = keysIn(clip);
-            if (pasted.length < 2) return;
+            const found = keysIn(clip);
+            pasted.current = found.length === 1;
+            if (found.length < 2) return;
             e.preventDefault();
-            void addKeys(pasted, linksIn(clip));
+            void addKeys(found, linksIn(clip));
           }}
           renderOption={({ option: { value } }) => {
             const row = byRef.get(value);
@@ -299,7 +369,7 @@ export function IssuesPicker(props: {
                 <Checkbox
                   aria-label="Select every issue on this page"
                   checked={allOnPage}
-                  onChange={(e) => pickable.forEach((r) => toggle(r.ref, e.currentTarget.checked))}
+                  onChange={(e) => (e.currentTarget.checked ? take(pickable) : pickable.forEach((r) => release(r.ref)))}
                 />
               </Table.Th>
               <Table.Th>Issue</Table.Th>
@@ -316,7 +386,7 @@ export function IssuesPicker(props: {
                       <Checkbox aria-label={`${row.ref} is in the goal by its label`} checked disabled readOnly />
                     </Tooltip>
                   ) : (
-                    <Checkbox aria-label={`Pick ${row.ref}`} disabled={!free(row)} checked={picked.has(row.ref)} onChange={(e) => toggle(row.ref, e.currentTarget.checked)} />
+                    <Checkbox aria-label={`Pick ${row.ref}`} disabled={!free(row)} checked={picked.has(row.ref)} onChange={(e) => check(row, e.currentTarget.checked)} />
                   )}
                 </Table.Td>
                 <Table.Td>
@@ -329,7 +399,7 @@ export function IssuesPicker(props: {
                     <MarkedRow
                       goalId={props.goalId}
                       issue={sized[row.ref]}
-                      onFixed={(sizing) => sizing && setSized((all) => ({ ...all, [row.ref]: withSizing(all[row.ref], sizing) }))}
+                      onFixed={(sizing) => sizing && setFixed((all) => ({ ...all, [row.ref]: withSizing(sized[row.ref], sizing) }))}
                     />
                   )}
                 </Table.Td>
