@@ -1,6 +1,6 @@
 import { type ReactNode } from "react";
 import { Button, Loader, Stack, type ButtonProps } from "@mantine/core";
-import { useAction, type Run } from "../action";
+import { useAction, type Action, type Run } from "../action";
 import { Failed } from "./Failed";
 
 // A button whose click sends something to a service. From the click until the page shows the result it takes no
@@ -14,9 +14,12 @@ export function ActionButton(props: ButtonProps & {
   doing: string;
   children: ReactNode;
   "aria-label"?: string;
+  // The page's own useAction, when the page holds other controls back while this one is busy.
+  action?: Action;
 }) {
-  const { run, doing, children, leftSection, disabled, ...button } = props;
-  const action = useAction();
+  const { run, doing, children, leftSection, disabled, action: given, ...button } = props;
+  const own = useAction();
+  const action = given ?? own;
   const control = (
     <Button
       {...button}

@@ -28,11 +28,16 @@ function show(at = "/sysadmin/pages") {
 
 test("the sysadmin edits the privacy policy, sees it drawn, and saves it", async () => {
   const sent: { url: string; method: string; body: string }[] = [];
+  // The planner keeps what was saved, and a read after a save answers it.
+  let privacy = PRIVACY;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     sent.push({ url, method: init?.method ?? "GET", body: String(init?.body ?? "") });
     if (url.endsWith("/preview")) return json({ html: `<h1>drawn ${JSON.parse(String(init?.body)).body.length}</h1>` });
-    if (init?.method === "PUT") return json({ ...PRIVACY, body: JSON.parse(String(init.body)).body, shipped: false, saved_by: "dave@example.com", saved_at: "2026-11-29T10:00:00+00:00" });
-    return json({ pages: [PRIVACY, TERMS], max_chars: 20000 });
+    if (init?.method === "PUT") {
+      privacy = { ...PRIVACY, body: JSON.parse(String(init.body)).body, shipped: false, saved_by: "dave@example.com", saved_at: "2026-11-29T10:00:00+00:00" };
+      return json(privacy);
+    }
+    return json({ pages: [privacy, TERMS], max_chars: 20000 });
   }));
   show();
 
@@ -72,5 +77,78 @@ test("the terms have their own tab, and a failed save says what to do", async ()
   fireEvent.change(text, { target: { value: "x" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-  expect(await screen.findByText("the page is empty: write its text. Fix it and press Save again.")).toBeTruthy();
+  expect((await screen.findByTestId("action-failed")).textContent).toContain("the page is empty: write its text Nothing changed.");
+  expect((screen.getByLabelText("Text of the terms of service") as HTMLTextAreaElement).value).toBe("x");
+});
+
+test.each([
+  ["Save", "Saving…", () => fireEvent.change(screen.getByLabelText("Text of the privacy policy"), { target: { value: "# Privacy\n" } })],
+  ["Use Muxxy's own text", "Restoring…", () => undefined],
+])("%s is busy from the press, and a refusal shows under it", async (name, doing, before) => {
+  // Each send waits for its answer, so the test sees the button while the send is out.
+  const sends: ((status: number, body: unknown) => void)[] = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/preview")) return json({ html: "<h1>drawn</h1>" });
+    if ((init?.method ?? "GET") === "GET") return json({ pages: [{ ...PRIVACY, shipped: false }, TERMS], max_chars: 20000 });
+    return new Promise<Response>((resolve) => sends.push((status, body) => resolve(json(body, status))));
+  });
+  show();
+  await screen.findByLabelText("Text of the privacy policy");
+  before();
+  const button = screen.getByRole("button", { name });
+  fireEvent.click(button);
+  expect(button.getAttribute("aria-busy")).toBe("true");
+  expect(button.textContent).toBe(doing);
+  sends[0](409, { detail: "The planner turned it down." });
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain("The planner turned it down. Nothing changed.");
+  expect(button.parentElement?.contains(failed)).toBe(true);
+});
+
+test("a save whose answer came back shows the saved text, though the read after it fails", async () => {
+  let saved = false;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/preview")) return json({ html: "<h1>drawn</h1>" });
+    if (init?.method === "PUT") {
+      saved = true;
+      return json({ ...PRIVACY, body: JSON.parse(String(init.body)).body, shipped: false, saved_by: "dave@example.com", saved_at: "2026-11-29T10:00:00+00:00" });
+    }
+    return saved ? json({ detail: "The planner is restarting." }, 503) : json({ pages: [PRIVACY, TERMS], max_chars: 20000 });
+  }));
+  show();
+  const text = await screen.findByLabelText("Text of the privacy policy");
+  fireEvent.change(text, { target: { value: "# Ours\n" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  expect((await screen.findByTestId("public-page-saved")).textContent).toBe("Saved. Visitors see this text now.");
+  expect((screen.getByLabelText("Text of the privacy policy") as HTMLTextAreaElement).value).toBe("# Ours\n");
+  expect(screen.getByTestId("public-page-source").textContent).toContain("Last saved by dave@example.com");
+  expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("while Save is out, Undo and Use Muxxy's own text wait, and a refused save keeps the draft", async () => {
+  const sends: ((status: number, body: unknown) => void)[] = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/preview")) return json({ html: "<h1>drawn</h1>" });
+    if ((init?.method ?? "GET") === "GET") return json({ pages: [{ ...PRIVACY, shipped: false }, TERMS], max_chars: 20000 });
+    return new Promise<Response>((resolve) => sends.push((status, body) => resolve(json(body, status))));
+  });
+  show();
+  const text = await screen.findByLabelText("Text of the privacy policy");
+  fireEvent.change(text, { target: { value: "# Mine\n" } });
+  const undo = screen.getByRole("button", { name: "Undo my changes" }) as HTMLButtonElement;
+  const restore = screen.getByRole("button", { name: "Use Muxxy's own text" }) as HTMLButtonElement;
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(undo.disabled).toBe(true);
+  expect(restore.disabled).toBe(true);
+  expect((text as HTMLTextAreaElement).readOnly).toBe(true);
+  fireEvent.click(undo);
+  fireEvent.click(restore);
+  expect(sends.length).toBe(1);
+
+  sends[0](409, { detail: "The planner turned it down." });
+  expect((await screen.findByTestId("action-failed")).textContent).toContain("The planner turned it down. Nothing changed.");
+  expect((screen.getByLabelText("Text of the privacy policy") as HTMLTextAreaElement).value).toBe("# Mine\n");
+  expect(undo.disabled).toBe(false);
+  expect(restore.disabled).toBe(false);
 });

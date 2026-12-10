@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { InviteDialog, InviteEmailEditor } from "./InviteEmail";
-import { Badge, Button, Group, Modal, NativeSelect, Paper, Stack, Table, Tabs, Text, TextInput } from "@mantine/core";
+import { Badge, Button, Group, Loader, Modal, NativeSelect, Paper, Stack, Table, Tabs, Text, TextInput } from "@mantine/core";
 import { useSearchParams } from "react-router-dom";
 import { IconUserPlus } from "@tabler/icons-react";
 import { api, type ConsoleUser } from "../../api";
 import { DataTable, Empty, ErrorAlert, PageHeader, when, NameCell, usePageTitle } from "../../components/ui";
-import { errorText } from "../../components/ReadFailed";
+import { Refreshing } from "../../components/Refreshing";
+import { ActionButton } from "../../components/ActionButton";
+import { Failed } from "../../components/Failed";
 import { RowCards } from "../../components/RowCards";
-import { notMoved } from "../../client";
-import { notMovedSend } from "../../action";
+import { useData } from "../../data";
+import { useAction } from "../../action";
 
 // The console's users, for an admin: invite one, set each one's role, and end one's access. There is always an
 // admin: the last one's row says why it cannot be changed, and the server refuses it too.
@@ -19,12 +21,12 @@ const STATUS_NAME: Record<string, string> = { active: "Active", invited: "Invite
 
 export function UsersPage() {
   usePageTitle("Users");
-  const [users, setUsers] = useState<ConsoleUser[] | null>(null);
-  const [me, setMe] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const { data: users, error: usersError, refreshing } = useData(api.users());
+  const { data: savedDomains, error: domainsError } = useData(api.inviteDomains());
+  const me = useData(api.me()).data?.identity ?? "";
+  const error = usersError ?? domainsError;
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("user");
-  const [busy, setBusy] = useState(false);
   // The user whose Deprovision was clicked once: a second click does it.
   const [confirming, setConfirming] = useState<string | null>(null);
   // The user a pick of Admin is waiting on: the role changes only when the admin confirms.
@@ -32,43 +34,18 @@ export function UsersPage() {
   const [params, setParams] = useSearchParams();
   const tab = params.get("tab") === "email" ? "email" : "users";
 
-  const load = useCallback(() => notMoved(api.users()).then(setUsers, (err) => setError(errorText(err))), []);
-  // The domains an invite may go to, as the admin types them and as they were last saved.
-  const [domains, setDomains] = useState("");
-  const [savedDomains, setSavedDomains] = useState<string[]>([]);
+  // The domains an invite may go to, as the admin types them, or null to show them as they were last saved.
+  const [typed, setTyped] = useState<string | null>(null);
+  const saved = savedDomains ?? [];
+  const domains = typed ?? saved.join(", ");
   const typedDomains = domains.split(/[\s,]+/).map((d) => d.trim().toLowerCase().replace(/^@/, "")).filter(Boolean);
-  const took = (found: string[]) => {
-    setSavedDomains(found);
-    setDomains(found.join(", "));
-  };
-  useEffect(() => {
-    void load();
-    notMoved(api.inviteDomains()).then(took, (err) => setError(errorText(err)));
-    notMoved(api.me()).then((m) => setMe(m.identity), () => setMe(""));
-  }, [load]);
-
-  async function act(action: () => Promise<unknown>) {
-    setBusy(true);
-    setError(null);
-    try {
-      await action();
-      setConfirming(null);
-      await load();
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
-  }
+  // The two forms submit by their button or by Enter, and making a user an admin waits on the dialog's button.
+  const invite = useAction();
+  const saveDomains = useAction();
+  const promote = useAction();
 
   const [inviting, setInviting] = useState<ConsoleUser | null>(null);
   const admins = (users ?? []).filter((u) => u.role === "admin" && u.status !== "deprovisioned").length;
-  const invite = () =>
-    act(async () => {
-      await notMovedSend(api.inviteUser(email.trim(), role));
-      setEmail("");
-      setRole("user");
-    });
   // The cells of one user's row, shared by the table and the phone cards. The suffix keeps labels apart.
   const parts = (u: ConsoleUser, suffix: string) => {
     const gone = u.status === "deprovisioned";
@@ -80,17 +57,13 @@ export function UsersPage() {
         <Text size="sm" c="dimmed">{u.role === "admin" ? "Admin" : "Regular user"}</Text>
       ) : (
         <Stack gap={2}>
-          <NativeSelect
-            aria-label={`Role of ${u.email}${suffix}`}
-            size="xs"
-            w={150}
-            data={ROLES}
-            value={u.role}
-            disabled={busy || lastAdmin}
-            onChange={(e) => {
-              const next = e.currentTarget.value;
-              if (next === "admin") setPromoting(u.email);
-              else void act(() => notMovedSend(api.setUserRole(u.email, next)));
+          <RoleSelect
+            user={u}
+            label={`Role of ${u.email}${suffix}`}
+            disabled={lastAdmin}
+            onAdmin={() => {
+              promote.clear();
+              setPromoting(u.email);
             }}
           />
           {lastAdmin && <Text size="sm" c="dimmed">The only admin: make someone else an admin first.</Text>}
@@ -103,9 +76,19 @@ export function UsersPage() {
         <>
           {u.status === "invited" && <Button size="compact-xs" onClick={() => setInviting(u)}>Email invite</Button>}
           {gone ? (
-            <Button size="compact-xs" variant="light" loading={busy} onClick={() => void act(() => notMovedSend(api.inviteUser(u.email, u.role)))}>Invite again</Button>
+            <ActionButton size="compact-xs" variant="light" doing="Inviting…" run={(run) => run(api.inviteUser(u.email, u.role))}>Invite again</ActionButton>
           ) : confirming === u.email ? (
-            <Button size="compact-xs" color="red" loading={busy} onClick={() => void act(() => notMovedSend(api.deprovisionUser(u.email)))}>Confirm: end their access</Button>
+            <ActionButton
+              size="compact-xs"
+              color="red"
+              doing="Ending…"
+              run={async (run) => {
+                await run(api.deprovisionUser(u.email));
+                setConfirming(null);
+              }}
+            >
+              Confirm: end their access
+            </ActionButton>
           ) : (
             <Button size="compact-xs" variant="light" color="red" disabled={lastAdmin} onClick={() => setConfirming(u.email)}>
               {u.status === "invited" ? "Remove" : "End access"}
@@ -117,7 +100,7 @@ export function UsersPage() {
   };
   return (
     <>
-      <PageHeader title="Users" />
+      <PageHeader title="Users" actions={tab === "users" && <Refreshing on={refreshing} />} />
       {/* The people, and the email an invite sends them: its words are the sysadmin's to write, here. */}
       <Tabs value={tab} onChange={(value) => setParams(value === "email" ? { tab: "email" } : {})} keepMounted={false} mb="md">
         <Tabs.List>
@@ -128,17 +111,18 @@ export function UsersPage() {
       {tab === "email" && <InviteEmailEditor />}
       {tab === "users" && <ErrorAlert error={error} />}
       {inviting && <InviteDialog email={inviting.email} by={inviting.invited_by} byName={(users ?? []).find((u) => u.email === inviting.invited_by)?.first_name} onClose={() => setInviting(null)} />}
-      <Modal opened={promoting !== null} onClose={() => setPromoting(null)} title="Make this user an admin?" centered>
+      <Modal opened={promoting !== null} onClose={() => !promote.busy && setPromoting(null)} title="Make this user an admin?" centered>
         <Stack>
           <Text size="sm">{promoting} will be able to change the configuration, use the kill switch and open the sysadmin pages.</Text>
+          {promote.failed && <Failed failure={promote.failed} />}
           <Group justify="flex-end">
-            <Button variant="default" onClick={() => setPromoting(null)}>Cancel</Button>
+            <Button variant="default" disabled={promote.busy} onClick={() => setPromoting(null)}>Cancel</Button>
             <Button
-              loading={busy}
-              onClick={() => {
+              loading={promote.busy}
+              aria-busy={promote.busy || undefined}
+              onClick={async () => {
                 const target = promoting;
-                setPromoting(null);
-                if (target) void act(() => notMovedSend(api.setUserRole(target, "admin")));
+                if (target && (await promote.act((run) => run(api.setUserRole(target, "admin"))))) setPromoting(null);
               }}
             >
               Make admin
@@ -152,26 +136,51 @@ export function UsersPage() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            void invite();
+            void invite.act(async (run) => {
+              await run(api.inviteUser(email.trim(), role));
+              setEmail("");
+              setRole("user");
+            });
           }}
         >
           <Group gap="sm" align="flex-end">
-            <TextInput label="Invite a user" placeholder={`name@${savedDomains[0] ?? "example.com"}`} value={email} onChange={(e) => setEmail(e.currentTarget.value)} style={{ flex: 1 }} />
+            <TextInput label="Invite a user" placeholder={`name@${saved[0] ?? "example.com"}`} value={email} onChange={(e) => setEmail(e.currentTarget.value)} style={{ flex: 1 }} />
             <NativeSelect label="Role" data={ROLES} value={role} onChange={(e) => setRole(e.currentTarget.value)} />
-            <Button type="submit" loading={busy} disabled={!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())} leftSection={<IconUserPlus size={16} />}>Invite</Button>
+            <Button
+              type="submit"
+              loading={invite.busy}
+              aria-busy={invite.busy || undefined}
+              disabled={!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())}
+              leftSection={<IconUserPlus size={16} />}
+            >
+              Invite
+            </Button>
           </Group>
+          {invite.failed && <Failed failure={invite.failed} />}
           <Text size="sm" c="dimmed" mt="xs">You send the invite from your own mail. After you invite someone, press Email invite on their row. It shows the email, copies it and opens a draft in your mail program.</Text>
         </form>
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            void act(async () => took(await notMovedSend(api.setInviteDomains(typedDomains))));
+            void saveDomains.act(async (run) => {
+              await run(api.setInviteDomains(typedDomains));
+              setTyped(null);
+            });
           }}
         >
           <Group gap="sm" align="flex-end" mt="md">
-            <TextInput label="Only allow invites to these email domains" placeholder="example.com, partner.org" value={domains} onChange={(e) => setDomains(e.currentTarget.value)} style={{ flex: 1 }} />
-            <Button type="submit" variant="default" loading={busy} disabled={typedDomains.length === 0 || typedDomains.join(",") === savedDomains.join(",")}>Save</Button>
+            <TextInput label="Only allow invites to these email domains" placeholder="example.com, partner.org" value={domains} onChange={(e) => setTyped(e.currentTarget.value)} style={{ flex: 1 }} />
+            <Button
+              type="submit"
+              variant="default"
+              loading={saveDomains.busy}
+              aria-busy={saveDomains.busy || undefined}
+              disabled={typedDomains.length === 0 || typedDomains.join(",") === saved.join(",")}
+            >
+              Save
+            </Button>
           </Group>
+          {saveDomains.failed && <Failed failure={saveDomains.failed} />}
         </form>
       </Paper>
       {users && users.length === 0 && <Empty>No one has been invited yet. Until someone is, only the admins in the deployment's MH_CONSOLE_ADMINS setting can sign in. Invite an account above to manage access here.</Empty>}
@@ -208,5 +217,33 @@ export function UsersPage() {
       </>
       )}
     </>
+  );
+}
+
+// A user's role. Picking Admin asks first (`onAdmin`); picking Regular user sends at once. The select is busy
+// from the pick until the list shows the new role, and a failure shows under it.
+function RoleSelect({ user, label, disabled, onAdmin }: { user: ConsoleUser; label: string; disabled: boolean; onAdmin: () => void }) {
+  const { busy, failed, act } = useAction();
+  return (
+    <Stack gap={2}>
+      <Group gap={6} wrap="nowrap">
+        <NativeSelect
+          aria-label={label}
+          aria-busy={busy || undefined}
+          size="xs"
+          w={150}
+          data={ROLES}
+          value={user.role}
+          disabled={busy || disabled}
+          onChange={(e) => {
+            const next = e.currentTarget.value;
+            if (next === "admin") onAdmin();
+            else void act((run) => run(api.setUserRole(user.email, next)));
+          }}
+        />
+        {busy && <Loader size={14} aria-label="Saving" />}
+      </Group>
+      {failed && <Failed failure={failed} />}
+    </Stack>
   );
 }
