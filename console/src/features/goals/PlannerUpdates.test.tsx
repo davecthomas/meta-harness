@@ -50,6 +50,10 @@ function show(reads: unknown[], open = true, ask: () => Promise<Response> = () =
     const task = String(url).match(/^\/v1\/tasks\/(t-[\w-]+)$/);
     if (task) return respond(TASKS[task[1]] ?? { detail: "no such task" }, TASKS[task[1]] ? 200 : 404);
     if (String(url).startsWith("/v1/goals/g-1/issues")) return respond({ issues: ISSUES });
+    // The one list of what needs the operator, and the tasks and goals its rows name, are read beside the panel.
+    // They are served apart, so only the panel's own reads take the next answer from reads.
+    if (url === "/v1/needs") return respond({ needs: [], waiting: [], informs: [] });
+    if (/^\/v1\/(tasks|goals)\?/.test(url)) return respond({ tasks: [], goals: [], total: 0 });
     // Every read carries the panel's sentences, as the planner serves them (tests/updates_cases.json).
     return respond({ says: SAYS, ...(reads[Math.min(read++, reads.length - 1)] as object) });
   });

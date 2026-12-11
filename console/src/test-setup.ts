@@ -1,9 +1,17 @@
-import { afterEach } from "vitest";
+import { afterEach, vi } from "vitest";
 import { retries } from "./client";
 import { forget as forgetData } from "./data";
 
 // Retries run in tests, without their backoff.
 retries.baseMs = 0;
+
+// On fake time (testClock.ts), findBy and waitFor move the clock while they wait. Testing Library does this only
+// when it finds Jest, so this gives it Vitest's clock under Jest's name. On real time it changes nothing.
+// Each test ends on real time. This hook runs last, after the page and its timers are gone.
+(globalThis as { jest?: unknown }).jest = { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) };
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 // jsdom lacks the browser APIs Mantine's components read at render.
 Object.defineProperty(window, "matchMedia", {

@@ -1,13 +1,13 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
+import { fakeTime, pass } from "../../testClock";
 import { LogsPage } from "./LogsPage";
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  vi.useRealTimers();
 });
 
 const START = "2026-11-09T09:00:00+00:00";
@@ -44,7 +44,7 @@ test("the Logs page reads entries with its filters and opens the whole entry", a
 });
 
 test("older entries load at the end of the list, and stay while Follow adds the newest", async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+  fakeTime();
   const asked: URL[] = [];
   vi.stubGlobal("fetch", (url: string) => {
     const at = new URL(url, "http://console.test");
@@ -64,7 +64,7 @@ test("older entries load at the end of the list, and stay while Follow adds the 
   expect(older.searchParams.get("severity")).toBe("WARNING");
 
   fireEvent.click(screen.getByLabelText("Follow"));
-  await act(() => vi.advanceTimersByTimeAsync(5000));
+  await pass(5000);
   expect(await screen.findByText("Newest line.")).toBeTruthy();
   // Follow read only the newest page and kept every older entry, each once.
   const followed = asked.filter((u) => u.searchParams.get("start") && !u.searchParams.get("page"));

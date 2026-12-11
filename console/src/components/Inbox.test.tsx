@@ -7,6 +7,7 @@ import { changed } from "../data";
 import { Inbox } from "./Inbox";
 import { theme } from "../theme";
 import { saysOnce } from "../saysOnce";
+import { fakeTime, pass } from "../testClock";
 
 // The Inbox lists what Muxxy did on its own below the needs: a link, no button, not counted, gone once opened.
 
@@ -259,17 +260,14 @@ async function goalMet() {
 
 test("a goal met after the page opened shows one notification, and a click opens the goal", async () => {
   Shown.all = [];
-  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  fakeTime();
   vi.stubGlobal("Notification", Shown);
   let events = [metEvent("g-old", 1)];
   serveMet(() => events);
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(50);
-  });
+  await pass(50);
   expect(Shown.all).toEqual([]);
   events = [metEvent("g-new", 2), metEvent("g-old", 1)];
   await goalMet();
-  vi.useRealTimers();
   await waitFor(() => expect(Shown.all.map((n) => n.options.body)).toEqual(["Goal met: Ship CSV"]));
   vi.spyOn(window, "focus").mockImplementation(() => {});
   Shown.all[0].onclick!();
@@ -308,16 +306,13 @@ test("with the switch off or no permission, a met goal shows nothing", async () 
   for (const [on, permission] of [[false, "granted"], [true, "denied"]] as const) {
     Shown.all = [];
     Shown.permission = permission;
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    fakeTime();
     vi.stubGlobal("Notification", Shown);
     let events: unknown[] = [];
     serveMet(() => events, on);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(50);
-    });
+    await pass(50);
     events = [metEvent("g-new", 2)];
     await goalMet();
-    vi.useRealTimers();
     expect(Shown.all).toEqual([]);
     cleanup();
   }

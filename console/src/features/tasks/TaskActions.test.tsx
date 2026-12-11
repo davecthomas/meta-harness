@@ -1,8 +1,9 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Task } from "../../api";
 import { theme } from "../../theme";
+import { fakeTime, pass } from "../../testClock";
 import { describe, TaskActions } from "./TaskActions";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -82,18 +83,12 @@ test("after a retry that never happens, the reason shows", () => {
 
 test("the claim's line gives way to the reason when it runs out in the browser", async () => {
   // On a fake clock: a real one made this pass or fail by how busy the machine was (main, 2026-12-02).
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-  try {
-    failed({ coming: true, says: SAYS, until: new Date(Date.now() + 60_000).toISOString(), reason: "" });
-    expect(screen.getByText(SAYS)).toBeTruthy();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(61_000);
-    });
-    expect(screen.queryByText(SAYS)).toBeNull();
-    expect(screen.getByText(NOT)).toBeTruthy();
-  } finally {
-    vi.useRealTimers();
-  }
+  fakeTime();
+  failed({ coming: true, says: SAYS, until: new Date(Date.now() + 60_000).toISOString(), reason: "" });
+  expect(screen.getByText(SAYS)).toBeTruthy();
+  await pass(61_000);
+  expect(screen.queryByText(SAYS)).toBeNull();
+  expect(screen.getByText(NOT)).toBeTruthy();
 });
 
 test("Merge shows only when the server offers it: a task Muxxy merges itself is served no merge", () => {
