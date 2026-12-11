@@ -101,7 +101,7 @@ File each as one issue that one pull request can finish, with one label, before 
 
 - Circular import between `planner.sweep` and the supervisor's goal moves (from PR #1308). `tests/supervisor/test_remedies.py` and `test_loop.py` fail when run alone.
 - Local test database names (`mh_test_gwN`) are shared across worktrees, so two lanes running tests at once collide.
-- Flaky tests: `tests/planner/test_draft_sizes.py:269`, and `test_dismissing_another_gap_keeps_the_fix_and_accepting_it_leaves_the_dismissed_gap_out`. The `test_workflow.py:408` flake was a real race, fixed in PR #1388.
+- Flaky tests: `tests/planner/test_draft_sizes.py:269`, and `test_dismissing_another_gap_keeps_the_fix_and_accepting_it_leaves_the_dismissed_gap_out`. The `test_workflow.py:408` flake was a real race, fixed in PR #1388. New tonight: `tests/planner/test_narratives.py:208` failed twice on PR #1388 ("number 3" where it expected "number 2", with "cannot join current thread") and passed on rerun.
 - Control plane tests once stalled at 97% and hit the job's 10-minute limit. Add a per-test timeout (pytest-timeout) so a hang names its test.
 - The console's wait line and `said.py` say "is changing the same files" for a task that waits on an open pull request. The wording is wrong for that case.
 - [ended outside] above: tasks merged outside Muxxy stay running.
