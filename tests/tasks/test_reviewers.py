@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 
+from meta_harness.events import pages
 from meta_harness.tasks import reviewers
 
 OPUS = "harness:pi-review/claude:claude-opus-5-5"
@@ -74,21 +75,19 @@ def test_each_reviewer_has_its_rounds_findings_outcomes_and_cost_within_the_rang
     ]
 
 
-def test_a_last_rounds_findings_are_never_judged_and_events_are_read_page_by_page():
+def test_a_last_rounds_findings_are_never_judged_and_events_are_read_page_by_page(monkeypatch):
     recorded = _events(*_review("t-3", 1, OPUS, 2, 1))
     [row] = reviewers.table(recorded, NOW - timedelta(days=7), NOW + timedelta(seconds=1))
     assert (row["findings"], row["never_judged"]) == (2, 2)
 
-    pages = []
+    afters = []
 
     def read(after, limit, **filters):
-        pages.append(after)
+        afters.append(after)
         start = [e["position"] for e in recorded].index(after) + 1 if after else 0
-        return {"events": recorded[start : start + 2]}
+        return {"events": recorded[start : start + limit]}
 
-    reviewers.PAGE, old = 2, reviewers.PAGE
-    try:
-        assert reviewers.read_all(read, reviewers.EVENT_TYPES) == recorded
-    finally:
-        reviewers.PAGE = old
-    assert pages == [0, 2], "the second page starts after the first page's last event"
+    # The Reviewers route reads with the one reader of every page (events/pages.py).
+    monkeypatch.setattr(pages, "PAGE", 2)
+    assert pages.every(read, event_type=",".join(reviewers.EVENT_TYPES)) == recorded
+    assert afters == [0, 2], "the second page starts after the first page's last event"

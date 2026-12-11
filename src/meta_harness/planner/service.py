@@ -623,6 +623,11 @@ def create_app(
         with app.state.pool.connection() as conn:
             return intake.refs(conn, goal, intake.most())
 
+    def plans_from_text(goal: dict) -> bool:
+        """Whether the goal plans from text, with no open issue (specs.from_text)."""
+        with app.state.pool.connection() as conn:
+            return specs.from_text(conn, goal)
+
     async def must_be_complete(goal: dict) -> bool:
         """Whether the goal's project asks for a status, so each issue Muxxy creates there must be complete."""
         return bool(await ready.asked_for(goal_tracker(tracker, goal)))
@@ -670,7 +675,7 @@ def create_app(
             undecided = await asyncio.to_thread(ready.record, goal, waiting)
             if undecided and goal.get("autonomy") != yolo.YOLO:
                 return True
-            from_text = goal["modality"] in store.PLANNED_MODALITIES or await asyncio.to_thread(specs.of, goal["id"])
+            from_text = await asyncio.to_thread(plans_from_text, goal)
             if not issues and not from_text and goal.get("watch"):
                 # A watching goal waits for its issues as it is: no planning run starts until one comes.
                 return True
@@ -1011,7 +1016,19 @@ def create_app(
         return said, left
 
     async def keep_wait(goal: dict, who: str, left: list[tuple[str, str]]) -> None:
-        """A start that did not go through leaves the goal waiting as it was, with the issues still to claim."""
+        """A start that did not go through leaves the goal waiting as it was, with the issues still to claim. A
+        wait that is over (start_after.over) is not put back: the goal had something to plan by that rule and
+        its start still found nothing, so the release pass would start it into nothing on every turn. It stays
+        paused with no wait, as any goal started with nothing to plan does."""
+        kept = {**goal, "start_after_refs": left}
+
+        def ended() -> bool:
+            with app.state.pool.connection() as conn:
+                return start_after.over(conn, kept)
+
+        if await asyncio.to_thread(ended):
+            log.info("goal %s: its wait is over and its start found nothing to plan, so it stays paused", goal["id"])
+            return
         await asyncio.to_thread(
             change, goal["id"], who, start_after=list(goal.get("start_after") or []), start_after_refs=left
         )

@@ -13,6 +13,7 @@ from meta_harness.config import store as config_store
 from meta_harness.planner import label_watch, reach, repo_pick, store, watch
 from meta_harness.planner.service import create_app
 from meta_harness.planner.tracker import Issue
+from meta_harness.trackers import jira
 from meta_harness.trackers.base import TrackerError
 
 from .test_planner import OPERATOR, REPO, Events, FakeTasks, FakeTracker, _label, _no_title, _number  # noqa: F401
@@ -30,12 +31,23 @@ class Tracker(FakeTracker):
         super().__init__()
         self.unreadable = False
         self.reads: list[str] = []
+        # The goal's repos, when a Jira issue reads with the repo Jira's tracker gives it (jira.repo_for). None
+        # reads it with no repo.
+        self.goal_repos: tuple[str, ...] | None = None
+
+    def _as_jira_reads(self, issue):
+        if self.goal_repos is None or not issue.ref.startswith("jira:"):
+            return issue
+        return dataclasses.replace(issue, repo=jira.repo_for(self.goal_repos, issue.body, issue.labels))
 
     async def list_labeled(self, label, repos):
         self.reads.append(label)
         if self.unreadable:
             raise TrackerError("the tracker did not answer", retryable=False)
-        return await super().list_labeled(label, repos)
+        return [self._as_jira_reads(issue) for issue in await super().list_labeled(label, repos)]
+
+    async def read(self, ref):
+        return self._as_jira_reads(await super().read(ref))
 
     def jira(self, key, label, body="", title="Fix it", labels=()):
         """A Jira-style issue: its repo is not the tracker's to say."""
@@ -447,6 +459,37 @@ def test_a_jira_issue_with_no_pick_or_a_repo_its_owner_cannot_push_to_is_held_as
     assert _link(forbidden)["held_kind"] == "no_repo" and "someone/else" in _link(forbidden)["held_reason"]
     assert "cannot push" in _link(forbidden)["held_reason"]
     assert _goal(goal["id"])["repos"] == [REPO], "a held issue adds no repo"
+
+
+def test_a_one_repo_jira_goal_keeps_an_issue_held_for_its_repo_until_its_text_names_one(api, app, parts, monkeypatch):
+    """Jira's tracker gives every issue of a goal with one repo that repo, whatever the issue names
+    (jira.repo_for). That repo is a default, not the issue's own: the sweep keeps the watch's hold, and runs
+    nothing there, until the issue's text names a repo its owner can push to."""
+    _, tracker, tasks = parts
+    _owner_can_push_to(monkeypatch, REPO)
+    _places(monkeypatch, None)
+    label = _label()
+    goal = _made(api, label, repos=[REPO])
+    tracker.goal_repos = (REPO,)
+    forbidden = tracker.jira(f"WATCH-{_number()}", label, body="Fix it.\n\nRepo: someone/else\n")
+    unnamed = tracker.jira(f"WATCH-{_number()}", label)
+
+    _turn(app)
+    _post(api, f"/v1/goals/{goal['id']}/sweep")
+
+    for ref in (forbidden, unnamed):
+        link = _link(ref)
+        assert (link["held_kind"], link["task_id"]) == ("no_repo", None), link
+    assert "someone/else" in _link(forbidden)["held_reason"], "the watch's reason stays"
+    assert [t for t in tasks.tasks.values() if t["external_ref"] in (forbidden, unnamed)] == []
+
+    tracker.issues[unnamed] = dataclasses.replace(tracker.issues[unnamed], body=f"Fix it.\n\nRepo: {REPO}\n")
+    _turn(app)
+
+    link = _link(unnamed)
+    assert (link["repo"], link["held_kind"]) == (REPO, None)
+    [task] = [t for t in tasks.tasks.values() if t["external_ref"] == unnamed]
+    assert task["repo"] == REPO and _link(forbidden)["held_kind"] == "no_repo"
 
 
 def test_an_own_tracker_issue_in_a_repo_the_owner_cannot_push_to_is_left_alone(api, app, parts, swept, monkeypatch):

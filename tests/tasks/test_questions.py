@@ -115,6 +115,29 @@ def test_a_question_about_a_task_waiting_for_checks_is_answered_from_its_record(
     assert types == ["task_question_asked", "task_question_answered"]
 
 
+def test_a_question_about_a_task_with_more_than_5000_events_reads_its_newest(api, events, asked):
+    task = _task(api)
+    for n in range(5100):
+        events.emit("turn_finished", {"turn": n}, task_id=task["id"])
+    recorded = [{"event_type": t, "payload": p, "position": n, **f} for n, (t, p, f) in enumerate(events.events, 1)]
+
+    def read(from_position=0, limit=500, before_position=None, **filters):
+        """The event service's answer: at most `limit` after from_position, or the last `limit` before
+        before_position."""
+        found = [e for e in recorded if e["position"] > from_position]
+        if before_position is not None:
+            return {"events": [e for e in found if e["position"] < before_position][-limit:]}
+        return {"events": found[:limit]}
+
+    events.read = read
+    reply = api.post(f"/v1/tasks/{task['id']}/questions", json={"question": "Where is it?"}, headers=_as(KEY))
+
+    assert reply.status_code == 200, reply.text
+    shown = json.loads(asked[0]["prompt"].split("--- the task's record ---\n")[1].split("\n--- end of the record")[0])
+    turns = [json.loads(e["detail"])["turn"] for e in shown["events"]]
+    assert turns == list(range(5100 - questions.MOST_EVENTS, 5100))
+
+
 def test_the_answer_event_keeps_the_question_the_model_and_the_cost(api, events, asked):
     task = _task(api)
     api.post(f"/v1/tasks/{task['id']}/questions", json={"question": "Why?"}, headers=_as(KEY))

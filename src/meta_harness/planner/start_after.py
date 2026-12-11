@@ -7,8 +7,11 @@ A goal saved with `start_after` is paused and never started until every goal it 
 a main that lacks that goal's changes; one that waits plans against main as it is once they end.
 
 An issue an awaited goal holds is kept in the waiting goal's `start_after_refs` and claimed when the wait ends
-(`claim`), so the waiting goal plans over it. This module decides the rule; service.py runs it as a pass and
-as part of Start, and `goals.make` sorts the picked issues with `hold_for`.
+(`claim`), so the waiting goal plans over it. The wait is over only when the goal also has something to plan
+(`over`): a goal whose pending issues all went to other open goals stays paused with its wait until one of them
+lets an issue go. A start that finds nothing to plan never puts back a wait that is over, so no goal goes from
+paused to planning and back on every pass. This module decides the rule; service.py runs it as a pass and as
+part of Start, and `goals.make` sorts the picked issues with `hold_for`.
 """
 
 import logging
@@ -16,7 +19,7 @@ from typing import Any
 
 import psycopg
 
-from meta_harness.planner import store
+from meta_harness.planner import specs, store
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -63,16 +66,26 @@ def hold_for(
 
 
 def standing(conn: psycopg.Connection, goal: dict[str, Any]) -> list[dict[str, Any]]:
-    """What a goal's read says of its wait: each goal it waits for with its title (its statement's start when it has none) and status. A goal the asker
-    cannot read, or that is gone, has no title and the status `unknown`."""
+    """What a goal's read says of its wait: each goal it waits for, then each other open goal that holds an issue
+    it waits to take, since it waits for that goal to let the issue go too. So the owner sees why a goal whose
+    awaited goals ended has not started. Each comes with its title (its statement's start when it has none), its
+    status and `holds`, the pending issues it holds. A goal the asker cannot read, or that is gone, has no title
+    and the status `unknown`."""
+    pending = [ref for ref, _ in goal.get("start_after_refs") or []]
+    held = store.holders(conn, pending)
+    ids = list(goal.get("start_after") or [])
+    for ref in pending:
+        if held.get(ref) not in (None, goal["id"], *ids):
+            ids.append(held[ref])
     found = []
-    for goal_id in goal.get("start_after") or []:
+    for goal_id in ids:
+        holds = [ref for ref in pending if held.get(ref) == goal_id]
         try:
             other = store.get(conn, goal_id)
             name = other.get("title") or (other.get("statement") or "")[:120]
-            found.append({"id": goal_id, "title": name, "status": other["status"]})
+            found.append({"id": goal_id, "title": name, "status": other["status"], "holds": holds})
         except store.NotFound:
-            found.append({"id": goal_id, "title": "", "status": "unknown"})
+            found.append({"id": goal_id, "title": "", "status": "unknown", "holds": holds})
     return found
 
 
@@ -92,9 +105,32 @@ def waiting(conn: psycopg.Connection) -> list[dict[str, Any]]:
     return [goal for goal in store.list_goals(conn, ["paused"]) if goal.get("start_after")]
 
 
+def plannable(conn: psycopg.Connection, goal: dict[str, Any]) -> bool:
+    """Whether a waiting goal has something to plan once it starts. One that waits to take no issue has what its
+    start reads: its label, the issues it holds and its text. One that waits to take issues has something once
+    one of them is held by no other open goal, or when it holds an open issue now or plans from text. While its
+    pending issues are all held elsewhere it has nothing: a start would find nothing to plan and stop again."""
+    pending = [ref for ref, _ in goal.get("start_after_refs") or []]
+    if not pending:
+        return True
+    held = store.holders(conn, pending)
+    if any(held.get(ref) in (None, goal["id"]) for ref in pending):
+        return True
+    if any(link["state"] == "open" for link in store.links(conn, goal["id"])):
+        return True
+    return specs.from_text(conn, goal)
+
+
+def over(conn: psycopg.Connection, goal: dict[str, Any]) -> bool:
+    """Whether a goal's wait is over: every goal it waits for has ended, and it has something to plan. The
+    release pass starts a goal on this alone, and a start that found nothing puts back only a wait that is not
+    over, so the pass never starts the same goal into nothing again."""
+    return released(conn, goal) and plannable(conn, goal)
+
+
 def due(conn: psycopg.Connection) -> list[dict[str, Any]]:
     """The waiting goals whose wait is over: they start on this pass."""
-    return [goal for goal in waiting(conn) if released(conn, goal)]
+    return [goal for goal in waiting(conn) if over(conn, goal)]
 
 
 def claim(conn: psycopg.Connection, goal: dict[str, Any]) -> tuple[list[str], list[str], list[tuple[str, str]]]:
