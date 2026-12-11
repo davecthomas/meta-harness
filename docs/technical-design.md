@@ -3343,9 +3343,8 @@ one may have failed. If any of this is in doubt, the merge deploys. A deploy sta
   the multi-platform index's, so builds work on amd64 and arm64. To update a pin, change the tag and take the new
   digest from `docker buildx imagetools inspect name:tag`. Use the top-level `Digest:` line, not a platform's.
   `tests/test_deploy.py` fails if an outside image lacks a tag or digest.
-- **This repo's own checks:** `control-plane.yml` runs the tests across the runner's cores. On a pull request, one job
-  posts the coverage of the changed lines and fails nothing. A job beside it fails only on a type error the change
-  adds (`deploy/type_ratchet.py`).
+- **This repo's own checks:** `control-plane.yml` runs the tests across the runner's cores. On a pull request it
+  posts the coverage of the changed lines, and fails only on a type error the change adds (`deploy/type_ratchet.py`).
   `security.yml` runs `pip-audit` and `npm audit` at high severity on a pull request that changes what is installed,
   and runs them, CodeQL and a scan of the sandbox image each night. The workflows download the Temporal CLI at a
   fixed version and check its hash. Dependabot opens weekly pull requests for minor and patch versions
