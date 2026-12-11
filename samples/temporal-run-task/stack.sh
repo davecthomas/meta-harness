@@ -632,7 +632,10 @@ cmd_run() {
           || { log "expected task $REF-$n to finish on its run taken up again"; failed=1; }
         [ "$(grep -cE '^\[result\] run [0-9]+: ' "$dir/starter-$n.log")" = 1 ] \
           || { log "expected task $REF-$n to finish with one run"; failed=1; }
-        grep -qF 'previous attempt: Worker is shutting down' "$dir/starter-$n.log" \
+        # Temporal's next attempt takes the run up again ("Worker is shutting down"); once its attempts are spent,
+        # the workflow does, and logs that the worker restarted.
+        { grep -qF 'previous attempt: Worker is shutting down' "$dir/starter-$n.log" \
+          || grep -qF "the worker restarted under run run-task-$REF-$n:run-1;" worker.log; } \
           || { log "expected task $REF-$n's run to be taken up again after the worker stopped"; failed=1; }
         grep -F "[run-task-$REF-$n:run-1 attempt " worker.log | grep -F 'still running from an earlier attempt' >/dev/null \
           || { log "expected task $REF-$n's run to re-attach to its own per-run sandbox"; failed=1; }
