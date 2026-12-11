@@ -407,3 +407,11 @@ def test_a_set_aside_task_opens_by_whether_it_asks_the_person_to_act():
     old = {**standing, "checked_at": "2030-01-01T00:00:00+00:00"}
     assert not moves.asks("planner", "set_aside", old, behind)
     assert said.panel({}, "planner", set_aside=True)["opening"] == "The goal goes on without it."
+
+
+def test_a_set_aside_review_says_how_many_findings_are_open():
+    one = said.kind_text("set_aside", {"cause": "review_unresolved", "findings_open": 1})
+    assert "The review left one finding open" in one and "Retry" in one and "could not tell why" not in one
+    none = said.kind_text("set_aside", {"cause": "review_unresolved_conflict"})
+    assert "left findings open" in none and "could not tell why" not in none
+    assert "could not tell why" in said.kind_text("set_aside", {"cause": "unknown"})

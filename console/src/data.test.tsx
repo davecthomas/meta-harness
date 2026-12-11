@@ -540,7 +540,6 @@ const NOT_MOVED = [
   "features/tasks/Changes.tsx",
   "features/tasks/OperatorReview.tsx",
   "features/tasks/SpendReport.tsx",
-  "features/tasks/TaskPage.tsx",
   "features/tasks/TasksPage.tsx",
   "features/tasks/WaitingToStart.tsx",
   "features/tasks/WorkflowApproval.tsx",
@@ -564,7 +563,6 @@ const SENDS_NOT_MOVED = [
   "features/tasks/SteerBox.tsx",
   "features/tasks/TaskActions.tsx",
   "features/tasks/TaskManagerPanel.tsx",
-  "features/tasks/TaskPage.tsx",
   "features/tasks/TasksPage.tsx",
   "features/tasks/WorkflowApproval.tsx",
 ];
@@ -598,7 +596,6 @@ const OLD_SIGNALS = [
   "features/goals/needActions.tsx",
   "features/goals/tabs/PlanTab.tsx",
   "features/goals/tabs/WorkTab.tsx",
-  "features/tasks/TaskPage.tsx",
   "features/tasks/TasksPage.tsx",
 ];
 

@@ -2,7 +2,7 @@ import type { Need } from "./needActions";
 import { SAVES_NOTHING, listed, query, read, type Kind, type Read, send } from "../../client";
 import { rowsAre } from "../../data";
 import { pageWith } from "../tasks/api";
-import { OPEN_STATUSES } from "./startAfter";
+import { OPEN_STATUSES } from "./goalsToWaitFor";
 import { sourceQuery, type IssueSource } from "../trackers/api";
 import type { Diagnosis, Goal, IssueLink, MhEvent, Page } from "../../api";
 import type { Served } from "../../said";
