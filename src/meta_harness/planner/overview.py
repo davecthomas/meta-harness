@@ -668,7 +668,15 @@ def agreed_spend(line: str, found: dict[str, Any]) -> str:
 async def _checked(written: Written) -> dict | None:
     """Sends the report's words through the outbound pipeline before a person reads them, as an update's are
     (updates._checked). Changes `written` in place. Returns the pass's record, or None when it looked at
-    nothing."""
+    nothing.
+
+    A line the writing pass leaves nothing of keeps the words as they reached that pass, so one emptied line
+    does not cost the whole report. Any other stage that blocks (redaction) stops the report, so a credential
+    never reaches the page.
+
+    Raises:
+        OverviewError: A stage other than the writing pass blocked a line.
+    """
     where = outbound.for_console()
     slots: list[tuple[Any, str]] = [(written, "headline"), (written, "spend"), (written, "finished")]
     for name, key in (("moving", "what"), ("not_moving", "why"), ("needs_you", "what"), ("needs_you", "why")):
@@ -677,13 +685,28 @@ async def _checked(written: Written) -> dict | None:
     def get(holder: Any, key: str) -> str:
         return str(holder[key] if isinstance(holder, dict) else getattr(holder, key))
 
-    checked = list(await asyncio.gather(*(outbound.prepare(get(*slot), where) for slot in slots)))
+    async def one(text: str) -> outbound.Checked | str:
+        try:
+            return await outbound.prepare(text, where)
+        except outbound.Blocked as err:
+            if err.stage != "deslop":
+                raise
+            log.warning("The Overview shows a line as the model wrote it: %s", err, extra={"problem": "work"})
+            # The text as it reached the writing pass: a credential redaction took out stays out.
+            return err.text
+
+    try:
+        checked = list(await asyncio.gather(*(one(get(*slot)) for slot in slots)))
+    except outbound.Blocked as err:
+        log.warning("The Overview could not save a report: %s", err, extra={"problem": "work"})
+        raise OverviewError(f"the report was left out: {err}") from err
     for (holder, key), text in zip(slots, checked, strict=True):
         if isinstance(holder, dict):
             holder[key] = str(text)
         else:
             setattr(holder, key, str(text))
-    return writing.record("overview", outbound.writing_outcomes(checked))
+    passed = [text for text in checked if isinstance(text, outbound.Checked)]
+    return writing.record("overview", outbound.writing_outcomes(passed))
 
 
 def _named(items: list[dict[str, str]], titles: dict[str, str]) -> list[dict[str, str]]:
@@ -947,12 +970,12 @@ class Overview:
                 written = Written(headline="No goals are running.")
             if not written.headline:
                 raise OverviewError("the model wrote an empty report")
+            written.spend = agreed_spend(written.spend, found)
+            passed = await _checked(written)
         except OverviewError as err:
             self._failed(f"the Overview report could not be written: {err}")
             return self.view(error=str(err), stale=before is not None, error_said=REPORT_UNWRITTEN)
         self.failed = None
-        written.spend = agreed_spend(written.spend, found)
-        passed = await _checked(written)
         titles = {g["goal_id"]: g["title"] for g in found["goals"]}
         report = {
             "digest": state,
