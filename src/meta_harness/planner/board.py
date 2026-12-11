@@ -14,7 +14,7 @@ Columns:
     running     its task is at work
     review      its pull request is open
     done        its work is finished, or every issue it was split into is
-    stopped     its task failed or was canceled, and nobody is asked about it
+    stopped     its task failed or was canceled, or the goal set it aside, and nobody is asked about it
 
 An issue an outside system holds (`held_by_system`) is never in attention or stopped, and offers nothing: it
 goes on once that system is back.
@@ -177,6 +177,11 @@ def split_column(row: dict, by_ref: dict[str, dict], needed: set[str] | None = N
     return "queued"
 
 
+def _set_aside(row: dict) -> bool:
+    """Whether the goal set the issue aside and it is still open: it goes on without it, so it is Stopped."""
+    return bool(row.get("set_aside")) and row.get("state") != "closed"
+
+
 def column(
     row: dict,
     by_ref: dict[str, dict],
@@ -195,7 +200,7 @@ def column(
     if finished(row):
         return "done"
     stage = row_stage(row)
-    if not held and (stage == shown.STOPPED or row.get("refused_reason")):
+    if not held and (stage == shown.STOPPED or row.get("refused_reason") or _set_aside(row)):
         return "stopped"
     # A task an outside system holds may have failed while its pull request is still open: it is in review.
     if stage == shown.REVIEW or (held and pull_request_open(row)):
@@ -266,6 +271,8 @@ def says(
             return "Not started, see why above"
         if ended:
             return "Left unfinished" if row.get("task_id") else "Never started"
+        if row.get("set_aside") and not row.get("task_id"):
+            return "Set aside"
     waits_on = next((d for d in row.get("depends_on") or [] if d in by_ref and d in needed), None)
     if waits_on:
         return f"Waits on {_short(waits_on)}, which needs you"
