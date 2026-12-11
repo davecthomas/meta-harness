@@ -4,9 +4,48 @@ import { Notifications } from "@mantine/notifications";
 import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
 import type { MhEvent } from "../../api";
-import { SteerBox, runInProgress } from "./SteerBox";
+import { SteerBox, steerable } from "./SteerBox";
 
 afterEach(() => vi.unstubAllGlobals());
+
+// An event of run `run`. A run's prompt names its kind: task (coding), fix or review.
+const ev = (position: number, event_type: string, payload: object = {}, run = "r"): MhEvent => ({ position, event_id: `e${position}`, event_type, time_utc: "2026-11-26T09:00:00Z", source: "s", actor: null, run_id: run, task_id: "t-1", payload });
+const prompt = (position: number, kind: string, run = "r") => ev(position, "run_prompt", { kind, run_id: run }, run);
+// A coding run going: the box steers it.
+const CODING = [prompt(1, "task")];
+
+test("a message is offered while a coding or fix run is going, each run told apart by its id", () => {
+  expect(steerable([])).toBe(false);
+  expect(steerable([prompt(1, "task")])).toBe(true);
+  expect(steerable([prompt(1, "fix")])).toBe(true);
+  expect(steerable([prompt(1, "task"), ev(2, "attempt_finished")])).toBe(false);
+  expect(steerable([prompt(1, "task", "r1"), ev(2, "attempt_finished", {}, "r1"), prompt(3, "fix", "r2")])).toBe(true);
+  // The harness's own end ends the run too, before its attempt is recorded.
+  expect(steerable([prompt(1, "task"), ev(2, "run_finished")])).toBe(false);
+});
+
+const box = (events: MhEvent[]) =>
+  render(
+    <MantineProvider theme={theme}>
+      <Notifications />
+      <SteerBox taskId="t-1" events={events} />
+    </MantineProvider>,
+  );
+
+test("a review run in progress after a finished coding run gives no Steer box: the reviewer is not the agent doing the work", () => {
+  const events = [prompt(1, "task", "r1"), ev(2, "attempt_finished", {}, "r1"), prompt(3, "review", "r2")];
+  expect(steerable(events)).toBe(false);
+  box(events);
+  expect(screen.queryByLabelText("Message to the agent")).toBeNull();
+  expect(screen.getByLabelText("Question about the task")).toBeTruthy();
+});
+
+test("with two attempts in parallel, one finished, the other still gets the Steer box", () => {
+  const events = [prompt(1, "task", "r1"), prompt(2, "task", "r2"), ev(3, "attempt_finished", {}, "r1")];
+  expect(steerable(events)).toBe(true);
+  box(events);
+  expect(screen.getByLabelText("Message to the agent")).toBeTruthy();
+});
 
 test("Send, Send after and Stop after this turn post the operator's word to the task", async () => {
   const posted: unknown[] = [];
@@ -17,7 +56,7 @@ test("Send, Send after and Stop after this turn post the operator's word to the 
   render(
     <MantineProvider theme={theme}>
       <Notifications />
-      <SteerBox taskId="t-1" events={[]} />
+      <SteerBox taskId="t-1" events={CODING} />
     </MantineProvider>,
   );
   fireEvent.change(screen.getByLabelText("Message to the agent"), { target: { value: "Use the helper." } });
@@ -25,15 +64,6 @@ test("Send, Send after and Stop after this turn post the operator's word to the 
   await waitFor(() => expect(posted).toHaveLength(1));
   fireEvent.click(screen.getByRole("button", { name: "Stop after this turn" }));
   await waitFor(() => expect(posted).toEqual([{ text: "Use the helper.", when: "next_turn" }, { text: "", when: "stop" }]));
-});
-
-const ev = (position: number, event_type: string, payload: object = {}): MhEvent => ({ position, event_id: `e${position}`, event_type, time_utc: "2026-11-26T09:00:00Z", source: "s", actor: null, run_id: "r", task_id: "t-1", payload });
-
-test("a run is in progress until an attempt_finished follows its prompt", () => {
-  expect(runInProgress([])).toBe(false);
-  expect(runInProgress([ev(1, "run_prompt")])).toBe(true);
-  expect(runInProgress([ev(1, "run_prompt"), ev(2, "attempt_finished")])).toBe(false);
-  expect(runInProgress([ev(1, "run_prompt"), ev(2, "attempt_finished"), ev(3, "run_prompt")])).toBe(true);
 });
 
 test("Send shows the message under the typing marker, then the agent's answer", async () => {
@@ -44,7 +74,7 @@ test("Send shows the message under the typing marker, then the agent's answer", 
       <SteerBox taskId="t-1" events={events} />
     </MantineProvider>
   );
-  const base = [ev(1, "run_prompt")];
+  const base = CODING;
   const { rerender } = render(ui(base));
   fireEvent.change(screen.getByLabelText("Message to the agent"), { target: { value: "Use the helper." } });
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -66,11 +96,11 @@ test("a question asked between runs shows the typing marker, then Muxxy's answer
     posted.push({ url, body: JSON.parse(String(init?.body)) });
     return new Promise<Response>((resolve) => (reply = resolve));
   });
-  const done = [ev(1, "run_prompt"), ev(2, "attempt_finished")];
+  const done = [prompt(1, "task"), ev(2, "attempt_finished")];
   render(
     <MantineProvider theme={theme}>
       <Notifications />
-      <SteerBox taskId="t-1" events={done} between />
+      <SteerBox taskId="t-1" events={done} />
     </MantineProvider>,
   );
   fireEvent.change(screen.getByLabelText("Question about the task"), { target: { value: "What is it waiting for?" } });
@@ -98,7 +128,7 @@ test("each steering button is busy from the press, and a refusal shows beside it
     const refuse = refusing("The run has ended.");
     const page = render(
       <MantineProvider theme={theme}>
-        <SteerBox taskId="t-1" events={[]} />
+        <SteerBox taskId="t-1" events={CODING} />
       </MantineProvider>,
     );
     fireEvent.change(screen.getByLabelText("Message to the agent"), { target: { value: "Use the helper." } });
@@ -120,7 +150,7 @@ test("Ask is busy from the press, and a refusal shows beside it with the questio
   const refuse = refusing("Muxxy cannot answer now.");
   render(
     <MantineProvider theme={theme}>
-      <SteerBox taskId="t-1" events={[]} between />
+      <SteerBox taskId="t-1" events={[]} />
     </MantineProvider>,
   );
   fireEvent.change(screen.getByLabelText("Question about the task"), { target: { value: "What is it waiting for?" } });

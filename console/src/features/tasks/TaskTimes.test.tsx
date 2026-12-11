@@ -12,8 +12,9 @@ const change = (position: number, to: string, time_utc: string): MhEvent =>
   ({ position, event_id: `e-${position}`, event_type: "task_status_changed", time_utc, source: "t", actor: null, run_id: null, task_id: "t-1", payload: { to } }) as MhEvent;
 
 const CREATED = "2025-03-04T10:00:00Z";
+// The task as the Task API serves it: ended is its decision, and status what the task's newest change led to.
 const show = (events: MhEvent[], ended: boolean) =>
-  render(<MantineProvider theme={theme}><Facts items={taskTimeFacts(CREATED, events, ended)} /></MantineProvider>);
+  render(<MantineProvider theme={theme}><Facts items={taskTimeFacts({ created_at: CREATED, status: String(events.at(-1)?.payload.to), ended }, events)} /></MantineProvider>);
 
 test("an ended task shows its created and completed date, time and zone", () => {
   show([change(1, "running", "2025-03-04T10:05:00Z"), change(2, "closed", "2025-03-04T11:30:00Z")], true);

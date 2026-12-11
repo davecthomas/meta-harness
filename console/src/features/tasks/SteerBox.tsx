@@ -8,16 +8,16 @@ import { AiTyping } from "../../components/AiWriting";
 import { SubTitle } from "../../components/ui";
 import { ActionButton } from "../../components/ActionButton";
 import type { Run } from "../../action";
+import { runsGoing } from "./runsGoing";
 
-// Whether an agent run is going: the newest run_prompt has no attempt_finished after it.
-export function runInProgress(events: MhEvent[]): boolean {
-  let prompt = -1;
-  let finished = -1;
-  for (const e of events) {
-    if (e.event_type === "run_prompt") prompt = Math.max(prompt, e.position);
-    else if (e.event_type === "attempt_finished") finished = Math.max(finished, e.position);
-  }
-  return prompt >= 0 && finished < prompt;
+// The kinds of run a message steers: the coding run and a fix run, whose agent does the task's work. A review's
+// agent does not, so a message sent to it would not change the work.
+const STEERED = ["task", "fix"];
+
+// Whether a message can steer the task now: a coding or fix run of it is going. The one answer to that on the
+// task's page: the Steer box and the line said between runs both ask it.
+export function steerable(events: MhEvent[]): boolean {
+  return runsGoing(events).some((run) => STEERED.includes(run.kind));
 }
 
 // The agent's answer to a sent message: the first turn_finished with text after the message's event.
@@ -30,9 +30,9 @@ function answerTo(events: MhEvent[], text: string, after: number): string | null
 
 // Steer a running task: a message the agent reads at its next turn, or one it gets when it would stop, or stop
 // the run after the turn in progress, keeping its work. Each is recorded with the operator as actor.
-// Between runs the same box asks Muxxy about the task instead.
-export function SteerBox({ taskId, events, between = false }: { taskId: string; events: MhEvent[]; between?: boolean }) {
-  return between ? <AskMuxxy taskId={taskId} /> : <Steering taskId={taskId} events={events} />;
+// While no coding or fix run is going (steerable), the same box asks Muxxy about the task instead.
+export function SteerBox({ taskId, events }: { taskId: string; events: MhEvent[] }) {
+  return steerable(events) ? <Steering taskId={taskId} events={events} /> : <AskMuxxy taskId={taskId} />;
 }
 
 // Asks Muxxy a question about a task between its runs. It answers from the task's record: its issue, its runs
