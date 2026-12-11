@@ -2,7 +2,6 @@ import { useEffect } from "react";
 import { api } from "./api";
 import { KINDS, query, type Kind } from "./client";
 import { changed, streamIs, type Change } from "./data";
-import { heard, WORK } from "./features/goals/goalSync";
 
 // The console's one stream of what changed, open while someone is signed in.
 //
@@ -29,14 +28,6 @@ export function changeOf(line: unknown): Change | null {
     task: typeof said.task_id === "string" && said.task_id ? said.task_id : null,
     goal: typeof said.goal_id === "string" && said.goal_id ? said.goal_id : null,
   };
-}
-
-// Tells the store a batch of changes, and sends the old signals for the pages not yet moved to the store: a goal's
-// page hears every change of its goal (its spend included), and a page of many goals hears the work's.
-function tell(batch: Change[]): void {
-  void changed(batch);
-  const goals = [...new Set(batch.flatMap((change) => (change.goal ? [change.goal] : [])))];
-  if (goals.length || batch.some((change) => change.kinds.some((kind) => WORK.includes(kind)))) heard(goals);
 }
 
 // How long before a stream that failed is opened again: at once the first time, since the usual cause is a
@@ -83,7 +74,7 @@ function follow(): () => void {
             settle = undefined;
             const told = batch;
             batch = [];
-            if (live) tell(told);
+            if (live) void changed(told);
           }, SETTLE_MS);
         });
         stream.onerror = () => {

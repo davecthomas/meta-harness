@@ -52,7 +52,7 @@ function scrollSoon(tab: GoalTab | undefined): ReturnType<typeof setTimeout> | u
 }
 
 // For the goal's page: how many of the goal's needs are in each tab, read again with the page's live updates
-// (a change to the goal reads the list again, goalSync.ts). It also opens a need where it is: a button on the
+// (a change to the needs reads the list again, data.ts). It also opens a need where it is: a button on the
 // page sends OPEN_NEED, and a link from another page has `?need=<action>`, which is taken off the address once
 // the tab is open, as `?do=` is. goTab: shows a tab. arrived: the goal is shown.
 export function useTabNeeds(goalId: string, goTab: (id: string) => void, arrived: boolean): Record<string, number> {

@@ -5,8 +5,8 @@ import { Failed } from "./Failed";
 
 // A button whose click sends something to a service. From the click until the page shows the result it takes no
 // second click, shows a spinner and says what it is doing ("Pausing…"), so a click never looks lost and is never
-// sent twice (action.ts). A failure shows under it with what to do next. A file that sends any other way is on
-// data.test.tsx's list of sends not yet moved, which only shrinks.
+// sent twice (action.ts). A failure shows under it with what to do next. data.test.tsx fails a file that runs a
+// described send any other way.
 export function ActionButton(props: ButtonProps & {
   // What the button sends, each send through `run`, and what the page does with the answer.
   run: (run: Run) => Promise<unknown> | unknown;
