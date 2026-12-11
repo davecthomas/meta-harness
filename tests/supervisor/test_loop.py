@@ -797,7 +797,14 @@ async def test_a_held_tasks_run_is_stopped_when_a_person_merged_its_pull_request
     # Muxxy's own merge, waiting on the merge commit's checks: its run recorded the merge.
     checking = held(63)
     for task in (ours, checking):
-        events.stored.append({"task_id": task["id"], "event_type": "pull_request_merged", "source": "run"})
+        events.stored.append(
+            {
+                "task_id": task["id"],
+                "event_type": "pull_request_merged",
+                "source": "run",
+                "payload": {"pr_url": task["pr_url"]},
+            }
+        )
 
     result = await supervisor.pass_once()
 
@@ -920,6 +927,98 @@ async def test_a_task_started_over_ends_as_merged_once_a_person_merges_its_new_p
     assert (
         found["said"]["text"] == "Pull request #92 merged outside Muxxy. Muxxy stops the task's run and ends the task."
     )
+
+
+def _reopened(old: str) -> str:
+    """A task whose pull request merged and whose issue was then opened again, from the task store, and its new
+    run started. Returns its id."""
+    from meta_harness.tasks import store as task_store
+
+    made = task_store.NewTask(
+        external_ref=f"test:{uuid.uuid4().hex[:8]}",
+        repo=REPO,
+        task_type="bug",
+        priority=0,
+        title="Fix the parser",
+        description="Fix the parser.",
+        acceptance_checks=["the tests pass"],
+    )
+    with db.connect(autocommit=True) as conn:
+        task_id = task_store.create(conn, "dave", made)[0]["id"]
+        task_store.set_status(conn, task_id, "running", "Muxxy started the task's run")
+        task_store.set_status(conn, task_id, "ready", "its review passed", pr_url=old, head_sha="old-head")
+        task_store.set_status(conn, task_id, "closed", "its pull request merged")
+        task_store.reopen(conn, task_id, dataclasses.replace(made, description="It broke again."), "planner")
+        task_store.set_status(conn, task_id, "running", "Muxxy started the task's run", reason_kind="run_started")
+    return task_id
+
+
+async def test_a_reopened_task_is_not_ended_by_the_pull_request_that_merged_before_its_issue_opened_again(world):
+    """A watched goal's issue opened again after its pull request merged. The task's new run starts fresh, and the
+    old pull request's merge is not the new work's end: the Task Manager leaves the run alone. Once the run opens a
+    new pull request, a person's merge of that one ends the task."""
+    from meta_harness.tasks import store as task_store
+
+    supervisor, tasks, _, workflows, host = world
+    old, new = f"https://github.com/{REPO}/pull/101", f"https://github.com/{REPO}/pull/102"
+    task_id = _reopened(old)
+    with db.connect(autocommit=True) as conn:
+        tasks.tasks[task_id] = task_store.get(conn, task_id)
+    workflows.states[task_id] = "running"
+    # A person merged the old pull request two hours before the issue opened again.
+    host.pulls[101], host.ended[101] = "merged", (datetime.now(UTC) - timedelta(hours=2)).isoformat()
+
+    result = await supervisor.pass_once()
+
+    assert workflows.stopped == [] and result.ended == [] and task_id not in result.driven
+    assert _standing(task_id)["owner"] == "workflow"
+
+    with db.connect(autocommit=True) as conn:
+        task_store.set_status(conn, task_id, "running", "its pull request is open, waiting for its checks", pr_url=new)
+        tasks.tasks[task_id] = task_store.get(conn, task_id)
+    host.pulls[102] = "merged"
+
+    await supervisor.pass_once()
+
+    assert workflows.stopped == [(task_id, "merged", new)]
+
+
+async def test_muxxys_merge_of_a_reopened_tasks_old_pull_request_does_not_hide_a_persons_merge_of_its_new_one(world):
+    """Muxxy merged the task's first pull request, and its run recorded that merge. A person merged the pull request
+    the reopened task's run opened: that merge is not Muxxy's, so the Task Manager stops the run. Muxxy's own merge
+    of the new one is still left to its run."""
+    from meta_harness.tasks import store as task_store
+
+    supervisor, tasks, events, workflows, host = world
+    old = f"https://github.com/{REPO}/pull/111"
+
+    def reopened(number: int) -> dict:
+        task_id = _reopened(old)
+        with db.connect(autocommit=True) as conn:
+            pr_url = f"https://github.com/{REPO}/pull/{number}"
+            task_store.set_status(conn, task_id, "running", "its pull request is open", pr_url=pr_url)
+            tasks.tasks[task_id] = task_store.get(conn, task_id)
+        workflows.states[task_id] = "running"
+        host.pulls[number] = "merged"
+        events.stored.append(
+            {"task_id": task_id, "event_type": "pull_request_merged", "source": "run", "payload": {"pr_url": old}}
+        )
+        return tasks.tasks[task_id]
+
+    theirs, ours = reopened(112), reopened(113)
+    events.stored.append(
+        {
+            "task_id": ours["id"],
+            "event_type": "pull_request_merged",
+            "source": "run",
+            "payload": {"pr_url": ours["pr_url"]},
+        }
+    )
+
+    await supervisor.pass_once()
+
+    assert workflows.stopped == [(theirs["id"], "merged", theirs["pr_url"])]
+    assert _standing(ours["id"])["owner"] == "workflow"
 
 
 async def test_a_task_past_its_sizes_turns_is_sent_back_no_more_and_still_merges(world, monkeypatch):

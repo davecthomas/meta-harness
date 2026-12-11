@@ -1,0 +1,79 @@
+{
+  "security_alerts": "muxxy-health-security",
+  "repos": {
+    "davecthomas/meta-harness": {
+      "default": "muxxy-planner",
+      "themes": [
+        {
+          "label": "muxxy-console",
+          "paths": ["console", "src/meta_harness/edge"]
+        },
+        {
+          "label": "muxxy-planner",
+          "paths": [
+            "src/meta_harness/planner",
+            "src/meta_harness/trackers",
+            "src/meta_harness/outbound",
+            "src/meta_harness/said.py",
+            "src/meta_harness/run_service/writing.py",
+            "tests/planner",
+            "tests/trackers",
+            "tests/outbound"
+          ]
+        },
+        {
+          "label": "muxxy-runs",
+          "paths": [
+            "src/meta_harness/run_service",
+            "src/meta_harness/supervisor",
+            "src/meta_harness/tasks",
+            "src/meta_harness/scheduler",
+            "samples",
+            "config/harness_profiles.json",
+            "config/task_policy.json",
+            "tests/run_service",
+            "tests/supervisor",
+            "tests/tasks",
+            "tests/scheduler"
+          ]
+        },
+        {
+          "label": "muxxy-health-security",
+          "paths": [
+            "src/meta_harness/health",
+            "src/meta_harness/problems.py",
+            "src/meta_harness/row_rules.py",
+            "src/meta_harness/outbound/credentials.py",
+            "src/meta_harness/planner/security_alerts.py",
+            "src/meta_harness/run_service/security_review.py",
+            "src/meta_harness/tasks/workflow_changes.py",
+            "images",
+            "config/system_health.json",
+            "tests/health",
+            "tests/planner/test_security_alerts.py"
+          ]
+        },
+        {
+          "label": "muxxy-ci-deploy",
+          "paths": [
+            ".github",
+            "deploy",
+            "docs",
+            "scripts",
+            "README.md",
+            "AGENTS.md",
+            "Makefile",
+            "compose.yaml",
+            "pyproject.toml",
+            "uv.lock",
+            "src/meta_harness/versioning.py",
+            "tests/test_deploy.py",
+            "tests/test_deploy_rollback.py",
+            "tests/test_platform_guard.py",
+            "tests/test_versioning.py"
+          ]
+        }
+      ]
+    }
+  }
+}

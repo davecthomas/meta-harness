@@ -133,11 +133,15 @@ class Published:
 
 @dataclass
 class WorkflowChange:
-    """A change to a repo's workflow files. digest names the files' paths, modes and contents exactly."""
+    """A change to a repo's workflow files. digest names the files' paths, modes and contents exactly, and those
+    of the repo files they run (`called`)."""
 
     digest: str
+    # The workflow and local action files the change touches: what a message about the change names.
     files: list[str]
     diff: str
+    # The other repo files those run, changed or not. diff shows each, and a file it cannot show is named there.
+    called: list[str] = field(default_factory=list)
 
 
 class ApprovalNeeded(errors.NotNow):

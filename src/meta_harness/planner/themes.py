@@ -1,0 +1,134 @@
+"""The theme label of an issue Muxxy files on its own, so a person finds the work of one area together.
+
+A review's follow-ups and a security alert are filed with no goal to take them in (follow_ups.py,
+security_alerts.py). Each goes to its project's pick-up status (`filings.settle`) under one theme label, such as
+`muxxy-console`, and a person takes it into a later goal from there. The labels and the paths each one covers are
+kept in one file, config/theme_labels.json, never in code:
+
+- `repos`: for each repo, its `themes`, each a `label` and the `paths` it covers (a folder or a file, from the
+  repo's root), and an optional `default`, the label of work none of them covers. A repo with no entry gets no
+  theme label.
+- `security_alerts`: the label of every security alert's issue, in any repo; "" for none.
+
+A path belongs to the theme that lists the longest path holding it, so `src/meta_harness/planner/security_alerts.py`
+can sit in another theme than the rest of `src/meta_harness/planner`. `check_settings` stops the planner at startup
+when the file cannot be read or says something it cannot use.
+"""
+
+import json
+import re
+from functools import cache
+from typing import Any
+
+from meta_harness.run_service.paths import REPO_ROOT
+
+PATH = REPO_ROOT / "config" / "theme_labels.json"
+# A label every tracker takes as one: Jira's hold no space, and a comma would split it in a list.
+LABEL = re.compile(r"^[^\s,]{1,50}$")
+
+
+@cache
+def settings() -> dict[str, Any]:
+    return json.loads(PATH.read_text(encoding="utf-8"))
+
+
+def _clean(path: str) -> str:
+    return path.strip().removeprefix("./").strip("/")
+
+
+def _label_problem(where: str, label: Any) -> str:
+    if isinstance(label, str) and LABEL.match(label):
+        return ""
+    return f"{where} must be one label of up to 50 characters with no space or comma"
+
+
+def problems(config: Any) -> list[str]:
+    """Each thing wrong with the file's settings, said with what to write instead."""
+    if not isinstance(config, dict):
+        return ["it must be an object with repos and security_alerts"]
+    found = []
+    alerts = config.get("security_alerts")
+    if alerts != "" and (problem := _label_problem("security_alerts", alerts)):
+        found.append(f'{problem}, or "" for none')
+    repos = config.get("repos")
+    if not isinstance(repos, dict):
+        return [*found, "repos must map each repo, as owner/name, to its themes"]
+    for repo, entry in repos.items():
+        if not isinstance(repo, str) or repo.count("/") != 1:
+            found.append(f"repos names {repo!r}: name each repo as owner/name")
+            continue
+        if not isinstance(entry, dict) or not isinstance(entry.get("themes"), list):
+            found.append(f"repos.{repo} must have themes, a list of a label and the paths it covers")
+            continue
+        if "default" in entry and (problem := _label_problem(f"repos.{repo}.default", entry["default"])):
+            found.append(problem)
+        seen: dict[str, str] = {}
+        for n, theme in enumerate(entry["themes"], 1):
+            where = f"repos.{repo}.themes {n}"
+            if not isinstance(theme, dict):
+                found.append(f"{where} must be a label and the paths it covers")
+                continue
+            if problem := _label_problem(f"{where}'s label", theme.get("label")):
+                found.append(problem)
+            paths = theme.get("paths")
+            if not isinstance(paths, list) or not paths:
+                found.append(f"{where} must list the paths it covers")
+                continue
+            for path in paths:
+                if not isinstance(path, str) or not _clean(path) or ".." in path.split("/"):
+                    found.append(f"{where} lists {path!r}: write a folder or a file from the repo's root")
+                elif _clean(path) in seen:
+                    found.append(f"{where} lists {path!r}, which {seen[_clean(path)]} lists too: keep it in one")
+                else:
+                    seen[_clean(path)] = where
+    return found
+
+
+def check_settings() -> None:
+    """Raises RuntimeError naming what is wrong with config/theme_labels.json."""
+    try:
+        config = settings()
+    except (OSError, ValueError) as err:
+        raise RuntimeError(f"{PATH.name}: not readable ({err}). Restore config/{PATH.name}") from err
+    if found := problems(config):
+        raise RuntimeError(f"{PATH.name}: {'; '.join(found)}")
+
+
+def alerts_label() -> str:
+    """The label of a security alert's issue; "" for none."""
+    return str(settings().get("security_alerts") or "")
+
+
+def _entry(repo: str) -> dict[str, Any]:
+    repos = settings().get("repos") or {}
+    return next((entry for name, entry in repos.items() if name.lower() == repo.lower()), {})
+
+
+def themed(repo: str) -> bool:
+    """Whether the repo has themes."""
+    return bool(_entry(repo).get("themes"))
+
+
+def of(repo: str, path: str) -> str:
+    """The label of the theme that covers the path most closely; "" when no theme of the repo covers it."""
+    wanted = _clean(path or "")
+    best, label = -1, ""
+    for theme in _entry(repo).get("themes") or []:
+        for covered in map(_clean, theme["paths"]):
+            if (wanted == covered or wanted.startswith(covered + "/")) and len(covered) > best:
+                best, label = len(covered), theme["label"]
+    return label
+
+
+def label_for(repo: str, paths: list[str]) -> str:
+    """The label of the theme that covers the most of the paths, the first listed on a tie. With none covered,
+    the repo's default; "" for a repo with no themes."""
+    entry = _entry(repo)
+    counted: dict[str, int] = {}
+    for path in paths:
+        if label := of(repo, path):
+            counted[label] = counted.get(label, 0) + 1
+    if not counted:
+        return str(entry.get("default") or "")
+    order = [theme["label"] for theme in entry.get("themes") or []]
+    return max(counted, key=lambda label: (counted[label], -order.index(label)))

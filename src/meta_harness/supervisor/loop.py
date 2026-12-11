@@ -373,7 +373,7 @@ class Supervisor:
         ended_outside = (
             not parked
             and pulls.ended_while_held(held, task, now)
-            and not (held_state == "merged" and await asyncio.to_thread(_merged_it, self.events, task["id"]))
+            and not (held_state == "merged" and await asyncio.to_thread(_merged_it, self.events, task))
         )
         pull_state, pull = (held_state, held) if parked or ended_outside else ("none", None)
         auto_merge = bool(goal and goal.get("auto_merge"))
@@ -995,11 +995,12 @@ def over_turns(events: Events, task: dict) -> bool:
     return most is not None and turns_so_far(events, task["id"]) > most
 
 
-def _merged_it(events: Events, task_id: str) -> bool:
+def _merged_it(events: Events, task: dict) -> bool:
     """Whether Muxxy merged the task's pull request itself: its run records pull_request_merged as it merges. The
-    goal sweep and the Task Manager record the same event for a merge they found, which is not Muxxy's own."""
-    found = events.read(0, 50, task_id=task_id, event_type="pull_request_merged").get("events") or []
-    return any(event.get("source") == "run" for event in found)
+    goal sweep and the Task Manager record the same event for a merge they found, which is not Muxxy's own. Only
+    a merge of the pull request the task holds now counts: a reopened task's earlier one may have been Muxxy's."""
+    found = events.read(0, 50, task_id=task["id"], event_type="pull_request_merged").get("events") or []
+    return any(event.get("source") == "run" for event in pulls.merges_of(found, task["pr_url"]))
 
 
 def spent_and_last(events: Events, task_id: str) -> tuple[Decimal, Decimal]:

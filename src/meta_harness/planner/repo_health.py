@@ -8,7 +8,8 @@ This reads what the run service and the planner already record of them, and deci
 standing checks (`base_check_ran`), the fix task for a failing base (`planner.base_fix`), the checks re-run
 for failing by chance (`remedy_applied`), and the merges a deploy check said were live (`merge_checks`).
 The answer is kept by who may see it and dropped by a change to a repo's base or checks (`kept.py`). The code
-host is read by a repeating pass, never while a page waits, once a repo has been read.
+host is read by a repeating pass, never while a page waits, once a repo has been read. That one read serves every
+caller, so what it says of a repo is shown only to a caller who may read the repo on GitHub (`_shown`).
 """
 
 import asyncio
@@ -20,7 +21,7 @@ from typing import Any
 from fastapi import Depends, FastAPI
 
 from meta_harness import db, kept, owners
-from meta_harness.planner import base_fix, repos, store
+from meta_harness.planner import base_fix, reach, repos, store
 from meta_harness.run_service import base_repair
 from meta_harness.supervisor.goals import goal_standing
 
@@ -247,6 +248,15 @@ def gather(
     return sorted(found, key=lambda r: (not (r["base"] and r["base"]["state"] == "failing"), r["repo"].lower()))
 
 
+async def _shown(who: str) -> set[str] | None:
+    """The repos, lowercased, whose check names, check times and last deploy the caller is shown; None for every
+    repo. The code host is read once for every caller, so a console user held to their own GitHub access sees
+    them only for a repo that access reaches (`reach.py`). An admin sees every repo's."""
+    if owners.asking_admin() or not reach.own_access():
+        return None
+    return set(await reach.repos_of(who, write=False))
+
+
 # How often the checks each repo shows are read again from the code host, off any page's wait.
 RENEW_SECONDS = 30.0
 # The most a kept answer stands without an event dropping it.
@@ -266,7 +276,8 @@ def register(
 
     The answer is kept by who may see it (`kept.py`) and dropped by a change to a repo's base or checks. What
     the code host said of each repo is kept apart and renewed by the pass, so a page's read never waits on the
-    code host once it has been read, and an unreachable host leaves the last answer in place."""
+    code host once it has been read, and an unreachable host leaves the last answer in place. Each answer holds
+    it only for the repos its caller is shown (`_shown`)."""
     answers = kept.Answers()
     # Each repo's usual check times, check names and last deploy as the code host last said them.
     host: dict[str, tuple[dict[str, int], list[str], dict | None]] = {}
@@ -307,13 +318,17 @@ def register(
 
     app.state.renew_repo_health = renew
 
-    async def build() -> tuple[dict, bool]:
+    async def build(who: str) -> tuple[dict, bool]:
         usual: dict[str, dict[str, int]] = {}
         deploys: dict[str, dict] = {}
         every: dict[str, list[str]] = {}
+        shown = await _shown(who)
         for name in await asyncio.to_thread(names):
             if "/" in name and not name.startswith(("/", ".")):
                 key = name.lower()
+                if shown is not None and key not in shown:
+                    # Its row has Muxxy's own data, and no check names, check times or last deploy.
+                    continue
                 if key not in host:
                     await renew_one(name)
                 usual[key], every[key], ran = host.get(key) or ({}, [], None)
@@ -332,7 +347,7 @@ def register(
         return await answers.answer_async(
             ("repos",),
             kept.audience(owners.asking_admin(), who),
-            build,
+            lambda: build(who),
             kinds=("repo",),
             seconds=KEPT_SECONDS,
         )

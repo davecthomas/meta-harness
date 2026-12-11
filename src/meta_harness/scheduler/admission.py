@@ -56,6 +56,7 @@ from meta_harness.tasks import spend as spend_sum
 from meta_harness.events.client import stable_event_id
 from meta_harness.money import usd
 from meta_harness.scheduler import holds
+from meta_harness.supervisor import pulls
 from meta_harness.scheduler.holds import Hold
 
 log = logging.getLogger("meta_harness.scheduler")
@@ -75,7 +76,7 @@ SYSTEM_LANE = "system"
 # task on when it merges (closed) or closes unmerged (canceled): planner/sweep.py.
 AT_PULL_REQUEST = ("ready", "review_unresolved")
 # How a task sent back to the queue goes on at its open pull request: to merge it, or through its review loop.
-BACK_TO_PULL_REQUEST = ("merge", "review")
+BACK_TO_PULL_REQUEST = pulls.BACK_TO_PULL_REQUEST
 
 
 @dataclass

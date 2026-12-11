@@ -33,7 +33,7 @@ from meta_harness import said, shown
 from meta_harness import auth, budget_request, db, local_repos, owners, prompts
 from meta_harness import code_hosts
 from meta_harness.scheduler import holds
-from meta_harness.supervisor import moves, standing
+from meta_harness.supervisor import moves, pulls, standing
 from meta_harness.tasks import (
     leaderboard,
     performance,
@@ -898,7 +898,8 @@ def create_app(
     @app.post("/v1/tasks/{task_id}/clear")
     def clear(task_id: str, who: Caller = Depends(caller)) -> dict:
         """Take a ready or review_unresolved task off the list: closed when its pull request merged, as the
-        merge's recorded event shows, else canceled. The pull request on GitHub is left as it is."""
+        merge's recorded event shows, else canceled. The pull request on GitHub is left as it is. Only a merge of
+        the pull request it holds now counts: a reopened task's earlier one merged too (pulls.merges_of)."""
         with app.state.pool.connection() as conn:
             task = visible(store.get(conn, task_id), who)
         if task["status"] not in CLEARABLE:
@@ -907,7 +908,8 @@ def create_app(
             )
         number = (task.get("pr_url") or "").rstrip("/").rsplit("/", 1)[-1] or "?"
         try:
-            merged = bool(events.read(0, 1, task_id=task_id, event_type="pull_request_merged")["events"])
+            recorded = events.read(0, 50, task_id=task_id, event_type="pull_request_merged")["events"]
+            merged = bool(pulls.merges_of(recorded, task.get("pr_url") or ""))
         except Exception:  # noqa: BLE001 - an unreadable record clears as canceled, which the reason says
             merged = False
         if merged:

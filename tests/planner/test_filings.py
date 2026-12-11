@@ -123,3 +123,19 @@ def test_a_filing_whose_issue_is_gone_from_the_tracker_is_filed_again(key, monke
     again = _file(key, tracker, _text(key))
 
     assert again.ref != first.ref and len(tracker.created) == 2
+
+
+def test_a_key_held_by_an_open_issue_is_found_and_one_whose_issue_closed_is_not(key):
+    """A finding raised again goes on the open issue that holds it, and a closed issue holds nothing."""
+    tracker = WritingTracker()
+    first = asyncio.run(tracker.create_issue(REPO, "Follow-ups", _text(key), []))
+    other = asyncio.run(tracker.create_issue(REPO, "More follow-ups", _text(key), []))
+    one, two, unknown = f"{key}:one", f"{key}:two", f"{key}:unknown"
+
+    asyncio.run(filings.hold([one, two], REPO, first.ref))
+    assert asyncio.run(filings.holding(tracker, [one, two, unknown])) == {one: first.ref, two: first.ref}
+
+    asyncio.run(filings.hold([two], REPO, other.ref))
+    tracker.issues[first.ref].state = "closed"
+    assert asyncio.run(filings.holding(tracker, [one, two])) == {two: other.ref}, "held where it was put last"
+    assert asyncio.run(filings.holding(tracker, [])) == {}
