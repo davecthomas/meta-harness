@@ -4,6 +4,7 @@ import { retries } from "../../client";
 import { changed } from "../../data";
 import { forgetNeeds, needsYouItems, needsYouNote, useNeedsYou, type ServerNeed } from "./needsYou";
 import { forgetRepoHealth } from "../repos/health";
+import { raisesGoalBudget } from "../goals/needActions";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -30,6 +31,14 @@ test("a row is what the planner's list says: what it asks, what it is about, why
   expect(rows[0].detail).toBe("The plan is ready, with 3 new tasks. None of its tasks start until you approve it.");
   expect([rows[1].href, rows[1].hrefLabel, rows[1].since]).toEqual(["https://github.com/o/r/pull/9", "Open the pull request", "2026-11-23T10:00:00Z"]);
   expect(rows[0].href).toBeUndefined();
+});
+
+test("a watching goal's month budget need keys and links as a goal's budget need does", () => {
+  const [row] = needsYouItems([need({ key: "raise_or_stop_watching:g-3", action: "raise_or_stop_watching", asks: "Raise the budget or stop watching", goal_id: "g-3", goal: "Issues labeled mh:fix" })]);
+  expect([row.key, row.action, row.title, row.to]).toEqual(["goal-g-3", "Raise the budget or stop watching", "Issues labeled mh:fix", "/goals/g-3?need=raise_or_stop_watching"]);
+  expect(raisesGoalBudget("raise_or_stop_watching")).toBe(true);
+  expect(raisesGoalBudget("raise_budget")).toBe(true);
+  expect(raisesGoalBudget("open_task")).toBe(false);
 });
 
 test("the console decides nothing: a task or goal read beside the list only adds to what a row draws", () => {

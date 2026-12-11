@@ -11,7 +11,7 @@ import { WaitsOnOutside } from "../../components/Outside";
 import { Empty, ErrorAlert, IssueLink, PageHeader, PrLink, SectionTitle, TitleLink, when, usePageTitle } from "../../components/ui";
 import { FAILED_NEEDS, FailureGroups, groupFailures } from "../tasks/FailureGroups";
 import { RetryAll, retryAllPlan } from "../tasks/Remedies";
-import { AwayNeedButton } from "../goals/needActions";
+import { AwayNeedButton, StopWatching, raisesGoalBudget } from "../goals/needActions";
 import { needsYouNote, useNeedsYou, type NeedsYouItem } from "./needsYou";
 import { WorkReport } from "./WorkReport";
 import { GettingStarted } from "./GettingStarted";
@@ -118,7 +118,7 @@ export function Overview() {
 function NeedsYouRow({ item }: { item: NeedsYouItem }) {
   const { goal, task } = item;
   // The goal's budget is what the need asks to raise, or what the task's own request names (budget_request).
-  const raisesGoal = item.need.action === "raise_budget" || (task?.budget_request?.for === "goal" && !!task.goal_id);
+  const raisesGoal = raisesGoalBudget(item.need.action) || (task?.budget_request?.for === "goal" && !!task.goal_id);
   return (
     <Paper p="sm" data-testid={`needs-you-${item.key}`}>
       <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
@@ -136,7 +136,9 @@ function NeedsYouRow({ item }: { item: NeedsYouItem }) {
           </Group>
         </Stack>
         <Group gap="xs">
-          {raisesGoal && <ResumeBudget goalId={(goal?.id ?? task?.goal_id)!} goal={goal} size="xs" variant="light" />}
+          {raisesGoal && <ResumeBudget goalId={goal?.id ?? task?.goal_id ?? item.need.goal_id} goal={goal} size="xs" variant="light" />}
+          {/* A watching goal its month's budget stopped may stop watching instead, as the need's own button offers. */}
+          {item.need.action === "raise_or_stop_watching" && <StopWatching goalId={item.need.goal_id} onDone={() => undefined} />}
           {/* The button that does what the need asks: the same one the report's row and the goal's page show. */}
           {!raisesGoal && <AwayNeedButton need={item.need} onDone={() => undefined} />}
           <Button component={Link} to={item.to} size="xs" variant="default">Open</Button>

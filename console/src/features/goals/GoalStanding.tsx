@@ -5,7 +5,7 @@ import { Link } from "react-router-dom";
 import type { GoalStanding as Standing } from "../../api";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
 import { when } from "../../components/ui";
-import type { Need } from "./needActions";
+import { GOAL_BUDGET_NEEDS, type Need } from "./needActions";
 
 // A goal that is going nowhere says so at the top of its page: an active goal with work left, none of it
 // moving, waits on an operator, and this lists what for, longest waiting first. A goal that is moving, held
@@ -15,7 +15,7 @@ import type { Need } from "./needActions";
 
 // The needs another part of the page says in full: the plan's, in the planner's panel, and the budget's, in
 // the budget alert.
-const SAID_ELSEWHERE = ["approve_plan", "fix_plan", "answer_plan", "accept_fix", "raise_budget"];
+const SAID_ELSEWHERE: string[] = ["approve_plan", "fix_plan", "answer_plan", "accept_fix", ...GOAL_BUDGET_NEEDS];
 
 // One alert per cause, by the goal's needs as the one list has them (needsYou.ts). A task the alert above the
 // board already explains (explained: the tasks the list asks about) is not listed here again, and a goal whose

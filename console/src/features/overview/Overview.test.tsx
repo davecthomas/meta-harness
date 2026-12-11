@@ -1,6 +1,6 @@
 // Created by the meta-harness in run t-36100aebb33f:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -21,10 +21,10 @@ function served(text: string, raw: string, raw_by: string) {
   return { text, raw, raw_by, kind: null, wordings, until: null, refs: [] };
 }
 
-function draw(extra: Record<string, unknown> = {}) {
+function draw(extra: Record<string, unknown> = {}, more: Record<string, unknown> = {}) {
   const need = {
     key: "approve_plan:g-1", action: "approve_plan", ref: "", task_id: "", pr_url: "", asks: "Approve the plan", title: "", since: "",
-    goal_id: "g-1", goal: "Add exports", label: "", what: SAYS, said: served(SAYS, SAYS, "muxxy"),
+    goal_id: "g-1", goal: "Add exports", label: "", what: SAYS, said: served(SAYS, SAYS, "muxxy"), ...more,
   };
   vi.stubGlobal("fetch", (url: string) => {
     if (url.startsWith("/v1/needs")) return Promise.resolve(json({ needs: [need], count: 1 }));
@@ -52,4 +52,12 @@ test("a report that could not be written says so once and keeps the error under 
   const details = screen.getByTestId("said-details");
   expect(details.textContent).toContain("GatewayError: 502 bad gateway");
   saysOnce(screen.getByTestId("work-report"));
+});
+
+test("a watching goal its month's budget stopped offers Raise budget and Stop watching on its row", async () => {
+  const says = "The goal has spent its budget of $10 for this month, so its work has stopped.";
+  draw({}, { key: "raise_or_stop_watching:g-1", action: "raise_or_stop_watching", asks: "Raise the budget or stop watching", what: says, said: served(says, says, "muxxy") });
+  const row = await screen.findByTestId("needs-you-goal-g-1");
+  expect(within(row).getByRole("button", { name: "Raise budget" })).toBeTruthy();
+  expect(within(row).getByRole("button", { name: "Stop watching" })).toBeTruthy();
 });
