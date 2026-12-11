@@ -2854,9 +2854,9 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   (`code_hosts.base.app_place`). A line
   with no place a sysadmin can go is no setup problem. It is marked for what it is: `defect` for a shipped file
   that is missing or a credential that reached text about to be posted, `work` for a goal's own setting. The
-  filing of a security alert is one: it is for no goal, so it uses the default tracker's default project, the
-  one a new goal starts with (Jira's `default_project`, bound in `Trackers.for_repo`). A tracker that still finds
-  no project is Muxxy's own fault (`planner/security_alerts.py`).
+  filing of a security alert is one. It has no goal. It uses the default tracker's default project, the one a new
+  goal starts with (Jira's `default_project`, bound in `Trackers.for_repo`). If the tracker still finds no project,
+  Muxxy is at fault (`planner/security_alerts.py`).
   Version 4 of `service_problem` carries it, the row keeps it in `health_problem.fix_at`, and the card draws one
   button for it, first and recommended (`health/destination.py`). The GitHub App's button opens the App's own
   permissions page, which is under its organization's settings when an organization owns it
