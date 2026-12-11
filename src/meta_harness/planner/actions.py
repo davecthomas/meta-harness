@@ -19,10 +19,9 @@ from datetime import UTC, datetime, timedelta
 from meta_harness import github_user, outside
 from meta_harness import said as plain_words
 from meta_harness.health import destination
-from meta_harness.planner import aside, goal_moves, intake, person_steps, plan_pass, plans, ready, splits, yolo
+from meta_harness.planner import aside, goal_moves, intake, person_steps, plan_pass, plans, ready, splits, watch, yolo
 from meta_harness import code_hosts
 from meta_harness.supervisor import failures, moves, rules
-from meta_harness.tasks import spend
 from meta_harness.supervisor.goals import COUNTS_AS, FINISHED
 
 log = logging.getLogger("meta_harness.planner")
@@ -30,6 +29,7 @@ log = logging.getLogger("meta_harness.planner")
 # What resolves a need, so the page can offer it as a button: each need an update names comes with one.
 ACTIONS = ("approve_plan", "accept_fix", "merge", "review", "open_task", "raise_budget", "open_issue")
 # A watching goal's budget is per month: its owner raises it or stops watching (the month's first check lifts it).
+# Once the watch has stopped, only the raise is left to ask.
 WATCH_BUDGET = "raise_or_stop_watching"
 # The actions a task's or an issue's own state decides, whatever the model wrote: a review no fix settled is
 # settled on the spot (merge as is, try another fix), a failed task gets what lifts its cause (after_failure), an
@@ -254,7 +254,7 @@ def actionable(
             action = of_plan
         else:
             action = "raise_budget" if goal["status"] == "budget_exhausted" else "open_issue"
-        if action == "raise_budget" and goal["status"] == "budget_exhausted" and spend.watching(goal):
+        if action == "raise_budget" and goal["status"] == "budget_exhausted" and watch.watching(goal):
             action = WATCH_BUDGET
         # Nor while a second model is checking this version: its findings may change the plan. Nor while an
         # approval is creating the plan's tasks: it was asked for already.
@@ -1703,7 +1703,7 @@ _ANSWERS = {
     "merge": ("merge", "settle_review"),
     "review": ("merge", "settle_review", "review"),
     "open_task": ("retry", "settle_review", "merge", "open_task"),
-    "raise_budget": ("raise_budget",),
+    "raise_budget": ("raise_budget", WATCH_BUDGET),
     "open_issue": (
         "split_or_run",
         "edit_issue",

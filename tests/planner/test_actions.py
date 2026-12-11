@@ -88,6 +88,10 @@ def test_a_suggested_step_gets_the_goals_own_needs_of_its_kind_or_the_way_to_the
     assert kinds("open_plan", {**goal, "status": "planning"}, []) == [("open_goal", "plan")]
     assert kinds("next_steps", {**goal, "status": "met"}, []) == [("open_goal", "next_steps")]
     assert kinds("next_steps") == [("open_goal", "goal")], "a running goal has not left anything for later yet"
+    # A watching goal's month budget is raised from the need that also offers to stop watching.
+    watching = {**goal, "status": "budget_exhausted", "watch": {"repos": [], "stopped_at": None}}
+    monthly = [{"action": actions.WATCH_BUDGET, "ref": "", "task_id": ""}]
+    assert kinds("raise_budget", watching, monthly) == [(actions.WATCH_BUDGET, "")]
 
 
 def test_each_action_says_what_its_button_is_for_from_the_records():

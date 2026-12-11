@@ -112,3 +112,8 @@ def test_a_watching_goal_stopped_by_its_budget_offers_to_raise_it_or_stop_watchi
 
     [plain] = actions.for_goal({**goal, "watch": None}, [], [])
     assert plain["action"] == "raise_budget"
+
+    # Once its owner stops watching, only the raise is left to ask: Stop watching would change nothing.
+    stopped = {**goal, "watch": {"repos": [], "stopped_at": "2026-12-01T10:00:00+00:00"}}
+    [left] = actions.for_goal(stopped, [], [])
+    assert left["action"] == "raise_budget"

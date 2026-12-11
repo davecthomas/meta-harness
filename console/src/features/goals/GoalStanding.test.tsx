@@ -25,7 +25,7 @@ const waiting: Standing = {
   },
 };
 
-function show(standing: Standing | null, more: { explained?: Set<string>; needs?: { action: "raise_budget" | "approve_plan" | "merge" }[] } = {}) {
+function show(standing: Standing | null, more: { explained?: Set<string>; needs?: { action: "raise_budget" | "raise_or_stop_watching" | "approve_plan" | "merge" }[] } = {}) {
   const shown = render(<MantineProvider theme={theme}><MemoryRouter><GoalStanding standing={standing} {...more} /></MemoryRouter></MantineProvider>);
   saysOnce(shown.container);
   return shown;
@@ -43,7 +43,7 @@ test("one alert per cause: a task the failures alert explains is not listed agai
   all.unmount();
 
   // The goal's needs, from the one list, say what another part of the page already says in full.
-  for (const action of ["raise_budget", "approve_plan"] as const) {
+  for (const action of ["raise_budget", "raise_or_stop_watching", "approve_plan"] as const) {
     const elsewhere = show({ ...waiting, yours: [] }, { needs: [{ action }] });
     expect(screen.queryByTestId("goal-standing")).toBeNull();
     elsewhere.unmount();
