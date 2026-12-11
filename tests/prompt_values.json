@@ -28,6 +28,7 @@
  "earlier-rounds": ["mark", "text"],
  "finding-no-path": [],
  "fix-check-log": ["log", "name"],
+ "fix-check-on-base": ["log", "name"],
  "fix-check-no-output": [],
  "fix-check": ["name", "summary"],
  "fix-conflict": ["base"],
