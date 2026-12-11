@@ -319,6 +319,26 @@ async def test_a_closed_task_is_forgotten_and_a_failed_one_names_what_an_operato
     assert found["owner"] == "operator" and "Retry it" in found["ask"]
 
 
+async def test_a_failure_no_rule_writes_is_said_in_its_cards_words(world):
+    """A run stopped for its disk use has no sentence in said.py STOPS: the Task Manager says the cause and fix its
+    card shows, never that it could not tell why."""
+    from meta_harness import said
+
+    supervisor, tasks, _, _, _ = world
+    failed = tasks.add(
+        "failed",
+        status_reason="DiskLimit: Muxxy stopped the run because its files held 11.0 GB",
+        reason_kind="run_disk_limit",
+        reason_facts={"cause": "DiskLimit"},
+    )
+    await supervisor.pass_once()
+
+    found = _standing(failed["id"])
+    cause, step = said.failure(failed)
+    assert cause == "Muxxy stopped the task's run because it wrote more to disk than one run may."
+    assert found["said"]["text"] == f"{cause} {step}", found["said"]
+
+
 def _auto_merge_goal() -> str:
     goal_id = _goal("active")
     with db.connect(autocommit=True) as conn:

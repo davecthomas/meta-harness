@@ -740,7 +740,8 @@ _OUTSIDE = frozenset(outside.says(system) for system in outside.SYSTEMS)
 
 
 # What stopped a failed task, by its diagnosis (supervisor/explain.py), and what would let it go on: its own work,
-# a system on Muxxy's side (infrastructure) or the model provider (model). The last is a stop Muxxy could not name.
+# a system on Muxxy's side (infrastructure) or the model provider (model). The last is for a task with no diagnosis.
+# A diagnosis whose kind is not here says its own cause and fix (`stop`).
 STOPS: dict[str, tuple[str, str]] = {
     "cut_off": (
         "The task's run was cut off: the model's reply hit its output limit before it made the change.",
@@ -826,13 +827,24 @@ def _open_findings(cause: str, count: str) -> tuple[str, str]:
     return text, "Retry it first, or merge it as it is, or fix the findings on its branch."
 
 
+def stop(diagnosis: dict[str, Any] | None) -> tuple[str, str]:
+    """What stopped a task and the step that lets it go on, from its diagnosis (supervisor/explain.py): the STOPS
+    entry for its kind, else the diagnosis's own cause and fix, as the task's card says them. A failure no rule
+    writes has its cause and fix only there. Every page, event and post that words a failure reads it here, so
+    they all say what the card says, and only a task with no diagnosis gets STOPS[""]."""
+    found = diagnosis or {}
+    kind = str(found.get("kind") or "").split(":")[0]
+    if kind in STOPS:
+        return STOPS[kind]
+    cause, fix = str(found.get("cause") or ""), str(found.get("fix") or "")
+    return (_sentence(cause), _sentence(fix)) if cause and fix else STOPS[""]
+
+
 def failure(task: dict) -> tuple[str, str]:
-    """A failed task's cause and next step, from its diagnosis (supervisor/explain.py) by kind. A review's
-    findings are never the cause: a kind with no entry in STOPS says it could not tell why."""
+    """A failed task's cause and next step, from its diagnosis (`stop`): the same words its card shows."""
     from meta_harness.supervisor import explain
 
-    found = explain.diagnose(task) or {}
-    return STOPS.get(str(found.get("kind") or ""), STOPS[""])
+    return stop(explain.diagnose(task))
 
 
 _ON = {
@@ -860,15 +872,8 @@ class _Facts(dict):
         if key == "outside":
             return outside.says(str(self.get("system") or "temporal"))
         if key in ("stopped", "goes_on"):
-            stop_name = str(self.get("stop") or "")
-            cause = str(self.get("cause") or "")
-            if stop_name or not cause:
-                stop = STOPS.get(stop_name, STOPS[""])
-            elif cause in ("review_unresolved", "review_unresolved_conflict"):
-                stop = _open_findings(cause, str(self.get("findings_open") or ""))
-            else:
-                stop = CAUSES.get(cause, STOPS[""])
-            return stop[0] if key == "stopped" else stop[1]
+            words = self._stop()
+            return words[0] if key == "stopped" else words[1]
         if key == "checks_found":
             return _FOUND.get(str(self.get("found") or "passed"), "passed")
         if key == "on_words":
@@ -899,6 +904,18 @@ class _Facts(dict):
             "sweep": "its next check for new issues",
         }
         return defaults.get(key, "")
+
+    def _stop(self) -> tuple[str, str]:
+        """What stopped the task and what lets it go on. A failed task's record names its diagnosis (`stop`, with
+        the diagnosis's own `stop_cause` and `stop_fix`), worded as its card words it. A task set aside for a
+        situation with no diagnosis has the sentence for that situation (`cause`)."""
+        stop_name = str(self.get("stop") or "")
+        cause = str(self.get("cause") or "")
+        if stop_name or not cause:
+            return stop({"kind": stop_name, "cause": self.get("stop_cause"), "fix": self.get("stop_fix")})
+        if cause in ("review_unresolved", "review_unresolved_conflict"):
+            return _open_findings(cause, str(self.get("findings_open") or ""))
+        return CAUSES.get(cause) or stop(None)
 
 
 def _filled(template: str, facts: dict[str, Any]) -> str:

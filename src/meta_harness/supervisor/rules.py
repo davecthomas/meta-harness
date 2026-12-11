@@ -260,6 +260,10 @@ class Facts:
     retry_at: str = ""
     # What stopped a failed task, as its diagnosis names it (supervisor/explain.py); empty when nothing did.
     diagnosis: str = ""
+    # That diagnosis's own cause and fix, as the task's card says them. A stop said.py STOPS has no sentence for,
+    # such as a failure no rule writes, is said in these words (said.py `stop`).
+    diagnosis_cause: str = ""
+    diagnosis_fix: str = ""
     # For a failed or unresolved task: what lifts its cause (failures.Read.lift). The moves a person is offered
     # follow it (moves.ranked), so Retry comes first only when a new run can pass now.
     lift: str = failures.RUN
@@ -735,8 +739,17 @@ def _failed(facts: Facts) -> Decision:
         if facts.failure == "permanent"
         else "Resume the goal, then retry the task.",
         kind="failed" if facts.failure == "permanent" else "failed_goal_held",
-        facts={"goal": facts.goal, **({"stop": facts.diagnosis} if facts.diagnosis else {})},
+        facts={"goal": facts.goal, **_stop(facts)},
     )
+
+
+def _stop(facts: Facts) -> dict[str, str]:
+    """What stopped a failed task, for its sentence (said.py `stop`): its diagnosis's kind, and the diagnosis's own
+    cause and fix, which say a stop that said.py STOPS has no sentence for. Empty when nothing diagnosed it."""
+    if not facts.diagnosis:
+        return {}
+    words = {"stop_cause": facts.diagnosis_cause, "stop_fix": facts.diagnosis_fix}
+    return {"stop": facts.diagnosis, **{key: text for key, text in words.items() if text}}
 
 
 def _running(facts: Facts) -> Decision:

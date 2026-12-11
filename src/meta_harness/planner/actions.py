@@ -1652,10 +1652,9 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
     if action == "settle_review":
         return f"{name}: the review found problems that the fixes did not resolve."
     if action == "retry":
-        # Said from the facts: a task's recorded reason holds API paths, commit ids and model ids.
-        after = f" after opening {pr}" if pr else ""
-        why = _plain((task or {}).get("status_reason"))
-        return f"{name} failed{after}{': ' + why if why else ''}. Retry runs it again."
+        # What stopped it, by its diagnosis, as its card and the Task Manager say it. The button is the step.
+        stopped, _ = plain_words.failure(task or {})
+        return f"{name} failed{' after opening ' + pr if pr else ''}. {stopped} Retry runs it again."
     if action == "do_step":
         step = str((link or {}).get("held_reason") or "").removeprefix(person_steps.PREFIX).strip()
         return f"{name} needs a step only a person can take{': ' + step if step else '.'}"

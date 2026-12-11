@@ -384,14 +384,86 @@ def test_the_cut_off_stop_has_its_sentence_and_next_step() -> None:
     assert step == "Retry it. If it is cut off again, split the issue."
 
 
-def test_a_failed_tasks_cause_is_its_diagnosis_never_a_review_finding():
-    finding = "Add transport tests for each write"
-    task = {"id": "t-1", "status": "failed", "status_reason": f"the review loop ended with findings: {finding}"}
+# A run stopped for its disk use, recorded as a workflow records it. No diagnosis rule writes it, so its card's
+# cause and fix are the diagnosis's own (supervisor/explain.py `_unmatched`).
+DISK_LIMIT = {
+    "id": "t-1",
+    "name": "Settings data",
+    "status": "failed",
+    "status_reason": "DiskLimit: Muxxy stopped the run because its files held 11.0 GB",
+    "reason_kind": "run_disk_limit",
+    "reason_facts": {"cause": "DiskLimit"},
+}
+DISK_CAUSE = "Muxxy stopped the task's run because it wrote more to disk than one run may."
+
+
+def test_a_failure_no_rule_writes_has_its_cards_cause_and_fix():
+    from meta_harness.supervisor import explain
+
+    found = explain.diagnose(DISK_LIMIT)
+    assert found["kind"].startswith("other:"), "a rule writes the disk limit now: pick another failure"
+    assert said.failure(DISK_LIMIT) == (found["cause"], found["fix"])
+    assert said.failure(DISK_LIMIT)[0] == DISK_CAUSE
+    # A kind STOPS has keeps its own sentence, and only a task with no diagnosis gets STOPS[""].
+    assert said.stop({"kind": "limit", "cause": "x", "fix": "y"}) == said.STOPS["limit"]
+    assert said.stop(None) == said.stop({"kind": "other:x"}) == said.STOPS[""]
+
+
+def test_the_needs_list_and_the_task_manager_say_the_cards_cause():
+    from meta_harness.planner import actions
+    from meta_harness.supervisor import explain, failures, moves, rules
+
+    found = explain.diagnose(DISK_LIMIT)
+    cause, step = said.failure(DISK_LIMIT)
+    # The Task Manager's decision, from the facts its pass reads (supervisor/loop.py), and its panel on the page.
+    facts = rules.Facts(
+        "failed",
+        goal="active",
+        failure=failures.PERMANENT,
+        lift=failures.of(DISK_LIMIT).lift,
+        diagnosis="other",
+        diagnosis_cause=found["cause"],
+        diagnosis_fix=found["fix"],
+    )
+    decision = rules.decide(facts)
+    standing = {
+        "owner": decision.owner,
+        "situation": decision.situation,
+        "reason": decision.reason,
+        "moves": list(decision.moves),
+        "said": said.served(decision.reason, decision.kind, decision.facts),
+    }
+    panel = moves.served(standing, DISK_LIMIT)["panel"]["said"]["text"]
+    assert panel.startswith(cause) and "could not tell why" not in panel, panel
+    goal = {"id": "g-1", "label": "mh:x", "status": "active", "autonomy": "standard"}
+    link = {"ref": "mh:i-1", "state": "open", "task_id": "t-1"}
+    [need] = actions.for_goal(goal, [link], [{**DISK_LIMIT, "standing": standing}])
+    assert need["what"] == f"Settings data failed. {cause} {step}"
+
+
+def test_a_stop_with_no_sentence_of_its_own_is_said_in_its_diagnosis_words():
+    """The Task Manager's sentences for a failed task (`failed`, `set_aside`, `yolo_first_move`) take a stop STOPS
+    lacks from `stop`, with the diagnosis's cause and fix the Task Manager recorded beside it."""
+    words = {"stop": "other", "stop_cause": DISK_CAUSE, "stop_fix": "Edit the issue, then retry the task."}
+    cause, step = said.stop({"kind": "other", "cause": words["stop_cause"], "fix": words["stop_fix"]})
+    assert said.kind_text("failed", words) == f"{cause} {step}"
+    for kind in ("set_aside", "yolo_first_move"):
+        assert said.kind_text(kind, {**words, "cause": "failed"}).startswith(cause), kind
+    # A stop recorded before its words were: the sentence for a task with no diagnosis, and no other fallback.
+    assert said.kind_text("failed", {"stop": "other"}) == " ".join(said.STOPS[""])
+
+
+def test_a_failed_record_no_rule_reads_names_its_line_as_its_card_does():
+    """A record from before kinds that no rule reads: its cause is the line Muxxy recorded, in plain words, on the
+    card and everywhere else."""
+    from meta_harness.supervisor import explain
+
+    reason = 'merge refused: GET /repos/o/r/pulls/12 {"mergeable_state": "dirty"} at 3f9a2c1d8e7b'
+    task = {"id": "t-1", "status": "failed", "status_reason": reason}
     cause, step = said.failure(task)
-    assert finding not in cause and finding not in step
-    assert (cause, step) == said.STOPS[""]
-    cut = {"id": "t-1", "status": "failed", "status_reason": "its run stopped at the turn limit"}
-    assert said.failure(cut) == said.failure(cut) and said.failure(cut)[0]
+    assert cause == "Muxxy recorded: merge refused." and said.leaks(cause) == []
+    assert explain.diagnose(task)["cause"] == "Muxxy recorded: merge refused"
+    assert step == explain.RETRY
 
 
 def test_a_set_aside_task_opens_by_whether_it_asks_the_person_to_act():

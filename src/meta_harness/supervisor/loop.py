@@ -377,6 +377,8 @@ class Supervisor:
         past_turns = (stopped or status == "ready") and await asyncio.to_thread(over_turns, self.events, task)
         if missing.get("actions_down") and not waits_on:
             waits_on = "github_actions"
+        # What stopped it, as its card says it: a stop said.py has no sentence for is said in the card's words.
+        diagnosed = (explain.diagnose(task) or {}) if stopped else {}
         return (
             Facts(
                 status=status,
@@ -417,7 +419,9 @@ class Supervisor:
                 retry_at=_retry_at(
                     task, RETRY_WAITS[min(restart_retries if restarted else drives, len(RETRY_WAITS) - 1)]
                 ),
-                diagnosis=str((explain.diagnose(task) or {}).get("kind") or "").split(":")[0] if stopped else "",
+                diagnosis=str(diagnosed.get("kind") or "").split(":")[0],
+                diagnosis_cause=str(diagnosed.get("cause") or ""),
+                diagnosis_fix=str(diagnosed.get("fix") or ""),
                 lift=failures.lift_of(task, permission) if stopped else failures.RUN,
                 failed_long_ago=_since_status(task, now) > RETRY_WINDOW,
                 # Only a wait can go stale: any other situation is acted on, or is an operator's already.
