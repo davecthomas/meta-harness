@@ -16,6 +16,10 @@ SETTLES = timedelta(minutes=5)
 # outside Muxxy. The run reads the reason (workflow.cancellation_reason) and ends the task as that end, not as
 # canceled (run_service/workflows.py).
 ENDED_OUTSIDE = "pull_request_ended_outside"
+# How a task sent back to the queue goes on at its open pull request: to merge it, or through its review loop. That
+# pull request is its work: the scheduler holds its paths by it (scheduler/admission.py has_open_pull_request), and
+# its merge ends the task whenever it came (ended_while_held).
+BACK_TO_PULL_REQUEST = ("merge", "review")
 
 # How a parked task's open pull request stands. checks_missing: a check its base branch requires has no run on
 # its head at all. base_failing: every check that failed on its head fails on the base too, and the base has not
@@ -95,14 +99,21 @@ def ended_outside(reason: str | None) -> tuple[str, str]:
     return state, pr_url
 
 
+def merges_of(recorded: list[dict[str, Any]], pr_url: str) -> list[dict[str, Any]]:
+    """The recorded pull_request_merged events that are this pull request's. A task reopened after its pull request
+    merged has that merge recorded too, and it is not the merge of the pull request its new work opened."""
+    return [event for event in recorded if (event.get("payload") or {}).get("pr_url") == pr_url]
+
+
 def ended_while_held(pull: Any, task: dict, now: datetime) -> bool:
     """Whether the task's pull request merged or closed while the task held it, at least SETTLES ago. The tasks that
     hold one are those scheduler/admission.py `has_open_pull_request` names.
 
-    A merge at any time ends the task, as its run would on taking the pull request up again. A close counts only
-    from when the task last changed status: one before that is a close its run saw as it started, and it starts
-    fresh from there, as after an operator's Retry of a task whose pull request a person closed. An end whose time
-    the code host did not give counts, and is taken as settled."""
+    An end counts from when the task last changed status. One from before then ended before the task's current
+    work: a run that starts fresh opens its own pull request, so an older one's merge is not its end, and a close
+    before an operator's Retry is one the Retry starts fresh from. Only the merge of a pull request the task was
+    sent back to (BACK_TO_PULL_REQUEST) counts whenever it came: that pull request is the work, and its run ends the
+    task merged on taking it up. An end whose time the code host did not give counts, and is taken as settled."""
     if pull is None or pull.state not in ("merged", "closed"):
         return False
     ended = str(getattr(pull, "ended_at", "") or "")
@@ -112,4 +123,6 @@ def ended_while_held(pull: Any, task: dict, now: datetime) -> bool:
     if now - at < SETTLES:
         return False
     changed = task.get("status_changed_at")
-    return pull.state == "merged" or not changed or at >= datetime.fromisoformat(str(changed))
+    if not changed or at >= datetime.fromisoformat(str(changed)):
+        return True
+    return pull.state == "merged" and task.get("resume") in BACK_TO_PULL_REQUEST
