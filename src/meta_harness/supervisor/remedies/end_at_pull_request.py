@@ -1,4 +1,6 @@
-"""A task whose pull request merged or closed, which no goal's sweep covers, is closed or canceled to match."""
+"""A task whose pull request merged or closed, with no workflow running for it, is closed or canceled to match: a
+parked task no goal's sweep covers, and a queued task sent back to its pull request that a person merged or closed
+since. A running task's end is its workflow's to write (stop_at_pull_request.py)."""
 
 from meta_harness.planner import sweep
 from meta_harness.supervisor.remedies import Context, Outcome, Remedy

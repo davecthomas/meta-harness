@@ -150,6 +150,7 @@ WAITING_ON = ("", "budget", "review", "operator_review", "workflow_change")
 ACTIONS = (
     "recover",
     "end_at_pull_request",
+    "stop_at_pull_request",
     "cancel_for_goal",
     "merge",
     "review",
@@ -292,8 +293,10 @@ class Facts:
     over_ceiling: bool = False
     # Whether a task held for budget is held for its own spend limit, not its goal's budget.
     own_limit: bool = False
-    # For a task held for budget: its pull request was merged on the code host, and not by Muxxy.
-    merged_elsewhere: bool = False
+    # For a queued, running or taken-over task that holds its pull request (scheduler/admission.py
+    # has_open_pull_request): the pull request merged or closed outside Muxxy while the task held it, long enough ago
+    # that a merge of Muxxy's own would show (supervisor/pulls.py ended_while_held). `pull` says which end it was.
+    ended_outside: bool = False
     # For a task parked at its pull request: how many reviews it has had, how many of them passed, and how
     # many findings the last one left open (its pull_request_reviewed events).
     reviews: int = 0
@@ -773,6 +776,18 @@ def _running(facts: Facts) -> Decision:
         return waiting_on("temporal")
     if facts.cancel_requested:
         return Decision("workflow", "stopping", "it was asked to cancel, and its run is stopping", kind="stopping")
+    if _ended_outside(facts):
+        # A person merged or closed its pull request on the code host while the task held it. Nothing its run does
+        # now counts, in any goal and in any wait: a paused goal, a budget hold, a review hold. The Task Manager
+        # stops the run, and the run ends the task as merged or as closed (remedies/stop_at_pull_request.py).
+        return Decision(
+            "supervisor",
+            "pull_request_ended",
+            f"its pull request {facts.pull} outside Muxxy, so the Task Manager stops its run and ends the task",
+            action="stop_at_pull_request",
+            kind="pull_request_ended_running",
+            facts={"state": facts.pull, **_named(facts)},
+        )
     if facts.goal == "canceled":
         # A canceled goal's work stops, whatever its task was doing: mid-run, or waiting on a budget nobody
         # will raise now. Its pull request, if it has one, stays open on the code host.
@@ -782,16 +797,6 @@ def _running(facts: Facts) -> Decision:
             "its goal was canceled, so its run is stopped",
             action="cancel_for_goal",
             kind="goal_ended_running",
-        )
-    if facts.waiting_on == "budget" and facts.merged_elsewhere:
-        # A person merged it on the code host while it waited. The work is on the base: no run is coming, in
-        # any goal, a paused one included. Ending the wait parks the task, and it is closed as merged from there.
-        return Decision(
-            "supervisor",
-            "pull_request_ended",
-            "its pull request was merged on the code host while the task waited for budget, so the wait is over",
-            action="end_hold",
-            kind="held_pull_merged",
         )
     if facts.waiting_on == "budget" and facts.raise_left:
         return Decision(
@@ -868,7 +873,23 @@ def _running(facts: Facts) -> Decision:
     return Decision("workflow", "working", "the task is running", kind="working")
 
 
+def _ended_outside(facts: Facts) -> bool:
+    """Whether the task's pull request merged or closed outside Muxxy while the task held it."""
+    return facts.ended_outside and facts.pull in ("merged", "closed")
+
+
 def _queued(facts: Facts) -> Decision:
+    if _ended_outside(facts) and not facts.admitted:
+        # Sent back to its pull request, which a person merged or closed since, in any goal: nothing would start it
+        # in a paused one, and it would hold its paths meanwhile. One the scheduler started is its run's to end.
+        return Decision(
+            "supervisor",
+            "pull_request_ended",
+            f"its pull request {facts.pull} outside Muxxy, so the Task Manager ends the task",
+            action="end_at_pull_request",
+            kind="pull_request_ended",
+            facts={"state": facts.pull, **_named(facts)},
+        )
     if facts.goal in ("canceled", "met"):
         ended = "was canceled" if facts.goal == "canceled" else "was completed"
         return Decision(
@@ -1397,7 +1418,6 @@ RULES: dict[str, Rule] = {
     "stopping": Rule(("stopping",), _WF),
     "goal_ended_running": Rule(("goal_ended",), _SUP),
     "goal_ended_not_started": Rule(("goal_ended",), _SUP),
-    "held_pull_merged": Rule(("pull_request_ended",), _SUP),
     "budget_hold_raise": Rule(("budget_hold_raise",), _SUP, "", "raise_left"),
     "budget_hold_ceiling_ended": Rule(("budget_hold_ceiling",), _SUP),
     "budget_hold_ended": Rule(("budget_hold_ended",), _SUP),
@@ -1418,6 +1438,7 @@ RULES: dict[str, Rule] = {
     "blocked": Rule(("blocked",), _PLAN),
     "blocked_no_goal": Rule(("blocked_no_goal",), _OP),
     "pull_request_ended": Rule(("pull_request_ended",), ("planner", "supervisor")),
+    "pull_request_ended_running": Rule(("pull_request_ended",), _SUP),
     "parked_no_pull_request": Rule(("parked_no_pull_request",), _OP),
     "retry_after_outside_review": Rule(("retry_after_outside",), _SUP, "system_retry", "after_outside"),
     "review_stopped": Rule(("review_stopped",), _SUP, "system_retry", "drives_left"),

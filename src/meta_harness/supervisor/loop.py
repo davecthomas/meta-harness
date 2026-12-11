@@ -7,7 +7,10 @@ Temporal, its pull request on the code host, its goal), asks rules.decide who ha
     recover               a task with no workflow behind it goes back to the queue, to resume where its pull
                           request stands, with what it spent carried over; a task asked to cancel is canceled
     end_at_pull_request   a task whose pull request merged or closed, which no goal's sweep covers, is closed
-                          or canceled
+                          or canceled, and so is a queued task sent back to a pull request that a person merged
+                          or closed since
+    stop_at_pull_request  a running task whose pull request merged or closed outside Muxxy has its run stopped,
+                          and its run ends it as merged or as closed, in every goal
     merge                 a ready task of a goal that merges by itself, whose pull request the code host
                           would take or that conflicts with its base, goes back for its merge; the merge
                           step resolves a conflict in a fix run first
@@ -39,7 +42,7 @@ from decimal import Decimal
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
-from meta_harness import acting, db, fallback, outside, owners, said, user_keys
+from meta_harness import acting, db, errors, fallback, outside, owners, said, user_keys
 from meta_harness.planner import cost_facts, store as goal_store
 from meta_harness import code_hosts
 from meta_harness.code_hosts import CodeHostError
@@ -49,6 +52,7 @@ from meta_harness.supervisor.remedies.drive import UNCOUNTED_SITUATIONS
 from meta_harness.supervisor.remedies.raise_limit import for_task, over_ceiling, will_raise
 from meta_harness.config.kinds import max_turns_for, remedy_tries
 from meta_harness.run_service import routing
+from meta_harness.scheduler.admission import has_open_pull_request
 from meta_harness.supervisor.rules import (
     OPEN_STATUSES,
     RETRY_WAITS,
@@ -97,6 +101,15 @@ class Workflows(Protocol):
         """running, ended, none or unknown (rules.WORKFLOWS)."""
         ...
 
+    async def end_at_pull_request(self, task_id: str, state: str, pr_url: str) -> bool:
+        """Stops the task's run because its pull request ended outside Muxxy, and the run ends the task as that end.
+        False when no workflow is running to stop. Raises WorkflowUnreachable when Temporal does not answer."""
+        ...
+
+
+class WorkflowUnreachable(errors.OutsideError):
+    """Temporal did not take the Task Manager's word for a task's workflow. The next pass tries again."""
+
 
 @dataclass
 class PassResult:
@@ -140,6 +153,30 @@ class TemporalWorkflows:
             return "unknown"
         outside.worked("temporal")
         return "running" if described.status in (None, WorkflowExecutionStatus.RUNNING) else "ended"
+
+    async def end_at_pull_request(self, task_id: str, state: str, pr_url: str) -> bool:
+        """Cancels the task's RunTask workflow with a reason that names its pull request's end (pulls.cancel_reason).
+        The run stops and is counted as for any cancel, and the workflow ends the task as merged or as closed."""
+        from temporalio.service import RPCError, RPCStatusCode
+
+        from meta_harness.run_service import start
+
+        try:
+            if self._client is None:
+                self._client = await start.client()
+            await self._client.get_workflow_handle(task_id).cancel(reason=pulls.cancel_reason(state, pr_url))
+        except RPCError as err:
+            if err.status == RPCStatusCode.NOT_FOUND:
+                outside.worked("temporal")
+                return False
+            outside.gave_up("temporal", str(err))
+            raise WorkflowUnreachable(f"Temporal did not take the stop of the task's run: {err}") from err
+        except Exception as err:  # noqa: BLE001 - Temporal not reachable: the stop is tried again next pass
+            self._client = None
+            outside.gave_up("temporal", str(err))
+            raise WorkflowUnreachable(f"Temporal did not take the stop of the task's run: {err}") from err
+        outside.worked("temporal")
+        return True
 
 
 class Supervisor:
@@ -317,17 +354,21 @@ class Supervisor:
         workflow = "none"
         if status in ("running", "taken_over") or (status == "queued" and admitted):
             workflow = await self.workflows.state(task["id"])
-        pull_state, pull = "none", None
-        if status in ("ready", "review_unresolved", "canceled") and task.get("pr_url"):
-            pull_state, pull = await self._pull(task)
-        # A task held for budget is read too: a person may merge its pull request while it waits. Muxxy's own
-        # merge is not that: its task goes on to the merge commit's checks, and may be held there.
-        merged_elsewhere = False
-        if status == "running" and task.get("waiting_on") == "budget" and task.get("pr_url"):
-            held_pull, _ = await self._pull(task)
-            merged_elsewhere = held_pull == "merged" and not await asyncio.to_thread(
-                _merged_it, self.events, task["id"]
-            )
+        # Every task that holds its pull request has it read: has_open_pull_request is the one definition of which
+        # do, and the scheduler holds their paths by it. A canceled task's is read too, which it may have left open.
+        held_state, held = "none", None
+        if task.get("pr_url") and (has_open_pull_request(task) or status == "canceled"):
+            held_state, held = await self._pull(task)
+        # A task parked at its pull request, or canceled, is decided on all of it. A queued or running one only on
+        # its end: one that merged or closed outside Muxxy while the task held it. Muxxy's own merge is not that:
+        # its run goes on to the merge commit's checks.
+        parked = status in ("ready", "review_unresolved", "canceled")
+        ended_outside = (
+            not parked
+            and pulls.ended_while_held(held, task, now)
+            and not (held_state == "merged" and await asyncio.to_thread(_merged_it, self.events, task["id"]))
+        )
+        pull_state, pull = (held_state, held) if parked or ended_outside else ("none", None)
         auto_merge = bool(goal and goal.get("auto_merge"))
         how = "unknown"
         # A task the supervisor may merge has its pull request's mergeability read, and so does an unresolved
@@ -437,7 +478,7 @@ class Supervisor:
                 and await asyncio.to_thread(_start_over_left, task, self.events),
                 raise_left=task.get("waiting_on") == "budget" and await asyncio.to_thread(self._may_raise, task, goal),
                 own_limit=task.get("waiting_on") == "budget" and for_task(task),
-                merged_elsewhere=merged_elsewhere,
+                ended_outside=ended_outside,
                 over_ceiling=task.get("waiting_on") == "budget" and await asyncio.to_thread(over_ceiling, task),
                 clean_review=status == "review_unresolved" and (failures.of(task).clean_blocked or passed_head),
                 reviews=seen.rounds,
@@ -610,7 +651,7 @@ class Supervisor:
         }
         try:
             outcome = await remedy.apply(remedies.Context(task, goal, pull, decision, self))
-        except (TaskApiError, CodeHostError, ValueError) as err:
+        except (TaskApiError, CodeHostError, WorkflowUnreachable, ValueError) as err:
             result.errors.append(f"{task_id}: {decision.action}: {err}")
             await asyncio.to_thread(_acted, task_id, said.capped(str(err)))
             await self._record(
@@ -900,8 +941,10 @@ def over_turns(events: Events, task: dict) -> bool:
 
 
 def _merged_it(events: Events, task_id: str) -> bool:
-    """Whether Muxxy merged the task's pull request itself: its workflow records pull_request_merged."""
-    return bool(events.read(0, 1, task_id=task_id, event_type="pull_request_merged").get("events"))
+    """Whether Muxxy merged the task's pull request itself: its run records pull_request_merged as it merges. The
+    goal sweep and the Task Manager record the same event for a merge they found, which is not Muxxy's own."""
+    found = events.read(0, 50, task_id=task_id, event_type="pull_request_merged").get("events") or []
+    return any(event.get("source") == "run" for event in found)
 
 
 def spent_and_last(events: Events, task_id: str) -> tuple[Decimal, Decimal]:

@@ -736,25 +736,90 @@ def test_a_paused_goal_reads_its_tasks_through_all_of_decide():
     assert decide(down).owner == "outside"
 
 
-def test_a_task_held_for_budget_whose_pull_request_a_person_merged_has_its_wait_ended_in_any_goal():
-    """On 2026-12-05 a person merged a held task's pull request on GitHub. The task stayed running, and the
-    Task Manager went on trying to raise its limit for a run that was never coming."""
-    for goal in ("active", "paused", "budget_exhausted"):
-        for autonomy in ("standard", "full", "yolo"):
-            held = Facts(
-                "running",
-                workflow="running",
-                waiting_on="budget",
-                goal=goal,
-                autonomy=autonomy,
-                raise_left=True,
-                own_limit=True,
-                merged_elsewhere=True,
-            )
-            decision = decide(held)
-            assert (decision.owner, decision.action, decision.kind) == ("supervisor", "end_hold", "held_pull_merged")
+def test_a_running_task_whose_pull_request_ended_outside_has_its_run_stopped_in_any_goal_and_any_wait():
+    """On 2026-12-05 a person merged a held task's pull request on GitHub, and the Task Manager went on trying to
+    raise its limit for a run that was never coming. On 2026-12-10 six pull requests of a goal merged on GitHub, and
+    their tasks stayed running and held their paths."""
+    for status in ("running", "taken_over"):
+        for state in ("merged", "closed"):
+            for goal in ("active", "paused", "budget_exhausted", "canceled", "none"):
+                for waiting_on in rules.WAITING_ON:
+                    for autonomy in ("ask", "standard", "full", "yolo"):
+                        held = Facts(
+                            status,
+                            workflow="running",
+                            pull=state,
+                            waiting_on=waiting_on,
+                            goal=goal,
+                            autonomy=autonomy,
+                            raise_left=True,
+                            own_limit=True,
+                            ended_outside=True,
+                            number=1331,
+                        )
+                        decision = decide(held)
+                        assert (decision.owner, decision.action, decision.kind) == (
+                            "supervisor",
+                            "stop_at_pull_request",
+                            "pull_request_ended_running",
+                        ), (status, state, goal, waiting_on, autonomy)
+                        assert decision.facts == {"state": state, "number": 1331}
     still_open = Facts("running", workflow="running", waiting_on="budget", goal="active", raise_left=True)
     assert decide(still_open).action == "raise_limit"
+    # A cancel already on its way ends the task as the person asked.
+    asked = Facts("running", workflow="running", pull="merged", ended_outside=True, cancel_requested=True)
+    assert decide(asked).situation == "stopping"
+
+
+def test_a_queued_task_whose_pull_request_ended_outside_is_ended_unless_its_run_has_started():
+    for state in ("merged", "closed"):
+        for goal in ("active", "paused", "canceled", "met", "none"):
+            queued = Facts("queued", pull=state, goal=goal, ended_outside=True)
+            decision = decide(queued)
+            assert (decision.owner, decision.action, decision.kind, decision.facts["state"]) == (
+                "supervisor",
+                "end_at_pull_request",
+                "pull_request_ended",
+                state,
+            )
+    # Started already: its run reads the pull request as it begins, and ends the task itself.
+    started = Facts("queued", workflow="running", pull="merged", goal="active", admitted=True, ended_outside=True)
+    assert decide(started).situation == "starting"
+
+
+def test_a_pull_request_the_code_host_did_not_say_ended_stops_nothing():
+    """ended_outside is read only with the pull request's end in hand."""
+    for status in ("running", "queued"):
+        assert decide(Facts(status, workflow="running", pull="open", goal="active", ended_outside=True)).action == ""
+
+
+def test_a_held_pull_request_counts_as_ended_outside_once_it_settles_and_a_close_only_after_the_task_took_it_up():
+    from datetime import UTC, datetime, timedelta
+
+    from meta_harness.code_hosts import PullRequest
+
+    now = datetime(2026, 12, 10, 15, 0, tzinfo=UTC)
+
+    def pull(state: str, ended: datetime | None) -> PullRequest:
+        return PullRequest("o/r", 7, "u", state, "h", "", ended.isoformat() if ended else "")
+
+    taken_up = {"status_changed_at": (now - timedelta(hours=2)).isoformat()}
+    late = now - timedelta(hours=1)
+    early = now - timedelta(hours=3)
+    assert pulls.ended_while_held(pull("merged", late), taken_up, now)
+    assert pulls.ended_while_held(pull("closed", late), taken_up, now)
+    # A merge from before the task was taken up still ends it, as its run would; a close from then does not: its
+    # run saw it, and starts fresh (an operator's Retry of a task whose pull request a person closed).
+    assert pulls.ended_while_held(pull("merged", early), taken_up, now)
+    assert not pulls.ended_while_held(pull("closed", early), taken_up, now)
+    # A merge younger than SETTLES may be Muxxy's own, whose event is still on its way.
+    fresh = now - pulls.SETTLES + timedelta(seconds=30)
+    assert not pulls.ended_while_held(pull("merged", fresh), taken_up, now)
+    assert not pulls.ended_while_held(pull("open", None), taken_up, now)
+    assert not pulls.ended_while_held(None, taken_up, now)
+    # GitHub's own form of the time.
+    github = PullRequest("o/r", 7, "u", "merged", "h", "m", "2026-12-10T13:30:00Z")
+    assert pulls.ended_while_held(github, taken_up, now)
 
 
 def test_muxxy_merges_a_clean_ready_task_at_once_and_says_a_conflict_with_the_move_that_resolves_it():

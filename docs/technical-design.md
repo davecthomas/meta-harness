@@ -1937,6 +1937,11 @@ in `run_service.run_cost` from the first answer that gives it (`_revoke_grant` i
 - A cancel can come just as `run_harness` ends on its own. The SDK then raises the cancel in place of the activity's
   end, or hands it to the activity, which never sees it. Either way the workflow stops the run and counts it once, and
   the task ends canceled (behind the `cancel-meets-run-end` patch).
+- When a task's pull request merges or closes outside Muxxy, the Task Manager cancels its run. The cancel's reason
+  names the end (`supervisor/pulls.py` `cancel_reason`). The workflow stops the run and counts it as for any cancel,
+  wherever it was: in a run, a wait for checks, a hold, or a paused goal's wait. The task then ends as that end
+  (`pulls.end_of`): `closed` when it merged, `canceled` when it closed without merging. Any other cancel still ends
+  it `canceled` (behind the `pr-ended-outside` patch, asked for only on that cancel).
 
 The workflow asks `failures.of_run` (`supervisor/failures.py`) whose a failure is and what comes next. The Task
 Manager reads the same module's table (`CAUSES`), so the two agree.
@@ -2592,6 +2597,23 @@ decides](#how-muxxy-decides) says when work is set aside instead.
 
 If the code host doesn't answer, the supervisor never assumes a pull request merged or closed.
 
+**A pull request that ended outside Muxxy.** The supervisor reads the pull request of every task that holds one
+(`admission.has_open_pull_request`, the rule that holds its paths), and of a canceled task. The sweep ends a parked
+task in a swept goal, and `end_at_pull_request` ends it otherwise. The supervisor ends a queued, running or
+taken-over task in every goal when its pull request merged or closed while the task held it
+(`pulls.ended_while_held`):
+
+- A merge counts at any time. A close counts only after the task last changed status. Its run saw an earlier close
+  and starts fresh from it, as after an operator's Retry of a task whose pull request a person closed.
+- The end must be `pulls.SETTLES` (5 minutes) old. A merge must not be Muxxy's own. Muxxy's run records its merge
+  as `pull_request_merged` with source `run`, and goes on to the merge commit's checks.
+- `end_at_pull_request` ends a queued task the scheduler hasn't started at once, as the sweep ends a task
+  (`pulls.end_of`): `closed` when it merged, `canceled` when it closed without merging. The sweep reads that reason
+  and leaves such a task alone.
+- `stop_at_pull_request` cancels a running or taken-over task's workflow, with a reason that names the end. The run
+  ends the task as `end_of` says, and the remedy records the end as the sweep does.
+- The supervisor leaves a task started over alone: its run closes the old pull request itself.
+
 **Required checks that never started** (`checks_missing`), as when a GitHub Actions outage leaves only a
 third-party app's check:
 
@@ -2658,7 +2680,8 @@ Assertive and YOLO, it also ends a hold for a task's own limit that it can't rai
 | Remedy | Action | Limit |
 |---|---|---|
 | `recover` | Requeue a task with no workflow | 3 |
-| `end_at_pull_request` | End a task whose pull request ended, unless its goal is swept | None |
+| `end_at_pull_request` | End a task whose pull request ended, unless its goal is swept, and a queued task whose pull request ended outside Muxxy | None |
+| `stop_at_pull_request` | Stop the run of a task whose pull request merged or closed outside Muxxy, in every goal | None |
 | `cancel_for_goal` | Cancel an ended goal's unstarted tasks, or a canceled goal's running ones | None |
 | `wait` | Wait for checks, mergeability or a retry | 1 day, except retries |
 | `merge` | Make an allowed merge, fixing conflicts first | `drives`; `clean` doesn't use one |
@@ -2666,7 +2689,7 @@ Assertive and YOLO, it also ends a hold for a task's own limit that it can't rai
 | `retry` | Retry a system failure | `drives` or `restart_retries` |
 | `retry_stronger`, `fix_again` | Retry, or fix findings, on the complex tier | Policy and `drives` |
 | `start_over` | After a swept goal's unresolved review or conflict, close the pull request, delete its branch and restart | Policy, per task |
-| `raise_limit`, `end_hold` | Raise a limit, or end a hold. A hold also ends when a person merged its pull request on the code host (`held_pull_merged`) | Budget holds |
+| `raise_limit`, `end_hold` | Raise a limit, or end a hold | Budget holds |
 | `auto_split` | Split an issue that's too large | Policy, per issue; failures count |
 | `rerun_checks` | Rerun failed jobs; on the base, newest commit only, so old code isn't deployed | Policy, by run attempts |
 | `restart_checks` | Close and reopen a pull request whose required checks never started | Policy, per head commit |
@@ -3758,8 +3781,9 @@ name used more than once in the code has its module beside it.
 | `Reviews` | none (dataclass) | Summarizes the results of a task's reviews. |
 | `Standing` | none (dataclass) | Holds a task's situation as saved by the last pass. |
 | `Supervisor` | none | Checks open tasks and applies remedies to stuck ones. |
-| `TemporalWorkflows` | none; meets `Workflows` | Reads the state of a task's workflow from Temporal. |
-| `Workflows` | `Protocol` | Gives the supervisor the state of a task's workflow. |
+| `TemporalWorkflows` | none; meets `Workflows` | Reads the state of a task's workflow from Temporal, and cancels it when the task's pull request ended outside Muxxy. |
+| `WorkflowUnreachable` | `OutsideError` | Says Temporal did not take the supervisor's cancel of a task's workflow. |
+| `Workflows` | `Protocol` | Gives the supervisor the state of a task's workflow, and stops its run when its pull request ended outside Muxxy. |
 
 #### `supervisor/remedies`
 
@@ -3767,7 +3791,7 @@ name used more than once in the code has its module beside it.
 |---|---|---|
 | `CancelForGoal` | `Remedy` | Cancels an ended goal's unstarted task, or a canceled goal's running one. |
 | `Context` (`supervisor/remedies/__init__.py`) | none (dataclass) | Gives a remedy the task, decision and supervisor's clients. |
-| `EndAtPullRequest` | `Remedy` | Ends a task to match its merged or closed pull request. |
+| `EndAtPullRequest` | `Remedy` | Ends a task with no running workflow to match its merged or closed pull request. |
 | `EndHold` | `Remedy` | Ends a budget hold when no allowed raise can lift it. |
 | `FixAgain` | `Stronger` | Repeats the review loop, with fixes on the complex tier. |
 | `Merge` | `Drive` | Sends a task back to merge its pull request. |
@@ -3778,6 +3802,7 @@ name used more than once in the code has its module beside it.
 | `RetryStronger` | `Stronger` | Runs a failed task again on the complex tier. |
 | `Review` | `Drive` | Sends a task back for another review. |
 | `StartOver` | `Drive` | Closes the pull request and restarts from the current default branch. |
+| `StopAtPullRequest` | `Remedy` | Stops the run of a task whose pull request merged or closed outside Muxxy, so the run ends the task as that end. |
 | `Wait` | `Remedy` | Leaves a task alone until the next supervisor pass. |
 
 #### `tasks`

@@ -137,7 +137,7 @@ def test_status_moves_follow_the_state_machine(api, events):
     task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
     status = f"/v1/tasks/{task['id']}/status"
     assert api.post(status, json={"status": "running"}, headers=_as(CALLER_KEY)).status_code == 403
-    assert api.post(status, json={"status": "closed"}, headers=_as(SERVICE_KEY)).status_code == 409
+    assert api.post(status, json={"status": "ready"}, headers=_as(SERVICE_KEY)).status_code == 409
     running = api.post(status, json={"status": "running"}, headers=_as(SERVICE_KEY)).json()
     assert running["status"] == "running"
     closed = api.post(
