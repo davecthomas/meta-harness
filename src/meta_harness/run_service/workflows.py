@@ -102,6 +102,7 @@ with workflow.unsafe.imports_passed_through():
     from meta_harness.said import capped
     from meta_harness.run_service.activities import (
         HELD_FOR_OPERATOR,
+        NOT_TAKEN,
         REPO_TEMPLATE,
         cleanup_run,
         deliver_message,
@@ -229,6 +230,13 @@ WORKER_RESTARTS = 5
 # How much of what the check of the base branch found is kept as a task's reason.
 ALREADY_DONE_CHARS = 1200
 WORKER_RESTART_WAIT = timedelta(seconds=20)
+# How long an operator message waits before it is offered again to a run whose harness server did not take it: the
+# run's sandbox is still starting. Short, since a pause's stop that waits lets the run spend; each offer is one look
+# at the run's container.
+MESSAGE_AGAIN = timedelta(seconds=5)
+# How many times a message is offered to a run that has started and not taken it: about ten minutes, as long as the
+# clone and the sandbox's start may take (HARNESS_GRACE). A server that has not taken it by then never will.
+MESSAGE_OFFERS = 120
 # The kinds of run a paused goal stops: one that writes code. A review, a check run or a merge goes on (VL-15196).
 PAUSES = ("task", "fix")
 # How the harness ends a run stopped after its turn on an operator's word, which a pause sends.
@@ -336,6 +344,12 @@ class RunTask:
         self._run_kind = ""
         # The run asked to stop because its goal was paused, so its stop holds instead of publishing.
         self._pause_stopping = ""
+        # That stop, until the run's harness server takes it or it is dropped: a resume before then withdraws it.
+        self._pause_stop: OperatorMessage | None = None
+        # Each run from when it is named until _try returns, and whether its run_harness has started. A message for
+        # one of them waits for its harness server to take it; a message for any other run is for one that ended.
+        # Data only: set where the run starts and ends.
+        self._live: dict[str, bool] = {}
         # The runs whose cancel was counted (_record_canceled), so a run is counted once wherever its cancel came.
         self._canceled_runs: set[str] = set()
         # The run a retried task's first run goes on from, and that run's pair, when the task was sent back after a
@@ -360,7 +374,8 @@ class RunTask:
             self._goal_paused = True
             if self._run_kind in PAUSES and self._current_run_id and not self._pause_stopping:
                 self._pause_stopping = self._current_run_id
-                self._messages.append(OperatorMessage(message.message_id, "", "stop"))
+                self._pause_stop = OperatorMessage(message.message_id, "", "stop")
+                self._messages.append(self._pause_stop)
             return
         if message.when == "resume":
             self._goal_paused = False
@@ -380,21 +395,34 @@ class RunTask:
         self._messages.append(message)
 
     async def _deliver_messages(self) -> None:
-        """Hands each operator message to the run in progress, as it comes, for the life of the workflow."""
+        """Hands each operator message to the run in progress, as it comes and in order, for the life of the
+        workflow."""
         while True:
             await workflow.wait_condition(lambda: bool(self._messages))
             message = self._messages.pop(0)
             if not self._current_run_id:
                 workflow.logger.info("operator message %s: no run in progress", message.message_id)
                 continue
+            await self._deliver(message, self._current_run_id)
+            if message is self._pause_stop:
+                self._pause_stop = None
+
+    async def _deliver(self, message: OperatorMessage, run_id: str) -> None:
+        """Hands one message to the run's harness server. A server that did not take it (NOT_TAKEN), because the
+        run's sandbox is still starting, is offered it again while the run goes on: once the run has started, and
+        then every MESSAGE_AGAIN, up to MESSAGE_OFFERS times. So a message or a pause sent then reaches the run. One
+        the run never took is dropped once the run ends, and the log says so. A pause's stop is withdrawn when the
+        goal resumes before the run took it. Behind a patch, asked for only when a server did not take a message, so
+        a workflow that never met that replays as it ran."""
+        offers, told = 0, False
+        while not self._withdrawn(message):
             try:
                 said = await self._activity(
                     deliver_message,
-                    DeliverRequest(run_id=self._current_run_id, message=message),
+                    DeliverRequest(run_id=run_id, message=message),
                     start_to_close_timeout=timedelta(seconds=30),
                     retry_policy=RetryPolicy(maximum_attempts=3),
                 )
-                workflow.logger.info("operator message %s: %s", message.message_id, said)
             except ActivityError as err:
                 workflow.logger.warning(
                     "operator message %s not delivered: %s",
@@ -402,6 +430,44 @@ class RunTask:
                     err.cause or err,
                     extra={"problem": "outside"},
                 )
+                return
+            if not said.startswith(NOT_TAKEN) or not workflow.patched("message-waits-for-run"):
+                workflow.logger.info("operator message %s: %s", message.message_id, said)
+                return
+            if run_id not in self._live:
+                workflow.logger.info("operator message %s: %s, and the run has ended", message.message_id, said)
+                return
+            if not told:
+                workflow.logger.info(
+                    "operator message %s: %s, so it waits for the run's sandbox", message.message_id, said
+                )
+                told = True
+            if not self._live[run_id]:
+                # The run is named and has not started: its prompt is being recorded, or it holds for its paused goal.
+                await workflow.wait_condition(lambda: self._live.get(run_id) is not False)
+                continue
+            offers += 1
+            if offers > MESSAGE_OFFERS:
+                workflow.logger.warning(
+                    "operator message %s not delivered: %s",
+                    message.message_id,
+                    f"{said}, {MESSAGE_OFFERS} times while the run went on",
+                    extra={"problem": "outside"},
+                )
+                return
+            try:
+                await workflow.wait_condition(lambda: run_id not in self._live, timeout=MESSAGE_AGAIN)
+            except asyncio.TimeoutError:
+                pass
+
+    def _withdrawn(self, message: OperatorMessage) -> bool:
+        """Whether the message is a pause's stop that the run did not take before its goal resumed. The run then
+        goes on, so the stop is not sent. Behind _deliver's patch, asked for only then."""
+        if message is not self._pause_stop or self._goal_paused or not workflow.patched("message-waits-for-run"):
+            return False
+        self._pause_stopping = ""
+        workflow.logger.info("operator message %s: the goal resumed before the run took its stop", message.message_id)
+        return True
 
     @workflow.query
     def current_run_id(self) -> str | None:
@@ -2691,6 +2757,8 @@ class RunTask:
         # The attempt's tier as its caller records it: the route's tier for a task run, else the run's kind.
         attempt_tier = tier if kind == "task" else kind
         run_kind = kind
+        # Set before anything is awaited, so a message for the run waits for it from the moment it is named.
+        self._live[run_id] = False
         # A coding or fix run does not start while its goal is paused. Asked for only when one is, so a workflow
         # that never meets a pause replays as it ran.
         if run_kind in PAUSES and self._goal_paused and workflow.patched("goal-pause"):
@@ -2714,6 +2782,7 @@ class RunTask:
         while run_kind in PAUSES and self._goal_paused and workflow.patched("goal-pause-before-run"):
             await self._hold_paused()
         self._run_kind = run_kind
+        self._live[run_id] = True
         self._outside = ""
         # The run's result when it stopped after its turn on an operator's word, kept where the result is in hand.
         stopped: HarnessResult | None = None
@@ -2810,6 +2879,7 @@ class RunTask:
                 break
         if failed is not None:
             self._run_kind = ""
+            self._live.pop(run_id, None)
             err = failed
             cleanup = await self._activity(
                 cleanup_run, run_id, start_to_close_timeout=CLEANUP_TIMEOUT, retry_policy=PREPARE_RETRY
@@ -2820,6 +2890,7 @@ class RunTask:
             answer = failures.of_run(kind, "", str(err.cause or err))
             return None, self._decide(answer, failures.earlier_step(kind, "")), detail, run_spent
         self._run_kind = ""
+        self._live.pop(run_id, None)
         run_spent = self._run_cost(run_id, harness.grant_spent_usd, left)
         detail = f"ended {harness.status} ({harness.end_reason})"
         paused = self._pause_stopping == run_id

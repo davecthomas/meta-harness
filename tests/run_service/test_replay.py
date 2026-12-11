@@ -19,6 +19,7 @@ never rewritten: they are the workflows a deploy would find running.
 
 import asyncio
 import json
+import logging
 import re
 import os
 import uuid
@@ -33,11 +34,14 @@ from temporalio.worker import Replayer, Worker
 
 from meta_harness.events import store
 from meta_harness.run_service import task_activities
+from meta_harness.run_service.activities import NOT_TAKEN
 from meta_harness.run_service.base_checks import FailedBaseCheck
 from meta_harness.run_service.budget_activities import BudgetHold, GoalBudget
 from meta_harness.run_service.prompt_activities import RunPromptRecord
 from meta_harness.run_service.shared import (
     AttemptRecord,
+    DeliverRequest,
+    HarnessRequest,
     MergeResult,
     OperatorMessage,
     PublishedRecord,
@@ -49,6 +53,7 @@ from meta_harness.run_service.shared import (
 from meta_harness.run_service.workflows import RunTask
 
 from .test_review_loop import CHANGES, CLEAN, QUEUE, REPO, Script, env  # noqa: F401 - env is a fixture
+from .waits import beating
 
 HISTORIES = Path(__file__).with_name("histories")
 
@@ -601,6 +606,75 @@ async def test_an_operator_message_reaches_the_run_in_progress(env):  # noqa: F8
 
     assert [(d.message.message_id, d.message.text) for d in delivered] == [(7, "Use the existing helper.")]
     assert delivered[0].run_id.endswith(":run-1")
+
+
+async def _message_while_the_sandbox_starts(
+    env,  # noqa: F811 - env is the fixture imported above
+    name: str,
+    answers: bool,
+) -> tuple[list[DeliverRequest], list[DeliverRequest]]:
+    """Runs a task and sends an operator message once its first run has started, before the run's sandbox answers,
+    so the first offer of the message is not taken. answers: the sandbox answers from the second offer on, and the
+    run waits for the message; else it never answers, and the run ends after the first offer. Returns every offer
+    and the offers the harness server took."""
+    script = Script(verdicts=[CLEAN])
+    offers: list[DeliverRequest] = []
+    taken: list[DeliverRequest] = []
+    started, offered, reached = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    activities = [*script.activities(), *_task_activities(True, "")]
+    original = next(a for a in activities if _Definition.from_callable(a).name == "run_harness")
+
+    @activity.defn(name="run_harness")
+    async def run_harness(request: HarnessRequest):
+        if not started.is_set():
+            started.set()
+            assert await beating(reached if answers else offered)
+        return await original(request)
+
+    @activity.defn(name="deliver_message")
+    async def deliver_message(request: DeliverRequest) -> str:
+        offers.append(request)
+        offered.set()
+        if len(offers) == 1 or not answers:
+            # As deliver_message answers while the run's sandbox starts: no container is running yet.
+            return f"{NOT_TAKEN}: no sandbox for {request.run_id} is running"
+        taken.append(request)
+        reached.set()
+        return "delivered"
+
+    activities = [a for a in activities if _Definition.from_callable(a).name != "run_harness"]
+    async with Worker(
+        env.client, task_queue=QUEUE, workflows=[RunTask], activities=[*activities, run_harness, deliver_message]
+    ):
+        handle = await env.client.start_workflow(
+            RunTask.run, RunTaskInput(task="", repo="", task_id=f"t-{name}"), id=f"run-task-{name}", task_queue=QUEUE
+        )
+        await asyncio.wait_for(started.wait(), timeout=30)
+        await handle.signal(
+            RunTask.operator_message, OperatorMessage(message_id=7, text="Use the existing helper.", when="next_turn")
+        )
+        await handle.result()
+    return offers, taken
+
+
+async def test_a_message_sent_while_the_runs_sandbox_starts_reaches_the_run(env):  # noqa: F811 - the fixture
+    """The message came after the run started and before its sandbox answered. It found no sandbox and was dropped
+    as if the run had ended."""
+    offers, taken = await _message_while_the_sandbox_starts(env, "msg-starting", answers=True)
+
+    assert len(offers) == 2 and {o.run_id for o in offers} == {taken[0].run_id}
+    assert [(t.message.message_id, t.message.text) for t in taken] == [(7, "Use the existing helper.")]
+    assert taken[0].run_id.endswith(":run-1")
+
+
+async def test_a_message_its_run_never_took_is_logged_as_for_a_run_that_ended(env, caplog):  # noqa: F811
+    caplog.set_level(logging.INFO, logger="temporalio.workflow")
+    offers, taken = await _message_while_the_sandbox_starts(env, "msg-ended", answers=False)
+
+    assert offers and taken == []
+    said = [r for r in caplog.records if r.name == "temporalio.workflow" and "operator message 7" in r.getMessage()]
+    assert "the run has ended" in said[-1].getMessage()
+    assert all(r.levelname == "INFO" for r in said), "a message for a run that ended is no problem"
 
 
 async def test_parallel_attempts_wait_for_the_operators_pick_and_publish_it(env):  # noqa: F811 - the fixture

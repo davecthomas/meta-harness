@@ -2907,14 +2907,24 @@ async def _refused_checks(repo: str, head_sha: str, base: str) -> code_hosts.Che
         return None
 
 
+# How deliver_message's answer starts when the run's harness server did not take the message: no sandbox for the run
+# is running, or its server has no token or no run yet. The activity cannot tell a sandbox still to start from one
+# already gone. The workflow knows which, so it offers the message again while the run goes on (RunTask._deliver).
+NOT_TAKEN = "the run's harness server did not take it"
+# The harness server's answers before it can take a message: 401 until the worker hands it its token, 409 while it
+# has no run in progress.
+NOT_READY = (401, 409)
+
+
 @activity.defn
 async def deliver_message(request: DeliverRequest) -> str:
-    """Hands an operator's message, or stop, to the harness server of the run in progress. Says what happened."""
+    """Hands an operator's message, or stop, to the harness server of the run in progress. Says what happened: a
+    server that did not take it is said with NOT_TAKEN, which the workflow reads."""
     from meta_harness.run_service import harness_client
 
     box = await sandbox.find(request.run_id)
     if box is None:
-        return f"no per-run sandbox for {request.run_id}: the run has ended"
+        return f"{NOT_TAKEN}: no sandbox for {request.run_id} is running"
     message = request.message
     async with harness_client.client(box) as http:
         try:
@@ -2923,5 +2933,7 @@ async def deliver_message(request: DeliverRequest) -> str:
             else:
                 await http.post("/messages", json={"text": message.text, "when": message.when})
         except remote.Refused as err:
+            if err.status in NOT_READY:
+                return f"{NOT_TAKEN}: it answered {err.status}: {err.detail}"
             return f"the harness server answered {err.status}: {err.detail}"
     return "delivered"
