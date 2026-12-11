@@ -71,7 +71,7 @@ test("a closed issue that was held shows no gap", () => {
 });
 
 test("a held issue, and a split that has made no issues yet, are not split", () => {
-  const held = issue(3, { held_reason: "sized large: it spans two services", size: "large", split_into: [], was_split: false, replaced: false });
+  const held = issue(3, { held_reason: "sized large: it spans two services", held_buttons: ["split", "run_anyway"], size: "large", split_into: [], was_split: false, replaced: false });
   const asks = { key: "k", what: "Run anyway or split", ref: held.ref, action: "split_or_run" as const, asks: "Run anyway or split", title: "", since: "", goal_id: "g-1", goal: "", label: "" };
   renderIn(<GoalBoard issues={[{ ...held, column: "attention" }]} tasks={{}} spend={{}} needs={[asks]} actions={(i) => <HeldActions goalId="g-1" label={null} issue={i} onChanged={() => undefined} />} />);
   const card = within(screen.getByTestId("column-attention"));

@@ -10,7 +10,7 @@ import { PrLink, StatusBadge, IssueLink } from "../../components/ui";
 import { BOX_BORDER_WIDTH, useBoxBorder, type BoxColor } from "../../components/boxBorder";
 import { projection } from "../tasks/Spend";
 import { NowLine } from "../tasks/TaskPath";
-import { SizeBadge, SizingDoubts, SplitWindows, gapText } from "./sizing";
+import { SizeBadge, SizingDoubts, SplitWindows, gapText, heldButtons } from "./sizing";
 import { SummarySource } from "./SummarySource";
 import { FixIssue, withSizing } from "./FixIssue";
 import type { SizingRecord } from "./api";
@@ -77,9 +77,6 @@ export function layout(issues: IssueProgress[]): { column: Map<string, Column>; 
 }
 
 
-// The needs about an issue's hold that the card's own actions answer (planner/actions.py LIFTS).
-const HOLD_ACTIONS = new Set<string>(["split_or_run", "edit_issue", "read_then_run", "remove_or_run", "plan_or_run", "do_step", "open_issue"]);
-
 // events: the steps the issue's task has recorded, for what it is doing now.
 // fix: Fix with AI on a card the sizing marks, for the goal named; onFixed gets the sizing an accept recorded.
 function IssueCard(props: {
@@ -118,9 +115,9 @@ function IssueCard(props: {
   const gap = held || split || issue.state === "closed" ? null : gapText(issue.missing);
   const colors = useBoxBorder();
   const [hovered, setHovered] = useState(false);
-  // A need about the card's own hold is lifted by the card's own actions (HeldActions, with the buttons the planner
-  // lists for it): its need's button would draw the same buttons a second time, so the card draws them once.
-  const ownHold = Boolean(props.actions) && Boolean(held) && props.need?.ref === issue.ref && HOLD_ACTIONS.has(props.need?.action ?? "") && (issue.held_buttons ?? ["split"]).length > 0;
+  // The card's own actions draw the buttons the planner serves for it (HeldActions). Its need's button leaves those
+  // out and draws only the rest, such as its task's, so each button shows once.
+  const heldShown = Boolean(props.actions) && props.need?.ref === issue.ref && heldButtons(issue).length > 0;
   return (
     <Paper
       withBorder
@@ -185,7 +182,7 @@ function IssueCard(props: {
         ) : props.need ? (
           <Stack gap={4} data-testid="card-need">
             <Text size="xs" c="red" fw={600}>{props.said}</Text>
-            {!ownHold && <NeedButton need={props.need} planning={false} goalId={props.need.goal_id} label={props.need.label} onDone={props.onNeedDone ?? (() => undefined)} />}
+            <NeedButton need={props.need} planning={false} goalId={props.need.goal_id} label={props.need.label} onDone={props.onNeedDone ?? (() => undefined)} heldShown={heldShown} />
           </Stack>
         ) : props.said && /^(Checks failed|Waits on .* needs you)/.test(props.said) ? (
           <Text size="xs" data-testid="card-standing">{props.said}</Text>
