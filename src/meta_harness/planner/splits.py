@@ -19,6 +19,7 @@ import asyncio
 import json
 import logging
 import re
+from functools import partial
 from typing import Any
 
 import httpx
@@ -28,11 +29,11 @@ from meta_harness import outbound
 from meta_harness import charter
 from meta_harness import prompts
 from meta_harness.outbound import rules as writing_rules
-from meta_harness.planner import assignees, split_rule
+from meta_harness.planner import assignees, closing, split_rule
 from meta_harness.issue_text import acceptance_checks, issue_paths
 from meta_harness.run_service.provenance import COMMENT, Provenance
 from meta_harness.scheduler.admission import areas_for, conflicts
-from meta_harness.trackers.base import DONE, Issue, Tracker, TrackerError
+from meta_harness.trackers.base import DONE, Issue, Tracker, TrackerError, post_decision
 from meta_harness import errors
 from meta_harness import ai, work
 
@@ -363,15 +364,6 @@ def with_done_parts(brief: str, done: list[dict] | None) -> str:
     return f"{brief.rstrip()}\n\n{note}" + "\n".join(lines) + "\n"
 
 
-async def send(tracker: Any, ref: str, body: str) -> bool:
-    """Posts a comment that is not progress, so a router sends it to GitHub too. False when it was skipped."""
-    post = getattr(tracker, "post", None)
-    if post is None:
-        await tracker.comment(ref, body)
-        return True
-    return bool(await post(ref, body, progress=False))
-
-
 async def announce(tracker: Any, original: str, parts: list[str], goal_id: str = "", by: str = "") -> None:
     """Tell the original's readers where its work went. A comment that cannot be written is logged: the
     parts carry `Split from` lines, and the goal's page shows the split. The comment names the goal and the
@@ -382,7 +374,7 @@ async def announce(tracker: Any, original: str, parts: list[str], goal_id: str =
         body = await outbound.for_tracker(
             said, original, outbound.COMMENT, outbound.FIXED, provenance=Provenance(COMMENT, goal=goal_id, by=by)
         )
-        await send(tracker, original, body)
+        await post_decision(tracker, original, body)
     # Refused, or a tracker that cannot write to that issue: the split stands either way, so it is only logged.
     except (TrackerError, ValueError, AttributeError) as err:
         # Most often the tracker refused or failed the comment.
@@ -396,10 +388,13 @@ async def announce(tracker: Any, original: str, parts: list[str], goal_id: str =
 
 
 async def close_done(tracker: Tracker, links: list[dict], goal: dict | None = None, events: Any = None) -> list[str]:
-    """Close each open split issue whose parts are all closed, with a comment saying so. The close
-    reaches GitHub too, and so does the comment (it is not progress). Returns those the tracker closed and
-    commented on. With the goal and the events, an original with no assignee is assigned to the goal's person
-    first (`assignees.assign_original`); a refusal is reported and the close goes on. One whose update was skipped or failed is not saved as closed. One the tracker has no done state for stays open there and still counts as done."""
+    """Close each open split issue whose parts are all closed, with a comment saying so. The comment goes first
+    and the close after it, on every tracker, GitHub too (closing.py). Returns those whose comment the tracker
+    took and that are done there now. With the goal and the events, an original with no assignee is assigned to
+    the goal's person first (`assignees.assign_original`); a refusal is reported and the close goes on. One whose
+    comment was skipped or failed stays open, and the next sweep tries again. So does one whose close failed
+    after the comment, and the next sweep does not post the comment twice. One the tracker has no done state
+    for stays open there and still counts as done."""
     by_ref = {link["ref"]: link for link in links}
     closed = []
     for link in links:
@@ -407,15 +402,19 @@ async def close_done(tracker: Tracker, links: list[dict], goal: dict | None = No
             continue
         if goal is not None and events is not None:
             await assignees.assign_original(goal, tracker, link["ref"], events)
+        ref = link["ref"]
+        names = ", ".join(short(p) for p in link["split_into"])
+        said = f"Closed: the issues it was split into are all done ({names})."
+        signed = Provenance(COMMENT, goal=str(link.get("goal_id") or ""))
         try:
-            if not await tracker.set_status(link["ref"], DONE):
-                continue
-            names = ", ".join(short(p) for p in link["split_into"])
-            signed = Provenance(COMMENT, goal=str(link.get("goal_id") or ""))
-            said = f"Closed: the issues it was split into are all done ({names})."
-            body = await outbound.for_tracker(said, link["ref"], outbound.COMMENT, outbound.FIXED, provenance=signed)
             # A skipped comment is not a close: the issue stays open here and the next sweep tries again.
-            if not await send(tracker, link["ref"], body):
+            if not await closing.close_with_reason(
+                tracker,
+                link,
+                said,
+                partial(outbound.for_tracker, said, ref, outbound.COMMENT, outbound.FIXED, provenance=signed),
+                partial(tracker.set_status, ref, DONE),
+            ):
                 continue
         except TrackerError as err:
             log.warning(

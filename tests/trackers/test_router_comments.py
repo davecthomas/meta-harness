@@ -3,6 +3,7 @@
 import asyncio
 
 from meta_harness.planner import tracker_replies
+from meta_harness.trackers.base import post_decision
 from meta_harness.trackers.router import WithOwn
 
 
@@ -33,6 +34,14 @@ def test_github_gets_no_progress_comment_but_gets_a_reply():
     assert asyncio.run(router.post(ref, "x", progress=False)) is True
     assert github.said == [(ref, "x")]
     assert asyncio.run(router.post("own:1", "y")) is True and own.said == [("own:1", "y")]
+
+
+def test_a_decision_reaches_every_tracker_through_one_function():
+    router, github, own = _router()
+    assert asyncio.run(post_decision(router, "github:o/r#1", "x")) is True and github.said == [("github:o/r#1", "x")]
+    assert asyncio.run(post_decision(router, "own:1", "y")) is True and own.said == [("own:1", "y")]
+    plain = Fake("jira", True)
+    assert asyncio.run(post_decision(plain, "jira:A-1", "z")) is True and plain.said == [("jira:A-1", "z")]
 
 
 def _write(monkeypatch, router, link, saved):

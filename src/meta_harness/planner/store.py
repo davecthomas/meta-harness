@@ -86,7 +86,9 @@ LINK_COLUMNS = (
     # The parts done before a person undid its split, which its task leaves as they are (undo_split.py).
     "split_undone, "
     # Why the planner chose the issue's repo (the watch-a-label spec).
-    "repo_reason"
+    "repo_reason, "
+    # The closing comment the issue's tracker took before it refused the close (closing.py).
+    "closing_said"
 )
 
 
@@ -827,6 +829,11 @@ def repos_of_earlier(conn: psycopg.Connection, prefix: str, titles: int = 3) -> 
 def set_link_replied(conn: psycopg.Connection, ref: str, reason: str) -> None:
     """Note the reason the issue's tracker was last given for the issue not being started."""
     conn.execute("UPDATE planner.issue_link SET replied = %s WHERE ref = %s", (reason, ref))
+
+
+def set_link_closing_said(conn: psycopg.Connection, ref: str, said: str) -> None:
+    """Note the closing comment the issue's tracker took before it refused the close (closing.py)."""
+    conn.execute("UPDATE planner.issue_link SET closing_said = %s WHERE ref = %s", (said, ref))
 
 
 def set_link_approved(conn: psycopg.Connection, ref: str, approved: str) -> None:

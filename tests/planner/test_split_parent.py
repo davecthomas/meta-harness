@@ -14,7 +14,7 @@ import psycopg
 import pytest
 
 from meta_harness import db, migrations
-from meta_harness.planner import split_issue, splits, sweep
+from meta_harness.planner import closing, split_issue, splits, sweep
 from meta_harness.trackers.base import DONE, TrackerError
 from meta_harness.trackers.router import WithOwn
 from meta_harness.trackers import GitHubTracker, OwnTracker
@@ -155,31 +155,73 @@ class Fake:
         return True
 
 
-LINKS = [
-    {"ref": "github:o/r#7", "state": "open", "split_into": ["github:o/r#8"], "goal_id": "g"},
-    {"ref": "github:o/r#8", "state": "closed", "split_into": None},
-]
+def _links() -> list[dict]:
+    return [
+        {"ref": "github:o/r#7", "state": "open", "split_into": ["github:o/r#8"], "goal_id": "g"},
+        {"ref": "github:o/r#8", "state": "closed", "split_into": None},
+    ]
 
 
-async def test_a_replaced_issue_is_commented_and_closed_on_github_for_a_withown_goal():
+def _keeps(monkeypatch, links: list[dict]) -> list[tuple]:
+    """The closing comments kept on the links, as closing.py keeps them in the database."""
+    kept: list[tuple] = []
+
+    def keep(ref, said):
+        kept.append((ref, said))
+        for link in links:
+            if link["ref"] == ref:
+                link["closing_said"] = said
+
+    monkeypatch.setattr(closing, "_keep", keep)
+    return kept
+
+
+async def test_a_replaced_issue_is_commented_then_closed_on_github_for_a_withown_goal():
     adapter = Fake()
     tracker = WithOwn(adapter, Fake(scheme="own"))
 
-    closed = await splits.close_done(tracker, LINKS)
+    closed = await splits.close_done(tracker, _links())
 
     assert closed == ["github:o/r#7"]
-    assert adapter.sent == [("status", "github:o/r#7", DONE), ("comment", "github:o/r#7")]
+    assert adapter.sent == [("comment", "github:o/r#7"), ("status", "github:o/r#7", DONE)]
 
 
-@pytest.mark.parametrize("fail", ["comment", "close"])
-async def test_a_failed_comment_or_close_leaves_the_split_unsaved_for_the_next_sweep(fail):
-    adapter = Fake(fail)
+async def test_a_failed_comment_leaves_the_split_open_and_the_next_sweep_comments_and_closes_it(monkeypatch):
+    links = _links()
+    kept = _keeps(monkeypatch, links)
+    adapter = Fake("comment")
     tracker = WithOwn(adapter, Fake(scheme="own"))
 
-    assert await splits.close_done(tracker, LINKS) == []
+    assert await splits.close_done(tracker, links) == []
+    assert adapter.sent == [] and kept == [], "the issue was not closed, so the next sweep finds it open"
 
     adapter.fail = ""
-    assert await splits.close_done(tracker, LINKS) == ["github:o/r#7"]
+    assert await splits.close_done(tracker, links) == ["github:o/r#7"]
+    assert adapter.sent == [("comment", "github:o/r#7"), ("status", "github:o/r#7", DONE)]
+
+
+async def test_a_close_refused_after_the_comment_is_tried_again_without_the_comment(monkeypatch):
+    links = _links()
+    kept = _keeps(monkeypatch, links)
+    adapter = Fake("close")
+    tracker = WithOwn(adapter, Fake(scheme="own"))
+
+    assert await splits.close_done(tracker, links) == []
+    assert adapter.sent == [("comment", "github:o/r#7")]
+    assert kept == [("github:o/r#7", "Closed: the issues it was split into are all done (#8).")]
+
+    adapter.fail = ""
+    assert await splits.close_done(tracker, links) == ["github:o/r#7"]
+    assert adapter.sent == [("comment", "github:o/r#7"), ("status", "github:o/r#7", DONE)], "commented once"
+
+
+async def test_a_split_is_announced_on_github_for_a_withown_goal():
+    adapter = Fake()
+    tracker = WithOwn(adapter, Fake(scheme="own"))
+
+    await splits.announce(tracker, "github:o/r#7", ["github:o/r#8", "github:o/r#9"], goal_id="g", by="dave")
+
+    assert adapter.sent == [("comment", "github:o/r#7")]
 
 
 class Board(Fake):
@@ -233,9 +275,24 @@ async def test_a_split_with_an_open_part_keeps_its_goal_active(store):  # noqa: 
     assert not result.met and store["updates"] == []
 
 
+async def test_a_failed_comment_leaves_the_split_open_in_its_tracker_for_the_next_sweep(store, monkeypatch):  # noqa: F811
+    store["links"] = _held("closed")
+    _sweep_links(store)
+    kept = _keeps(monkeypatch, store["links"])
+    adapter = Board("comment")
+
+    assert await splits.close_done(adapter, store["links"]) == []
+    assert [i.ref for i in adapter.open] == ["github:o/r#7"] and kept == [], "no close without its comment"
+
+    adapter.fail = ""
+    assert await splits.close_done(adapter, store["links"]) == ["github:o/r#7"]
+    assert adapter.sent == [("comment", "github:o/r#7"), ("status", "github:o/r#7", DONE)] and adapter.open == []
+
+
 async def test_a_refused_close_leaves_the_goal_met_and_the_next_sweep_tries_again(store, monkeypatch):  # noqa: F811
     store["links"] = _held("closed")
     _sweep_links(store)
+    _keeps(monkeypatch, store["links"])
     adapter = Board("close")
     adapter.open = [_issue(7)]
     adapter.open[0].ref = "github:o/r#7"
@@ -260,7 +317,7 @@ async def test_a_refused_close_leaves_the_goal_met_and_the_next_sweep_tries_agai
 
     follow = await sweep.follow_up_goal(met, adapter, Tasks(), Events())
 
-    assert adapter.open == [] and ("status", "github:o/r#7", DONE) in adapter.sent
+    assert adapter.open == [] and adapter.sent == [("comment", "github:o/r#7"), ("status", "github:o/r#7", DONE)]
     assert follow.closed == ["github:o/r#7"] and saved == [("github:o/r#7", "closed")]
 
 
