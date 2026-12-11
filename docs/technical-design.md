@@ -815,9 +815,20 @@ recommended:
 6. Ask a person, with the actions that remain as buttons, best first. At Assertive and YOLO, set it aside, finish the
    rest, and list it in the goal's report with a button to try it again.
 
-A task that failed on its own work, asked of a person or set aside, has no recommended move: none of its buttons
-addresses what stopped it. Its sentence says what stopped it, by its diagnosis, and what would let it go on
-(`said.py` `STOPS`). A task that waits before the next try names the clock time the Task Manager acts, from when it
+A failed task's moves come from what lifts its cause (`failures.CAUSES` `lift`), never from its status alone:
+
+- **A new run can pass now:** the system let the task down. Retry is the move.
+- **Muxxy waits:** it watches what the cause names, such as an outside system that is down, and asks nobody until
+  the system is back.
+- **A person's step comes first,** such as editing the issue, adding a model key or fixing a setting. Its button is
+  the first move, and Retry follows it.
+
+The list of needs reads the same answer (`actions.after_failure`). It offers Retry only when a new run can pass now,
+and the task's page, labeled for the step, when a person's step comes first. A cause Muxxy waits out gives no need.
+At YOLO, Muxxy never runs a task again while its cause holds (`moves.taken_at_yolo`).
+
+A task that failed on its own work, asked of a person or set aside, has no recommended move. Its sentence says what
+stopped it, by its diagnosis, and what would let it go on (`said.py` `STOPS`). A task that waits before the next try names the clock time the Task Manager acts, from when it
 stopped and its rule's wait (`RETRY_WAITS`). The console shows that time in the reader's own zone. Once the time has
 passed, the next pass serves the sentence for what happened then.
 
@@ -2479,7 +2490,8 @@ one owner:
 type of the error an activity raised, or the reason the run ended, as `cause` in the task's `reason_facts`. Where the
 workflow decided the stop itself, the cause is its `reason_kind`. `supervisor/failures.py` `CAUSES` says what each cause
 comes to: a retry outside the task's tries, a retry within them, a wait for a named outside system, an ask for a
-permission, or a stop of the task's own. It also names the diagnosis `supervisor/explain.py` writes. `failures.of` reads
+permission, or a stop of the task's own. It also names the diagnosis `supervisor/explain.py` writes, and what lifts
+the cause ([What is tried, in order](#what-is-tried-in-order)). `failures.of` reads
 a task by its cause. `failures.from_words` reads a record with no cause in the table by its words: one from before
 causes, one the earlier code writes during a deploy, or a code host's error, whose words say whether the host refused or
 was down. A reason no rule reads goes to a model once (`supervisor/diagnose.py`).

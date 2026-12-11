@@ -417,6 +417,7 @@ class Supervisor:
                     task, RETRY_WAITS[min(restart_retries if restarted else drives, len(RETRY_WAITS) - 1)]
                 ),
                 diagnosis=str((explain.diagnose(task) or {}).get("kind") or "").split(":")[0] if stopped else "",
+                lift=failures.lift_of(task, permission) if stopped else failures.RUN,
                 failed_long_ago=_since_status(task, now) > RETRY_WINDOW,
                 # Only a wait can go stale: any other situation is acted on, or is an operator's already.
                 stale=stale,
