@@ -45,7 +45,7 @@ import re
 import httpx
 import shutil
 import tempfile
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Awaitable, Callable, Collection, Iterable
 from datetime import datetime
 from functools import cache
 from pathlib import Path
@@ -344,6 +344,22 @@ ACTIONS_DIR = ".github/actions"
 # What GitHub answers a push that changes one: from an App without the permission, and from a person's
 # connection without the scope.
 WORKFLOW_PUSH_REFUSED = re.compile(r"without `workflows?` (permission|scope)")
+
+
+def workflow_files(paths: Iterable[str]) -> list[str]:
+    """The paths among these under WORKFLOWS_DIR, or naming it: a push that changes one needs access with the
+    workflows permission, and GitHub asks for it for no other file, a local action's included. The push
+    (`GitHub.publish`) and the planner, which holds an issue for that permission, ask this one rule, so neither
+    asks for a permission the other would not.
+
+    A path may be a file or a folder, as an issue's Paths name one, and may be quoted, as git prints a name with
+    an unusual character. The folder's own name has none, so the quote is dropped before the test."""
+    found = []
+    for path in paths:
+        name = path.strip().removeprefix('"').removeprefix("./").rstrip("/")
+        if name == WORKFLOWS_DIR or name.startswith(f"{WORKFLOWS_DIR}/"):
+            found.append(path)
+    return found
 
 
 # Written into a clone's git directory once the clone, its checkout and its merge are done. The sandbox mounts
@@ -961,12 +977,14 @@ class GitHub:
     ) -> Published | None:
         """Commits whatever pi changed onto a new branch, pushes it, and opens the pull request.
 
-        A branch that changes a workflow file is pushed only when `approved` says a person approved exactly that
-        change, read from the commit about to be pushed. With no `approved` there is nobody to ask, and it is
-        refused. A local repo runs no workflows, so nothing is asked.
+        A branch that changes a workflow file or a local action is pushed only when `approved` says a person
+        approved exactly that change, read from the commit about to be pushed. With no `approved` there is nobody
+        to ask, and it is refused. Only a change to a workflow file needs the workflows permission
+        (`workflow_files`), so only such a change asks for it. A local repo runs no workflows, so nothing is asked.
 
         Raises:
-            ApprovalNeeded: It changes workflow files and nobody has approved the change. Nothing was pushed.
+            ApprovalNeeded: It changes workflow or action files and nobody has approved the change. Nothing was
+                pushed.
 
         Returns None when pi changed nothing. A retried attempt finds the branch
         and the pull request the earlier attempt made, and makes neither again.
@@ -1020,13 +1038,17 @@ class GitHub:
         permissions = WRITE_CODE
         change = None if is_local(repo) else await workflow_change(git_dir, workspace, f"origin/{base}", commit)
         if change is not None:
+            # A change to a local action alone waits for its approval like any other, and needs no permission
+            # beyond writing code: GitHub asks for the workflows permission only for a workflow file.
+            workflows = bool(workflow_files(change.files))
             if approved is None:
                 raise CodeHostError(
-                    f"the run changed {', '.join(change.files)}, and a person must approve a change to a workflow file "
-                    "before it is pushed. This run has nobody to ask, so nothing was pushed. Make the change by hand",
+                    f"the run changed {', '.join(change.files)}, and a person must approve a change to "
+                    f"{'a workflow file' if workflows else 'an action file'} before it is pushed. This run has nobody "
+                    "to ask, so nothing was pushed. Make the change by hand",
                     retryable=False,
                 )
-            if why := await self.why_no_workflows(repo):
+            if workflows and (why := await self.why_no_workflows(repo)):
                 # Said before anyone is asked: approving a change that cannot be pushed helps nobody.
                 # A permission a person gives: the App's, or their own GitHub connection's.
                 raise CodeHostSettingError(
@@ -1036,7 +1058,8 @@ class GitHub:
                 )
             if not await approved(change):
                 raise ApprovalNeeded(change, branch, base)
-            permissions = {**WRITE_CODE, "workflows": "write"}
+            if workflows:
+                permissions = {**WRITE_CODE, "workflows": "write"}
         env = None if is_local(repo) else git_auth_env(await self._token(repo, permissions))
         try:
             await run_git(
