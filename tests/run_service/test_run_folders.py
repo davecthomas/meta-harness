@@ -1,11 +1,13 @@
 # Created by the meta-harness in run t-e7c8cdd8b629:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-"""Ended tasks' run folders are deleted after their time, and a low data disk is reported."""
+"""Ended tasks' run folders are deleted after their time, a folder a task may still use stays, and a low data disk
+is reported. The task store's side, its row lock against a send-back, is in test_sweep_keeps_work.py."""
 
 import logging
 import os
 import time
 from collections import namedtuple
+from datetime import UTC, datetime
 
 import pytest
 
@@ -15,6 +17,7 @@ from meta_harness.run_service import run_folders
 DAY = 86400
 NOW = time.time()
 Usage = namedtuple("Usage", "total used free")
+OPEN = ["queued", "blocked", "running", "taken_over", "ready", "review_unresolved"]
 
 
 def make(root, name, age_days):
@@ -28,47 +31,131 @@ def make(root, name, age_days):
     return folder
 
 
+def task(status, ended_days=30):
+    """A task as the store holds it: its status, and when it took that status."""
+    return {"status": status, "status_changed_at": datetime.fromtimestamp(NOW - ended_days * DAY, UTC)}
+
+
+def listed(statuses, ended_days=30):
+    return {task_id: task(status, ended_days) for task_id, status in statuses.items()}
+
+
+def store(rows):
+    """A claim that reads each task from rows, as the task store does under its lock, and moves the folder aside."""
+
+    def take(task_id, folder, limits, now):
+        if run_folders.in_use(rows.get(task_id), limits, now):
+            return None
+        return run_folders.move_aside(folder)
+
+    return take
+
+
+def delete_old(root, statuses, policy=None, now_in_store=None):
+    """One walk over root with the ended tasks listed as statuses, the store answering as now_in_store (the list
+    itself when not given)."""
+    tasks = listed(statuses)
+    return run_folders.delete_old(
+        root, tasks, policy or {}, NOW, store(tasks if now_in_store is None else now_in_store)
+    )
+
+
 def test_ended_folder_past_its_time_goes_and_one_inside_it_stays(tmp_path):
     old, new = make(tmp_path, "t-old", 3), make(tmp_path, "t-new", 1)
-    statuses = {"t-old": "closed", "t-new": "canceled"}
-    assert run_folders.delete_old(tmp_path, statuses, {}, NOW) == ["t-old"]
+    assert delete_old(tmp_path, {"t-old": "closed", "t-new": "canceled"}) == ["t-old"]
     assert not old.exists() and new.exists()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["t-new"], "nothing is left moved aside"
 
 
 def test_a_change_inside_a_folder_keeps_it(tmp_path):
     folder = make(tmp_path, "t-a", 5)
     os.utime(folder / "run-1" / "log", (NOW, NOW))
-    assert run_folders.delete_old(tmp_path, {"t-a": "closed"}, {}, NOW) == []
+    assert delete_old(tmp_path, {"t-a": "closed"}) == []
     assert folder.exists()
 
 
-@pytest.mark.parametrize("status", ["queued", "blocked", "running", "taken_over", "ready", "review_unresolved"])
+@pytest.mark.parametrize("status", OPEN)
 def test_open_tasks_keep_their_folders_whatever_their_age(tmp_path, status):
     folder = make(tmp_path, "t-open", 400)
     # An open task is not in the ended list, and a stale list that names it open still keeps it.
-    assert run_folders.delete_old(tmp_path, {}, {}, NOW) == []
-    assert run_folders.delete_old(tmp_path, {"t-open": status}, {}, NOW) == []
+    assert delete_old(tmp_path, {}) == []
+    assert delete_old(tmp_path, {"t-open": status}) == []
     assert folder.exists()
 
 
 def test_a_failed_folder_is_kept_for_seven_days(tmp_path):
     six = make(tmp_path, "t-six", 6)
     make(tmp_path, "t-eight", 8)
-    statuses = {"t-six": "failed", "t-eight": "failed"}
-    assert run_folders.delete_old(tmp_path, statuses, {}, NOW) == ["t-eight"]
+    assert delete_old(tmp_path, {"t-six": "failed", "t-eight": "failed"}) == ["t-eight"]
     assert six.exists()
 
 
 def test_egress_check_folders_go_after_two_days(tmp_path):
     old, new = make(tmp_path, "egress-check-aaa", 3), make(tmp_path, "egress-check-bbb", 1)
-    assert run_folders.delete_old(tmp_path, {}, {}, NOW) == ["egress-check-aaa"]
+    assert delete_old(tmp_path, {}) == ["egress-check-aaa"]
     assert new.exists() and not old.exists()
 
 
 def test_the_policy_sets_the_times(tmp_path):
     folder = make(tmp_path, "t-a", 3)
-    assert run_folders.delete_old(tmp_path, {"t-a": "closed"}, {"closed_run_days": 5}, NOW) == []
+    assert delete_old(tmp_path, {"t-a": "closed"}, {"closed_run_days": 5}) == []
     assert folder.exists()
+
+
+@pytest.mark.parametrize(
+    ("row", "used"),
+    [
+        (None, True),
+        *((task(status, 400), True) for status in OPEN),
+        (task("failed", 6), True),
+        (task("failed", 8), False),
+        (task("closed", 1), True),
+        (task("closed", 3), False),
+        (task("canceled", 3), False),
+        ({"status": "failed", "status_changed_at": None}, False),
+    ],
+)
+def test_a_task_uses_its_folder_until_it_has_been_ended_for_its_days(row, used):
+    # No task (a folder no task owns) and an open task keep it. An ended task keeps it for its days after it ended,
+    # however old the folder: a retry of a recent failure goes on from the work in it.
+    assert run_folders.in_use(row, run_folders.days({}), NOW) is used
+
+
+@pytest.mark.parametrize("now_in_store", [task("queued", 0), task("running", 0), task("failed", 0)])
+def test_a_task_retried_after_the_pass_read_it_keeps_its_folder(tmp_path, now_in_store):
+    # The pass read the task as failed eight days ago. Since then it was sent back (queued), its workflow goes on
+    # from the work in the folder (running), or that workflow failed again (failed, just now).
+    folder = make(tmp_path, "t-a", 8)
+    assert delete_old(tmp_path, {"t-a": "failed"}, now_in_store={"t-a": now_in_store}) == []
+    assert folder.exists()
+
+
+def test_a_folder_is_moved_aside_before_it_is_deleted(tmp_path, monkeypatch):
+    # A new run of the task makes a new folder under the task's name, and never meets one half deleted.
+    make(tmp_path, "t-a", 3)
+    deleting = []
+    monkeypatch.setattr(run_folders.shutil, "rmtree", lambda path: deleting.append(path.name))
+    assert delete_old(tmp_path, {"t-a": "closed"}) == ["t-a"]
+    assert len(deleting) == 1 and deleting[0].startswith(f"{run_folders.GONE_PREFIX}t-a-")
+    assert not (tmp_path / "t-a").exists()
+
+
+def test_a_folder_a_pass_moved_aside_and_left_is_deleted_by_the_next(tmp_path):
+    left = make(tmp_path, f"{run_folders.GONE_PREFIX}t-a-1", 0)
+    assert delete_old(tmp_path, {}) == []
+    assert not left.exists()
+
+
+def test_a_folder_that_cannot_be_moved_stays_and_is_reported(tmp_path, caplog):
+    folder = make(tmp_path, "t-a", 3)
+
+    def refused(task_id, folder, limits, now):
+        raise PermissionError("read-only file system")
+
+    with caplog.at_level(logging.WARNING):
+        assert run_folders.delete_old(tmp_path, listed({"t-a": "closed"}), {}, NOW, refused) == []
+    assert folder.exists()
+    assert "run folder t-a could not be deleted" in caplog.text
 
 
 def test_a_bad_setting_falls_back_and_is_reported(caplog):
