@@ -10,6 +10,7 @@ behind the real retrying transport: no real gateway is called.
 import asyncio
 import json
 import logging
+import os
 import uuid
 from datetime import timedelta
 from decimal import Decimal
@@ -18,7 +19,7 @@ import httpx
 import pytest
 from temporalio import activity
 from temporalio.activity import _Definition
-from temporalio.client import WorkflowFailureError
+from temporalio.client import WorkflowFailureError, WorkflowHistory
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 from temporalio.worker import Worker
@@ -26,11 +27,18 @@ from temporalio.worker import Worker
 from meta_harness import db, migrations
 from meta_harness import remote
 from meta_harness.run_service import activities, run_grants
-from meta_harness.run_service.shared import AttemptRecord, Candidate, HarnessRequest, RunTaskInput, TaskStatusRequest
+from meta_harness.run_service.shared import (
+    AttemptRecord,
+    Candidate,
+    CleanupResult,
+    HarnessRequest,
+    RunTaskInput,
+    TaskStatusRequest,
+)
 from meta_harness.run_service.workflows import RunTask
 
 from . import test_review_loop, test_workflow
-from .test_replay import _task_activities
+from .test_replay import HISTORIES, _public, _task_activities
 from .test_review_loop import env  # noqa: F401 - env is a fixture
 
 CANDIDATE = Candidate(
@@ -208,22 +216,23 @@ async def test_a_run_that_never_had_a_grant_records_zero(gateway, store):
     assert Decimal(await _cleanup(_run_id())) == 0
 
 
-async def _refused(gateway: Gateway, run_id: str, status: int) -> None:
-    """A grant request the gateway refuses, then the revoke run_harness makes before it raises the failure."""
+async def _refused(gateway: Gateway, run_id: str, status: int) -> str | None:
+    """A grant request the gateway refuses, then the revoke run_harness makes before it raises the failure.
+    Returns what that revoke answered."""
     gateway.refuse = status
     request = HarnessRequest(run_id=run_id, prompt="p", candidate=CANDIDATE, spend_limit_usd="5.00")
     with pytest.raises(ApplicationError) as refused:
         await activities._issue_grant("[test]", request, "run-task-test")
     assert refused.value.non_retryable and refused.value.type == "HarnessConfigError"
     assert run_id not in gateway.grants
-    assert await activities._revoke_grant("[test]", run_id) == "0"
+    return await activities._revoke_grant("[test]", run_id)
 
 
 @pytest.mark.db
 @pytest.mark.parametrize("status", [400, 401, 409, 422])
 async def test_a_refused_grant_records_zero_and_clears_its_mark(gateway, store, status):
     run_id = _run_id()
-    await _refused(gateway, run_id, status)
+    assert await _refused(gateway, run_id, status) == "0"
 
     assert Decimal(await _cleanup(run_id)) == 0, "a run the gateway gave no grant spent nothing"
     with db.connect() as conn:
@@ -253,9 +262,28 @@ def no_store(monkeypatch):
     monkeypatch.setattr(db, "session", refused)
 
 
-async def test_with_no_store_a_run_that_never_had_a_grant_records_zero(gateway, no_store):
-    # The zero-cost end-to-end check runs with no Postgres: a run whose sandbox never started had no grant.
-    assert Decimal(await _cleanup(_run_id())) == 0
+async def test_with_no_store_a_run_this_worker_forgot_returns_none_and_never_zero(
+    gateway, no_store, monkeypatch, caplog
+):
+    run_id = _run_id()
+    await _issued(gateway, run_id)
+    gateway.spend(run_id, "3.00")
+    # run_harness revoked the grant, so the gateway now answers $0 for it. Then a deploy restarted the worker,
+    # and its copy of the cost went with it.
+    await activities._revoke_grant("[test]", run_id)
+    monkeypatch.setattr(activities, "_COSTS_HERE", {})
+
+    with caplog.at_level(logging.WARNING):
+        spent = await _cleanup(run_id)
+
+    assert spent is None, "a run that spent $3.00 is never counted as $0"
+    assert any(run_id in r.getMessage() and "whole spend limit" in r.getMessage() for r in caplog.records)
+    assert not any("counts $0" in r.getMessage() for r in caplog.records)
+
+
+async def test_with_no_store_a_run_with_no_grant_on_the_gateway_returns_none(gateway, no_store):
+    # Only the store says a run never had a grant: the gateway answers the same for one revoked before.
+    assert await _cleanup(_run_id()) is None
 
 
 async def test_with_no_store_a_failed_run_records_what_it_spent(gateway, no_store):
@@ -276,14 +304,16 @@ async def test_with_no_store_a_run_whose_cost_is_unknown_returns_none(gateway, n
     assert await _cleanup(run_id) is None
 
 
-async def test_with_no_store_a_refused_grant_records_zero(gateway, no_store):
+async def test_with_no_store_a_refused_grant_returns_none(gateway, no_store):
+    # With no store, an earlier attempt's grant for the run could have been revoked unseen.
     run_id = _run_id()
-    await _refused(gateway, run_id, 422)
+    assert await _refused(gateway, run_id, 422) is None
 
-    assert Decimal(await _cleanup(run_id)) == 0
+    assert await _cleanup(run_id) is None
 
 
-async def test_a_refused_grant_counts_nothing_against_the_task(env, gateway, no_store, caplog):  # noqa: F811
+@pytest.mark.db
+async def test_a_refused_grant_counts_nothing_against_the_task(env, gateway, store, caplog):  # noqa: F811
     # The real grant request, revoke and cleanup_run, against a gateway that refuses the grant.
     gateway.refuse = 422
     script = test_workflow.Script(ends={})
@@ -334,14 +364,27 @@ async def test_a_run_whose_cost_is_unknown_counts_its_whole_spend_limit(env, cap
     )
 
 
-async def test_a_canceled_run_records_what_it_spent_for_its_task_and_goal(env):  # noqa: F811 - the fixture
+async def _canceled(
+    env,  # noqa: F811 - the fixture
+    record_fails: int = 0,
+    cleanup_fails: bool = False,
+    workflow_id: str = "",
+) -> tuple[list[AttemptRecord], list[str], test_review_loop.Script, WorkflowHistory]:
+    """Starts a task whose run goes on until it is canceled, and cancels it. record_fails: how many times
+    record_attempt fails before it stores the record, as while the database is down. cleanup_fails: cleanup_run
+    fails each time it is tried. Returns the attempts recorded, the steps in order, the script and the history."""
     script = test_review_loop.Script(cancel_runs=True, cleanup_cost="2.50")
     recorded: list[AttemptRecord] = []
     steps: list[str] = []
+    tries = 0
     base = [*script.activities(), *_task_activities(True, "g-1")]
 
     @activity.defn(name="record_attempt")
     async def record_attempt(record: AttemptRecord) -> None:
+        nonlocal tries
+        tries += 1
+        if tries <= record_fails:
+            raise ApplicationError("the database cannot be reached", type="OperationalError")
         recorded.append(record)
         steps.append("recorded")
 
@@ -350,8 +393,14 @@ async def test_a_canceled_run_records_what_it_spent_for_its_task_and_goal(env): 
         steps.append(request.status)
         return request.status
 
-    replaced = {"record_attempt", "set_task_status"}
+    @activity.defn(name="cleanup_run")
+    async def cleanup_run(run_id: str) -> CleanupResult:
+        raise ApplicationError("the run's sandbox could not be removed", type="SandboxError")
+
+    replaced = {"record_attempt", "set_task_status", *({"cleanup_run"} if cleanup_fails else set())}
     workers = [a for a in base if _Definition.from_callable(a).name not in replaced] + [record_attempt, set_task_status]
+    if cleanup_fails:
+        workers.append(cleanup_run)
     async with Worker(
         env.client,
         task_queue=test_review_loop.QUEUE,
@@ -362,16 +411,71 @@ async def test_a_canceled_run_records_what_it_spent_for_its_task_and_goal(env): 
         handle = await env.client.start_workflow(
             RunTask.run,
             RunTaskInput(task="", repo="", task_id="t-cancel"),
-            id=f"run-task-cancel-{uuid.uuid4().hex[:8]}",
+            id=workflow_id or f"run-task-cancel-{uuid.uuid4().hex[:8]}",
             task_queue=test_review_loop.QUEUE,
         )
         await asyncio.wait_for(script.started.wait(), timeout=30)
         await handle.cancel()
         with pytest.raises(WorkflowFailureError):
             await handle.result()
+        history = await handle.fetch_history()
+    return recorded, steps, script, history
+
+
+async def test_a_canceled_run_records_what_it_spent_for_its_task_and_goal(env):  # noqa: F811 - the fixture
+    recorded, steps, _, _ = await _canceled(env)
 
     assert [(r.task_id, r.attempt.attempt, r.attempt.spent_usd, r.attempt.decision) for r in recorded] == [
         ("t-cancel", 1, "2.50", "final")
     ]
     assert recorded[0].attempt.run_id.endswith(":run-1") and recorded[0].attempt.tier == "standard"
     assert steps == ["running", "recorded", "canceled"], "the run is counted before the task is marked canceled"
+
+
+async def test_a_canceled_runs_record_waits_out_a_long_outage_and_keeps_its_cost(env):  # noqa: F811 - the fixture
+    # More failures than the ten tries a record once had: the record is late, and its cost is still counted.
+    recorded, steps, _, _ = await _canceled(env, record_fails=12)
+
+    assert [(r.attempt.attempt, r.attempt.spent_usd) for r in recorded] == [(1, "2.50")]
+    assert steps == ["running", "recorded", "canceled"]
+
+
+async def test_a_canceled_run_whose_cleanup_fails_counts_its_whole_spend_limit(env, caplog):  # noqa: F811
+    path = HISTORIES / "patched-canceled-cleanup-cost.json"
+    with caplog.at_level(logging.ERROR):
+        recorded, steps, script, history = await _canceled(
+            env, cleanup_fails=True, workflow_id="run-task-patched-canceled-cleanup-cost"
+        )
+
+    limit = script.runs[0].spend_limit_usd
+    assert [(r.attempt.attempt, r.attempt.spent_usd) for r in recorded] == [(1, limit)]
+    assert steps == ["running", "recorded", "canceled"]
+    assert any(":run-1" in r.getMessage() and "whole spend limit" in r.getMessage() for r in caplog.records)
+    if os.environ.get("MH_RECORD_HISTORIES") and not path.exists():
+        path.write_text(_public(history.to_json()))
+
+
+async def test_a_runs_record_waits_out_a_long_outage_and_the_task_goes_on(env):  # noqa: F811 - the fixture
+    script = test_review_loop.Script(verdicts=[test_review_loop.CLEAN])
+    recorded: list[AttemptRecord] = []
+    tries = 0
+    base = [*script.activities(), *_task_activities(True, "")]
+
+    @activity.defn(name="record_attempt")
+    async def record_attempt(record: AttemptRecord) -> None:
+        nonlocal tries
+        tries += 1
+        if tries <= 12:
+            raise ApplicationError("the database cannot be reached", type="OperationalError")
+        recorded.append(record)
+
+    workers = [a for a in base if _Definition.from_callable(a).name != "record_attempt"] + [record_attempt]
+    async with Worker(env.client, task_queue=test_review_loop.QUEUE, workflows=[RunTask], activities=workers):
+        await env.client.execute_workflow(
+            RunTask.run,
+            RunTaskInput(task="", repo="", task_id="t-outage"),
+            id=f"run-task-outage-{uuid.uuid4().hex[:8]}",
+            task_queue=test_review_loop.QUEUE,
+        )
+
+    assert recorded and recorded[0].attempt.run_id.endswith(":run-1"), "the task's own run is counted"
