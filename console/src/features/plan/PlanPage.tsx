@@ -5,7 +5,7 @@ import { type Goal, type GoalPlan as Plan, type PlanAsk, type PlanFinding, type 
 import { planApi } from "./api";
 import { covered } from "../../covered";
 import { ErrorAlert, PageHeader, SectionTitle, when, usePageTitle } from "../../components/ui";
-import { ApprovedPlan, GoalPlan } from "../goals/GoalPlan";
+import { ApprovedPlan, GoalPlan, useTrackNewTasks } from "../goals/GoalPlan";
 import { APPROVE_PLAN, FixFacts, REPLAN } from "../goals/PlannerUpdates";
 import { EVENT_BY_DO } from "../goals/needActions";
 import { ChooseIssues } from "../goals/NotReady";
@@ -434,13 +434,9 @@ export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApprov
   const goalId = goal.id;
   const navigate = useNavigate();
   const planRead = useData(planApi.goalPlan(goalId));
-  const limitsRead = useData(planApi.limits());
   const plan = planRead.data ?? null;
   const action = useAction();
-  const [track, setTrack] = useState(true);
-  useEffect(() => {
-    if (limitsRead.data) setTrack(limitsRead.data.track_new_tasks !== false);
-  }, [limitsRead.data]);
+  const [track, setTrack] = useTrackNewTasks();
 
   const read = !planRead.loading;
   const error = planRead.error;

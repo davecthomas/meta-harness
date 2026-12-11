@@ -2,10 +2,9 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
-import type { Task } from "../../api";
 import { theme } from "../../theme";
 import type { Diagnosis } from "../../api";
-import { Remedies, RetryAll, retryAllPlan } from "./Remedies";
+import { Remedies, RetryAll, retryAllPlan, retryLimit, type Retryable } from "./Remedies";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -18,12 +17,13 @@ const SPEND_LIMIT: Diagnosis = {
   detail: "spend_limit",
 };
 
-const TASKS = [
-  { id: "t-1", max_usd: "10.00" },
-  { id: "t-2", max_usd: "20.00" },
-] as Pick<Task, "id" | "max_usd">[];
+// Each task with its row, as a page that has read it holds it.
+const TASKS: Retryable[] = [
+  { id: "t-1", task: { max_usd: "10.00" } },
+  { id: "t-2", task: { max_usd: "20.00" } },
+];
 
-function show(tasks: Pick<Task, "id" | "max_usd">[], diagnosis: Diagnosis = SPEND_LIMIT) {
+function show(tasks: Retryable[], diagnosis: Diagnosis = SPEND_LIMIT) {
   const asked: { url: string; body: any }[] = [];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     asked.push({ url, body: JSON.parse(String(init?.body ?? "{}")) });
@@ -73,8 +73,8 @@ test("Retry all retries every retryable task across the groups, each at its own 
   const LIMIT: Diagnosis = { kind: "limit", summary: "s", cause: "c", fix: "f", remedies: ["retry", "config"], detail: "" };
   const NOT_RETRYABLE: Diagnosis = { kind: "refused", summary: "s", cause: "c", fix: "f", remedies: ["issue"], detail: "" };
   const plan = retryAllPlan([
-    { diagnosis: SPEND_LIMIT, items: [{ taskId: "t-1", retry: true, max_usd: "10.00" }] },
-    { diagnosis: LIMIT, items: [{ taskId: "t-2", retry: true, max_usd: "5.00" }, { taskId: "t-3", retry: false, max_usd: "5.00" }] },
+    { diagnosis: SPEND_LIMIT, items: [{ taskId: "t-1", retry: true, task: { max_usd: "10.00" } }] },
+    { diagnosis: LIMIT, items: [{ taskId: "t-2", retry: true, task: { max_usd: "5.00" } }, { taskId: "t-3", retry: false, task: { max_usd: "5.00" } }] },
     { diagnosis: NOT_RETRYABLE, items: [{ taskId: null }] },
   ]);
   expect(plan).toEqual([{ id: "t-1", limit: 20 }, { id: "t-2", limit: 5 }]);
@@ -91,6 +91,77 @@ test("Retry all retries every retryable task across the groups, each at its own 
   expect(asked).toHaveLength(0);
   fireEvent.click(dialog.getByRole("button", { name: "Retry all 2 tasks" }));
   await waitFor(() => expect(asked).toEqual([{ max_usd: 20 }, { max_usd: 5 }]));
+});
+
+// The page has not read the task yet: the server holds its limit, and the console sends none rather than guess one.
+test("a retry the page has no row for sends no spend limit, so the task keeps its own", async () => {
+  expect(retryLimit(undefined, false)).toBeUndefined();
+  // Read, with no limit of its own: the default.
+  expect(retryLimit({ max_usd: null }, false)).toBe(10);
+
+  const LIMIT: Diagnosis = { kind: "limit", summary: "s", cause: "c", fix: "f", remedies: ["retry"], detail: "" };
+  const plan = retryAllPlan([
+    { diagnosis: LIMIT, items: [{ taskId: "t-1", retry: true }, { taskId: "t-2", retry: true, task: { max_usd: "5.00" } }] },
+    // A retry that doubles a limit it has not read is left out: its group's own Retry waits for the read.
+    { diagnosis: SPEND_LIMIT, items: [{ taskId: "t-3", retry: true }, { taskId: "t-4", retry: true, task: { max_usd: "4.00" } }] },
+  ]);
+  expect(plan).toEqual([{ id: "t-1" }, { id: "t-2", limit: 5 }, { id: "t-4", limit: 8 }]);
+
+  const asked: unknown[] = [];
+  vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => {
+    asked.push(JSON.parse(String(init?.body ?? "{}")));
+    return Promise.resolve(new Response(JSON.stringify({ status: "queued" }), { status: 200, headers: { "Content-Type": "application/json" } }));
+  });
+  render(<MantineProvider theme={theme}><RetryAll plan={plan} /></MantineProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Retry all 3 tasks" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  // One limit is the server's, so no total is said.
+  expect(dialog.getByText("Each task runs again with its own spend limit.")).toBeTruthy();
+  fireEvent.click(dialog.getByRole("button", { name: "Retry all 3 tasks" }));
+  await waitFor(() => expect(asked).toEqual([{}, { max_usd: 5 }, { max_usd: 8 }]));
+});
+
+test("a plain Retry before the task is read sends no limit", async () => {
+  const { asked } = show([{ id: "t-1" }], { ...SPEND_LIMIT, kind: "limit", remedies: ["retry"] });
+  // The limit is not known yet, so no amount is said.
+  expect(screen.queryByText(/can spend up to/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(asked).toHaveLength(1));
+  expect(asked[0].body).toEqual({});
+});
+
+test("a retry that doubles the limit waits for the task's row", async () => {
+  const asked: unknown[] = [];
+  vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => {
+    asked.push(JSON.parse(String(init?.body ?? "{}")));
+    return Promise.resolve(new Response(JSON.stringify({ id: "t-1", status: "queued" }), { status: 200, headers: { "Content-Type": "application/json" } }));
+  });
+  const page = (tasks: Retryable[]) => (
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <Remedies diagnosis={SPEND_LIMIT} tasks={tasks} />
+      </MemoryRouter>
+    </MantineProvider>
+  );
+  const { rerender } = render(page([{ id: "t-1" }]));
+  const waiting = screen.getByRole("button", { name: "Retry with double the limit" });
+  expect(waiting.hasAttribute("disabled")).toBe(true);
+  expect(screen.getByText("Retry waits for the task's spend limit to load.")).toBeTruthy();
+  fireEvent.click(waiting);
+  expect(asked).toHaveLength(0);
+
+  // Several tasks wait for every row: one not read keeps the button off.
+  rerender(page([{ id: "t-1", task: { max_usd: "10.00" } }, { id: "t-2" }]));
+  expect(screen.getByRole("button", { name: "Retry all 2" }).hasAttribute("disabled")).toBe(true);
+  expect(screen.getByText("Retry waits for the tasks' spend limits to load.")).toBeTruthy();
+
+  // The read lands: the button names the doubled limit and sends it.
+  rerender(page([{ id: "t-1", task: { max_usd: "10.00" } }]));
+  const ready = screen.getByRole("button", { name: /Retry with \$20\.00/ });
+  expect(ready.hasAttribute("disabled")).toBe(false);
+  expect(screen.queryByText(/waits for the task/)).toBeNull();
+  fireEvent.click(ready);
+  await waitFor(() => expect(asked).toEqual([{ max_usd: 20 }]));
 });
 
 test("Retry all shows nothing for fewer than two tasks: each group's own Retry does that", () => {

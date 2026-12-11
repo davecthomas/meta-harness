@@ -97,9 +97,10 @@ test("Retry all sends each task of the group back to the queue with its own spen
   fireEvent.click(screen.getByRole("button", { name: "Retry all 2" }));
 
   await waitFor(() => expect(onChanged).toHaveBeenCalled());
+  // The page has not read t-5, so its retry sends no limit and the task keeps the one the server holds.
   expect(posted).toEqual([
     ["/v1/tasks/t-1/retry", { max_usd: 12 }],
-    ["/v1/tasks/t-5/retry", { max_usd: 10 }],
+    ["/v1/tasks/t-5/retry", {}],
   ]);
   expect(await screen.findByRole("button", { name: "Sent back to the queue" })).toBeTruthy();
 });

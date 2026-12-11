@@ -21,8 +21,8 @@ export interface FailedItem {
   diagnosis?: Diagnosis | null;
   // Whether a retry from here is offered for it: the list of needs asks for one (needsYou.ts).
   retry?: boolean;
-  max_usd?: string | null;
-  // The task, when it is one: alone in its group, it offers its own served moves.
+  // The task's row, once the page has read it: alone in its group, it offers its own served moves, and a retry
+  // sends its spend limit. With no row a retry sends none, and the task keeps its own (Remedies.tsx retryLimit).
   task?: Task | null;
 }
 
@@ -51,7 +51,7 @@ export function groupFailures(items: FailedItem[]): FailureGroup[] {
 function Failure({ group, onChanged }: { group: FailureGroup; onChanged?: () => void }) {
   const [open, setOpen] = useState(false);
   const { diagnosis, items } = group;
-  const retryable = items.flatMap((i) => (i.taskId && i.retry ? [{ id: i.taskId, max_usd: i.max_usd }] : []));
+  const retryable = items.flatMap((i) => (i.taskId && i.retry ? [{ id: i.taskId, task: i.task }] : []));
   const single = items.length === 1 ? items[0] : null;
   return (
     <Stack gap={4} data-testid={`failure-${diagnosis.kind.split(":")[0]}`}>
@@ -72,7 +72,7 @@ function Failure({ group, onChanged }: { group: FailureGroup; onChanged?: () => 
         ) : (
           <Remedies
             diagnosis={diagnosis}
-            tasks={retryable.length ? retryable : single?.taskId ? [{ id: single.taskId, max_usd: single.max_usd }] : []}
+            tasks={retryable.length ? retryable : single?.taskId ? [{ id: single.taskId, task: single.task }] : []}
             retry={retryable.length > 0}
             issueRef={single?.issueRef}
             onChanged={onChanged}

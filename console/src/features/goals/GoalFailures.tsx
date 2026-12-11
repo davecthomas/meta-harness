@@ -31,7 +31,6 @@ export function groups(issues: IssueProgress[], tasks: Record<string, Task> = {}
       issueRef: i.ref,
       diagnosis: i.diagnosis,
       retry: FAILED_NEEDS.includes(need(i)?.action ?? ""),
-      max_usd: i.task_id ? tasks[i.task_id]?.max_usd : undefined,
       task: i.task_id ? tasks[i.task_id] : null,
     })),
   );

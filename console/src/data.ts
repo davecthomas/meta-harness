@@ -462,6 +462,29 @@ export function useDataEach<T>(described: readonly Read<T>[]): Data<T>[] {
   return useSyncExternalStore(watch, snapshot) as Data<T>[];
 }
 
+// Hands a read's first answer to seed, once each time the key changes: the field it starts is the person's after
+// that, whatever a later read of the same thing says. The store reads again when a change touches the read, when
+// the tab comes back into view, when the stream of changes opens again and after a failed read, so a form starts
+// a field from what it reads here, never in an effect on each answer. It returns what the field calls when the
+// person enters a value: what they typed while the read failed is theirs, and the first answer leaves it.
+export function useFirst<T>(data: T | null, seed: (data: T) => void, key = ""): () => void {
+  // The key whose field is the person's now.
+  const theirs = useRef<string | null>(null);
+  useEffect(() => {
+    if (theirs.current === key) return;
+    // Another key, not read yet: its first answer seeds, even for a key seeded before.
+    if (data === null) {
+      theirs.current = null;
+      return;
+    }
+    theirs.current = key;
+    seed(data);
+  }, [data, key]);
+  return () => {
+    theirs.current = key;
+  };
+}
+
 // Reads everything on screen again, or notes that for a tab out of view.
 function readShown(): void {
   if (hidden()) noted = "all";
