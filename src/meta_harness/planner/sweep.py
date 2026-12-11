@@ -1250,7 +1250,8 @@ async def _record_end(
 
 
 def _emit_end(goal: dict | None, task: dict, pull: PullRequest, events: Events) -> None:
-    """Record a pull request's end, merged or closed without merging, as the run workflow does."""
+    """Record a pull request's end, merged or closed without merging, as the run workflow does. Its id names the
+    pull request too: a task reopened after its pull request merged has a second one, whose end is its own."""
     if pull.state == "merged":
         event_type = "pull_request_merged"
         payload = {"pr_url": task["pr_url"], "head_sha": pull.head_sha, "merge_sha": pull.merge_sha}
@@ -1263,7 +1264,7 @@ def _emit_end(goal: dict | None, task: dict, pull: PullRequest, events: Events) 
         task_id=task["id"],
         actor="planner",
         tags={"goal_id": goal["id"]} if goal else {},
-        event_id=stable_event_id(task["id"], event_type),
+        event_id=stable_event_id(task["id"], event_type, task["pr_url"]),
     )
 
 

@@ -113,7 +113,21 @@ async def test_a_merged_pull_request_closes_its_task_with_the_workflows_event_id
     assert event["payload"] == {"pr_url": f"https://github.com/{REPO}/pull/11", "head_sha": "abc123", "merge_sha": "m1"}
     assert event["task_id"] == "t-1" and event["tags"] == {"goal_id": GOAL}
     # One fact, one event, whoever saw it: the RunTask workflow's merge activity makes the same id.
-    assert event["event_id"] == run_events.stable_id("t-1", "pull_request_merged")
+    assert event["event_id"] == run_events.stable_id("t-1", "pull_request_merged", f"https://github.com/{REPO}/pull/11")
+
+
+async def test_each_pull_request_of_a_task_has_its_end_recorded_once():
+    """A task reopened after its pull request merged opens a second one. Its end is a fact of its own, which the end
+    of the first one must not stand for."""
+    first, second = _task("t-r", 41), _task("t-r", 42)
+    events = Events()
+    for task, number in ((first, 41), (second, 42)):
+        sweep._emit_end({"id": GOAL}, task, _pull(number, "merged", merge=f"m{number}"), events)
+        sweep._emit_end({"id": GOAL}, task, _pull(number, "merged", merge=f"m{number}"), events)
+
+    ids = [e["event_id"] for e in events.events]
+    assert len(set(ids)) == 2 and ids[0] == ids[1] and ids[2] == ids[3]
+    assert ids[2] == run_events.stable_id("t-r", "pull_request_merged", f"https://github.com/{REPO}/pull/42")
 
 
 async def test_a_pull_request_closed_without_merging_cancels_its_task():
@@ -124,7 +138,7 @@ async def test_a_pull_request_closed_without_merging_cancels_its_task():
     assert result.canceled == ["t-2"]
     [event] = events.events
     assert event["event_type"] == "pull_request_closed"
-    assert event["event_id"] == stable_event_id("t-2", "pull_request_closed")
+    assert event["event_id"] == stable_event_id("t-2", "pull_request_closed", f"https://github.com/{REPO}/pull/12")
 
 
 async def _watch_canceled(tasks, host, events):
@@ -163,7 +177,9 @@ async def test_a_canceled_tasks_pull_request_merged_or_closed_later_is_recorded_
     assert sorted(later.ended) == ["t-c", "t-m"] and not later.errors
     by_task = {e["task_id"]: e for e in events.events}
     assert by_task["t-m"]["event_type"] == "pull_request_merged"
-    assert by_task["t-m"]["event_id"] == run_events.stable_id("t-m", "pull_request_merged")
+    assert by_task["t-m"]["event_id"] == run_events.stable_id(
+        "t-m", "pull_request_merged", f"https://github.com/{REPO}/pull/21"
+    )
     assert by_task["t-c"]["event_type"] == "pull_request_closed"
     assert tasks.moves == [] and tasks.tasks["t-m"]["status"] == "canceled", "the task stays canceled"
     assert ends == {"t-m": "merged", "t-c": "closed"}
@@ -215,7 +231,9 @@ async def test_a_canceled_task_of_no_goals_pull_request_merged_or_closed_later_i
     assert sorted(later.ended) == ["t-c", "t-m"] and not later.errors
     by_task = {e["task_id"]: e for e in events.events}
     assert by_task["t-m"]["event_type"] == "pull_request_merged" and by_task["t-m"]["tags"] == {}
-    assert by_task["t-m"]["event_id"] == run_events.stable_id("t-m", "pull_request_merged")
+    assert by_task["t-m"]["event_id"] == run_events.stable_id(
+        "t-m", "pull_request_merged", f"https://github.com/{REPO}/pull/31"
+    )
     assert by_task["t-c"]["event_type"] == "pull_request_closed"
     assert tasks.moves == [] and tasks.tasks["t-m"]["status"] == "canceled", "the task stays canceled"
     assert ends == {"t-m": "merged", "t-c": "closed"}

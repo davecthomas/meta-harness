@@ -803,15 +803,22 @@ def test_a_held_pull_request_counts_as_ended_outside_once_it_settles_and_a_close
     def pull(state: str, ended: datetime | None) -> PullRequest:
         return PullRequest("o/r", 7, "u", state, "h", "", ended.isoformat() if ended else "")
 
-    taken_up = {"status_changed_at": (now - timedelta(hours=2)).isoformat()}
+    taken_up = {"status_changed_at": (now - timedelta(hours=2)).isoformat(), "resume": "review"}
     late = now - timedelta(hours=1)
     early = now - timedelta(hours=3)
     assert pulls.ended_while_held(pull("merged", late), taken_up, now)
     assert pulls.ended_while_held(pull("closed", late), taken_up, now)
-    # A merge from before the task was taken up still ends it, as its run would; a close from then does not: its
-    # run saw it, and starts fresh (an operator's Retry of a task whose pull request a person closed).
+    # A merge from before a task was sent back to its pull request still ends it, as its run would; a close from
+    # then does not: its run saw it, and starts fresh (an operator's Retry of a task whose pull request a person
+    # closed).
     assert pulls.ended_while_held(pull("merged", early), taken_up, now)
+    assert pulls.ended_while_held(pull("merged", early), {**taken_up, "resume": "merge"}, now)
     assert not pulls.ended_while_held(pull("closed", early), taken_up, now)
+    # A task whose run started fresh holds the pull request that run opened: an end from before the run started is
+    # an earlier pull request's, such as the merged one of a task whose issue was opened again.
+    fresh_run = {**taken_up, "resume": None}
+    assert not pulls.ended_while_held(pull("merged", early), fresh_run, now)
+    assert pulls.ended_while_held(pull("merged", late), fresh_run, now)
     # A merge younger than SETTLES may be Muxxy's own, whose event is still on its way.
     fresh = now - pulls.SETTLES + timedelta(seconds=30)
     assert not pulls.ended_while_held(pull("merged", fresh), taken_up, now)
