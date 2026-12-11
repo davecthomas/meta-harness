@@ -5,6 +5,7 @@
 # against the fake HTTP Gateway (src/meta_harness/run_service/fake_gateway.py), which makes no model
 # calls. It checks:
 #
+#   store         Postgres is up and migrated before the first run, so each run's cost is kept
 #   run           the task finishes, and pi wrote hello.txt with the fake's text into the workspace
 #   cancel        a workflow cancel stops pi and the workflow ends canceled
 #   restart       a worker killed mid-run: the next attempt re-attaches to the same per-run sandbox
@@ -65,6 +66,20 @@ step() {
 expected=$(../../.venv/bin/python -c 'from meta_harness.run_service.fake_gateway import EXPECTED_TEXT; print(EXPECTED_TEXT)' 2>/dev/null) \
   || { "$UV" sync --quiet --project ../.. && expected=$(../../.venv/bin/python -c 'from meta_harness.run_service.fake_gateway import EXPECTED_TEXT; print(EXPECTED_TEXT)'); }
 
+# The store comes first: every step's worker keeps each run's cost in it. A run's cost is $0 only when the store
+# says the run never had a grant, so with no store a run that never got one counts its whole spend limit.
+PY=../../.venv/bin/python
+store_up() {
+  "$PY" -c 'import psycopg; from meta_harness import db; psycopg.connect(db.database_url(), connect_timeout=3).close()' 2>/dev/null \
+    || docker compose -f ../../compose.yaml up --detach --wait postgres || return 1
+  "$PY" -m meta_harness.cli migrate
+}
+if step store store_up; then
+  pass "store: Postgres is up and migrated"
+else
+  fail "store: expected Postgres to start and migrate" store
+fi
+
 ref="e2e-$STAMP-run"
 if step run env REF="$ref" DEMO= ./stack.sh run \
   && grep -q 'status=FINISHED' "$LOGS/run.log" \
@@ -121,9 +136,8 @@ else
   fail "fallback: expected runs 1 and 2 to move on and run 3, on tier complex, to finish" fallback
 fi
 
-# The control plane for the task-api step: Postgres, then the event service and task service.
+# The control plane for the task-api step: the event service and task service, on the store above.
 # It stops only what it started, so services from your own `make serve` keep running.
-PY=../../.venv/bin/python
 export MH_TASK_API_KEYS=${MH_TASK_API_KEYS:-local:local-task-key}
 export MH_SERVICE_KEYS=${MH_SERVICE_KEYS:-local-service:local-service-key}
 export MH_TASK_API_KEY=${MH_TASK_API_KEY:-local-task-key}
@@ -140,9 +154,6 @@ export MH_REPOS_CONFIG="$(dirname "$PLANNED_ORIGIN")/repos.json"
 export MH_PLANNER_SWEEP_SECONDS=${MH_PLANNER_SWEEP_SECONDS:-5}
 started_services=
 control_plane_up() {
-  "$PY" -c 'import psycopg; from meta_harness import db; psycopg.connect(db.database_url(), connect_timeout=3).close()' 2>/dev/null \
-    || docker compose -f ../../compose.yaml up --detach --wait postgres || return 1
-  "$PY" -m meta_harness.cli migrate || return 1
   if ! ../../scripts/services.sh status | grep -q 'tasks: running'; then started_services=1; fi
   ../../scripts/services.sh start
 }

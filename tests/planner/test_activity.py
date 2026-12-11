@@ -106,3 +106,18 @@ def test_a_repo_named_in_two_cases_is_one_repo_with_its_newest_spelling() -> Non
 def test_with_no_pull_request_there_is_no_repo() -> None:
     found = activity.activity([task("t-1", "o/r", 5, pr_url=None)], Reader(), 91, NOW)
     assert found == {"days": 91, "total": 0, "left_out": 0, "repos": [], "prs": []}
+
+
+def test_a_reopened_tasks_pull_request_is_shown_by_its_own_opening_and_end_not_the_earlier_ones() -> None:
+    """Its issue opened again after its first pull request merged, and its new work opened a second one."""
+    first, second = "https://github.com/o/r/pull/1", "https://github.com/o/r/pull/2"
+    reopened = task("t-r", "o/r", 10, pr_url=second)
+    reader = Reader(
+        ("t-r", "pull_request_opened", 9, {"pr_url": first}),
+        ("t-r", "pull_request_merged", 8, {"pr_url": first}),
+        ("t-r", "pull_request_opened", 3, {"pr_url": second}),
+    )
+
+    [shown] = activity.activity([reopened], reader, 91, NOW)["prs"]
+
+    assert (shown["state"], shown["opened_at"], shown["state_at"]) == ("waiting", at(3), at(10))

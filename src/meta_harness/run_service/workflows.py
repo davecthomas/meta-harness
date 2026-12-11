@@ -71,7 +71,9 @@ earlier runs left, or the task's share of what its goal has left when that is
 less. A task with too little for its next run holds for an operator, who
 raises the limit or ends it (budget_activities.py). A run run_harness gave up on still counts, from what
 cleanup_run reads off its grant, and so does a run canceled with its workflow (behind the canceled-run-cost
-patch). A run whose cost no one could learn counts its whole spend limit (behind the unknown-run-cost patch).
+patch). A run whose cost no one could learn counts its whole spend limit (behind the unknown-run-cost patch), and
+so does a canceled run whose cleanup failed (behind the canceled-cleanup-cost patch). A run's record is tried
+until it is stored (RUN_COST_RETRY), so an outage never drops its cost.
 
 When a task's pull request merges or closes outside Muxxy, the Task Manager cancels its workflow with a reason
 that says so (supervisor/pulls.py). The run stops and is counted as for any cancel, and the task ends as that end:
@@ -204,6 +206,11 @@ TASK_API_TIMEOUT = timedelta(seconds=30)
 TASK_API_RETRY = RetryPolicy(initial_interval=timedelta(seconds=2), maximum_attempts=10)
 RECORD_TIMEOUT = timedelta(seconds=30)
 RECORD_RETRY = RetryPolicy(initial_interval=timedelta(seconds=2), maximum_attempts=10)
+# A run's record holds what it spent, which its task and goal add up: it is tried until it is stored, so an outage
+# makes it late and loses nothing. A refusal (non-retryable) still fails at once.
+RUN_COST_RETRY = RetryPolicy(
+    initial_interval=timedelta(seconds=2), maximum_interval=timedelta(minutes=1), maximum_attempts=0
+)
 PREPARE_TIMEOUT = timedelta(seconds=30)
 PREPARE_RETRY = RetryPolicy(maximum_attempts=3)
 ROUTE_TIMEOUT = timedelta(seconds=60)
@@ -782,6 +789,11 @@ class RunTask:
     async def _record(self, activity_fn, record) -> None:
         await self._activity(activity_fn, record, start_to_close_timeout=RECORD_TIMEOUT, retry_policy=RECORD_RETRY)
 
+    async def _record_attempt(self, record: AttemptRecord) -> None:
+        """Records a run as its task's attempt, with what it spent. Every run's record goes through here, so none
+        gives up on an outage and drops the run's cost from its task's and goal's spend (RUN_COST_RETRY)."""
+        await self._activity(record_attempt, record, start_to_close_timeout=RECORD_TIMEOUT, retry_policy=RUN_COST_RETRY)
+
     async def _run_loop(self, request: RunTaskInput) -> RunTaskResult:
         info = workflow.info()
         log = workflow.logger
@@ -894,7 +906,7 @@ class RunTask:
                     )
                 )
                 if self._task_id:
-                    await self._record(record_attempt, AttemptRecord(self._task_id, attempts[-1], candidate, harness))
+                    await self._record_attempt(AttemptRecord(self._task_id, attempts[-1], candidate, harness))
                 log.info(
                     "%s: run %d on %s: %s, so the Decide step says %s. Spent $%s of $%s",
                     info.workflow_id,
@@ -1201,7 +1213,7 @@ class RunTask:
                 )
             )
             if self._task_id:
-                await self._record(record_attempt, AttemptRecord(self._task_id, attempts[-1], candidate, harness))
+                await self._record_attempt(AttemptRecord(self._task_id, attempts[-1], candidate, harness))
             if decision == "finished" and harness is not None:
                 finished[number] = (candidate, harness)
         if not finished:
@@ -2618,7 +2630,7 @@ class RunTask:
             )
         )
         if self._task_id:
-            await self._record(record_attempt, AttemptRecord(self._task_id, loop.attempts[-1], candidate, harness))
+            await self._record_attempt(AttemptRecord(self._task_id, loop.attempts[-1], candidate, harness))
         workflow.logger.info(
             "%s: %s run %d on %s: %s. Spent $%s of $%s",
             info.workflow_id,
@@ -2996,7 +3008,9 @@ class RunTask:
     ) -> None:
         """Counts a run canceled with its workflow, once: cleanup_run stops it and reads what it spent, kept when
         run_harness revoked its grant, and a Task API task records it as its attempt, which its goal's spend adds
-        up. A failure here is logged, and the task still ends canceled."""
+        up. A cleanup that fails leaves the cost unknown, so the run counts its whole spend limit. The record
+        waits out an outage (RUN_COST_RETRY). A record refused for good is logged, and the task still ends
+        canceled."""
         if run_id in self._canceled_runs:
             return
         self._canceled_runs.add(run_id)
@@ -3004,28 +3018,40 @@ class RunTask:
             cleanup = await self._activity(
                 cleanup_run, run_id, start_to_close_timeout=CLEANUP_TIMEOUT, retry_policy=PREPARE_RETRY
             )
-            spent = self._run_cost(run_id, cleanup.grant_spent_usd, limit)
-            workflow.logger.info("%s: the canceled run spent $%s", self._where(run_id), spent)
-            if not self._task_id or attempt <= 0:
+            said = cleanup.grant_spent_usd
+        except ActivityError as unclosed:
+            # Behind a patch, asked for only here: a workflow from before it recorded nothing for the run.
+            if not workflow.patched("canceled-cleanup-cost"):
+                self._canceled_unrecorded(run_id, unclosed)
                 return
-            canceled = Attempt(
-                attempt=attempt,
-                tier=tier,
-                candidate=candidate.label,
-                run_id=run_id,
-                decision="final",
-                detail="canceled with its task",
-                spent_usd=str(spent),
-            )
-            await self._record(record_attempt, AttemptRecord(self._task_id, canceled, candidate, None))
+            said = None
+        spent = self._run_cost(run_id, said, limit)
+        workflow.logger.info("%s: the canceled run spent $%s", self._where(run_id), spent)
+        if not self._task_id or attempt <= 0:
+            return
+        canceled = Attempt(
+            attempt=attempt,
+            tier=tier,
+            candidate=candidate.label,
+            run_id=run_id,
+            decision="final",
+            detail="canceled with its task",
+            spent_usd=str(spent),
+        )
+        try:
+            await self._record_attempt(AttemptRecord(self._task_id, canceled, candidate, None))
         except ActivityError as unrecorded:
-            # The task still ends canceled: a failure here does not make it a failed task.
-            workflow.logger.error(
-                "%s: the canceled run's cost was not recorded: %s",
-                self._where(run_id),
-                unrecorded.cause or unrecorded,
-                extra={"problem": "outside"},
-            )
+            self._canceled_unrecorded(run_id, unrecorded)
+
+    def _canceled_unrecorded(self, run_id: str, err: ActivityError) -> None:
+        """Logs a canceled run whose cost was not recorded. The task still ends canceled: a failure here does not
+        make it a failed task."""
+        workflow.logger.error(
+            "%s: the canceled run's cost was not recorded: %s",
+            self._where(run_id),
+            err.cause or err,
+            extra={"problem": "outside"},
+        )
 
     @staticmethod
     def _escalation(route_result: RouteResult | None, request: RunTaskInput) -> str | None:

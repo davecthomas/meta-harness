@@ -3,9 +3,9 @@
 Costs are recorded by task (costs/model_source.py), but a label or an outcome is not a cost's: an issue is
 relabeled and a pull request merges long after its runs cost what they cost. So they are looked up when costs
 are asked for, never stored on a cost row: the labels from the planner's own issue links, which each sweep
-refreshes (sweep.py), and the outcome from the pull request's own events, `pull_request_merged` and
-`pull_request_closed`, which the run workflow or the planner's sweep records when either sees the pull request
-end. The task's status is not the outcome: an operator can cancel a task and leave its pull request open, and
+refreshes (sweep.py), and the outcome from the own events of the pull request the task holds now,
+`pull_request_merged` and `pull_request_closed`, which the run workflow or the planner's sweep records when either
+sees the pull request end. The task's status is not the outcome: an operator can cancel a task and leave its pull request open, and
 the sweep keeps reading such a pull request until it merges or closes, and records that end then. A goal the
 timed sweep no longer covers, met or canceled, is followed up the same way, labels included
 (sweep.follow_up_goal).
@@ -51,16 +51,19 @@ def every_task(tasks: TaskPages, goal_id: str | None = None, statuses: list[str]
             return list(found.values())
 
 
-def pull_request_ends(reader: EventReader) -> dict[str, str]:
-    """For each task whose pull request ended, how: merged or closed (without merging), by its latest end."""
-    ends: dict[str, str] = {}
+def pull_request_ends(reader: EventReader) -> dict[tuple[str, str], str]:
+    """For each pull request that ended, by its task and its address, how: merged or closed (without merging). A
+    task reopened or started over has a second pull request, whose end is its own: the first one's merge is not
+    the outcome of a task whose new pull request is still open."""
+    ends: dict[tuple[str, str], str] = {}
     position = 0
     while True:
         page = reader.read(from_position=position, limit=EVENTS_PER_READ, event_type=",".join(END_EVENTS))
         events = page.get("events") or []
         for event in sorted(events, key=lambda e: e["position"]):
             if event.get("task_id"):
-                ends[event["task_id"]] = END_EVENTS[event["event_type"]]
+                pr_url = str((event.get("payload") or {}).get("pr_url") or "")
+                ends[(event["task_id"], pr_url)] = END_EVENTS[event["event_type"]]
         if len(events) < EVENTS_PER_READ:
             return ends
         position = max(e["position"] for e in events)
@@ -78,12 +81,20 @@ def outcome(task: dict, ended: str | None = None) -> str:
     return "merged" if task.get("status") == "closed" else "open"
 
 
-def task_facts(conn: psycopg.Connection, tasks: list[dict], ends: dict[str, str]) -> dict[str, dict[str, Any]]:
+def ended(ends: dict[tuple[str, str], str], task: dict) -> str | None:
+    """How the pull request the task holds now ended, merged or closed, by ENDS (pull_request_ends); None when its
+    end is not recorded."""
+    return ends.get((task["id"], str(task.get("pr_url") or "")))
+
+
+def task_facts(
+    conn: psycopg.Connection, tasks: list[dict], ends: dict[tuple[str, str], str]
+) -> dict[str, dict[str, Any]]:
     """For each task, its issue's labels, its outcome, given how each ended pull request ended, and its title. A
     task made from no issue has no labels; one the Task API did not list has no outcome, and so matches no outcome
     filter."""
     facts: dict[str, dict[str, Any]] = {
-        task["id"]: {"labels": [], "outcome": outcome(task, ends.get(task["id"])), "title": task.get("title")}
+        task["id"]: {"labels": [], "outcome": outcome(task, ended(ends, task)), "title": task.get("title")}
         for task in tasks
         if task.get("id")
     }
