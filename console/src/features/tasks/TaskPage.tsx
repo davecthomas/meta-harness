@@ -43,7 +43,7 @@ import { NoSuchRecord } from "../../components/NoSuchRecord";
 import { errorText, ReadFailed } from "../../components/ReadFailed";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { Refreshing } from "../../components/Refreshing";
-import { fresh, readNow, useData } from "../../data";
+import { fresh, useData } from "../../data";
 
 const FIRST = 400;
 
@@ -343,8 +343,8 @@ export function TaskPage() {
             </Group>
           </Stack>
       <ErrorAlert error={error} />
-      <ReviewBanner task={{ ...task, status }} events={events} onChanged={inStore} />
-      <OperatorReview task={{ ...task, status }} rounds={rounds ?? []} onChanged={inStore} />
+      <ReviewBanner task={{ ...task, status }} events={events} />
+      <OperatorReview task={{ ...task, status }} rounds={rounds ?? []} />
       <BudgetHold task={{ ...task, status }} />
       <WorkflowApproval task={{ ...task, status }} />
       <WaitingToStart task={{ ...task, status }} />
@@ -430,7 +430,6 @@ export function TaskPage() {
           <Reviews
             task={{ ...task, status }}
             rounds={rounds}
-            onAnswered={() => void readNow(api.reviews(task.id))}
           />
         ) : <Center h={120}><Loader /></Center>
       ) : tab === "checks" && task.pr_url ? (

@@ -47,3 +47,29 @@ test("picking lines with a click and shift-click comments on that range", async 
 
   await waitFor(() => expect(posted).toEqual([{ path: "a.py", line: 3, start_line: 2, body: "Name it better." }]));
 });
+
+test("Post comment is busy from the press, and a failure shows beside it", async () => {
+  let refuse!: () => void;
+  vi.stubGlobal("fetch", (_url: string, init?: RequestInit) =>
+    init?.method === "POST"
+      ? new Promise<Response>((done) => (refuse = () => done(new Response(JSON.stringify({ detail: "The pull request is closed." }), { status: 422 }))))
+      : Promise.resolve(new Response(JSON.stringify({ repo: "o/r", number: 7, head_sha: "abc", state: "open", files: [{ path: "a.py", status: "modified", additions: 2, deletions: 1, patch: PATCH }] }), { status: 200 })),
+  );
+  render(
+    <MantineProvider theme={theme}>
+      <Changes taskId="t-1" />
+    </MantineProvider>,
+  );
+  fireEvent.click(await screen.findByTestId("line-2"));
+  fireEvent.change(screen.getByLabelText("Comment"), { target: { value: "Name it better." } });
+  const post = screen.getByRole("button", { name: "Post comment" });
+  fireEvent.click(post);
+  expect(post.getAttribute("aria-busy")).toBe("true");
+  expect(post.textContent).toBe("Posting…");
+  refuse();
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain("The pull request is closed. Nothing changed.");
+  expect(post.parentElement?.contains(failed)).toBe(true);
+  // The comment stays, to post again.
+  expect((screen.getByLabelText("Comment") as HTMLTextAreaElement).value).toBe("Name it better.");
+});
