@@ -6,6 +6,7 @@ another test database.
 """
 
 import os
+from collections.abc import Iterator
 from urllib.parse import urlsplit, urlunsplit
 
 import psycopg
@@ -241,6 +242,35 @@ def no_event_service_to_reach(monkeypatch):
         return sent(self, batch)
 
     monkeypatch.setattr(client.EventClient, "_send", send)
+
+
+@pytest.fixture(autouse=True)
+def event_clients_closed(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """A test closes each event client it sends with before the test ends. One test's client sent through a
+    test app from its outbox's thread and was never closed. A send was still running when the app shut down,
+    and the app waited on it until the test timed out, one run in many. Here the test fails every time.
+
+    A client of the default address is left alone: its sends go nowhere (no_event_service_to_reach), and code
+    under test keeps one for the whole run."""
+    from meta_harness.events import client
+
+    started: list[client.EventClient] = []
+    start = client.EventClient._start_sender
+
+    def recorded(self: client.EventClient) -> None:
+        if self._sender is None and self.base_url != client.DEFAULT_URL:
+            started.append(self)
+        start(self)
+
+    monkeypatch.setattr(client.EventClient, "_start_sender", recorded)
+    yield
+    running = [made for made in started if made._sender.is_alive()]
+    for made in running:
+        made.close(timeout=1)  # so it sends nothing into the next test
+    assert not running, (
+        f"{len(running)} event client(s) still sent from their outbox when the test ended "
+        f"({', '.join(made.base_url for made in running)}). Close each one before the app it sends through stops."
+    )
 
 
 def _allowed_hosts() -> set[str]:
