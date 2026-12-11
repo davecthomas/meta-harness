@@ -1,10 +1,11 @@
 // Created by the meta-harness in run t-62e6df5cc6d6:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
+import { changed } from "../../data";
 import { TaskPage } from "./TaskPage";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -21,10 +22,13 @@ const standing = (over: object) => ({
   ...over,
 });
 
-function open(task: object, events: object[] = []) {
+// task: what each read of the task answers, or a function that gives it. other: an answer of the test's own.
+function open(task: object | (() => object), events: object[] = [], other: (url: string) => Promise<Response> | null = () => null) {
   vi.stubGlobal("EventSource", class { static CLOSED = 2; addEventListener() {} close() {} });
   vi.stubGlobal("fetch", (url: string) => {
-    const body = url === "/v1/tasks/t" ? task : url.startsWith("/v1/events") ? { events, latest_position: events.length } : { base: "", ticket: null, rounds: [], events: [] };
+    const own = other(url);
+    if (own) return own;
+    const body = url === "/v1/tasks/t" ? (typeof task === "function" ? task() : task) : url.startsWith("/v1/events") ? { events, latest_position: events.length } : { base: "", ticket: null, rounds: [], events: [] };
     return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
   render(
@@ -82,4 +86,34 @@ test("a running task whose run has finished shows no Steer box and says what it 
   const panel = await screen.findByTestId("between-runs");
   expect(panel.textContent).toContain("Checks running");
   expect(screen.queryByLabelText("Message to the agent")).toBeNull();
+});
+
+test("a change to the task reads it again, and the page shows it", async () => {
+  let status = "queued";
+  open(() => ({ ...BASE, status, status_reason: null }));
+  fireEvent.click(await screen.findByText("Show details"));
+  await waitFor(() => expect(screen.getByTestId("task-details").textContent).toContain("Queued"));
+  status = "running";
+  await act(() => changed({ kinds: ["task"], task: "t" }));
+  await waitFor(() => expect(screen.getByTestId("task-details").textContent).toContain("StatusWorking"));
+});
+
+test("Cancel task is busy from the press, and a refusal shows in its dialog", async () => {
+  let refuse!: () => void;
+  open({ ...BASE, status: "queued", status_reason: null, standing: standing({ situation: "queued", moves: ["cancel"], recommended: null }) }, [], (url) =>
+    url === "/v1/tasks/t/cancel"
+      ? new Promise<Response>((done) => (refuse = () => done(new Response(JSON.stringify({ detail: "The task has already started." }), { status: 409 }))))
+      : null,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel task" }));
+  const dialog = await screen.findByRole("dialog");
+  const confirm = within(dialog).getByRole("button", { name: "Cancel task" });
+  fireEvent.click(confirm);
+  // Busy in the same frame as the press: the dialog's own button spins, and its way out waits for the answer.
+  expect(confirm.getAttribute("data-loading")).toBe("true");
+  expect((within(dialog).getByRole("button", { name: "Keep the task" }) as HTMLButtonElement).disabled).toBe(true);
+  refuse();
+  const failed = await within(dialog).findByTestId("confirm-failed");
+  expect(failed.textContent).toContain("The task has already started.");
+  expect(failed.textContent).toContain("Nothing changed.");
 });
