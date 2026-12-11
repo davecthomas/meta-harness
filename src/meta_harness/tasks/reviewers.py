@@ -11,27 +11,13 @@ the events each time.
 from collections import defaultdict
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
-from typing import Any, Callable
+from typing import Any
 
 from meta_harness.tasks import reviews
 
-# What the table reads: each task's review events, and its runs' costs.
+# What the table reads, every page of it (events/pages.py): each task's review events, and its runs' costs.
 EVENT_TYPES = (*reviews.REVIEW_EVENT_TYPES,)
-# How many events one read of the event service returns.
-PAGE = 2000
 OUTCOMES = ("fixed", "not_fixed", "dismissed")
-
-
-def read_all(read: Callable[..., dict], event_types: tuple[str, ...]) -> list[dict]:
-    """Every event of these types, oldest first, read page by page by position."""
-    found: list[dict] = []
-    after = 0
-    while True:
-        page = read(after, PAGE, event_type=",".join(event_types))["events"]
-        found += page
-        if len(page) < PAGE:
-            return found
-        after = page[-1]["position"]
 
 
 def _within(time_utc: Any, since: datetime, until: datetime) -> bool:

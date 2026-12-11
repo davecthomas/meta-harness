@@ -25,7 +25,6 @@ from decimal import Decimal
 from typing import Literal
 from datetime import date, datetime, timedelta, timezone
 
-import psycopg
 from fastapi import Depends, FastAPI, Query, Response
 from pydantic import BaseModel, Field
 
@@ -48,6 +47,7 @@ from meta_harness.tasks import (
     workflow_changes,
 )
 from meta_harness.said import capped
+from meta_harness.events import pages
 from meta_harness.events.client import Events
 
 
@@ -494,37 +494,43 @@ def create_app(
         emit_status(task, previous, who.actor)
         return row(task)
 
-    def rows(conn: psycopg.Connection, tasks: list[dict]) -> list[dict]:
+    def rows(tasks: list[dict]) -> list[dict]:
         """Each task as every page shows it, from its stored row. The list and the task's own read both serve
         this and nothing else builds it, so a page that reads one task can put its row into every list that
-        holds the task."""
-        # Why the scheduler holds a queued task, from the scheduler's own record of it.
-        held = holds.for_tasks(conn, [t["id"] for t in tasks if t["status"] == "queued"])
-        levels = shown.goal_autonomies(conn, [str(t.get("goal_id") or "") for t in tasks])
-        level = {t["id"]: levels.get(str(t.get("goal_id") or "")) for t in tasks}
-        # Who has each task, from the supervisor's own record of it. A closed task is nobody's.
-        standings = standing.for_tasks(
-            conn, [t["id"] for t in tasks if t["status"] != "closed"], {k: v for k, v in level.items() if v}
-        )
+        holds the task. Call it after the caller's database block: it takes a connection of its own and gives
+        it back before it reads the run events, so no connection waits on the event service."""
+        with app.state.pool.connection() as conn:
+            # Why the scheduler holds a queued task, from the scheduler's own record of it.
+            held = holds.for_tasks(conn, [t["id"] for t in tasks if t["status"] == "queued"])
+            levels = shown.goal_autonomies(conn, [str(t.get("goal_id") or "") for t in tasks])
+            level = {t["id"]: levels.get(str(t.get("goal_id") or "")) for t in tasks}
+            # Who has each task, from the supervisor's own record of it. A closed task is nobody's.
+            standings = standing.for_tasks(
+                conn, [t["id"] for t in tasks if t["status"] != "closed"], {k: v for k, v in level.items() if v}
+            )
+            for task in tasks:
+                task["held"] = held.get(task["id"])
+                task["starts"] = _starts(task)
+                _at_level(task, level[task["id"]])
+                task["standing"] = moves.served(standings.get(task["id"]), task, level[task["id"]])
+                task["budget_request"] = requested(task)
+                # Its run ended at its pull request, so Clear takes it off the lists (the route's own rule).
+                task["clearable"] = task["status"] in CLEARABLE
+            # The one status each shows on every page (shown.py), from the fields above and its goal's status.
+            shown.mark(conn, tasks)
         ran = run_times.for_tasks(events, [t["id"] for t in tasks])
         for task in tasks:
             task.update(ran[task["id"]])
-            task["held"] = held.get(task["id"])
-            task["starts"] = _starts(task)
-            _at_level(task, level[task["id"]])
-            task["standing"] = moves.served(standings.get(task["id"]), task, level[task["id"]])
-            task["budget_request"] = requested(task)
-            # Its run ended at its pull request, so Clear takes it off the lists (the route's own rule).
-            task["clearable"] = task["status"] in CLEARABLE
-        # The one status each shows on every page (shown.py), from the fields above and its goal's status.
-        shown.mark(conn, tasks)
         return tasks
 
     def row(task: dict) -> dict:
         """The task's row as it stands once a person's send is done, for the send's answer: a page shows the
         answer and reads nothing again."""
-        with app.state.pool.connection() as conn:
-            return rows(conn, [task])[0]
+        return rows([task])[0]
+
+    def run_events(task_id: str) -> list[dict]:
+        """Every run_prompt and attempt_finished of the task, for whether a run is in progress (steering)."""
+        return pages.every(events.read, task_id=task_id, event_type=",".join(steering.EVENT_TYPES))
 
     @app.get("/v1/tasks")
     def find_or_list(
@@ -562,7 +568,7 @@ def create_app(
                 has_it,
                 stages=stage.split(",") if stage else None,
             )
-            return {"tasks": rows(conn, tasks), "total": total, "offset": offset, "limit": limit}
+        return {"tasks": rows(tasks), "total": total, "offset": offset, "limit": limit}
 
     @app.get("/v1/tasks/unnamed")
     def unnamed(limit: int = Query(60, ge=1, le=200), who: Caller = Depends(service_only)) -> dict:
@@ -576,7 +582,8 @@ def create_app(
         """The task as every list shows it (rows), and beside that what only its own page shows: `retry`, the
         retry Muxxy will make by itself."""
         with app.state.pool.connection() as conn:
-            [task] = rows(conn, [visible(store.get(conn, task_id), who)])
+            found = visible(store.get(conn, task_id), who)
+        [task] = rows([found])
         task["retry"] = retry_coming(task)
         return task
 
@@ -598,7 +605,8 @@ def create_app(
         to compare and pick one."""
         with app.state.pool.connection() as conn:
             visible(store.get(conn, task_id), who)
-            return rows(conn, [store.set_attempts(conn, task_id, body.count)])[0]
+            task = store.set_attempts(conn, task_id, body.count)
+        return row(task)
 
     @app.post("/v1/tasks/{task_id}/messages", status_code=202)
     def message(task_id: str, body: MessageIn, who: Caller = Depends(caller)) -> dict:
@@ -616,8 +624,10 @@ def create_app(
             task = visible(store.get(conn, task_id), who)
             if body.when == "choose":
                 _choosable(task, int(body.text.strip()))
-            ran = events.read(0, 5000, task_id=task_id, event_type=",".join(steering.EVENT_TYPES))["events"]
-            steering.refuse_without_run(task, body.when, ran)
+        # Only a steer reads the run events, after the block above: pause, resume and choose reach the task while
+        # the event service is down, and no connection waits on it.
+        steering.refuse_without_run(task, body.when, lambda: run_events(task_id))
+        with app.state.pool.connection() as conn:
             queued = store.add_message(conn, task_id, body.text.strip(), body.when, who.actor)
         if queued["deliver"] == "choose":
             events.emit(
@@ -820,7 +830,7 @@ def create_app(
         with app.state.pool.connection() as conn:
             task = visible(store.get(conn, task_id), who)
         with inbound.reading("the task's events", "Reload to try again"):
-            recorded = events.read(0, 5000, task_id=task_id, event_type=",".join(reviews.SHOWN_EVENT_TYPES))["events"]
+            recorded = pages.every(events.read, task_id=task_id, event_type=",".join(reviews.SHOWN_EVENT_TYPES))
         return {"task_id": task_id, "rounds": reviews.rounds(task, recorded)}
 
     @app.get("/v1/performance")
@@ -844,7 +854,7 @@ def create_app(
             since = datetime.combine(start, datetime.min.time(), timezone.utc)
             until = datetime.combine(end + timedelta(days=1), datetime.min.time(), timezone.utc)
         with inbound.reading("the run events", "Reload to try again"):
-            recorded = reviewers.read_all(events.read, performance.EVENT_TYPES)
+            recorded = pages.every(events.read, event_type=",".join(performance.EVENT_TYPES))
         ids = sorted({e["task_id"] for e in recorded if e.get("task_id")})
         with app.state.pool.connection() as conn:
             # A console user's figures are of their own goals' tasks only.
@@ -879,7 +889,7 @@ def create_app(
         since = datetime.combine(first, datetime.min.time(), timezone.utc)
         until = datetime.combine(last + timedelta(days=1), datetime.min.time(), timezone.utc)
         with inbound.reading("the run events", "Reload to try again"):
-            recorded = reviewers.read_all(events.read, performance.EVENT_TYPES)
+            recorded = pages.every(events.read, event_type=",".join(performance.EVENT_TYPES))
         ids = sorted({e["task_id"] for e in recorded if e.get("task_id")})
         with app.state.pool.connection() as conn:
             # A console user's figures are of their own goals' tasks only.
@@ -895,7 +905,7 @@ def create_app(
         until = datetime.now(timezone.utc)
         since = until - timedelta(days=days)
         with inbound.reading("the review events", "Reload to try again"):
-            recorded = reviewers.read_all(events.read, reviewers.EVENT_TYPES)
+            recorded = pages.every(events.read, event_type=",".join(reviewers.EVENT_TYPES))
         with app.state.pool.connection() as conn:
             mine = store.seen(conn, sorted({e["task_id"] for e in recorded if e.get("task_id")}))
         return {
@@ -911,7 +921,7 @@ def create_app(
         with app.state.pool.connection() as conn:
             task = visible(store.get(conn, task_id), who)
         with inbound.reading("the task's events", "Reload to try again"):
-            recorded = events.read(0, 5000, task_id=task_id, event_type=",".join(spend.SPEND_EVENT_TYPES))["events"]
+            recorded = pages.every(events.read, task_id=task_id, event_type=",".join(spend.SPEND_EVENT_TYPES))
         rows = spend.runs(recorded)
         return {
             "task_id": task_id,
@@ -933,7 +943,7 @@ def create_app(
             )
         number = (task.get("pr_url") or "").rstrip("/").rsplit("/", 1)[-1] or "?"
         try:
-            recorded = events.read(0, 50, task_id=task_id, event_type="pull_request_merged")["events"]
+            recorded = pages.every(events.read, task_id=task_id, event_type="pull_request_merged")
             merged = bool(pulls.of_pull_request(recorded, task.get("pr_url") or ""))
         except Exception:  # noqa: BLE001 - an unreadable record clears as canceled, which the reason says
             merged = False
