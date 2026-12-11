@@ -318,7 +318,8 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
     case "retry":
     case "open_task": {
       const own = task ? <TaskNeedAction taskId={task} action={action} onDone={onDone} /> : <Button size="xs" variant="default" onClick={send(SHOW_ISSUES)}>Show the goal's issues</Button>;
-      return need.ref ? <HeldIssueAction goalId={goalId} issueRef={need.ref} action={action} label={label} fallback={own} shown={heldShown} onDone={onDone} /> : own;
+      // Where the page draws the served buttons itself, the task's are all that is left, with no read of the issue.
+      return need.ref && !heldShown ? <HeldIssueAction goalId={goalId} issueRef={need.ref} action={action} label={label} fallback={own} onDone={onDone} /> : own;
     }
     // An issue held for something a person lifts: the buttons its hold allows, read from the issue as it is now.
     case "split_or_run":

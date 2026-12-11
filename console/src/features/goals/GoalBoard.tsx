@@ -116,8 +116,10 @@ function IssueCard(props: {
   const colors = useBoxBorder();
   const [hovered, setHovered] = useState(false);
   // The card's own actions draw the buttons the planner serves for it (HeldActions). Its need's button leaves those
-  // out and draws only the rest, such as its task's, so each button shows once.
+  // out and draws only the rest, its task's, so each button shows once. A need with no task of its own has nothing
+  // left to draw.
   const heldShown = Boolean(props.actions) && props.need?.ref === issue.ref && heldButtons(issue).length > 0;
+  const needButton = !heldShown || Boolean(props.need?.task_id);
   return (
     <Paper
       withBorder
@@ -182,7 +184,7 @@ function IssueCard(props: {
         ) : props.need ? (
           <Stack gap={4} data-testid="card-need">
             <Text size="xs" c="red" fw={600}>{props.said}</Text>
-            <NeedButton need={props.need} planning={false} goalId={props.need.goal_id} label={props.need.label} onDone={props.onNeedDone ?? (() => undefined)} heldShown={heldShown} />
+            {needButton && <NeedButton need={props.need} planning={false} goalId={props.need.goal_id} label={props.need.label} onDone={props.onNeedDone ?? (() => undefined)} heldShown={heldShown} />}
           </Stack>
         ) : props.said && /^(Checks failed|Waits on .* needs you)/.test(props.said) ? (
           <Text size="xs" data-testid="card-standing">{props.said}</Text>
