@@ -73,6 +73,11 @@ RECORDED = {
     "no_attempt_finished": ("no_attempt_finished", "none of the 3 attempts finished"),
     "nothing_changed": ("nothing_changed", "pi changed nothing"),
     "sandbox_blocked": ("sandbox_blocked", "run 1 ended blocked: the sandbox refused a host; it needs egress to it"),
+    # The agent's words after the workflow's name what is missing, and may say anything: a sandbox, a time limit.
+    "needs_work": (
+        "needs_work",
+        "run 1 needs work that is not on the base branch yet: the sandbox route that timed out in task t-9 (max_turns)",
+    ),
     "spend_limit_used": ("spend_limit_used", "the task spent its $5.00 spend limit after 3 runs"),
     "fix_rounds_used": ("fix_rounds_used", "the review loop used its 3 fix rounds"),
     "clean_conflict_no_round": (
@@ -81,7 +86,7 @@ RECORDED = {
         "conflicts with its base. No fix round was left to resolve it: the loop used its 3 fix rounds",
     ),
 }
-DECIDED = ("kind", "restart", "permission", "outside", "out_of_run", "clean_blocked")
+DECIDED = ("kind", "restart", "permission", "outside", "unmerged", "out_of_run", "clean_blocked")
 
 
 def _task(cause: str) -> dict:
@@ -95,7 +100,8 @@ def test_every_cause_has_a_record_here_and_names_only_what_exists():
     kinds = {kind for kind, _ in explain.RULES}
     for name, cause in failures.CAUSES.items():
         assert cause.decision in failures.DECISIONS, name
-        assert (cause.decision == "wait") == bool(cause.system), f"{name}: a wait names its system, and only a wait"
+        waits_for = bool(cause.system) + cause.unmerged
+        assert waits_for == (cause.decision == "wait"), f"{name}: a wait names one thing it waits for, and only a wait"
         assert (cause.decision == "ask") == bool(cause.permission), f"{name}: an ask names what is asked for"
         assert not cause.system or cause.system in outside.IDS, name
         assert not cause.permission or cause.permission in failures.PERMISSIONS, name

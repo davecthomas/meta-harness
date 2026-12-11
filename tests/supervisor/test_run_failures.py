@@ -33,7 +33,7 @@ def test_provider_failure_goes_to_the_next_candidate() -> None:
     assert (got.whose, got.step) == ("provider", "next_candidate")
 
 
-@pytest.mark.parametrize("end_reason", ["max_turns", "cut_off", "spend_limit", ""])
+@pytest.mark.parametrize("end_reason", ["max_turns", "cut_off", "spend_limit", "blocked", "needs_work", ""])
 def test_work_failure_is_final_as_the_workflow_gives_it(end_reason: str) -> None:
     got = failures.of_run("", end_reason, "x")
     assert (got.whose, got.step) == ("work", "final")
@@ -61,6 +61,7 @@ def test_a_run_the_same_sandbox_cannot_carry_starts_on_the_next_candidate_with_i
         ("", "harness_error", "next_candidate"),
         ("", "model_error", "next_candidate"),
         ("", "max_turns", "final"),
+        ("", "needs_work", "final"),
         ("", "", "final"),
     ],
 )

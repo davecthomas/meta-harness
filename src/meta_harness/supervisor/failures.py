@@ -146,18 +146,25 @@ _PERMISSION: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 
+# A run the agent ended with its needs_work tool: the work needs a change that is not on the base branch yet, such
+# as another task's change that has not merged (run_service/workflows.py: "run N needs work that is not on the base
+# branch yet: ..."). The agent's words after it are its own, and decide nothing.
+_UNMERGED = re.compile(r"\bneeds work that is not on the base branch yet\b")
+
+
 # What a cause comes to. retry_free: Muxxy's own restart stopped the task, so another try is none of its tries.
-# retry: the system let it down, and another try is one of its tries. wait: an outside system (`system`) is
-# named, and the task waits while that system is down. ask: only a person can give what it lacked
-# (`permission`). none: the stop was the task's own.
+# retry: the system let it down, and another try is one of its tries. wait: the task waits for what it names: an
+# outside system (`system`), while that system is down, or a change that has not merged yet (`unmerged`). ask: only
+# a person can give what it lacked (`permission`). none: the stop was the task's own.
 DECISIONS = ("retry_free", "retry", "wait", "ask", "none")
 
 # What lifts a cause (Cause.lift, Read.lift), which the moves a person is offered (moves.ranked) and the needs list
 # (planner/actions.py) both read. RUN: a new run can pass now, so Retry is the move. WAIT: Muxxy waits for what it
-# watches, the outside system the cause names, and asks nobody; once that is back, a new run can pass. PERSON: only
-# a person's step lifts it, and no button does that step, such as fixing a setting or raising a spend limit: the
-# task's page says it. Any other value is the move whose button does a person's step (moves.MOVES), such as
-# editing the issue or adding a model key, after which a new run can pass.
+# watches, the outside system or the unmerged change the cause names, and asks nobody; once that system is back or
+# that change has merged, a new run can pass. PERSON: only a person's step lifts it, and no button does that step,
+# such as fixing a setting or raising a spend limit: the task's page says it. Any other value is the move whose
+# button does a person's step (moves.MOVES), such as editing the issue or adding a model key, after which a new run
+# can pass.
 RUN = "retry"
 WAIT = "wait"
 PERSON = "person"
@@ -179,6 +186,8 @@ class Cause:
     diagnosis: str = ""
     # The outside system a `wait` names (meta_harness/outside.py).
     system: str = ""
+    # A `wait` for a change the run needs that is not on the base branch yet, such as another task's.
+    unmerged: bool = False
     # What only a person gives, for an `ask` (PERMISSIONS).
     permission: str = ""
     # The run stopped at its turn or time limit before it finished.
@@ -229,6 +238,9 @@ CAUSES: dict[str, Cause] = {
     # The agent's blocked tool ended the run: the sandbox, its profile or a missing permission stopped the work.
     # A stronger model or a split meets the same wall, so a person is asked at every level of autonomy.
     "sandbox_blocked": Cause("ask", permission="sandbox", lift=PERMISSION_LIFTS["sandbox"]),
+    # The agent's needs_work tool ended the run: the work needs a change that has not merged yet. A new run stops the
+    # same way until it merges, and a person has nothing to give, so Muxxy waits for it and asks nobody.
+    "needs_work": Cause("wait", unmerged=True, lift=WAIT),
     "spend_limit_used": Cause("none", "spend_limit", lift=PERSON),
     # Another set of fix rounds can settle the review.
     "fix_rounds_used": Cause("none", "fix_rounds", lift=RUN),
@@ -325,6 +337,8 @@ class Read:
     permission: str | None = None
     # The id of the outside system the failure names (meta_harness/outside.py), or None.
     outside: str | None = None
+    # The run needs a change that is not on the base branch yet: Muxxy waits for it to merge (Cause.unmerged).
+    unmerged: bool = False
     out_of_run: bool = False
     clean_blocked: bool = False
     # The merge was refused because a required check was still running.
@@ -384,6 +398,7 @@ def read(reason: str | None, reason_kind: str | None = None, facts: dict[str, An
         restart=cause.decision == "retry_free",
         permission=cause.permission or None,
         outside=cause.system or None,
+        unmerged=cause.unmerged,
         out_of_run=cause.out_of_run,
         clean_blocked=cause.clean_blocked,
         diagnosis=cause.diagnosis,
@@ -415,6 +430,10 @@ def from_words(reason: str | None) -> Read:
     record with no cause the table knows. Anything it does not recognize is permanent, so an unknown failure
     waits for a person rather than being run again and again."""
     text = reason or ""
+    unmerged = _UNMERGED.search(text)
+    if unmerged:
+        # The agent's own words follow, naming the missing change: they decide nothing.
+        text = text[: unmerged.end()]
     permission = next((name for name, pattern in _PERMISSION if pattern.search(text)), None)
     permanent = bool(_PERMANENT.search(text))
     outside = None
@@ -437,7 +456,7 @@ def from_words(reason: str | None) -> Read:
         hold = "outside"
     if not text or permission:
         kind = PERMANENT
-    elif outside:
+    elif outside or unmerged:
         kind = TRANSIENT
     elif permanent:
         kind = PERMANENT
@@ -446,17 +465,18 @@ def from_words(reason: str | None) -> Read:
     diagnosis = named[0] if named else ""
     if permission:
         lift = PERMISSION_LIFTS[permission]
-    elif outside:
+    elif outside or unmerged:
         lift = WAIT
     else:
         lift = RUN if kind == TRANSIENT else DIAGNOSIS_LIFTS.get(diagnosis, RUN)
     return Read(
         kind=kind,
         lift=lift,
-        known=bool(permission or outside or permanent or transient),
+        known=bool(permission or outside or unmerged or permanent or transient),
         restart=bool(_RESTART.search(text)) and not permanent,
         permission=permission,
         outside=outside,
+        unmerged=bool(unmerged),
         out_of_run=bool(_OUT_OF_RUN.search(text)),
         clean_blocked=bool(_CLEAN_BLOCKED.search(text)),
         merge_waits_on_checks=bool(_CHECK_RUNNING.search(text)),

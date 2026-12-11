@@ -552,9 +552,7 @@ const having = (pattern: RegExp, skip: string[] = []) => Object.keys(files).filt
 
 // The files that still run a read themselves, outside the store. The list only shrinks: a part that moves shows
 // its read with `useData(api.member())` and leaves it.
-const NOT_MOVED = [
-  "features/goals/NewGoal.tsx",
-];
+const NOT_MOVED: string[] = [];
 
 test("no new file runs a read outside the store", () => {
   const found = having(/\bnotMoved\(/, ["client.ts"]);

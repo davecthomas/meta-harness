@@ -820,8 +820,8 @@ recommended:
 A failed task's moves come from what lifts its cause (`failures.CAUSES` `lift`), never from its status alone:
 
 - **A new run can pass now:** the system let the task down. Retry is the move.
-- **Muxxy waits:** it watches what the cause names, such as an outside system that is down, and asks nobody until
-  the system is back.
+- **Muxxy waits** for what the cause names and asks nobody: an outside system that is down, until it is back, or a
+  change the run needs that has not merged (`needs_work`).
 - **A person's step comes first,** such as editing the issue, adding a model key or fixing a setting. Its button is
   the first move, and Retry follows it.
 
@@ -1755,7 +1755,8 @@ The server decides the rest of what a person can do, and the console draws it wi
 serves its moves, the one recommended, and the diagnosis of a failure (`supervisor/explain.py`). `explain` writes the
 words for the diagnosis its cause names, or for the one `failures.from_words` finds in a record with no cause. A failure
 no rule writes names its cause in the sentence `said.py` has for the record's kind. Its fix is the move that lifts the
-cause, which the task's buttons offer first. Each goal serves its
+cause, which the task's buttons offer first. For a change the run needs that has not merged, the fix says Muxxy waits
+for it. Each goal serves its
 moves, its budget alert and its cancel effects (`planner/goal_moves.py`). Each issue on a goal's Board serves its column
 and its line (`planner/board.py`). The plan serves its decision, with its blocking findings and Review again. A step
 Muxxy takes at the goal's autonomy is left out of every one of them. `tests/planner/test_needs.py` reads every console
@@ -1950,6 +1951,11 @@ Manager reads the same module's table (`CAUSES`), so the two agree.
   task fails.
 - **Fail:** after `max_turns`, `max_minutes`, a clone or configuration error, or any other failure. After a turn or
   time limit, only the stronger-model remedy or an operator can run the task again.
+- **Fail, waiting for a change:** the harness offers a coding task's run the `needs_work` tool (`needs_work: true` in
+  its `POST /run` body). The agent calls it when the work needs a change that is not on the base branch yet, such as
+  another task's that has not merged. The run ends `needs_work`, and Muxxy publishes none of its changes. The task fails
+  with the cause `needs_work` and the change in its facts. The Task Manager waits for that change and asks nobody
+  (behind the `needs-work-cause` patch).
 
 If a review gives no verdict, the next reviewer tries. A fix has no second candidate. Smoke and planning tasks publish
 nothing.
@@ -3197,8 +3203,8 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
   5 seconds down the frame says live updates are down (`components/Late.tsx`). A stream that fails is closed and
   opened again at once with a new ticket, since its ticket lasts minutes and the edge ends a stream after an
   hour; one that keeps failing waits longer each time. A stream that opens reads everything shown once. A list
-  on its first read, and the lists holding a row whose own read failed, are read again whole. Pages not yet moved run their reads through `notMoved`;
-  `data.test.tsx` lists them, and the list only shrinks. The stream still sends the old signals
+  on its first read, and the lists holding a row whose own read failed, are read again whole. The pages that read through `notMoved` have all moved,
+  and `data.test.tsx` fails a page that calls it. The stream still sends the old signals
   (`goals/goalSync.ts`) for the work's kinds, and `data.test.tsx` fails a page that hears or sends one. A send is described the same way, with `send(path, init, about)`: whether its answer is a
   task's or a goal's row, which row it deleted, and what else it changes. Only `useAction` (`action.ts`) runs
   one, and `ActionButton`, `ConfirmButton`, `ActionMenu` and `InlineField` are built on it. The control is busy

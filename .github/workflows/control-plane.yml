@@ -94,16 +94,45 @@ jobs:
             exit 1
           fi
 
-  # What a pull request adds that no test or type check covers, said to its reviewer, and it holds nothing: the
-  # tests' own job says whether they pass. The changed lines no test runs are posted as one comment on the pull
-  # request, which a Muxxy review reads (docs/technical-design.md). A type error fails this job only when
-  # the change adds it (deploy/type_ratchet.py): the repo has several hundred from before it was checked.
+  # A type error fails a pull request only when the change adds it (deploy/type_ratchet.py): the repo has several
+  # hundred from before it was checked. A job of its own, beside the coverage job, so neither runs into its limit.
+  types:
+    name: type errors this change adds
+    needs: scope
+    if: ${{ github.event_name == 'pull_request' && needs.scope.outputs.scope != 'docs' && needs.scope.outputs.scope != 'console' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      BASE: origin/${{ github.base_ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.5"
+      - run: uv sync --locked
+      - name: type errors this change adds
+        run: |
+          git worktree add --quiet /tmp/base "$BASE"
+          uvx pyright@1.1.407 /tmp/base/src --pythonpath .venv/bin/python --outputjson > /tmp/base.json || true
+          uvx pyright@1.1.407 src --pythonpath .venv/bin/python --outputjson > /tmp/head.json || true
+          set -o pipefail
+          python3 deploy/type_ratchet.py /tmp/base.json /tmp/head.json --strip /tmp/base/ | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # What a pull request adds that no test covers, said to its reviewer, and it holds nothing: the tests' own job says
+  # whether they pass. The changed lines no test runs are posted as one comment on the pull request, which a Muxxy
+  # review reads (docs/technical-design.md). The whole suite runs here under coverage. In December 2026 that took 10
+  # to 15 minutes, and the limit is about one and a half times the slowest.
   quality:
     name: what this change adds unchecked
     needs: scope
     if: ${{ github.event_name == 'pull_request' && needs.scope.outputs.scope != 'docs' && needs.scope.outputs.scope != 'console' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
       contents: read
       pull-requests: write
@@ -134,15 +163,7 @@ jobs:
         with:
           version: "0.12.5"
       - run: uv sync --locked
-      - name: type errors this change adds
-        run: |
-          git worktree add --quiet /tmp/base "$BASE"
-          uvx pyright@1.1.407 /tmp/base/src --pythonpath .venv/bin/python --outputjson > /tmp/base.json || true
-          uvx pyright@1.1.407 src --pythonpath .venv/bin/python --outputjson > /tmp/head.json || true
-          set -o pipefail
-          python3 deploy/type_ratchet.py /tmp/base.json /tmp/head.json --strip /tmp/base/ | tee -a "$GITHUB_STEP_SUMMARY"
       - run: uv run mh migrate
-        if: ${{ !cancelled() }}
       - name: changed lines no test runs
         if: ${{ !cancelled() }}
         # The tests' own job says whether they pass: here they only say which lines they ran.

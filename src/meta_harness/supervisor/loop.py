@@ -404,6 +404,7 @@ class Supervisor:
                 restart_retries=restart_retries,
                 failure=failure,
                 outside=waits_on,
+                unmerged=status == "failed" and failures.of(task).unmerged,
                 needs_down=needs,
                 after_outside=after_outside,
                 permission=permission or "",
