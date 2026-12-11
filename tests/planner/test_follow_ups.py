@@ -122,3 +122,31 @@ def test_a_tracker_that_refuses_is_reported_and_the_next_sweep_tries_again(world
 
     assert asyncio.run(follow_ups.file({"id": "g-1"}, Tracker(refuses=True), Events(_events([2])), errors)) == []
     assert world == [] and errors[0].startswith("github:o/r#1: its follow-ups could not be filed")
+
+
+def test_each_finding_comes_through_the_writing_pass_whole_with_its_file_and_line(monkeypatch):
+    """The pass once left out each sentence that names code: a finding naming a function lost its file, its line
+    and its first sentence, and one whose every sentence named code was gone from the issue."""
+    from meta_harness.run_service import writing
+
+    async def as_asked(text, *args, **kwargs):
+        return text, "0"
+
+    monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
+    monkeypatch.setenv("GATEWAY_API_KEY", "key")
+    monkeypatch.setattr(writing, "enabled", lambda: True)
+    monkeypatch.setattr(writing, "rewrite", as_asked)
+    findings = [
+        {"path": "src/meta_harness/planner/repo_health.py", "line": 302, "body": "No test runs renew_one."},
+        {"path": "src/meta_harness/planner/store.py", "line": 40, "body": "It raises ValueError on an empty list."},
+        {"path": "src/meta_harness/planner/store.py", "line": 88, "body": "The log line drops {err}."},
+    ]
+
+    for where in ("jira", "github", "mh"):
+        filed = asyncio.run(
+            outbound.for_tracker(follow_ups.body(PR, findings), where, outbound.BODY, outbound.GENERATED)
+        )
+
+        assert "- `src/meta_harness/planner/repo_health.py` line 302: No test runs renew_one." in filed
+        assert "- `src/meta_harness/planner/store.py` line 40: It raises ValueError on an empty list." in filed
+        assert "- `src/meta_harness/planner/store.py` line 88: The log line drops {err}." in filed

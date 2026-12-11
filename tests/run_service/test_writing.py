@@ -10,6 +10,7 @@ from meta_harness import prompts
 from meta_harness import said
 from meta_harness.config import skills
 from meta_harness.config import store as config_store
+from meta_harness.outbound import credentials
 from meta_harness.run_service import activities, writing
 from meta_harness import code_hosts
 from meta_harness.run_service.provenance import parse, stamp
@@ -287,15 +288,26 @@ async def test_a_posted_review_carries_the_checked_summary_and_findings_and_reco
     assert fields["task_id"] == "t-1" and fields["event_id"]
 
 
-async def test_a_review_whose_summary_is_withheld_is_still_posted_and_says_so(monkeypatch, passed):
-    """A summary with no sentence left once stopped the review loop: 26 tasks ended unresolved in a week."""
+async def test_a_review_whose_summary_a_stage_stops_is_still_posted_and_says_so(monkeypatch, passed):
+    """A summary left out once stopped the review loop: 26 tasks ended unresolved in a week. The writing pass
+    leaves out no sentence of a review, which engineers read, however many break the rule for Muxxy's own pages;
+    a stage that blocks, such as a credential redaction that fails, can still stop one text."""
     posted = []
 
     async def github(repo, permissions, method, path, **kwargs):
         posted.append(kwargs["json"])
         return {"html_url": "https://github.com/owner/repo/pull/7#pullrequestreview-1"}
 
+    real = credentials.redact
+
+    def redact(text: str):
+        if "merge soon" in text:
+            raise RuntimeError("the redaction failed")
+        return real(text)
+
     monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(github))
+    monkeypatch.setattr(credentials, "enabled", lambda: True)
+    monkeypatch.setattr(credentials, "redact", redact)
     withheld = "Muxxy retries it shortly. It will merge soon."
     assert said.checked(withheld).strip() == ""
     request = PostReviewRequest(
@@ -316,7 +328,31 @@ async def test_a_review_whose_summary_is_withheld_is_still_posted_and_says_so(mo
 
     assert activities.WITHHELD in posted[0]["body"] and "merge soon" not in posted[0]["body"]
     assert posted[0]["comments"][0]["body"].startswith("Off by one.")
-    assert [e for e in passed if e[0] == "post_withheld"], "the text as written is kept for a sysadmin"
+    assert not [e for e in passed if e[0] == "post_withheld"], "the writing pass withheld nothing"
+
+
+async def test_a_review_whose_every_sentence_breaks_the_rule_for_muxxys_pages_is_posted_whole(monkeypatch, passed):
+    posted = []
+
+    async def github(repo, permissions, method, path, **kwargs):
+        posted.append(kwargs["json"])
+        return {"html_url": "https://github.com/owner/repo/pull/7#pullrequestreview-1"}
+
+    monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(github))
+    summary = "Muxxy retries it shortly. It will merge soon."
+    request = PostReviewRequest(
+        repo="owner/repo",
+        pr_url="https://github.com/owner/repo/pull/7",
+        head_sha="abc",
+        round_no=1,
+        reviewer="harness:pi-review/x:y",
+        review={"verdict": "changes", "summary": summary, "findings": []},
+        task_id="t-1",
+    )
+
+    await ActivityEnvironment().run(activities.post_review, request)
+
+    assert summary in posted[0]["body"] and activities.WITHHELD not in posted[0]["body"]
 
 
 async def test_a_comment_goes_through_the_pass_before_it_is_posted(monkeypatch, passed):
@@ -362,33 +398,35 @@ async def test_a_pull_request_description_keeps_the_meta_harness_lines_around_th
     assert payload["kind"] == "pull_request" and payload["run_id"] == request.run_id and fields["task_id"] == "t-1"
 
 
-async def test_the_pass_ends_with_said_checked_on_a_rewrite():
+async def test_an_operators_text_ends_with_said_checked_on_a_rewrite_and_an_engineers_does_not():
     answer = "## Summary\n\nThe fix writes `save()` once. It is in 0123456789abcdef0123. It ships shortly. It changed 3 files. See https://example.com/docs.\n"
 
-    outcome = await writing.check(SLOPPY, transport=_gateway(answer))
+    shown = await writing.check(SLOPPY, transport=_gateway(answer), reader=writing.OPERATOR)
+    posted = await writing.check(SLOPPY, transport=_gateway(answer), reader=writing.ENGINEER)
 
-    assert "0123456789abcdef0123" not in outcome.text and "shortly" not in outcome.text
-    assert "It changed 3 files." in outcome.text
+    assert "0123456789abcdef0123" not in shown.text and "shortly" not in shown.text
+    assert "It changed 3 files." in shown.text
+    assert posted.text == answer.strip(), "an engineer's text keeps every sentence"
 
 
-async def test_a_failed_rewrite_still_goes_through_said_checked(monkeypatch):
+async def test_an_operators_failed_rewrite_still_goes_through_said_checked(monkeypatch):
     text = SLOPPY + "It ships shortly.\n"
     seen = []
     real = writing.said.checked
     monkeypatch.setattr(writing.said, "checked", lambda t: seen.append(t) or real(t))
 
-    outcome = await writing.check(text, transport=_gateway(None, status=500))
+    outcome = await writing.check(text, transport=_gateway(None, status=500), reader=writing.OPERATOR)
 
     assert seen and "shortly" not in outcome.text
     assert "robust" in outcome.text
 
 
-async def test_at_the_daily_limit_no_rewrite_is_called_and_breaking_sentences_are_left_out(monkeypatch):
+async def test_at_the_daily_limit_no_rewrite_is_called_and_an_operator_loses_breaking_sentences(monkeypatch):
     asked: list = []
     monkeypatch.setattr(writing, "limit_spent", lambda: True)
     text = SLOPPY + "It will be fixed soon.\n"
 
-    outcome = await writing.check(text, _gateway(PLAIN, asked=asked))
+    outcome = await writing.check(text, _gateway(PLAIN, asked=asked), reader=writing.OPERATOR)
 
     assert asked == [] and not outcome.rewritten
     assert "daily limit" in outcome.reason

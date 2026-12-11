@@ -674,6 +674,34 @@ def test_a_rewritten_gap_keeps_its_choices_and_a_guard_question_and_a_path_gap_k
     assert chose == {"Which format?": ["CSV", "JSON"], guard: ["Keep the check"]}
 
 
+def test_a_drafts_paths_line_comes_through_the_writing_pass_and_the_plan_stays_complete(monkeypatch):
+    """The pass once left out a Paths: line that names src/meta_harness, read as a field name, so a plan's issues
+    had no paths and their tasks ran beside others on the same files. Its summary is an operator's to read."""
+    from meta_harness.planner import planning, ready
+    from meta_harness.run_service import writing
+
+    monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
+    monkeypatch.setenv("GATEWAY_API_KEY", "key")
+    monkeypatch.setattr(writing, "enabled", lambda: True)
+    monkeypatch.setattr(writing, "rewrite", lambda text, *args, **kwargs: _as_asked(text))
+    body = (
+        "No test runs renew_one, so keep it tested.\n\n## Acceptance checks\n\n- `uv run pytest -q tests/planner`\n\n"
+        "Paths: src/meta_harness/planner/repo_health.py, tests/planner/test_repo_health.py\n"
+    )
+    drafts = [draft("health", title="Test the renew pass", body=body)]
+
+    made, summary, _, _ = asyncio.run(
+        planning.plain_plan("g-1", drafts, "The plan_task_id is set. It tests one pass.", [], {}, Events())
+    )
+
+    assert made[0]["body"].strip() == body.strip() and ready.incomplete(made) == []
+    assert summary == "It tests one pass."
+
+
+async def _as_asked(text: str) -> tuple[str, str]:
+    return text, "0"
+
+
 # --- A goal that uses no issue tracker ------------------------------------------------------------------
 
 

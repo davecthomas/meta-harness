@@ -82,8 +82,10 @@ class Redact(Stage):
 
 class Deslop(Stage):
     """The writing pass, for text a model wrote, its titles included: a title becomes an issue's name, a pull
-    request's and its commit's subject, and people read it first. The text's reader decides the one skill that
-    cleans it. A title's rewrite keeps its numbers, code spans and names like any text's, and stays one line."""
+    request's and its commit's subject, and people read it first. The text's audience (`Context.audience`)
+    decides the one skill that cleans it and the pass's last step: an operator's text loses each sentence that
+    names internals, and an engineer's keeps every sentence. A title's rewrite keeps its numbers, code spans
+    and names like any text's, and stays one line."""
 
     name = "deslop"
 
@@ -92,13 +94,13 @@ class Deslop(Stage):
 
     async def run(self, text: str, context: Context) -> Result:
         # check_all keeps the pass's time limit: a text it does not finish in time goes on as it was.
-        [outcome] = await writing.check_all([text], reader=context.reader, short=context.kind == TITLE)
+        [outcome] = await writing.check_all([text], reader=context.audience, short=context.kind == TITLE)
         if outcome is None:
             return Result(text)
         if context.kind == TITLE:
             return _titled(text, outcome)
         if outcome.emptied:
-            # A post with every sentence left out is not sent. Admins see the text as written.
+            # Only an operator's text can be left with no sentence, and it is not sent. Admins see it as written.
             as_written = outcome.before or text
             events.emit(
                 "post_withheld",
@@ -203,7 +205,9 @@ def _counted(done: tuple[str, int], so_far: int) -> tuple[str, int]:
 
 
 class Fit(Stage):
-    """Cut to what the destination takes. A body or comment says that it was cut; a title is cut at a word."""
+    """Cut to what the destination takes. A body or comment says that it was cut, and keeps after that line each
+    line Muxxy reads back that was in the part cut (writing.READ_BACK): an issue's Paths: and Depends on: lines
+    come last, and a task with none runs beside another on the same files. A title is cut at a word."""
 
     name = "fit"
 
@@ -213,9 +217,13 @@ class Fit(Stage):
             return Result(text)
         if context.kind == TITLE:
             return Result(text[: limit - 1].rsplit(" ", 1)[0].rstrip(" ,;:") + "…", note=f"cut to {limit} characters")
-        over = len(text) - limit
-        cut = text[:limit].rsplit("\n", 1)[0].rstrip()
-        return Result(f"{cut}\n\n[Cut: the last {over} characters did not fit here.]", note=f"cut by {over} characters")
+        lines = [line.strip() for line in writing.READ_BACK.findall(writing.FENCE.sub("", text))]
+        room = max(limit // 2, limit - sum(len(line) + 1 for line in lines))
+        cut = text[:room].rsplit("\n", 1)[0].rstrip()
+        over = len(text) - len(cut)
+        kept = "\n".join(line for line in lines if line not in cut)
+        note = f"[Cut: the last {over} characters did not fit here.]"
+        return Result(f"{cut}\n\n{note}" + (f"\n\n{kept}" if kept else ""), note=f"cut by {over} characters")
 
 
 class Stamp(Stage):
