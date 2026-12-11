@@ -1,4 +1,4 @@
-// Issue sizing on the goal page: an issue's size and gaps on its card, the actions on one the planner held
+// Issue sizing on the goal page: an issue's size and gaps on its card, the actions the planner serves on it
 // (Run anyway, Split), and the goal's strict switch. The planner sizes each issue before it becomes a task
 // (src/meta_harness/planner/sizing.py): a large one is held to split, and one missing something runs with
 // the gap shown, unless the goal is strict. A doubt, the model's word that the checks or paths an issue has
@@ -218,12 +218,20 @@ export function SplitWindows(props: { issues: IssueProgress[]; children: ReactNo
   );
 }
 
-// What a held issue's card offers: only the buttons that lift its hold, as the planner lists them (held_buttons,
-// from actions.LIFTS): split it or run it as one for its size, open it to edit or read, remove a copy, plan again.
-// A hold no person's answer lifts, such as one for the GitHub permission, offers none. While Muxxy splits the issue
-// itself, it offers neither Split nor Run anyway and says so; if that split is late, the buttons come back with
-// why. The planner decides both (muxxy_split): the card only draws them. A Split window already open stays open,
-// with its drafts, until the operator closes it, whatever a refresh of the page says about the issue.
+// The buttons the planner serves for an issue's card (held_buttons, from actions.held_view): the ones that lift its
+// hold, or Split for a failed task too large for one run. Every page that draws or counts them reads them here, with
+// or without a task or a hold. None for an issue already split: its parts run in its place, and a task of its own
+// beside them would do the same work twice. None on a page that only shows the goal.
+export function heldButtons(issue: IssueProgress, readOnly = false): HeldButton[] {
+  return readOnly || issue.was_split ? [] : issue.held_buttons ?? [];
+}
+
+// What an issue's card offers: only the buttons the planner serves for it (heldButtons). For a hold, they lift it:
+// split it or run it as one for its size, open it to edit or read, remove a copy, plan again. A hold no person's
+// answer lifts, such as one for the GitHub permission, offers none. A failed task too large for one run offers Split.
+// While Muxxy splits the issue itself, it offers neither Split nor Run anyway and says so; if that split is late, the
+// buttons come back with why. The planner decides both (muxxy_split): the card only draws them. A Split window
+// already open stays open, with its drafts, until the operator closes it, whatever a refresh of the page says.
 export function HeldActions(props: { goalId: string; label: string | null; issue: IssueProgress; readOnly?: boolean; onChanged: () => void }) {
   const [splitting, setSplitting] = useState(false);
   const { busy: running, act: actOn } = useAction();
@@ -242,13 +250,10 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
       onSplit={() => props.onChanged()}
     />
   ) : null;
-  // Already split: its parts run in its place and it closes when they are done. It offers nothing, since a
-  // task of its own beside its parts would do the same work twice.
-  const offers = Boolean(props.issue.held_reason) && !props.issue.task_id && !props.readOnly && !props.issue.was_split;
-  // A server from before held_buttons offered Split and Run anyway on every held issue.
-  const allowed = new Set<HeldButton>(props.issue.held_buttons ?? ["split", "run_anyway"]);
+  const allowed = new Set<HeldButton>(heldButtons(props.issue, props.readOnly));
+  const offers = allowed.size > 0;
   const sizing = allowed.has("split") || allowed.has("run_anyway");
-  if ((!offers || !allowed.size) && !modal) return null;
+  if (!offers && !modal) return null;
   const buttons = offers && !(sizing && muxxy?.splitting);
   const url = issueUrl(props.issue.ref);
 
@@ -281,7 +286,7 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
     <Stack gap={4} onClick={(e) => e.stopPropagation()}>
       {offers && sizing && muxxy?.splitting && <Text size="xs" c="dimmed" data-testid="muxxy-splitting">{muxxy.says}</Text>}
       {buttons && sizing && muxxy && <Text size="xs" c="dimmed" data-testid="muxxy-split-late">{muxxy.says}</Text>}
-      {buttons && allowed.size > 0 && (
+      {buttons && (
         <Group gap={6}>
           {allowed.has("open_fix") && props.issue.held_fix?.to && (
             <Button size="compact-xs" variant="filled" color="teal" component={Link} to={props.issue.held_fix.to}>

@@ -39,6 +39,8 @@ const LARGE = issue(1, {
   paths: ["console/src/features/goals"],
   checks_named: ["npm test"],
   held_reason: "sized large: 22 files. Suggested split: Edit titles; Edit labels. Split it, or run it anyway",
+  // What lifts its hold, as the planner serves it (actions.held_view).
+  held_buttons: ["split", "run_anyway"],
   // The planner asks about it (HELD), so it serves it in Needs attention (planner/board.py).
   column: "attention",
 });
@@ -332,6 +334,68 @@ test("a held issue's card draws each button once, though its need and its own ac
   const card = within(screen.getByTestId("column-attention")).getByTestId("issue-card");
   await new Promise((done) => setTimeout(done, 20));
   for (const name of ["Run anyway", "Split"]) expect(within(card).getAllByRole("button", { name })).toHaveLength(1);
+});
+
+// An issue whose task ran out of turns after Muxxy used its own split tries: it has a task and no hold, and the
+// planner serves Split for its card (actions.OUTGROWN_BUTTONS). Its need is about the task.
+const OUTGROWN = issue(6, {
+  title: "Rework the goal page",
+  task_status: "failed",
+  held_reason: null,
+  held_buttons: ["split"],
+  paths: ["console/src/features/goals"],
+  checks_named: ["npm test"],
+  column: "attention",
+  says: "Needs you: Edit the issue",
+});
+const OUTGROWN_NEED: ServerNeed = { key: "k6", what: "The task ran out of turns.", ref: OUTGROWN.ref, task_id: "t-6", action: "open_task", asks: "Edit the issue", title: "", since: "", goal_id: "g-1", goal: "", label: "" };
+
+// The goal's issues, the failed task and the split drafts, as the services answer them.
+function outgrown(issues: IssueProgress[]) {
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    asked.push(`${init?.method ?? "GET"} ${url}`);
+    const answer = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
+    if (url.endsWith("/split-drafts")) return answer({ ref: OUTGROWN.ref, drafts: [PART("Rework the board", "console/src/features/goals")] });
+    if (url === "/v1/goals/g-1/issues") return answer({ goal_id: "g-1", goal_status: "active", issues });
+    if (url === "/v1/tasks/t-6") return answer({ id: "t-6", status: "failed", max_usd: "5.00" });
+    return answer({});
+  });
+  return asked;
+}
+
+test("a failed task too large for one run shows Split once on its card, beside its task's button, and Split opens the split window", async () => {
+  const asked = outgrown([OUTGROWN]);
+  renderIn(<GoalBoard issues={[OUTGROWN]} tasks={{}} spend={{}} needs={[OUTGROWN_NEED]} actions={(i) => <HeldActions goalId="g-1" label={LABEL} issue={i} onChanged={() => {}} />} />);
+
+  const card = within(screen.getByTestId("column-attention")).getByTestId("issue-card");
+  expect(await within(card).findByRole("link", { name: "Open the task" })).toBeTruthy();
+  await new Promise((done) => setTimeout(done, 20));
+  expect(within(card).getAllByRole("button", { name: "Split" })).toHaveLength(1);
+  expect(within(card).queryByRole("button", { name: "Run anyway" })).toBeNull();
+
+  fireEvent.click(within(card).getByRole("button", { name: "Split" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText("Split o/r#6")).toBeTruthy();
+  await waitFor(() => expect((within(dialog).getByLabelText("Issue 1") as HTMLInputElement).value).toBe("Rework the board"));
+  expect(asked).toContain("POST /v1/goals/g-1/issues/split-drafts");
+});
+
+test("an issue the planner serves no buttons for shows none, with or without a task", async () => {
+  const none = renderIn(<HeldActions goalId="g-1" label={LABEL} issue={{ ...OUTGROWN, held_buttons: [] }} onChanged={() => {}} />);
+  expect(none.container.querySelector("button")).toBeNull();
+  none.unmount();
+  // A held issue whose hold no button lifts.
+  const held = renderIn(<HeldActions goalId="g-1" label={LABEL} issue={{ ...LARGE, held_buttons: [] }} onChanged={() => {}} />);
+  expect(held.container.querySelector("button")).toBeNull();
+  held.unmount();
+  // A failed task whose issue the planner serves nothing for: its card has only its task's button.
+  outgrown([{ ...OUTGROWN, held_buttons: [] }]);
+  renderIn(<GoalBoard issues={[{ ...OUTGROWN, held_buttons: [] }]} tasks={{}} spend={{}} needs={[OUTGROWN_NEED]} actions={(i) => <HeldActions goalId="g-1" label={LABEL} issue={i} onChanged={() => {}} />} />);
+  const card = within(screen.getByTestId("column-attention")).getByTestId("issue-card");
+  expect(await within(card).findByRole("link", { name: "Open the task" })).toBeTruthy();
+  await new Promise((done) => setTimeout(done, 20));
+  expect(within(card).queryByRole("button", { name: "Split" })).toBeNull();
 });
 
 test("an issue held for the workflow permission offers no Split and no Run anyway, and says its hold once with the reason under Details", () => {

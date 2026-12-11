@@ -28,7 +28,7 @@ const TASKS: Record<string, unknown> = {
   "t-3": { id: "t-3", title: "Question", status: "running", pr_url: null, max_usd: "5" },
   "t-4": { id: "t-4", title: "Broken", status: "failed", pr_url: null, max_usd: "5" },
 };
-const ISSUES = [{ ref: "jira:VL-9", repo: "o/r", state: "open", depends_on: [], refused_reason: null, held_reason: "it is large: 5 areas", task_id: null, task_status: null, task_status_reason: null, pr_url: null, pr_state: null, checks: null, split: [] }, { ref: "jira:VL-8", repo: "o/r", state: "open", depends_on: [], refused_reason: null, held_reason: "it is large: 4 areas", task_id: null, task_status: null, task_status_reason: null, pr_url: null, pr_state: null, checks: null, split: [] }];
+const ISSUES = [{ ref: "jira:VL-9", repo: "o/r", state: "open", depends_on: [], refused_reason: null, held_reason: "it is large: 5 areas", held_buttons: ["split", "run_anyway"], task_id: null, task_status: null, task_status_reason: null, pr_url: null, pr_state: null, checks: null, split: [] }, { ref: "jira:VL-8", repo: "o/r", state: "open", depends_on: [], refused_reason: null, held_reason: "it is large: 4 areas", held_buttons: ["split", "run_anyway"], task_id: null, task_status: null, task_status_reason: null, pr_url: null, pr_state: null, checks: null, split: [] }];
 const FIRST = { number: 1, headline: "The plan is ready for you.", body: "Three tasks, in order.", needs_you: [], next: "", created_at: "2026-11-19T11:00:00Z" };
 
 // The panel over a fake API. reads: what each GET answers, the last one repeating. Returns the POSTs made.
