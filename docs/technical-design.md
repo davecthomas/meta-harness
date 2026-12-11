@@ -361,8 +361,9 @@ and a record of the run. All of it passes through the egress proxy. pi's turns g
 gateway, and name no engine or model.
 
 **When it fails.** pi does not retry a model call. If a model error ends the run, Muxxy tries the next candidate. If
-the worker loses the event stream, Temporal first tries the activity again. Reaching the spend limit can hold the task
-for budget. Reaching the turn or time limit ends the run, and no other candidate runs.
+the worker loses the event stream, Temporal first tries the activity again, and then Muxxy takes the same run up again
+([Running a candidate](#running-a-candidate)). Reaching the spend limit can hold the task for budget. Reaching the turn
+or time limit ends the run, and no other candidate runs.
 
 ## Sandbox and egress proxy
 
@@ -389,8 +390,9 @@ could try to mislead it. Neither can be trusted with credentials or the host.
 **Connections.** The worker manages containers through Docker. It reaches the harness server through the proxy's
 control listener, which accepts connections only from the host.
 
-**When they fail.** If a sandbox cannot start, Muxxy tries the next candidate. By default, the worker checks the proxy
-and test database every 15 seconds. If one stops, it ends the run, records why and tries the next candidate. Docker
+**When they fail.** If a sandbox cannot start, Muxxy takes the same run up again ([Running a
+candidate](#running-a-candidate)). If its image isn't on the machine, Muxxy tries the next candidate. By default, the worker checks the proxy and test database every 15 seconds. If one
+stops, it ends the run, records why and tries the next candidate, which gets a sandbox of its own. Docker
 restarts a stopped proxy by itself: the container runs with `--restart unless-stopped`, set in `start_egress`. Runs
 fail only until it is back up. `make down` removes the container, so a stopped local stack stays stopped.
 [Deployment](#deployment) says when an update replaces it.
@@ -813,9 +815,20 @@ recommended:
 6. Ask a person, with the actions that remain as buttons, best first. At Assertive and YOLO, set it aside, finish the
    rest, and list it in the goal's report with a button to try it again.
 
-A task that failed on its own work, asked of a person or set aside, has no recommended move: none of its buttons
-addresses what stopped it. Its sentence says what stopped it, by its diagnosis, and what would let it go on
-(`said.py` `STOPS`). A task that waits before the next try names the clock time the Task Manager acts, from when it
+A failed task's moves come from what lifts its cause (`failures.CAUSES` `lift`), never from its status alone:
+
+- **A new run can pass now:** the system let the task down. Retry is the move.
+- **Muxxy waits:** it watches what the cause names, such as an outside system that is down, and asks nobody until
+  the system is back.
+- **A person's step comes first,** such as editing the issue, adding a model key or fixing a setting. Its button is
+  the first move, and Retry follows it.
+
+The list of needs reads the same answer (`actions.after_failure`). It offers Retry only when a new run can pass now,
+and the task's page, labeled for the step, when a person's step comes first. A cause Muxxy waits out gives no need.
+At YOLO, Muxxy never runs a task again while its cause holds (`moves.taken_at_yolo`).
+
+A task that failed on its own work, asked of a person or set aside, has no recommended move. Its sentence says what
+stopped it, by its diagnosis, and what would let it go on (`said.py` `STOPS`). A task that waits before the next try names the clock time the Task Manager acts, from when it
 stopped and its rule's wait (`RETRY_WAITS`). The console shows that time in the reader's own zone. Once the time has
 passed, the next pass serves the sentence for what happened then.
 
@@ -1835,9 +1848,10 @@ The task id is the workflow id, so a task never has two workflows running. It ge
 after the old one ends (`run_service/start.py`).
 
 - **Worker restart:** `run_harness` reconnects to the same run after its last event, and never starts pi twice. After
-  a planned worker shutdown, the workflow reconnects up to five times. The next worker shutdown is a final failure.
-  The `worker-restart` step of the end-to-end check restarts the worker as a deploy does while three tasks run. It
-  passes when each run re-attaches to its own sandbox and finishes with one run and no heartbeat timeout.
+  a planned worker shutdown, the workflow takes the run up again, as for any failure on Muxxy's side ([Running a
+  candidate](#running-a-candidate)). The `worker-restart` step of the end-to-end check restarts the worker as a
+  deploy does while three tasks run. It passes when each run re-attaches to its own sandbox and finishes with one run
+  and no heartbeat timeout.
 - **Worker restart in the review loop:** a worker shutdown under any of the loop's other steps, such as its wait for
   checks, ends neither the review nor a try of the task's. The loop waits for the new worker and goes on where the pull
   request stands, up to five times, behind the `review-loop-worker-restart` patch. Its rounds count from the task's
@@ -1858,7 +1872,7 @@ after the old one ends (`run_service/start.py`).
   (`deploy/vm/services.sh`), while a task's agent runs. It passes when the task ends ready with one run, no failed
   turn and no task stuck.
 - **Lost worker:** after 10 seconds without a heartbeat, Temporal tries `run_harness` again, up to three times in all.
-  If the last try times out, the next candidate runs.
+  If the last try times out, the workflow takes the same run up again.
 - **Sent back:** run and review numbers continue, but fix counts restart. If its pull request has merged, the task
   closes. An open one goes back to review or merge. Otherwise, or if its author candidate no longer exists, a new run
   starts. A start-over closes an open pull request, deletes its branch and starts a new run.
@@ -1888,8 +1902,22 @@ in `run_service.run_cost` from the first answer that gives it (`_revoke_grant` i
 - A run canceled with its workflow is recorded before the task is marked canceled. `cleanup_run` reads its kept cost,
   and `attempt_finished` records it, so its task and goal count it (behind the `canceled-run-cost` patch).
 
-- **Try the next candidate:** after `model_error`, `harness_error` or `server_shutdown`. Muxxy also does this if a
-  needed service is lost, the sandbox can't start or the activity times out. If no candidate is left, the task fails.
+The workflow asks `failures.of_run` (`supervisor/failures.py`) whose a failure is and what comes next. The Task
+Manager reads the same module's table (`CAUSES`), so the two agree.
+
+- **Take the same run up again:** after a failure on Muxxy's side: the activity timed out or lost its heartbeat, the
+  worker stopped, the sandbox, the harness server or the HTTP Gateway did not answer, or the run ended
+  `harness_error` or `server_shutdown`. The run keeps its sandbox and its model. The workflow waits 20 seconds and
+  starts `run_harness` again with the same run id, which re-attaches to the run while the harness server still has
+  it. A cancel during a wait stops the run and counts its cost. After five such waits, the task
+  fails as `run_system_down`, with the cause in its facts, so the Task Manager retries it as a failure outside the
+  task. No other candidate runs. A workflow from before the `run-failure-owner` patch tries the next candidate
+  instead, and fails at once on its sixth worker shutdown.
+- **Try the next candidate:** after `model_error`, the model provider's failure. Muxxy also does this when the run
+  loses a service Muxxy gave it (`ServiceLost`). Its sandbox can't be kept, so the next candidate gets its own. It
+  does this too when the candidate's harness profile names an image the machine lacks (`ImageMissing`). The machine
+  builds its own images and never pulls one, so the same run would meet the same gap. The next candidate's profile
+  may name an image the machine has. If no candidate is left, the task fails.
 - **Hold for budget:** after `spend_limit`. The same candidate runs again if more budget is approved. Otherwise, the
   task fails.
 - **Fail:** after `max_turns`, `max_minutes`, a clone or configuration error, or any other failure. After a turn or
@@ -2150,8 +2178,9 @@ never used: it names the version of Muxxy that did the work.
   either limit runs out or a fix doesn't finish. It also fails if no failure has output, or checks run past 120
   minutes.
 
-When a task ends `ready` or `review_unresolved`, its lock is released and goal sweeps watch its pull request. Merging
-it closes the task. Closing it without a merge cancels the task.
+When a task ends `ready` or `review_unresolved`, it gives back its task slot and goal sweeps watch its pull request.
+Its paths stay held until that pull request merges or closes (What stops a task from starting, below). Merging it
+closes the task. Closing it without a merge cancels the task.
 
 ### Text, provenance and alerts
 
@@ -2418,8 +2447,14 @@ who must act on each task, and acts when its rules allow. Stopped work always ha
 - **Goal:** it must be active, except for a planning goal's planning task. It can have its own `max_parallel`.
 - **Budget:** goal spending plus reserved budget must be below any blocking line.
 - **Dependencies:** a task stays `blocked` until they close.
-- **Paths:** a task waits if another without a pull request holds the same path, or one above or below it. Tasks
-  with no paths, or only resuming a merge, skip this check.
+- **Paths:** a task waits while another task in any goal holds the same path, or one above or below it. A task
+  holds its paths from its start until its pull request merges or closes: while it writes its change, and while its
+  pull request is open (`admission.has_open_pull_request`), in its review loop, `ready`, `review_unresolved`, or
+  back in the queue to merge or for its review. Two open changes to the same files conflict when the second
+  merges. A task going back to its own open pull request waits only for a task writing, so two open pull
+  requests never wait for each other. A canceled or failed task holds no paths, even with its pull request left
+  open. The hold (`repo_area`) names each holder with its goal, and `detail` lists the holders, their goals and
+  their open pull requests. Tasks with no paths, or only resuming a merge, skip this check.
 - **Start failure:** the scheduler frees the task's locks and tries again.
 - **Outside system** (hold kind `outside`): while a system a run needs is down, no task starts. `outside.RUN_NEEDS`
   lists them: Temporal, the database, GitHub's API, pull requests and Git, the model gateway and provider, and the
@@ -2456,7 +2491,8 @@ one owner:
 type of the error an activity raised, or the reason the run ended, as `cause` in the task's `reason_facts`. Where the
 workflow decided the stop itself, the cause is its `reason_kind`. `supervisor/failures.py` `CAUSES` says what each cause
 comes to: a retry outside the task's tries, a retry within them, a wait for a named outside system, an ask for a
-permission, or a stop of the task's own. It also names the diagnosis `supervisor/explain.py` writes. `failures.of` reads
+permission, or a stop of the task's own. It also names the diagnosis `supervisor/explain.py` writes, and what lifts
+the cause ([What is tried, in order](#what-is-tried-in-order)). `failures.of` reads
 a task by its cause. `failures.from_words` reads a record with no cause in the table by its words: one from before
 causes, one the earlier code writes during a deploy, or a code host's error, whose words say whether the host refused or
 was down. A reason no rule reads goes to a model once (`supervisor/diagnose.py`).

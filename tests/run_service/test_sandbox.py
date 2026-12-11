@@ -371,6 +371,39 @@ async def test_a_new_sandbox_reads_the_proxy_once_its_network_has_it(monkeypatch
     assert order == ["network", "proxy"]
 
 
+@pytest.mark.parametrize(
+    ("said", "raised"),
+    [
+        ("docker: Error response from daemon: No such image: harness-pi:gone", sandbox.ImageMissing),
+        ("docker: Cannot connect to the Docker daemon", sandbox.SandboxError),
+    ],
+)
+async def test_a_missing_image_is_a_setting_and_any_other_failed_start_is_the_host(monkeypatch, tmp_path, said, raised):
+    """Images are built on the machine and never pulled, so Docker's "No such image" is the harness profile's
+    setting: the same run cannot start until someone builds it."""
+
+    async def docker(*args: str, env=None):
+        return (125, "", said) if args[0] == "run" else (0, "", "")
+
+    async def nothing(*args, **kwargs):
+        return None
+
+    async def proxy():
+        return "http://127.0.0.1:1"
+
+    monkeypatch.setattr(sandbox, "_docker", docker)
+    monkeypatch.setattr(sandbox, "find", nothing)
+    monkeypatch.setattr(sandbox, "_ensure_network", nothing)
+    monkeypatch.setattr(sandbox, "_remove_network", nothing)
+    monkeypatch.setattr(sandbox, "control_proxy", proxy)
+    monkeypatch.setattr(sandbox, "workspace_for", lambda ref, run_id: tmp_path / "workspace")
+    monkeypatch.setattr(sandbox, "token_path_for", lambda ref, run_id: tmp_path / "token")
+    with pytest.raises(raised) as failed:
+        await sandbox.ensure("run-1", "ref", image="harness-pi:gone")
+    if raised is sandbox.ImageMissing:
+        assert "harness-pi:gone" in str(failed.value)
+
+
 async def test_a_proxy_that_joins_a_finished_runs_network_meanwhile_is_taken_off_it_too(monkeypatch):
     """A replacement can attach the new proxy between the worker's disconnect and its rm: the network would stay."""
     removals = [(1, "", "error while removing network: network mh-run-x has active endpoints"), (0, "", "")]

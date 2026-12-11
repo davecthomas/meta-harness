@@ -18,7 +18,7 @@ import pytest
 
 from meta_harness import outside, said
 from meta_harness.planner import actions
-from meta_harness.supervisor import moves, rules
+from meta_harness.supervisor import failures, moves, rules
 from meta_harness.supervisor.rules import Facts, decide
 
 # The walk (_walk) takes about 45s on a free core, and the first test in each worker pays for it. Under
@@ -46,6 +46,8 @@ FLIPS: dict[str, tuple] = {
     "mergeable": rules.MERGEABLE,
     "dependency": rules.DEPENDENCIES,
     "permission": ("", *rules.PERMISSIONS),
+    # What lifts a stopped task's cause: one of each kind (failures.CAUSES lift).
+    "lift": (failures.RUN, failures.WAIT, failures.PERSON, "edit_issue", "resolve_and_merge"),
     "outside": ("", "github_actions", "temporal", "model_gateway"),
     "needs_down": ((), ("temporal",), ("github_git",), (outside.RUN_NEEDS[-1],)),
     "number": (0, 903),

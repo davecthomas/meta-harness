@@ -1,12 +1,12 @@
-import { errorText } from "../../components/ReadFailed";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Alert, Button, Checkbox, Group, NumberInput, Stack, Text, Textarea } from "@mantine/core";
 import { IconUserCheck } from "@tabler/icons-react";
 import { api, type ReviewRound, type Task } from "../../api";
 import { PickedName, Unreadable } from "../../components/PickedName";
+import { ActionButton } from "../../components/ActionButton";
+import { useAction, type Run } from "../../action";
+import { useData } from "../../data";
 import { offers } from "./TaskManagerPanel";
-import { notMoved } from "../../client";
-import { notMovedSend } from "../../action";
 
 // An operator's own review of a task's pull request, in place of leaving the round to the agent.
 //
@@ -25,60 +25,42 @@ interface Own {
 // pull request and no one holds its review.
 export const canTakeOver = (task: Pick<Task, "standing">) => offers(task, "take_over_review");
 
-export function TakeOverReview(props: { task: Task; onChanged: (task: Task) => void; size?: "xs" | "sm"; variant?: string }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+// Busy from the press until the page shows the task it answers, with a failure beside it (action.ts). onChanged:
+// what the page does once the review is the person's, such as opening the task's reviews.
+export function TakeOverReview(props: { task: Task; onChanged?: (task: Task) => void; size?: "xs" | "sm"; variant?: string }) {
   if (!canTakeOver(props.task)) return null;
-  async function claim() {
-    setBusy(true);
-    setError(null);
-    try {
-      props.onChanged(await notMovedSend(api.claimReview(props.task.id)));
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
-  }
+  const claim = async (run: Run) => {
+    const claimed = await run(api.claimReview(props.task.id));
+    props.onChanged?.(claimed);
+  };
   return (
     <Group gap="xs">
-      <Button size={props.size ?? "xs"} variant={props.variant} color="violet" loading={busy} leftSection={<IconUserCheck size={14} />} onClick={() => void claim()}>
+      <ActionButton size={props.size ?? "xs"} variant={props.variant} color="violet" leftSection={<IconUserCheck size={14} />} doing="Taking over…" run={claim}>
         Take over this review
-      </Button>
-      {error && <Text size="xs" c="red" role="alert">{error}</Text>}
+      </ActionButton>
     </Group>
   );
 }
 
 // At the top of the task's page while an operator holds its review: what is happening, and once the agent's
 // review has finished, the form the operator gives their verdict with.
-export function OperatorReview({ task, rounds, onChanged }: { task: Task; rounds: ReviewRound[]; onChanged: (task: Task) => void }) {
+// Each button is busy from the press until the page shows the task it answers, with a failure beside it; while one
+// is busy, the others wait.
+export function OperatorReview({ task, rounds }: { task: Task; rounds: ReviewRound[] }) {
   // The verdict is asked for once the agent's review has finished: the served moves offer it then.
   const waiting = offers(task, "give_verdict");
   const agent = rounds.length ? rounds[rounds.length - 1] : null;
   const [dropped, setDropped] = useState<Set<number>>(new Set());
   const [own, setOwn] = useState<Own[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  // The files the pull request changes, read as the Changes tab reads them: null while loading.
-  const [changed, setChanged] = useState<string[] | null>(null);
-  const [unreadable, setUnreadable] = useState<string | null>(null);
+  const asking = useAction();
+  const passing = useAction();
+  const releasing = useAction();
+  const busy = asking.busy || passing.busy || releasing.busy;
+  // The files the pull request changes, as the Changes tab reads them: null while loading.
   const reading = Boolean(task.review_claimed_by) && waiting;
-  useEffect(() => {
-    if (!reading) return;
-    let live = true;
-    notMoved(api.pullDiff(task.id)).then(
-      (diff) => {
-        if (!live) return;
-        setChanged(diff.files.map((f) => f.path));
-        setUnreadable(null);
-      },
-      (err) => live && setUnreadable(errorText(err)),
-    );
-    return () => {
-      live = false;
-    };
-  }, [reading, task.id]);
+  const diff = useData(reading ? api.pullDiff(task.id) : null);
+  const changed = diff.data ? diff.data.files.map((f) => f.path) : null;
+  const unreadable = diff.data ? null : diff.error;
   // Shown while someone holds the review: the served moves then offer to give it back.
   if (!task.review_claimed_by || !offers(task, "release_review")) return null;
   const who = task.review_claimed_by;
@@ -87,19 +69,8 @@ export function OperatorReview({ task, rounds, onChanged }: { task: Task; rounds
   const added = own.filter((f) => f.body.trim());
   const asks = keep.length + added.length;
 
-  async function send(action: () => Promise<Task>) {
-    setBusy(true);
-    setError(null);
-    try {
-      onChanged(await action());
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-  const verdict = (clean: boolean) =>
-    notMovedSend(api.reviewVerdict(task.id, {
+  const verdict = (clean: boolean) => (run: Run) =>
+    run(api.reviewVerdict(task.id, {
       verdict: clean ? "clean" : "changes",
       keep: clean ? [] : keep,
       findings: clean ? [] : added.map((f) => ({ body: f.body.trim(), ...(f.path.trim() ? { path: f.path.trim() } : {}), ...(Number(f.line) >= 1 ? { line: Number(f.line) } : {}) })),
@@ -157,20 +128,19 @@ export function OperatorReview({ task, rounds, onChanged }: { task: Task; rounds
             ))}
             <Group gap="sm">
               <Button size="xs" variant="default" onClick={() => setOwn((now) => [...now, { path: "", line: "", body: "" }])}>Add a finding</Button>
-              <Button size="xs" color="orange" loading={busy} disabled={!asks} onClick={() => void send(() => verdict(false))}>
+              <ActionButton size="xs" color="orange" action={asking} disabled={busy || !asks} doing="Submitting…" run={verdict(false)}>
                 Submit: changes needed ({asks})
-              </Button>
-              <Button size="xs" color="teal" loading={busy} disabled={added.length > 0} onClick={() => void send(() => verdict(true))}>
+              </ActionButton>
+              <ActionButton size="xs" color="teal" action={passing} disabled={busy || added.length > 0} doing="Submitting…" run={verdict(true)}>
                 Submit: no change needed
-              </Button>
+              </ActionButton>
             </Group>
           </>
         )}
         <Group gap="sm">
-          <Button size="xs" variant="subtle" color="gray" loading={busy} onClick={() => void send(() => notMovedSend(api.releaseReview(task.id)))}>
+          <ActionButton size="xs" variant="subtle" color="gray" action={releasing} disabled={busy} doing="Giving it back…" run={(run) => run(api.releaseReview(task.id))}>
             Give the review back to the agent
-          </Button>
-          {error && <Text size="sm" c="red" role="alert">{error}</Text>}
+          </ActionButton>
         </Group>
       </Stack>
     </Alert>

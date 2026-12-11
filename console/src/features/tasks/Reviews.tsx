@@ -1,5 +1,4 @@
 import { AsWritten, Said } from "../../components/Said";
-import { errorText } from "../../components/ReadFailed";
 import { useEffect, useState, type ReactNode } from "react";
 import { offers } from "./TaskManagerPanel";
 import { Alert, Anchor, Badge, Button, Card, Group, Modal, Stack, Text, Textarea } from "@mantine/core";
@@ -7,7 +6,8 @@ import { Link, useSearchParams } from "react-router-dom";
 import { api, type ReviewRound, type Task } from "../../api";
 import { Empty, when } from "../../components/ui";
 import { CandidateName, OutcomeBadge, VerdictBadge } from "./words";
-import { notMovedSend } from "../../action";
+import { ActionButton } from "../../components/ActionButton";
+import type { Run } from "../../action";
 
 function repoOf(prUrl: string | null): string | null {
   const m = /github\.com\/([^/]+\/[^/]+)\/pull\//.exec(prUrl ?? "");
@@ -37,11 +37,11 @@ function noReviewYet(task: Task): ReactNode {
 //
 // While the task holds its newest review for an operator (waiting_on: review), each of that round's findings
 // can be dismissed, with why, and Send to fix now ends the wait: the fix run is asked only for what is left.
-export function Reviews({ task, rounds, onAnswered }: { task: Task; rounds: ReviewRound[]; onAnswered?: () => void }) {
+// Send to fix now and Dismiss the finding are busy from the press until the page shows the answer, each with a
+// failure beside it (action.ts).
+export function Reviews({ task, rounds }: { task: Task; rounds: ReviewRound[] }) {
   const [dismissing, setDismissing] = useState<{ round: number; n: number; body: string } | null>(null);
   const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   // A round named in the address (?round=, as a review's box on the timeline opens it) is scrolled to and marked.
   const [params] = useSearchParams();
   const asked = Number(params.get("round")) || null;
@@ -53,20 +53,12 @@ export function Reviews({ task, rounds, onAnswered }: { task: Task; rounds: Revi
   // The served moves offer to start the fix run while the newest round waits for a person (moves.served).
   const held = offers(task, "proceed_review") ? rounds[rounds.length - 1].round : null;
 
-  async function answer(action: () => Promise<unknown>) {
-    setBusy(true);
-    setError(null);
-    try {
-      await action();
-      setDismissing(null);
-      setReason("");
-      onAnswered?.();
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
-  }
+  const dismiss = async (run: Run) => {
+    if (!dismissing) return;
+    await run(api.dismissFinding(task.id, dismissing.round, dismissing.n, reason.trim()));
+    setDismissing(null);
+    setReason("");
+  };
 
   return (
     <Stack gap="md">
@@ -76,8 +68,7 @@ export function Reviews({ task, rounds, onAnswered }: { task: Task; rounds: Revi
             <Text size="sm"><Said served={task.said} raw={task.status_reason} inline /></Text>
             <Text size="sm">Dismiss any wrong finding and say why. The fix run handles the rest; if none are left, the round counts as clean.</Text>
             <Group gap="sm">
-              <Button size="xs" loading={busy} onClick={() => void answer(() => notMovedSend(api.proceedReview(task.id, held)))}>Send to fix now</Button>
-              {error && <Text size="sm" c="red">{error}</Text>}
+              <ActionButton size="xs" doing="Sending…" run={(run) => run(api.proceedReview(task.id, held))}>Send to fix now</ActionButton>
             </Group>
           </Stack>
         </Alert>
@@ -163,14 +154,9 @@ export function Reviews({ task, rounds, onAnswered }: { task: Task; rounds: Revi
           />
           <Group justify="flex-end">
             <Button variant="default" onClick={() => setDismissing(null)}>Cancel</Button>
-            <Button
-              color="orange"
-              loading={busy}
-              disabled={!reason.trim()}
-              onClick={() => dismissing && void answer(() => notMovedSend(api.dismissFinding(task.id, dismissing.round, dismissing.n, reason.trim())))}
-            >
+            <ActionButton color="orange" disabled={!reason.trim()} doing="Dismissing…" run={dismiss}>
               Dismiss the finding
-            </Button>
+            </ActionButton>
           </Group>
         </Stack>
       </Modal>

@@ -4,7 +4,7 @@ import { Anchor, Button, Group, Stack, Text } from "@mantine/core";
 import { IconArrowBackUp, IconExternalLink, IconGitMerge, IconRefresh, IconX } from "@tabler/icons-react";
 import { api, type Task } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
-import { afterFailedChange } from "../../client";
+import { ActionButton } from "../../components/ActionButton";
 import { VoicePanel } from "../../components/Voice";
 import { when } from "../../components/ui";
 import { usd } from "../../money";
@@ -12,8 +12,7 @@ import { retryLimit } from "./Remedies";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
 import { stepOwner } from "./owners";
 import { Said, SaidDetails } from "../../components/Said";
-import { errorText } from "../../components/ReadFailed";
-import { notMovedSend } from "../../action";
+import type { Run } from "../../action";
 
 // The Task Manager, at the head of a task's page: who has the task, what the Task Manager saw, and for a task
 // that waits on a person, the moves it offers as buttons. The moves and their order are the supervisor's
@@ -26,7 +25,10 @@ interface Move {
   icon?: ReactNode;
   // Asked before the move runs: the dialog's title and what will happen.
   asks?: { title: string; says: string };
-  run?: (task: Task) => Promise<unknown>;
+  // What a move that asks nothing says while its send is out.
+  doing?: string;
+  // The move's send, through `run` (action.ts).
+  run?: (run: Run, task: Task) => Promise<unknown>;
   // A move that opens a page instead of doing something here.
   to?: (task: Task) => { href: string; outside?: boolean } | null;
 }
@@ -52,7 +54,7 @@ function movesFor(task: Task): Record<string, Move> {
       label: "Merge",
       icon: <IconGitMerge size={14} />,
       asks: { title: "Merge the pull request?", says: "The review passed. The pull request merges once its checks pass on the latest code of the branch it merges into." },
-      run: (t) => notMovedSend(api.mergeTask(t.id)),
+      run: (run, t) => run(api.mergeTask(t.id)),
     },
     resolve_and_merge: {
       label: "Resolve the conflict and merge",
@@ -61,15 +63,15 @@ function movesFor(task: Task): Record<string, Move> {
         title: "Resolve the conflict and merge?",
         says: `Muxxy first runs a fix to resolve the conflict with the branch the pull request merges into. Then it runs the checks and a new review, and the pull request merges once that review is clean. The task can spend up to ${limit}.`,
       },
-      run: (t) => notMovedSend(api.mergeTask(t.id)),
+      run: (run, t) => run(api.mergeTask(t.id)),
     },
-    retry_stronger: { label: "Retry with a stronger model", icon: <IconArrowBackUp size={14} />, run: (t) => notMovedSend(api.retryTask(t.id, retryLimit(t, false), true)) },
-    retry: { label: "Retry", icon: <IconArrowBackUp size={14} />, run: (t) => notMovedSend(api.retryTask(t.id, retryLimit(t, false))) },
+    retry_stronger: { label: "Retry with a stronger model", doing: "Retrying…", icon: <IconArrowBackUp size={14} />, run: (run, t) => run(api.retryTask(t.id, retryLimit(t, false), true)) },
+    retry: { label: "Retry", doing: "Retrying…", icon: <IconArrowBackUp size={14} />, run: (run, t) => run(api.retryTask(t.id, retryLimit(t, false))) },
     merge_as_is: {
       label: "Merge as it is",
       icon: <IconGitMerge size={14} />,
       asks: { title: "Merge as it is?", says: "The last review's findings stay unfixed, and the pull request merges once its checks pass." },
-      run: (t) => notMovedSend(api.mergeTask(t.id)),
+      run: (run, t) => run(api.mergeTask(t.id)),
     },
     start_over: {
       label: "Start over on main",
@@ -78,13 +80,13 @@ function movesFor(task: Task): Record<string, Move> {
         title: "Start over on main?",
         says: `This closes the pull request and deletes its branch. The task then starts again from the latest code and opens a new pull request. It can spend up to ${limit}.`,
       },
-      run: (t) => notMovedSend(api.restartTask(t.id, retryLimit(t, false))),
+      run: (run, t) => run(api.restartTask(t.id, retryLimit(t, false))),
     },
     cancel: {
       label: "Cancel the task",
       icon: <IconX size={14} />,
       asks: { title: "Cancel the task?", says: "The task ends and no more runs start for it. Its pull request stays open on GitHub." },
-      run: (t) => notMovedSend(api.cancelTask(t.id)),
+      run: (run, t) => run(api.cancelTask(t.id)),
     },
     open_pull_request: {
       label: "Open the pull request",
@@ -96,7 +98,7 @@ function movesFor(task: Task): Record<string, Move> {
       label: "Restart the checks",
       icon: <IconRefresh size={14} />,
       asks: { title: "Restart the checks?", says: "Muxxy closes the pull request and opens it again, so GitHub runs its checks again from the start. The pull request merges once they pass." },
-      run: (t) => notMovedSend(api.restartChecks(t.id)),
+      run: (run, t) => run(api.restartChecks(t.id)),
     },
     // What only the person's own account settles: each opens Settings at its section.
     reconnect_github: { label: "Reconnect GitHub", to: () => ({ href: "/settings#github" }) },
@@ -107,32 +109,22 @@ function movesFor(task: Task): Record<string, Move> {
 
 // The served moves this panel has a button for, the recommended one (standing.recommended) filled and marked.
 // A move with a form of its own on the task's page (a budget hold, a review, a workflow change) is drawn there.
+// Each button is busy from the press until the page shows the answer, and a failure shows beside it (action.ts).
+// onChanged: for a page that shows a list the store does not hold.
 export function TaskMoves({ task, moves, onChanged }: { task: Task; moves: string[]; onChanged?: () => void }) {
-  const [busy, setBusy] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const known = movesFor(task);
   const offered = moves.filter((id) => known[id] && (!known[id].to || known[id].to!(task)));
   if (!offered.length) return null;
 
-  async function go(id: string) {
-    setBusy(id);
-    setError(null);
+  const go = (id: string) => async (run: Run) => {
     try {
-      await known[id].run!(task);
+      await known[id].run!(run, task);
       setDone(id);
-    } catch (err) {
-      const after = afterFailedChange(err);
-      setError(
-        `${known[id].label} did not go through: ${errorText(err)}. ` +
-          (after === "Nothing changed." ? "Nothing changed. Try it again." : after),
-      );
-      throw err;
     } finally {
-      setBusy(null);
       onChanged?.();
     }
-  }
+  };
 
   const spends = offered.some((id) => id === "retry" || id === "retry_stronger");
   return (
@@ -156,26 +148,24 @@ export function TaskMoves({ task, moves, onChanged }: { task: Task; moves: strin
                 size="compact-sm"
                 variant={variant}
                 color={id === "cancel" ? "red" : undefined}
-                loading={busy === id}
                 disabled={!!done}
                 leftSection={move.icon}
                 label={done === id ? "Requested" : label}
                 title={move.asks.title}
                 says={move.asks.says}
                 confirm={move.label}
-                onConfirm={() => go(id)}
+                onConfirm={go(id)}
               />
             );
           }
           return (
-            <Button key={id} size="compact-sm" variant={variant} loading={busy === id} disabled={!!done} leftSection={move.icon} onClick={() => void go(id).catch(() => undefined)}>
+            <ActionButton key={id} size="compact-sm" variant={variant} disabled={!!done} leftSection={move.icon} doing={move.doing ?? "Sending…"} run={go(id)}>
               {done === id ? "Sent back to the queue" : label}
-            </Button>
+            </ActionButton>
           );
         })}
       </Group>
       {spends && !done && <Text size="xs" c="dimmed">A retry can spend up to {usd(retryLimit(task, false))}.</Text>}
-      {error && <Text size="xs" c="red">{error}</Text>}
     </Stack>
   );
 }

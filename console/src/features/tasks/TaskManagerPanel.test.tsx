@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
@@ -241,4 +241,31 @@ test("an outside system's error stays under Details, beside the sentence made fr
   const panel = screen.getByTestId("task-manager-panel");
   expect(screen.getByTestId("said-details").textContent).toContain("GitHub answered 502 Bad Gateway");
   saysOnce(panel);
+});
+
+test("a move that asks nothing is busy from the press, and a failure shows beside it", async () => {
+  show({});
+  let refuse!: () => void;
+  vi.stubGlobal("fetch", () => new Promise<Response>((done) => (refuse = () => done(new Response(JSON.stringify({ detail: "The task is running." }), { status: 409 })))));
+  const retry = screen.getByRole("button", { name: "Retry with a stronger model" });
+  fireEvent.click(retry);
+  expect(retry.getAttribute("aria-busy")).toBe("true");
+  expect(retry.textContent).toBe("Retrying…");
+  refuse();
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain("The task is running. Nothing changed.");
+  expect(retry.parentElement?.contains(failed)).toBe(true);
+});
+
+test("a move that asks first is busy from the press, and a failure shows in its dialog", async () => {
+  show({ moves: ["restart_checks"] });
+  let refuse!: () => void;
+  vi.stubGlobal("fetch", () => new Promise<Response>((done) => (refuse = () => done(new Response(JSON.stringify({ detail: "The pull request is closed." }), { status: 409 })))));
+  fireEvent.click(screen.getByRole("button", { name: /^Restart the checks/ }));
+  const dialog = within(await screen.findByRole("dialog"));
+  const confirm = dialog.getByRole("button", { name: "Restart the checks" });
+  fireEvent.click(confirm);
+  expect(confirm.getAttribute("data-loading")).toBe("true");
+  refuse();
+  expect((await dialog.findByTestId("confirm-failed")).textContent).toContain("The pull request is closed.");
 });

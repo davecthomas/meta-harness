@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
@@ -6,6 +6,7 @@ import { useMediaQuery } from "@mantine/hooks";
 import { TasksPage } from "./TasksPage";
 import { waitReason } from "./WaitingToStart";
 import { theme } from "../../theme";
+import { changed } from "../../data";
 
 vi.mock("@mantine/hooks", async (orig) => ({ ...(await orig<typeof import("@mantine/hooks")>()), useMediaQuery: vi.fn(() => true) }));
 
@@ -217,4 +218,54 @@ test("A task that never ran shows a dash", async () => {
   renderList({ ...IN_REVIEW, status: "queued", shown: "queued", run_seconds: 0, running_since: null }, "waiting");
   await screen.findAllByText("Running time");
   expect((await screen.findAllByText("–")).length).toBeGreaterThan(0);
+});
+
+test("a change to a task reads the list again, and the list shows it in place", async () => {
+  let title = "Write the parser";
+  // The changed task is read alone, and its arrival shows in the list.
+  vi.stubGlobal("fetch", (url: string) =>
+    url === "/v1/tasks/t-5" ? respond({ ...WRITING, title }) : respond({ tasks: url.includes("stage=running") ? [{ ...WRITING, title }] : [], total: 1 }),
+  );
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={["/tasks?show=running&view=list"]}>
+        <TasksPage />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  expect((await screen.findAllByText("Write the parser")).length).toBeGreaterThan(0);
+  title = "Write the parser, then test it";
+  await act(() => changed({ kinds: ["task"], task: "t-5" }));
+  expect((await screen.findAllByText("Write the parser, then test it")).length).toBeGreaterThan(0);
+});
+
+test("Clear is busy in its dialog from the press, and a task it could not clear is named there with why", async () => {
+  let refuse!: () => void;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url.endsWith("/reviews")) return respond({ rounds: [] });
+    if (init?.method === "POST") {
+      return new Promise<Response>((done) => (refuse = () => done(new Response(JSON.stringify({ detail: "The task is running." }), { status: 409 }))));
+    }
+    return respond({ tasks: url.includes("stage=review") ? [IN_REVIEW, READY] : [], total: 2 });
+  });
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={["/tasks?show=review&view=list"]}>
+        <TasksPage />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  fireEvent.click((await screen.findAllByRole("checkbox", { name: "Clear Ship the fix" }))[0]);
+  fireEvent.click(screen.getByRole("button", { name: "Clear selected (1)" }));
+  const dialog = await screen.findByRole("dialog");
+  const clear = within(dialog).getByRole("button", { name: "Clear 1" });
+  fireEvent.click(clear);
+  expect(clear.getAttribute("data-loading")).toBe("true");
+  expect((within(dialog).getByRole("button", { name: "Keep them" }) as HTMLButtonElement).disabled).toBe(true);
+  refuse();
+  const failed = await within(dialog).findByTestId("confirm-failed");
+  expect(failed.textContent).toContain("Muxxy could not clear 1 of 1 task. Ship the fix: The task is running.");
+  expect(failed.textContent).toContain("Nothing changed.");
+  // The task stays checked, to clear again.
+  expect((screen.getAllByRole("checkbox", { name: "Clear Ship the fix" })[0] as HTMLInputElement).checked).toBe(true);
 });

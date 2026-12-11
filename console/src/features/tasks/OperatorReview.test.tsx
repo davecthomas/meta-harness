@@ -55,7 +55,7 @@ test("a running task with a pull request offers the review to take over, and a c
 
 test("while the agent's review still runs, a claimed review says it will wait, and can be given back", async () => {
   const asked = served({});
-  inPage(<OperatorReview task={asServed({ ...TASK, review_claimed_by: "dave" })} rounds={[]} onChanged={() => undefined} />);
+  inPage(<OperatorReview task={asServed({ ...TASK, review_claimed_by: "dave" })} rounds={[]} />);
   expect(screen.getByTestId("operator-review").textContent).toContain("dave took over this review");
   expect(screen.queryByRole("button", { name: /Submit/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Give the review back to the agent" }));
@@ -65,7 +65,7 @@ test("while the agent's review still runs, a claimed review says it will wait, a
 test("the operator keeps the agent's right findings, adds their own, and submits the verdict", async () => {
   const asked = served({});
   const waits = { ...TASK, review_claimed_by: "dave", waiting_on: "operator_review" } as Task;
-  inPage(<OperatorReview task={asServed(waits)} rounds={[ROUND]} onChanged={() => undefined} />);
+  inPage(<OperatorReview task={asServed(waits)} rounds={[ROUND]} />);
   expect(screen.getByTestId("operator-review").textContent).toContain("This review is waiting for dave's verdict");
 
   fireEvent.click(screen.getByRole("checkbox", { name: "Keep the agent's finding 1" }));
@@ -89,7 +89,7 @@ test("the operator keeps the agent's right findings, adds their own, and submits
 test("with every agent finding dropped and none added, the operator submits no change needed", async () => {
   const asked = served({});
   const waits = { ...TASK, review_claimed_by: "dave", waiting_on: "operator_review" } as Task;
-  inPage(<OperatorReview task={asServed(waits)} rounds={[ROUND]} onChanged={() => undefined} />);
+  inPage(<OperatorReview task={asServed(waits)} rounds={[ROUND]} />);
   fireEvent.click(screen.getByRole("button", { name: "Submit: no change needed" }));
   await waitFor(() => expect(asked).toHaveLength(1));
   expect(asked[0].body).toEqual({ verdict: "clean", keep: [], findings: [] });
@@ -97,7 +97,7 @@ test("with every agent finding dropped and none added, the operator submits no c
 
 const waiting = { ...TASK, review_claimed_by: "dave", waiting_on: "operator_review" } as Task;
 async function openPath() {
-  inPage(<OperatorReview task={asServed(waiting)} rounds={[ROUND]} onChanged={() => undefined} />);
+  inPage(<OperatorReview task={asServed(waiting)} rounds={[ROUND]} />);
   fireEvent.click(screen.getByRole("button", { name: "Add a finding" }));
   fireEvent.click(screen.getByRole("button", { name: "Edit Path of your finding 1" }));
   return screen.getByRole("combobox", { name: "Path of your finding 1" });
@@ -130,4 +130,46 @@ test("when the changed files cannot be read, the reason shows and a path can sti
   fireEvent.keyDown(input, { key: "Enter" });
   expect(await screen.findByText("anything.py", { selector: "p" })).toBeTruthy();
   expect(asked).toEqual([]);
+});
+
+// Holds every send until the test refuses it; the pull request's diff answers at once.
+function refusing(detail: string): () => void {
+  let refuse!: () => void;
+  vi.stubGlobal("fetch", (url: string) =>
+    String(url).includes("/pull")
+      ? Promise.resolve(new Response(JSON.stringify({ files: FILES }), { status: 200, headers: { "Content-Type": "application/json" } }))
+      : new Promise<Response>((done) => (refuse = () => done(new Response(JSON.stringify({ detail }), { status: 409 })))),
+  );
+  return () => refuse();
+}
+
+test("Take over this review is busy from the press, and a refusal shows beside it", async () => {
+  const refuse = refusing("Someone else holds this review.");
+  inPage(<TakeOverReview task={asServed(TASK)} />);
+  const take = screen.getByRole("button", { name: "Take over this review" });
+  fireEvent.click(take);
+  expect(take.getAttribute("aria-busy")).toBe("true");
+  expect(take.textContent).toBe("Taking over…");
+  refuse();
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain("Someone else holds this review. Nothing changed.");
+  expect(take.parentElement?.contains(failed)).toBe(true);
+});
+
+test("each verdict and Give back is busy from the press, holds the others back, and a refusal shows beside it", async () => {
+  const waits = asServed({ ...TASK, review_claimed_by: "dave", waiting_on: "operator_review" } as Task);
+  for (const name of [/^Submit: changes needed/, "Submit: no change needed", "Give the review back to the agent"]) {
+    const refuse = refusing("The review is no longer held.");
+    const page = inPage(<OperatorReview task={waits} rounds={[ROUND]} />);
+    const button = screen.getByRole("button", { name });
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    const others = screen.getAllByRole("button").filter((b) => /^(Submit|Give the review)/.test(b.textContent ?? "") && b !== button);
+    expect(others.every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
+    refuse();
+    const failed = await screen.findByTestId("action-failed");
+    expect(failed.textContent).toContain("The review is no longer held.");
+    expect(button.parentElement?.contains(failed)).toBe(true);
+    page.unmount();
+  }
 });
