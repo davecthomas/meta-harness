@@ -1,11 +1,14 @@
 import { errorText } from "../../components/ReadFailed";
 import { type ReactNode, useEffect, useState } from "react";
-import { useWorkChanged } from "../goals/goalSync";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useMediaQuery } from "@mantine/hooks";
-import { Anchor, Alert, Badge, Button, Checkbox, Group, SegmentedControl, Text } from "@mantine/core";
+import { Anchor, Badge, Button, Checkbox, Group, SegmentedControl, Text } from "@mantine/core";
 import { api, type TaskStage } from "../../api";
-import { useInfinite } from "../../hooks";
+import { ApiError, refused } from "../../client";
+import { useData } from "../../data";
+import type { Run } from "../../action";
+import { Refreshing } from "../../components/Refreshing";
+import { useTaskPages } from "./taskPages";
 import { TileGrid, type TileSize } from "../../components/TileGrid";
 import { SideScroll } from "../../components/SideScroll";
 import { VerdictBadge } from "./words";
@@ -15,8 +18,6 @@ import { Empty, ErrorAlert, PageHeader, usePageTitle } from "../../components/ui
 import { useNeededTasks } from "./shownStatus";
 import { TaskList, type TaskRow } from "./TaskList";
 import { ConfirmButton } from "../../components/ConfirmButton";
-import { notMoved } from "../../client";
-import { notMovedSend } from "../../action";
 
 // Each tab: its key, its label, the stages it shows (the server's, as the goal Board's columns), and whether it
 // lists only the tasks that wait on a person. A task with a pull request, open or merged, is In review until it
@@ -62,23 +63,17 @@ export function TasksPage() {
   const auto = picked_size === undefined;
   const filter = FILTERS.find(([key]) => key === (params.get("show") ?? "running")) ?? FILTERS[1];
   const [streamState, setStreamState] = useState("idle");
-  // The tasks checked to clear, and what clearing could not do.
+  // The tasks checked to clear.
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [clearing, setClearing] = useState(false);
-  const [unclear, setUnclear] = useState<string[]>([]);
-  const [reload, setReload] = useState(0);
-  // On In review and Ended, each task's latest review verdict, read for the tasks listed.
-  const [verdicts, setVerdicts] = useState<Record<string, string>>({});
 
-  const tasks = useInfinite(
-    (offset, limit) => notMoved(api.tasks({ stages: filter[2], hasIt: filter[3] ? "operator" : undefined }, offset, limit)),
+  // The store reads the list again when a task changes: a pause, a run ending, a review.
+  const tasks = useTaskPages(
+    { stages: filter[2], hasIt: filter[3] ? "operator" : undefined },
     tiles ? (picked_size ?? 32) : 50,
-    `${filter[0]}:${tiles}:${picked_size ?? "auto"}:${reload}`,
+    `${filter[0]}:${tiles}:${picked_size ?? "auto"}`,
   );
   // Clear shows on each task whose run ended at its pull request (the server's `clearable`), on any tab.
   const clearable = !tiles && tasks.items.some((t) => t.clearable);
-  // Every status on the page changes with the work (goalSync.ts): a pause, a run ending, a review.
-  useWorkChanged(() => void tasks.refresh());
   const size: TileSize = picked_size ?? autoSize(tasks.total ?? 0);
   // 1 up shows one task at a time, the newest first, with previous and next.
   const newestFirst = [...tasks.items].sort((a, b) => b.created_at.localeCompare(a.created_at));
@@ -97,35 +92,26 @@ export function TasksPage() {
   }, [tiles, size, newestFirst.length]);
 
   const showVerdicts = !tiles && (filter[0] === "review" || filter[0] === "ended");
-  const reviewed = tasks.items.filter((t) => t.pr_url && verdicts[t.id] === undefined).map((t) => t.id);
-  useEffect(() => {
-    if (!showVerdicts || !reviewed.length) return;
-    let stale = false;
-    for (const id of reviewed) {
-      notMoved(api.reviews(id)).then(
-        (rounds) => !stale && setVerdicts((v) => ({ ...v, [id]: (rounds ?? []).at(-1)?.verdict ?? "" })),
-        () => !stale && setVerdicts((v) => ({ ...v, [id]: "" })),
-      );
-    }
-    return () => {
-      stale = true;
-    };
-  }, [showVerdicts, reviewed.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function clearPicked() {
-    setClearing(true);
-    const failed: string[] = [];
-    for (const id of picked) {
+  // Clears each checked task in turn, through the dialog's `run`: its button is busy until the list shows them all.
+  // One that cannot be cleared stays checked and the rest go on. The failure says which could not, and why, in the
+  // dialog: the error of a send with no answer when there is one, since its next step is to check the page first.
+  async function clearPicked(run: Run) {
+    const ids = [...picked];
+    const failed: { id: string; err: unknown }[] = [];
+    for (const id of ids) {
       try {
-        await notMovedSend(api.clearTask(id));
+        await run(api.clearTask(id));
       } catch (err) {
-        failed.push(`${id}: ${errorText(err)}`);
+        failed.push({ id, err });
       }
     }
-    setUnclear(failed);
-    setPicked(new Set());
-    setClearing(false);
-    setReload((n) => n + 1);
+    setPicked(new Set(failed.map((f) => f.id)));
+    if (!failed.length) return;
+    const title = (id: string) => tasks.items.find((t) => t.id === id)?.title ?? id;
+    const carrier = (failed.find((f) => !refused(f.err)) ?? failed[0]).err;
+    if (carrier instanceof ApiError) carrier.detail = `Muxxy could not clear ${failed.length} of ${ids.length} ${ids.length === 1 ? "task" : "tasks"}. ${failed.map((f) => `${title(f.id)}: ${errorText(f.err)}`).join(" ")}`;
+    throw carrier;
   }
 
   function set(next: { show?: string; view?: string }) {
@@ -174,6 +160,7 @@ export function TasksPage() {
         </SideScroll>
         <Group gap="sm">
           {tiles && <Badge variant="dot" color={STREAM_COLORS[streamState] ?? "gray"} tt="none">{streamState}</Badge>}
+          <Refreshing on={tasks.refreshing} />
           {tasks.total !== null && <Text size="sm" c="dimmed">{tasks.items.length} of {tasks.total}</Text>}
           {wide && <SegmentedControl
             value={tiles ? (auto ? "auto" : String(size)) : "list"}
@@ -194,14 +181,10 @@ export function TasksPage() {
             size="xs"
             variant="light"
             disabled={!picked.size}
-            loading={clearing}
-            onConfirm={() => clearPicked()}
+            onConfirm={clearPicked}
           />
           <Text size="sm" c="dimmed">Clearing a task marks it done if its pull request merged, and cancels it if not. The pull request stays on GitHub.</Text>
         </Group>
-      )}
-      {unclear.length > 0 && (
-        <Alert color="red" mb="sm" title="Muxxy could not clear these tasks. Try again.">{unclear.map((u) => <Text key={u} size="sm">{u}</Text>)}</Alert>
       )}
       {tasks.total === 0 && <Empty>{NONE[filter[0]] ?? "No tasks here."}</Empty>}
 
@@ -226,7 +209,7 @@ export function TasksPage() {
             select={clearable ? (r) => (r.task!.clearable ? clearBox(r.task!) : null) : undefined}
             statusExtra={(r) => (
               <>
-                {showVerdicts && verdicts[r.key] && <VerdictBadge verdict={verdicts[r.key]} />}
+                {showVerdicts && r.task!.pr_url && <LatestVerdict taskId={r.key} />}
                 {!waiting && <WaitLine task={r.task!} />}
               </>
             )}
@@ -238,6 +221,13 @@ export function TasksPage() {
       </div>
     </>
   );
+}
+
+// A task's latest review verdict, on In review and Ended: one copy with the task's own page, read again when the
+// task changes. Nothing shows while it reads, or when no round has a verdict.
+function LatestVerdict({ taskId }: { taskId: string }) {
+  const verdict = useData(api.reviews(taskId)).data?.at(-1)?.verdict;
+  return verdict ? <VerdictBadge verdict={verdict} /> : null;
 }
 
 // The tile size Auto picks from how many tasks there are: one fills the page, a few share it.
