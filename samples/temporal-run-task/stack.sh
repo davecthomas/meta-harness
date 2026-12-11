@@ -648,7 +648,8 @@ cmd_run() {
     admission)
       # Two tasks on one repo area, submitted through the Task API and started by nobody here: the
       # meta-harness scheduler (make serve at the repo root) admits them one at a time, since both
-      # name hello.txt. Tasks that name no paths would run side by side.
+      # name hello.txt. The second waits until the first's pull request closes: a pull request closed
+      # unmerged cancels its task, as the planner's sweep does. Tasks that name no paths would run side by side.
       local origin="$RUNS_DIR/$REF/origin.git" first second
       make_origin "$origin"
       first=$("$PY" -m meta_harness.cli task create --ref "$REF-1" --repo "$origin" --priority 1 --path hello.txt \
@@ -658,11 +659,13 @@ cmd_run() {
         --title "Create hello.txt again" --description "Create hello.txt containing one short friendly greeting." \
         --check "test -s hello.txt" | awk '{print $1}')
       [ -n "$first" ] && [ -n "$second" ] || { log "the Task API did not create both tasks"; exit 1; }
-      log "the Task API created $first and $second; waiting for the scheduler to run both"
+      log "the Task API created $first and $second; waiting for the scheduler to run $first"
       wait_for_status "$first" ready
+      wait_for_pull_request_hold "$second" "$first"
+      "$PY" -m meta_harness.cli task cancel "$first" --reason "the e2e closed its pull request" >/dev/null
       wait_for_status "$second" ready
       check_in_turn "$first" "$second"
-      log "the scheduler ran $first, then $second once $first's pull request was open"
+      log "the scheduler ran $first, held $second while $first's pull request was open, then ran $second once it closed"
       ;;
     service-restart)
       # A task through the Task API, as in task-api. While its agent runs, the gateway restarts, and then
@@ -720,16 +723,37 @@ wait_for_status() {
   exit 1
 }
 
-# check_in_turn FIRST SECOND: SECOND started running only once FIRST had written its change and opened its pull
-# request. A task in its review loop holds its area for no one, so SECOND need not wait for FIRST to be ready.
+# wait_for_pull_request_hold SECOND FIRST: SECOND is queued, held because FIRST's pull request on its paths is open.
+wait_for_pull_request_hold() {
+  local tick
+  for tick in $(seq 1 60); do
+    if "$PY" -m meta_harness.cli task get "$1" | "$PY" -c '
+import json, sys
+task = json.load(sys.stdin)
+held = task.get("held") or {}
+opened = (held.get("detail") or {}).get("pull_requests") or {}
+sys.exit(0 if task["status"] == "queued" and held.get("kind") == "repo_area" and sys.argv[1] in opened else 1)
+' "$2"; then
+      log "$1 waits for the open pull request of $2"
+      return 0
+    fi
+    sleep 1
+  done
+  log "expected $1 to be queued and held by the open pull request of $2"
+  "$PY" -m meta_harness.cli task get "$1" | sed 's/^/    /'
+  exit 1
+}
+
+# check_in_turn FIRST SECOND: SECOND started running only once FIRST's pull request had closed. A task holds its
+# paths until its pull request merges or closes, so no second change to the same files is written meanwhile.
 check_in_turn() {
-  local first_opened second_running
-  first_opened=$("$PY" -m meta_harness.cli events read --task "$1" --type pull_request_opened \
-    | awk '{print $1}' | head -n 1)
+  local first_ended second_running
+  first_ended=$("$PY" -m meta_harness.cli events read --task "$1" --type task_status_changed \
+    | grep '"to": "canceled"' | awk '{print $1}' | head -n 1)
   second_running=$("$PY" -m meta_harness.cli events read --task "$2" --type task_status_changed \
     | grep '"to": "running"' | awk '{print $1}' | head -n 1)
-  [ -n "$first_opened" ] && [ -n "$second_running" ] && [ "$second_running" -gt "$first_opened" ] \
-    || { log "expected $2 to start after $1 opened its pull request (positions $first_opened and $second_running)"; exit 1; }
+  [ -n "$first_ended" ] && [ -n "$second_running" ] && [ "$second_running" -gt "$first_ended" ] \
+    || { log "expected $2 to start after $1's pull request closed (positions $first_ended and $second_running)"; exit 1; }
 }
 
 # make_origin PATH: a bare repo with one commit on main, standing in for the code host.
