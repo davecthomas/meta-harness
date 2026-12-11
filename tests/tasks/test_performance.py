@@ -137,3 +137,42 @@ def test_the_first_record_is_the_date_of_the_earliest_event():
     assert first_record([]) is None
     found = [{"time_utc": "2025-11-09T01:00:00Z"}, {"time_utc": "2025-11-08T23:00:00+00:00"}, {"time_utc": "bad"}]
     assert first_record(found) == "2025-11-08"
+
+
+def test_the_run_times_steering_and_the_cost_hours_pair_a_run_the_same_way():
+    """One function pairs a run's `run_prompt` with its `attempt_finished` (performance.run_spans): a run named
+    only in the finish's payload is one run to all three callers."""
+    from meta_harness.tasks import run_times, steering
+
+    began, ended = (NOW - timedelta(hours=2)).isoformat(), (NOW - timedelta(hours=1)).isoformat()
+    prompt = {"run_id": "r-1"}
+    finish = {"run_id": "r-1", "tier": "standard", "spent_usd": "1.00"}
+    recorded = [
+        {
+            "position": 1,
+            "event_type": "run_prompt",
+            "task_id": "t-1",
+            "run_id": "r-1",
+            "time_utc": began,
+            "payload": prompt,
+        },
+        {"position": 2, "event_type": "attempt_finished", "task_id": "t-1", "time_utc": ended, "payload": finish},
+    ]
+
+    class Reads:
+        def read(self, from_position=0, limit=500, before_position=None, **filters):
+            return {"events": recorded if from_position == 0 else []}
+
+    assert performance.per_task(recorded)["t-1"]["hours"] == 1.0
+    assert run_times.for_tasks(Reads(), ["t-1"])["t-1"] == {"run_seconds": 3600.0, "running_since": None}
+    assert not steering.run_in_progress(recorded)
+
+
+def test_a_run_id_used_again_after_a_restart_is_timed_from_its_own_start():
+    """A task sent back with no pull request numbers its runs from 1 again: the second run-1 runs from its own
+    prompt, not the first one's."""
+    recorded = _events(
+        *_run("t-1", "t-1:run-1", "standard", "1.00", 10, 9),
+        *_run("t-1", "t-1:run-1", "standard", "1.00", 2, 1),
+    )
+    assert performance.per_task(recorded)["t-1"]["hours"] == 2.0

@@ -25,25 +25,86 @@ events each time (tasks/reviewers.py reads them the same way).
 """
 
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from statistics import median
 from typing import Any
 
+# The events a run is paired from (run_spans): it starts at its run_prompt and ends at its attempt_finished.
+RUN_EVENT_TYPES = ("run_prompt", "attempt_finished")
 EVENT_TYPES = ("attempt_finished", "run_prompt", "pull_request_opened", "pull_request_checks", "pull_request_merged")
 CENT = Decimal("0.01")
 
 
-def _at(time_utc: Any) -> datetime | None:
+def time_of(time_utc: Any) -> datetime | None:
+    """An event's recorded time as a datetime, or None when it does not read as one."""
     try:
         return datetime.fromisoformat(str(time_utc).replace("Z", "+00:00"))
     except ValueError:
         return None
 
 
+def run_of(event: dict) -> str:
+    """The run an event names: its payload's run_id, else the event's own. Empty when it names none."""
+    return str((event.get("payload") or {}).get("run_id") or event.get("run_id") or "")
+
+
+@dataclass(frozen=True)
+class RunSpan:
+    """One run of a task, from its run_prompt to its attempt_finished."""
+
+    task_id: str | None
+    run_id: str
+    # When its run_prompt was recorded, and that time as the event gave it. None when no run_prompt was read.
+    started: datetime | None
+    started_utc: str | None
+    # Its attempt_finished event and that event's time. None while the run goes on.
+    ended: dict | None
+    ended_at: datetime | None
+
+    @property
+    def seconds(self) -> float:
+        """How long the run took, or 0 when its start or its end is not known."""
+        if self.started is None or self.ended_at is None:
+            return 0.0
+        return max(0.0, (self.ended_at - self.started).total_seconds())
+
+
+def run_spans(events: list[dict]) -> list[RunSpan]:
+    """Every run in the events, the one pairing of run_prompt and attempt_finished that run times, steering and
+    the cost figures all use, so they never disagree on what ran and for how long.
+
+    A run is a task and a run id (run_of). It starts at its first run_prompt and ends at the next attempt_finished
+    of the same run, so a run id used again after its run ended (a task sent back with no pull request numbers
+    its runs from 1 again) is a new run. An attempt_finished with no run_prompt read for it is a run with no
+    start. A run_prompt with nothing after it is a run going now. Finished runs come first, in the order they
+    ended, then the runs going now, in the order they started."""
+    going: dict[tuple[str | None, str], dict] = {}
+    spans: list[RunSpan] = []
+
+    def span(task_id: str | None, run: str, begun: dict | None, ended: dict | None) -> RunSpan:
+        return RunSpan(
+            task_id=task_id,
+            run_id=run,
+            started=time_of(begun.get("time_utc")) if begun else None,
+            started_utc=begun.get("time_utc") if begun else None,
+            ended=ended,
+            ended_at=time_of(ended.get("time_utc")) if ended else None,
+        )
+
+    for event in sorted(events, key=lambda e: e.get("position", 0)):
+        task_id, run, kind = event.get("task_id"), run_of(event), event.get("event_type")
+        if kind == "run_prompt" and run:
+            going.setdefault((task_id, run), event)
+        elif kind == "attempt_finished":
+            spans.append(span(task_id, run, going.pop((task_id, run), None) if run else None, event))
+    return spans + [span(task_id, run, begun, None) for (task_id, run), begun in going.items()]
+
+
 def first_record(events: list[dict]) -> str | None:
     """The date (UTC) of the earliest event the page reads, or None with no event."""
-    times = [at for at in (_at(e.get("time_utc")) for e in events) if at]
+    times = [at for at in (time_of(e.get("time_utc")) for e in events) if at]
     if not times:
         return None
     return (
@@ -63,7 +124,6 @@ def _usd(value: Any) -> Decimal:
 
 def per_task(events: list[dict]) -> dict[str, dict]:
     """Each task's cost, hours, dollar-hours and success, from its events, with when its last run finished."""
-    started: dict[str, datetime] = {}
     found: dict[str, dict] = defaultdict(
         lambda: {
             "usd": Decimal(0),
@@ -78,31 +138,28 @@ def per_task(events: list[dict]) -> dict[str, dict]:
             "last": None,
         }
     )
-    for event in sorted(events, key=lambda e: e["position"]):
+    for run in run_spans(events):
+        if not run.task_id or run.ended is None:
+            continue
+        task, payload, at = found[run.task_id], run.ended.get("payload") or {}, run.ended_at
+        usd = _usd(payload.get("spent_usd"))
+        hours = run.seconds / 3600
+        task["usd"] += usd
+        if payload.get("tier") in ("review", "fix"):
+            task["review_usd"] += usd
+        task["hours"] += hours
+        task["dollar_hours"] += float(usd) * hours
+        task["runs"] += 1
+        if payload.get("tier") != "review":
+            task["tries"] += 1
+        if at and (task["last"] is None or at > task["last"]):
+            task["last"] = at
+    for event in sorted(events, key=lambda e: e.get("position", 0)):
         task_id, payload, kind = event.get("task_id"), event.get("payload") or {}, event["event_type"]
         if not task_id:
             continue
-        at = _at(event.get("time_utc"))
         task = found[task_id]
-        if kind == "run_prompt":
-            run = payload.get("run_id") or event.get("run_id")
-            if run and at and run not in started:
-                started[run] = at
-        elif kind == "attempt_finished":
-            usd = _usd(payload.get("spent_usd"))
-            begun = started.get(event.get("run_id") or "")
-            hours = max(0.0, (at - begun).total_seconds() / 3600) if at and begun else 0.0
-            task["usd"] += usd
-            if payload.get("tier") in ("review", "fix"):
-                task["review_usd"] += usd
-            task["hours"] += hours
-            task["dollar_hours"] += float(usd) * hours
-            task["runs"] += 1
-            if payload.get("tier") != "review":
-                task["tries"] += 1
-            if at and (task["last"] is None or at > task["last"]):
-                task["last"] = at
-        elif kind == "pull_request_opened":
+        if kind == "pull_request_opened":
             task["pr"] = True
         elif kind == "pull_request_checks" and payload.get("state") in ("passed", "failed"):
             # The newest stands: the checks at the last head the task had checked.
