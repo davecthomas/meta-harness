@@ -9,6 +9,7 @@ import { ActionButton } from "../../components/ActionButton";
 import { ActionMultiSelect } from "../../components/ActionMultiSelect";
 import { Refreshing } from "../../components/Refreshing";
 import { Details } from "../../components/Said";
+import { anyUnsaved } from "../../components/UnsavedChanges";
 import { useAction, type Run } from "../../action";
 import { useData } from "../../data";
 
@@ -18,15 +19,43 @@ const RETURN_TO = "mh:github-return-to";
 // What to do about a read that failed. The store reads it again on its own after a while.
 const RELOAD = <Text size="xs">Reload the page to try again.</Text>;
 
-// Sends the browser to GitHub to sign in and consent. GitHub sends it back to /github/connected.
+// Sends the browser to GitHub to sign in and consent, or to give a permission the connection lacks. GitHub sends
+// it back to /github/connected, which goes on to where the operator was. Every button that leaves for GitHub runs
+// this, so none throws away what a person typed: while an editor on the page holds something unsaved (a New goal
+// form), GitHub opens in a new tab and this page stays as it is. That tab lands on Settings once connected, and
+// this page hears of the new connection from the store (an "account" change).
 export async function startConnect(run: Run): Promise<void> {
-  const { url } = await run(api.githubConnect());
+  const tab = anyUnsaved() ? newTab() : null;
+  let url: string;
+  try {
+    ({ url } = await run(api.githubConnect()));
+  } catch (err) {
+    tab?.close();
+    throw err;
+  }
+  if (tab) {
+    tab.location.href = url;
+    return;
+  }
   try {
     window.sessionStorage.setItem(RETURN_TO, window.location.pathname + window.location.search);
   } catch {
     // With no session storage the operator lands on Settings after connecting.
   }
   window.location.assign(url);
+}
+
+// A new, empty tab, opened at the press so the browser counts it as the person's own and does not block it. GitHub
+// is loaded into it once the address is known. Null when the browser blocks it all the same: the page then moves
+// to GitHub, and the browser's leave warning still asks first.
+function newTab(): Window | null {
+  // Some browsers copy this tab's session storage into the new one: with no place kept, it lands on Settings,
+  // which shows the connection.
+  forgetReturn();
+  const tab = window.open("", "_blank");
+  // GitHub's page gets no hold on this one.
+  if (tab) tab.opener = null;
+  return tab;
 }
 
 // The one button that connects the operator's GitHub account, wherever the console needs it. label: what it
