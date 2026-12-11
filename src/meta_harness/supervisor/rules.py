@@ -120,6 +120,7 @@ SETS_ASIDE = (
     "merge_held",
     "merge_refused",
     "merge_wait_stale",
+    "waits_for_work_stale",
     "merge_tries_used",
     "checks_missing_restarted",
     "blocked_on_stuck",
@@ -128,6 +129,25 @@ SETS_ASIDE = (
 ASKS_NOBODY = ("full", "yolo")
 # The kind of a paused goal's task that Muxxy moves itself once the goal resumes (paused_waits).
 PAUSED_WAITS = "paused_goal_waits"
+# Every wait of the Task Manager's ends (first principle 1). One that no outside system ends goes stale once it has
+# lasted loop.WAIT_LONGEST (Facts.stale): it becomes the stop named here, which asks a person and names what it
+# waited for (_stale), and stays that stop while nothing else changes.
+GOES_STALE = {"merge_waiting": "merge_wait_stale", "waits_for_work": "waits_for_work_stale"}
+# What a person is asked at each of those stops. {pr}: the task's pull request, as _pr names it.
+STALE_ASKS = {
+    "merge_wait_stale": "Press Restart checks to start the checks of {pr} again, or press Merge to try the merge now.",
+    "waits_for_work_stale": "Retry the task once the change it needs is on the default branch, or edit its issue to "
+    "do without it.",
+}
+# The other waits of the Task Manager's, each with what ends it by itself. An outside system's wait (owner outside)
+# ends when that system is back. tests/test_principles.py fails a wait that is in neither list.
+ENDS_ITSELF = {
+    "retry_waiting": "its wait before the next retry (RETRY_WAITS), the longest of which is 2 hours",
+    "checks_missing_waiting": "loop.CHECKS_MISSING_SECONDS: then the checks are restarted once, and after another "
+    "such wait a person is asked",
+    "failure_unread": "the model that reads failures, asked again each pass; while the model gateway is down the task "
+    "waits on it",
+}
 
 
 def over(owner: str, situation: str) -> bool:
@@ -240,7 +260,7 @@ class Facts:
     # asked for the merge at that commit and been refused for something other than a check still running.
     head: str = ""
     merge_refused_at_head: bool = False
-    # Whether the task has waited in its situation longer than a wait of the supervisor's may last.
+    # Whether the task has waited in its situation longer than a wait of the supervisor's may last (GOES_STALE).
     stale: bool = False
     # For a failed or unresolved task: whether what it failed on was the system's or its own. unread: no rule
     # knows the failure and the model that reads such failures could not be asked yet.
@@ -251,6 +271,11 @@ class Facts:
     # For a failed task: its run needs a change that has not merged yet (failures.Read.unmerged). A new run would
     # stop the same way and a person has nothing to give, so Muxxy waits for that change.
     unmerged: bool = False
+    # For such a task: the default branch has moved since the commit its run started from, so the change may be on
+    # it now. Any task, goal or person may have merged it, so the move is the test, not which paths changed.
+    base_moved: bool = False
+    # That change, in the run's own words (the needs_work tool's), for the sentence a person reads.
+    change: str = ""
     # The systems a run needs that are down now (outside.RUN_NEEDS), whatever stopped this task: nothing that
     # spends is started into one.
     needs_down: tuple[str, ...] = ()
@@ -448,7 +473,7 @@ def decide(facts: Facts) -> Decision:
     """Who has the task, what the supervisor does when it is the supervisor, and what an operator is offered
     when it is an operator's."""
     # Before the outage check, so a move Muxxy takes at YOLO waits out a system a run needs, as its own steps do.
-    decision = _first_move(_decide(facts), facts)
+    decision = _first_move(_went_stale(_decide(facts), facts), facts)
     waits = _waits_on(decision, facts)
     if waits:
         # A stop a down system caused waits for that system, at every level of autonomy: no person is asked, the
@@ -551,6 +576,27 @@ def _first_move(decision: Decision, facts: Facts) -> Decision:
         ask="",
         kind="yolo_first_move",
         facts={**_stopped(decision, facts), "does": ASKED_FIRST[action][0]},
+    )
+
+
+def _went_stale(decision: Decision, facts: Facts) -> Decision:
+    """A wait no outside system ends (GOES_STALE) that has lasted loop.WAIT_LONGEST asks a person: the one rule
+    for every such wait."""
+    waits = decision.owner == "supervisor" and decision.action == "wait"
+    return _stale(decision, facts) if facts.stale and waits and decision.situation in GOES_STALE else decision
+
+
+def _stale(wait: Decision, facts: Facts, why: str = "that has not changed in a day") -> Decision:
+    """The stop a wait in GOES_STALE becomes once nothing the Task Manager does can end it: a person is asked,
+    with the wait's own facts, so the stop names what it waited for."""
+    situation = GOES_STALE[wait.situation]
+    return Decision(
+        "operator",
+        situation,
+        f"{wait.reason}, and {why}",
+        ask=STALE_ASKS[situation].format(pr=_pr(facts)),
+        kind=situation,
+        facts=wait.facts,
     )
 
 
@@ -658,13 +704,7 @@ def _failed(facts: Facts) -> Decision:
     if facts.permission in PERMISSIONS:
         return _permission(facts)
     if facts.unmerged:
-        return Decision(
-            "supervisor",
-            "waits_for_work",
-            "its run needs another change merged first, and the Task Manager waits for that change",
-            action="wait",
-            kind="waits_for_work",
-        )
+        return _waits_for_work(facts)
     if facts.after_outside and facts.goal in RUNNABLE:
         # What stopped it was down and is back: one more try, which is none of the task's own.
         return Decision(
@@ -753,6 +793,34 @@ def _failed(facts: Facts) -> Decision:
         kind="failed" if facts.failure == "permanent" else "failed_goal_held",
         facts={"goal": facts.goal, **_stop(facts)},
     )
+
+
+def _waits_for_work(facts: Facts) -> Decision:
+    """A failed task whose run needs a change that is not on the default branch yet. Whoever merges that change,
+    the default branch moves: once it has moved past the commit the run started from, the Task Manager runs the
+    task again from the new base, as one of its tries. Until then it waits, and that wait goes stale (_went_stale).
+    With no tries left the wait has nothing to end it, so a person is asked at once."""
+    named = {"change": facts.change} if facts.change else {}
+    if facts.base_moved and facts.drives_left and facts.goal in RUNNABLE:
+        return Decision(
+            "supervisor",
+            "waits_for_work_rerun",
+            "the default branch moved, so the change its run needs may be there now",
+            action="retry",
+            kind="waits_for_work_rerun",
+            facts=named,
+        )
+    wait = Decision(
+        "supervisor",
+        "waits_for_work",
+        "its run needs another change merged first, so the Task Manager waits for it",
+        action="wait",
+        kind="waits_for_work",
+        facts=named,
+    )
+    if not facts.drives_left:
+        return _stale(wait, facts, "it has no tries left")
+    return wait
 
 
 def _stop(facts: Facts) -> dict[str, str]:
@@ -1267,16 +1335,7 @@ def _to_merge(facts: Facts) -> Decision:
             if how == "checks_pending"
             else f"the code host has not said whether {_pr(facts)} can merge"
         )
-        if facts.stale:
-            return Decision(
-                "operator",
-                "merge_wait_stale",
-                f"{waiting}, and that has not changed in a day",
-                ask=f"Press Restart checks to start the checks of {_pr(facts)} again, or press Merge to try the "
-                "merge now.",
-                kind="merge_wait_stale",
-                facts={"on": how, **_named(facts)},
-            )
+        # Once it has lasted a day, it goes stale as every such wait does (_went_stale).
         return Decision(
             "supervisor",
             "merge_waiting",
@@ -1424,6 +1483,8 @@ RULES: dict[str, Rule] = {
     "canceled": Rule(("canceled",), _PLAN),
     "failed_goal_ended": Rule(("failed_goal_ended",), _PLAN),
     "waits_for_work": Rule(("waits_for_work",), _SUP),
+    "waits_for_work_rerun": Rule(("waits_for_work_rerun",), _SUP, "system_retry", "drives_left"),
+    "waits_for_work_stale": Rule(("waits_for_work_stale",), _OP),
     "retry_after_outside": Rule(("retry_after_outside",), _SUP, "system_retry", "after_outside"),
     "failure_unread": Rule(("failure_unread",), _SUP),
     "failed_long_ago": Rule(("failed_long_ago",), _OP),

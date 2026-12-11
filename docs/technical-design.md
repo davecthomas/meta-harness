@@ -822,7 +822,8 @@ A failed task's moves come from what lifts its cause (`failures.CAUSES` `lift`),
 
 - **A new run can pass now:** the system let the task down. Retry is the move.
 - **Muxxy waits** for what the cause names and asks nobody: an outside system that is down, until it is back, or a
-  change the run needs that has not merged (`needs_work`).
+  change the run needs that has not merged (`needs_work`), until the default branch moves. Then the task runs again
+  ([Every wait ends](#every-wait-ends)).
 - **A person's step comes first,** such as editing the issue, adding a model key or fixing a setting. Its button is
   the first move, and Retry follows it.
 
@@ -1726,7 +1727,9 @@ only planned. `actions.for_goal` gives it the need `resume` when a goal it waits
 the goal's Start, which ends the wait.
 
 An active goal can stand still. It has open issues, and no task of it runs or waits its turn. It asks a person nothing,
-and nothing in it waits on a system or a cause Muxxy watches (a failed task's cause whose lift is `wait`). Muxxy has
+and nothing in it waits on a system or a cause Muxxy watches (a failed task's cause whose lift is `wait`). A wait for
+a change a run needs counts only while the Task Manager still waits for it: once that wait goes stale, a person is
+asked or the task is set aside, and it no longer moves the goal (`actions._moving`). Muxxy has
 no next step for those issues, which is its own fault. Once the goal has stood still for `STUCK_AFTER` (15 minutes),
 counted from the planner's first sight of it so and from the last change to the goal, its tasks' statuses and its
 issues, `actions.for_goal` gives it the need `stuck_goal`. The need names each stuck issue and keeps their refs under
@@ -1991,7 +1994,8 @@ Manager reads the same module's table (`CAUSES`), so the two agree.
   its `POST /run` body). The agent calls it when the work needs a change that is not on the base branch yet, such as
   another task's that has not merged. The run ends `needs_work`, and Muxxy publishes none of its changes. The task fails
   with the cause `needs_work` and the change in its facts. The Task Manager waits for that change and asks nobody
-  (behind the `needs-work-cause` patch).
+  (behind the `needs-work-cause` patch). Once the default branch moves past the commit the run started from, the
+  task runs again from the new base ([Every wait ends](#every-wait-ends)).
 
 If a review gives no verdict, the next reviewer tries. A fix has no second candidate. Smoke and planning tasks publish
 nothing.
@@ -2625,7 +2629,7 @@ task's own.
   checks while Actions is down, one the code host will not describe while GitHub is down, and any task whose
   workflow Temporal cannot be asked about. The supervisor starts no retry, stronger model, fix round, start-over or
   review while a system a run needs is down.
-- **Clocks.** The wait counts toward no limit: not the three send-backs, the day after which a failure or a merge
+- **Clocks.** The wait counts toward no limit: not the three send-backs, the day after which a failure or a stale
   wait goes to a person, or the wait for missing checks. Each starts when the system is back.
 - **Recovery.** `retry_after_outside` sends the task back once, uncounted, and it goes on from the work its last
   run kept. Later failures follow the usual rules.
@@ -2724,6 +2728,42 @@ count of 0 still turns raises off. No remedy raises a goal's budget.
 For a swept goal, the supervisor ends a hold that needs more than `max_task_usd`, unless the goal is `ask`. At
 Assertive and YOLO, it also ends a hold for a task's own limit that it can't raise.
 
+### Every wait ends
+
+A wait of the Task Manager's (`action` `wait`) that nothing ends would be a stop with no owner. So each one ends:
+
+- **It goes stale.** A wait that no outside system ends is in `rules.GOES_STALE`: `merge_waiting`, for a pull
+  request's checks or mergeability, and `waits_for_work`, for a change a run needs. After `loop.WAIT_LONGEST` (24
+  hours) in that situation, the pass sets `Facts.stale` and `rules._went_stale` turns the wait into its stop
+  (`merge_wait_stale`, `waits_for_work_stale`). The stop asks a person, names what the task waited for and offers
+  buttons. At Assertive and YOLO, Muxxy sets it aside. It stays that stop while the facts are the same. This is the
+  one rule for every such wait.
+- **It ends by itself.** `rules.ENDS_ITSELF` names the rest and what ends each: `retry_waiting`, at its retry time
+  (`RETRY_WAITS`); `checks_missing_waiting`, after `MH_CHECKS_MISSING_SECONDS`, when the Task Manager restarts the
+  checks once and then asks a person; and `failure_unread`, when the model that reads failures answers, while the
+  task waits on the model gateway if it is down. A wait on an outside system (owner `outside`) ends when that system is back.
+
+`tests/test_principles.py` fails a wait of the Task Manager's that is in neither list, and a wait in `GOES_STALE`
+that is still a wait once stale.
+
+**A change a run needs.** A run that ends `needs_work` names the change, and the task fails with it in its facts
+(`change`). The change may come from any task, another goal or a person, and since tasks wait on other paths the
+paths it touches say nothing. So the test is whether the default branch moved:
+
+- The pass reads the commit the task's last run started from (the `base` of its last `run_guidance` event,
+  `loop.run_base`). It compares it with the default branch's newest commit (`CodeHost.base_head`, read once per repo
+  every `loop.BASE_SECONDS`, 300).
+- While they match, the task waits (`waits_for_work`). Its sentence names the change in the run's own words, and
+  says Muxxy runs it again once the default branch changes.
+- Once they differ, the Task Manager runs it again (`waits_for_work_rerun`, the `retry` remedy). The rerun is one of
+  the task's drives, so the three-send-back cap stops it. It starts from the new base: a `needs_work` failure never
+  goes on from kept work (`failures.goes_on`). With the task policy's `remedies.retry` at 0 there is no rerun, and
+  the wait goes stale.
+- With no drives left, the Task Manager asks a person at once. With the default branch unmoved, or either commit
+  unknown, the wait goes stale after `WAIT_LONGEST` and it asks a person then (`waits_for_work_stale`). The ask's buttons are
+  Retry, Edit the issue and Cancel, and the task's card says the same step. A move of the default branch still
+  starts the rerun after that.
+
 ### Remedies
 
 `supervisor/rules.py` has the conditions, and `ledger.py` records every try except `wait`.
@@ -2734,7 +2774,7 @@ Assertive and YOLO, it also ends a hold for a task's own limit that it can't rai
 | `end_at_pull_request` | End a task whose pull request ended, unless its goal is swept, and a queued task whose pull request ended outside Muxxy | None |
 | `stop_at_pull_request` | Stop the run of a task whose pull request merged or closed outside Muxxy, in every goal | None |
 | `cancel_for_goal` | Cancel an ended goal's unstarted tasks, or a canceled goal's running ones | None |
-| `wait` | Wait for checks, mergeability or a retry | 1 day, except retries |
+| `wait` | Wait for checks, mergeability, a retry or a change a run needs | 1 day, or its own clock ([Every wait ends](#every-wait-ends)) |
 | `merge` | Make an allowed merge, fixing conflicts first | `drives`; `clean` doesn't use one |
 | `review` | Review again | `drives` |
 | `retry` | Retry a system failure, going on from its kept work | `drives` or `restart_retries` |

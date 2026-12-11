@@ -48,12 +48,13 @@ from meta_harness import code_hosts
 from meta_harness.code_hosts import CodeHostError
 from meta_harness.supervisor import diagnose, explain, failures, ledger, pulls, remedies, standing, stops, too_large
 from meta_harness.supervisor.remedies import registry
-from meta_harness.supervisor.remedies.drive import UNCOUNTED_SITUATIONS
+from meta_harness.supervisor.remedies.drive import UNCOUNTED_SITUATIONS, Retry
 from meta_harness.supervisor.remedies.raise_limit import for_task, over_ceiling, will_raise
 from meta_harness.config.kinds import max_turns_for, remedy_tries
 from meta_harness.run_service import base_failures, routing
 from meta_harness.scheduler.admission import has_open_pull_request
 from meta_harness.supervisor.rules import (
+    GOES_STALE,
     OPEN_STATUSES,
     RETRY_WAITS,
     RETRY_WINDOW,
@@ -80,8 +81,11 @@ RETRY_LONGEST = timedelta(hours=1)
 PULL_SECONDS = 300.0
 # How long a read of how a pull request stands for a merge is kept: shorter, since a merge waits on it.
 MERGEABLE_SECONDS = 120.0
-# The longest the supervisor waits on a pull request's checks before it asks an operator to look.
+# The longest a wait of the supervisor's that no outside system ends lasts before it asks a person (rules.GOES_STALE):
+# a pull request's checks that have not reported, or a change a failed task's run needs that has not merged.
 WAIT_LONGEST = timedelta(hours=24)
+# How long a read of a repo's default branch head stands: a task that waits for a change reads it each pass.
+BASE_SECONDS = 300.0
 # How long a pull request's required checks may have no run at all, with GitHub Actions up, before the supervisor
 # restarts them; and after a restart, how long it waits again before it asks a person. GitHub starts a pull
 # request's workflows within a minute or two when it is well. Read at startup: a bad value falls back to 600
@@ -205,6 +209,8 @@ class Supervisor:
         self._pulls: dict[str, tuple[float, Any]] = {}
         # How each task's pull request stands for a merge, and the required checks its head has no run of.
         self._mergeable: dict[str, tuple[float, str, tuple[str, ...]]] = {}
+        # Each repo's default branch head, for the tasks that wait for a change to merge (_base_moved).
+        self._bases: dict[str, tuple[float, str]] = {}
 
     async def pass_once(self, now: datetime | None = None) -> PassResult:
         """Look at every open task once. Raises only when the tasks cannot be listed at all."""
@@ -222,10 +228,11 @@ class Supervisor:
             try:
                 goal = await self._goal(task.get("goal_id"), goals)
                 earlier = before.get(task["id"])
-                # A wait goes stale once it has lasted WAIT_LONGEST, and stays stale while it is still a wait.
+                # A wait no outside system ends goes stale once it has lasted WAIT_LONGEST, and stays stale while
+                # it is still that wait's stop (rules.GOES_STALE): one rule for every such wait.
                 stale = earlier is not None and (
-                    earlier.situation in ("merge_wait_stale", SET_ASIDE)
-                    or (earlier.situation == "merge_waiting" and now - earlier.since >= WAIT_LONGEST)
+                    earlier.situation in (*GOES_STALE.values(), SET_ASIDE)
+                    or (earlier.situation in GOES_STALE and now - earlier.since >= WAIT_LONGEST)
                 )
                 facts, pull = await self._facts(task, goal, task["id"] in admitted, stale, now, earlier)
                 if task["status"] == "blocked" and facts.goal in SWEPT:
@@ -416,6 +423,10 @@ class Supervisor:
         # A task that has used more turns than its size allows is not converging: the Task Manager's own
         # send-backs stop, and the task's next step is a person's or it is set aside.
         past_turns = (stopped or status == "ready") and await asyncio.to_thread(over_turns, self.events, task)
+        # Its run needs a change that is not on the default branch yet (rules._waits_for_work). Its rerun is the retry
+        # remedy's: with that remedy off, a moved base is not read, so the wait goes stale and asks a person.
+        unmerged = status == "failed" and failures.of(task).unmerged
+        rerun = unmerged and Retry().enabled(routing.task_policy())
         if missing.get("actions_down") and not waits_on:
             waits_on = "github_actions"
         # What stopped it, as its card says it: a stop said.py has no sentence for is said in the card's words.
@@ -447,7 +458,9 @@ class Supervisor:
                 restart_retries=restart_retries,
                 failure=failure,
                 outside=waits_on,
-                unmerged=status == "failed" and failures.of(task).unmerged,
+                unmerged=unmerged,
+                base_moved=rerun and await self._base_moved(task),
+                change=str((task.get("reason_facts") or {}).get("change") or "") if unmerged else "",
                 needs_down=needs,
                 after_outside=after_outside,
                 permission=permission or "",
@@ -632,6 +645,30 @@ class Supervisor:
         self._mergeable[task["id"]] = (time.monotonic(), how, tuple(checks.missing))
         return how
 
+    async def _base_moved(self, task: dict) -> bool:
+        """Whether the task's repo's default branch has moved since the commit its last run started from (that
+        run's run_guidance `base`), so a change the run needed may be on it now. False when either is unknown: the
+        task then waits, and its wait goes stale and asks a person."""
+        repo = str(task.get("repo") or "")
+        started = await asyncio.to_thread(run_base, self.events, task["id"]) if repo else ""
+        if not started:
+            return False
+        head = await self._base_head(repo)
+        return bool(head) and head != started
+
+    async def _base_head(self, repo: str) -> str:
+        """The newest commit of the repo's default branch, read at most once every BASE_SECONDS for all its tasks.
+        Empty when the code host does not answer: the next pass asks again."""
+        cached = self._bases.get(repo)
+        if cached and time.monotonic() - cached[0] < BASE_SECONDS:
+            return cached[1]
+        try:
+            head = await self.host.base_head(repo)
+        except Exception:  # noqa: BLE001 - unknown, and no one is moved on an unknown
+            return ""
+        self._bases[repo] = (time.monotonic(), head)
+        return head
+
     def forget_reads(self, task_id: str) -> None:
         """Drop what was read of the task's pull request, so the next pass reads it fresh after a remedy."""
         self._mergeable.pop(task_id, None)
@@ -810,6 +847,17 @@ def reviews_seen(events: Events, task_id: str) -> Reviews:
         findings_open=0 if clean else int(last.get("findings") or 0),
         clean_head=str(last.get("head_sha") or "") if clean else "",
     )
+
+
+def run_base(events: Events, task_id: str) -> str:
+    """The commit the task's last run started from, as its run_guidance event records it. Empty when no run
+    recorded one, or the event service cannot be read."""
+    try:
+        found = events.read(0, 500, task_id=task_id, event_type="run_guidance").get("events") or []
+    except Exception as err:  # noqa: BLE001 - unread is the same as none
+        log.warning("task %s: its runs' guidance could not be read: %s", task_id, err, extra={"problem": "outside"})
+        return ""
+    return str((found[-1].get("payload") or {}).get("base") or "") if found else ""
 
 
 def last_tier(events: Events, task_id: str) -> str:

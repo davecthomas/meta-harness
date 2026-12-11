@@ -139,6 +139,10 @@ def ranked(situation: str, facts: "Facts") -> tuple[str, ...]:
     if situation in ("failed_long_ago", "failed_retries_used", "failed_restarts_used"):
         # The system let the task down and is back: a new run can pass now.
         return ("retry", "cancel")
+    if situation == "waits_for_work_stale":
+        # Its run needs a change that is not on the default branch: a retry passes once a person merges it, and an
+        # issue edited to do without it passes now.
+        return ("retry", "edit_issue", "cancel")
     if situation == "failed":
         # The task's own work stopped it: the move that lifts its cause comes first, and Retry follows it.
         first = (facts.lift,) if facts.lift in MOVES and facts.lift != failures.RUN else ()
