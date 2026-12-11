@@ -1,0 +1,138 @@
+"""What a task's own page says the Task Manager is about to do, read with the task's goal.
+
+A failed task's page says whether the Task Manager is about to retry it (`retry`), and a budget hold whether it is
+about to raise the task's limit (`budget_request.manager`). Each reads the task's goal and other records. They only
+help a person decide, so a read that fails never takes the page down: the page shows the task and its buttons.
+"""
+
+import logging
+import uuid
+from datetime import timedelta
+
+import goal_rows
+import pytest
+
+from meta_harness import budget_request, db
+
+from .test_task_service import (  # noqa: F401 - fixtures
+    SERVICE_KEY,
+    _as,
+    _failed_since,
+    _task,
+    api,
+    events,
+    migrated,
+)
+
+pytestmark = pytest.mark.db
+
+# Every model failed: a failure on the system's side, which the Task Manager retries once its wait has passed.
+OUTAGE = "TaskFailed: every candidate failed (3 runs)"
+# A reason no rule reads: the check looks for what a model read in it, which the ledger kept.
+UNREAD = "the sandbox lost its disk in a way no rule names"
+NOTHING_COMING = {"coming": False, "says": "", "until": None, "reason": ""}
+
+
+def _goal(status: str = "active", autonomy: str = "standard") -> str:
+    goal_id = f"g-{uuid.uuid4().hex[:8]}"
+    with db.connect(autocommit=True) as conn:
+        goal_rows.insert(conn, "op@example.com", goal_id=goal_id, label=f"mh:{goal_id}", autonomy=autonomy)
+        if status != "active":
+            conn.execute("UPDATE planner.goal SET status = %s WHERE id = %s", (status, goal_id))
+    return goal_id
+
+
+def _running_in(api, goal_id: str) -> str:  # noqa: F811 - the fixture
+    task = api.post("/v1/tasks", json={**_task(max_usd="10.00"), "goal_id": goal_id}, headers=_as(SERVICE_KEY))
+    assert task.status_code == 201, task.text
+    api.post(f"/v1/tasks/{task.json()['id']}/status", json={"status": "running"}, headers=_as(SERVICE_KEY))
+    return task.json()["id"]
+
+
+def _failed_in(api, goal_id: str, reason: str = OUTAGE) -> str:  # noqa: F811 - the fixture
+    """A task of the goal that failed 6 minutes ago, once the first wait before a retry has passed."""
+    task_id = _running_in(api, goal_id)
+    failed = api.post(
+        f"/v1/tasks/{task_id}/status", json={"status": "failed", "reason": reason}, headers=_as(SERVICE_KEY)
+    )
+    assert failed.status_code == 200, failed.text
+    _failed_since(task_id, timedelta(minutes=6))
+    return task_id
+
+
+def _read(api, task_id: str):  # noqa: F811 - the fixture
+    return api.get(f"/v1/tasks/{task_id}", headers=_as(SERVICE_KEY))
+
+
+def _fails(what: str):
+    def read(*args: object, **kwargs: object) -> None:
+        raise RuntimeError(f"the {what} could not be read")
+
+    return read
+
+
+def _warned(caplog: pytest.LogCaptureFixture) -> logging.LogRecord:
+    [warned] = [r for r in caplog.records if r.name == "meta_harness.tasks" and r.levelno == logging.WARNING]
+    assert warned.problem == "defect" and warned.exc_info
+    return warned
+
+
+def test_a_failed_task_says_a_retry_is_coming_only_while_its_goal_lets_the_task_manager_retry(api):  # noqa: F811
+    """The goal's status and level reach the rule: a retry is coming for an active goal that does not ask first,
+    and not for a paused goal or for one that asks first."""
+    assert _read(api, _failed_in(api, _goal())).json()["retry"]["coming"] is True
+    assert _read(api, _failed_in(api, _goal(status="paused"))).json()["retry"] == NOTHING_COMING
+    assert _read(api, _failed_in(api, _goal(autonomy="ask"))).json()["retry"] == NOTHING_COMING
+
+
+@pytest.mark.parametrize("unread", ["ledger", "goal", "task policy"])
+def test_a_failed_tasks_page_loads_when_the_retry_check_cannot_read_what_it_needs(
+    api,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    unread: str,
+) -> None:
+    """A read that fails answers 200 with nothing coming, so Retry shows. System health hears of it."""
+    from meta_harness.config import store as config_store
+    from meta_harness.planner import store as goal_store
+    from meta_harness.supervisor import ledger
+
+    task_id = _failed_in(api, _goal(), UNREAD if unread == "ledger" else OUTAGE)
+    where = {
+        "ledger": (ledger, "finding"),
+        "goal": (goal_store, "get"),
+        "task policy": (config_store, "current_document"),
+    }
+    monkeypatch.setattr(*where[unread], _fails(unread))
+    caplog.set_level(logging.WARNING, logger="meta_harness.tasks")
+
+    answer = _read(api, task_id)
+
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["retry"] == NOTHING_COMING
+    said = _warned(caplog).getMessage()
+    assert said == f"task {task_id}: whether the Task Manager retries it could not be read"
+
+
+def test_a_budget_hold_keeps_its_buttons_when_its_goal_cannot_be_read(
+    api,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Whether the Task Manager raises the limit reads the goal. When that fails, the hold asks as before."""
+    from meta_harness.planner import store as goal_store
+
+    task_id = _running_in(api, _goal())
+    reason = budget_request.hold_reason("fix run 4", "2.5", budget_request.task_why("0.75", "10"))
+    held = {"status": "running", "reason": reason, "waiting_on": "budget"}
+    assert api.post(f"/v1/tasks/{task_id}/status", json=held, headers=_as(SERVICE_KEY)).status_code == 200
+    monkeypatch.setattr(goal_store, "get", _fails("goal"))
+    caplog.set_level(logging.WARNING, logger="meta_harness.tasks")
+
+    answer = _read(api, task_id)
+
+    assert answer.status_code == 200, answer.text
+    asked = answer.json()["budget_request"]
+    assert (asked["for"], asked["to_usd"]) == ("task", "12.00") and "manager" not in asked
+    said = _warned(caplog).getMessage()
+    assert said == f"task {task_id}: whether the Task Manager raises its limit could not be read"

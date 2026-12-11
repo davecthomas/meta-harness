@@ -55,24 +55,25 @@ def reason(who: str, status: str = "canceled", duplicate_of: str | None = None) 
 ENDED = ("canceled", "met")
 
 
-def _ended_pull_requests(task_ids: list[str]) -> set[str]:
+def _ended_pull_requests(held: dict[str, str]) -> set[str]:
+    """Which of these tasks, each given with the pull request it holds now, have that pull request's end recorded."""
     with db.session(autocommit=True) as conn:
-        return store.ended_pull_requests(conn, task_ids)
+        return store.ended_pull_requests(conn, held)
 
 
 async def with_open_pull_request(goal_id: str, tasks: Any) -> list[str]:
     """The ids of the goal's tasks whose pull request may still be open, whose issues stay open: a cancel
     leaves a parked task's pull request for the operator and stops a running task with its pull request still
-    open. One counts until the end of its pull request is recorded: merged with its task closed, closed by a
-    person, or read by the sweep's watch of ended tasks. Raises TaskApiError when the tasks cannot be read."""
+    open. One counts until the end of the pull request it holds now is recorded: merged with its task closed, closed
+    by a person, or read by the sweep's watch of ended tasks. Raises TaskApiError when the tasks cannot be read."""
     from meta_harness.planner.sweep import PULL_REQUEST_CLOSED_REASON
 
     every = await asyncio.to_thread(tasks.list, None, goal_id, None)
-    with_pull = [
-        task["id"]
+    with_pull = {
+        task["id"]: task["pr_url"]
         for task in every
         if task.get("pr_url") and task["status"] != "closed" and task.get("status_reason") != PULL_REQUEST_CLOSED_REASON
-    ]
+    }
     if not with_pull:
         return []
     ended = await asyncio.to_thread(_ended_pull_requests, with_pull)

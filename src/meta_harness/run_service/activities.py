@@ -1234,6 +1234,11 @@ async def _revoke_grant(tag: str, run_id: str) -> str | None:
     gateway answers $0 for it, so a second revoke, or a revoke whose reply was lost and sent again, reads
     the cost kept. A kept cost never goes down. The worker process keeps a copy too (_COSTS_HERE), for when
     the store cannot be reached. A failure here does not fail the run: the grant expires on its own.
+
+    $0 is said only when the store was read and holds no row for the run, this worker issued it no grant, and
+    the gateway has none live: the run never had a grant. With the store unread, nothing proves that. The
+    gateway answers the same for a grant revoked before, and this worker's copy is gone after a restart, so
+    the cost is unknown, and the workflow counts the run's whole spend limit.
     """
     seen: list[Decimal] = []
     live = await run_grants.get(run_id)
@@ -1258,16 +1263,8 @@ async def _revoke_grant(tag: str, run_id: str) -> str | None:
     ]
     if known:
         return str(max(known))
-    if revoked is not None and run_id not in _COSTS_HERE and (kept is None or not kept[0]):
+    if revoked is not None and kept is not None and not kept[0] and run_id not in _COSTS_HERE:
         # No grant was written down for the run and the gateway has none: the run never had one.
-        if kept is None:
-            activity.logger.warning(
-                "%s the run service's store cannot be read. This worker issued no grant for run %s and the "
-                "HTTP Gateway has none, so it counts $0",
-                tag,
-                run_id,
-                extra={"problem": "outside"},
-            )
         return "0"
     # Reached when the HTTP Gateway or the store could not say what the run spent.
     activity.logger.error(
@@ -1280,8 +1277,9 @@ async def _revoke_grant(tag: str, run_id: str) -> str | None:
 
 
 # What this worker process has kept, by run id, as run_cost has it: None for a grant whose cost is not yet known.
-# When the store cannot be read, a later revoke in the same process still reads the cost from here, and a run
-# missing from here and from the gateway never had a grant from this worker. The oldest entries go first.
+# When the store cannot be read, a later revoke in the same process still reads the cost from here. A run missing
+# from here proves nothing: a restart empties it, the oldest entries go first, and another worker may have issued
+# the grant.
 _COSTS_HERE: dict[str, Decimal | None] = {}
 _COSTS_HERE_MAX = 10_000
 
