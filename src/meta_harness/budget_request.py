@@ -14,9 +14,15 @@ from typing import Any
 from meta_harness.money import usd
 
 _AMOUNT = r"\$(-?\d+(?:\.\d+)?)"
+# The last sentence of a hold before a task's parallel first runs. Each run's share is an equal part of the
+# task's spend limit, so a higher limit makes each share bigger and asks more of the goal.
+SHARES_GROW = (
+    "Raising the task's spend limit makes each run's share bigger, so only raising the goal's budget starts the runs"
+)
 _HOLD = re.compile(
     rf"^(?P<what>.+?) needs about {_AMOUNT}, and (?P<why>.+)\. "
-    r"Raise (?:the goal's budget|the task's spend limit), or end the task$",
+    r"Raise (?:the goal's budget|the task's spend limit), or end the task"
+    rf"(?:\. {re.escape(SHARES_GROW)})?$",
     re.DOTALL,
 )
 _TASK_WHY = re.compile(rf"^the task has {_AMOUNT} left of its {_AMOUNT} spend limit$")
@@ -50,11 +56,14 @@ def for_goal(why: str) -> bool:
     return why.startswith("goal ")
 
 
-def hold_reason(what: str, need: Any, why: str) -> str:
+def hold_reason(what: str, need: Any, why: str, parallel: bool = False) -> str:
     """The status reason of a task held for budget: what the run needs, why it cannot have it, and the two
-    answers."""
+    answers. parallel: the run is one of the task's parallel first runs, held for the goal's budget. The reason
+    then says that only a raise of the goal's budget starts them, since a raise of the task's own limit makes
+    each run's share bigger."""
     raise_what = "the goal's budget" if for_goal(why) else "the task's spend limit"
-    return f"{what} needs about {usd(need)}, and {why}. Raise {raise_what}, or end the task"
+    reason = f"{what} needs about {usd(need)}, and {why}. Raise {raise_what}, or end the task"
+    return f"{reason}. {SHARES_GROW}" if parallel else reason
 
 
 def parse(reason: str | None) -> dict[str, Any] | None:
