@@ -2169,7 +2169,7 @@ async def loop_prompt(request: LoopPromptRequest) -> str:
         values |= {
             "branch": request.branch,
             "round_no": str(request.round_no),
-            "requested": _requested(request),
+            "requested": _requested(request, await _failing_on_base(request)),
             "paths": issue_text.paths_rule(request.description, request.kind),
             "earlier": await asyncio.to_thread(earlier_rounds.read, events.client(), request.task_id, request.round_no),
         }
@@ -2267,6 +2267,48 @@ async def _failed_checks(repo: str, runs: list[code_hosts.CheckRun]) -> list[Fai
     return failed
 
 
+# How long a fix run's prompt waits to learn which of its failed checks the base fails too. The prompt's activity
+# has 30 seconds in all; past this, the fix run gets the prompt it got before.
+BASE_LOOK_SECONDS = 15.0
+
+
+async def _failing_on_base(request: LoopPromptRequest) -> dict[str, FailedCheck]:
+    """The pull request's failed checks that fail on its base's newest commit too, by name, each with the base's
+    own log. The task that repairs the base fixes those (base_repair.py, planner/base_fix.py). When each fix run
+    fixed them too, every pull request open at the time changed the same lines, and they conflicted.
+
+    Nothing for a conflict, for a merge's fix (whose base failures are left out already: _not_this_merges), for a
+    local repo, for the task that repairs the base, and when the base cannot be read in BASE_LOOK_SECONDS: the fix
+    run then gets the prompt it got before."""
+    names = {check.name for check in request.failed_checks}
+    if not names or request.merged_pr or request.conflict or not request.base or code_hosts.is_local(request.repo):
+        return {}
+    from meta_harness.run_service import base_checks
+
+    async def look() -> dict[str, FailedCheck]:
+        sha = await code_hosts.of().branch_head(request.repo, request.base)
+        runs = await code_hosts.of().check_runs(request.repo, sha) if sha else []
+        failing = [
+            run
+            for run in runs
+            if run.name in names and run.status == "completed" and run.conclusion not in base_repair.HEALTHY_CONCLUSIONS
+        ]
+        if not failing or await asyncio.to_thread(base_checks.repairs_base, request.task_id):
+            return {}
+        return {check.name: check for check in await _failed_checks(request.repo, failing)}
+
+    try:
+        return await asyncio.wait_for(look(), BASE_LOOK_SECONDS)
+    except (code_hosts.CodeHostError, TimeoutError) as err:
+        activity.logger.warning(
+            "a fix run's prompt could not tell which failed checks %s's base fails too: %s",
+            request.repo,
+            str(err) or "it took too long",
+            extra={"problem": "outside"},
+        )
+        return {}
+
+
 def _failed_check_said(check: FailedCheck) -> str:
     """One failed check for a fix run's prompt: its job's log up to where it failed, else its summary. The log
     is what the repository's own code printed, so it is data."""
@@ -2304,8 +2346,9 @@ def _previous(request: LoopPromptRequest) -> str:
     ).text
 
 
-def _requested(request: LoopPromptRequest) -> str:
-    """What a fix run answers: a merge conflict, each failed check with its output, or each finding."""
+def _requested(request: LoopPromptRequest, on_base: dict[str, FailedCheck] | None = None) -> str:
+    """What a fix run answers: a merge conflict, each failed check with its output, or each finding. on_base: the
+    failed checks the base fails too, by name, with the base's own log (_failing_on_base)."""
     if request.merged_pr:
         parts = [prompts.render("fix-merged", pr=request.merged_pr, base=request.base).text]
         for check in request.failed_checks:
@@ -2317,6 +2360,9 @@ def _requested(request: LoopPromptRequest) -> str:
         parts = [prompts.render("fix-failed").text]
         for check in request.failed_checks:
             parts.append(_failed_check_said(check))
+            if base := (on_base or {}).get(check.name):
+                log = base.log or base.summary or prompts.render("fix-check-no-output").text
+                parts.append(prompts.render("fix-check-on-base", name=check.name, log=log).text)
         return "\n\n".join(parts)
     said = (
         prompts.render("fix-findings-summary", summary=request.summary).text
