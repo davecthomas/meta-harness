@@ -567,6 +567,72 @@ test("a goal whose issues change a workflow file draws the GitHub permission nee
   expect(asked).toContain("POST /v1/goals/scope-need");
 });
 
+const WORKFLOW_NEED = { what: "Muxxy needs one more GitHub permission: to change workflow files", ref: "", action: "grant_github", scope: "workflow", issues: ["o/a#1"] };
+const APPROVAL = "https://github.com/login/oauth/authorize?scope=repo+workflow&state=n";
+const CONNECTION = { enabled: true, why_off: null, state: "connected", connected: true, login: "octo", scopes: "repo", connected_at: "2026-12-01T00:00:00Z", owners: [] };
+
+// Up to the last panel of a goal on the label bug, where the permission its issues need shows.
+async function toPermission() {
+  show();
+  await pick("issues");
+  await screen.findByRole("checkbox", { name: "o/a", checked: true });
+  await next(2);
+  fireEvent.change(screen.getByRole("combobox", { name: /^Label/ }), { target: { value: "bug" } });
+  await next(3);
+}
+
+test("Give the permission opens GitHub in a new tab, and the form keeps what the person chose", async () => {
+  const assign = vi.fn();
+  vi.stubGlobal("location", { ...window.location, assign });
+  const tab = { opener: window as Window | null, location: { href: "" }, close: vi.fn() };
+  const open = vi.fn(() => tab);
+  vi.stubGlobal("open", open);
+  stub([], [], (url) => (url === "/v1/goals/scope-need" ? respond({ needs: [WORKFLOW_NEED] }) : url === "/v1/github/connect" ? respond({ url: APPROVAL }) : null));
+  await toPermission();
+
+  fireEvent.click(within(await screen.findByTestId("goal-permission")).getByRole("button", { name: "Give the permission" }));
+  // Opened at the press, before GitHub's address is known, so the browser does not block it.
+  expect(open).toHaveBeenCalledWith("", "_blank");
+  await waitFor(() => expect(tab.location.href).toBe(APPROVAL));
+  expect(tab.opener).toBeNull();
+  expect(assign).not.toHaveBeenCalled();
+  expect(screen.getByTestId("answer-3").textContent).toContain("label bug");
+  expect(screen.getByTestId("step-4").getAttribute("data-open")).toBe("true");
+});
+
+test("a permission given in another tab asks for the need again, and the warning goes", async () => {
+  const asked: string[] = [];
+  let scopes = "repo";
+  stub([], asked, (url) =>
+    url === "/v1/github/connection"
+      ? respond({ ...CONNECTION, scopes })
+      : url === "/v1/goals/scope-need"
+        ? respond({ needs: scopes.includes("workflow") ? [] : [WORKFLOW_NEED] })
+        : null,
+  );
+  await toPermission();
+  expect(await screen.findByTestId("goal-permission")).toBeTruthy();
+  const asks = () => asked.filter((call) => call === "POST /v1/goals/scope-need").length;
+  const before = asks();
+
+  // The other tab connects again with the permission: the event service says the account changed.
+  scopes = "repo workflow";
+  await act(() => changed({ kinds: ["account"] }));
+  await waitFor(() => expect(screen.queryByTestId("goal-permission")).toBeNull());
+  expect(asks()).toBe(before + 1);
+});
+
+test("a need that cannot be asked for says so beside the save buttons", async () => {
+  stub([], [], (url) => (url === "/v1/goals/scope-need" ? respond({ detail: "the tracker could not be read" }, 409) : null));
+  await toPermission();
+
+  const line = await screen.findByTestId("permission-unread");
+  expect(line.textContent).toBe(
+    "Muxxy could not check which GitHub permissions these issues need: the tracker could not be read. You can still save. If one is missing, the goal's page shows a button to give it.",
+  );
+  expect(screen.queryByTestId("goal-permission")).toBeNull();
+});
+
 test("a refused save says why until the form changes, and the next press saves", async () => {
   const created: Record<string, unknown>[] = [];
   let refusals = 1;
@@ -1011,4 +1077,55 @@ test("a watching goal refuses to start without a budget", async () => {
   expect(start.disabled).toBe(true);
   expect(screen.getByTestId("goal-lacking").textContent).toBe("Set a budget per month in step 4.");
   expect(created).toHaveLength(0);
+});
+
+// Up to the last panel of a described goal set to plan only, wait for a goal and run first, then back to the
+// first question to watch a label instead.
+async function choicesThenWatch() {
+  await pick("describe");
+  await screen.findByRole("checkbox", { name: "o/a", checked: true });
+  await next(2);
+  fireEvent.change(screen.getByTestId("description"), { target: { value: "Add CSV export" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: PLAN_ONLY }));
+  await next(3);
+  await choose("Late goal");
+  fireEvent.click(screen.getByTestId("more-settings"));
+  fireEvent.change(await screen.findByLabelText("Priority"), { target: { value: "5" } });
+  fireEvent.click(screen.getByRole("button", { name: "Change: What does the goal start from?" }));
+  await pick("watch");
+}
+
+test("a watching goal sends none of the choices Watch a label hides, and its answer does not name them", async () => {
+  const created: Record<string, unknown>[] = [];
+  stub(created, [], goalsPages([OPEN("g-late", "Late goal in o/a", ["o/a"])]));
+  show();
+  await choicesThenWatch();
+
+  expect(screen.getByTestId("answer-4").textContent).not.toContain("Plan only");
+  await next(2);
+  fireEvent.change(await within(await screen.findByTestId("watch-label")).findByPlaceholderText("muxxy:bootstrap"), { target: { value: "bug" } });
+  expect(screen.queryByRole("checkbox", { name: PLAN_ONLY })).toBeNull();
+  await next(3);
+  fireEvent.change(await screen.findByLabelText(/Budget per month/), { target: { value: "50" } });
+  expect(screen.queryByTestId("starts-when")).toBeNull();
+  expect(screen.queryByTestId("more-settings")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Start watching" }));
+
+  expect(await screen.findByText("Goal page")).toBeTruthy();
+  expect(created[0]).toMatchObject({ label: "bug", watch: { repos: [] }, start: true });
+  for (const hidden of ["plan_only", "start_after", "priority", "max_parallel", "adversarial_review", "budget_overage_percent"]) {
+    expect(created[0]).not.toHaveProperty(hidden);
+  }
+});
+
+test("going back to a start that shows a choice shows it as the person left it", async () => {
+  stub([], [], goalsPages([OPEN("g-late", "Late goal in o/a", ["o/a"])]));
+  show();
+  await choicesThenWatch();
+
+  fireEvent.click(screen.getByRole("button", { name: "Change: What does the goal start from?" }));
+  await pick("describe");
+  expect(screen.getByTestId("answer-4").textContent).toContain("Plan only");
+  await next(2);
+  expect((screen.getByRole("checkbox", { name: PLAN_ONLY }) as HTMLInputElement).checked).toBe(true);
 });
