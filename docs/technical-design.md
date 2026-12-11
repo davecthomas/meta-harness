@@ -1491,6 +1491,12 @@ A large issue can spend a task's whole limit without finishing. So one model cal
 (`planner/sizing.py`). The planner or an operator can split a large issue into parts that replace it. Once any part is
 recorded, the issue can't be split again, even if the tracker refused the others (`planner/split_issue.py`).
 
+The parts run in the order drafted. The split model names, for each part, the earlier parts that must merge first, or
+says it stands alone (`needs`, `stands_alone`). A part also waits for every earlier part whose paths overlap its own,
+by the rule admission locks by, unless it stands alone (`splits.order`). The draft shows those as `Depends on: part 1`,
+which the operator can edit. The split files each part with that line naming the issues the earlier parts became
+(`split_issue`). The tracker reads it, and the sweep holds the part until they close.
+
 A person can take a split back with Undo split on the split issue in Board, Graph or Table (`planner/undo_split.py`,
 `POST /v1/goals/{id}/issues/undo-split`). Parts already done stay done. Each part not done is closed in its tracker as
 won't do (`close_unplanned`) after a comment "Taken back into <original>". Its waiting task is canceled, and it leaves
