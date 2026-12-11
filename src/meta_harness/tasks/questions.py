@@ -46,6 +46,8 @@ RECORD_EVENT_TYPES = (
 )
 # How many of the newest of those the model reads, and how much of each one's payload.
 MOST_EVENTS = 60
+# A position past every event: a read before it gives the newest.
+NEWEST = 2**62
 MAX_DETAIL = 600
 MAX_ISSUE = 4000
 
@@ -123,10 +125,13 @@ def routes(app: FastAPI, events: Events, caller: Callable[..., Any], visible: Ca
     """Adds the questions route to the Task API."""
 
     def record(task_id: str, who: Caller) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """The task and its newest MOST_EVENTS record events, oldest first, read once the task's row is read."""
         with app.state.pool.connection() as conn:
             task = visible(store.get(conn, task_id), who)
-        read = events.read(0, 5000, task_id=task_id, event_type=",".join(RECORD_EVENT_TYPES))["events"]
-        return task, read
+        newest = events.read(
+            0, MOST_EVENTS, before_position=NEWEST, task_id=task_id, event_type=",".join(RECORD_EVENT_TYPES)
+        )
+        return task, newest["events"]
 
     @app.post("/v1/tasks/{task_id}/questions")
     async def ask(task_id: str, body: QuestionIn, who: Caller = Depends(caller)) -> dict:
