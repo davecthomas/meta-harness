@@ -1,12 +1,10 @@
 import { AsWritten } from "../../components/Said";
-import { errorText } from "../../components/ReadFailed";
-import { useEffect, useState } from "react";
 import { Anchor, Badge, Center, Group, Loader, Progress, Stack, Table, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { api, type TaskSpend } from "../../api";
 import { DataTable, Empty, ErrorAlert } from "../../components/ui";
 import { usd as money } from "../../money";
-import { notMoved } from "../../client";
+import { useData } from "../../data";
 
 const KIND_NAMES: Record<string, string> = { task: "the task's own run", review: "review", fix: "fix" };
 
@@ -25,15 +23,14 @@ export function cachedShare(input: number | null, cached: number | null): string
 }
 
 // Where a task's money went: each run with its kind, turns, tokens and cost, the most expensive marked, and the
-// totals against the task's spend limit. status is the task's, so the tab rereads as the task moves on.
-export function SpendReport({ taskId, status }: { taskId: string; status: string }) {
-  const [spend, setSpend] = useState<TaskSpend | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    notMoved(api.taskSpend(taskId)).then(setSpend, (err) => setError(errorText(err)));
-  }, [taskId, status]);
+// totals against the task's spend limit. The store reads it again when the task changes or spend is recorded, one
+// copy with the page's header, and a failed read keeps the report shown with the reason.
+export function SpendReport({ taskId }: { taskId: string }) {
+  const read = useData(api.taskSpend(taskId));
+  const spend: TaskSpend | null = read.data;
+  const error = read.error;
 
-  if (error) return <ErrorAlert error={error} />;
+  if (!spend && error) return <ErrorAlert error={error} />;
   if (!spend) return <Center h={120}><Loader /></Center>;
   if (!spend.runs.length) return <Empty>No run has finished yet. To see what a run in progress has cost so far, press Show details above.</Empty>;
   const total = Number(spend.totals.usd);
@@ -42,6 +39,7 @@ export function SpendReport({ taskId, status }: { taskId: string; status: string
   const costliest = Math.max(...spend.runs.map((r) => Number(r.usd)));
   return (
     <Stack gap="md">
+      <ErrorAlert error={error} />
       <Group gap="xl" align="flex-end" data-testid="spend-totals">
         <Stack gap={2} w={260}>
           <Text size="sm">
