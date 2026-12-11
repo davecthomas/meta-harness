@@ -22,7 +22,7 @@ export function OverviewTab({ goal, tasks, open, progress, reload }: GoalTabProp
       {!planning && <Narrative title="Narrative so far" path={`/v1/goals/${goal.id}/narrative`} watch={watch} />}
       {!planning && <PlannerUpdates goalId={goal.id} open={open} label={goal.label ?? null} />}
       {/* What the planner would do next: by itself once the goal has ended, and when asked while it runs. */}
-      <NextSteps goalId={goal.id} ended={!open} planning={planning} watch={watch} autonomy={autonomyOf(goal)} />
+      <NextSteps goalId={goal.id} ended={!open} planning={planning} autonomy={autonomyOf(goal)} />
       {/* An ended goal says what it left open in its tracker, with the button that closes it. */}
       {!open && <LeftOpenIssues goalId={goal.id} tracker={trackerTitle(goal.tracker ?? "github")} onClosed={reload} />}
       <AlreadyDone goalId={goal.id} issues={progress ?? []} watch={goal.status} />

@@ -424,6 +424,30 @@ const GOAL_ROW: Kind[] = ["goal", "task", "issue", "plan", "spend"];
 // How many open goals the one read of them holds.
 const OPEN_MOST = 200;
 
+// A goal's next steps as the planner serves them (planner/next_steps.py): what it would do next if it carried
+// the work on, each with the statement of a new goal, and the goal started from it when one was.
+export interface NextStep {
+  id: string;
+  title: string;
+  why: string;
+  statement: string;
+  goal: { id: string; title: string; status: string } | null;
+}
+
+export interface NextStepsRead {
+  steps: NextStep[];
+  written_at: string | null;
+  started: { id: string; title: string; status: string }[];
+  // The goal this one was started from, when it came from a next step.
+  continues: { id: string; title: string } | null;
+  // The budget a goal started here is given.
+  budget_usd: string;
+  enabled: boolean;
+  stale: boolean;
+  why: string;
+  writing: boolean;
+}
+
 export const goalsApi = {
   // A goal's row changes with its own record, where its tasks and its plan stand, and what it has spent.
   goals: (statuses: string[], offset: number, limit: number): Read<Page<Goal>> =>
@@ -522,7 +546,10 @@ export const goalsApi = {
   goalUpdates: (id: string) => read<PlannerUpdatesRead>(`/v1/goals/${id}/updates`, { on: ["goal"], goal: id }),
   askForGoalUpdate: (id: string) => send<{ update: PlannerUpdate | null }>(`/v1/goals/${id}/updates`, { method: "POST" }, { changes: [{ kinds: ["goal"], goal: id }] }),
   // A feature goal's plan: read it, save edited drafts as its next version, ask for a new one, approve it.
-  goalPlan: (id: string) => read<GoalPlan>(`/v1/goals/${id}/plan`, { on: ["plan", "goal", "issue"], goal: id }),
+  // pace: how often a part reads it again while the planner drafts or an approval creates its tasks, which no
+  // event follows step by step; always: also while the tab is out of view.
+  goalPlan: (id: string, pace?: { ms: number; why: string; always?: boolean }) =>
+    read<GoalPlan>(`/v1/goals/${id}/plan`, { on: ["plan", "goal", "issue"], goal: id, ...(pace ? { every: { ms: pace.ms, why: pace.why }, always: pace.always } : {}) }),
   // One saved version of the plan, each task with the words and size it was saved with.
   // A saved version of a plan never changes.
   goalPlanVersion: (id: string, version: number) =>
@@ -607,6 +634,11 @@ export const goalsApi = {
     send<FixAccepted>(`/v1/goals/${id}/issues/fix-accept`, { method: "POST", body: JSON.stringify({ ref, parts }) }, { changes: [{ kinds: ["issue", "plan", "goal", "task", "needs"], goal: id }] }),
   // Each of a goal's issues with its task's status and its pull request's state and checks, with the goal's
   // status and when its issues' states were read from GitHub.
+  // A goal's next steps. write: the planner writes them now if it has not (an ended goal, or one the operator asked
+  // for); a running goal's page shows what is stored. A writing ends with next_steps_written, a change of the goal.
+  nextSteps: (id: string, write: boolean) => read<NextStepsRead>(`/v1/goals/${id}/next-steps${write ? "" : "?write=false"}`, { on: ["goal"], goal: id }),
+  // Starts a goal from one of a goal's next steps. Its plan then waits for the operator, or approves itself.
+  startNextStep: (id: string, step: string) => send<{ goal_id: string }>(`/v1/goals/${id}/next-steps/${encodeURIComponent(step)}/goal`, { method: "POST" }, { changes: [{ kinds: ["goal", "needs"] }] }),
   goalIssuesChecked: (id: string) => read<GoalIssues>(`/v1/goals/${id}/issues`, { on: ["issue", "task", "goal"], goal: id }),
 };
 

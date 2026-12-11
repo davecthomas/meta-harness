@@ -7,6 +7,18 @@ import { saysOnce } from "../../saysOnce";
 import { NeedButton, needLink, type Need } from "./needActions";
 import { forget, useData } from "../../data";
 import { tasksApi } from "../tasks/api";
+import { useNeedsYou } from "../overview/needsYou";
+
+// The console's frame shows the one list of needs on every page (the Inbox), so the store reads it again
+// whenever a send changes it.
+function Frame() {
+  useNeedsYou();
+  return null;
+}
+
+// A list the frame reads beside the needs, served empty.
+const LISTS = /^\/v1\/(tasks|goals)\?/;
+const EMPTY = { tasks: [], goals: [], total: 0 };
 
 function Where() {
   const { pathname, search } = useLocation();
@@ -19,6 +31,7 @@ function show(need: Need, goalId = "", away = false) {
       <MemoryRouter>
         <NeedButton need={need} planning={false} goalId={goalId} label={null} onDone={() => undefined} away={away} />
         <Where />
+        <Frame />
       </MemoryRouter>
     </MantineProvider>,
   );
@@ -86,13 +99,16 @@ test("Start now starts a waiting goal, then reads the needs again", async () => 
   const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     asked.push(`${init?.method ?? "GET"} ${url}`);
-    return Promise.resolve(new Response(JSON.stringify(url === "/v1/needs" ? { needs: [], informs: [] } : { id: "g-1", status: "active" }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    const body = url === "/v1/needs" ? { needs: [], informs: [] } : LISTS.test(url) ? EMPTY : { id: "g-1", status: "active" };
+    return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
   show({ what: "It waits for g-2, which is stalled.", ref: "", action: "resume" }, "g-1", true);
-  fireEvent.click(screen.getByRole("button", { name: "Start now" }));
+  const button = screen.getByRole("button", { name: "Start now" });
+  fireEvent.click(button);
+  // Busy from the press, in the same frame, until the needs have been read again.
+  expect(button.textContent).toBe("Starting…");
   await waitFor(() => expect(asked).toContain("POST /v1/goals/g-1/resume"));
-  await waitFor(() => expect(asked.some((a) => a.startsWith("GET /v1/needs"))).toBe(true));
-  expect(asked.findIndex((a) => a.startsWith("GET /v1/needs"))).toBeGreaterThan(asked.indexOf("POST /v1/goals/g-1/resume"));
+  await waitFor(() => expect(asked.lastIndexOf("GET /v1/needs")).toBeGreaterThan(asked.indexOf("POST /v1/goals/g-1/resume")));
   vi.unstubAllGlobals();
 });
 
@@ -104,11 +120,15 @@ test("Retry says it is retrying from the press until the needs have been read ag
     const answer = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
     // The needs are slow, as they are on a busy planner: the test lets them answer.
     if (url === "/v1/needs") return new Promise<Response>((done) => (needsAnswered = () => done(answer({ needs: [], informs: [] }))));
-    return Promise.resolve(answer({ id: "t-1", status: "queued", max_usd: "5.00" }));
+    return Promise.resolve(answer(LISTS.test(url) ? EMPTY : { id: "t-1", status: "queued", max_usd: "5.00" }));
   });
   show({ what: "Export failed.", ref: "", action: "retry", task_id: "t-1" }, "g-1");
   const button = await screen.findByRole("button", { name: "Retry" });
   await waitFor(() => expect(asked).toContain("GET /v1/tasks/t-1"));
+  // The frame's first read of the needs is answered before the press.
+  await waitFor(() => expect(needsAnswered).toBeDefined());
+  needsAnswered!();
+  needsAnswered = undefined;
   fireEvent.click(button);
   // The press is answered at once, before the service is.
   expect(button.textContent).toBe("Retrying…");
@@ -119,7 +139,8 @@ test("Retry says it is retrying from the press until the needs have been read ag
   expect(button.textContent).toBe("Retrying…");
   needsAnswered!();
   await waitFor(() => expect(button.textContent).toBe("Retry"));
-  expect(asked.filter((a) => a === "GET /v1/needs")).toHaveLength(1);
+  // One read when the frame showed the list, and one after the retry.
+  expect(asked.filter((a) => a === "GET /v1/needs")).toHaveLength(2);
   vi.unstubAllGlobals();
 });
 
@@ -142,7 +163,7 @@ test("Retry's answer shows the task's new row in every list at once, and the nee
       if (url.startsWith(`/v1/tasks?status=${status}`)) return answer(now.status === status ? { tasks: [now], total: 1 } : { tasks: [], total: 0 });
     }
     if (url === "/v1/needs") return new Promise<Response>((done) => (needsAnswered = () => void answer({ needs: [], informs: [] }).then(done)));
-    return answer({});
+    return answer(LISTS.test(url) ? EMPTY : {});
   });
   function List({ status }: { status: string }) {
     const { data } = useData(tasksApi.tasks({ statuses: [status], goalId: "g-1" }, 0, 50));
@@ -159,11 +180,16 @@ test("Retry's answer shows the task's new row in every list at once, and the nee
         <List status="failed" />
         <List status="queued" />
         <Own />
+        <Frame />
       </MemoryRouter>
     </MantineProvider>,
   );
   await waitFor(() => expect(screen.getByTestId("failed").textContent).toBe("t-1 failed"));
   await waitFor(() => expect(screen.getByTestId("own").textContent).toBe("failed"));
+  // The frame's first read of the needs is answered before the press.
+  await waitFor(() => expect(needsAnswered).toBeDefined());
+  needsAnswered!();
+  needsAnswered = undefined;
   const button = screen.getByRole("button", { name: "Retry" });
   fireEvent.click(button);
   expect(button.textContent).toBe("Retrying…");

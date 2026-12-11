@@ -140,6 +140,11 @@ KINDS: dict[str, Kind] = {
         "{goes_on}",
         "The rest of the goal goes on without it.",
     ),
+    "yolo_first_move": Kind(
+        "{stopped}",
+        "Muxxy will {does} now.",
+        "Its goal runs at YOLO, so Muxxy presses the task's first button itself.",
+    ),
     "waits_on_outside": Kind("{outside}", ""),
     "needs_github_connection": Kind(
         "GitHub no longer accepts the connection this task works through.",
@@ -923,6 +928,12 @@ def kind_text(kind: str, facts: dict[str, Any] | None, voice: dict[str, Any] | N
         # first two sentences say what waits and that Muxxy picks up, which is all a person needs.
         return " ".join(re.split(r"(?<=[.])\s+", text)[:2])
     return _tone(text, chosen["tone"])
+
+
+def happened(kind: str, facts: dict[str, Any] | None = None) -> str:
+    """What a kind says happened, with the record's facts named: a failed task's diagnosis names its recorded
+    cause with it (supervisor/explain.py), so the card and the record say the same thing."""
+    return _sentence(_filled(KINDS[kind].what, facts or {}))
 
 
 def say(

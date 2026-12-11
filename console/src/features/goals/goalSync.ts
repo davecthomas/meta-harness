@@ -2,7 +2,6 @@ import { useEffect, useRef } from "react";
 import type { Kind } from "../../client";
 import { changed } from "../../data";
 import { reloadNeeds } from "../overview/needsYou";
-import { PLAN_CHANGED } from "./needActions";
 
 // One signal for "this goal changed", so every part of a page that shows the goal reads it again at the same
 // moment. Parts that each polled on their own clock disagreed for seconds at a time: an operator who had just
@@ -25,7 +24,6 @@ export const WORK: readonly Kind[] = ["task", "issue", "goal", "plan", "needs"];
 // Says the goal changed: every part showing it reads again, with the plan and what needs the operator.
 export function goalChanged(goalId: string): void {
   window.dispatchEvent(new CustomEvent(GOAL_CHANGED, { detail: goalId }));
-  window.dispatchEvent(new CustomEvent(PLAN_CHANGED));
   window.dispatchEvent(new CustomEvent(WORK_CHANGED));
   void changed({ kinds: WORK, goal: goalId });
   void reloadNeeds();
@@ -42,7 +40,6 @@ export function workChanged(): void {
 // that the work did. The store has been told already.
 export function heard(goals: string[]): void {
   for (const goal of goals) window.dispatchEvent(new CustomEvent(GOAL_CHANGED, { detail: goal }));
-  if (goals.length) window.dispatchEvent(new CustomEvent(PLAN_CHANGED));
   window.dispatchEvent(new CustomEvent(WORK_CHANGED));
 }
 
