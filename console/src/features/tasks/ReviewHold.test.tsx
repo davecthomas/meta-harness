@@ -26,7 +26,6 @@ const asServed = (task: Task): Task => ({ ...task, standing: { owner: "operator"
 
 function show(task: Task) {
   const asked: { url: string; body: any }[] = [];
-  const answered: number[] = [];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     asked.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null });
     return Promise.resolve(new Response(JSON.stringify(task), { status: 202, headers: { "Content-Type": "application/json" } }));
@@ -34,15 +33,15 @@ function show(task: Task) {
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <Reviews task={asServed(task)} rounds={[ROUND]} onAnswered={() => answered.push(1)} />
+        <Reviews task={asServed(task)} rounds={[ROUND]} />
       </MemoryRouter>
     </MantineProvider>,
   );
-  return { asked, answered };
+  return { asked };
 }
 
 test("a held review says it waits, and a finding is dismissed with a reason", async () => {
-  const { asked, answered } = show(TASK);
+  const { asked } = show(TASK);
   expect(screen.getByText("Round 1 is waiting for you before its fix run starts")).toBeTruthy();
   // A finding already dismissed says who and why, and offers no Dismiss.
   const second = screen.getByTestId("finding-1-2");
@@ -57,14 +56,15 @@ test("a held review says it waits, and a finding is dismissed with a reason", as
   fireEvent.change(within(dialog).getByLabelText(/Why/), { target: { value: "AGENTS.md requires the bump." } });
   fireEvent.click(confirm);
 
-  await waitFor(() => expect(answered).toHaveLength(1));
+  // The dialog closes once the page shows the answer.
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(asked[0]).toEqual({ url: "/v1/tasks/t-1/reviews/1/findings/1/dismiss", body: { reason: "AGENTS.md requires the bump." } });
 });
 
 test("Send to fix now ends the wait", async () => {
-  const { asked, answered } = show(TASK);
+  const { asked } = show(TASK);
   fireEvent.click(screen.getByRole("button", { name: "Send to fix now" }));
-  await waitFor(() => expect(answered).toHaveLength(1));
+  await waitFor(() => expect(asked).toHaveLength(1));
   expect(asked[0].url).toBe("/v1/tasks/t-1/reviews/1/proceed");
 });
 
@@ -73,4 +73,45 @@ test("a review that is not held offers nothing to dismiss, and still shows what 
   expect(screen.queryByText(/waits on you/)).toBeNull();
   expect(screen.queryByRole("button", { name: /Dismiss finding/ })).toBeNull();
   expect(screen.getByTestId("finding-1-2").textContent).toContain("dismissed by dave");
+});
+
+// Holds every send until the test refuses it.
+function refusing(detail: string): () => void {
+  let refuse!: () => void;
+  vi.stubGlobal("fetch", () => new Promise<Response>((done) => (refuse = () => done(new Response(JSON.stringify({ detail }), { status: 409 })))));
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <Reviews task={asServed(TASK)} rounds={[ROUND]} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  return () => refuse();
+}
+
+test("Send to fix now is busy from the press, and a refusal shows beside it", async () => {
+  const refuse = refusing("The round no longer waits.");
+  const send = screen.getByRole("button", { name: "Send to fix now" });
+  fireEvent.click(send);
+  expect(send.getAttribute("aria-busy")).toBe("true");
+  expect(send.textContent).toBe("Sending…");
+  refuse();
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain("The round no longer waits. Nothing changed.");
+  expect(send.parentElement?.contains(failed)).toBe(true);
+});
+
+test("Dismiss the finding is busy from the press, and a refusal shows beside it in its dialog", async () => {
+  const refuse = refusing("The finding is already dismissed.");
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss finding 1" }));
+  const dialog = await screen.findByRole("dialog", { name: "Dismiss finding 1" });
+  fireEvent.change(within(dialog).getByLabelText(/Why/), { target: { value: "Not a problem." } });
+  const confirm = within(dialog).getByRole("button", { name: "Dismiss the finding" });
+  fireEvent.click(confirm);
+  expect(confirm.getAttribute("aria-busy")).toBe("true");
+  expect(confirm.textContent).toBe("Dismissing…");
+  refuse();
+  const failed = await within(dialog).findByTestId("action-failed");
+  expect(failed.textContent).toContain("The finding is already dismissed.");
+  expect(confirm.parentElement?.contains(failed)).toBe(true);
 });
