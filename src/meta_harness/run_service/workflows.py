@@ -658,21 +658,25 @@ class RunTask:
             answer, self._budget_answer = self._budget_answer, None
             answered = answer is not None
             if answer == "end" or (answer is None and waited >= BUDGET_HOLD):
-                ended = "an operator ended it" if answer else f"no one raised the budget in {BUDGET_HOLD}"
+                ended = _hold_ended(answer)
                 await self._budget_hold(False, f"{why}, and {ended}")
                 self._budget_ended = True
                 return None, limit
-            if answer and answer.startswith("raise:"):
-                limit = Decimal(answer.partition(":")[2])
+            limit = _raised(answer, limit)
 
-    async def _parallel_grant(self, picked: list[Candidate], limit: Decimal) -> tuple[list[Candidate], Decimal]:
+    async def _parallel_grant(
+        self, picked: list[Candidate], limit: Decimal
+    ) -> tuple[list[Candidate], Decimal, Decimal]:
         """Reserves the parallel first runs' shares of what the goal has left, as _grant does for one run, and
-        returns the candidates that fit with each one's share. Shares are equal parts of the task's limit: a goal
-        with room for fewer starts the first of them. With room for none the task holds for budget, looks again
-        every BUDGET_RECHECK, and ends when an operator ends it or BUDGET_HOLD passes."""
+        returns the candidates that fit, each one's share, and the task's spend limit, which an operator may have
+        raised while it held, as _grant returns it. Shares are equal parts of the task's limit: a goal with room
+        for fewer starts the first of them. With room for none the task holds for budget, looks again every
+        BUDGET_RECHECK, and ends when an operator ends it or BUDGET_HOLD passes. An answer that starts no run
+        writes the hold again, with what is short now."""
         runs = len(picked)
         waited = timedelta(0)
         held = False
+        answered = False
         while True:
             share = (limit / runs).quantize(Decimal("0.0001"))
             goal = await self._activity(
@@ -689,30 +693,34 @@ class RunTask:
                     workflow.logger.info(
                         "%s: goal %s has room for %d of %d parallel runs", self._where(), self._goal_id, fit, runs
                     )
-                return picked[:fit], share
+                return picked[:fit], share, limit
             why = budget_request.goal_why(
                 self._goal_id, goal.spent_usd, goal.max_usd, goal.left_usd, goal.running, goal.granted_usd
             )
+            reason = budget_request.hold_reason("a parallel run", max(share, MIN_RUN_USD), why, parallel=True)
             if not held:
                 held = True
                 self._budget_answer = None
-                need = max(share, MIN_RUN_USD)
-                await self._budget_hold(True, budget_request.hold_reason("a parallel run", need, why))
+                await self._budget_hold(True, reason)
                 workflow.logger.info("%s is held for budget before its parallel runs: %s", self._where(), why)
+            elif answered and workflow.patched("parallel-hold-again"):
+                # Still no room after an operator's answer: the reason says so with the amounts as they are now,
+                # and the console reads that write as the answer taken (_grant's budget-hold-again).
+                await self._budget_hold(True, reason)
             wait = min(BUDGET_RECHECK, BUDGET_HOLD - waited)
             try:
                 await workflow.wait_condition(lambda: self._budget_answer is not None, timeout=wait)
             except asyncio.TimeoutError:
                 waited += wait
             answer, self._budget_answer = self._budget_answer, None
+            answered = answer is not None
             if answer == "end" or (answer is None and waited >= BUDGET_HOLD):
-                ended = "an operator ended it" if answer else f"no one raised the budget in {BUDGET_HOLD}"
+                ended = _hold_ended(answer)
                 await self._budget_hold(False, f"{why}, and {ended}")
                 self._budget_ended = True
                 self._because("goal_budget_ended", ended=ended)
                 raise _failed(f"the goal had no budget left for the parallel runs, and {ended}", [])
-            if answer and answer.startswith("raise:"):
-                limit = Decimal(answer.partition(":")[2])
+            limit = _raised(answer, limit)
 
     async def _budget_hold(self, waiting: bool, reason: str) -> None:
         await self._hold(waiting, reason, "budget")
@@ -1179,7 +1187,11 @@ class RunTask:
         picked = route_result.candidates[: request.attempts]
         share = (limit / len(picked)).quantize(Decimal("0.0001"))
         if self._goal_id and self._holds() and workflow.patched("parallel-goal-budget"):
-            picked, share = await self._parallel_grant(picked, limit)
+            picked, share, raised = await self._parallel_grant(picked, limit)
+            # The review loop and its fix runs go on under the limit an operator raised during the hold. Behind a
+            # patch: a workflow from before it kept the limit it started with, and could hold again for it.
+            if raised != limit and workflow.patched("parallel-raise-kept"):
+                limit = raised
         runs = await asyncio.gather(
             *(
                 self._try(
@@ -3256,6 +3268,19 @@ def _need(attempts: list[Attempt], kind: str) -> Decimal:
     spent, or nothing when it has made none."""
     same = [a for a in attempts if (a.tier if a.tier in ("review", "fix") else "task") == kind]
     return Decimal(same[-1].spent_usd) if same else Decimal(0)
+
+
+def _raised(answer: str | None, limit: Decimal) -> Decimal:
+    """The task's spend limit after an operator's answer to a budget hold: the new limit a "raise:<limit>" names,
+    else the limit it had. A raise with no amount only tells the task to look at its goal's budget again."""
+    return Decimal(answer.partition(":")[2]) if answer and answer.startswith("raise:") else limit
+
+
+def _hold_ended(answer: str | None) -> str:
+    """How a budget hold ended without the budget it waited for, for its reason and the task's failure: an
+    operator's answer, or BUDGET_HOLD passing with none."""
+    hours = int(BUDGET_HOLD.total_seconds() // 3600)
+    return "an operator ended it" if answer else f"no one raised the budget within {hours} hours"
 
 
 def _out_of_budget(harness: HarnessResult | None) -> bool:
