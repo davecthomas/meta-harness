@@ -74,7 +74,9 @@ def test_a_record_with_an_exception_gives_the_model_its_frames_and_the_issue_say
 def test_a_report_with_no_exception_keeps_the_frames_an_earlier_one_carried(conn):
     _seed(conn)
     _seen_again(conn, hours_ago=0.5, frames=FRAMES)
-    store.ingest(conn, Events([problem(10, 0.2, "sig-loud", level="ERROR", logger="l", path="src/a.py", line=2)]))
+    store.ingest(
+        conn, Events([problem(10, 0.2, "sig-loud", level="ERROR", logger="l", path="src/a.py", line=2)]), now=NOW
+    )
 
     assert store.one(conn, "sig-loud", NOW)["row"]["frames"] == FRAMES
 

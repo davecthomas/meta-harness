@@ -67,8 +67,8 @@ def conn():
 
 def test_each_event_is_read_once_and_a_version_1_event_names_what_its_message_names(conn):
     events = Events([problem(1, 3), problem(2, 2, logger="meta_harness.planner", path="src/x.py", line=7, named=[])])
-    assert store.ingest(conn, events) == 2
-    assert store.ingest(conn, events) == 0
+    assert store.ingest(conn, events, now=NOW) == 2
+    assert store.ingest(conn, events, now=NOW) == 0
     rows = conn.execute("SELECT named FROM planner.health_sighting ORDER BY position").fetchall()
     # Version 1 has no `named`, so it is read from the message; version 2 says what it named.
     assert [r[0] for r in rows] == [["g-073fb2a27c1c"], []]
@@ -80,7 +80,7 @@ def test_each_event_is_read_once_and_a_version_1_event_names_what_its_message_na
 def test_a_backlog_is_read_a_page_at_a_time(conn, monkeypatch):
     monkeypatch.setattr(store, "PAGE", 2)
     events = Events([problem(n, 1) for n in range(1, 6)])
-    assert store.ingest(conn, events) == 5
+    assert store.ingest(conn, events, now=NOW) == 5
     assert conn.execute("SELECT position FROM planner.health_cursor").fetchone()[0] == 5
 
 
@@ -93,7 +93,7 @@ def test_a_sweep_works_out_kinds_and_priority_and_forgets_what_is_older_than_a_w
             problem(4, 24 * 9, "sig-old", named=[], logger="l", path="p", line=4),
         ]
     )
-    store.ingest(conn, events)
+    store.ingest(conn, events, now=NOW)
     found = {p["signature"]: p for p in store.refresh(conn, now=NOW)}
     assert "sig-old" not in found
     assert (found["sig-work"]["kind"], found["sig-work"]["priority"]) == (rules.WORK, rules.NORMAL)
@@ -115,7 +115,7 @@ def test_a_sweep_that_cannot_read_still_works_out_what_it_keeps_and_never_raises
     worked: list[bool] = []
     monkeypatch.setattr(store, "refresh", lambda conn, outage, lines, suggestions, **more: worked.append(True) or [])
     with caplog.at_level("WARNING"):
-        store.sweep(Down())
+        store.sweep(Down(), now=NOW)
     assert worked == [True]
     assert any("system health read no new problems this pass" in r.getMessage() for r in caplog.records)
 
@@ -174,7 +174,7 @@ def test_a_sweep_works_out_priority_with_the_sysadmins_lines_and_suggestions(con
     monkeypatch.setattr(
         store, "refresh", lambda conn, outage, lines, suggestions, **more: given.append((lines, suggestions))
     )
-    store.sweep(Events([]), lines=rules.Lines(per_day=5, spread=2, hours=3), suggestions=False)
+    store.sweep(Events([]), lines=rules.Lines(per_day=5, spread=2, hours=3), suggestions=False, now=NOW)
     assert given == [(rules.Lines(per_day=5, spread=2, hours=3), False)]
 
 
@@ -415,7 +415,7 @@ def test_a_preview_says_which_defects_other_lines_would_make_high_and_saves_noth
             problem(3, 1, "sig-work", count=50, named=["t-61885281a206"], logger="l", path="p", line=3),
         ]
     )
-    store.ingest(conn, events)
+    store.ingest(conn, events, now=NOW)
     store.refresh(conn, now=NOW)
     shipped = store.preview(conn, rules.Lines(), NOW)
     assert shipped == {"high": [], "defects": 2, "earlier": 0}
@@ -447,7 +447,7 @@ def test_a_warning_three_tasks_shared_is_kept_as_a_pattern_and_offers_no_fix(con
             )
         ]
     )
-    store.ingest(conn, events)
+    store.ingest(conn, events, now=NOW)
     found = {p["signature"]: p for p in store.refresh(conn, now=NOW)}
     shared, own = found["sig-shared"], found["sig-own"]
     assert (shared["kind"], shared["shared_work"], store.pattern(shared)) == (rules.DEFECT, True, True)
@@ -492,7 +492,7 @@ def test_a_problem_seen_only_while_a_deploy_restarted_the_services_is_the_deploy
         [started, ended],
     )
     assert deploys.ingest(conn, events) == 2
-    store.ingest(conn, events)
+    store.ingest(conn, events, now=NOW)
 
     found = {p["signature"]: p for p in store.refresh(conn, now=NOW)}
 
@@ -511,7 +511,7 @@ def test_a_problem_that_goes_on_after_the_deploy_is_judged_by_what_came_after(co
         [window(1, 3, deploys.STARTED), window(2, 2.9, deploys.ENDED)],
     )
     deploys.ingest(conn, events)
-    store.ingest(conn, events)
+    store.ingest(conn, events, now=NOW)
 
     found = {p["signature"]: p for p in store.refresh(conn, now=NOW)}
 
@@ -557,7 +557,7 @@ def test_an_end_whose_start_never_came_closes_no_other_deploy(conn):
         [window(1, 10, deploys.STARTED, "c1"), window(2, 1, deploys.ENDED, "c2", "rolled_back")],
     )
     deploys.ingest(conn, events)
-    store.ingest(conn, events)
+    store.ingest(conn, events, now=NOW)
 
     (only,) = deploys.windows(conn, NOW - timedelta(days=7))
     found = {p["signature"]: p for p in store.refresh(conn, now=NOW)}
@@ -595,7 +595,7 @@ def test_held_records_sent_after_a_window_count_outside_it():
 def test_a_held_record_keeps_when_it_was_sent(conn):
     burst = problem(1, 1, "sig-held", level="ERROR", count=5, mark="defect")
     burst["payload"]["held_since"] = (NOW - timedelta(hours=2)).isoformat()
-    store.ingest(conn, Events([burst]))
+    store.ingest(conn, Events([burst]), now=NOW)
 
     seen = store.seen_after(conn, "sig-held", NOW - timedelta(hours=3))
 
@@ -615,7 +615,7 @@ def test_what_a_deploy_logged_never_counts_after_a_fix_or_a_closed_issue(conn):
         [window(1, 3, deploys.STARTED), window(2, 2.9, deploys.ENDED)],
     )
     deploys.ingest(conn, events)
-    store.ingest(conn, events)
+    store.ingest(conn, events, now=NOW)
 
     assert store.seen_after(conn, "sig-fixed", NOW - timedelta(hours=4)) == []
     assert [s.at for s in store.seen_after(conn, "sig-back", NOW - timedelta(hours=4))] == [NOW - timedelta(hours=1)]
@@ -627,7 +627,7 @@ def test_a_filed_problem_keeps_its_kind_while_only_deploys_log_it(conn):
         [window(1, 3, deploys.STARTED), window(2, 2.9, deploys.ENDED)],
     )
     deploys.ingest(conn, events)
-    store.ingest(conn, events)
+    store.ingest(conn, events, now=NOW)
     conn.execute("UPDATE planner.health_problem SET state = %s, kind = %s", (rules.FILED, rules.DEFECT))
 
     found = {p["signature"]: p for p in store.refresh(conn, now=NOW)}
