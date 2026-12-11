@@ -4,8 +4,7 @@ import { Text } from "@mantine/core";
 import type { ReactNode } from "react";
 import type { MhEvent } from "../../api";
 import { when } from "../../components/ui";
-
-const ENDED = ["closed", "failed", "canceled"];
+import { taskEnded } from "./shownStatus";
 
 // When the task last ended: the time of its newest status change, if that change ended it. A task running
 // again after a retry has not ended. updated_at is not used: any later write moves it.
@@ -14,7 +13,7 @@ export function endedAt(events: MhEvent[]): string | null {
   for (const e of events) {
     if (e.event_type === "task_status_changed" && (!last || e.position > last.position)) last = e;
   }
-  return last && ENDED.includes(last.payload.to) ? last.time_utc : null;
+  return last && taskEnded(String(last.payload.to)) ? last.time_utc : null;
 }
 
 // The Created and Completed rows of a task's details. ended: whether the task has ended, as the server says.

@@ -22,7 +22,7 @@ import { STEP_EVENTS } from "./path";
 import { Plan } from "./Plan";
 import { PlanningBoard } from "./PlanningBoard";
 import { PLANNING_EVENTS } from "./planning";
-import { SteerBox, runInProgress } from "./SteerBox";
+import { SteerBox, steerable } from "./SteerBox";
 import { CompareAttempts, RunAttempts } from "./Attempts";
 import { Changes } from "./Changes";
 import { OpeningSummaryBadge, PullSummaries } from "./PullSummaries";
@@ -38,7 +38,7 @@ import { ErrorAlert, Facts, IssueLink, PageHeader, PrLink, SectionTitle, StatusB
 import { statusLabel } from "../../components/status";
 import { sayServed } from "../../said";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
-import { statusOf, useNeededTasks } from "./shownStatus";
+import { statusOf, taskEnded, useNeededTasks } from "./shownStatus";
 import { NoSuchRecord } from "../../components/NoSuchRecord";
 import { errorText, ReadFailed } from "../../components/ReadFailed";
 import { ConfirmButton } from "../../components/ConfirmButton";
@@ -271,7 +271,7 @@ export function TaskPage() {
   const shown = statusOf(status === task.status ? task : { ...task, status, shown: undefined }, needed);
   // Only a running task has a run under way; an ended one's output is the record of its runs.
   const running = status === "running";
-  const ended = ["closed", "failed", "canceled"].includes(status);
+  const ended = taskEnded(status);
   // Whether a person may stop it is the server's (moves.served); a task the Task Manager has asked about offers
   // its cancel among its moves, in its panel.
   const cancellable = offers(task, "cancel") && !task.standing?.recommended;
@@ -390,12 +390,12 @@ export function TaskPage() {
           </div>
         )}
       </Paper>
-      {status === "running" && !runInProgress(events) && newestStep && (
+      {status === "running" && !steerable(events) && newestStep && (
         <Paper withBorder p="sm" mb="md" data-testid="between-runs">
           <Text size="sm">The task is at this step: {newestStep.title}</Text>
         </Paper>
       )}
-      {status === "running" && <SteerBox taskId={task.id} events={events} between={!runInProgress(events)} />}
+      {status === "running" && <SteerBox taskId={task.id} events={events} />}
       {/* Several attempts at once is a choice made before a task's first run, not one it can take with a pull request open. */}
       {["queued", "blocked"].includes(status) && !task.pr_url && (
         <RunAttempts taskId={task.id} attempts={task.attempts ?? 1} />
@@ -443,6 +443,7 @@ export function TaskPage() {
         <TaskPath
           waits={{ title: statusLabel(shown), detail: sayServed(task.held?.said ?? task.starts), parked: task.standing?.over ? "" : sayServed(task.standing?.said) }}
           standing={task.standing}
+          status={status}
           events={events}
           checks={checks}
           usd={spent}

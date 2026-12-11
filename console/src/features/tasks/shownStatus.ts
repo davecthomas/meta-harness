@@ -1,6 +1,20 @@
 import { useMemo } from "react";
-import type { Task } from "../../api";
+import type { Task, TaskStanding } from "../../api";
 import { useNeedsYou } from "../overview/needsYou";
+
+// The statuses of a task that is over, as the server counts them (shown.py OVER): nothing moves it on by itself.
+const ENDED = ["closed", "failed", "canceled"];
+
+// Whether a task with this status has ended. The one copy of that list in the console.
+export function taskEnded(status: string): boolean {
+  return ENDED.includes(status);
+}
+
+// Whether a task is still going. Its standing says so once the Task Manager has looked at it, whatever the status
+// says. Before that first pass the server serves no standing, and a task whose status has not ended is going.
+export function taskLive(standing: TaskStanding | null | undefined, status?: string): boolean {
+  return standing ? !standing.over : !!status && !taskEnded(status);
+}
 
 // The status a task shows, on every page: the one the Task API serves as `shown` (src/meta_harness/shown.py), which
 // already knows its review, its hold, an outside system and its goal's pause. A page adds one thing, from the one
