@@ -4,6 +4,7 @@ import { Anchor, Group, Text } from "@mantine/core";
 import { IconArrowBackUp } from "@tabler/icons-react";
 import { api, issueUrl, trackerTitle, type Diagnosis, type Task } from "../../api";
 import { ApiError } from "../../client";
+import { errorText } from "../../components/ReadFailed";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { ActionButton } from "../../components/ActionButton";
 import type { Run } from "../../action";
@@ -55,7 +56,7 @@ async function retryEach(run: Run, plan: { id: string; limit: number }[], onChan
     }
   } catch (err) {
     // The error itself goes on, so its next step is said as for any failed send (action.ts).
-    if (retried && err instanceof ApiError) err.detail = `Muxxy retried ${retried} of ${plan.length} tasks, then stopped: ${err.detail}`;
+    if (retried && err instanceof ApiError) err.detail = `Muxxy retried ${retried} of ${plan.length} tasks, then stopped: ${errorText(err)}`;
     throw err;
   } finally {
     onChanged?.();
