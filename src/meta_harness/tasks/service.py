@@ -899,7 +899,7 @@ def create_app(
     def clear(task_id: str, who: Caller = Depends(caller)) -> dict:
         """Take a ready or review_unresolved task off the list: closed when its pull request merged, as the
         merge's recorded event shows, else canceled. The pull request on GitHub is left as it is. Only a merge of
-        the pull request it holds now counts: a reopened task's earlier one merged too (pulls.merges_of)."""
+        the pull request it holds now counts: a reopened task's earlier one merged too (pulls.of_pull_request)."""
         with app.state.pool.connection() as conn:
             task = visible(store.get(conn, task_id), who)
         if task["status"] not in CLEARABLE:
@@ -909,7 +909,7 @@ def create_app(
         number = (task.get("pr_url") or "").rstrip("/").rsplit("/", 1)[-1] or "?"
         try:
             recorded = events.read(0, 50, task_id=task_id, event_type="pull_request_merged")["events"]
-            merged = bool(pulls.merges_of(recorded, task.get("pr_url") or ""))
+            merged = bool(pulls.of_pull_request(recorded, task.get("pr_url") or ""))
         except Exception:  # noqa: BLE001 - an unreadable record clears as canceled, which the reason says
             merged = False
         if merged:

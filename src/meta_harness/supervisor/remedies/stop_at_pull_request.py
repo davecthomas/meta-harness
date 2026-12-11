@@ -8,8 +8,6 @@ and is counted as for any cancel, and the workflow ends the task as pulls.end_of
 the pull request is recorded as the goal sweep records it.
 """
 
-import asyncio
-
 from meta_harness.planner import sweep
 from meta_harness.supervisor.remedies import Context, Outcome, Remedy
 
@@ -22,8 +20,7 @@ class StopAtPullRequest(Remedy):
         if not await sup.workflows.end_at_pull_request(task["id"], pull.state, task["pr_url"]):
             # Its workflow ended as this pass ran: the next pass finds no run, and decides from there.
             return None
-        sweep._emit_end(ctx.goal, task, pull, sup.events)
-        await asyncio.to_thread(sweep._save_end, task["id"], pull.state)
+        await sweep.record_pull_request_end(ctx.goal, task, pull, sup.events)
         sup.forget_reads(task["id"])
         return Outcome(
             "started",
