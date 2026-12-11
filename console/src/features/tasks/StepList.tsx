@@ -40,23 +40,24 @@ function tries(path: Step[]): Try[] {
 
 // The step the task is at, as the task's standing serves it, and who owns it. The path marks no step and predicts
 // none: the supervisor names the step and its owner (moves.step_of). A task still going that has no standing yet
-// (status: the task's, taskLive) is at its newest step now, and nobody is named. A task that is over says its
-// newest step as a past event, in the past tense.
-export function summary(path: Step[], standing?: TaskStanding | null, status?: string): string {
+// (ended: whether the Task API says it has ended, taskLive) is at its newest step now, and nobody is named. A task
+// that is over says its newest step as a past event, in the past tense.
+export function summary(path: Step[], standing?: TaskStanding | null, ended?: boolean): string {
   const last = path.at(-1);
   if (!last) return "Nothing has happened yet.";
   const owner = ownerName(stepOwner({ standing }));
   if (standing?.step && !standing.over) return owner ? `${standing.step.name}: ${owner}` : standing.step.name;
   const { title, detail } = last;
-  if (taskLive(standing, status)) return `Now: ${title}`;
+  if (taskLive(standing, ended)) return `Now: ${title}`;
   return `${title}${detail ? `: ${detail}` : ""}.`;
 }
 
 // A task's steps as one list, oldest first, and under them the step the task is at, while it is still going
 // (taskLive): the one its standing names, with its owner, or before its first standing its newest step.
 // Earlier tries are closed. A step that came again says why. A step opens to show its times, its notes and its run.
-// status: the task's status. pick: the step a link named, open from the start, in a try that shows.
-export function StepList(props: { standing?: TaskStanding | null; status?: string; path: Step[]; events: MhEvent[]; now: number; pick?: string | null; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void }) {
+// ended: whether the Task API says the task has ended. pick: the step a link named, open from the start, in a try
+// that shows.
+export function StepList(props: { standing?: TaskStanding | null; ended?: boolean; path: Step[]; events: MhEvent[]; now: number; pick?: string | null; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void }) {
   const all = tries(props.path);
   const [open, setOpen] = useState<string | null>(props.pick ?? null);
   const [shown, setShown] = useState<Set<number>>(() => new Set(all.flatMap((t, n) => (t.items.some((i) => i.step.key === props.pick) ? [n] : []))));
@@ -100,9 +101,9 @@ export function StepList(props: { standing?: TaskStanding | null; status?: strin
           </li>
         );
       })}
-      {taskLive(props.standing, props.status) && (
+      {taskLive(props.standing, props.ended) && (
         <li data-testid="standing-step" data-owner={stepOwner({ standing: props.standing })}>
-          <Text size="sm" fw={600}><Text span ff="monospace" data-testid="step-number">{`${standingLabel}. `}</Text>{summary(props.path, props.standing, props.status)}</Text>
+          <Text size="sm" fw={600}><Text span ff="monospace" data-testid="step-number">{`${standingLabel}. `}</Text>{summary(props.path, props.standing, props.ended)}</Text>
         </li>
       )}
     </Stack>

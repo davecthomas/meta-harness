@@ -115,7 +115,7 @@ test("a running task with two attempts, one finished, still offers the Steer box
 });
 
 test("a running task the Task Manager has not looked at yet reads as going on its timeline", async () => {
-  open({ ...BASE, status: "running", status_reason: "", standing: null }, [of("t:run-1")(1, "run_prompt", { kind: "task", run_id: "t:run-1", prompt: "x" })]);
+  open({ ...BASE, status: "running", status_reason: "", standing: null, ended: false }, [of("t:run-1")(1, "run_prompt", { kind: "task", run_id: "t:run-1", prompt: "x" })]);
   const totals = await screen.findByTestId("path-totals");
   expect(totals.textContent).toContain("from start to now");
 });

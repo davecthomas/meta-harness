@@ -36,10 +36,10 @@ const RETRIED = (): MhEvent[] => [
   ev("pull_request_checks", { state: "pending", failed: [] }, 1),
 ];
 
-function show(events: MhEvent[], standing?: TaskStanding | null, status?: string) {
+function show(events: MhEvent[], standing?: TaskStanding | null, ended?: boolean) {
   render(
     <MantineProvider theme={theme}>
-      <TaskPath events={events} standing={standing} status={status} onOpenRun={() => undefined} onOpenReviews={() => undefined} />
+      <TaskPath events={events} standing={standing} ended={ended} onOpenRun={() => undefined} onOpenReviews={() => undefined} />
     </MantineProvider>,
   );
 }
@@ -103,7 +103,7 @@ test("a step opens to show its times and words, and the chosen view is kept", ()
 // In its first minute a task has no standing: the Task Manager has not looked at it yet.
 test("a running task with no standing yet shows its newest step as its current step, under its steps", () => {
   const events = RETRIED();
-  show(events, null, "running");
+  show(events, null, false);
   const list = screen.getByTestId("step-list");
   const line = within(list).getByTestId("standing-step").textContent ?? "";
   expect(line).toMatch(/^2\.\d+\. /);
@@ -113,7 +113,7 @@ test("a running task with no standing yet shows its newest step as its current s
 });
 
 test("a closed task with no standing shows no current step, and says its outcome in the past tense", () => {
-  show([...RETRIED(), ev("task_status_changed", { from: "running", to: "closed", reason: "merged" }, 5)], null, "closed");
+  show([...RETRIED(), ev("task_status_changed", { from: "running", to: "closed", reason: "merged" }, 5)], null, true);
   expect(within(screen.getByTestId("step-list")).queryByTestId("standing-step")).toBeNull();
   expect(screen.getByTestId("path-summary").textContent).toBe("Closed: merged.");
 });
@@ -125,11 +125,11 @@ test("the summary is the standing's step, and an ended task says its outcome in 
   expect(summary(path, { ...STANDING, over: true })).toBe("Closed: merged.");
   expect(summary([])).toBe("Nothing has happened yet.");
   expect(summary(steps(RETRIED()), STANDING)).toBe("Running: The workflow");
-  // With no standing, a task whose status has not ended is at its newest step now.
+  // With no standing, a task the Task API says has not ended is at its newest step now.
   const going = steps(RETRIED());
-  expect(summary(going, null, "running")).toBe(`Now: ${going.at(-1)!.title}`);
-  expect(summary(path, null, "closed")).toBe("Closed: merged.");
-  expect(summary(path, { ...STANDING, over: true }, "running")).toBe("Closed: merged.");
+  expect(summary(going, null, false)).toBe(`Now: ${going.at(-1)!.title}`);
+  expect(summary(path, null, true)).toBe("Closed: merged.");
+  expect(summary(path, { ...STANDING, over: true }, false)).toBe("Closed: merged.");
 });
 
 const numbersIn = (list: HTMLElement): string[] => within(list).getAllByTestId("step-number").map((e) => (e.textContent ?? "").trim());

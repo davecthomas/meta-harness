@@ -38,7 +38,7 @@ import { ErrorAlert, Facts, IssueLink, PageHeader, PrLink, SectionTitle, StatusB
 import { statusLabel } from "../../components/status";
 import { sayServed } from "../../said";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
-import { statusOf, taskEnded, useNeededTasks } from "./shownStatus";
+import { statusOf, useNeededTasks } from "./shownStatus";
 import { NoSuchRecord } from "../../components/NoSuchRecord";
 import { errorText, ReadFailed } from "../../components/ReadFailed";
 import { ConfirmButton } from "../../components/ConfirmButton";
@@ -271,7 +271,8 @@ export function TaskPage() {
   const shown = statusOf(status === task.status ? task : { ...task, status, shown: undefined }, needed);
   // Only a running task has a run under way; an ended one's output is the record of its runs.
   const running = status === "running";
-  const ended = taskEnded(status);
+  // Whether it has ended is the Task API's to say (tasks/store.py), never the page's from the raw status.
+  const ended = !!task.ended;
   // Whether a person may stop it is the server's (moves.served); a task the Task Manager has asked about offers
   // its cancel among its moves, in its panel.
   const cancellable = offers(task, "cancel") && !task.standing?.recommended;
@@ -375,7 +376,7 @@ export function TaskPage() {
                 {task.cancel_requested && status === "running" && " (cancel requested)"}
               </Text>
             )],
-            ...taskTimeFacts(task.created_at, events, !!task.ended),
+            ...taskTimeFacts(task, events),
             ["Repo", <Code>{task.repo}</Code>],
             // A planner task works for its goal, not an issue: its ref is Muxxy's own, so it shows none.
             ...(planner ? [] : [["Issue", <IssueLink issueRef={task.external_ref} />] as [string, React.ReactNode]]),
@@ -443,7 +444,7 @@ export function TaskPage() {
         <TaskPath
           waits={{ title: statusLabel(shown), detail: sayServed(task.held?.said ?? task.starts), parked: task.standing?.over ? "" : sayServed(task.standing?.said) }}
           standing={task.standing}
-          status={status}
+          ended={task.ended}
           events={events}
           checks={checks}
           usd={spent}

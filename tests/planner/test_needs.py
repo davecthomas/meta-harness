@@ -118,9 +118,6 @@ RAW_FIELD_RULES_ALLOWED = {
     + "which list shows a served task: the status filter its query sends, so the store moves a row as the service lists it",
     "features/tasks/TaskFailure.tsx": DISPLAY
     + "red for a failed task and orange for an unresolved one, and how a run ended; drawn only for a task nothing holds",
-    "features/tasks/shownStatus.ts": DISPLAY
-    + "taskEnded, the one copy of a task's ended statuses: whether its time counts to now, and when it completed. "
-    "Who has the task is its served standing",
     "features/tasks/TaskManagerPanel.tsx": DISPLAY
     + "the Task Manager's opening words by the served standing.owner; the buttons are the served moves",
     "features/tasks/TaskPage.tsx": DISPLAY

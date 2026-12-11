@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { TaskStanding } from "../../api";
-import { statusOf, taskEnded, taskLive } from "./shownStatus";
+import { statusOf, taskLive } from "./shownStatus";
 
 // The label itself is the server's (src/meta_harness/shown.py, tests/test_shown.py): a page draws it.
 test("a task shows the status the server serves, whatever its own fields say", () => {
@@ -22,20 +22,16 @@ test("a task the list of needs asks about shows Needs you, unless it is over or 
   expect(statusOf({ id: "t-1", status: "closed", shown: "closed", standing: over }, needed)).toBe("closed");
 });
 
-test("a task has ended once it is closed, failed or canceled", () => {
-  for (const status of ["closed", "failed", "canceled"]) expect(taskEnded(status), status).toBe(true);
-  for (const status of ["queued", "blocked", "running", "ready", "review_unresolved"]) expect(taskEnded(status), status).toBe(false);
-});
-
-test("a task goes on while its standing says so, and before its first standing while its status has not ended", () => {
+test("a task goes on while its standing says so, and before its first standing while the Task API says it has not ended", () => {
   const open = { owner: "workflow", over: false } as TaskStanding;
   const over = { owner: "workflow", over: true } as TaskStanding;
-  // The Task Manager has not looked at it yet: the status decides.
-  expect(taskLive(null, "running")).toBe(true);
-  expect(taskLive(undefined, "queued")).toBe(true);
-  expect(taskLive(null, "closed")).toBe(false);
+  // The Task Manager has not looked at it yet: the Task API's ended decides.
+  expect(taskLive(null, false)).toBe(true);
+  expect(taskLive(undefined, false)).toBe(true);
+  expect(taskLive(null, true)).toBe(false);
+  // A read that does not say is not taken as going.
   expect(taskLive(null)).toBe(false);
-  // Once a standing exists it decides, whatever the status says.
-  expect(taskLive(open, "closed")).toBe(true);
-  expect(taskLive(over, "running")).toBe(false);
+  // Once a standing exists it decides.
+  expect(taskLive(open, true)).toBe(true);
+  expect(taskLive(over, false)).toBe(false);
 });
