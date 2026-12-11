@@ -155,6 +155,65 @@ def test_an_answer_with_no_listed_repo_asks_the_owner_and_the_model_is_not_asked
     assert plan_pass.first_run_missing(saved)
 
 
+def _picks(model) -> int:
+    """How many times the model was asked for a goal's repos: the writing pass over its reasons is another call."""
+    return sum("--- repos the owner can push to" in prompt for _, _, prompt in model.calls)
+
+
+def _labelless(goal: dict, tracker=None, number: int | None = None) -> str | None:
+    """The goal with no label, holding one issue in REPO picked by ref when a number is given."""
+    ref = tracker.add(REPO, number) if tracker is not None and number is not None else None
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.goal SET label = NULL WHERE id = %s", (goal["id"],))
+        if ref:
+            store.add_refs(conn, goal["id"], [(ref, REPO)])
+    return ref
+
+
+def test_a_goal_keeps_its_picked_issues_through_its_repo_pick(world, model, offered):  # noqa: F811
+    client, _, tracker, tasks = world
+    goal = _made(client, tasks)
+    ref = _labelless(goal, tracker, 7_000_000 + abs(hash(goal["id"])) % 10**6)
+    model.answer = [{"name": OTHER, "reason": "It holds the library."}]
+
+    _passes(client, 2)
+
+    saved = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
+    assert saved["repos"] == [REPO, OTHER], "the repo of its picked issue first, then the model's"
+    assert saved["repo_reasons"][REPO] == repo_pick.HOLDS_PICKED
+    with db.connect(autocommit=True) as conn:
+        assert [link["ref"] for link in store.links(conn, goal["id"])] == [ref]
+    assert _picks(model) == 1, "a saved pick is not made again"
+    assert [t["repo"] for t in _planning_tasks(tasks, goal)] == [REPO]
+
+
+def test_a_pick_the_store_refuses_asks_the_owner_and_the_model_is_not_asked_again(world, model, offered):  # noqa: F811
+    client, _, _, tasks = world
+    goal = _made(client, tasks)
+    # No label and no picked issue: the store refuses every set of repos for it.
+    _labelless(goal)
+    model.answer = [{"name": OTHER, "reason": "It holds the library."}]
+
+    _passes(client, 3)
+
+    saved = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
+    assert saved["repos"] == [] and saved["repo_reasons"] == {}
+    assert _picks(model) == 1 and _planning_tasks(tasks, goal) == []
+    assert [n["action"] for n in actions.for_goal(saved, [], [])] == ["no_repo_found"]
+
+
+def test_a_sysadmin_goal_gets_no_repo_pick(world, model, offered):  # noqa: F811
+    client, _, _, tasks = world
+    goal = _made(client, tasks)
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.goal SET audience = 'sysadmin' WHERE id = %s", (goal["id"],))
+    model.answer = [{"name": OTHER, "reason": "It holds the library."}]
+
+    _passes(client, 2)
+
+    assert model.calls == [] and _planning_tasks(tasks, goal) == []
+
+
 def _issue(ref: str, title: str = "The console shows a stale count", body: str = "Fix the count.") -> Issue:
     return Issue(ref=ref, repo="", number=1, title=title, body=body, labels=[], state="open")
 

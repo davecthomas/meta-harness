@@ -86,3 +86,22 @@ def test_no_repos_is_refused_over_issues_a_spec_issue_or_an_operator_key(console
     assert console.post("/v1/goals", json=with_ref, headers=ana).status_code == 422
     assert console.post("/v1/goals", json=_body(), headers=OPERATOR).json()["detail"] == REFUSAL
     assert world.calls == []
+
+
+def test_every_free_check_runs_before_the_paid_pick(console, world):  # noqa: F811
+    ana = _as(_user("ana"))
+    world.answer = [{"name": MINE, "reason": "It holds the exports."}]
+    before = _count()
+    unnamed = console.post("/v1/goals", json=_body(modality="fix", spec={"text": "Export to CSV."}), headers=ana)
+    assert unnamed.status_code == 422 and "needs a name" in unnamed.json()["detail"]
+    over_budget = console.post("/v1/goals", json=_body(max_usd=1_000_000), headers=ana)
+    assert over_budget.status_code == 422 and "the most one goal may spend" in over_budget.json()["detail"]
+    unknown = console.post("/v1/goals", json=_body(modality="nope"), headers=ana)
+    assert unknown.status_code == 422
+    assert world.calls == [] and _count() == before
+
+
+def test_a_planned_goal_with_a_label_needs_repos(console, world):  # noqa: F811
+    refused = console.post("/v1/goals", json=_body(label="exports"), headers=_as(_user("ana")))
+    assert refused.status_code == 422 and refused.json()["detail"] == REFUSAL
+    assert world.calls == []

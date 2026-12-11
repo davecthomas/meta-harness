@@ -8,8 +8,10 @@ the goal needs, and gives each with a reason. `plan_one` (service.py) saves them
 
 The repos offered are those `reach.offered` lists for the goal's owner with write access, most recently pushed
 first, at most `max_repos`. The model's names are checked against that list, so a repo it made up is dropped.
-Its reasons go through the writing pass as the plan's summary does. An answer with no listed repo is
-`{}`, so the goal's owner is asked to choose (actions.py `no_repo_found`) and the model is not asked again.
+Its reasons go through the writing pass as the plan's summary does. A saved goal also keeps the repos its picked
+issues are in, first, whatever the model names: the store lets go of a picked issue outside the goal's repos. An
+answer with no repo is `{}`, so the goal's owner is asked to choose (actions.py `no_repo_found`) and the model is
+not asked again.
 
 An issue a label watch takes in from a tracker that holds no repos (Jira) needs one repo. `place` asks the same
 model which of the repos offered the issue's work is done in. Beside the repos it gets the goal's own repos, weighed first, and where the owner's
@@ -64,6 +66,8 @@ PLACE_SCHEMA = {
 }
 # How much of an issue's text the model is given: where its work is done shows early.
 MOST_TEXT = 6000
+# Why a goal keeps a repo the model did not name: the person picked issues there.
+HOLDS_PICKED = "The goal's picked issues are in this repo."
 
 
 @cache
@@ -114,7 +118,12 @@ async def _offered(goal: dict[str, Any], most: int) -> list[dict[str, Any]]:
 
 
 async def pick(goal: dict[str, Any], spec_text: str | None = None, request: work.Work | None = None) -> dict[str, str]:
-    """The repos the goal needs, each with a reason: {name: reason}. Empty when the model found none listed.
+    """The repos the goal needs, each with a reason: {name: reason}. Empty when the model found none listed and
+    the goal holds no picked issue.
+
+    A saved goal keeps the repos its picked issues are in, first, with the model's reason when it named one too.
+    Saving repos without them would let those issues go (store.update), and a goal with no label could not be
+    saved at all, so the pick would run again at every pass.
 
     A goal not saved yet has no id: it gives its title, statement and owner, and `spec_text` for the
     specification it will save, and `request` is the work the model call is made under (default: the goal's).
@@ -123,9 +132,11 @@ async def pick(goal: dict[str, Any], spec_text: str | None = None, request: work
         planning.PlanError: The repos cannot be listed or the model call failed.
     """
     config = settings()
+    held = await asyncio.to_thread(_picked_repos, goal["id"]) if goal.get("id") else []
+    kept = dict.fromkeys(held, HOLDS_PICKED)
     repos = await _offered(goal, int(config["max_repos"]))
     if not repos:
-        return {}
+        return kept
     spec = spec_text.strip() if spec_text is not None else await _spec_text(goal)
     named = f"goal {goal['id']}" if goal.get("id") else "the new goal"
     shown = [
@@ -163,9 +174,23 @@ async def pick(goal: dict[str, Any], spec_text: str | None = None, request: work
         if name in listed and name not in chosen:
             chosen[name] = str(item.get("reason") or "").strip()
     if not chosen:
-        return {}
+        return kept
     plain = await outbound.plain(list(chosen.values()))
-    return {name: str(made).strip() or reason for (name, reason), made in zip(chosen.items(), plain, strict=True)}
+    spelled = {name.lower(): name for name in kept}
+    for (name, reason), made in zip(chosen.items(), plain, strict=True):
+        kept[spelled.get(name.lower(), name)] = str(made).strip() or reason
+    return kept
+
+
+def _picked_repos(goal_id: str) -> list[str]:
+    """The repos the goal's picked issues are in, the oldest issue's first, each once whatever its case."""
+    with db.session(autocommit=True) as conn:
+        links = store.links(conn, goal_id)
+    found: dict[str, str] = {}
+    for link in links:
+        if link.get("picked") and link.get("repo"):
+            found.setdefault(str(link["repo"]).lower(), str(link["repo"]))
+    return list(found.values())
 
 
 def project_prefix(ref: str) -> str:
