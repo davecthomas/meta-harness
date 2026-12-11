@@ -17,12 +17,23 @@ def test_a_run_is_in_progress_from_its_prompt_until_its_attempt_finishes():
     assert steering.run_in_progress([*done, _event("run_prompt", "r2", 3)])
 
 
+def _unread() -> list[dict]:
+    raise AssertionError("a message that needs no run read the run events")
+
+
 def test_a_steer_with_no_run_is_refused_with_what_the_task_waits_for():
     task = {"status": "running", "said": {"text": "It waits for the checks."}}
     with pytest.raises(inbound.Refused, match="waits for the checks"):
-        steering.refuse_without_run(task, "next_turn", [])
+        steering.refuse_without_run(task, "next_turn", lambda: [])
 
 
 def test_other_messages_and_a_run_in_progress_pass():
-    steering.refuse_without_run({}, "pause", [])
-    steering.refuse_without_run({"status": "running"}, "next_turn", [_event("run_prompt", "r1", 1)])
+    steering.refuse_without_run({}, "pause", _unread)
+    steering.refuse_without_run({"status": "running"}, "next_turn", lambda: [_event("run_prompt", "r1", 1)])
+
+
+def test_only_a_steer_to_a_running_task_reads_the_run_events():
+    """Pause, resume and choose act on the task, so they reach it while the event service is down."""
+    for when in ("pause", "resume", "choose"):
+        steering.refuse_without_run({"status": "running"}, when, _unread)
+    steering.refuse_without_run({"status": "queued"}, "next_turn", _unread)
