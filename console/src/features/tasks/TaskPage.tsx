@@ -43,16 +43,12 @@ import { NoSuchRecord } from "../../components/NoSuchRecord";
 import { errorText, ReadFailed } from "../../components/ReadFailed";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { Refreshing } from "../../components/Refreshing";
-import { fresh, readNow, useData } from "../../data";
+import { fresh, useData } from "../../data";
 
 const FIRST = 400;
 
 // The Task Manager or the planner has the task: its card says what there is to say, with no failure box.
 const ownedByManager = (task: Task) => task.standing?.owner === "supervisor" || task.standing?.owner === "planner";
-
-// A control's send puts the task it answers into the store, which this page shows (action.ts), so a control that
-// hands the answer back needs nothing done with it.
-const inStore = () => undefined;
 
 const TABS = ["timeline", "terminal", "changes", "checks", "reviews", "attempts", "spend"] as const;
 export type Tab = (typeof TABS)[number];
@@ -343,8 +339,8 @@ export function TaskPage() {
             </Group>
           </Stack>
       <ErrorAlert error={error} />
-      <ReviewBanner task={{ ...task, status }} events={events} onChanged={inStore} />
-      <OperatorReview task={{ ...task, status }} rounds={rounds ?? []} onChanged={inStore} />
+      <ReviewBanner task={{ ...task, status }} events={events} />
+      <OperatorReview task={{ ...task, status }} rounds={rounds ?? []} />
       <BudgetHold task={{ ...task, status }} />
       <WorkflowApproval task={{ ...task, status }} />
       <WaitingToStart task={{ ...task, status }} />
@@ -402,7 +398,7 @@ export function TaskPage() {
       {status === "running" && <SteerBox taskId={task.id} events={events} between={!runInProgress(events)} />}
       {/* Several attempts at once is a choice made before a task's first run, not one it can take with a pull request open. */}
       {["queued", "blocked"].includes(status) && !task.pr_url && (
-        <RunAttempts taskId={task.id} attempts={task.attempts ?? 1} onSet={inStore} />
+        <RunAttempts taskId={task.id} attempts={task.attempts ?? 1} />
       )}
       <Plan events={events} running={status === "running"} />
       {/* What a goal's planning run drafts, sized and reworded by the planner once it ends. */}
@@ -430,13 +426,12 @@ export function TaskPage() {
           <Reviews
             task={{ ...task, status }}
             rounds={rounds}
-            onAnswered={() => void readNow(api.reviews(task.id))}
           />
         ) : <Center h={120}><Loader /></Center>
       ) : tab === "checks" && task.pr_url ? (
         <Checks checks={checks} error={checksError} system={system} />
       ) : tab === "spend" ? (
-        <SpendReport taskId={task.id} status={status} />
+        <SpendReport taskId={task.id} />
       ) : tab === "attempts" ? (
         <CompareAttempts taskId={task.id} />
       ) : tab === "changes" && task.pr_url ? (

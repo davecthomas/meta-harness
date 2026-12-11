@@ -166,6 +166,24 @@ REGISTRY: list[EventType] = [
             ["attempt", "candidate", "decision", "detail", "spent_usd"],
         ),
     ),
+    # The same, with `paused`: a run its goal's pause stopped after its turn, whose work waits for the resume.
+    EventType(
+        "attempt_finished",
+        2,
+        _object(
+            {
+                "attempt": {"type": "integer"},
+                "tier": {"type": ["string", "null"]},
+                "candidate": {"type": "string"},
+                "decision": {"type": "string", "enum": ["finished", "next_candidate", "final", "paused"]},
+                "detail": {"type": "string"},
+                "spent_usd": {"type": "string"},
+                "status": {"type": ["string", "null"]},
+                "end_reason": {"type": ["string", "null"]},
+            },
+            ["attempt", "candidate", "decision", "detail", "spent_usd"],
+        ),
+    ),
     # The filled-in prompt a run was given, recorded on the task before the run starts.
     EventType(
         "run_prompt",

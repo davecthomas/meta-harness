@@ -13,6 +13,8 @@ then what only a person decides.
 
 from typing import TYPE_CHECKING
 
+from meta_harness.supervisor import failures
+
 if TYPE_CHECKING:
     from meta_harness.supervisor.rules import Facts
 
@@ -134,10 +136,13 @@ def ranked(situation: str, facts: "Facts") -> tuple[str, ...]:
         return ("open_pull_request",)
     if situation == "goal_not_active" or (situation == "failed" and facts.failure == "transient"):
         return ("open_goal",)
-    if situation in ("failed_long_ago", "failed_retries_used", "failed_restarts_used") or (
-        situation == "failed" and facts.failure != "transient"
-    ):
+    if situation in ("failed_long_ago", "failed_retries_used", "failed_restarts_used"):
+        # The system let the task down and is back: a new run can pass now.
         return ("retry", "cancel")
+    if situation == "failed":
+        # The task's own work stopped it: the move that lifts its cause comes first, and Retry follows it.
+        first = (facts.lift,) if facts.lift in MOVES and facts.lift != failures.RUN else ()
+        return (*first, "retry", "cancel")
     return ()
 
 
@@ -146,10 +151,19 @@ def ranked(situation: str, facts: "Facts") -> tuple[str, ...]:
 TAKEN_AT_YOLO = ("retry_stronger", "retry", "resolve_and_merge")
 
 
+def holds(facts: "Facts") -> bool:
+    """Whether the task's cause still holds, so a new run would stop the same way: Muxxy waits for a system that is
+    still down, or only a person's step lifts it (failures.Read.lift). A move Muxxy takes itself lifts it too."""
+    if facts.lift == failures.WAIT:
+        return bool(facts.outside)
+    return facts.lift not in (failures.RUN, *TAKEN_AT_YOLO)
+
+
 def taken_at_yolo(situation: str, facts: "Facts") -> str | None:
     """The first move offered for this stop that Muxxy may take itself at YOLO: a retry, a run again or a resolve
-    and merge. It is named only while the move has tries left and its spend fits the goal's budget."""
-    if not facts.fits_budget:
+    and merge. It is named only while the move has tries left and its spend fits the goal's budget, and never while
+    the task's cause holds: a new run would stop the same way."""
+    if not facts.fits_budget or holds(facts):
         return None
     tries = {
         "retry_stronger": facts.fix_again_left,
@@ -290,8 +304,8 @@ def _served(standing: dict | None, task: dict, autonomy: str | None = None) -> d
     # back only while someone holds it, which is read from the task below.
     offered = [move for move in offered if (move != "cancel" or status in CANCELABLE) and move != "release_review"]
     # Only a move the supervisor ranked for a person is recommended: the ones always open to a person are not. A
-    # task that failed on its own work, asked of a person or set aside, has none: no move it is offered addresses
-    # what stopped it (its sentence says what does, said.py STOPS), so none is marked as the one to press.
+    # task that failed on its own work, asked of a person or set aside, has none: its sentence says the step that
+    # lets it go on (said.py STOPS), so none is marked as the one to press.
     recommended = offered[0] if asked and offered and situation not in ("failed", "set_aside") else None
     if status == "canceled" and situation == "canceled" and task.get("task_type") != "plan":
         offered.append("retry")

@@ -392,8 +392,11 @@ export function steps(events: MhEvent[]): Step[] {
           earlier = null;
         }
         const finished = p.decision === "finished";
-        if (step.tone === "plain") step.tone = finished ? "ok" : "bad";
-        if (!finished) step.detail = moneyText(String(written)) + (p.decision === "next_candidate" ? ". The next model takes over" : "");
+        // A run its goal's pause stopped after its turn did not fail: the next run goes on from its work.
+        const paused = p.decision === "paused";
+        if (step.tone === "plain" && !paused) step.tone = finished ? "ok" : "bad";
+        if (paused) step.detail = "Its goal paused, so it stopped after its turn. The next run goes on from its work";
+        else if (!finished) step.detail = moneyText(String(written)) + (p.decision === "next_candidate" ? ". The next model takes over" : "");
         break;
       }
       case "attempt_chosen": {

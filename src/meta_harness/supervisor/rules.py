@@ -26,7 +26,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from meta_harness import outside
-from meta_harness.supervisor import moves
+from meta_harness.supervisor import failures, moves
 
 OWNERS = ("workflow", "scheduler", "planner", "supervisor", "operator", "outside")
 # The one situation of a task that waits on an outside system: which system is the decision's `system`.
@@ -257,6 +257,9 @@ class Facts:
     retry_at: str = ""
     # What stopped a failed task, as its diagnosis names it (supervisor/explain.py); empty when nothing did.
     diagnosis: str = ""
+    # For a failed or unresolved task: what lifts its cause (failures.Read.lift). The moves a person is offered
+    # follow it (moves.ranked), so Retry comes first only when a new run can pass now.
+    lift: str = failures.RUN
     # For a blocked task: where the issues it waits on stand, and which of them is in the way.
     dependency: str = "open"
     blocker: str = ""
@@ -341,7 +344,6 @@ def retry_coming(
     for a retry that did not happen within STARTS_WITHIN. Before the wait has passed, and for any other task,
     nothing is coming and the page shows its buttons as it did.
     """
-    from meta_harness.supervisor import failures
     from meta_harness.tasks.store import MAX_DRIVES, MAX_RESTART_RETRIES
 
     none: dict[str, Any] = {"coming": False, "says": "", "until": None, "reason": ""}

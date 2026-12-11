@@ -1,11 +1,11 @@
-import { errorText } from "../../components/ReadFailed";
 import { useEffect, useMemo, useState } from "react";
 import { Badge, Button, Group, NavLink, Paper, ScrollArea, SegmentedControl, Stack, Text, Textarea } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { api, type PullDiff } from "../../api";
 import { ErrorAlert } from "../../components/ui";
-import { notMoved } from "../../client";
-import { notMovedSend } from "../../action";
+import { ActionButton } from "../../components/ActionButton";
+import type { Run } from "../../action";
+import { useData } from "../../data";
 
 // One line of a file's patch, with its line numbers on the old and new side.
 export interface PatchLine {
@@ -43,17 +43,14 @@ function Num({ n }: { n: number | null }) {
 // The files a task's pull request changes, a side-by-side or unified diff of the one picked, and comments on
 // the lines picked: a click picks a line, a shift-click a range. [ and ] move between files.
 export function Changes({ taskId }: { taskId: string }) {
-  const [diff, setDiff] = useState<PullDiff | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // Read again when the task changes, as a push to its pull request does. A failed read keeps the diff shown.
+  const read = useData(api.pullDiff(taskId));
+  const diff: PullDiff | null = read.data;
+  const error = read.error;
   const [at, setAt] = useState(0);
   const [split, setSplit] = useState(false);
   const [range, setRange] = useState<[number, number] | null>(null);
   const [comment, setComment] = useState("");
-  const [posting, setPosting] = useState(false);
-
-  useEffect(() => {
-    notMoved(api.pullDiff(taskId)).then(setDiff, (err) => setError(errorText(err)));
-  }, [taskId]);
 
   const files = diff?.files ?? [];
   const file = files[at];
@@ -79,19 +76,13 @@ export function Changes({ taskId }: { taskId: string }) {
     setRange((r) => (extend && r ? [Math.min(r[0], n), Math.max(r[1], n)] : [n, n]));
   }
 
-  async function post() {
+  // Busy from the press until the comment is posted, with a failure beside the button (action.ts).
+  async function post(run: Run) {
     if (!range || !file) return;
-    setPosting(true);
-    try {
-      await notMovedSend(api.commentOnLines(taskId, { path: file.path, line: range[1], start_line: range[0] < range[1] ? range[0] : null, body: comment }));
-      notifications.show({ color: "teal", title: "Comment posted", message: `${file.path}:${range[0]}${range[1] > range[0] ? `-${range[1]}` : ""}` });
-      setRange(null);
-      setComment("");
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setPosting(false);
-    }
+    await run(api.commentOnLines(taskId, { path: file.path, line: range[1], start_line: range[0] < range[1] ? range[0] : null, body: comment }));
+    notifications.show({ color: "teal", title: "Comment posted", message: `${file.path}:${range[0]}${range[1] > range[0] ? `-${range[1]}` : ""}` });
+    setRange(null);
+    setComment("");
   }
 
   if (error && !diff) return <ErrorAlert error={error} />;
@@ -174,7 +165,7 @@ export function Changes({ taskId }: { taskId: string }) {
                 <Textarea aria-label="Comment" autosize minRows={2} value={comment} onChange={(e) => setComment(e.currentTarget.value)} />
                 <Group justify="flex-end">
                   <Button size="xs" variant="default" onClick={() => setRange(null)}>Cancel</Button>
-                  <Button size="xs" disabled={!comment.trim()} loading={posting} onClick={() => void post()}>Post comment</Button>
+                  <ActionButton size="xs" disabled={!comment.trim()} doing="Posting…" run={post}>Post comment</ActionButton>
                 </Group>
               </Stack>
             </Paper>

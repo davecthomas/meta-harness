@@ -27,8 +27,9 @@ ACTIONS = ("approve_plan", "accept_fix", "merge", "review", "open_task", "raise_
 # A watching goal's budget is per month: its owner raises it or stops watching (the month's first check lifts it).
 WATCH_BUDGET = "raise_or_stop_watching"
 # The actions a task's or an issue's own state decides, whatever the model wrote: a review no fix settled is
-# settled on the spot (merge as is, try another fix), a failed task is retried, and an issue held for its size
-# is split or run as one, and a plan that cannot be approved is planned again, never offered for approval.
+# settled on the spot (merge as is, try another fix), a failed task gets what lifts its cause (after_failure), an
+# issue held for its size is split or run as one, and a plan that cannot be approved is planned again, never
+# offered for approval.
 STATE_ACTIONS = (
     "settle_review",
     "retry",
@@ -210,7 +211,10 @@ def actionable(
         elif task and pr and status == "ready":
             action = "merge"
         elif task and status == "failed":
-            action = "retry"
+            # From what lifts its cause, never from its status alone: a cause Muxxy waits out asks nothing.
+            action = after_failure(task)
+            if not action:
+                continue
         elif not task and link and failures.system_of(link):
             # It waits on a system outside Muxxy, which no answer of a person's lifts.
             continue
@@ -880,13 +884,16 @@ def for_bases(bases: list[dict]) -> list[dict]:
 # here: tests/supervisor fails one that is not.
 # Read from the Task Manager's one owner table (supervisor/goals.py COUNTS_AS), so the two never disagree.
 ASKED_OF = {owner: counts == "yours" for owner, counts in COUNTS_AS.items()}
+# The Task Manager's situations of a failed task that stopped on its own work (rules._failed), and none for one it
+# has not looked at yet: its need says what stopped it and the step that lets it go on (said.py STOPS).
+STOPPED_OWN = ("", "failed", "set_aside")
 
 
 def waits_on_operator(task: dict, auto_merge: bool = False) -> bool:
     """Whether the task is the operator's to move. The Task Manager looks at every open task and records who
     has it (`standing`): its word decides, so a failed task it is about to retry, or one of a goal that is
     not running, is not the operator's whatever its status says. Only a task it has not looked at yet is
-    judged by its status."""
+    judged by its status and its cause: a failed task whose cause Muxxy waits out is the Task Manager's."""
     standing = task.get("standing")
     if standing:
         if moves.behind(standing, task):
@@ -896,7 +903,19 @@ def waits_on_operator(task: dict, auto_merge: bool = False) -> bool:
         return asked and standing.get("situation") != "goal_not_active"
     status = task.get("status")
     ready = status == "ready" and bool(task.get("pr_url")) and not auto_merge
-    return bool(task.get("waiting_on")) or status in ("failed", "review_unresolved") or ready
+    failed = status == "failed" and failures.of(task).lift != failures.WAIT
+    return bool(task.get("waiting_on")) or failed or status == "review_unresolved" or ready
+
+
+def after_failure(task: dict) -> str:
+    """The action a failed task's need offers, from what lifts its cause (failures.Read.lift). Retry only when a
+    new run can pass now. The task's page when a person's step comes first: its moves offer that step, and Retry
+    after it. Empty for a cause Muxxy still waits out, which asks nothing. Once what it waits for is back, the Task
+    Manager runs the task again, and asks a person to retry it only when its own tries are used."""
+    lift = failures.of(task).lift
+    if lift == failures.WAIT:
+        return "retry" if task.get("standing") and waits_on_operator(task) else ""
+    return "retry" if lift == failures.RUN else "open_task"
 
 
 def for_task(task: dict) -> list[dict]:
@@ -1322,8 +1341,21 @@ ASKS = {
 }
 
 
+# What a failed task's need asks when a person's step lifts its cause (failures.Read.lift), named for the step. A
+# step no button does, such as a setting to fix or a spend limit to raise, is asked as a fix before the retry.
+LIFT_ASKS = {
+    "edit_issue": ASKS["edit_issue"],
+    "add_model_key": "Add a model key",
+    "reconnect_github": "Reconnect GitHub",
+    "install_app": "Install the GitHub App",
+    failures.PERSON: "Fix it, then retry",
+}
+
+
 def asks(need: dict, goal: dict, task: dict | None) -> str:
     """The need in a word or three, named for what is asked, since "needs you" alone says nothing."""
+    if need["action"] == "open_task" and (task or {}).get("status") == "failed":
+        return LIFT_ASKS.get(failures.lift_of(task or {}), ASKS["open_task"])
     waiting = (task or {}).get("waiting_on")
     if need["action"] == "open_task" and waiting == "budget":
         request = (task or {}).get("budget_request") or {}
@@ -1482,6 +1514,11 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
     if action == "open_task" and waiting:
         return f"{name} waits on your answer."
     standing = (task or {}).get("standing") or {}
+    situation = str(standing.get("situation") or "")
+    if action == "open_task" and (task or {}).get("status") == "failed" and situation in STOPPED_OWN:
+        # What stopped it and the step that lets it go on, by its diagnosis: a person's step comes before a retry.
+        stopped, goes_on = plain_words.failure(task or {})
+        return f"{name} failed{' after opening ' + pr if pr else ''}. {stopped} {goes_on}"
     if action == "open_task" and (reason := _plain(standing.get("reason"))):
         ask_said = plain_words.say(str(standing.get("ask") or "")).text
         ask = f" {ask_said}" if ask_said else ""
