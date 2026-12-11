@@ -5,7 +5,6 @@ import { Button, Group, Modal, SegmentedControl, Stack, Text, Textarea } from "@
 import { IconListCheck } from "@tabler/icons-react";
 import { api, type Goal, type IssueLink } from "../../api";
 import { errorText } from "../../components/ReadFailed";
-import { reloadNeeds } from "../overview/needsYou";
 import { speaking } from "../speech/SpeakButton";
 import { useData } from "../../data";
 import { useAction } from "../../action";
@@ -46,7 +45,6 @@ export function ChangeGoal({ goalId, onAddIssues, onSaved }: { goalId: string; o
         setOpened(false);
         setText("");
         onSaved(saved);
-        void reloadNeeds();
       } catch (err) {
         setError(errorText(err));
       }

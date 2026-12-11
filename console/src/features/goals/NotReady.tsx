@@ -3,8 +3,6 @@ import { useState } from "react";
 import { Alert, Button, Checkbox, Group, List, Loader, Modal, Paper, Stack, Text } from "@mantine/core";
 import { api, type IssueProgress } from "../../api";
 import { errorText, ReadFailed } from "../../components/ReadFailed";
-import { reloadNeeds } from "../overview/needsYou";
-import { goalChanged } from "./goalSync";
 import { useData } from "../../data";
 import { useAction } from "../../action";
 
@@ -34,16 +32,15 @@ function ChooseDialog({ goalId, onClose, onDone }: { goalId: string; onClose: ()
 
   const save = () =>
     act(async (run) => {
-    try {
-      const answer = await run(api.chooseStatuses(goalId, included, issues!.map((i) => i.ref).filter((ref) => !included.includes(ref))));
-      void reloadNeeds();
-      goalChanged(goalId);
-      onDone();
-      if (answer.planned) onClose();
-      else setError("Your choice is saved. The goal has no issues left to plan, so it hasn't started. Add issues to it, then start it.");
-    } catch (err) {
-      setError(errorText(err));
-    }
+      try {
+        // The store reads the goal, its issues and the needs again before the button lets go.
+        const answer = await run(api.chooseStatuses(goalId, included, issues!.map((i) => i.ref).filter((ref) => !included.includes(ref))));
+        onDone();
+        if (answer.planned) onClose();
+        else setError("Your choice is saved. The goal has no issues left to plan, so it hasn't started. Add issues to it, then start it.");
+      } catch (err) {
+        setError(errorText(err));
+      }
     });
 
   const needs = [...new Set((issues ?? []).map((i) => i.awaits_status))].join(" or ");

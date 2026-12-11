@@ -1,10 +1,19 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { proseOnce } from "./proseOnce";
 import { theme } from "../../theme";
 import { NextSteps, type NextStepsRead } from "./NextSteps";
+import { changed, forget } from "../../data";
+import { useNeedsYou } from "../overview/needsYou";
+
+// The console's frame shows the one list of needs on every page (the Inbox), so the store reads it again
+// whenever a send changes it.
+function Frame() {
+  useNeedsYou();
+  return null;
+}
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -22,7 +31,7 @@ function show(answer: (url: string, n: number) => unknown, props: { ended: boole
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     asked.push({ url, method });
-    const body = method === "POST" ? { goal_id: "g-new", already: false } : answer(url, gets++);
+    const body = method === "POST" ? { goal_id: "g-new", already: false } : url === "/v1/needs" ? { needs: [], informs: [] } : /^\/v1\/(tasks|goals)\?/.test(url) ? { tasks: [], goals: [], total: 0 } : answer(url, gets++);
     const failed = body instanceof Error;
     return Promise.resolve(new Response(JSON.stringify(failed ? { detail: body.message } : body), { status: failed ? 503 : 200, headers: { "Content-Type": "application/json" } }));
   });
@@ -33,6 +42,7 @@ function show(answer: (url: string, n: number) => unknown, props: { ended: boole
           <Route path="/goals/g-1" element={<NextSteps goalId="g-1" {...props} />} />
           <Route path="/goals/g-new" element={<div>the new goal's page</div>} />
         </Routes>
+        <Frame />
       </MemoryRouter>
     </MantineProvider>,
   );
@@ -53,7 +63,10 @@ test("an ended goal shows its next steps by itself, each one click from a new go
   // What the one click does is said before it is pressed.
   expect(screen.getByTestId("next-steps-says").textContent).toContain("with a budget of $40.00. Muxxy plans it first, which costs money. No task runs until you approve the plan.");
 
-  fireEvent.click(within(first).getByRole("button", { name: "Start a goal from this" }));
+  const button = within(first).getByRole("button", { name: "Start a goal from this" });
+  fireEvent.click(button);
+  // Busy from the press, in the same frame.
+  expect(button.textContent).toBe("Starting…");
 
   expect(await screen.findByText("the new goal's page")).toBeTruthy();
   expect(asked).toContainEqual({ url: "/v1/goals/g-1/next-steps/abc123abc123/goal", method: "POST" });
@@ -62,21 +75,27 @@ test("an ended goal shows its next steps by itself, each one click from a new go
   expect(asked.slice(started + 1)).toContainEqual({ url: "/v1/needs", method: "GET" });
 });
 
-test("a running goal writes none until asked, then says it is working and shows them", async () => {
-  const asked = show((url, n) => (url.endsWith("write=false") ? read() : n < 2 ? read({ writing: true }) : read({ steps: [STEP], written_at: "2026-11-23T10:00:00Z" })), { ended: false });
+test("a running goal writes none until asked, then says it is working and shows them once they are written", async () => {
+  let written = false;
+  const asked = show((url) => (url.endsWith("write=false") ? read() : written ? read({ steps: [STEP], written_at: "2026-11-23T10:00:00Z" }) : read({ writing: true })), { ended: false });
 
   fireEvent.click(await screen.findByRole("button", { name: "Suggest next steps now" }));
 
-  expect(asked[0].url).toBe("/v1/goals/g-1/next-steps?write=false");
+  const steps = asked.filter((a) => a.url.startsWith("/v1/goals/g-1/next-steps"));
+  expect(steps[0].url).toBe("/v1/goals/g-1/next-steps?write=false");
   expect((await screen.findByTestId("next-steps-writing")).textContent).toContain("which takes a few seconds");
-  expect(asked[1].url).toBe("/v1/goals/g-1/next-steps");
-  await waitFor(() => expect(screen.getByTestId("next-step")).toBeTruthy(), { timeout: 5000 });
+  expect(asked.filter((a) => a.url.startsWith("/v1/goals/g-1/next-steps"))[1].url).toBe("/v1/goals/g-1/next-steps");
+  // The planner wrote them: the stream says the goal changed (next_steps_written), and the store reads them.
+  written = true;
+  await act(() => changed({ kinds: ["goal"], goal: "g-1" }));
+  await waitFor(() => expect(screen.getByTestId("next-step")).toBeTruthy());
 });
 
 test("an ended goal with nothing left to suggest says so, and one that cannot be read says what to do", async () => {
   show(() => read({ written_at: "2026-11-23T10:00:00Z" }), { ended: true });
   expect((await screen.findByTestId("next-steps-none")).textContent).toBe("I found nothing in this goal's records that calls for more work.");
-  document.body.innerHTML = "";
+  cleanup();
+  forget();
 
   show(() => new Error("there are no next steps to show yet: ask again in a minute"), { ended: true });
   expect((await screen.findByRole("alert")).textContent).toContain("ask again in a minute");
@@ -104,7 +123,7 @@ test("a follow-on goal is offered when next steps are turned off", async () => {
 
 test("a goal that is still running offers no follow-on goal", async () => {
   const asked = show(() => read({ enabled: false }), { ended: false });
-  await waitFor(() => expect(asked.length).toBe(1));
+  await waitFor(() => expect(asked.filter((a) => a.url.startsWith("/v1/goals/g-1/next-steps")).length).toBe(1));
   expect(screen.queryByRole("link", { name: "Add follow-on goal" })).toBeNull();
 });
 
@@ -115,4 +134,19 @@ test("under a goal that approves its own plan, a goal started here is said to ap
   const says = screen.getByTestId("next-steps-says").textContent ?? "";
   expect(says).toContain("At YOLO it approves the plan itself and starts the tasks.");
   expect(says).not.toContain("until you approve");
+});
+
+test("a goal that cannot be started from a step says why beside the button, which is given back", async () => {
+  show(() => read({ steps: [STEP], written_at: "2026-11-23T10:00:00Z" }), { ended: true });
+  const button = await screen.findByRole("button", { name: "Start a goal from this" });
+  const answered = globalThis.fetch;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+    init?.method === "POST"
+      ? Promise.resolve(new Response(JSON.stringify({ detail: "The goal's budget is spent. Raise it, then start this step." }), { status: 409, headers: { "Content-Type": "application/json" } }))
+      : answered(url, init),
+  );
+  fireEvent.click(button);
+  expect(button.textContent).toBe("Starting…");
+  expect((await screen.findByTestId("action-failed")).textContent).toContain("The goal's budget is spent. Raise it, then start this step.");
+  expect(screen.getByRole("button", { name: "Start a goal from this" }).hasAttribute("disabled")).toBe(false);
 });
