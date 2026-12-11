@@ -1181,6 +1181,32 @@ def test_a_task_with_a_pull_request_is_started_over_and_one_without_is_told_to_r
     assert refused.status_code == 409 and "retry it instead" in refused.json()["detail"]
 
 
+def test_a_start_over_whose_run_never_opened_its_new_pull_request_is_started_over_again(api):
+    """The task keeps the old pull request only until its run records the new one. A retry or a recovery before then
+    starts it over again: going on at the old pull request would undo the person's Start over."""
+    old = "https://github.com/o/r/pull/12"
+    task = _ended(api, "review_unresolved")
+    api.post(f"/v1/tasks/{task['id']}/restart", headers=_as(CALLER_KEY))
+    api.post(f"/v1/tasks/{task['id']}/status", json={"status": "running"}, headers=_as(SERVICE_KEY))
+
+    recovered = api.post(
+        f"/v1/tasks/{task['id']}/recover", json={"why": "it has no RunTask workflow"}, headers=_as(SERVICE_KEY)
+    ).json()
+    assert (recovered["status"], recovered["resume"], recovered["pr_url"]) == ("queued", "restart", old)
+
+    api.post(f"/v1/tasks/{task['id']}/status", json={"status": "running"}, headers=_as(SERVICE_KEY))
+    api.post(f"/v1/tasks/{task['id']}/status", json={"status": "failed"}, headers=_as(SERVICE_KEY))
+    retried = api.post(f"/v1/tasks/{task['id']}/retry", headers=_as(CALLER_KEY)).json()
+    assert (retried["status"], retried["resume"], retried["pr_url"]) == ("queued", "restart", old)
+
+    # Once its run records the new pull request, the start over is done, and a retry goes on at the new one.
+    api.post(f"/v1/tasks/{task['id']}/status", json={"status": "running"}, headers=_as(SERVICE_KEY))
+    new = "https://github.com/o/r/pull/13"
+    api.post(f"/v1/tasks/{task['id']}/status", json={"status": "failed", "pr_url": new}, headers=_as(SERVICE_KEY))
+    again = api.post(f"/v1/tasks/{task['id']}/retry", headers=_as(CALLER_KEY)).json()
+    assert (again["resume"], again["pr_url"]) == ("review", new)
+
+
 def test_a_message_for_a_run_that_ended_is_dropped_and_never_reaches_a_later_run(api, events):
     """A task's workflow keeps its id when the task is retried, so a "stop" written for a run that then ended
     would be handed to the next run of the same task."""
@@ -1509,6 +1535,7 @@ def _reopen_body(ref: str) -> dict:
 def test_reopening_a_closed_task_queues_it_with_its_ref_and_keeps_its_history(api, events):
     task = _ended(api, "ready")
     events.emit("run_finished", {"turns": 3, "usage": {}}, task_id=task["id"], run_id=f"{task['id']}:run-1")
+    events.emit("pull_request_opened", {"pr_url": "https://github.com/o/r/pull/12"}, task_id=task["id"])
     api.post(f"/v1/tasks/{task['id']}/status", json={"status": "closed"}, headers=_as(SERVICE_KEY))
 
     reopened = api.post(
@@ -1519,10 +1546,55 @@ def test_reopening_a_closed_task_queues_it_with_its_ref_and_keeps_its_history(ap
     body = reopened.json()
     assert (body["id"], body["external_ref"], body["status"]) == (task["id"], task["external_ref"], "queued")
     assert (body["title"], body["resume"]) == ("Opened again", None)
-    assert body["pr_url"] == "https://github.com/o/r/pull/12", "its earlier pull request stays in its history"
-    assert any(k == "run_finished" and t == task["id"] for k, _, t in _events_of(events)), "its earlier run stays"
+    # The merged pull request was the earlier work's: the new work has none until its run opens one.
+    assert (body["pr_url"], body["head_sha"]) == (None, None)
+    kept = _events_of(events)
+    assert any(k == "pull_request_opened" and t == task["id"] for k, _, t in kept), "its earlier pull request stays"
+    assert any(k == "run_finished" and t == task["id"] for k, _, t in kept), "its earlier run stays"
     changed = [p for kind, p, *_ in events.events if kind == "task_status_changed"]
     assert any(p["from"] == "closed" and p["to"] == "queued" for p in changed)
+
+
+def _reopened(api) -> dict:
+    """A task whose pull request merged, reopened because its issue was opened again, and its new run started."""
+    task = _ended(api, "ready")
+    api.post(f"/v1/tasks/{task['id']}/status", json={"status": "closed"}, headers=_as(SERVICE_KEY))
+    api.post(f"/v1/tasks/{task['id']}/reopen", json=_reopen_body(task["external_ref"]), headers=_as(SERVICE_KEY))
+    api.post(f"/v1/tasks/{task['id']}/status", json={"status": "running"}, headers=_as(SERVICE_KEY))
+    return task
+
+
+def test_a_reopened_task_whose_first_run_fails_gets_a_new_first_run_on_retry(api):
+    """Before, the task kept its merged pull request, so a retry resumed at it, found it merged and closed the task:
+    the reopened issue's work never ran."""
+    task = _reopened(api)
+    api.post(
+        f"/v1/tasks/{task['id']}/status",
+        json={"status": "failed", "reason": "the agent's change did not pass its checks"},
+        headers=_as(SERVICE_KEY),
+    )
+
+    retried = api.post(f"/v1/tasks/{task['id']}/retry", headers=_as(CALLER_KEY)).json()
+
+    assert (retried["status"], retried["resume"], retried["pr_url"]) == ("queued", None, None)
+    assert api.post(f"/v1/tasks/{task['id']}/restart", headers=_as(CALLER_KEY)).status_code == 409
+
+
+def test_clearing_a_reopened_task_reads_the_merge_of_its_own_pull_request_not_the_one_before(api, events):
+    task = _reopened(api)
+    events.emit("pull_request_merged", {"pr_url": "https://github.com/o/r/pull/12"}, task_id=task["id"])
+    api.post(
+        f"/v1/tasks/{task['id']}/status",
+        json={"status": "ready", "pr_url": "https://github.com/o/r/pull/13"},
+        headers=_as(SERVICE_KEY),
+    )
+
+    cleared = api.post(f"/v1/tasks/{task['id']}/clear", headers=_as(CALLER_KEY)).json()
+
+    assert (cleared["status"], cleared["status_reason"]) == (
+        "canceled",
+        "cleared by ops with pull request #13 not merged",
+    )
 
 
 def _events_of(events) -> list:

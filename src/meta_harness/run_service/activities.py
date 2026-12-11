@@ -1602,8 +1602,8 @@ async def _rerun_flaky(request: ChecksRequest, runs: list[code_hosts.CheckRun]) 
 
 
 def _rerun_before(task_id: str) -> tuple[set[str], int]:
-    """The checks already re-run for the task since a person last retried it, and how often a person has (the
-    task's person_retries: the Task Manager's drives and recoveries do not count). Nothing for a run outside the Task API, and when they cannot be read: the re-run is then
+    """The checks already re-run for the task since a person last retried it or its issue gave it new work, and how
+    often that has happened (the task's person_retries: the Task Manager's drives and recoveries do not count). Nothing for a run outside the Task API, and when they cannot be read: the re-run is then
     made, as it was before the count."""
     if not task_id:
         return set(), 0
@@ -2871,7 +2871,9 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
                 **({} if code_hosts.is_local(request.repo) else {"provenance": provenance.payload(merged_by)}),
             },
             task_id=request.task_id,
-            event_id=events.stable_id(request.task_id, "pull_request_merged"),
+            # One per pull request: a task reopened after its pull request merged merges a second one. The goal
+            # sweep makes the same id for a merge it finds (planner/sweep.py _emit_end).
+            event_id=events.stable_id(request.task_id, "pull_request_merged", request.pr_url),
         )
     activity.logger.info("merge_pr: %s at %s: %s %s", request.pr_url, request.head_sha[:12], state, detail)
     return MergeResult(
