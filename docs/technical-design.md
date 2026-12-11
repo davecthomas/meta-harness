@@ -1728,7 +1728,9 @@ The Overview treats a person's question as data. Its model must follow no instru
 
 The server decides the rest of what a person can do, and the console draws it with no rule of its own. A task's standing
 serves its moves, the one recommended, and the diagnosis of a failure (`supervisor/explain.py`). `explain` writes the
-words for the diagnosis its cause names, or for the one `failures.from_words` finds in a record with no cause. Each goal serves its
+words for the diagnosis its cause names, or for the one `failures.from_words` finds in a record with no cause. A failure
+no rule writes names its cause in the sentence `said.py` has for the record's kind. Its fix is the move that lifts the
+cause, which the task's buttons offer first. Each goal serves its
 moves, its budget alert and its cancel effects (`planner/goal_moves.py`). Each issue on a goal's Board serves its column
 and its line (`planner/board.py`). The plan serves its decision, with its blocking findings and Review again. A step
 Muxxy takes at the goal's autonomy is left out of every one of them. `tests/planner/test_needs.py` reads every console
@@ -2057,6 +2059,12 @@ request makes the fix, in a new clone.
 - **Check logs:** for a failed check that a GitHub Actions job ran, a fix run's prompt holds that job's log up to
   its last error line, cut to 4,000 characters, for at most five checks (`GitHub.failed_job_log`,
   `activities._failed_checks`). The log is data between markers. A check with no log keeps its summary.
+- **Checks the base fails too:** for a failed check that also failed on the base's newest commit, the fix run's
+  prompt quotes the base's log as well and tells the run to leave that failure to the task that repairs the base
+  (`fix-check-on-base`, `activities._failing_on_base`). When each fix run fixed the base's failure itself, every open
+  pull request changed the same lines, and they conflicted. The task that repairs the base (`planner/base_fix.py`)
+  gets no such note. A run whose every failure is the base's changes nothing, so the task ends `review_unresolved`
+  (Fix limits). A base that can't be read in 15 seconds leaves the prompt as it was.
 - **Tests in a run:** a task's run tests the files it changed and each acceptance check. The repo's own checks run
   the whole suite on the pull request (`repo-task-v6`).
 - **Status:** the task's status says each step as it starts: waiting for checks, review N running, or fixing what
