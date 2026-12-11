@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useSyncExternalStore } from "react";
+import { useEffect, useId, useMemo, useRef, useSyncExternalStore } from "react";
 import { ApiError, run, type About, type Change, type Read, type Row, type RowKind, type SendAbout } from "./client";
 import { errorText } from "./components/ReadFailed";
 
@@ -288,11 +288,13 @@ export function readNow<T>(described: Read<T>): Promise<void> {
 }
 
 // Reads now and gives the answer: for a send built from the newest state, such as a whole document saved with
-// one field changed. A read that fails rejects with why, so no send is built on an old copy.
+// one field changed, or a read the person asked for with a press. A read that fails rejects with why, so no send
+// is built on an old copy: a service's refusal as the ApiError it answered, so the page says its words.
 export async function fresh<T>(described: Read<T>): Promise<T> {
   const found = entry(described);
   await read(found, true);
-  if (found.shown.error !== null) throw new Error(found.shown.error);
+  const { error, status } = found.shown;
+  if (error !== null) throw status !== undefined ? new ApiError(status, error) : new Error(error);
   return found.shown.data as T;
 }
 
@@ -420,6 +422,44 @@ export function useData<T>(described: Read<T> | null): Data<T> {
     };
   }, [found, id, every]);
   return useSyncExternalStore(found ? subscribe(found) : idle, () => (found ? found.shown : NOT_ASKED)) as Data<T>;
+}
+
+// What each of several described reads holds, in their order: for a part that shows a number of reads it learns
+// as it goes, such as one for each of a goal's repos or one for each page of a long list. Each is held, shared
+// and read again as useData holds one.
+export function useDataEach<T>(described: readonly Read<T>[]): Data<T>[] {
+  const id = useId();
+  const now = described.map(entry);
+  // The same entries as the last render keep their subscription: a new one only when the reads change.
+  const held = useRef(now);
+  if (now.length !== held.current.length || now.some((found, i) => found !== held.current[i])) held.current = now;
+  const founds = held.current;
+  useEffect(() => {
+    for (const found of founds) {
+      found.paces.set(id, found.read.about.every?.ms ?? 0);
+      retime(found);
+    }
+    return () => {
+      for (const found of founds) {
+        found.paces.delete(id);
+        retime(found);
+      }
+    };
+  }, [founds, id]);
+  // When the reads change, React leaves the old ones before it watches the new: each is left a moment later, so a
+  // read in both lists keeps its watcher and is not read again as if first shown.
+  const watch = useMemo(() => (tell: () => void) => {
+    const offs = founds.map((found) => subscribe(found)(tell));
+    return () => queueMicrotask(() => offs.forEach((off) => off()));
+  }, [founds]);
+  // The same array while nothing changed, as useSyncExternalStore asks.
+  const last = useRef<Data<unknown>[]>([]);
+  const snapshot = () => {
+    const shown = founds.map((found) => found.shown);
+    if (shown.length !== last.current.length || shown.some((data, i) => data !== last.current[i])) last.current = shown;
+    return last.current;
+  };
+  return useSyncExternalStore(watch, snapshot) as Data<T>[];
 }
 
 // Runs `reread` every `every` milliseconds while `going`, and when the tab comes back into view: for a page

@@ -4,7 +4,7 @@ import { IconChevronDown, IconChevronRight } from "@tabler/icons-react";
 import { api } from "../../api";
 import { errorText } from "../../components/ReadFailed";
 import { ChoiceField } from "../trackers/GoalTrackerFields";
-import { notMoved } from "../../client";
+import { fresh, useData } from "../../data";
 
 // The most a specification holds, as the planner accepts it (planner/specs.py).
 export const SPEC_MAX_CHARS = 200_000;
@@ -31,9 +31,6 @@ type From = "repo" | "issue" | "upload";
 // repo holds more files than it offers, the path is typed.
 function RepoFile({ repos, onLoaded }: { repos: string[]; onLoaded: (spec: GoalSpec) => void }) {
   const [repo, setRepo] = useState(repos[0] ?? "");
-  const [files, setFiles] = useState<string[] | null>(null);
-  const [complete, setComplete] = useState(true);
-  const [listError, setListError] = useState<string | null>(null);
   const [typed, setTyped] = useState("");
   const [reading, setReading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -44,31 +41,21 @@ function RepoFile({ repos, onLoaded }: { repos: string[]; onLoaded: (spec: GoalS
     setRepo((now) => (repos.includes(now) ? now : repos[0] ?? ""));
   }, [names]);
 
-  useEffect(() => {
-    setFiles(null);
-    setListError(null);
-    setError(null);
-    if (!repo) return;
-    let stale = false;
-    notMoved(api.specFiles(repo)).then(
-      (found) => {
-        if (stale) return;
-        setFiles(found.files.map((f) => f.path));
-        setComplete(found.complete);
-      },
-      (err) => !stale && setListError(errorText(err)),
-    );
-    return () => {
-      stale = true;
-    };
-  }, [repo]);
+  // The repo's documents, read when a repo is chosen. A failed read says why, and the path is typed instead.
+  const listed = useData(repo ? api.specFiles(repo) : null);
+  const files = listed.data?.files.map((f) => f.path) ?? null;
+  const complete = listed.data?.complete ?? true;
+  const listError = files ? null : listed.error;
+
+  // A file that could not be read is the old repo's.
+  useEffect(() => setError(null), [repo]);
 
   async function read(path: string) {
     if (!path.trim()) return;
     setError(null);
     setReading(path);
     try {
-      const found = await notMoved(api.specFileText(repo, path.trim()));
+      const found = await fresh(api.specFileText(repo, path.trim()));
       onLoaded({ name: found.path, text: found.text });
     } catch (err) {
       setError(errorText(err));
