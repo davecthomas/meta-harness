@@ -59,7 +59,7 @@ import { AUTONOMY, AutonomyPicker, approvesItself, mergesItself, type Autonomy }
 import { sayEach } from "./sayEach";
 import { DescriptionIssues, useDescriptionKeys, type TakenKeys } from "./DescriptionKeys";
 import { keysInText, withoutKeys } from "./findIssues";
-import { fresh, useData, useDataEach } from "../../data";
+import { fresh, useData, useDataEach, useFirst } from "../../data";
 import { useLatestAction } from "./useLatestAction";
 import { useSent } from "./useSent";
 
@@ -129,17 +129,6 @@ function Panel(props: { n: number; question: string; answer: string; open: boole
       {props.open && <Stack gap="md" mt="md">{props.children}</Stack>}
     </Paper>
   );
-}
-
-// Hands a read's first answer to seed, once for each key: the field it starts is the person's after that,
-// whatever a later read of the same thing says.
-function useFirst<T>(data: T | null, seed: (data: T) => void, key = "") {
-  const seeded = useRef<string | null>(null);
-  useEffect(() => {
-    if (data === null || seeded.current === key) return;
-    seeded.current = key;
-    seed(data);
-  }, [data, key]);
 }
 
 export function NewGoal() {
