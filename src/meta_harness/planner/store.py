@@ -62,6 +62,9 @@ MERGES_ITSELF = ("full", "yolo")
 # max_goal_usd and a hard cap, and its repo, the one the deployment runs from (docs/technical-design.md). Its
 # level, and so its merging, changes as any goal's does.
 SYSADMIN_SET = frozenset({"max_usd", "budget_mode", "budget_overage_percent", "repos"})
+# What holds an issue that has no repo of its own to work in (failures.HOLDS). Its link keeps the goal's first repo
+# as a stand-in, which is no place to run it: only `place_link` lifts the hold, with a real repo.
+NO_REPO = "no_repo"
 # picked: an operator picked the issue for the goal by ref; false for one its label's sweep took in.
 LINK_COLUMNS = (
     "ref, goal_id, repo, task_id, state, depends_on, refused_reason, picked, first_seen_at, last_seen_at, title, "
@@ -705,17 +708,21 @@ def reopen_link(conn: psycopg.Connection, goal_id: str, ref: str) -> bool:
     its task, so a plan decides on it again and the task service makes its closed task over once the plan keeps
     it (sweep.new_task). Returns False, changing nothing, unless the goal holds the issue as closed.
 
+    A hold for its repo (NO_REPO) stays: a reopen gives the issue no repo, and its link's repo is a stand-in that
+    only `place_link` replaces. Any other hold goes, since the plan decides on the issue again.
+
     Its follow-ups are looked at again when it next closes, for the pull requests merged from now on: those of the
     pull request that closed it were looked at already (follow_ups.py). A link whose follow-ups were not looked at
     yet keeps its time, so they still are."""
     with conn.transaction():
         done = conn.execute(
             "UPDATE planner.issue_link SET state = 'open', task_id = NULL, planned_at = NULL, plan_depends_on = '{}', "
-            "refused_reason = NULL, held_reason = NULL, held_kind = NULL, held_system = NULL, held_fix_at = NULL, "
+            "refused_reason = NULL, held_reason = CASE WHEN held_kind = %s THEN held_reason END, "
+            "held_kind = CASE WHEN held_kind = %s THEN held_kind END, held_system = NULL, held_fix_at = NULL, "
             "follow_ups_since = CASE WHEN follow_ups_ref IS NULL THEN follow_ups_since ELSE now() END, "
             "follow_ups_ref = NULL, "
             "last_seen_at = now() WHERE ref = %s AND goal_id = %s AND state = 'closed' AND NOT dropped",
-            (ref, goal_id),
+            (NO_REPO, NO_REPO, ref, goal_id),
         )
         return done.rowcount > 0
 
@@ -798,15 +805,16 @@ def set_link_repo_reason(conn: psycopg.Connection, ref: str, reason: str | None)
 
 
 def place_link(conn: psycopg.Connection, goal_id: str, ref: str, repo: str, reason: str | None) -> bool:
-    """Give an issue the goal holds for its repo (held `no_repo`) the repo its work is done in, with why the
-    planner chose it when it did, and let it go on. Returns False, changing nothing, unless the goal holds the
-    issue open, with no task, for its repo."""
+    """Give an issue the goal holds for its repo (NO_REPO) the repo its work is done in, with why the planner
+    chose it when it did, and let it go on. The one way that hold lifts: the label watch calls it with a repo the
+    owner can push to, and the sweep with the goal's repo the issue's text names. Returns False, changing nothing,
+    unless the goal holds the issue open, with no task, for its repo."""
     with conn.transaction():
         done = conn.execute(
             "UPDATE planner.issue_link SET repo = %s, repo_reason = %s, held_reason = NULL, held_kind = NULL, "
             "held_system = NULL WHERE ref = %s AND goal_id = %s AND state = 'open' AND task_id IS NULL "
-            "AND NOT dropped AND held_kind = 'no_repo' AND split_into IS NULL",
-            (repo, reason, ref, goal_id),
+            "AND NOT dropped AND held_kind = %s AND split_into IS NULL",
+            (repo, reason, ref, goal_id, NO_REPO),
         )
         return done.rowcount > 0
 

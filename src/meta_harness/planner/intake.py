@@ -101,6 +101,10 @@ def refs(conn: psycopg.Connection, goal: dict[str, Any], most: int) -> list[str]
         # An issue a plan left for a person was decided on: its step stands until a person does it.
         if link.get("held_kind") == person_steps.HOLD:
             continue
+        # An issue held for its repo has a stand-in repo on its link, which a run would work in: it is planned once
+        # its text names its repo and the hold lifts (store.place_link).
+        if link.get("held_kind") == store.NO_REPO:
+            continue
         if since is not None and datetime.fromisoformat(link["first_seen_at"]) > since:
             continue
         if store.plan_covers(conn, goal["id"], link["ref"]):

@@ -230,9 +230,16 @@ def configured_site() -> Site:
 
 def repo_for(repos: tuple[str, ...], body: str, labels: list[str]) -> str:
     """Which of the goal's repos the issue's work is done in: the one repo of a goal that has one; else the one
-    its `Repo:` line or `repo:` label names, by owner/name or by name alone. "" when it names none of them."""
+    its text names (`repo_named`). "" when it names none of them."""
     if len(repos) == 1:
         return goal_repos.item_repo(repos)
+    return repo_named(repos, body, labels)
+
+
+def repo_named(repos: Sequence[str], body: str, labels: list[str]) -> str:
+    """Which of the goal's repos the issue's own text names: its `Repo:` line or `repo:` label, by owner/name or by
+    name alone. "" when it names none of them. Unlike `repo_for`, a goal with one repo gives no default: only this
+    lifts a hold for the issue's repo (sweep._take_in_one)."""
     named = REPO_LINE.findall(body or "") + [m[1] for label in labels if (m := REPO_LABEL.match(label))]
     for name in named:
         found = [r for r in repos if name.lower() in (r.lower(), r.lower().split("/")[-1])]
