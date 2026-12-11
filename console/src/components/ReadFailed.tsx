@@ -20,5 +20,8 @@ export const errorText = (err: unknown): string => (err instanceof ApiError ? er
 // What an error that is no API answer says of itself, for a page to show under Details beside the fixed sentence.
 export const errorMore = (err: unknown): string => (err instanceof ApiError ? "" : err instanceof Error ? err.message : String(err ?? ""));
 
+// A reason with no final period, for a sentence that goes on after it.
+export const openText = (text: string): string => text.replace(/\.$/, "").replace(/\. Try again$/, "");
+
 // The error's text with no final period, for a sentence that goes on after it.
-export const errorOpen = (err: unknown): string => errorText(err).replace(/\.$/, "").replace(/\. Try again$/, "");
+export const errorOpen = (err: unknown): string => openText(errorText(err));

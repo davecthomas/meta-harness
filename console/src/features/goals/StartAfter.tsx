@@ -3,41 +3,24 @@
 import { useEffect, useMemo, useState } from "react";
 import { MultiSelect, TextInput } from "@mantine/core";
 import { api, goalTitle, type Goal } from "../../api";
-import { errorOpen } from "../../components/ReadFailed";
+import { openText } from "../../components/ReadFailed";
 import { OPEN_STATUSES, PAGE, offeredFirst } from "./goalsToWaitFor";
-import { notMoved } from "../../client";
-
-// Every goal that has not ended, read page by page until the total is reached, so an older open goal shows.
-async function openGoals(): Promise<Goal[]> {
-  const found: Goal[] = [];
-  for (;;) {
-    const page = await notMoved(api.goals(OPEN_STATUSES, found.length, PAGE));
-    found.push(...page.items);
-    if (!page.items.length || found.length >= page.total) return found;
-  }
-}
+import { shown, useDataEach } from "../../data";
 
 // Start after: the open goals the new goal waits for, picked from the list. The goals in the new goal's repos
 // come first. When the list cannot be read, the field says why and still takes a goal's id typed in.
 export function StartAfter({ repos, value, onChange, onNames }: { repos: string[]; value: string[]; onChange: (ids: string[]) => void; onNames: (names: Record<string, string>) => void }) {
-  const [goals, setGoals] = useState<Goal[] | null>(null);
-  const [why, setWhy] = useState<string | null>(null);
+  // Every goal that has not ended, page by page up to the total the first page gives, so an older open goal shows.
+  const total = shown(api.goals(OPEN_STATUSES, 0, PAGE))?.total ?? 0;
+  const pages = useDataEach(Array.from({ length: Math.max(1, Math.ceil(total / PAGE)) }, (_, i) => api.goals(OPEN_STATUSES, i * PAGE, PAGE)));
+  const goals: Goal[] | null = useMemo(() => (pages.every((page) => page.data) ? pages.flatMap((page) => page.data!.items) : null), [pages]);
+  const failed = pages.find((page) => page.error !== null)?.error ?? null;
+  const why = goals || failed === null ? null : openText(failed);
   const [typed, setTyped] = useState(value.join(", "));
   useEffect(() => {
-    let stale = false;
-    openGoals().then(
-      (found) => {
-        if (stale) return;
-        setGoals(found);
-        onNames(Object.fromEntries(found.map((g) => [g.id, goalTitle(g)])));
-      },
-      (err) => !stale && setWhy(errorOpen(err)),
-    );
-    return () => {
-      stale = true;
-    };
+    if (goals) onNames(Object.fromEntries(goals.map((g) => [g.id, goalTitle(g)])));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [goals]);
   const data = useMemo(() => {
     const { near, other } = offeredFirst(goals ?? [], repos);
     const item = (g: Goal) => ({ value: g.id, label: `${goalTitle(g)} (${g.id})` });

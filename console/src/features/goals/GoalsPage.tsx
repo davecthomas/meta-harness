@@ -7,14 +7,15 @@ import { Anchor, Badge, Button, Checkbox, Group, Progress, SegmentedControl, Sel
 import { IconPlus } from "@tabler/icons-react";
 import { goalTitle, api, type Goal } from "../../api";
 import { goalBadge } from "../../components/Outside";
-import { useInfinite } from "../../hooks";
+import { useReadPages } from "../../readPages";
+import { Refreshing } from "../../components/Refreshing";
+import { PAGE } from "./goalsToWaitFor";
 import { useRowKeys } from "../../components/CommandPalette";
 import { issueSourceLabel } from "./issueSource";
 import { budgetColor, budgetOf } from "./budget";
 import { budgetLine, costOf, money, sortGoals, totals, usedPercent, type SortKey } from "./goalCost";
 import { RowCards } from "../../components/RowCards";
 import { DataTable, Empty, ErrorAlert, PageHeader, StatusBadge, TitleLink, when, NameCell, usePageTitle } from "../../components/ui";
-import { notMoved } from "../../client";
 
 const FILTERS: Record<string, { label: string; statuses: string[] }> = {
   open: { label: "Open", statuses: ["planning", "active", "paused", "stalled", "budget_exhausted"] },
@@ -65,7 +66,8 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
   const [params, setParams] = useSearchParams();
   const asked = params.get("show");
   const show = FILTERS[asked ?? "open"] ? (asked ?? "open") : "open";
-  const goals = useInfinite((offset, limit) => notMoved(api.goals(FILTERS[show].statuses, offset, limit)), 50, `goals:${show}`);
+  // Read through the store: a goal that changes shows in place, and one that leaves the filter leaves the list.
+  const goals = useReadPages((offset, limit) => api.goals(FILTERS[show].statuses, offset, limit), 50, `goals:${show}`, PAGE);
   // With nothing open, the page opens on the goals that were met, so it shows something useful.
   useEffect(() => {
     if (!asked && goals.total === 0) setParams({ show: "met" }, { replace: true });
@@ -121,7 +123,8 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
             ]}
             allowDeselect={false}
           />
-          {pickable && goals.total !== null && <DeleteCanceled ids={ids} titles={Object.fromEntries(shown.map((g) => [g.id, goalTitle(g)]))} onChanged={() => { setChecked([]); goals.reload(); }} />}
+          {pickable && goals.total !== null && <DeleteCanceled ids={ids} titles={Object.fromEntries(shown.map((g) => [g.id, goalTitle(g)]))} onChanged={() => setChecked([])} />}
+          <Refreshing on={goals.refreshing} />
           {goals.total !== null && !system && <Text size="sm" c="dimmed">{shown.length} of {goals.total - (goals.items.length - shown.length)}</Text>}
         </Group>
       </Group>
