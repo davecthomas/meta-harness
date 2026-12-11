@@ -291,28 +291,43 @@ def test_the_gh_form_of_a_closing_reference_is_made_inert(no_pass):
     assert "fixes #\u200b12" in stray, "GitHub reads no issue number after a zero-width space"
 
 
-def test_a_post_whose_every_sentence_breaks_the_rule_is_withheld_and_its_event_recorded(monkeypatch):
+def test_an_operators_text_whose_every_sentence_breaks_the_rule_is_withheld_and_its_event_recorded(monkeypatch):
+    """Only text for Muxxy's own pages loses a sentence: a tracker's or a code host's text is an engineer's, and
+    is posted whole (tests/run_service/test_writing_keeps_meaning.py)."""
     sent: list[tuple] = []
     monkeypatch.setattr(stages.events, "emit", lambda kind, payload, **fields: sent.append((kind, payload, fields)))
     monkeypatch.setattr(writing, "enabled", lambda: True)
     monkeypatch.setattr(writing, "findings", lambda text, source=None: [])
+    monkeypatch.setattr(writing, "scanned", lambda text, source=None: ([], []))
     text = "It will be fixed soon. The export lands shortly."
 
     for destination in (outbound.GITHUB, outbound.JIRA):
-        with pytest.raises(outbound.Blocked, match="withheld"):
-            _prepare(text, source=outbound.GENERATED, destination=destination)
+        assert _prepare(text, source=outbound.GENERATED, destination=destination) == text
+    with pytest.raises(outbound.Blocked, match="withheld"):
+        _prepare(text, source=outbound.GENERATED, destination=outbound.OWN, reader=outbound.OPERATOR)
 
-    assert [kind for kind, _, _ in sent] == ["post_withheld"] * 2
-    assert sent[0][1]["text"] == text and sent[0][1]["destination"] == outbound.GITHUB
-    assert sent[1][1]["destination"] == outbound.JIRA
+    [(kind, payload, _)] = sent
+    assert kind == "post_withheld" and payload["text"] == text and payload["destination"] == outbound.OWN
 
 
-def test_a_post_with_a_sentence_left_is_posted_without_the_ones_that_break_the_rule(monkeypatch):
+def test_an_operators_text_with_a_sentence_left_is_shown_without_the_ones_that_break_the_rule(monkeypatch):
     sent: list = []
     monkeypatch.setattr(stages.events, "emit", lambda *args, **fields: sent.append(args))
     monkeypatch.setattr(writing, "enabled", lambda: True)
-    monkeypatch.setattr(writing, "findings", lambda text, source=None: [])
 
-    made = _prepare("It will be fixed soon. The export saves the file.", source=outbound.GENERATED)
+    made = _prepare(
+        "It will be fixed soon. The export saves the file.",
+        source=outbound.GENERATED,
+        destination=outbound.OWN,
+        reader=outbound.OPERATOR,
+    )
 
     assert made == "The export saves the file." and sent == []
+
+
+def test_a_cut_text_keeps_each_line_muxxy_reads_back_from_the_part_cut(no_pass):
+    lines = "Paths: src/meta_harness/planner/store.py\n\nDepends on: PROJ-12\n\nRepo: acme/exports"
+    made = _prepare("word " * 7000 + "\n\n" + lines, destination=outbound.JIRA, kind=outbound.BODY)
+
+    assert len(made) < 31200 and made.endswith("characters did not fit here.]\n\n" + lines.replace("\n\n", "\n"))
+    assert _prepare("Short.\n\n" + lines, destination=outbound.JIRA, kind=outbound.BODY) == "Short.\n\n" + lines
