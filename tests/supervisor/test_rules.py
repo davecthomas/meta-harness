@@ -5,7 +5,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from meta_harness import outside
+from meta_harness import outside, said
 from meta_harness.supervisor import failures, pulls, rules
 from meta_harness.supervisor.rules import (
     ACTIONS,
@@ -537,23 +537,77 @@ STUCK = (
 
 @pytest.mark.parametrize("facts", STUCK)
 def test_a_stuck_task_is_set_aside_where_nobody_is_asked_and_a_persons_where_one_is(facts):
-    for autonomy in ("full", "yolo"):
-        aside = decide(_with(facts, autonomy=autonomy))
-        assert (aside.owner, aside.situation, aside.ask, aside.action) == ("planner", "set_aside", "", "")
+    aside = decide(_with(facts, autonomy="full"))
+    assert (aside.owner, aside.situation, aside.ask, aside.action) == ("planner", "set_aside", "", "")
     asked = decide(_with(facts, autonomy="standard"))
     assert asked.owner == "operator" and asked.ask
     assert (aside.reason, aside.moves) == (asked.reason, asked.moves), "it says why, and its owner may still act"
+    spent = decide(_with(facts, autonomy="yolo", drives_left=False, fix_again_left=False))
+    assert (spent.owner, spent.situation, spent.ask, spent.action) == ("planner", "set_aside", "", ""), "no move left"
     paused = decide(_with(facts, autonomy="yolo", goal="paused"))
     assert paused.situation != "set_aside", "only a goal that is running goes on without it"
 
 
 def test_a_set_aside_review_keeps_its_open_finding_count_in_its_facts():
-    aside = decide(Facts("review_unresolved", pull="open", goal="active", autonomy="yolo", findings_open=1))
+    spent = Facts("review_unresolved", pull="open", goal="active", autonomy="yolo", drives_left=False)
+    aside = decide(_with(spent, findings_open=1))
     assert aside.situation == "set_aside"
     assert aside.facts["cause"] == "review_unresolved"
     assert aside.facts["findings_open"] == 1
-    clean = decide(Facts("review_unresolved", pull="open", goal="active", autonomy="yolo"))
+    clean = decide(spent)
     assert "findings_open" not in clean.facts
+
+
+# Dec 10: a YOLO goal's review stopped with one finding open after one round. Muxxy set the task aside, resuming
+# the goal left it there, and its owner pressed Retry by hand.
+UNSETTLED = Facts("review_unresolved", "ended", "open", "active", autonomy="yolo", number=1323, findings_open=1)
+
+
+def test_at_yolo_a_review_with_tries_and_budget_left_takes_its_retry_move_and_asks_nobody():
+    asked = decide(_with(UNSETTLED, autonomy="standard"))
+    assert asked.owner == "operator" and asked.moves[0] == "retry", "the first button a person is offered"
+    taken = decide(UNSETTLED)
+    assert (taken.owner, taken.situation, taken.kind) == ("supervisor", "review_unresolved", "yolo_first_move")
+    assert taken.action == "review", "Retry sends a task parked at its pull request back to review"
+    assert not taken.ask and not taken.moves
+    words = said.say(taken.reason, {"detail": "low"}, taken.kind, taken.facts).text
+    assert words == "The review left one finding open. Muxxy will send it back through its review now.", words
+
+
+def test_at_yolo_a_review_with_no_tries_left_is_set_aside_with_its_button():
+    # A stronger model's fix rounds are one of the task's drives too: none is taken once its drives are used up.
+    for first, spent in (
+        ("retry", _with(UNSETTLED, drives_left=False)),
+        ("retry_stronger", _with(UNSETTLED, drives_left=False, fix_again_left=True)),
+    ):
+        aside = decide(spent)
+        assert (aside.owner, aside.situation, aside.action) == ("planner", "set_aside", "")
+        asked = decide(_with(spent, autonomy="standard"))
+        assert aside.moves == asked.moves and aside.moves[0] == first, "its owner may still press it"
+    held = decide(_with(UNSETTLED, fits_budget=False))
+    assert held.situation == "set_aside", "a move past the goal's budget is not taken"
+
+
+def test_a_yolo_goal_that_resumes_takes_the_move_left_on_a_task_it_set_aside():
+    paused = _with(UNSETTLED, goal="paused")
+    assert decide(paused).kind == rules.PAUSED_WAITS, "while paused, only the goal's Resume is asked"
+    resumed = decide(_with(paused, goal="active"))
+    assert (resumed.owner, resumed.action, resumed.kind) == ("supervisor", "review", "yolo_first_move")
+
+
+@pytest.mark.parametrize("facts", [UNSETTLED, *STUCK], ids=lambda facts: facts.status)
+def test_at_assertive_the_same_stops_are_still_set_aside(facts):
+    aside = decide(_with(facts, autonomy="full"))
+    assert (aside.owner, aside.situation, aside.kind) == ("planner", "set_aside", "set_aside")
+
+
+def test_at_yolo_a_failed_task_runs_again_and_one_whose_cause_holds_is_set_aside():
+    failed = Facts("failed", goal="active", autonomy="yolo")
+    taken = decide(failed)
+    assert (taken.owner, taken.action, taken.kind) == ("supervisor", "retry", "yolo_first_move")
+    assert decide(_with(failed, lift="edit_issue")).situation == "set_aside", "a new run would stop the same way"
+    down = decide(_with(failed, needs_down=("temporal",)))
+    assert (down.owner, down.action) == ("outside", "wait"), "nothing that spends starts into an outage"
 
 
 @pytest.mark.parametrize(
@@ -662,7 +716,14 @@ def test_a_paused_goal_reads_its_tasks_through_all_of_decide():
     """Review of VL-15209: a YOLO set-aside is Muxxy's, an Ask goal's asked-first step is the person's, and a stop
     a down system caused still waits for that system."""
     used_up = Facts(
-        "review_unresolved", "ended", "open", "paused", autonomy="yolo", fix_again_left=False, start_over_left=False
+        "review_unresolved",
+        "ended",
+        "open",
+        "paused",
+        autonomy="yolo",
+        fix_again_left=False,
+        start_over_left=False,
+        drives_left=False,
     )
     assert decide(_with(used_up, goal="active")).owner == "planner"
     assert decide(used_up).kind == rules.PAUSED_WAITS
