@@ -2165,8 +2165,9 @@ never used: it names the version of Muxxy that did the work.
   either limit runs out or a fix doesn't finish. It also fails if no failure has output, or checks run past 120
   minutes.
 
-When a task ends `ready` or `review_unresolved`, its lock is released and goal sweeps watch its pull request. Merging
-it closes the task. Closing it without a merge cancels the task.
+When a task ends `ready` or `review_unresolved`, it gives back its task slot and goal sweeps watch its pull request.
+Its paths stay held until that pull request merges or closes (What stops a task from starting, below). Merging it
+closes the task. Closing it without a merge cancels the task.
 
 ### Text, provenance and alerts
 
@@ -2433,8 +2434,14 @@ who must act on each task, and acts when its rules allow. Stopped work always ha
 - **Goal:** it must be active, except for a planning goal's planning task. It can have its own `max_parallel`.
 - **Budget:** goal spending plus reserved budget must be below any blocking line.
 - **Dependencies:** a task stays `blocked` until they close.
-- **Paths:** a task waits if another without a pull request holds the same path, or one above or below it. Tasks
-  with no paths, or only resuming a merge, skip this check.
+- **Paths:** a task waits while another task in any goal holds the same path, or one above or below it. A task
+  holds its paths from its start until its pull request merges or closes: while it writes its change, and while its
+  pull request is open (`admission.has_open_pull_request`), in its review loop, `ready`, `review_unresolved`, or
+  back in the queue to merge or for its review. Two open changes to the same files conflict when the second
+  merges. A task going back to its own open pull request waits only for a task writing, so two open pull
+  requests never wait for each other. A canceled or failed task holds no paths, even with its pull request left
+  open. The hold (`repo_area`) names each holder with its goal, and `detail` lists the holders, their goals and
+  their open pull requests. Tasks with no paths, or only resuming a merge, skip this check.
 - **Start failure:** the scheduler frees the task's locks and tries again.
 - **Outside system** (hold kind `outside`): while a system a run needs is down, no task starts. `outside.RUN_NEEDS`
   lists them: Temporal, the database, GitHub's API, pull requests and Git, the model gateway and provider, and the

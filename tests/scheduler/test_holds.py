@@ -43,7 +43,12 @@ async def test_each_held_task_has_a_kind_and_what_it_names(repo):  # noqa: F811
         stopped: "goal_budget",
     }
     assert found[second]["detail"] == {"goal_id": "g-one", "holders": [first]}
-    assert found[area]["detail"] == {"holders": [first], "paths": ["src/api/tasks.py"], "held_paths": ["src/api"]}
+    assert found[area]["detail"] == {
+        "holders": [first],
+        "paths": ["src/api/tasks.py"],
+        "held_paths": ["src/api"],
+        "goals": {first: "g-one"},
+    }
     assert found[paused]["detail"] == {"goal_id": "g-paused", "status": "paused"}
     assert (
         found[stopped]["reason"]
