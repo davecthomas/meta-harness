@@ -194,6 +194,19 @@ def said_to_review(failing: list[str]) -> str:
     return " " + prompts.render("review-base-failing", checks=", ".join(failing)).text
 
 
+def repairs_base(task_id: str) -> bool:
+    """Whether the task is the one fixing its repo's failing base (planner/base_fix.py). Its fix runs make the
+    base's failures pass. Every other task's fix run is told to leave them to it (run_service/activities.py)."""
+    if not task_id:
+        return False
+    with db.session(autocommit=True) as conn:
+        row = conn.execute(
+            "SELECT 1 FROM planner.base_fix f JOIN planner.issue_link l ON l.ref = f.ref WHERE l.task_id = %s",
+            (task_id,),
+        ).fetchone()
+    return row is not None
+
+
 def _run_id(workflow_id: str) -> str:
     return f"{workflow_id}-base"
 
