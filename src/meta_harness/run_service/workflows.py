@@ -3,12 +3,18 @@
 The design's section 6.3. The route activity asks the ai-api-unified router
 for the task's tier and the tier's candidates, each a harness profile and a
 model. The workflow runs one run_harness activity per candidate, and its
-Decide step reads how each run ended:
+Decide step reads how each run ended, asking supervisor/failures.py (of_run)
+whose a failure is and what comes next:
 
 - FINISHED ends the loop, and the task completes.
-- An infrastructure failure tries the next candidate: no per-run sandbox, a
-  lost harness server, a run grant the HTTP Gateway could not issue, or a run
-  that ended model_error, harness_error or server_shutdown.
+- A failure on Muxxy's side keeps the run, its sandbox and its model: a
+  timeout or lost heartbeat, a worker's stop, a sandbox, harness server or
+  HTTP Gateway that did not answer, or a run that ended harness_error or
+  server_shutdown. The workflow waits and takes the same run up again by its
+  run id, up to WORKER_RESTARTS times. Then the task goes back to the queue as
+  failing outside it, naming the cause (behind the run-failure-owner patch).
+- The model provider's failure (model_error) tries the next candidate, and so
+  does a run that lost a service it was given, whose sandbox cannot be kept.
 - A run that ended on a limit (max_turns, max_minutes, spend_limit) is final,
   and so is a refused configuration. Trying another candidate after a run
   spent its budget would spend it again.
@@ -118,6 +124,7 @@ with workflow.unsafe.imports_passed_through():
         said_to_run,
     )
     from meta_harness.run_service.pause_activities import keep_paused_work
+    from meta_harness.supervisor import failures
     from meta_harness.run_service.budget_activities import (
         BudgetHold,
         ParallelRequest,
@@ -206,14 +213,12 @@ HARNESS_RETRY = RetryPolicy(
     non_retryable_error_types=["HarnessConfigError"],
 )
 # The failure a run activity ends with when its worker shuts down, how many times one run is taken up again
-# after it, and how long the workflow waits for the worker to be back before it asks.
+# after a failure on Muxxy's side (failures.of_run), and how long the workflow waits before each.
 WORKER_SHUTDOWN = "WorkerShutdown"
 WORKER_RESTARTS = 5
 # How much of what the check of the base branch found is kept as a task's reason.
 ALREADY_DONE_CHARS = 1200
 WORKER_RESTART_WAIT = timedelta(seconds=20)
-# run_finished end reasons the next candidate may get past: the infrastructure failed, not the task.
-NEXT_CANDIDATE_END_REASONS = frozenset({"model_error", "harness_error", "server_shutdown"})
 # The kinds of run a paused goal stops: one that writes code. A review, a check run or a merge goes on (VL-15196).
 PAUSES = ("task", "fix")
 # How the harness ends a run stopped after its turn on an operator's word, which a pause sends.
@@ -222,12 +227,6 @@ STOPPED_BY_OPERATOR = "stopped_by_operator"
 RESUMED = (
     "Your goal was paused partway through this task, and is running again. The work done before the pause is "
     "in the workspace, not yet committed. Read it first, then finish the task.\n\n"
-)
-# run_harness failures the next candidate may get past. A failed clone (CodeHostError) is the repo's, not the candidate's.
-# ServiceLost: a service the run was given stopped under it (its database, the egress proxy), and the run was
-# stopped at once (activities._watch_services). The next candidate gets a sandbox and services of its own.
-NEXT_CANDIDATE_ERROR_TYPES = frozenset(
-    {"SandboxUnavailable", "HarnessUnavailable", "GatewayUnavailable", "ServiceLost"}
 )
 # The review loop's steps. A repo's checks may take a while; wait_checks heartbeats while it polls.
 CHECKS_TIMEOUT = timedelta(minutes=75)
@@ -311,6 +310,9 @@ class RunTask:
         self._why: tuple[str, dict] | None = None
         # The type of the error run_harness last raised: why a run that never ended stopped.
         self._cause = ""
+        # The cause of the last run's failure on Muxxy's side, once taking the run up again did not get it past
+        # (failures.of_run); "" for any other end. Data only, set and read in the same step.
+        self._outside = ""
         # The goal is paused (operator_message "pause", until "resume"): no coding or fix run starts, and one
         # running stops after its current turn and holds (VL-15196). Data only until a pause signal arrives.
         self._goal_paused = False
@@ -809,6 +811,15 @@ class RunTask:
                     # candidate, before giving the task up.
                     pending.insert(0, candidate)
                     continue
+                if decision == "final" and self._outside:
+                    # Muxxy's side failed under the run, and taking it up again did not get it past: the task goes
+                    # back to the queue as failing outside it, and its outcome names the cause.
+                    self._because("run_system_down", run=attempt, cause=self._outside)
+                    raise _failed(
+                        f"run {attempt} on {candidate.label} stopped on Muxxy's side, and Muxxy took it up again "
+                        f"{WORKER_RESTARTS} times: {detail}",
+                        attempts,
+                    )
                 if decision == "final":
                     self._because(
                         "run_ended_for_good", run=attempt, cause=harness.end_reason if harness else self._cause
@@ -2571,6 +2582,7 @@ class RunTask:
         failed: ActivityError | None = None
         kind = ""
         self._run_kind = run_kind
+        self._outside = ""
         # The run's result when it stopped after its turn on an operator's word, kept where the result is in hand.
         stopped: HarnessResult | None = None
         while True:
@@ -2601,6 +2613,12 @@ class RunTask:
                     cancellation_type=workflow.ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
                 )
                 stopped = harness if harness.end_reason == STOPPED_BY_OPERATOR else None
+                if harness.status != "FINISHED" and stopped is None:
+                    answer = failures.of_run("", harness.end_reason or "", harness.error or "")
+                    if self._take_up_again(answer, run_id, restarts):
+                        restarts += 1
+                        await self._wait_to_take_up(run_id, candidate, left, attempt, attempt_tier)
+                        continue
                 break
             except ActivityError as err:
                 if isinstance(err.cause, CancelledError):
@@ -2624,6 +2642,12 @@ class RunTask:
                     if isinstance(err.cause, ApplicationError)
                     else ("TimeoutError" if isinstance(err.cause, TimeoutError) else "")
                 )
+                # A failure on Muxxy's side keeps the run, its sandbox and its model: the same run is taken up
+                # again by its run id, and the activity re-attaches to it.
+                if self._take_up_again(failures.of_run(kind, "", str(err.cause or err)), run_id, restarts):
+                    restarts += 1
+                    await self._wait_to_take_up(run_id, candidate, left, attempt, attempt_tier)
+                    continue
                 # The worker stopped under the run: a deploy restarts it on every merge. That is not the
                 # run's failure. The run goes on in its sandbox, so the same run is taken up again once the
                 # worker is back: the activity re-attaches to it by its run id. Behind a patch, which is
@@ -2652,9 +2676,8 @@ class RunTask:
             run_spent = self._run_cost(run_id, cleanup.grant_spent_usd, left)
             detail = f"run_harness failed ({kind}): {err.cause}"
             self._cause = kind
-            if kind in NEXT_CANDIDATE_ERROR_TYPES or isinstance(err.cause, TimeoutError):
-                return None, "next_candidate", detail, run_spent
-            return None, "final", detail, run_spent
+            answer = failures.of_run(kind, "", str(err.cause or err))
+            return None, self._decide(answer, failures.earlier_step(kind, "")), detail, run_spent
         self._run_kind = ""
         run_spent = self._run_cost(run_id, harness.grant_spent_usd, left)
         detail = f"ended {harness.status} ({harness.end_reason})"
@@ -2665,9 +2688,72 @@ class RunTask:
             return stopped, "paused", f"{detail}: its goal was paused", run_spent
         if harness.status == "FINISHED":
             return harness, "finished", detail, run_spent
-        if harness.end_reason in NEXT_CANDIDATE_END_REASONS:
-            return harness, "next_candidate", f"{detail}: {harness.error}", run_spent
-        return harness, "final", f"{detail}: {harness.error}", run_spent
+        answer = failures.of_run("", harness.end_reason or "", harness.error or "")
+        decision = self._decide(answer, failures.earlier_step("", harness.end_reason or ""))
+        return harness, decision, f"{detail}: {harness.error}", run_spent
+
+    def _take_up_again(self, answer: failures.RunFailure, run_id: str, restarts: int) -> bool:
+        """Whether the run is taken up again after its failure: yes for Muxxy's side (failures.of_run), up to
+        WORKER_RESTARTS times. The run keeps its sandbox and its model, so a timeout, a lost heartbeat or a system
+        that did not answer spends no other candidate. Behind a patch, asked for only here, so a workflow that
+        never meets such a failure replays as it ran."""
+        if answer.step != failures.TAKE_UP_AGAIN or restarts >= WORKER_RESTARTS:
+            return False
+        if not workflow.patched("run-failure-owner"):
+            return False
+        if answer.cause == WORKER_SHUTDOWN:
+            # A deploy restarted the worker: the run waits for it, as for another system.
+            workflow.logger.warning(
+                "%s: the worker restarted under run %s; taking the run up again (%d of %d)",
+                self._where(),
+                run_id,
+                restarts + 1,
+                WORKER_RESTARTS,
+                extra={"problem": "outside"},
+            )
+        else:
+            workflow.logger.warning(
+                "%s: run %s stopped on Muxxy's side (%s); taking the run up again (%d of %d)",
+                self._where(),
+                run_id,
+                answer.cause,
+                restarts + 1,
+                WORKER_RESTARTS,
+                extra={"problem": "outside"},
+            )
+        return True
+
+    async def _wait_to_take_up(
+        self, run_id: str, candidate: Candidate, limit: Decimal, attempt: int, tier: str | None
+    ) -> None:
+        """Waits before the run is taken up again. A cancel in the wait stops the run and counts what it spent,
+        as a cancel during the run does, so a run still going in its sandbox is never left running."""
+        try:
+            await workflow.sleep(WORKER_RESTART_WAIT)
+        except asyncio.CancelledError:
+            try:
+                await self._record_canceled(run_id, candidate, limit, attempt, tier)
+            except ActivityError as unrecorded:
+                # The task still ends canceled: a failure here does not make it a failed task.
+                workflow.logger.error(
+                    "%s: the canceled run's cost was not recorded: %s",
+                    self._where(run_id),
+                    unrecorded.cause or unrecorded,
+                    extra={"problem": "outside"},
+                )
+            raise
+
+    def _decide(self, answer: failures.RunFailure, earlier: str) -> str:
+        """The decision for a run that did not finish, from failures.of_run's answer. One on Muxxy's side gets
+        here after it was taken up again WORKER_RESTARTS times: it is final, and the task goes back to the queue
+        as failing outside it (_outside, which _run_loop reads). A workflow from before patch run-failure-owner
+        takes the step it took then (earlier), so it replays as it ran."""
+        if answer.step == earlier or not workflow.patched("run-failure-owner"):
+            return earlier
+        if answer.step == failures.TAKE_UP_AGAIN:
+            self._outside = answer.cause
+            return "final"
+        return answer.step
 
     def _run_cost(self, run_id: str, said: str | None, limit: Decimal) -> Decimal:
         """What a run counts against its task and goal: what its grant spent, or its whole spend limit when no

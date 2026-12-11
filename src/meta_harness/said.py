@@ -732,8 +732,8 @@ def _sentence(text: str) -> str:
 _OUTSIDE = frozenset(outside.says(system) for system in outside.SYSTEMS)
 
 
-# What stopped a task that failed on its own work, by its diagnosis (supervisor/explain.py), and what would let it
-# go on. The last is a stop Muxxy could not name.
+# What stopped a failed task, by its diagnosis (supervisor/explain.py), and what would let it go on: its own work,
+# a system on Muxxy's side (infrastructure) or the model provider (model). The last is a stop Muxxy could not name.
 STOPS: dict[str, tuple[str, str]] = {
     "cut_off": (
         "The task's run was cut off: the model's reply hit its output limit before it made the change.",
@@ -761,6 +761,11 @@ STOPS: dict[str, tuple[str, str]] = {
         "The HTTP Gateway refused the run's request to call a model.",
         "Ask a sysadmin to check the gateway's models, then retry it.",
     ),
+    "infrastructure": (
+        "A system the task's run needs stopped answering.",
+        "Retry the task. If it fails again, its page links the warnings and errors logged for it.",
+    ),
+    "model": ("Every model tried for the task failed.", "Retry the task once the provider answers again."),
     "": ("The task failed, and Muxxy could not tell why from its record.", "Retry it, or cancel it."),
 }
 

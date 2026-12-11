@@ -168,12 +168,14 @@ class Cause:
 CAUSES: dict[str, Cause] = {
     # --- the type of the error an activity raised ---
     "WorkerShutdown": Cause("retry_free", "infrastructure"),
+    # An activity that timed out or lost its heartbeat: Muxxy's side, never the run's turn or time limit.
+    "TimeoutError": Cause("retry", "infrastructure"),
     "SandboxUnavailable": Cause("wait", "infrastructure", system="sandbox_host"),
     "HarnessUnavailable": Cause("wait", "infrastructure", system="sandbox_host"),
     "ServiceLost": Cause("wait", "infrastructure", system="sandbox_host"),
     # A run stopped for its disk use: a stronger model or a retry writes as much, so nothing is tried again.
     "DiskLimit": Cause("none"),
-    "GatewayUnavailable": Cause("wait", system="model_gateway"),
+    "GatewayUnavailable": Cause("wait", "infrastructure", system="model_gateway"),
     "PlannerUnavailable": Cause("retry"),
     "BudgetUnavailable": Cause("retry"),
     "NoModelKey": Cause("ask", permission="model_key"),
@@ -249,10 +251,14 @@ DIAGNOSES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("no_change", re.compile(r"pi changed nothing")),
     (
         "limit",
-        re.compile(r"\((turn_limit|time_limit|max_turns|max_minutes|timeout)\)|TimeoutError|timed out", re.IGNORECASE),
+        re.compile(r"\((turn_limit|time_limit|max_turns|max_minutes|timeout)\)|timed out", re.IGNORECASE),
     ),
     ("model", re.compile(r"every candidate failed|model_error|none of the \d+ attempts finished")),
-    ("infrastructure", re.compile(r"harness_error|server_shutdown|sandbox|worker|container", re.IGNORECASE)),
+    # A lost heartbeat or an activity's timeout (TimeoutError) is Muxxy's side, never the run's limit.
+    (
+        "infrastructure",
+        re.compile(r"harness_error|server_shutdown|sandbox|worker|container|TimeoutError|heartbeat", re.IGNORECASE),
+    ),
     ("clean_conflict", re.compile(r"came back clean.*conflicts with its base", re.DOTALL)),
     ("fix_rounds", re.compile(r"used its (\d+) fix rounds")),
     ("no_verdict", re.compile(r"got no verdict|the review loop stopped")),
@@ -438,8 +444,7 @@ NEXT_CANDIDATE = "next_candidate"
 FINAL = "final"
 
 # Error types an activity raised when Muxxy's side failed: the worker stopped, a timeout or lost heartbeat, or the
-# sandbox, the harness server or the HTTP Gateway did not answer. ServiceLost is a service the run was given
-# (its database, the egress proxy) stopping under it.
+# sandbox, the harness server or the HTTP Gateway did not answer.
 MUXXY_ERROR_TYPES = frozenset(
     {
         "WorkerShutdown",
@@ -447,9 +452,11 @@ MUXXY_ERROR_TYPES = frozenset(
         "SandboxUnavailable",
         "HarnessUnavailable",
         "GatewayUnavailable",
-        "ServiceLost",
     }
 )
+# A service the run was given (its database, the egress proxy) stopped under it, and the run was stopped at once
+# (run_service/activities.py _watch_services). Its sandbox cannot be kept, so the next candidate starts with its own.
+FRESH_SANDBOX_ERROR_TYPES = frozenset({"ServiceLost"})
 # Run end reasons that are Muxxy's: the harness or its server failed, not the model.
 MUXXY_END_REASONS = frozenset({"harness_error", "server_shutdown"})
 # Run end reasons that are the model provider's.
@@ -474,6 +481,8 @@ def of_run(error_type: str, end_reason: str, detail: str) -> RunFailure:
     """Whose a run's failure is and what to do next, from the error type an activity raised, the reason the run
     ended and the detail. Muxxy's own failures take the run up again, whatever the model; the provider's move to
     the next candidate; a failure of the work ends the task, as the workflow does today."""
+    if error_type in FRESH_SANDBOX_ERROR_TYPES:
+        return RunFailure(MUXXY, NEXT_CANDIDATE, error_type)
     if error_type in MUXXY_ERROR_TYPES:
         return RunFailure(MUXXY, TAKE_UP_AGAIN, error_type)
     if end_reason in MUXXY_END_REASONS:
@@ -481,3 +490,19 @@ def of_run(error_type: str, end_reason: str, detail: str) -> RunFailure:
     if end_reason in PROVIDER_END_REASONS or (not end_reason and _PROVIDER_WORDS.search(detail or "")):
         return RunFailure(PROVIDER, NEXT_CANDIDATE, end_reason or detail)
     return RunFailure(WORK, FINAL, error_type or end_reason or detail)
+
+
+# The steps the run workflow took before it asked of_run, which its workflows from before that change still take,
+# so they replay as they ran (run_service/workflows.py, patch run-failure-owner). They go with that patch's old branch.
+_EARLIER_NEXT_ERROR_TYPES = frozenset(
+    {"SandboxUnavailable", "HarnessUnavailable", "GatewayUnavailable", "ServiceLost", "TimeoutError"}
+)
+_EARLIER_NEXT_END_REASONS = frozenset({"model_error", "harness_error", "server_shutdown"})
+
+
+def earlier_step(error_type: str, end_reason: str) -> str:
+    """The step the run workflow took for a failure before it asked of_run: the next candidate for Muxxy's side
+    and the provider's, final for the rest, a worker's stop included."""
+    if error_type:
+        return NEXT_CANDIDATE if error_type in _EARLIER_NEXT_ERROR_TYPES else FINAL
+    return NEXT_CANDIDATE if end_reason in _EARLIER_NEXT_END_REASONS else FINAL
