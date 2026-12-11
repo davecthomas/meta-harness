@@ -85,8 +85,9 @@ test("resume sends the operator's own amount when they change it, and reads the 
   fireEvent.change(input, { target: { value: "60" } });
   fireEvent.click(await screen.findByRole("button", { name: "Raise to $60.00 and carry on" }));
 
-  await waitFor(() => expect(sent.length).toBe(2));
-  expect(sent).toEqual([{ url: "/v1/goals/g-1", body: null }, { url: "/v1/goals/g-1/resume-budget", body: { to_usd: "60.00" } }]);
+  // The goal is read when the dialog opens, and again once the resume changed it, so every page shows its new budget.
+  await waitFor(() => expect(sent.length).toBe(3));
+  expect(sent).toEqual([{ url: "/v1/goals/g-1", body: null }, { url: "/v1/goals/g-1/resume-budget", body: { to_usd: "60.00" } }, { url: "/v1/goals/g-1", body: null }]);
 });
 
 test("the budget and its overage share one row, with the most one goal may spend", () => {
