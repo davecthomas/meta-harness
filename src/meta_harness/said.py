@@ -191,6 +191,10 @@ KINDS: dict[str, Kind] = {
         "The task failed again on a problem outside it, and Muxxy has retried it as often as it may.",
         "Retry it, or cancel it if you no longer want the work.",
     ),
+    "failed_retry_off": Kind(
+        "The task failed on a problem outside it, and the task policy turns off Muxxy's retries.",
+        "Retry it, or cancel it if you no longer want the work.",
+    ),
     "retry_waiting": Kind(
         "The task failed on a problem outside it.",
         "Muxxy retries it at {at}.",
@@ -802,6 +806,7 @@ CAUSES: dict[str, tuple[str, str]] = {
     "failed": ("The task failed.", "Retry it, or cancel it."),
     "failed_long_ago": ("The task failed some time ago and was not retried.", "Retry it, or cancel it."),
     "failed_retries_used": ("The task failed after all its retries.", "Retry it again, or cancel it."),
+    "failed_retry_off": ("The task failed, and the task policy turns off Muxxy's retries.", "Retry it, or cancel it."),
     "failed_restarts_used": (
         "The task failed after every restart of the Muxxy service running it.",
         "Retry it, or cancel it.",

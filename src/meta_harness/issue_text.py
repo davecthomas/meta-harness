@@ -38,9 +38,15 @@ def paths_rule(description: str, kind: str) -> str:
     return prompts.joined(" ", [rule, prompts.render(f"paths-version-{who}")]).text
 
 
-def acceptance_checks(body: str) -> list[str]:
-    """The list items under a `## Acceptance checks` or `## More acceptance checks` heading, with backticks
-    removed. The second heading is where the planner adds checks to an issue whose own checks it doubted."""
+# The programs a check may start with to be a command when it is not in backticks (is_command). Matched as
+# written, in lowercase, so a sentence that starts "Make sure" or "Go to" stays words.
+RUNNERS = ("uv", "npm", "pnpm", "npx", "make", "pytest", "cargo", "go")
+
+
+def checks_as_written(body: str) -> list[str]:
+    """The list items under a `## Acceptance checks` or `## More acceptance checks` heading, backticks kept. The
+    second heading is where the planner adds checks to an issue whose own checks it doubted. Whether a check is a
+    command is read from these (is_command), since the backticks are what mark one."""
     checks: list[str] = []
     in_section = False
     for line in body.splitlines():
@@ -49,5 +55,18 @@ def acceptance_checks(body: str) -> list[str]:
             continue
         item = re.match(r"^\s*[-*]\s+(?:\[[ xX]\]\s+)?(.+)$", line)
         if in_section and item:
-            checks.append(item.group(1).strip().strip("`"))
+            checks.append(item.group(1).strip())
     return checks
+
+
+def acceptance_checks(body: str) -> list[str]:
+    """The checks under the acceptance checks headings (checks_as_written), with backticks removed."""
+    return [check.strip("`") for check in checks_as_written(body)]
+
+
+def is_command(check: str) -> bool:
+    """Whether a check as written (checks_as_written) is a command to run, not words: it starts with a code span,
+    or with one of RUNNERS. Read before the backticks go, since without them `uv run pytest -q tests/approvals`
+    reads like a sentence about approvals."""
+    words = check.split()
+    return bool(words) and (words[0].startswith("`") or words[0] in RUNNERS)

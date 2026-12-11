@@ -246,18 +246,22 @@ async def test_a_wait_with_no_recorded_base_still_ends():
 
 @pytest.mark.db
 @pytest.mark.usefixtures("database")
-async def test_with_the_retry_remedy_off_a_moved_base_starts_nothing_and_the_wait_still_ends(
+async def test_with_the_retry_remedy_off_a_moved_base_starts_nothing_and_a_person_is_asked_at_once(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    """The rerun is the retry remedy's. With it off, the Task Manager does not run the task again by itself, and
-    its wait goes stale and asks a person as any other does."""
+    """The rerun is the retry remedy's. With it off, nothing would end the wait, so the Task Manager asks a person
+    at once, as it does once the task has no tries left, and never runs the task again by itself."""
     monkeypatch.setattr(loop.routing, "task_policy", lambda: {"remedies": {"retry": 0}})
     tasks, events, workflows = Tasks(), Events(), Workflows()
     task = _waiting(tasks, events, "a" * 40)
     supervisor = Supervisor(tasks, events, workflows, BaseHost("b" * 40))
     start = datetime.now(UTC)
     await supervisor.pass_once(start)
-    assert _standing(task["id"])["situation"] == "waits_for_work"
+
+    found = _standing(task["id"])
+    assert (found["owner"], found["situation"]) == ("operator", "waits_for_work_stale")
+    assert found["moves"] == ["retry", "edit_issue", "cancel"] and tasks.driven == []
+    assert CHANGE in found["said"]["text"]
 
     await supervisor.pass_once(start + WAIT_LONGEST + timedelta(minutes=1))
 

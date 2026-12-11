@@ -22,7 +22,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness.planner import person_steps, split_rule
-from meta_harness.issue_text import acceptance_checks, issue_paths
+from meta_harness.issue_text import checks_as_written, is_command, issue_paths
 
 DRAFT_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 EXISTING_REF = re.compile(r"^(?P<repo>[\w.-]+/[\w.-]+)#(?P<number>\d+)$")
@@ -32,6 +32,7 @@ PLAN_COLUMNS = (
     "gaps, issues, tracked, stopped_at, dismissed_gaps, gap_choices, invalid_facts"
 )
 # A check only a person can do: looking at a page in a browser, trying it by hand, approving or signing off.
+# Read only from a check in words: a command (issue_text.is_command) runs whatever words it holds.
 MANUAL_CHECK = re.compile(
     r"\b(manual(ly)?|by hand|visual(ly)?|eyeball\w*|sign[- ]?off|approv\w+|"
     r"(check|checked|verify|verified|test|tested|open|opened|look|looked|view|viewed)\b.{0,40}"
@@ -461,7 +462,8 @@ def problems(
                     f"{said} doesn't say how to check it's done.",
                 )
             )
-        if (checks := acceptance_checks(draft["body"])) and all(MANUAL_CHECK.search(c) for c in checks):
+        checks = checks_as_written(draft["body"])
+        if checks and all(not is_command(c) and MANUAL_CHECK.search(c) for c in checks):
             found.append((f"{name}: {MANUAL_ONLY}", MANUAL_ONLY))
         if draft["repo"].lower() not in allowed:
             where = (

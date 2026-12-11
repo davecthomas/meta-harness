@@ -113,6 +113,7 @@ SETS_ASIDE = (
     "failed",
     "failed_long_ago",
     "failed_retries_used",
+    "failed_retry_off",
     "failed_restarts_used",
     "review_unresolved",
     "review_unresolved_conflict",
@@ -317,6 +318,10 @@ class Facts:
     # review the fixes did not settle.
     stronger_left: bool = False
     fix_again_left: bool = False
+    # Whether the task policy leaves the retry remedy on (`remedies.retry` above 0, remedies.drive Retry.enabled).
+    # Off, the Task Manager makes none of a failed task's own retries, and a person has the task. A try that is none
+    # of its tries still runs: after the outside system it waited on is back, or after Muxxy's own service restarted.
+    retry_left: bool = True
     # Whether the spend of the next run a move would start fits what the task's goal budget has left.
     fits_budget: bool = True
     # Whether the task may still be started over on the current base by the supervisor: once per task.
@@ -386,18 +391,18 @@ def retry_coming(
     autonomy: str = "standard",
     drives_left: bool | None = None,
 ) -> dict[str, Any]:
-    """Whether the Task Manager is about to retry the failed task, by the checks of its `Retry` remedy and
-    `decide`: the remedy is on, the task has tries left, its wait has passed (retry_due) and it failed on the
-    system's side within RETRY_WINDOW. failure: failures.kind of its reason. Returns `coming`, `says` (the line
-    to show), `until` (when the claim stops: STARTS_WITHIN after the retry came due) and `reason`, the sentence
-    for a retry that did not happen within STARTS_WITHIN. Before the wait has passed, and for any other task,
-    nothing is coming and the page shows its buttons as it did.
+    """Whether the Task Manager is about to retry the failed task, as `decide` says: the task has tries left, its
+    wait has passed (retry_due) and it failed on the system's side within RETRY_WINDOW. enabled: whether the task
+    policy leaves the `Retry` remedy on (Facts.retry_left). failure: failures.kind of its reason. Returns `coming`,
+    `says` (the line to show), `until` (when the claim stops: STARTS_WITHIN after the retry came due) and `reason`,
+    the sentence for a retry that did not happen within STARTS_WITHIN. Before the wait has passed, and for any other
+    task, nothing is coming and the page shows its buttons as it did.
     """
     from meta_harness.tasks.store import MAX_DRIVES, MAX_RESTART_RETRIES
 
     none: dict[str, Any] = {"coming": False, "says": "", "until": None, "reason": ""}
     changed = task.get("status_changed_at")
-    if task.get("status") != "failed" or not enabled:
+    if task.get("status") != "failed":
         return none
     since = now - datetime.fromisoformat(str(changed)) if changed else timedelta.max
     drives = int(task.get("drives") or 0)
@@ -417,6 +422,7 @@ def retry_coming(
         restart_retries=restart_retries,
         retry_due=since >= wait,
         failed_long_ago=since > RETRY_WINDOW,
+        retry_left=enabled,
     )
     decision = decide(facts)
     if decision.action != "retry" or decision.owner != "supervisor" or not changed:
@@ -754,6 +760,16 @@ def _failed(facts: Facts) -> Decision:
                 ask="Retry it, or cancel it if you no longer want the work.",
                 kind="failed_retries_used",
             )
+        if not facts.retry_left and not facts.restarted:
+            # The task policy turns the task's own retries off. One after Muxxy's own restart is none of its tries.
+            return Decision(
+                "operator",
+                "failed_retry_off",
+                "the task failed because of a problem outside it, and the task policy turns off the Task Manager's "
+                "retries",
+                ask="Retry it, or cancel it if you no longer want the work.",
+                kind="failed_retry_off",
+            )
         if not facts.retry_due:
             return Decision(
                 "supervisor",
@@ -804,9 +820,10 @@ def _waits_for_work(facts: Facts) -> Decision:
     """A failed task whose run needs a change that is not on the default branch yet. Whoever merges that change,
     the default branch moves: once it has moved past the commit the run started from, the Task Manager runs the
     task again from the new base, as one of its tries. Until then it waits, and that wait goes stale (_went_stale).
-    With no tries left the wait has nothing to end it, so a person is asked at once."""
+    With no tries left, or with the task policy's retry remedy off, the wait has nothing to end it, so a person is
+    asked at once."""
     named = {"change": facts.change} if facts.change else {}
-    if facts.base_moved and facts.drives_left and facts.goal in RUNNABLE:
+    if facts.base_moved and facts.drives_left and facts.retry_left and facts.goal in RUNNABLE:
         return Decision(
             "supervisor",
             "waits_for_work_rerun",
@@ -825,6 +842,8 @@ def _waits_for_work(facts: Facts) -> Decision:
     )
     if not facts.drives_left:
         return _stale(wait, facts, "it has no tries left")
+    if not facts.retry_left:
+        return _stale(wait, facts, "the task policy turns off the Task Manager's retries")
     return wait
 
 
@@ -1495,6 +1514,7 @@ RULES: dict[str, Rule] = {
     "failed_long_ago": Rule(("failed_long_ago",), _OP),
     "failed_restarts_used": Rule(("failed_restarts_used",), _OP),
     "failed_retries_used": Rule(("failed_retries_used",), _OP),
+    "failed_retry_off": Rule(("failed_retry_off",), _OP),
     "retry_waiting": Rule(("retry_waiting",), _SUP),
     "retry_due": Rule(("retry_due",), _SUP, "system_retry", "drives_left"),
     "failed_too_large": Rule(("failed_too_large",), _PLAN),

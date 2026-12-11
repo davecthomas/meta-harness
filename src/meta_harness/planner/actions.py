@@ -974,8 +974,7 @@ def for_new_goal(paths: dict[str, list[str]], missing: list[str], who: str) -> l
     starts, as `for_scopes` does for a saved goal: one need, naming those issues. None when the scope is there."""
     if github_user.WORKFLOW_SCOPE not in missing:
         return []
-    prefix = f"{code_hosts.WORKFLOWS_DIR}/"
-    held = [ref for ref, found in paths.items() if any(p.strip().removeprefix("./").startswith(prefix) for p in found)]
+    held = [ref for ref, found in paths.items() if code_hosts.workflow_files(found)]
     if not held:
         return []
     [need] = for_scopes([github_user.WORKFLOW_SCOPE], held, {"acts_as": who})

@@ -83,12 +83,7 @@ class Retry(Drive):
         return not failures.of(task).restart
 
     def enabled(self, policy: dict) -> bool:
-        """Whether the task policy leaves the retry remedy on: `remedies.retry` set to 0 turns it off."""
+        """Whether the task policy leaves the retry remedy on: `remedies.retry` set to 0 turns it off. rules.decide
+        reads it as Facts.retry_left and hands a person each failed task it would otherwise retry. The remedy does
+        not check it again: a second check that refused what decide named would leave the task with nobody."""
         return kinds.remedy_tries(policy, self.id) > 0
-
-    async def apply(self, ctx: Context) -> Outcome | None:
-        from meta_harness.run_service import routing
-
-        if not self.enabled(routing.task_policy()):
-            return None
-        return await super().apply(ctx)
