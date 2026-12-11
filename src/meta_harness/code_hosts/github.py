@@ -37,7 +37,9 @@ pull request says `Closes owner/name#number`.
 import logging
 import asyncio
 import hashlib
+import json
 import os
+import posixpath
 import re
 
 import httpx
@@ -73,6 +75,7 @@ from meta_harness.code_hosts.base import (
 )
 from meta_harness import environment
 from meta_harness import issue_text
+from meta_harness.tasks import workflow_changes
 
 log = logging.getLogger("meta_harness.run_service")
 
@@ -160,6 +163,10 @@ async def workflow_change(git_dir: Path, workspace: Path, base: str, commit: str
     git is asked for the directory, so a file name it would print quoted is still found. The digest is made of
     the files' modes and contents as git stores them. The text shown is never left out as binary: a
     `.gitattributes` in the run's own workspace could ask for that, and hide the change it is approved by.
+
+    What the changed files run is part of the change, since it runs with their permissions (`_called_files`).
+    The digest holds each such file, changed or not. The text shows its change, or the whole file when the branch
+    did not change it, so the approver reads what a new step runs.
     """
     span = f"{base}...{commit}"
     where = [f":(top,literal){d}" for d in (WORKFLOWS_DIR, ACTIONS_DIR)]
@@ -170,57 +177,158 @@ async def workflow_change(git_dir: Path, workspace: Path, base: str, commit: str
     files = [line.split("\t", 1)[1] for line in raw.splitlines()]
     diff = await run_git(git_dir, workspace, "diff", *shown, span, "--", *where)
     digest = hashlib.sha256(raw.encode())
-    # What the changed workflows run is part of the change: a script they call has the workflow's permissions.
-    called = await _called_files(git_dir, workspace, commit, raw, set(files))
+    # The same paths, unquoted, each after its status: what is read for the files they run.
+    status = (
+        await run_git(git_dir, workspace, "diff", "--name-status", "-z", "--no-renames", span, "--", *where)
+    ).split("\0")
+    touched = dict(zip(status[1::2], status[0::2]))
+    present = [path for path, how in touched.items() if path and how != "D"]
+    called = await _called_files(git_dir, workspace, commit, present, set(touched))
     if called:
-        tree = await run_git(
-            git_dir, workspace, "ls-tree", "-r", "-z", commit, "--", *[f":(top,literal){c}" for c in called]
-        )
+        paths = [f":(top,literal){c}" for c in called]
+        tree = await run_git(git_dir, workspace, "ls-tree", "-r", "-z", commit, "--", *paths)
         digest.update(b"\0called\0" + tree.encode())
-        changed = await run_git(git_dir, workspace, "diff", *shown, span, "--", *[f":(top,literal){c}" for c in called])
-        diff += f"\n\nFiles the changed workflows run:\n{chr(10).join(called)}\n\n{changed}"
-        files += called
-    return WorkflowChange(digest=digest.hexdigest(), files=files, diff=diff)
+        changed = await run_git(git_dir, workspace, "diff", *shown, span, "--", *paths)
+        listed = "\n".join(_named(c) for c in called)
+        diff += f"\n\nFiles the changed workflows and actions run:\n{listed}\n\n{changed}"
+        names = await run_git(git_dir, workspace, "diff", "--name-only", "-z", "--no-renames", span, "--", *paths)
+        edited = set(names.split("\0"))
+        diff += await _in_full(git_dir, workspace, commit, [c for c in called if c not in edited], diff)
+    return WorkflowChange(digest=digest.hexdigest(), files=files, diff=diff, called=called)
+
+
+def _named(path: str) -> str:
+    """A path as a line of the change shows it: quoted when it holds a character that could break the line, so a
+    file's name cannot pass for another line of the text."""
+    return path if path.isprintable() else json.dumps(path)
+
+
+# Heads the files the change runs and the branch did not change, too long to show whole.
+NOT_SHOWN = "=== unchanged, and too long to show here ==="
+
+
+async def _in_full(git_dir: Path, workspace: Path, commit: str, unchanged: list[str], shown: str) -> str:
+    """The text that shows whole each file the change runs and the branch did not change, as the commit has it,
+    in the room an approval has left after `shown` (workflow_changes.MAX_DIFF_CHARS). A file that does not fit is
+    named with its size: a change that only reads a large file, such as a lock file, is still shown, and the
+    digest holds that file all the same."""
+    if not unchanged:
+        return ""
+    paths = [f":(top,literal){u}" for u in unchanged]
+    listing = await run_git(git_dir, workspace, "ls-tree", "-r", "-z", "-l", commit, "--", *paths)
+    sizes: dict[str, str] = {}
+    for entry in listing.split("\0"):
+        if "\t" in entry:
+            meta, path = entry.split("\t", 1)
+            sizes[path] = meta.split()[-1]
+    # Room is kept for the line that names each file, should none fit.
+    kept = len(NOT_SHOWN) + sum(len(workflow_changes.plainly(_named(u))) + 32 for u in unchanged)
+    room = workflow_changes.MAX_DIFF_CHARS - len(workflow_changes.plainly(shown)) - kept
+    parts: list[str] = []
+    left: list[str] = []
+    for path in unchanged:
+        size = sizes.get(path, "")
+        if size.isdigit() and int(size) <= room:
+            content, _ = await read_git(git_dir, workspace, "cat-file", "blob", f"{commit}:{path}", limit=room)
+            part = f"\n\n=== {_named(path)}: unchanged, in full ===\n{content.decode(errors='replace')}"
+            if len(workflow_changes.plainly(part)) <= room:
+                parts.append(part)
+                room -= len(workflow_changes.plainly(part))
+                continue
+        left.append(f"{_named(path)} ({int(size):,} bytes)" if size.isdigit() else _named(path))
+    if left:
+        parts.append(f"\n\n{NOT_SHOWN}\n" + "\n".join(left))
+    return "".join(parts)
 
 
 # What a `uses: ./...` step loads: a path in the repo, with `./` alone meaning the repo's root.
 LOCAL_USES = re.compile(r"""\buses:\s*['"]?(\./[^\s'"#]*)""")
+# What splits a workflow's text into words, any of which may name a file in the repo.
+WORDS = re.compile(r"""[\s'"=;&|()<>`$,{}\[\]]+""")
 # The most files one local action adds to a change. A bigger action refuses the push.
 MAX_ACTION_FILES = 200
 
 
-async def _called_files(git_dir: Path, workspace: Path, commit: str, raw: str, already: set[str]) -> list[str]:
-    """The repo files the changed workflow files run, as they are in the commit: local scripts a step names, and
-    the files of each local action loaded with `uses: ./`. Any word of a workflow that is the path of a file in
-    the repo counts, so a script named in a quoted or chained command is found too."""
-    texts: list[str] = []
-    for line in raw.splitlines():
-        meta, path = line.split("\t", 1)
-        if meta.split()[-1].startswith("D") or not path.startswith(WORKFLOWS_DIR + "/"):
-            continue
-        texts.append(await run_git(git_dir, workspace, "show", f"{commit}:{path}"))
-    if not texts:
+async def _called_files(
+    git_dir: Path, workspace: Path, commit: str, changed: list[str], already: set[str]
+) -> list[str]:
+    """The repo files that the changed workflow and action files still in the commit run, as the commit has them:
+    local scripts they name, the files of each local action loaded with `uses: ./`, and the files of each changed
+    action, which runs what is in its own folder. Any word that names a file in the repo counts (`_named_files`),
+    so a script named in a quoted or chained command is found too. already is every file the change touches,
+    which the result leaves out."""
+    if not changed:
         return []
     listing = await run_git(git_dir, workspace, "ls-tree", "-r", "-z", "--name-only", commit)
     tree = {name for name in listing.split("\0") if name}
+    folders = {name[:i] for name in tree for i, c in enumerate(name) if c == "/"}
     found: set[str] = set()
-    for text in texts:
-        for word in re.split(r"""[\s'"=;&|()<>`$,{}\[\]]+""", text):
-            name = word.removeprefix("./")
-            if name in tree:
-                found.add(name)
+    for path in changed:
+        if action := _action_of(path, tree):
+            found.update(_action_files(tree, action, f"./{action}"))
+        text = await run_git(git_dir, workspace, "show", f"{commit}:{path}")
+        found.update(_named_files(text, tree, folders))
         for used in LOCAL_USES.findall(text):
-            folder = used.removeprefix("./").strip("/")
-            prefix = f"{folder}/" if folder else ""
-            inside = sorted(n for n in tree if n.startswith(prefix) and (folder or "/" not in n))
-            if folder and len(inside) > MAX_ACTION_FILES:
-                raise CodeHostError(
-                    f"the local action {used} has {len(inside)} files, more than the {MAX_ACTION_FILES} one approval"
-                    " can cover, so Muxxy did not push the change. Make the change by hand",
-                    retryable=False,
-                )
-            found.update(inside if folder else [n for n in inside if n in ("action.yml", "action.yaml")])
+            folder = posixpath.normpath(used).strip("/")
+            found.update(_action_files(tree, "" if folder == "." else folder, used))
     return sorted(found - already)
+
+
+def _paths_in(word: str) -> list[str]:
+    """The repo paths one word may name: the word with `.` and `..` worked out, and what follows each `/` in it.
+    A step often writes a path after the root of a checkout, such as `${{ github.workspace }}/tools/x.sh`,
+    `$GITHUB_WORKSPACE/tools/x.sh` or `/opt/app/tools/x.sh`, and no path in the repo starts with that root."""
+    parts = [part for part in posixpath.normpath(word).split("/") if part not in ("", ".")]
+    return ["/".join(parts[i:]) for i in range(len(parts))]
+
+
+def _named_files(text: str, tree: set[str], folders: set[str]) -> set[str]:
+    """The files of the repo a workflow or action names: each word that is a file's path (`_paths_in`), and each
+    that is a file's path inside a folder the same text names, as a step's `working-directory` or a `cd` does."""
+    paths = [path for word in WORDS.split(text) for path in _paths_in(word)]
+    found = {path for path in paths if path in tree}
+    named = {path for path in paths if path in folders}
+    if named:
+        # A file's path as written inside each named folder that holds it.
+        inside: dict[str, set[str]] = {}
+        for name in tree:
+            folder = name
+            while "/" in folder:
+                folder = folder.rsplit("/", 1)[0]
+                if folder in named:
+                    inside.setdefault(name[len(folder) + 1 :], set()).add(name)
+        found.update(name for path in paths for name in inside.get(path, ()))
+    return found
+
+
+def _action_of(path: str, tree: set[str]) -> str:
+    """The folder of the local action under ACTIONS_DIR that holds path: the nearest one above it with an
+    action.yml or action.yaml. "" for a path in none."""
+    folder = posixpath.dirname(path)
+    while folder.startswith(ACTIONS_DIR + "/"):
+        if {f"{folder}/action.yml", f"{folder}/action.yaml"} & tree:
+            return folder
+        folder = posixpath.dirname(folder)
+    return ""
+
+
+def _action_files(tree: set[str], folder: str, used: str) -> list[str]:
+    """The files of the local action in folder, which it may run: all of them, or for the repo's root ("") its
+    action.yml alone.
+
+    Raises:
+        CodeHostError: The action has more files than one approval can cover.
+    """
+    if not folder:
+        return [name for name in ("action.yml", "action.yaml") if name in tree]
+    inside = [name for name in tree if name.startswith(f"{folder}/")]
+    if len(inside) > MAX_ACTION_FILES:
+        raise CodeHostError(
+            f"the local action {used} has {len(inside)} files, more than the {MAX_ACTION_FILES} one approval"
+            " can cover, so Muxxy did not push the change. Make the change by hand",
+            retryable=False,
+        )
+    return inside
 
 
 @cache
