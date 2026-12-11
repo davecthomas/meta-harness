@@ -155,6 +155,8 @@ class Script:
     base_ran: list[BaseChecksRequest] = field(default_factory=list)
     # Each run goes on until it is canceled, heartbeating, and started is set once it runs.
     cancel_runs: bool = False
+    # The type of the error a canceled run ends with when it ends on its own as the cancel comes; "": the cancel.
+    cancel_ends_as: str = ""
     started: asyncio.Event = field(default_factory=asyncio.Event)
     # What cleanup_run reads off a run's grant: None for a cost no one learned.
     cleanup_cost: str | None = "0"
@@ -212,9 +214,16 @@ class Script:
                 raise ApplicationError("Worker is shutting down", type="WorkerShutdown", non_retryable=True)
             if self.cancel_runs:
                 self.started.set()
-                while True:
-                    activity.heartbeat()
-                    await asyncio.sleep(0.05)
+                try:
+                    while True:
+                        activity.heartbeat()
+                        await asyncio.sleep(0.05)
+                except asyncio.CancelledError:
+                    if not self.cancel_ends_as:
+                        raise
+                    raise ApplicationError(
+                        f"{self.cancel_ends_as}: no answer", type=self.cancel_ends_as, non_retryable=True
+                    ) from None
             review = None
             if self.run_blocked is not None and request.prompt == "task":
                 return HarnessResult(

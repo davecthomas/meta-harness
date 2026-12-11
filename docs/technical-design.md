@@ -1902,6 +1902,9 @@ in `run_service.run_cost` from the first answer that gives it (`_revoke_grant` i
   an error naming the run (behind the `unknown-run-cost` patch).
 - A run canceled with its workflow is recorded before the task is marked canceled. `cleanup_run` reads its kept cost,
   and `attempt_finished` records it, so its task and goal count it (behind the `canceled-run-cost` patch).
+- A cancel can come just as `run_harness` ends on its own. The SDK then raises the cancel in place of the activity's
+  end, or hands it to the activity, which never sees it. Either way the workflow stops the run and counts it once, and
+  the task ends canceled (behind the `cancel-meets-run-end` patch).
 
 The workflow asks `failures.of_run` (`supervisor/failures.py`) whose a failure is and what comes next. The Task
 Manager reads the same module's table (`CAUSES`), so the two agree.

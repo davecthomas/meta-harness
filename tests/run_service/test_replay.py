@@ -336,6 +336,14 @@ SCENARIOS = {
     "patched-run-failure-owner": {"verdicts": [CLEAN], "goal_id": "g-1", "auto_merge": True, "worker_restarts": 1},
     # And one that keeps failing: after the waits, the task fails outside it, with no other candidate tried.
     "patched-run-failure-owner-outside": {"verdicts": [CLEAN], "goal_id": "g-1", "worker_restarts": 50},
+    # After the cancel-meets-run-end patch: the run took the task's cancel and ended on its own failure on Muxxy's
+    # side all the same. The run is stopped and counted, not taken up again, and the task ends canceled.
+    "patched-cancel-meets-run-end": {
+        "goal_id": "g-1",
+        "cancel_runs": True,
+        "cancel_ends_as": "HarnessUnavailable",
+        "cleanup_cost": "2.50",
+    },
 }
 
 
