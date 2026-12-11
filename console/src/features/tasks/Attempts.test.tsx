@@ -3,7 +3,7 @@ import { MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
 import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
-import { CompareAttempts } from "./Attempts";
+import { CompareAttempts, RunAttempts } from "./Attempts";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -45,4 +45,57 @@ test("attempts show side by side, and Pick this one sends the operator's choice"
   expect(within(screen.getByTestId("attempt-2")).queryByRole("button")).toBeNull();
   fireEvent.click(within(first).getByRole("button", { name: "Pick this one" }));
   await waitFor(() => expect(posted).toEqual([{ text: "1", when: "choose" }]));
+});
+
+const WAITING = {
+  task_id: "t-1",
+  waiting: true,
+  attempts: [{ attempt: 1, run_id: "t-1:run-1", candidate: "harness:pi-lean/claude:sonnet", decision: "finished", detail: "", spent_usd: "1.20", files: [], patch: "" }],
+};
+
+// Answers every read with the attempts, and holds every send until the test refuses it.
+function refusing(detail: string): () => void {
+  let refuse!: () => void;
+  vi.stubGlobal("fetch", (_url: string, init?: RequestInit) =>
+    init?.method === "POST"
+      ? new Promise<Response>((done) => (refuse = () => done(new Response(JSON.stringify({ detail }), { status: 409 }))))
+      : Promise.resolve(new Response(JSON.stringify(WAITING), { status: 200, headers: { "Content-Type": "application/json" } })),
+  );
+  return () => refuse();
+}
+
+test("Pick this one is busy from the press, and a refusal shows beside it", async () => {
+  const refuse = refusing("The task no longer waits for a pick.");
+  render(
+    <MantineProvider theme={theme}>
+      <CompareAttempts taskId="t-1" />
+    </MantineProvider>,
+  );
+  const pick = await screen.findByRole("button", { name: "Pick this one" });
+  fireEvent.click(pick);
+  expect(pick.getAttribute("aria-busy")).toBe("true");
+  expect(pick.textContent).toBe("Picking…");
+  refuse();
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain("The task no longer waits for a pick. Nothing changed.");
+  expect(pick.parentElement?.contains(failed)).toBe(true);
+  // The attempts stay shown.
+  expect(screen.getByTestId("attempt-1")).toBeTruthy();
+});
+
+test("Run attempts is busy from the press, and a refusal shows beside it", async () => {
+  const refuse = refusing("The task has started.");
+  render(
+    <MantineProvider theme={theme}>
+      <RunAttempts taskId="t-1" attempts={1} />
+    </MantineProvider>,
+  );
+  const runIt = screen.getByRole("button", { name: "Run attempts" });
+  fireEvent.click(runIt);
+  expect(runIt.getAttribute("aria-busy")).toBe("true");
+  expect(runIt.textContent).toBe("Setting…");
+  refuse();
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain("The task has started. Nothing changed.");
+  expect(runIt.parentElement?.contains(failed)).toBe(true);
 });

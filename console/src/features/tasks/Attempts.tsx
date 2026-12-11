@@ -1,5 +1,4 @@
-import { errorText } from "../../components/ReadFailed";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Group, Paper, ScrollArea, Select, SimpleGrid, Stack, Text } from "@mantine/core";
 import { IconCheck, IconCopy } from "@tabler/icons-react";
 import { notifications } from "@mantine/notifications";
@@ -7,13 +6,12 @@ import { api, type AttemptsCompare } from "../../api";
 import { ErrorAlert } from "../../components/ui";
 import { CandidateName, DecisionBadge } from "./words";
 import { ActionButton } from "../../components/ActionButton";
-import { notMoved } from "../../client";
-import { notMovedSend } from "../../action";
+import { useData } from "../../data";
 
 // On a task that has not started: run it as several attempts at once, for an operator to compare and pick one.
-export function RunAttempts({ taskId, attempts, onSet }: { taskId: string; attempts: number; onSet: () => void }) {
+// Run attempts is busy until the page shows the task with its new count, with a failure beside it (action.ts).
+export function RunAttempts({ taskId, attempts }: { taskId: string; attempts: number }) {
   const [count, setCount] = useState(String(Math.max(2, attempts)));
-  const [error, setError] = useState<string | null>(null);
   return (
     <Paper withBorder p="sm" mb="md">
       <Group gap="sm" align="flex-end">
@@ -22,21 +20,15 @@ export function RunAttempts({ taskId, attempts, onSet }: { taskId: string; attem
           leftSection={<IconCopy size={16} />}
           variant="light"
           doing="Setting…"
-          run={async () => {
-            try {
-              await notMovedSend(api.setAttempts(taskId, Number(count)));
-              notifications.show({ color: "teal", title: `${count} attempts`, message: "The task runs them at the same time on its tier's models, then waits for you to pick one." });
-              onSet();
-            } catch (err) {
-              setError(errorText(err));
-            }
+          run={async (run) => {
+            await run(api.setAttempts(taskId, Number(count)));
+            notifications.show({ color: "teal", title: `${count} attempts`, message: "The task runs them at the same time on its tier's models, then waits for you to pick one." });
           }}
         >
           Run attempts
         </ActionButton>
         {attempts > 1 && <Text size="sm" c="dimmed">Set to {attempts} attempts.</Text>}
       </Group>
-      <ErrorAlert error={error} />
     </Paper>
   );
 }
@@ -72,21 +64,19 @@ function PatchView({ patch }: { patch: string }) {
 }
 
 // A task's attempts side by side: each one's candidate, how it ended, cost, files and lines changed, and its diff.
-// While the task waits, Pick this one sends the operator's choice; its changes become the pull request.
+// While the task waits, Pick this one sends the operator's choice; its changes become the pull request. The store
+// reads the attempts again when the task changes, and a failed read keeps them shown with the reason.
 export function CompareAttempts({ taskId }: { taskId: string }) {
-  const [compare, setCompare] = useState<AttemptsCompare | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const read = useData(api.attempts(taskId));
+  const compare: AttemptsCompare | null = read.data;
   const [picked, setPicked] = useState<number | null>(null);
 
-  useEffect(() => {
-    notMoved(api.attempts(taskId)).then(setCompare, (err) => setError(errorText(err)));
-  }, [taskId]);
-
-  if (error) return <ErrorAlert error={error} />;
+  if (!compare && read.error) return <ErrorAlert error={read.error} />;
   if (!compare) return <Text size="sm" c="dimmed">Reading the attempts…</Text>;
   if (!compare.attempts.length) return null;
   return (
     <Stack gap="sm">
+      <ErrorAlert error={read.error} />
       {compare.waiting && <Text size="sm">The task is waiting for you. Pick the attempt whose changes should become the pull request.</Text>}
       <SimpleGrid cols={{ base: 1, md: Math.min(compare.attempts.length, 4) }}>
         {compare.attempts.map((a) => {
@@ -111,14 +101,10 @@ export function CompareAttempts({ taskId }: { taskId: string }) {
                     leftSection={<IconCheck size={14} />}
                     disabled={picked !== null}
                     doing="Picking…"
-                    run={async () => {
-                      try {
-                        await notMovedSend(api.messageTask(taskId, String(a.attempt), "choose"));
-                        setPicked(a.attempt);
-                        notifications.show({ color: "teal", title: `Attempt ${a.attempt} picked`, message: "Its changes become the pull request." });
-                      } catch (err) {
-                        setError(errorText(err));
-                      }
+                    run={async (run) => {
+                      await run(api.messageTask(taskId, String(a.attempt), "choose"));
+                      setPicked(a.attempt);
+                      notifications.show({ color: "teal", title: `Attempt ${a.attempt} picked`, message: "Its changes become the pull request." });
                     }}
                   >
                     {picked === a.attempt ? "Picked" : "Pick this one"}
