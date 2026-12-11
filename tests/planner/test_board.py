@@ -72,6 +72,24 @@ def test_a_set_aside_issue_the_needs_ask_about_is_on_the_board_and_not_listed_as
     assert second["column"] != "attention" and second["set_aside"] == "it failed twice"
 
 
+def test_an_open_set_aside_issue_nobody_is_asked_about_is_stopped():
+    aside = _row(set_aside="its review found problems", task_id="t1", task_status="review_unresolved")
+
+    found = _place([aside], [_task("t1", "review_unresolved")])
+
+    assert found["github:o/r#1"]["column"] == "stopped"
+    assert found["github:o/r#1"]["set_aside"] == "its review found problems"
+
+
+def test_a_set_aside_issue_with_no_task_is_stopped_and_says_it_is_set_aside():
+    aside = _row(set_aside="it has gaps", held_reason="gaps: x")
+
+    row = _place([aside])["github:o/r#1"]
+
+    assert row["column"] == "stopped"
+    assert row["says"] == "Set aside"
+
+
 def test_an_issue_an_outside_system_holds_is_never_asked_about_nor_stopped_and_offers_nothing():
     held = _row(
         task_id="t1",

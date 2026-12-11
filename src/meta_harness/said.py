@@ -770,6 +770,55 @@ STOPS: dict[str, tuple[str, str]] = {
 }
 
 
+# What stopped a task set aside, by the situation it stopped in (supervisor/rules.py SETS_ASIDE), for a record
+# that has a cause and no stop. A review's own sentence also counts its open findings (`_open_findings`).
+CAUSES: dict[str, tuple[str, str]] = {
+    "failed": ("The task failed.", "Retry it, or cancel it."),
+    "failed_long_ago": ("The task failed some time ago and was not retried.", "Retry it, or cancel it."),
+    "failed_retries_used": ("The task failed after all its retries.", "Retry it again, or cancel it."),
+    "failed_restarts_used": (
+        "The task failed after every restart of the Muxxy service running it.",
+        "Retry it, or cancel it.",
+    ),
+    "review_clean_conflict": (
+        "The review found nothing to fix, but the pull request conflicts with the default branch.",
+        "Retry it to clear the conflict, or merge it by hand.",
+    ),
+    "merge_held": ("GitHub holds the pull request back from merging.", "Clear what holds it, then retry the task."),
+    "merge_refused": ("GitHub refused to merge the pull request.", "Fix what it refused on, then retry the task."),
+    "merge_wait_stale": (
+        "The pull request waited too long to merge.",
+        "Retry the task, or merge the pull request by hand.",
+    ),
+    "merge_tries_used": ("Muxxy used all its tries to merge the pull request.", "Merge it by hand, or retry the task."),
+    "checks_missing_restarted": (
+        "The pull request's checks did not appear, even after Muxxy restarted them.",
+        "Retry the task, or check the repository's workflows.",
+    ),
+    "blocked_on_stuck": (
+        "The task waits on another task that is stuck.",
+        "Fix the other task, or retry this one.",
+    ),
+    "blocked_on_unheld": (
+        "The task waits on another task that is not running.",
+        "Retry the other task, or retry this one.",
+    ),
+}
+
+
+def _open_findings(cause: str, count: str) -> tuple[str, str]:
+    """The sentence for a review that left findings open, with their count when the record has one."""
+    if count.isdigit() and int(count) > 0:
+        number = int(count)
+        found = "one finding" if number == 1 else f"{number} findings"
+        text = f"The review left {found} open."
+    else:
+        text = "The review left findings open."
+    if cause == "review_unresolved_conflict":
+        text = text[:-1] + ", and the pull request conflicts with the default branch."
+    return text, "Retry it first, or merge it as it is, or fix the findings on its branch."
+
+
 def failure(task: dict) -> tuple[str, str]:
     """A failed task's cause and next step, from its diagnosis (supervisor/explain.py) by kind. A review's
     findings are never the cause: a kind with no entry in STOPS says it could not tell why."""
@@ -804,7 +853,14 @@ class _Facts(dict):
         if key == "outside":
             return outside.says(str(self.get("system") or "temporal"))
         if key in ("stopped", "goes_on"):
-            stop = STOPS.get(str(self.get("stop") or ""), STOPS[""])
+            stop_name = str(self.get("stop") or "")
+            cause = str(self.get("cause") or "")
+            if stop_name or not cause:
+                stop = STOPS.get(stop_name, STOPS[""])
+            elif cause in ("review_unresolved", "review_unresolved_conflict"):
+                stop = _open_findings(cause, str(self.get("findings_open") or ""))
+            else:
+                stop = CAUSES.get(cause, STOPS[""])
             return stop[0] if key == "stopped" else stop[1]
         if key == "checks_found":
             return _FOUND.get(str(self.get("found") or "passed"), "passed")
