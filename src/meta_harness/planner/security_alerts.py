@@ -12,7 +12,8 @@ it shows up in; every advisory of one package, since one upgrade fixes them; and
 An image scan reports a CVE once for each place it finds it, and a package's CVEs one by one, so an issue for each
 alert filed the same work many times. A new alert that shares one of these with an open issue goes on that issue as
 a comment. Each alert is recorded once (`planner.security_alert`), with what it fixes and the issue it went to. A new
-issue carries LABEL and moves to its project's pick-up status (`filings.settle`), as System health's issues do.
+issue carries the security alerts' theme label (`themes.alerts_label`, config/theme_labels.json) and moves to its
+project's pick-up status (`filings.settle`), as System health's issues and a review's follow-ups do.
 
 Code scanning and dependency alerts are read apart: a kind the GitHub App lacks the grant for is logged with what to
 grant, and the other kind is still read and filed. A repo whose alerts cannot be read for another reason has what
@@ -25,7 +26,7 @@ import logging
 from typing import Any
 
 from meta_harness import db, errors, fallback, outbound
-from meta_harness.planner import filings, repos
+from meta_harness.planner import filings, repos, themes
 from meta_harness.run_service import provenance
 from meta_harness import code_hosts
 from meta_harness.trackers.base import TrackerError
@@ -40,8 +41,6 @@ FILED = ("critical", "high")
 MOST = 10
 CODE, DEPENDENCY = "code_scanning", "dependency"
 KINDS = {CODE: "Code scanning", DEPENDENCY: "Dependency"}
-# The label every issue filed here carries, so a person can find them all.
-LABEL = "muxxy-health-security"
 
 
 def _advisory(alert: dict) -> str:
@@ -219,8 +218,10 @@ async def _file_group(repo: str, alerts: list[dict], tracker: Any, writer: Any, 
     signed = provenance.Provenance(provenance.ISSUE, filing=filings.mark(key))
     text = await outbound.for_tracker(body(repo, alerts), where, outbound.BODY, outbound.FIXED, provenance=signed)
     headed = await outbound.for_tracker(title(alerts), where, outbound.TITLE, outbound.FIXED)
-    create = functools.partial(writer.create_issue, repo, headed, text, [LABEL])
-    made = await filings.once(key, writer, repo, text, create, label=LABEL)
+    # The label every issue filed here carries, so a person can find them all.
+    label = themes.alerts_label()
+    create = functools.partial(writer.create_issue, repo, headed, text, [label] if label else [])
+    made = await filings.once(key, writer, repo, text, create, label=label or None)
     settled = await filings.settle(writer, made.ref)
     if settled.moved is not None:
         # Most often the project's workflow has no move to its pick-up status, a tracker setting.

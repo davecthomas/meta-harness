@@ -1,11 +1,12 @@
-"""A merged pull request's follow-up findings become one issue. No tracker, database or event service is called."""
+"""A merged pull request's follow-up findings become issues ready to pick up, one for each theme, and a finding
+filed before goes on its open issue. No tracker, database, code host or event service is called."""
 
 import asyncio
 
 import pytest
 
-from meta_harness import outbound
-from meta_harness.planner import follow_ups
+from meta_harness import code_hosts, issue_text, outbound
+from meta_harness.planner import follow_ups, themes
 from meta_harness.trackers.base import Issue, TrackerError
 
 PR = "https://github.com/o/r/pull/9"
@@ -14,6 +15,19 @@ FINDINGS = [
     {"path": "app.py", "line": 9, "body": "One more case the rule misses."},
     {"path": None, "line": None, "body": "The README does not say this."},
 ]
+THEMES = {
+    "security_alerts": "muxxy-health-security",
+    "repos": {
+        "o/r": {
+            "default": "muxxy-planner",
+            "themes": [
+                {"label": "muxxy-console", "paths": ["console"]},
+                {"label": "muxxy-planner", "paths": ["src/planner", "app.py"]},
+                {"label": "muxxy-runs", "paths": ["src/runs"]},
+            ],
+        }
+    },
+}
 
 
 def _events(follow: list[int], merged: bool = True) -> list[dict]:
@@ -28,10 +42,45 @@ def _events(follow: list[int], merged: bool = True) -> list[dict]:
     return found
 
 
-def test_the_follow_ups_are_the_ones_the_last_review_left_on_a_pull_request_that_merged():
+def _rounds(*rounds: tuple[list[dict], list[int]], pr_url: str = PR, also: tuple[dict, ...] = ()) -> list[dict]:
+    """A review of several rounds, each its findings and which of them (from 1) are follow-ups, then the merge."""
+    found, at = [], 0
+    for n, (findings, follow) in enumerate(rounds, 1):
+        found += [
+            {"position": at + 1, "event_type": "review_submitted", "payload": {"findings": findings}},
+            {"position": at + 2, "event_type": "pull_request_reviewed", "payload": {"round": n, "follow_ups": follow}},
+        ]
+        at += 2
+    return [*found, *also, {"position": at + 1, "event_type": "pull_request_merged", "payload": {"pr_url": pr_url}}]
+
+
+def test_the_follow_ups_are_the_ones_the_reviews_left_on_a_pull_request_that_merged():
     assert follow_ups.left(_events([2, 3])) == (PR, [FINDINGS[1], FINDINGS[2]])
     assert follow_ups.left(_events([])) == (PR, [])
     assert follow_ups.left(_events([2, 3], merged=False)) == ("", []), "nothing is filed for an unmerged one"
+
+
+def test_a_follow_up_raised_only_in_the_first_of_three_rounds_is_kept_once():
+    """PR #992's round 2 raised a finding that round 3 did not repeat, and only the last round's were filed."""
+    board = {"path": "src/board.py", "line": 442, "body": "`waiting_for` drops a task that has two holds."}
+    reworded = {"path": "src/board.py", "line": 450, "body": "When a task has two holds, `waiting_for` loses one."}
+    blocking = {"path": "src/api.py", "line": 7, "body": "The route returns 500."}
+    later = {"path": "src/api.py", "line": 30, "body": "`limit` is never checked."}
+
+    found = follow_ups.left(_rounds(([blocking, board], [2]), ([reworded], [1]), ([later], [1])))
+
+    assert found == (PR, [board, later]), "a finding raised again is kept once, as first raised"
+
+
+def test_a_follow_up_raised_again_as_blocking_or_dismissed_is_left_out():
+    """The merge waited for the blocking one, so it was fixed or set aside; an operator dismissed the other."""
+    first = {"path": "src/a.py", "line": 3, "body": "`parse` swallows the error."}
+    other = {"path": "src/b.py", "line": 8, "body": "No test covers `retry`."}
+    dismissed = {"position": 2.5, "event_type": "finding_dismissed", "payload": {"round": 1, "finding": 2}}
+
+    found = follow_ups.left(_rounds(([first, other], [1, 2]), ([first], []), also=(dismissed,)))
+
+    assert found == (PR, [])
 
 
 def test_a_security_reviews_verdict_is_no_rounds_whenever_it_came():
@@ -39,6 +88,21 @@ def test_a_security_reviews_verdict_is_no_rounds_whenever_it_came():
     other = {"event_type": "review_submitted", "payload": {"findings": [{"path": "ci.yml", "body": "A secret."}]}}
     for at in (0.5, 2.5, 4.5):
         assert follow_ups.left([*_events([2, 3]), {**other, "position": at}]) == (PR, [FINDINGS[1], FINDINGS[2]])
+
+
+def test_one_finding_is_matched_by_its_file_and_the_code_it_names_however_it_is_worded():
+    one = {"path": "src/board.py", "line": 442, "body": "`waiting_for` drops a task with two `holds`."}
+    reworded = {"path": "/src/board.py", "line": 470, "body": "A task with two `holds` loses one in `waiting_for`."}
+    another = {"path": "src/board.py", "line": 442, "body": "`waiting_for` has no test."}
+    elsewhere = {**one, "path": "src/other.py"}
+
+    assert follow_ups.key("O/R", one) == follow_ups.key("o/r", reworded)
+    assert follow_ups.key("o/r", one) != follow_ups.key("o/r", another), "other names: another finding"
+    assert follow_ups.key("o/r", one) != follow_ups.key("o/r", elsewhere), "another file: another finding"
+    assert follow_ups.key("o/r", one) != follow_ups.key("o/s", one), "another repo: another finding"
+    plain = {"path": "src/board.py", "line": 12, "body": "This loop never ends."}
+    assert follow_ups.same(plain) == "src/board.py:line:12", "with no code named, its line tells it"
+    assert follow_ups.same({**plain, "path": None}) == follow_ups.same({"body": "this loop, never ends"})
 
 
 def test_the_issue_says_where_the_findings_came_from_and_names_each_ones_file_and_line():
@@ -49,19 +113,50 @@ def test_the_issue_says_where_the_findings_came_from_and_names_each_ones_file_an
     )
 
 
+def test_the_issue_ends_with_a_check_for_each_finding_and_its_paths_so_a_goal_can_take_it_in():
+    ending = follow_ups.ending([FINDINGS[1], FINDINGS[2], {"path": "src/x.py", "body": "Y."}])
+
+    assert issue_text.acceptance_checks(ending) == [
+        "The finding on `app.py` line 9 no longer applies.",
+        'The finding "The README does not say this." no longer applies.',
+        "The finding on `src/x.py` no longer applies.",
+    ]
+    assert issue_text.issue_paths(ending) == ["app.py", "src/x.py"]
+
+
 class Tracker:
     scheme = "github"
 
-    def __init__(self, refuses: bool = False) -> None:
-        self.created, self.refuses = [], refuses
+    def __init__(self, refuses: bool = False, stuck: bool = False) -> None:
+        self.created, self.refuses, self.stuck = [], refuses, stuck
+        self.ready: list[str] = []
+        self.comments: list[tuple[str, str]] = []
+        self.issues: dict[str, Issue] = {}
 
     async def create_issue(self, repo, title, body, labels):
         if self.refuses:
             raise TrackerError("403", retryable=False, status=403)
+        number = 50 + len(self.created)
+        made = Issue(
+            ref=f"github:{repo}#{number}", repo=repo, number=number, title=str(title), body=str(body),
+            labels=list(labels), state="open",
+        )  # fmt: skip
         self.created.append((repo, str(title), str(body), labels))
-        return Issue(
-            ref=f"github:{repo}#50", repo=repo, number=50, title=str(title), body=str(body), labels=[], state="open"
-        )
+        self.issues[made.ref] = made
+        return made
+
+    async def make_ready(self, ref):
+        if self.stuck:
+            raise TrackerError("the workflow has no move to Ready for Development", retryable=False, status=400)
+        self.ready.append(ref)
+        return True
+
+    async def comment(self, ref, body):
+        self.comments.append((ref, str(body)))
+        return ""
+
+    async def read(self, ref):
+        return self.issues[ref]
 
 
 class Events:
@@ -83,6 +178,7 @@ def world(monkeypatch):
     monkeypatch.setattr(follow_ups, "_unfiled", lambda goal_id: [link])
     monkeypatch.setattr(follow_ups, "_remember", lambda ref, filed: remembered.append((ref, filed)))
     monkeypatch.setattr(follow_ups, "goal_tracker", lambda tracker, goal: tracker)
+    monkeypatch.setattr(themes, "settings", lambda: {"security_alerts": "", "repos": {}})
 
     async def passed(text, where, kind, source, provenance=None):
         return outbound.Checked(str(text), outbound.Context(outbound.destination_of(where), kind, source, provenance))
@@ -90,20 +186,36 @@ def world(monkeypatch):
     monkeypatch.setattr(follow_ups.outbound, "for_tracker", passed)
     monkeypatch.setattr(follow_ups.outbound, "writing_outcomes", lambda checked: [])
     monkeypatch.setattr(follow_ups.writing, "record", lambda *a, **k: None)
-    # No database here: each filing is made at once (filings.py has its own tests).
+    # No database here: each filing is made at once, and what each issue holds is kept in memory (filings.py has
+    # its own tests).
+    held: dict[str, str] = {}
+
+    async def holding(reader, keys):
+        found = {}
+        for key in keys:
+            if key in held and (await reader.read(held[key])).state == "open":
+                found[key] = held[key]
+        return found
+
+    async def hold(keys, repo, ref):
+        held.update(dict.fromkeys(keys, ref))
+
     monkeypatch.setattr(follow_ups.filings, "once", lambda key, writer, repo, text, create, *a, **k: create())
+    monkeypatch.setattr(follow_ups.filings, "holding", holding)
+    monkeypatch.setattr(follow_ups.filings, "hold", hold)
     return remembered
 
 
-def test_a_merged_pull_request_with_follow_ups_gets_one_issue_with_no_goal_label_filed_once(world):
+def test_a_merged_pull_request_with_follow_ups_gets_one_issue_ready_to_pick_up_with_no_goal_label(world):
     tracker, events, errors = Tracker(), Events(_events([2, 3])), []
 
     filed = asyncio.run(follow_ups.file({"id": "g-1"}, tracker, events, errors))
 
     assert filed == ["github:o/r#50"] and errors == [] and world == [("github:o/r#1", "github:o/r#50")]
     ((repo, title, body, labels),) = tracker.created
-    assert (repo, title, labels) == ("o/r", "Follow-ups from: Fix the bug", [])
-    assert "`app.py` line 9" in body and PR in body
+    assert (repo, title, labels) == ("o/r", "Follow-ups from: Fix the bug", []), "a repo with no themes: no label"
+    assert "`app.py` line 9" in body and PR in body and "## Acceptance checks" in body and "Paths: app.py" in body
+    assert tracker.ready == ["github:o/r#50"], "moved to its project's pick-up status"
     assert events.emitted[-1] == (
         "follow_ups_filed",
         {"ref": "github:o/r#50", "from_ref": "github:o/r#1", "goal_id": "g-1", "pr_url": PR, "findings": 2},
@@ -122,6 +234,95 @@ def test_a_tracker_that_refuses_is_reported_and_the_next_sweep_tries_again(world
 
     assert asyncio.run(follow_ups.file({"id": "g-1"}, Tracker(refuses=True), Events(_events([2])), errors)) == []
     assert world == [] and errors[0].startswith("github:o/r#1: its follow-ups could not be filed")
+
+
+def test_an_issue_that_cannot_be_moved_is_kept_and_logged_as_setup(world, caplog):
+    tracker = Tracker(stuck=True)
+
+    with caplog.at_level("WARNING"):
+        filed = asyncio.run(follow_ups.file({"id": "g-1"}, tracker, Events(_events([2])), []))
+
+    assert filed == ["github:o/r#50"] and world == [("github:o/r#1", "github:o/r#50")]
+    (record,) = [r for r in caplog.records if "pick-up status" in r.getMessage()]
+    assert record.problem == "setup" and record.fix_at == "config:trackers"
+
+
+def test_a_pull_request_spanning_themes_files_one_issue_for_each_with_its_own_findings(world, monkeypatch):
+    monkeypatch.setattr(themes, "settings", lambda: THEMES)
+    console = {"path": "console/src/App.tsx", "line": 4, "body": "`useNow` runs on every render."}
+    planner = {"path": "src/planner/sweep.py", "line": 8, "body": "`sweep_one` holds its lock too long."}
+    tracker = Tracker()
+
+    filed = asyncio.run(follow_ups.file({"id": "g-1"}, tracker, Events(_rounds(([console, planner], [1, 2]))), []))
+
+    assert filed == ["github:o/r#50", "github:o/r#51"] and tracker.ready == filed
+    (_, first, body_one, labels_one), (_, second, body_two, labels_two) = tracker.created
+    assert (labels_one, labels_two) == (["muxxy-console"], ["muxxy-planner"])
+    assert (first, second) == (
+        "Follow-ups from: Fix the bug (muxxy-console)",
+        "Follow-ups from: Fix the bug (muxxy-planner)",
+    )
+    assert "useNow" in body_one and "sweep_one" not in body_one and "Paths: console/src/App.tsx" in body_one
+    assert "sweep_one" in body_two and "useNow" not in body_two
+
+
+def test_a_finding_with_no_file_takes_the_theme_of_most_of_the_pull_requests_files(world, monkeypatch):
+    monkeypatch.setattr(themes, "settings", lambda: THEMES)
+
+    async def files(self, repo, number):
+        assert (repo, number) == ("o/r", 9)
+        return [{"path": "src/runs/a.py"}, {"path": "src/runs/b.py"}, {"path": "console/x.ts"}]
+
+    monkeypatch.setattr(code_hosts.GitHub, "pull_request_files", files)
+    tracker = Tracker()
+
+    asyncio.run(follow_ups.file({"id": "g-1"}, tracker, Events(_events([3])), []))
+
+    ((_, _, _, labels),) = tracker.created
+    assert labels == ["muxxy-runs"]
+
+
+def test_a_finding_open_in_another_follow_up_is_added_to_it_once_and_not_filed_again(world, monkeypatch):
+    other = {"ref": "github:o/r#2", "repo": "o/r", "task_id": "t-1", "title": "Another fix"}
+    tracker = Tracker()
+    asyncio.run(follow_ups.file({"id": "g-1"}, tracker, Events(_events([2])), []))
+    reworded = {"path": "app.py", "line": 9, "body": "The rule misses one more case."}
+    events = Events(_rounds(([reworded, {"path": "lib.py", "line": 2, "body": "`x` is unused."}], [1, 2])))
+    monkeypatch.setattr(follow_ups, "_unfiled", lambda goal_id: [other])
+
+    filed = asyncio.run(follow_ups.file({"id": "g-1"}, tracker, events, []))
+    asyncio.run(follow_ups.file({"id": "g-1"}, tracker, events, []))
+
+    assert filed == ["github:o/r#51"] and len(tracker.created) == 2, "only the new finding is filed"
+    assert "lib.py" in tracker.created[1][2] and "rule misses" not in tracker.created[1][2]
+    ((ref, comment),) = tracker.comments
+    assert ref == "github:o/r#50" and "raised this finding again" in comment and PR in comment
+    assert "The rule misses one more case." in comment, "once, though the sweep ran twice"
+
+
+def test_a_pull_request_whose_every_finding_is_open_files_nothing_and_remembers_the_issue(world, monkeypatch):
+    tracker = Tracker()
+    asyncio.run(follow_ups.file({"id": "g-1"}, tracker, Events(_events([2, 3])), []))
+    other = {"ref": "github:o/r#2", "repo": "o/r", "task_id": "t-1", "title": "Another fix"}
+    monkeypatch.setattr(follow_ups, "_unfiled", lambda goal_id: [other])
+
+    filed = asyncio.run(follow_ups.file({"id": "g-1"}, tracker, Events(_events([2, 3])), []))
+
+    assert filed == [] and len(tracker.created) == 1 and world[-1] == ("github:o/r#2", "github:o/r#50")
+    assert [ref for ref, _ in tracker.comments] == ["github:o/r#50"]
+
+
+def test_a_finding_whose_issue_closed_since_is_filed_again(world, monkeypatch):
+    tracker = Tracker()
+    asyncio.run(follow_ups.file({"id": "g-1"}, tracker, Events(_events([2])), []))
+    tracker.issues["github:o/r#50"] = Issue(
+        ref="github:o/r#50", repo="o/r", number=50, title="", body="", labels=[], state="closed"
+    )
+    other = {"ref": "github:o/r#2", "repo": "o/r", "task_id": "t-1", "title": "Another fix"}
+    monkeypatch.setattr(follow_ups, "_unfiled", lambda goal_id: [other])
+
+    assert asyncio.run(follow_ups.file({"id": "g-1"}, tracker, Events(_events([2])), [])) == ["github:o/r#51"]
+    assert tracker.comments == []
 
 
 def test_each_finding_comes_through_the_writing_pass_whole_with_its_file_and_line(monkeypatch):
@@ -150,3 +351,32 @@ def test_each_finding_comes_through_the_writing_pass_whole_with_its_file_and_lin
         assert "- `src/meta_harness/planner/repo_health.py` line 302: No test runs renew_one." in filed
         assert "- `src/meta_harness/planner/store.py` line 40: It raises ValueError on an empty list." in filed
         assert "- `src/meta_harness/planner/store.py` line 88: The log line drops {err}." in filed
+
+
+def test_the_filed_issue_keeps_each_finding_whole_and_ends_with_its_checks_and_paths(world, monkeypatch):
+    """Through the real pipeline: the writing pass reads the findings, and the checks and Paths: line come after
+    it, as written, so a goal can size the issue."""
+    from meta_harness.run_service import writing
+
+    async def as_asked(text, *args, **kwargs):
+        return text, "0"
+
+    async def prepared(text, where, kind, source, provenance=None):
+        return await outbound.prepare(text, outbound.Context(outbound.destination_of(where), kind, source, provenance))
+
+    monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
+    monkeypatch.setenv("GATEWAY_API_KEY", "key")
+    monkeypatch.setattr(writing, "enabled", lambda: True)
+    monkeypatch.setattr(writing, "rewrite", as_asked)
+    monkeypatch.setattr(follow_ups.outbound, "for_tracker", prepared)
+    named = {"path": "src/meta_harness/planner/store.py", "line": 40, "body": "It raises ValueError on an empty list."}
+    tracker = Tracker()
+
+    asyncio.run(follow_ups.file({"id": "g-1"}, tracker, Events(_rounds(([named], [1]))), []))
+
+    ((_, _, body, _),) = tracker.created
+    assert "- `src/meta_harness/planner/store.py` line 40: It raises ValueError on an empty list." in body
+    assert issue_text.acceptance_checks(body) == [
+        "The finding on `src/meta_harness/planner/store.py` line 40 no longer applies."
+    ]
+    assert issue_text.issue_paths(body) == ["src/meta_harness/planner/store.py"]
