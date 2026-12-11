@@ -1,0 +1,54 @@
+"""What an issue's text says: which of its acceptance checks are commands to run."""
+
+from meta_harness import issue_text
+
+BODY = (
+    "Fix it.\n\n## Acceptance checks\n\n"
+    "- `uv run pytest -q tests/approvals`\n"
+    "- pnpm test -- run in the browser\n"
+    "- Checked in Chrome before the merge\n"
+)
+
+
+def test_a_check_in_backticks_is_a_command():
+    assert issue_text.is_command("`uv run pytest -q tests/approvals`")
+    assert issue_text.is_command("`uv run pytest -q tests/planner/test_plan_review.py -k approve`")
+    assert issue_text.is_command("`make test` passes")
+    assert issue_text.is_command("  `./scripts/check.sh`  ")
+
+
+def test_a_check_that_starts_with_a_known_runner_is_a_command():
+    for check in (
+        "uv run pytest -q",
+        "npm test",
+        "pnpm test -- run in the browser",
+        "npx playwright test",
+        "make",
+        "pytest -q tests",
+        "cargo test",
+        "go test ./...",
+    ):
+        assert issue_text.is_command(check), check
+
+
+def test_a_check_in_words_is_no_command():
+    for check in (
+        "Checked in Chrome before the merge",
+        "The owner approves the change",
+        "Make sure the page reads right on a phone",
+        "Go to the settings page and look",
+        "the tests pass",
+        "",
+    ):
+        assert not issue_text.is_command(check), check
+
+
+def test_the_checks_as_written_keep_their_backticks_and_acceptance_checks_drop_them():
+    written = issue_text.checks_as_written(BODY)
+    assert written == [
+        "`uv run pytest -q tests/approvals`",
+        "pnpm test -- run in the browser",
+        "Checked in Chrome before the merge",
+    ]
+    assert issue_text.acceptance_checks(BODY) == [check.strip("`") for check in written]
+    assert [issue_text.is_command(check) for check in written] == [True, True, False]

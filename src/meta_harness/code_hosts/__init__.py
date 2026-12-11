@@ -36,6 +36,7 @@ if TYPE_CHECKING:
         COMMIT_EMAIL as COMMIT_EMAIL,
         PASSING_CONCLUSIONS as PASSING_CONCLUSIONS,
         WORKFLOWS_DIR as WORKFLOWS_DIR,
+        workflow_files as workflow_files,
         is_local as is_local,
         reader as reader,
         branch_at as branch_at,

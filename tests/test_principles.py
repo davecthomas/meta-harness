@@ -77,6 +77,7 @@ FLIPS: dict[str, tuple] = {
             "failed_long_ago",
             "stronger_left",
             "fix_again_left",
+            "retry_left",
             "start_over_left",
             "clean_review",
             "raise_left",
@@ -277,6 +278,18 @@ def test_p1_every_wait_of_the_task_managers_has_an_end():
             assert stale.owner != "supervisor" or stale.action != "wait", f"{decision.kind}: stale and still a wait"
 
 
+def test_p1_with_the_retry_remedy_off_no_retry_of_the_tasks_own_is_left_to_the_task_manager():
+    """The task policy's `remedies.retry` at 0 turns the retry remedy off. A retry the Task Manager decided anyway
+    would do nothing, and the task would sit with nobody. Only a try that is none of the task's own runs: after the
+    outside system it waited on is back (principle 12), or after Muxxy's own service restarted (principle 13)."""
+    for facts, _ in _walk():
+        if facts.status != "failed":
+            continue
+        off = decide(dataclasses.replace(facts, retry_left=False))
+        if off.owner == "supervisor" and off.action == "retry":
+            assert off.situation == "retry_after_outside" or facts.restarted, f"{off.kind}: a retry with it off"
+
+
 def test_p1_every_run_status_says_what_comes_next():
     for kind in said.RUN_KINDS:
         assert said.KINDS[kind].next, f"{kind}: a status change that says nothing of what comes next"
@@ -298,10 +311,12 @@ def _obvious(facts: Facts) -> str:
         if facts.status == "ready" and facts.auto_merge and facts.mergeable == "clean":
             return "" if facts.merge_refused_at_head else "merge"
     failed = facts.status == "failed" and facts.goal in rules.RUNNABLE and not facts.permission
+    # The task policy may turn the task's own retries off. One after Muxxy's own restart is none of its tries.
+    retries = facts.retry_left or facts.restarted
     if failed and facts.unmerged:
         # A run that needs a change not merged yet: a new run stops the same way until the default branch moves.
-        return "system_retry" if facts.base_moved and facts.drives_left else ""
-    if failed and facts.failure == "transient" and facts.drives_left and not facts.failed_long_ago:
+        return "system_retry" if facts.base_moved and facts.drives_left and facts.retry_left else ""
+    if failed and facts.failure == "transient" and facts.drives_left and not facts.failed_long_ago and retries:
         return "system_retry"
     if failed and facts.after_outside:
         return "system_retry"

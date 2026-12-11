@@ -265,6 +265,22 @@ def test_the_plan_check_refuses_a_task_whose_acceptance_checks_are_all_manual():
     assert plans.validate([draft("mixed", body=mixed)], REPOS) == []
 
 
+def test_the_plan_check_reads_a_command_check_as_a_command_whatever_words_it_holds():
+    commands = (
+        "`uv run pytest -q tests/approvals`",
+        "`uv run pytest -q tests/planner/test_plan_review.py -k approve`",
+        "pnpm test -- run in the browser",
+        "uv run pytest -q tests/approvals",
+    )
+    for check in commands:
+        body = f"Build.\n\n## Acceptance checks\n\n- {check}"
+        assert plans.validate([draft("cmd", body=body)], REPOS) == [], check
+    said = "This task asks for a step only a person can do. Leave it out of the tasks."
+    for check in ("Checked in Chrome before the merge", "The owner approves the change"):
+        body = f"Build.\n\n## Acceptance checks\n\n- {check}"
+        assert plans.problems([draft("person", body=body)], REPOS) == [(f"person: {said}", said)], check
+
+
 def test_a_plan_drafted_from_an_issue_asking_for_a_chrome_check_has_no_task_for_it_and_names_it_in_gaps():
     import asyncio
 

@@ -1035,6 +1035,19 @@ def test_an_issue_that_changes_a_workflow_file_is_held_until_its_goals_access_ma
     _sweep(client, goal)
     assert _task(tasks, other) is not None
 
+    # So does one that changes only a local action: GitHub takes its push without the workflows permission, and a
+    # person still approves the change before it is pushed. One that names the workflows folder itself is held.
+    action = f"Cache the setup action.\n\nPaths: .github/actions/setup/action.yml\n\n{CHECKS}"
+    folder = f"Pin every workflow's actions.\n\nPaths: .github/workflows/\n\n{CHECKS}"
+    local, whole = (tracker.add(REPO, _number(), body=b, labels=[goal["label"]]) for b in (action, folder))
+    for new in (local, whole):
+        tracker.issues[new].author_association = "OWNER"
+    access["why"] = "the GitHub App is not allowed to. Give it Workflows: read and write on GitHub"
+    swept = _sweep(client, goal)
+    assert _task(tasks, local) is not None and local not in swept["held"]
+    assert _task(tasks, whole) is None and whole in swept["held"]
+    assert _shown(client, goal)[whole]["held_reason"].startswith("it changes .github/workflows, and Muxxy may not")
+
     # Once its access may push one, the next sweep runs it.
     access["why"] = ""
     _sweep(client, goal)
