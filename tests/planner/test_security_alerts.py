@@ -5,7 +5,7 @@ import uuid
 
 import pytest
 
-from meta_harness.planner import repos, security_alerts
+from meta_harness.planner import repos, security_alerts, themes
 from meta_harness import code_hosts, db, problems
 from meta_harness.code_hosts import github as github_adapter
 from meta_harness.github_app import GitHubAppError
@@ -59,7 +59,7 @@ def test_each_new_high_or_critical_alert_is_filed_once_and_a_lower_one_is_left(r
     assert len(filed) == 2 and [i.ref for i in tracker.created] == filed
     dependency, code = tracker.created
     assert code.title == "Code scanning alert, high: SQL built from user input"
-    assert code.labels == dependency.labels == [security_alerts.LABEL]
+    assert code.labels == dependency.labels == [themes.alerts_label()]
     assert "- Where: `src/app.py`" in code.body and "/security/code_scanning/3" in code.body
     assert "- Fixed in: 2.15.0" in dependency.body
     stored = [p for kind, p in events.events if kind == "security_alert_filed"]
@@ -443,7 +443,7 @@ def test_one_cve_found_in_many_places_is_one_issue_and_a_new_alert_for_it_is_a_c
 
     [issue] = tracker.created
     assert issue.title.startswith("Code scanning alerts, high: CVE-2026-53613: ")
-    assert issue.labels == [security_alerts.LABEL] and tracker.ready == [ref]
+    assert issue.labels == [themes.alerts_label()] and tracker.ready == [ref]
     assert issue.body.count("- Alert: ") == 8 and "8 open security alerts that one change fixes" in issue.body
     assert len([p for kind, p in events.events if kind == "security_alert_filed" and p["ref"] == ref]) == 8
 
