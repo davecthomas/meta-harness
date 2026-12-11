@@ -58,6 +58,8 @@ export function WorkTab(props: GoalTabProps) {
   const shownView = view ?? (goal.status === "active" ? "board" : "table");
   // The issues the goal works on: one that is not ready is listed apart, and is not counted as left to do.
   const working = useMemo(() => (progress ?? []).filter((i) => !i.waits_for_status && !i.set_aside), [progress]);
+  // The Board and the Graph also show what the goal set aside, in Stopped; the progress counts do not.
+  const onBoard = useMemo(() => (progress ?? []).filter((i) => !i.waits_for_status), [progress]);
   // What each issue is called and was split into or from, for the table, whose rows hold neither.
   const byRef = useMemo(() => new Map((progress ?? []).map((i) => [i.ref, i])), [progress]);
   const splitFrom = useMemo(() => originals(progress ?? []), [progress]);
@@ -143,8 +145,9 @@ export function WorkTab(props: GoalTabProps) {
       <ListBox count={issues.length} split={(progress ?? []).filter((i) => i.split_in_place).length}>
       {issues.length > 0 && progress && shownView === "board" ? (
         <GoalBoard
-          issues={working}
+          issues={onBoard}
           all={progress}
+          setAsideGoalId={goal.id}
           tasks={tasks}
           spend={spend}
           steps={taskSteps}
@@ -165,7 +168,7 @@ export function WorkTab(props: GoalTabProps) {
         />
       ) : issues.length > 0 && progress && shownView === "graph" ? (
         <>
-          <GoalGraph issues={working} all={progress} tasks={tasks} ended={!open} needs={goalNeeds} onNeedDone={() => {
+          <GoalGraph issues={onBoard} all={progress} tasks={tasks} ended={!open} needs={goalNeeds} onNeedDone={() => {
             void reloadNeeds();
             reload();
           }} />

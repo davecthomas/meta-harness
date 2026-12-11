@@ -20,6 +20,8 @@ import type { ServerNeed } from "../overview/needsYou";
 import { originals } from "./splits";
 import { heldBy, systemName, useOutside, waitsWords, WaitsOnOutside } from "../../components/Outside";
 import { Said, SaidDetails } from "../../components/Said";
+import { SetAsideWhy } from "./SetAside";
+import { SetAsideButton } from "./SetAsideButton";
 
 // The board's columns, in order, each with its color in the board and the graph.
 export const COLUMNS = [
@@ -98,6 +100,8 @@ function IssueCard(props: {
   onNeedDone?: () => void;
   // The outside system it waits on, when one holds its task: said calmly, in place of a failure or a button.
   system?: string | null;
+  // The goal to send a set-aside issue's button to, and what runs once it did its work.
+  setAside?: { goalId: string; onDone: () => void };
 }) {
   const { issue, task } = props;
   const url = issueUrl(issue.ref);
@@ -215,6 +219,12 @@ function IssueCard(props: {
             <SaidDetails served={issue.held_said} raw={held} />
           </div>
         ) : null}
+        {issue.set_aside && !props.system && !props.need && (
+          <Stack gap={4} data-testid="card-set-aside">
+            <SetAsideWhy issue={issue} />
+            {props.setAside && <SetAsideButton goalId={props.setAside.goalId} issue={issue} onDone={props.setAside.onDone} />}
+          </Stack>
+        )}
         {gap && <Text size="xs" c="yellow.8" data-testid="issue-gap">{gap}</Text>}
         {!split && <SizingDoubts issue={issue} />}
         {props.fix && !split && <FixIssue goalId={props.fix.goalId} issue={issue} onAccepted={props.fix.onFixed} />}
@@ -283,6 +293,8 @@ export function GoalBoard(props: {
   onNeedDone?: () => void;
   // The goal is paused: its Running column is named Paused. Each card shows the status the planner serves.
   goalPaused?: boolean;
+  // The goal whose set-aside issues offer their button on a card in Stopped; left out, the cards offer none.
+  setAsideGoalId?: string;
 }) {
   const need = needOf(props.needs ?? []);
   const held: HeldOf = (issue) => heldBy(issue, props.tasks);
@@ -322,6 +334,7 @@ export function GoalBoard(props: {
                   onNeedDone={props.onNeedDone}
                   system={held(i)}
                   goalPaused={props.goalPaused}
+                  setAside={props.setAsideGoalId ? { goalId: props.setAsideGoalId, onDone: props.onNeedDone ?? (() => undefined) } : undefined}
                   fix={
                     goalId
                       ? {

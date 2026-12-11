@@ -45,7 +45,7 @@ import { GoalTrackerFields } from "../trackers/GoalTrackerFields";
 import { LabelField } from "./LabelField";
 import { NeedButton, type Need } from "./needActions";
 import { StartAfter } from "./StartAfter";
-import { startsWhen } from "./startAfter";
+import { startsWhen } from "./goalsToWaitFor";
 import { RepoPick } from "./RepoPick";
 import { FailingBases } from "../repos/RepoMarker";
 import { aiWriting } from "../../components/AiWriting";
