@@ -192,11 +192,14 @@ def register(
         return sound_part(goal["id"], plan) is not None
 
     def shown(goal: dict) -> dict:
+        # Taken before the plan is read, so the plan read decides whether the step is still under way.
+        taken = planning.step(goal["id"])
         with db.session(autocommit=True) as conn:
             plan = plans.latest(conn, goal["id"])
             approval = plans.approval(conn, goal["id"])
             asked = plans.asked_at(conn, goal["id"])
             changed = plan_view.changes(conn, goal["id"], plan) if plan else None
+        goal, step = planning.as_read(goal, plan, taken)
         if plan:
             # Why it cannot be approved, for a person: `invalid` is written for the planning model.
             plan = {**plan, "invalid_said": plans.said(plan, list(goal.get("repos") or []))}
@@ -226,7 +229,7 @@ def register(
             _review_usd(),
             choosing=plan is None and plan_pass.planning(goal) and ready.waits_for_choice(goal["id"]),
             yolo_stop=yolo_stop,
-            step=planning.step(goal["id"]),
+            step=step,
         )
         return {
             # The plan's adversarial review: who reviewed, its rounds, and every finding with its status; None

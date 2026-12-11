@@ -496,16 +496,38 @@ _collecting: set[str] = set()
 
 # What Muxxy is doing with each goal's ended planning run before it saves the plan: reading the run's drafts,
 # sizing them (how many of how many so far), or the writing pass. Kept while one caller collects the plan (collect),
-# so the Plan tab says the step under way.
+# so the Plan tab says the step under way. Each names the planning task whose run it collects.
 _steps: dict[str, dict[str, Any]] = {}
 
 
 def step(goal_id: str) -> dict[str, Any] | None:
     """The step under way in collecting the goal's plan: {"step": "reading"}, {"step": "sizing", "sized", "of"}
     or {"step": "writing"}, each with `wrote`: whether the run finished its plan, or failed, was canceled or
-    stopped at a limit. None when no collecting of it is under way."""
+    stopped at a limit, and `task_id`: the planning task whose run it collects. None when no collecting of it is
+    under way.
+
+    It ends a moment after the plan is saved. A read takes it before it reads the goal's plan, and shows it
+    through `as_read`."""
     found = _steps.get(goal_id)
     return dict(found) if found else None
+
+
+def as_read(goal: dict, plan: dict | None, taken: dict[str, Any] | None) -> tuple[dict, dict[str, Any] | None]:
+    """The goal and the step under way, as a read shows them beside the goal's newest plan. taken: what `step`
+    said before the plan was read.
+
+    The save clears the goal's planning task in the same commit as the plan, and the step ends a moment later.
+    A read can still hold the goal from before the save and the plan from after it, or a step taken before the
+    save. Each once showed the saved plan beside a step that said Muxxy was still writing it. So the plan read
+    decides: once it is the plan the run made, the run is over and no step shows. The step is taken before the
+    plan is read: taken after, it could be gone while the plan read is from before the save, and the page would
+    say the planner task is still writing the plan."""
+    task_id = goal.get("plan_task_id")
+    if task_id and plan is not None and plan.get("task_id") == task_id:
+        return {**goal, "plan_task_id": None}, None
+    if not taken or not task_id or taken.get("task_id") != task_id:
+        return goal, None
+    return goal, taken
 
 
 async def collect(
@@ -609,7 +631,11 @@ async def _collect(
         return None
     if task["status"] not in ENDED:
         return None
-    _steps[goal["id"]] = {"step": "reading", "wrote": task["status"] == "closed" and not stopped_at(task)}
+    _steps[goal["id"]] = {
+        "step": "reading",
+        "wrote": task["status"] == "closed" and not stopped_at(task),
+        "task_id": task_id,
+    }
 
     def issues_given() -> list[dict[str, Any]]:
         with db.session(autocommit=True) as conn:
@@ -645,7 +671,8 @@ async def _collect(
     )
 
     def save() -> dict | None:
-        with db.session(autocommit=True) as conn:
+        # One commit: the plan, the changes it took in and the goal's cleared planning task show together.
+        with db.session(autocommit=True) as conn, conn.transaction():
             if plans.from_task(conn, goal["id"], task_id):
                 return None
             taken = goal_changes.pending(conn, goal["id"])
@@ -672,6 +699,7 @@ async def _collect(
 
     plan = await asyncio.to_thread(save)
     # Saved: the Plan tab shows the plan, and a run started next (to resize or carry on) is the one to describe.
+    # A read goes by the plan it read (as_read), so the step ending here, a moment later, changes nothing it shows.
     _steps.pop(goal["id"], None)
     if plan is None:
         return None
