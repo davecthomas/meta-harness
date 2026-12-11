@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Alert, Anchor, Badge, Button, Group, Modal, NumberInput, Stack, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { IconCoin, IconPlayerPlay } from "@tabler/icons-react";
@@ -6,7 +6,8 @@ import { api, type BudgetAlertServed, type Goal } from "../../api";
 import type { BudgetResume } from "./api";
 import { BudgetEdit, type FieldProps } from "./GoalFields";
 import { InlineEdit, refusal } from "./InlineEdit";
-import { notMoved } from "../../client";
+import { useData } from "../../data";
+import { ReadFailed } from "../../components/ReadFailed";
 import { useAction } from "../../action";
 
 // A goal's budget in the console: where the goal stands against it, the two fields that say what it does when
@@ -102,6 +103,10 @@ export function BudgetRow(props: FieldProps) {
 
 // Resume: raise the goal's budget so it can go on. It shows the budget a resume would set, which the operator
 // may change before confirming. Given only a goal's id (a task's page, the Overview), it reads the goal when opened.
+// The budget a resume would set: what the planner worked out, or before its first look at a goal past its budget,
+// half as much again as is spent.
+const suggested = (g: Goal) => Number(g.budget_resume_to ?? Math.ceil(Math.max(spentOf(g), Number(g.max_usd ?? 0)) * 1.5));
+
 export function ResumeBudget(props: {
   goalId: string;
   goal?: Goal;
@@ -110,24 +115,20 @@ export function ResumeBudget(props: {
   variant?: string;
 }) {
   const [opened, setOpened] = useState(false);
-  const [goal, setGoal] = useState<Goal | null>(props.goal ?? null);
-  const [to, setTo] = useState<number | string>("");
+  // Given only the goal's id, the goal is read while the dialog is open.
+  const read = useData(opened && !props.goal ? api.goal(props.goalId) : null);
+  const goal = props.goal ?? read.data;
+  // The amount typed, or null for the one a resume would set.
+  const [typed, setTo] = useState<number | string | null>(null);
+  const to = typed ?? (goal ? suggested(goal) : "");
   const { busy, act } = useAction();
   const [error, setError] = useState<string | null>(null);
   const from = Number(goal?.max_usd ?? 0);
-  // What the planner worked out; before its first look at a goal past its budget, half as much again as is spent.
-  const suggested = (g: Goal) => Number(g.budget_resume_to ?? Math.ceil(Math.max(spentOf(g), Number(g.max_usd ?? 0)) * 1.5));
 
-  async function open() {
+  function open() {
     setOpened(true);
     setError(null);
-    try {
-      const found = props.goal ?? (await notMoved(api.goal(props.goalId)));
-      setGoal(found);
-      setTo(suggested(found));
-    } catch (err) {
-      setError(refusal(err));
-    }
+    setTo(null);
   }
 
   const confirm = () =>
@@ -147,7 +148,7 @@ export function ResumeBudget(props: {
 
   return (
     <>
-      <Button size={props.size} variant={props.variant} leftSection={<IconPlayerPlay size={16} />} onClick={() => void open()}>
+      <Button size={props.size} variant={props.variant} leftSection={<IconPlayerPlay size={16} />} onClick={open}>
         Raise budget
       </Button>
       <Modal opened={opened} onClose={() => setOpened(false)} title="Raise the budget and carry on">
@@ -168,6 +169,7 @@ export function ResumeBudget(props: {
               />
             </>
           )}
+          {!goal && read.error && <ReadFailed what="the goal" error={read.error} retries="Close this and press Raise budget to try again." />}
           {error && <Text size="sm" c="red" role="alert">{error}</Text>}
           <Group justify="flex-end">
             <Button variant="default" onClick={() => setOpened(false)}>Cancel</Button>
@@ -184,20 +186,14 @@ export function ResumeBudget(props: {
 // On a task's page, where the task waits for its goal's budget: the goal's budget and spend, a field holding the
 // budget a resume would set, and one button that raises it. No dialog: the task's own limit is raised the same way.
 export function RaiseGoalBudget(props: { goalId: string; onResumed?: (answer: BudgetResume) => void }) {
-  const [goal, setGoal] = useState<Goal | null>(null);
-  const [to, setTo] = useState<number | string>("");
+  const read = useData(api.goal(props.goalId));
+  const goal = read.data;
+  // The amount typed, or null for the one a resume would set.
+  const [typed, setTo] = useState<number | string | null>(null);
+  const to = typed ?? (goal ? suggested(goal) : "");
   const { busy, act } = useAction();
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    notMoved(api.goal(props.goalId)).then(
-      (found) => {
-        setGoal(found);
-        setTo(Number(found.budget_resume_to ?? Math.ceil(Math.max(spentOf(found), Number(found.max_usd ?? 0)) * 1.5)));
-      },
-      (err) => setError(refusal(err)),
-    );
-  }, [props.goalId]);
-  if (!goal) return error ? <Text size="sm" c="red">{error}</Text> : null;
+  if (!goal) return read.error ? <ReadFailed what="the goal's budget" error={read.error} /> : null;
   const from = Number(goal.max_usd ?? 0);
 
   const raise = () =>
