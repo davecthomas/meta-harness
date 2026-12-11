@@ -17,7 +17,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import db
+from meta_harness import db, outbound
 from meta_harness.config import kinds
 from meta_harness.costs import model_source
 from meta_harness.planner import overview, planning, updates
@@ -258,6 +258,82 @@ def test_past_max_usd_the_sweep_makes_no_model_call(world, monkeypatch):
     assert writer.calls == 1, "past the day's limit no model is called"
     assert limited["written"] is False and limited["report"]["headline"] == "Report 1"
     assert "$0.50 limit" in limited["note"]
+
+
+def _blocking(monkeypatch, line: str, stage: str, reached: str) -> None:
+    """outbound.prepare blocks `line` at `stage`, as if it reached that stage as `reached`, and passes the rest."""
+    real = outbound.prepare
+
+    async def prepare(text, context):
+        if text == line:
+            blocked = outbound.Blocked(f"the {stage} stage stopped the text")
+            blocked.stage, blocked.text = stage, reached
+            raise blocked
+        return await real(text, context)
+
+    monkeypatch.setattr(outbound, "prepare", prepare)
+
+
+def test_a_line_the_writing_pass_empties_keeps_its_words_and_the_report_is_served(world, monkeypatch):
+    client, events, tasks, gateway = world
+    goal = _feature(client, statement="Add exports")
+    gateway.goal_ids = [goal["id"]]
+    _only(monkeypatch, gateway.goal_ids)
+    _blocking(monkeypatch, "No such goal.", "deslop", "No such goal, as it reached the pass.")
+
+    answer = client.get("/v1/overview/report", params=SINCE, headers=OPERATOR)
+
+    assert answer.status_code == 200
+    body = answer.json()
+    assert body["written"] is True and body["error"] is None
+    report = body["report"]
+    assert report["not_moving"][0]["why"] == "No such goal, as it reached the pass."
+    assert report["headline"] == "Two goals are being planned." and report["spend"] == "Nothing is spent yet."
+    assert report["moving"][0]["what"] == "Its plan is being drafted.", "the other lines passed as they were"
+
+
+def test_a_line_another_stage_blocks_keeps_the_last_report_and_shows_none_of_it(world, monkeypatch):
+    client, events, tasks, gateway = world
+    goal = _feature(client, statement="Add exports")
+    gateway.goal_ids = [goal["id"]]
+    _only(monkeypatch, gateway.goal_ids)
+    _settings(monkeypatch, min_seconds=1)
+    first = client.get("/v1/overview/report", params=SINCE, headers=OPERATOR).json()["report"]
+
+    next(t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"])["status"] = "closed"
+    client.app.state.overview.mine().latest["written_at"] = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
+    _blocking(monkeypatch, "No such goal.", "redact", "token sk-secret-1234")
+
+    answer = client.get("/v1/overview/report", params=SINCE, headers=OPERATOR)
+
+    assert answer.status_code == 200
+    body = answer.json()
+    assert body["written"] is False, "no new report"
+    assert (body["report"]["digest"], body["report"]["headline"]) == (first["digest"], first["headline"]), (
+        "the last report stands"
+    )
+    assert body["error"] and body["said"], "the answer says the report could not be written"
+    assert "sk-secret-1234" not in answer.text, "the blocked text is nowhere in the answer"
+    assert len(gateway.calls) == 2, "the model wrote the report; the pipeline held it back"
+
+
+def test_the_sweep_saves_a_report_with_a_line_the_writing_pass_empties(world, monkeypatch):
+    client, events, tasks, _ = world
+    goal = _feature(client)
+    _only(monkeypatch, [goal["id"]])
+    _settings(monkeypatch, min_seconds=1)
+    kept = overview.Overview(events, tasks, Writer())
+    asyncio.run(kept.report(datetime.now(UTC) - timedelta(hours=1)))
+    next(t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"])["status"] = "closed"
+    kept.latest["written_at"] = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
+    _blocking(monkeypatch, "Spend is low.", "deslop", "Spend is low, as it reached the pass.")
+
+    refreshed = asyncio.run(kept.refresh())
+
+    assert refreshed["written"] is True and refreshed["error"] is None
+    assert refreshed["report"]["headline"] == "Report 2"
+    assert refreshed["report"]["spend"] == "Spend is low, as it reached the pass."
+    assert [e[1]["headline"] for e in events.events if e[0] == overview.EVENT] == ["Report 1", "Report 2"]
 
 
 @pytest.fixture
