@@ -118,6 +118,7 @@ from meta_harness.planner import (
 from meta_harness.planner.tracker import Issue, Tracker, outside_author, task_text
 from meta_harness import code_hosts
 from meta_harness.code_hosts import CodeHostError, PullRequest
+from meta_harness.run_service import base_failures
 from meta_harness.scheduler.admission import AT_PULL_REQUEST
 from meta_harness.supervisor import pulls
 from meta_harness.tasks.client import TaskApiError, TaskClient
@@ -1198,16 +1199,37 @@ async def _watch_canceled_pull_requests(
         result.ended.append(task["id"])
 
 
+async def _base_of(host: code_hosts.CodeHost, pull: PullRequest) -> str:
+    """The branch the pull request merges into. "" when the code host does not say: every failed check is then
+    the change's."""
+    try:
+        raw = await host.pull_request(pull.repo, pull.number)
+    except CodeHostError as err:
+        log.warning("the base of %s could not be read: %s", pull.url, err, extra={"problem": "outside"})
+        return ""
+    return str((raw.get("base") or {}).get("ref") or "")
+
+
 async def _record_checks(goal: dict, task: dict, pull: PullRequest, host: code_hosts.CodeHost, events: Events) -> None:
-    """Record the head commit's checks once they settle: pending checks are recorded when they end."""
+    """Record the head commit's checks once they settle: pending checks are recorded when they end. A failure the
+    base has too is recorded beside the change's, as the run's own wait records it (run_service/base_failures.py)."""
     if not pull.head_sha:
         return
     checks = code_hosts.checks_state(await host.check_runs(pull.repo, pull.head_sha))
     if checks.state not in ("passed", "failed"):
         return
+    failed, inherited = checks.failed, []
+    if failed:
+        whose = await base_failures.of_head(pull.repo, await _base_of(host, pull), pull.head_sha, failed, host=host)
+        failed, inherited = whose.caused, whose.inherited
     events.emit(
         "pull_request_checks",
-        {"head_sha": pull.head_sha, "state": checks.state, "failed": checks.failed},
+        {
+            "head_sha": pull.head_sha,
+            "state": "failed" if failed else "passed",
+            "failed": failed,
+            **({"inherited": inherited} if inherited else {}),
+        },
         task_id=task["id"],
         actor="planner",
         tags={"goal_id": goal["id"]},

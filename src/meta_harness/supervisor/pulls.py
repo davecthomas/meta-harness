@@ -18,34 +18,54 @@ SETTLES = timedelta(minutes=5)
 ENDED_OUTSIDE = "pull_request_ended_outside"
 
 # How a parked task's open pull request stands. checks_missing: a check its base branch requires has no run on
-# its head at all. unknown: the code host has not worked it out, or was not asked.
-MERGEABLE = ("clean", "conflict", "checks_failed", "checks_pending", "checks_missing", "blocked", "unknown")
+# its head at all. base_failing: every check that failed on its head fails on the base too, and the base has not
+# passed them yet. unknown: the code host has not worked it out, or was not asked.
+MERGEABLE = (
+    "clean",
+    "conflict",
+    "checks_failed",
+    "base_failing",
+    "checks_pending",
+    "checks_missing",
+    "blocked",
+    "unknown",
+)
 # GitHub's mergeable_state values under which a merge is worth asking for. behind is one: the merge step
 # brings the base in first.
 MERGEABLE_STATES = ("clean", "unstable", "has_hooks", "behind")
+# How a head's failed checks stand when every one of them failed on the base too (run_service/base_failures.py):
+# the base still fails some of them, or it passes them all now and the head has yet to bring that in.
+INHERITED, FIXED_ON_BASE = "inherited", "fixed_on_base"
 
 
 def mergeable(pull: dict[str, Any], checks: str) -> str:
     """One of MERGEABLE for an open pull request. checks is its head commit's checks against what its base
-    requires: passed, failed, pending, missing or none (code_hosts.checks_state).
+    requires: passed, failed, pending, missing or none (code_hosts.checks_state), or INHERITED or FIXED_ON_BASE
+    when every failure is the base's.
 
-    A conflict comes first, since nothing else matters until it is resolved, then the checks. A required check
-    that never started is no rule a person must meet: GitHub has not run it, which the Task Manager waits out
-    or starts again. A pull request GitHub blocks while its checks have not reported is waiting for them, and
-    one it blocks with every required check passed needs something a person gives: an approval, or a rule
-    lifted.
+    A conflict comes first, since nothing else matters until it is resolved, then the checks. A failure the base
+    has too is not the pull request's: while the base fails it, the merge waits for the base, and once the base
+    passes it the merge is due, since the merge step brings the base in first and the head's checks run again. A
+    required check that never started is no rule a person must meet: GitHub has not run it, which the Task Manager
+    waits out or starts again. A pull request GitHub blocks while its checks have not reported is waiting for
+    them, and one it blocks with every required check passed needs something a person gives: an approval, or a
+    rule lifted.
     """
     state = pull.get("mergeable_state")
     if pull.get("mergeable") is False or state == "dirty":
         return "conflict"
     if checks == "failed":
         return "checks_failed"
+    if checks == INHERITED:
+        return "base_failing"
     if checks == "pending":
         return "checks_pending"
     if checks == "missing":
         return "checks_missing"
     if pull.get("draft"):
         return "blocked"
+    if checks == FIXED_ON_BASE:
+        return "clean"
     if state in MERGEABLE_STATES:
         return "clean"
     if state == "blocked":

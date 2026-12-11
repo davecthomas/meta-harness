@@ -1651,6 +1651,10 @@ class RunTask:
                     retry_policy=CODE_HOST_RETRY,
                 )
                 log.info("%s: checks at %s: %s", info.workflow_id, loop.head[:12], checks.state)
+                # A check that fails on the base too is the base's, not the change's (base_failures.py): wait_checks
+                # leaves it out of failed and lists it in inherited. So a pull request whose every failure is the
+                # base's has passed: no fix run is spent on it, and it goes on to its review. Data only: the same
+                # steps run for the same answer, so a recorded history replays as it ran.
                 if checks.state == "failed":
                     standing, clean_blocked = "", ""
                     fix = loop.prompt_request("fix", failed_checks=checks.failed)
@@ -1679,12 +1683,24 @@ class RunTask:
                         return "unreviewed", f"{NO_REVIEWER}: {why}"
                     reviews += 1
                     if steps:
-                        reviewing = f"its checks passed, and review {reviews} of its pull request is running"
+                        apart = (
+                            f", apart from {', '.join(checks.inherited)}, which fail on {loop.published.base} too"
+                            if checks.inherited
+                            else ""
+                        )
+                        reviewing = f"its checks passed{apart}, and review {reviews} of its pull request is running"
+                        # The base's failures are said beside the pass (said.py _FOUND), so the card does not read
+                        # as every check passing.
+                        found = {"found": "inherited", "checks": list(checks.inherited)} if checks.inherited else {}
                         await self._task_status(
-                            "running", reviewing, loop.published.pr_url, kind="reviewing", facts={"round": reviews}
+                            "running",
+                            reviewing,
+                            loop.published.pr_url,
+                            kind="reviewing",
+                            facts={"round": reviews, **found},
                         )
                     review, reviewer, why = await self._review(
-                        loop, policy.reviewers, reviews, previous, list(checks.passed)
+                        loop, policy.reviewers, reviews, previous, list(checks.passed), list(checks.inherited)
                     )
                     if review is None:
                         self._because("review_no_verdict", round=reviews)
@@ -2263,10 +2279,13 @@ class RunTask:
         round_no: int,
         previous: dict | None = None,
         passed_checks: list[str] | None = None,
+        inherited: list[str] | None = None,
     ) -> tuple[dict | None, str, str]:
         """One review round: each reviewer pair in order until one returns a verdict. previous is the round
         before's review, when it asked for changes: this round judges its findings first. passed_checks are
-        the code host's checks that passed at this head, which the reviewer does not run again."""
+        the code host's checks that passed at this head, which the reviewer does not run again. inherited are
+        the head's checks that failed and fail on the base too: the reviewer is told they do not hold the pull
+        request, as it is told of the base's failing standing checks."""
         before = previous or {}
         prompt = await self._loop_prompt(
             loop.prompt_request(
@@ -2275,7 +2294,7 @@ class RunTask:
                 previous_findings=list(before.get("findings") or []),
                 previous_summary=str(before.get("summary") or ""),
                 passed_checks=list(passed_checks or []),
-                base_failing=await self._base_failing(),
+                base_failing=[*await self._base_failing(), *(inherited or [])],
             )
         )
         why = ""
@@ -2399,7 +2418,9 @@ class RunTask:
             self._because("held_for_operator")
         elif merged.state == "blocked":
             merged.detail = _refused(said, pr, merged)
-            self._because("merge_refused_by_github")
+            # Refused only for checks that fail on the base too: the merge waits for the base's repair, and the Task
+            # Manager merges it once the base passes them (supervisor/rules.py _to_merge).
+            self._because("base_failing" if merged.checks == "inherited" else "merge_refused_by_github")
         return merged
 
     async def _fix(self, loop: "_Loop", fix: LoopPromptRequest, round_no: int) -> str:
@@ -3044,6 +3065,8 @@ def _refused(said: str, pr: str, merged: MergeResult) -> str:
         return f"Ready to merge {pr} once GitHub runs its required checks. They haven't started yet."
     if merged.checks == "pending":
         return f"Ready to merge {pr} once its required checks finish. They are still running."
+    if merged.checks == "inherited":
+        return f"{said} Ready to merge {pr} once the default branch's checks pass. The checks it fails also fail there."
     return (
         f"{said} GitHub would not merge {pr} yet: a rule on its branch is not met. The Task Manager tries the "
         "merge again, and asks you if GitHub still refuses."
