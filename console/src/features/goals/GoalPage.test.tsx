@@ -1,5 +1,6 @@
 import type { ReactElement } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { changed } from "../../data";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
@@ -184,8 +185,28 @@ test.each(["met", "canceled"])("a %s goal can be reopened, not canceled", async 
 
 test("Reopen goal makes a met goal active again", async () => {
   const posted = renderGoal("met", { reopen: "active" });
-  fireEvent.click(await screen.findByRole("button", { name: "Reopen goal" }));
+  const button = await screen.findByRole("button", { name: "Reopen goal" });
+  fireEvent.click(button);
+  // Busy from the press, in the same frame, until the store has read the goal again and the page shows it.
+  expect(button.textContent).toBe("Reopening…");
   await waitFor(() => expect(posted).toEqual(["reopen"]));
+  expect(await screen.findByRole("button", { name: "Cancel goal" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Reopen/ })).toBeNull();
+});
+
+test("a goal move that is refused says why and what to do, and the button is given back", async () => {
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") return Promise.resolve(new Response(JSON.stringify({ detail: "The goal's repo is gone. Add a repo first" }), { status: 409, headers: { "Content-Type": "application/json" } }));
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    return respond(goal("met"));
+  });
+  renderAt("/goals/g-1", <GoalPage />);
+  const button = await screen.findByRole("button", { name: "Reopen goal" });
+  fireEvent.click(button);
+  expect(button.textContent).toBe("Reopening…");
+  const alert = await screen.findByText(/The goal's repo is gone/);
+  expect(alert.textContent).toContain("Nothing changed. Try again, or fix what the message names first.");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Reopen goal" }).hasAttribute("disabled")).toBe(false));
 });
 
 test("a row with a task opens the task, and its links open GitHub instead", async () => {
@@ -342,8 +363,7 @@ test("the Goals list shows each goal's title, or the start of its description wh
   expect(table.getByText(/^A description long enough .*…$/)).toBeTruthy();
 });
 
-test("the board refreshes by itself: a card with no task shows its issue's title, then moves once its task runs", async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+test("the board follows the stream of changes: a card with no task shows its issue's title, then moves once its task runs", async () => {
   vi.stubGlobal("EventSource", class { static CLOSED = 2; addEventListener() {} close() {} });
   const active = servedGoal({ ...SAVED, status: "active", started_at: "2026-11-08T20:45:00Z" });
   const link = { ref: "github:o/a#1", repo: "o/a", state: "open", depends_on: [], refused_reason: null, picked: false };
@@ -368,10 +388,11 @@ test("the board refreshes by itself: a card with no task shows its issue's title
     expect(screen.getByTestId("column-running").textContent).not.toContain("Crash on save");
     expect(screen.getByTestId("refreshed").textContent).toContain("updated");
 
-    // The planner makes the task and the scheduler starts it; nothing tells the page but its own reread.
+    // The planner makes the task and the scheduler starts it: the stream says the goal's tasks changed
+    // (task_created, task_status_changed), and the store reads the board again.
     started = true;
     const before = asked.filter((u) => u === "/v1/goals/g-1/issues").length;
-    await vi.advanceTimersByTimeAsync(5100);
+    await act(() => changed({ kinds: ["task", "issue"], goal: "g-1" }));
     await waitFor(() => expect(screen.getByTestId("column-running").textContent).toContain("Crash on save"));
     expect(asked.filter((u) => u === "/v1/goals/g-1/issues").length).toBeGreaterThan(before);
     expect(asked.some((u) => u.includes("/v1/repos/") && u !== "/v1/repos/health")).toBe(false);
