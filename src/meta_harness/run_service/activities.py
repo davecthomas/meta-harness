@@ -748,10 +748,9 @@ def _signed(request: PublishRequest) -> provenance.Provenance:
     return provenance.Provenance(provenance.PULL_REQUEST, **_signed_fields(request))
 
 
-# What a post says in place of a text the writing pass left nothing of.
-WITHHELD = (
-    "Muxxy left this text out: none of its sentences passed the check for plain words. A sysadmin can read it in Muxxy."
-)
+# What a post says in place of a text a stage of the outbound pipeline stopped: a credential redaction that
+# failed. The writing pass leaves out no sentence of a text for GitHub, which engineers read (outbound.Context.audience).
+WITHHELD = "Muxxy left this text out: a check before posting stopped it. The service's log says which check and why."
 
 
 async def _written(kind: str, texts: list[str], task_id: str, **extra: Any) -> list[outbound.Checked]:
@@ -771,9 +770,9 @@ async def _written(kind: str, texts: list[str], task_id: str, **extra: Any) -> l
         user_keys.told(owner, (pays or {}).get("profile_id"), (pays or {}).get("job_profiles"))
 
     async def one(text: str) -> outbound.Checked:
-        # A text the pass leaves nothing of is withheld (outbound.Blocked, recorded as `post_withheld`). The post
-        # goes on with a sentence saying so: a withheld review summary once stopped the review loop, and 26 tasks
-        # ended unresolved for it in a week (2026-12-04).
+        # A text a stage stops (outbound.Blocked) is left out. The post goes on with a sentence saying so: a
+        # withheld review summary once stopped the review loop, and 26 tasks ended unresolved for it in a week
+        # (2026-12-04).
         try:
             return await outbound.prepare(text, where)
         except outbound.Blocked as err:

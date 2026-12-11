@@ -323,3 +323,60 @@ def test_a_finding_whose_issue_closed_since_is_filed_again(world, monkeypatch):
 
     assert asyncio.run(follow_ups.file({"id": "g-1"}, tracker, Events(_events([2])), [])) == ["github:o/r#51"]
     assert tracker.comments == []
+
+
+def test_each_finding_comes_through_the_writing_pass_whole_with_its_file_and_line(monkeypatch):
+    """The pass once left out each sentence that names code: a finding naming a function lost its file, its line
+    and its first sentence, and one whose every sentence named code was gone from the issue."""
+    from meta_harness.run_service import writing
+
+    async def as_asked(text, *args, **kwargs):
+        return text, "0"
+
+    monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
+    monkeypatch.setenv("GATEWAY_API_KEY", "key")
+    monkeypatch.setattr(writing, "enabled", lambda: True)
+    monkeypatch.setattr(writing, "rewrite", as_asked)
+    findings = [
+        {"path": "src/meta_harness/planner/repo_health.py", "line": 302, "body": "No test runs renew_one."},
+        {"path": "src/meta_harness/planner/store.py", "line": 40, "body": "It raises ValueError on an empty list."},
+        {"path": "src/meta_harness/planner/store.py", "line": 88, "body": "The log line drops {err}."},
+    ]
+
+    for where in ("jira", "github", "mh"):
+        filed = asyncio.run(
+            outbound.for_tracker(follow_ups.body(PR, findings), where, outbound.BODY, outbound.GENERATED)
+        )
+
+        assert "- `src/meta_harness/planner/repo_health.py` line 302: No test runs renew_one." in filed
+        assert "- `src/meta_harness/planner/store.py` line 40: It raises ValueError on an empty list." in filed
+        assert "- `src/meta_harness/planner/store.py` line 88: The log line drops {err}." in filed
+
+
+def test_the_filed_issue_keeps_each_finding_whole_and_ends_with_its_checks_and_paths(world, monkeypatch):
+    """Through the real pipeline: the writing pass reads the findings, and the checks and Paths: line come after
+    it, as written, so a goal can size the issue."""
+    from meta_harness.run_service import writing
+
+    async def as_asked(text, *args, **kwargs):
+        return text, "0"
+
+    async def prepared(text, where, kind, source, provenance=None):
+        return await outbound.prepare(text, outbound.Context(outbound.destination_of(where), kind, source, provenance))
+
+    monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
+    monkeypatch.setenv("GATEWAY_API_KEY", "key")
+    monkeypatch.setattr(writing, "enabled", lambda: True)
+    monkeypatch.setattr(writing, "rewrite", as_asked)
+    monkeypatch.setattr(follow_ups.outbound, "for_tracker", prepared)
+    named = {"path": "src/meta_harness/planner/store.py", "line": 40, "body": "It raises ValueError on an empty list."}
+    tracker = Tracker()
+
+    asyncio.run(follow_ups.file({"id": "g-1"}, tracker, Events(_rounds(([named], [1]))), []))
+
+    ((_, _, body, _),) = tracker.created
+    assert "- `src/meta_harness/planner/store.py` line 40: It raises ValueError on an empty list." in body
+    assert issue_text.acceptance_checks(body) == [
+        "The finding on `src/meta_harness/planner/store.py` line 40 no longer applies."
+    ]
+    assert issue_text.issue_paths(body) == ["src/meta_harness/planner/store.py"]
