@@ -4,13 +4,15 @@ Each waits for what the workflow did: an event in its history, or a call its sta
 waits for a length of time, which says nothing of where the workflow is, and a time-skipping test server can pass
 it. The bound is only so a test that never gets there fails, naming what it waited for, instead of hanging.
 
-An activity stand-in that sets an `asyncio.Event` as it is called needs no helper: the test awaits the event.
+An activity stand-in that sets an `asyncio.Event` as it is called needs no helper: the test awaits the event. A
+stand-in run that waits for one heartbeats while it waits (`beating`).
 """
 
 import asyncio
 import inspect
 from collections.abc import Awaitable, Callable
 
+from temporalio import activity
 from temporalio.api.enums.v1 import EventType
 from temporalio.client import WorkflowHandle
 
@@ -58,3 +60,16 @@ async def settled(handle: WorkflowHandle) -> None:
         return scheduled <= completed and events[-1].event_type == EventType.EVENT_TYPE_WORKFLOW_TASK_COMPLETED
 
     await until(quiet, "a wait with nothing in flight")
+
+
+async def beating(event: asyncio.Event, seconds: float = 30) -> bool:
+    """Waits for `event` inside a stand-in run, heartbeating as a run does, so a wait the workflow times (a message
+    offered again) does not end the run as gone. Returns whether the event was set."""
+    deadline = asyncio.get_running_loop().time() + seconds
+    while not event.is_set() and asyncio.get_running_loop().time() < deadline:
+        activity.heartbeat()
+        try:
+            await asyncio.wait_for(event.wait(), timeout=0.5)
+        except TimeoutError:
+            pass
+    return event.is_set()
