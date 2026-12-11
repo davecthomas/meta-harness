@@ -643,13 +643,27 @@ def create_app(
             return True
         try:
             if not goal.get("repos"):
-                if goal.get("repo_reasons") is not None:
-                    # Muxxy found no repo for it already: its owner is asked to choose (actions.no_repo_found).
+                # Muxxy found no repo for it already: its owner is asked to choose (actions.no_repo_found). A
+                # sysadmin goal's repo is the one Muxxy runs from, which no pick may change.
+                if goal.get("repo_reasons") is not None or owners.for_sysadmin(goal):
                     return True
                 # A goal with no repos cannot be planned: a model picks them from the owner's writable repos.
                 with work.Work.for_goal(goal).run():
                     picked = await repo_pick.pick(goal)
-                goal, _ = await asyncio.to_thread(change_with, goal["id"], who, repos=list(picked), repo_reasons=picked)
+                try:
+                    goal, _ = await asyncio.to_thread(
+                        change_with, goal["id"], who, repos=list(picked), repo_reasons=picked
+                    )
+                except store.GoalError as err:
+                    # The goal as it stands cannot take these repos. Its owner chooses them and is told why when
+                    # that choice is refused too. The model is not asked again.
+                    log.info(
+                        "goal %s: Muxxy could not save the repos it picked: %s. It asks the goal's owner to choose them",
+                        goal["id"],
+                        err,
+                    )
+                    await asyncio.to_thread(change_with, goal["id"], who, repo_reasons={})
+                    return True
                 if not picked:
                     return True
             issues, waiting = await issues_found(goal)
@@ -2144,10 +2158,13 @@ def create_app(
 
     async def repos_may_be_left_out(body: GoalIn) -> None:
         """Refuses a goal with no repos unless a console user with their own GitHub access plans it from its
-        description or from a specification sent as text: then Muxxy picks the repos as it saves the goal."""
+        description or from a specification sent as text: then Muxxy picks the repos as it saves the goal. A
+        label is refused too: it takes the issues that carry it in the goal's repos, which the pick never sees.
+        So the checks the route runs before the pick read no repo name."""
         own_access = owners.asking() is not None and github_user.settings() is not None
         from_text = body.modality in store.PLANNED_MODALITIES or (body.spec is not None and body.spec.text is not None)
-        if not (own_access and from_text) or body.refs or (body.spec is not None and body.spec.ref is not None):
+        by_ref = body.refs or (body.spec is not None and body.spec.ref is not None)
+        if not (own_access and from_text) or by_ref or body.label:
             raise errors.YoursToFix(
                 "Pick its repos: a goal that takes issues by label or by key, or plans from a specification issue, "
                 "needs them."
@@ -2221,10 +2238,6 @@ def create_app(
         watched: dict | None = None
         if body.watch is not None:
             watched = watch.new(await goal_repos(body.watch.repos, who))
-        reasons: dict[str, str] | None = None
-        if picks_repos:
-            reasons = await picked_for(body, who)
-            names = list(reasons)
         # One tracker for all the goal's issues: the one it names, else the default, fixed from here on.
         scheme = getattr(tracker_named(body.tracker), "scheme", "") or None
         # What the tracker asks of a goal is checked before the goal exists: a Jira goal names its project.
@@ -2243,6 +2256,14 @@ def create_app(
             "source": goal_source(body, assigned),
             "plan_only": bool(body.plan_only),
         }
+        new = store.NewGoal(**{**fields, "repos": names})
+        store.check_new(new)
+        # The paid pick runs last, once every check that costs nothing has passed: a refused request pays for no
+        # model call. A goal whose repos Muxxy picks names no repo before it (repos_may_be_left_out).
+        reasons: dict[str, str] | None = None
+        if picks_repos:
+            reasons = await picked_for(body, who)
+            new = dataclasses.replace(new, repos=list(reasons))
         # One transaction: the goal, its level, its issues and its spec are saved together or not at all, so a
         # save refused for any of them leaves no goal behind (the pool's connections commit each statement).
         with app.state.pool.connection() as conn, conn.transaction():
@@ -2252,9 +2273,7 @@ def create_app(
                 watch.refuse_taken(conn, {**taken, "watch": watched}, who)
             # An issue an open goal holds is left out, so the rest of the goal is saved; said says so.
             said: list[str] = []
-            goal, held = goals.make(
-                conn, who, store.NewGoal(**{**fields, "repos": names}), pairs, autonomy=body.autonomy, said=said
-            )
+            goal, held = goals.make(conn, who, new, pairs, autonomy=body.autonomy, said=said)
             if reasons:
                 goal, _ = store.update(conn, goal["id"], repo_reasons=reasons)
             if loaded is not None:
