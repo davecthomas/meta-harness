@@ -122,6 +122,12 @@ test("a run recorded before prompts were is known by its tier, and an operator's
   expect(rows(path)).toHaveLength(1);
 });
 
+test("a run its goal's pause stopped is no failure: it says the next run goes on from its work", () => {
+  const path = steps([...START(), ...run(1, "task", "complex", 60, "0.40", "paused", "ended FINISHED (stopped_by_operator): its goal was paused")]);
+  expect(path[1]).toMatchObject({ title: "Task run", tone: "plain", usd: 0.4 });
+  expect(path[1].detail).toBe("Its goal paused, so it stopped after its turn. The next run goes on from its work");
+});
+
 test("lengths of time and candidates read short", () => {
   expect([4_000, 372_000, 3_720_000, 183_600_000].map(span)).toEqual(["4s", "6m 12s", "1h 2m", "2d 3h"]);
   expect(candidateName("harness:pi-careful/claude:claude-opus-5-5")).toBe("pi-careful · claude-opus-5-5");
