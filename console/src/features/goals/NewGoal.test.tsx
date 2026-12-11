@@ -3,6 +3,7 @@ import { MemoryRouter, Route, RouterProvider, Routes, createMemoryRouter } from 
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { NewGoal } from "./NewGoal";
+import { changed } from "../../data";
 import { theme } from "../../theme";
 
 // The New goal page, one decision at a time (docs/technical-design.md).
@@ -409,6 +410,24 @@ test("the autonomy chosen last time is where a new goal starts, and this goal's 
   expect(await screen.findByText("Goal page")).toBeTruthy();
   expect(created[0]).toMatchObject({ autonomy: "full" });
   await waitFor(() => expect(put[0]).toMatchObject({ planner: { autonomy: "full", auto_merge: true } }));
+});
+
+test("a choice the person made is kept when the store reads the settings and repos again", async () => {
+  const asked: string[] = [];
+  const mine = { planner: { repos: [], modality: "fix", latitude: null, max_usd: null, auto_merge: false, autonomy: "ask" }, appearance: "system", notifications: false };
+  stub([], asked, (url) => (url === "/v1/me/settings" ? respond(mine) : null));
+  show();
+  await pick("describe");
+  // The one registered repo starts chosen; the person takes it off.
+  fireEvent.click(await screen.findByRole("checkbox", { name: "o/a", checked: true }));
+  await screen.findByRole("checkbox", { name: "o/a", checked: false });
+  const reads = () => asked.filter((call) => call === "GET /v1/me/settings").length;
+  const before = reads();
+
+  // Another tab saves the account's settings: the store reads them and the repos again.
+  await act(() => changed({ kinds: ["account"] }));
+  expect(reads()).toBeGreaterThan(before);
+  expect(screen.getByRole("checkbox", { name: "o/a", checked: false })).toBeTruthy();
 });
 
 test("adversarial plan review starts off and then keeps the last choice", async () => {
