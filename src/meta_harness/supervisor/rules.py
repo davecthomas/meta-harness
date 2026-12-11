@@ -427,7 +427,8 @@ def _pr_first(facts: Facts) -> str:
 def decide(facts: Facts) -> Decision:
     """Who has the task, what the supervisor does when it is the supervisor, and what an operator is offered
     when it is an operator's."""
-    decision = _decide(facts)
+    # Before the outage check, so a move Muxxy takes at YOLO waits out a system a run needs, as its own steps do.
+    decision = _first_move(_decide(facts), facts)
     waits = _waits_on(decision, facts)
     if waits:
         # A stop a down system caused waits for that system, at every level of autonomy: no person is asked, the
@@ -475,14 +476,19 @@ def decide(facts: Facts) -> Decision:
             situation=SET_ASIDE,
             ask="",
             kind=SET_ASIDE,
-            # The situation it stopped in, which its stop is logged with (stops.py).
-            facts={
-                **decision.facts,
-                "cause": decision.situation,
-                **({"findings_open": facts.findings_open} if facts.findings_open > 0 else {}),
-            },
+            facts=_stopped(decision, facts),
         )
     return replace(decision, moves=offered, saw=moves.account(facts))
+
+
+def _stopped(decision: Decision, facts: Facts) -> dict[str, Any]:
+    """A stop's facts with the situation it stopped in, which its stop is logged with (stops.py), and the findings
+    a review left open, which its sentence counts (said.py)."""
+    return {
+        **decision.facts,
+        "cause": decision.situation,
+        **({"findings_open": facts.findings_open} if facts.findings_open > 0 else {}),
+    }
 
 
 def paused_waits(facts: Facts) -> Decision:
@@ -498,6 +504,33 @@ def paused_waits(facts: Facts) -> Decision:
         facts={"goal": facts.goal},
         moves=moves.ranked("goal_not_active", facts),
         saw=moves.account(facts),
+    )
+
+
+# The Task Manager's action that makes each move Muxxy takes at YOLO for a task parked at its pull request, as the
+# move's button does: the review loop brings the default branch in and resolves a conflict before it reviews.
+PARKED_MOVES = {"retry": "review", "retry_stronger": "fix_again", "resolve_and_merge": "review"}
+
+
+def _first_move(decision: Decision, facts: Facts) -> Decision:
+    """At YOLO, a stop Muxxy would set aside takes the first move its buttons offer that Muxxy may take itself
+    (moves.taken_at_yolo), as a person pressing that button would. Only a stop with no such move left is set aside.
+    A paused goal's task takes its move once the goal resumes: the next pass decides it again."""
+    yolo = facts.autonomy == "yolo" and facts.goal == "active"
+    if not yolo or decision.owner != "operator" or decision.situation not in SETS_ASIDE:
+        return decision
+    move = moves.taken_at_yolo(decision.situation, facts)
+    if not move:
+        return decision
+    # A failed task runs again, and one with a pull request goes back through its review loop (tasks.store.drive).
+    action = "retry" if facts.status == "failed" else PARKED_MOVES[move]
+    return replace(
+        decision,
+        owner="supervisor",
+        action=action,
+        ask="",
+        kind="yolo_first_move",
+        facts={**_stopped(decision, facts), "does": ASKED_FIRST[action][0]},
     )
 
 
@@ -1309,6 +1342,8 @@ RULES: dict[str, Rule] = {
     # The goal asks before the supervisor acts: whatever the situation, the step is offered as the first button.
     "asked_first": Rule(("*",), _OP),
     SET_ASIDE: Rule((SET_ASIDE,), _PLAN),
+    # At YOLO, a stop that would be set aside takes the first move left on it (_first_move).
+    "yolo_first_move": Rule(SETS_ASIDE, _SUP, "", "drives_left"),
     WAITS_ON_OUTSIDE: Rule((WAITS_ON_OUTSIDE,), ("outside",)),
     "needs_github_connection": Rule(("needs_github_connection",), _OP),
     "needs_model_key": Rule(("needs_model_key",), _OP),
