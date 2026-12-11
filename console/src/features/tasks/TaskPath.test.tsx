@@ -105,6 +105,21 @@ afterEach(() => vi.useRealTimers());
 // These tests are of the Diagram view; the Steps list has its own (StepList.test.tsx).
 beforeEach(() => localStorage.setItem("mh:task-steps-view", "diagram"));
 
+// In its first minute a task has no standing: the Task Manager has not looked at it yet.
+test("a running task with no standing yet is still going: its time runs to now, in blue, and its newest step is now", () => {
+  show({ standing: null, ended: false });
+  expect(screen.getByTestId("path-totals").textContent).toContain("from start to now");
+  expect(screen.getByTestId("path-elapsed").getAttribute("style")).toContain("blue");
+  expect(screen.getByTestId("path-summary").textContent).toBe("Now: Fix run");
+});
+
+test("a closed task with no standing has ended: its time runs to the end", () => {
+  show({ standing: null, ended: true });
+  expect(screen.getByTestId("path-totals").textContent).toContain("from start to end");
+  expect(screen.getByTestId("path-elapsed").getAttribute("style")).not.toContain("blue");
+  expect(screen.getByTestId("path-summary").textContent).not.toMatch(/^Now/);
+});
+
 test("a step that is still going counts its time by the second", () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-11-11T18:16:05Z"));

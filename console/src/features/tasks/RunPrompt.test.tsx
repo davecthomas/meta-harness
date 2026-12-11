@@ -74,7 +74,8 @@ function serveNewestOnly(status = "running"): string[] {
   vi.stubGlobal("EventSource", class { static CLOSED = 2; addEventListener() {} close() {} });
   vi.stubGlobal("fetch", (url: string) => {
     asked.push(url);
-    const body = url === "/v1/tasks/t" ? { ...TASK, status }
+    // As the Task API serves the task: whether it has ended is the server's to say.
+    const body = url === "/v1/tasks/t" ? { ...TASK, status, ended: status === "closed" }
       : url.includes("event_type=run_prompt") ? { events: EVENTS.filter((e) => e.event_type === "run_prompt"), next_position: 99 }
       : url.startsWith("/v1/events") ? { events: newest, latest_position: newest.at(-1)!.position }
       : { base: "", ticket: null };

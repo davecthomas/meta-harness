@@ -1,4 +1,4 @@
-import { listed, query, read, send } from "../../client";
+import { listed, query, read, send, shows } from "../../client";
 
 export type ConfigKind = "ai_models" | "tiers" | "profiles" | "repos" | "trackers" | "skills" | "planning" | "task_policy" | "system_health" | "other_harnesses" | "machine_prices";
 
@@ -96,8 +96,9 @@ export const configApi = {
   config: (kind: ConfigKind) => read<ConfigVersion>(`/v1/config/${kind}`, { on: ["config"] }),
   configVersions: (kind: ConfigKind) =>
     read<ConfigVersion[]>(`/v1/config/${kind}/versions`, { on: ["config"] }, (r: unknown) => listed(r, "versions")),
+  // Each answers the version it made active, which the page shows at once.
   saveConfig: (kind: ConfigKind, document: unknown, note: string) =>
-    send<ConfigVersion>(`/v1/config/${kind}`, { method: "PUT", body: JSON.stringify({ document, note: note || null }) }, { changes: [{ kinds: ["config"] }] }),
+    send<ConfigVersion>(`/v1/config/${kind}`, { method: "PUT", body: JSON.stringify({ document, note: note || null }) }, { changes: [{ kinds: ["config"] }], shows: shows(configApi.config(kind), (active: ConfigVersion) => active) }),
   rollbackConfig: (kind: ConfigKind, version: number) =>
-    send<ConfigVersion>(`/v1/config/${kind}/rollback`, { method: "POST", body: JSON.stringify({ version }) }, { changes: [{ kinds: ["config"] }] }),
+    send<ConfigVersion>(`/v1/config/${kind}/rollback`, { method: "POST", body: JSON.stringify({ version }) }, { changes: [{ kinds: ["config"] }], shows: shows(configApi.config(kind), (active: ConfigVersion) => active) }),
 };

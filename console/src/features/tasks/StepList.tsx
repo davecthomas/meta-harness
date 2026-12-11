@@ -4,6 +4,7 @@ import { IconAlertTriangle, IconArrowBackUp, IconCheck, IconCloudOff, IconPointF
 import type { MhEvent, TaskStanding } from "../../api";
 import { Said } from "../../components/Said";
 import { ownerName, stepOwner } from "./owners";
+import { taskLive } from "./shownStatus";
 import { Timeline } from "./Timeline";
 import { linkLabel, rows, type Step, type Tone } from "./path";
 import { About, numbers } from "./TaskPath";
@@ -37,23 +38,26 @@ function tries(path: Step[]): Try[] {
   return out.filter((t) => t.items.length);
 }
 
-// The step the task is at, as the task's standing serves it, and who owns it. A task with no open standing
-// is over, or has none yet: its newest step is a past event, in the past tense. The path marks no step and
-// predicts none: the supervisor names the step and its owner (moves.step_of).
-export function summary(path: Step[], standing?: TaskStanding | null): string {
+// The step the task is at, as the task's standing serves it, and who owns it. The path marks no step and predicts
+// none: the supervisor names the step and its owner (moves.step_of). A task still going that has no standing yet
+// (ended: whether the Task API says it has ended, taskLive) is at its newest step now, and nobody is named. A task
+// that is over says its newest step as a past event, in the past tense.
+export function summary(path: Step[], standing?: TaskStanding | null, ended?: boolean): string {
   const last = path.at(-1);
   if (!last) return "Nothing has happened yet.";
   const owner = ownerName(stepOwner({ standing }));
   if (standing?.step && !standing.over) return owner ? `${standing.step.name}: ${owner}` : standing.step.name;
   const { title, detail } = last;
+  if (taskLive(standing, ended)) return `Now: ${title}`;
   return `${title}${detail ? `: ${detail}` : ""}.`;
 }
 
-// A task's steps as one list, oldest first, and under them the step the task's standing names, with its owner,
-// while the task is not over. Earlier tries are closed.
-// A step that came again says why. A step opens to show its times, its notes and its run.
-// pick: the step a link named, open from the start, in a try that shows.
-export function StepList(props: { standing?: TaskStanding | null; path: Step[]; events: MhEvent[]; now: number; pick?: string | null; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void }) {
+// A task's steps as one list, oldest first, and under them the step the task is at, while it is still going
+// (taskLive): the one its standing names, with its owner, or before its first standing its newest step.
+// Earlier tries are closed. A step that came again says why. A step opens to show its times, its notes and its run.
+// ended: whether the Task API says the task has ended. pick: the step a link named, open from the start, in a try
+// that shows.
+export function StepList(props: { standing?: TaskStanding | null; ended?: boolean; path: Step[]; events: MhEvent[]; now: number; pick?: string | null; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void }) {
   const all = tries(props.path);
   const [open, setOpen] = useState<string | null>(props.pick ?? null);
   const [shown, setShown] = useState<Set<number>>(() => new Set(all.flatMap((t, n) => (t.items.some((i) => i.step.key === props.pick) ? [n] : []))));
@@ -97,9 +101,9 @@ export function StepList(props: { standing?: TaskStanding | null; path: Step[]; 
           </li>
         );
       })}
-      {props.standing && !props.standing.over && props.standing.step && (
+      {taskLive(props.standing, props.ended) && (
         <li data-testid="standing-step" data-owner={stepOwner({ standing: props.standing })}>
-          <Text size="sm" fw={600}><Text span ff="monospace" data-testid="step-number">{`${standingLabel}. `}</Text>{summary(props.path, props.standing)}</Text>
+          <Text size="sm" fw={600}><Text span ff="monospace" data-testid="step-number">{`${standingLabel}. `}</Text>{summary(props.path, props.standing, props.ended)}</Text>
         </li>
       )}
     </Stack>

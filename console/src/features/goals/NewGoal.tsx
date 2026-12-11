@@ -377,8 +377,9 @@ export function NewGoal() {
   // Each panel's answer, and whether it is answered enough to go on.
   const sourceAnswer = SOURCES.find((s) => s.value === source)?.label ?? "";
   // A goal planned from its description or from a specification file may leave the repos to Muxxy, which picks
-  // them as it saves the goal. A goal over issues or a picked specification issue names them.
-  const picksRepos = source === "describe" || (source === "spec" && !(spec && "ref" in spec));
+  // them as it saves the goal. A goal over issues or a picked specification issue names them, and so does one
+  // given a label: the label takes issues in the goal's repos (the planner's repos_may_be_left_out).
+  const picksRepos = (source === "describe" || (source === "spec" && !(spec && "ref" in spec))) && !label.trim();
   const whereReady = (chosen.length > 0 || picksRepos || watching) && missing.length === 0 && ((source !== "issues" && !watching) || !untracked) && (source !== "spec" || !spec || !("ref" in spec) || !untracked);
   const whereAnswer = `${chosen.length ? chosen.join(", ") : "Muxxy picks the repos"}${untracked ? " · no issue tracker" : ` · ${trackerTitle}`}${asked.filter((s) => s.required).map((s) => trackerSettings[s.name] ? ` ${trackerSettings[s.name]}` : "").join("")}`;
   const madeReady =

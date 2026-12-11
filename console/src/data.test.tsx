@@ -1,10 +1,10 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { KINDS, read, retries, type Read, type Rows } from "./client";
+import { KINDS, read, retries, shows, type Read, type Rows } from "./client";
 import { Refreshing, REFRESHING_AFTER_MS } from "./components/Refreshing";
 import { MantineProvider } from "@mantine/core";
 import { theme } from "./theme";
-import { changed, DOWN_MS, forget, fresh, LATE_AFTER_MS, put, putRow, READ_AGAIN_MS, readNow, rowsAre, streamIs, useData, useDataEach, useLate } from "./data";
+import { changed, DOWN_MS, forget, fresh, LATE_AFTER_MS, put, putRow, READ_AGAIN_MS, readNow, rowsAre, sent, streamIs, useData, useDataEach, useLate } from "./data";
 
 // What the service answers at each path, and every path asked for, in order.
 const answers = new Map<string, () => unknown>();
@@ -432,6 +432,33 @@ test("a read that left before a send's answer was put in does not replace it", a
   expect(text("s")).toBe('"sent"');
 });
 
+test("a send whose answer is what a read shows puts it at once, and the changes it names read every read but that one", async () => {
+  const other = read<string>("/other", { on: ["config"] });
+  answers.set("/settings", () => "before");
+  answers.set("/other", () => "o");
+  render(<><Shows name="s" of={SETTINGS} /><Shows name="o" of={other} /></>);
+  await waitFor(() => expect(text("o")).toBe('"o"'));
+  // A read of the settings now would fail: the answer the send gave stays all the same.
+  answers.set("/settings", () => refuse("The planner did not answer."));
+  await act(() => sent({ changes: [{ kinds: ["config"] }], shows: shows(SETTINGS, (saved: string) => saved) }, "saved"));
+  expect(text("s")).toBe('"saved"');
+  expect([times("/settings"), times("/other")]).toEqual([1, 2]);
+});
+
+test("a send's answer shows on a read that has shown nothing, and a read the answer cannot make alone is read again", async () => {
+  answers.set("/settings", () => refuse("The planner did not answer."));
+  answers.set("/users", () => refuse("The planner did not answer."));
+  render(<><Shows name="s" of={SETTINGS} /><Shows name="u" of={USERS} /></>);
+  await waitFor(() => expect(text("u")).toContain("did not answer"));
+  await act(() => sent({ shows: shows(SETTINGS, (saved: string) => saved) }, "saved"));
+  expect(text("s")).toBe('"saved"');
+  // This answer is one part of what the read shows, so with nothing shown it makes nothing, and the read is read.
+  answers.set("/users", () => "pat");
+  await act(() => sent({ changes: [{ kinds: ["users"] }], shows: shows(USERS, (one: string, all: string | null) => all && `${all}, ${one}`) }, "sam"));
+  expect(text("u")).toBe('"pat"');
+  expect(times("/users")).toBe(2);
+});
+
 test("a list whose rows only the service picks shows each row's news, and a change of its kind reads it", async () => {
   rowsAre("task", task);
   const mine = read<{ items: Task[]; total: number }>("/tasks?has_it=operator", { on: ["task"], rows: { kind: "task", of: (page) => page.items, put: (page, items) => ({ ...page, items: items as Task[] }) } });
@@ -552,6 +579,13 @@ test("no file runs a read outside the store", () => {
 // useAction runs every described send, so the control is busy until the page shows the result.
 test("no file runs a send outside useAction", () => {
   expect(having(/\btransmit\(/, ["client.ts", "action.ts"]), "run the send through useAction (action.ts), or use ActionButton").toEqual([]);
+});
+
+// A send whose answer is what a read shows says so in its description (client.ts `shows`), and the store shows it
+// at once. A page that puts the answer in itself waits for the reads the send names first, and a copy a page keeps
+// hides every later change. needsYou.ts marks items read before its call is answered, which no answer says.
+test("no page puts a send's answer into the store by hand", () => {
+  expect(having(/import \{[^}]*\bput\b[^}]*\} from "[./]+data"/), "say what the answer shows in the send's description (client.ts `shows`)").toEqual(["features/overview/needsYou.ts"]);
 });
 
 test("a control that runs a send shows that it is busy", () => {

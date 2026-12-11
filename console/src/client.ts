@@ -203,12 +203,13 @@ export interface SendAbout {
   // What else the send changes: read again at the answer.
   changes?: readonly Change[];
   // The answer is the new state of what this read shows: `as` makes the read's answer from it and what the read
-  // shows now, and every page shows it at once. A read that fails after it keeps it.
+  // shows now (null before the read has an answer), or gives null when it cannot. Every page shows it at once, and
+  // the changes the send names do not read it again.
   shows?: { read: Read<any>; as: (answer: any, shown: any) => unknown };
 }
 
 // That a send's answer is the new state of what `read` shows, typed for both.
-export function shows<A, T>(read: Read<T>, as: (answer: A, shown: T) => T): SendAbout["shows"] {
+export function shows<A, T>(read: Read<T>, as: (answer: A, shown: T | null) => T | null): SendAbout["shows"] {
   return { read, as };
 }
 

@@ -6,13 +6,13 @@ import { Link, useNavigate } from "react-router-dom";
 import { api, type MhEvent, type Task } from "../../api";
 import { PrLink, TitleLink } from "../../components/ui";
 import { TakeOverReview } from "./OperatorReview";
+import { runsGoing } from "./runsGoing";
 
 // An agent's review of a pull request, while it runs. The operator stays in the loop: the console says a review
 // is under way wherever they are (the Overview, the task's page, the inbox), and one click opens the diff, where
 // a comment on its lines posts to the pull request under their name.
 //
-// A review run records `run_prompt` (kind review) before it starts and `attempt_finished` when it ends, both
-// with its run id. One with a start and no end is in progress.
+// A review run is a run whose `run_prompt` names the kind review. One that is going (runsGoing) is in progress.
 
 export interface ReviewRun {
   task_id: string;
@@ -24,13 +24,11 @@ export interface ReviewRun {
 const RECENT_EVENTS = 500;
 
 export function reviewsInProgress(events: MhEvent[]): ReviewRun[] {
-  const ended = new Set(events.filter((e) => e.event_type === "attempt_finished" || e.event_type === "run_finished").map((e) => e.run_id));
   const open = new Map<string, ReviewRun>();
-  for (const e of [...events].sort((a, b) => a.position - b.position)) {
-    const runId = e.run_id ?? (e.payload?.run_id as string | undefined);
-    if (e.event_type !== "run_prompt" || e.payload?.kind !== "review" || !e.task_id || !runId || ended.has(runId)) continue;
+  for (const run of runsGoing(events)) {
+    if (run.kind !== "review" || !run.task_id) continue;
     // A task's newest review run is the one in progress.
-    open.set(e.task_id, { task_id: e.task_id, run_id: runId, since: e.time_utc });
+    open.set(run.task_id, { task_id: run.task_id, run_id: run.run_id, since: run.since });
   }
   return [...open.values()];
 }

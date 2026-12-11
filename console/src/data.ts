@@ -262,14 +262,16 @@ const hidden = () => typeof document !== "undefined" && document.hidden;
 // Says what changed. Every read on screen that a change touches is read again, for every part showing it, and
 // the promise ends when those reads have landed. A read on no screen is dropped, and read when a part next
 // shows it. A tab out of view notes the changes and reads them when it is looked at, except what the person is
-// notified of. The stream calls this (changes.ts), and so does a page after its own send.
-export function changed(what: Change | readonly Change[]): Promise<void> {
+// notified of. The stream calls this (changes.ts), and so does a page after its own send. except: the path a send's
+// answer was just put into (`sent`), which is left as it is.
+export function changed(what: Change | readonly Change[], except: string | null = null): Promise<void> {
   const changes: readonly Change[] = Array.isArray(what) ? what : [what as Change];
   const away = hidden();
   if (away && noted !== "all") noted = noted.length + changes.length > MOST_NOTED ? "all" : [...noted, ...changes];
   const reads: Promise<void>[] = [];
   const single = new Map<string, Read<any>>();
   for (const [path, found] of [...kept]) {
+    if (path === except) continue;
     const how = touches(found.read.about, changes, found.shown.data === null);
     if (!how) continue;
     if (!found.watching.size) drop(path, found);
@@ -347,11 +349,17 @@ export function sent(about: SendAbout, answer: unknown): Promise<void> {
   // A list the row joins is read again whole, and the press is carried out once it shows the row.
   const joined = about.row && isRow(answer) ? putRow(about.row.kind, answer) : Promise.resolve();
   if (about.gone) removeRow(about.gone.kind, about.gone.id);
+  // The answer is the newest state of what its read shows. A second read of it would only keep the control busy,
+  // and one that failed would say so beside the answer, so the changes leave that read alone.
+  let showing: string | null = null;
   if (about.shows) {
-    const now = shown(about.shows.read);
-    if (now !== null) put(about.shows.read, about.shows.as(answer, now));
+    const now = about.shows.as(answer, shown(about.shows.read));
+    if (now !== null && now !== undefined) {
+      put(about.shows.read, now);
+      showing = about.shows.read.path;
+    }
   }
-  return Promise.all([joined, about.changes?.length ? changed(about.changes) : undefined]).then(() => undefined);
+  return Promise.all([joined, about.changes?.length ? changed(about.changes, showing) : undefined]).then(() => undefined);
 }
 
 // A send that got no answer may have been done: everything it would change is read again, its row included, so

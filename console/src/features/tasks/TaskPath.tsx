@@ -14,6 +14,7 @@ import { BOX_BORDER_WIDTH, BOX_EDGE_WIDTH, useBoxBorder, type BoxColor } from ".
 import { checksLine } from "./Checks";
 import { WaitsOnOutside } from "../../components/Outside";
 import { stepOwner } from "./owners";
+import { taskLive } from "./shownStatus";
 import { Timeline } from "./Timeline";
 import { COLUMNS, candidateName, linkLabel, over, rows, span, spanWords, steps, took, totals, withWait, type Step, type Tone } from "./path";
 
@@ -199,10 +200,12 @@ function readView(): "list" | "diagram" {
 }
 
 // standing: the task's standing, which names the step it is at and who owns it; the path draws no step from itself.
+// ended: whether the Task API says the task has ended, which says whether it is still going before it has a
+// standing (taskLive).
 // waits: what the task's open wait says now, as the task read serves it (path.ts withWait).
 // system: the outside system that holds the task, when one does. Its steps then raise no alarm (a step that
 // failed there is drawn as any other) and the summary says what it waits on.
-export function TaskPath(props: { waits?: { title: string; detail: string; parked?: string } | null; system?: string | null; standing?: TaskStanding | null; events: MhEvent[]; checks?: PullChecks | null; usd?: number; pick?: string | null; planner?: boolean; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void; onPickRun?: (runId: string) => void; onOpenTab?: (tab: "checks" | "changes") => void }) {
+export function TaskPath(props: { waits?: { title: string; detail: string; parked?: string } | null; system?: string | null; standing?: TaskStanding | null; ended?: boolean; events: MhEvent[]; checks?: PullChecks | null; usd?: number; pick?: string | null; planner?: boolean; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void; onPickRun?: (runId: string) => void; onOpenTab?: (tab: "checks" | "changes") => void }) {
   const drawn = withWait(steps(props.events), props.waits);
   const path = props.system ? drawn.map((s) => (s.tone === "bad" ? { ...s, tone: "plain" as const } : s)) : drawn;
   // A link that names a run opens on that run's step.
@@ -232,12 +235,12 @@ export function TaskPath(props: { waits?: { title: string; detail: string; parke
   const totalMs = Math.floor(totalSec / unit) * unit * 1000;
   const waitMs = Math.min(totalMs, Math.floor(Math.max(0, Math.round(sum.waited / 1000)) / unit) * unit * 1000);
   const workMs = totalMs - waitMs;
-  const said = summary(path, props.standing);
-  // The task is still going only when its standing says so.
-  const live = !!props.standing && !props.standing.over;
-  // The standing line is drawn once. The step list draws it under its steps; the diagram, which has no such
-  // line, draws it here.
-  const listed = view === "list" && live && !!props.standing?.step;
+  const said = summary(path, props.standing, props.ended);
+  // Whether the task is still going: its standing says, or before it has one, the Task API's ended.
+  const live = taskLive(props.standing, props.ended);
+  // The line for the step the task is at is drawn once. The step list draws it under its steps; the diagram,
+  // which has no such line, draws it here.
+  const listed = view === "list" && live;
   const chosen = path.find((s) => s.key === picked) ?? null;
   const all = rows(path);
   const pick = (s: Step) => {
@@ -268,7 +271,7 @@ export function TaskPath(props: { waits?: { title: string; detail: string; parke
       </Stack>
       <SegmentedControl size="xs" mb="sm" value={view} onChange={choose} data={[{ value: "list", label: "Steps" }, { value: "diagram", label: "Diagram" }]} aria-label="How the steps are shown" />
       {view === "list" ? (
-        <StepList standing={props.standing} path={path} events={props.events} now={now} pick={props.pick} onOpenRun={props.onOpenRun} onOpenReviews={props.onOpenReviews} />
+        <StepList standing={props.standing} ended={props.ended} path={path} events={props.events} now={now} pick={props.pick} onOpenRun={props.onOpenRun} onOpenReviews={props.onOpenReviews} />
       ) : (
       <>
       {narrow ? (

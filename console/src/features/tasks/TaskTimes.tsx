@@ -2,26 +2,27 @@
 
 import { Text } from "@mantine/core";
 import type { ReactNode } from "react";
-import type { MhEvent } from "../../api";
+import type { MhEvent, Task } from "../../api";
 import { when } from "../../components/ui";
 
-const ENDED = ["closed", "failed", "canceled"];
-
-// When the task last ended: the time of its newest status change, if that change ended it. A task running
-// again after a retry has not ended. updated_at is not used: any later write moves it.
-export function endedAt(events: MhEvent[]): string | null {
+// When the task reached its status: the time of its newest status change, if that change was to this status. A
+// change the page has not read yet leaves it unknown rather than naming an older one. updated_at is not used: any
+// later write moves it.
+export function endedAt(events: MhEvent[], status: string): string | null {
   let last: MhEvent | null = null;
   for (const e of events) {
     if (e.event_type === "task_status_changed" && (!last || e.position > last.position)) last = e;
   }
-  return last && ENDED.includes(last.payload.to) ? last.time_utc : null;
+  return last && last.payload.to === status ? last.time_utc : null;
 }
 
-// The Created and Completed rows of a task's details. ended: whether the task has ended, as the server says.
-export function taskTimeFacts(created: string, events: MhEvent[], ended: boolean): [string, ReactNode][] {
-  const at = ended ? endedAt(events) : null;
+// The Created and Completed rows of a task's details, from the task as the Task API serves it: whether it has ended
+// is the server's to say (ended), and it completed when it reached the status it ended in. A task running again
+// after a retry has not ended.
+export function taskTimeFacts(task: Pick<Task, "created_at" | "status" | "ended">, events: MhEvent[]): [string, ReactNode][] {
+  const at = task.ended ? endedAt(events, task.status) : null;
   return [
-    ["Created", <Text size="sm" data-testid="task-created">{when(created)}</Text>],
+    ["Created", <Text size="sm" data-testid="task-created">{when(task.created_at)}</Text>],
     ["Completed", <Text size="sm" data-testid="task-completed" c={at ? undefined : "dimmed"}>{at ? when(at) : "Not yet"}</Text>],
   ];
 }
