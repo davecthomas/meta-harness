@@ -54,7 +54,8 @@ async function retryEach(run: Run, plan: { id: string; limit: number }[], onChan
       retried += 1;
     }
   } catch (err) {
-    if (retried && err instanceof ApiError) throw new ApiError(err.status, `Muxxy retried ${retried} of ${plan.length} tasks, then stopped: ${err.detail}`, err.reasons);
+    // The error itself goes on, so its next step is said as for any failed send (action.ts).
+    if (retried && err instanceof ApiError) err.detail = `Muxxy retried ${retried} of ${plan.length} tasks, then stopped: ${err.detail}`;
     throw err;
   } finally {
     onChanged?.();
