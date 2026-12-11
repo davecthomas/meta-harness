@@ -445,7 +445,8 @@ def test_the_planner_adds_shipped_profiles_at_startup_and_records_it(monkeypatch
     _ship_profiles(monkeypatch, PROFILES)
     events = Events()
 
-    add_shipped_configuration(db.pool(), events)
+    with db.pool() as pool:
+        add_shipped_configuration(pool, events)
 
     assert [(t, p["kind"], p["origin"], f["actor"]) for t, p, f in events.events] == [
         ("config_changed", "profiles", "shipped", "meta-harness")

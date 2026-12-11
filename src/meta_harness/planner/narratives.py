@@ -26,7 +26,7 @@ import json
 import logging
 import time
 from decimal import Decimal, InvalidOperation
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine, Hashable
 from typing import Any
 
 import httpx
@@ -247,6 +247,35 @@ async def write(
     return str(await outbound.prepare(text, where)), str(config["model"]), str(result.get("usd_cost") or "0")
 
 
+class Writing:
+    """The background write under way for each key: a narrative, or a goal's next steps (next_steps.py).
+
+    A read looks at storage, then decides whether to start a write. A write that saved and ended between the
+    two was taken for none at all, and the same words were written again: a second model call for the same
+    facts. So a read takes `seen` before it looks at storage, and `start` goes by what it saw then."""
+
+    def __init__(self) -> None:
+        self._under_way: dict[Hashable, asyncio.Task[Any]] = {}
+
+    def seen(self, key: Hashable) -> tuple[asyncio.Task[Any] | None, bool]:
+        """What a read takes before it looks at storage: the latest write, and whether it was under way then."""
+        latest = self._under_way.get(key)
+        return latest, latest is not None and not latest.done()
+
+    def start(
+        self,
+        key: Hashable,
+        seen: tuple[asyncio.Task[Any] | None, bool],
+        name: str,
+        write: Callable[[], Coroutine[Any, Any, Any]],
+    ) -> None:
+        """Starts write() in the background, unless a write was under way when the read looked at storage, or
+        another read has started one since. What that write stores, the next read finds."""
+        latest, under_way = seen
+        if not under_way and self._under_way.get(key) is latest:
+            self._under_way[key] = passes.once(name, write())
+
+
 class Narratives:
     """Serves each narrative from storage, and writes one, in the background, only when its facts have changed.
 
@@ -258,7 +287,7 @@ class Narratives:
     def __init__(self, tasks: Any, events: Any, writer: Writer | None = None) -> None:
         self.tasks, self.events, self.writer = tasks, events, writer or write
         # The write under way for each narrative: two readers of one page share the one call.
-        self._writing: dict[tuple[str, str], asyncio.Task] = {}
+        self._writing = Writing()
         # Why the last write of a narrative failed, with the facts it was for: told to the next read, once.
         self._failed: dict[tuple[str, str], tuple[str, str]] = {}
 
@@ -302,6 +331,7 @@ class Narratives:
         with a new one started in the background. One that cannot be written is served as stored, marked older
         than the facts, with why."""
         key = (scope, name)
+        seen = self._writing.seen(key)
         kept = await asyncio.to_thread(stored, scope, name)
         shown = {"scope": scope, "persona": name, "label": persona["label"], "writing": False}
         if kept and kept["digest"] == digest:
@@ -320,11 +350,9 @@ class Narratives:
             # Said once: the read after this one tries again.
             why = self._failed.pop(key)[1]
         else:
-            under_way = self._writing.get(key)
-            if under_way is None or under_way.done():
-                self._writing[key] = passes.once(
-                    "writing of a narrative", self._write(key, digest, system, prompt, _reader(persona))
-                )
+            self._writing.start(
+                key, seen, "writing of a narrative", lambda: self._write(key, digest, system, prompt, _reader(persona))
+            )
             none_yet = {"digest": "", "text": "", "model": "", "written_at": None}
             return shown | (kept or none_yet) | {"stale": bool(kept), "why": "", "writing": True}
         if kept:

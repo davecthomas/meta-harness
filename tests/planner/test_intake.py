@@ -3,6 +3,7 @@
 """A watching goal's intake: its new issues are planned while it stays active (docs/specs/watch-a-label.md, part 3;
 planner/intake.py)."""
 
+import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -12,7 +13,17 @@ from fastapi.testclient import TestClient
 
 from meta_harness import db, errors, work
 from meta_harness.config import store as config_store
-from meta_harness.planner import actions, intake, needs, plan_pass, plan_review, planning_spend, plans, watch
+from meta_harness.planner import (
+    actions,
+    intake,
+    needs,
+    plan_pass,
+    plan_review,
+    planning,
+    planning_spend,
+    plans,
+    watch,
+)
 from meta_harness.planner.service import create_app
 
 from .test_label_watch import OTHER, Tasks, Tracker, _goal, _link, _turn
@@ -217,6 +228,111 @@ def test_an_intake_left_starting_by_a_planner_that_stopped_starts_its_run_on_the
 
     _sweep(client, goal)
     assert _planning(tasks, goal) == [run], "an intake with its run recorded starts no other"
+
+
+def _stopped(real, record=True, failure=None):
+    """planning.start as it is when the planner stops (a deploy cancels its passes) or fails as the start ends:
+    after the run started and, with record, after the goal recorded it."""
+
+    async def start(goal, *args, **kwargs):
+        task = await real(goal, *args, **{**kwargs, "record": record})
+        if failure is not None:
+            raise failure
+        # The cancel lands at the next wait, as a deploy's does: the run's thread has recorded it by then.
+        asyncio.current_task().cancel()
+        await asyncio.sleep(0)
+        return task
+
+    return start
+
+
+def _joins_as_planner_stops(client, tracker, label):
+    ref = tracker.add(REPO, _number(), body=CHECKS, labels=[label], title="Fix it")
+    with pytest.raises(asyncio.CancelledError):
+        _turn(client.app)
+    return ref
+
+
+def test_a_planner_that_stops_once_the_intake_recorded_its_run_leaves_the_intake_open_for_the_plan_turn(
+    client, parts, monkeypatch
+):
+    events, tracker, tasks = parts
+    label = _label()
+    goal = _made(client, label)
+
+    with monkeypatch.context() as stopping:
+        stopping.setattr(planning, "start", _stopped(planning.start))
+        ref = _joins_as_planner_stops(client, tracker, label)
+
+    [run] = _planning(tasks, goal)
+    kept = _goal(goal["id"])
+    assert kept["intake_at"] and kept["plan_task_id"] == run["id"], "the intake stays open with its run"
+    assert plan_pass.planning(kept) and plan_pass.now(kept) == plan_pass.DRAFT, "the planner collects it"
+
+    monkeypatch.setattr(intake, "SINCE", datetime.now(UTC))  # The planner started again.
+    _ends(events, run)
+    _turn_of_plan(client, goal)
+
+    assert "approve_plan" in [n["action"] for n in needs.of_goal(_goal(goal["id"]), [])]
+    _approve(client, goal)
+    _sweep(client, goal)
+    assert ref in _work_tasks(tasks, goal) and len(_planning(tasks, goal)) == 1
+
+
+def test_a_planner_that_stops_before_the_intake_recorded_its_run_starts_it_again_and_finds_the_same_task(
+    client, parts, monkeypatch
+):
+    events, tracker, tasks = parts
+    label = _label()
+    goal = _made(client, label)
+
+    with monkeypatch.context() as stopping:
+        stopping.setattr(planning, "start", _stopped(planning.start, record=False))
+        ref = _joins_as_planner_stops(client, tracker, label)
+
+    [run] = _planning(tasks, goal)
+    left = _goal(goal["id"])
+    assert left["intake_at"] and not left["plan_task_id"], "the intake stays open, as a planner killed leaves it"
+
+    monkeypatch.setattr(intake, "SINCE", datetime.now(UTC))  # The planner started again.
+    _sweep(client, goal)
+
+    assert _planning(tasks, goal) == [run], "the run started again finds the task the stopped start made"
+    resumed = _goal(goal["id"])
+    assert resumed["plan_task_id"] == run["id"] and _plan_issues(goal) == [ref]
+    assert intake.opened_at(resumed) == intake.opened_at(left), "the intake keeps the time it opened"
+
+
+def test_a_start_that_fails_ends_the_intake_only_when_the_goal_has_not_recorded_its_run(client, parts, monkeypatch):
+    events, tracker, tasks = parts
+    label = _label()
+    goal = _made(client, label)
+
+    with monkeypatch.context() as failing:
+        failing.setattr(planning, "start", _stopped(planning.start, record=False, failure=RuntimeError("lost")))
+        ref = _joins(client, tracker, label)
+    [run] = _planning(tasks, goal)
+    ended = _goal(goal["id"])
+    assert ended["intake_at"] is None and not ended["plan_task_id"], "a run the goal never recorded ends its intake"
+
+    _sweep(client, goal)
+    restarted = _goal(goal["id"])
+    assert restarted["intake_at"] and restarted["plan_task_id"] == run["id"], "the next sweep starts one again"
+
+    _ends(events, run)
+    _turn_of_plan(client, goal)
+    _approve(client, goal)
+    _sweep(client, goal)
+    assert ref in _work_tasks(tasks, goal)
+
+    later_ref = tracker.add(REPO, _number(), body=CHECKS, labels=[label], title="Fix that")
+    with monkeypatch.context() as failing:
+        failing.setattr(planning, "start", _stopped(planning.start, failure=RuntimeError("lost")))
+        _turn(client.app)
+    [later] = [t for t in _planning(tasks, goal) if t["id"] != run["id"]]
+    kept = _goal(goal["id"])
+    assert kept["intake_at"] and kept["plan_task_id"] == later["id"], "a run the goal recorded keeps its intake"
+    assert _plan_issues(goal) == [later_ref]
 
 
 def test_an_intake_starting_waits_on_its_run_and_a_drafting_intake_says_the_other_tasks_keep_running():
