@@ -144,6 +144,11 @@ async def test_no_file_name_hides_a_workflow_file(origin, run_dir, access, monke
     assert _branches(origin) == ["main"]
     assert person.asked[-1].called == ["tools/x.sh"], "what it runs is read, whatever its name"
 
+    # git quotes such a name, and the push still asks for the permission GitHub needs for it.
+    person.approved.add(person.asked[-1].digest)
+    assert (await _publish(origin, run_dir, person)).pr_url
+    assert access.asked == [{"contents": "write", "workflows": "write"}]
+
 
 @pytest.mark.parametrize("attributes", ["* binary\n", "* -diff\n", "*.yml diff=hide\n"])
 async def test_the_whole_change_is_shown_whatever_the_workspace_asks_git_for(
@@ -269,6 +274,76 @@ async def test_a_local_action_change_is_held_like_a_workflow_change(origin, run_
     assert _branches(origin) == ["main"] and access.asked == []
     assert person.asked[0].files == [action]
     assert f"+++ b/{action}" in person.asked[0].diff
+
+
+async def test_an_approved_local_action_change_is_pushed_without_the_workflows_permission(
+    origin,  # noqa: F811
+    run_dir,  # noqa: F811
+    access,
+    monkeypatch,
+):
+    """GitHub asks for the workflows permission only for a file under .github/workflows/. A change to a local
+    action still waits for a person, or the security review, but never for a permission GitHub does not need."""
+    action = ".github/actions/setup/action.yml"
+    workspace, _ = await _clone(origin, run_dir, monkeypatch)
+    _write(workspace, action, "name: setup\nruns:\n  using: composite\n")
+    access.why = "the GitHub App is not allowed to. Give it Workflows: read and write on GitHub"
+    person = Person()
+
+    with pytest.raises(code_hosts.CodeHostError, match="approve a change to an action file") as alone:
+        await _publish(origin, run_dir)
+    assert "workflow" not in str(alone.value)
+    assert failures.kind(f"CodeHostError: {alone.value}") == failures.PERMANENT
+    with pytest.raises(code_hosts.ApprovalNeeded):
+        await _publish(origin, run_dir, person)
+    assert _branches(origin) == ["main"] and access.asked == [], "nothing is pushed before it is approved"
+
+    person.approved.add(person.asked[-1].digest)
+    assert (await _publish(origin, run_dir, person)).pr_url
+    assert access.asked == [{"contents": "write"}], "the token asks for no workflows permission"
+    assert _git("show", f"mh/task:{action}", cwd=origin).startswith("name: setup")
+
+
+async def test_a_change_to_a_workflow_and_an_action_still_needs_the_workflows_permission(
+    origin,  # noqa: F811
+    run_dir,  # noqa: F811
+    access,
+    monkeypatch,
+):
+    workspace, _ = await _clone(origin, run_dir, monkeypatch)
+    _write(workspace, ".github/actions/setup/action.yml", "name: setup\nruns:\n  using: composite\n")
+    _write(workspace, WORKFLOW, "on: push\n")
+    access.why = "the GitHub App is not allowed to. Give it Workflows: read and write on GitHub"
+    person = Person()
+
+    with pytest.raises(code_hosts.CodeHostSettingError, match="may not change a workflow file"):
+        await _publish(origin, run_dir, person)
+    assert person.asked == [] and access.asked == [] and _branches(origin) == ["main"]
+
+    access.why = ""
+    with pytest.raises(code_hosts.ApprovalNeeded):
+        await _publish(origin, run_dir, person)
+    person.approved.add(person.asked[-1].digest)
+    assert (await _publish(origin, run_dir, person)).pr_url
+    assert access.asked == [{"contents": "write", "workflows": "write"}]
+
+
+@pytest.mark.parametrize(
+    ("paths", "found"),
+    [
+        ([".github/workflows/ci.yml", "src/app.py"], [".github/workflows/ci.yml"]),
+        # An issue's Paths may name the folder itself, written any of these ways.
+        ([".github/workflows"], [".github/workflows"]),
+        (["./.github/workflows/"], ["./.github/workflows/"]),
+        ([" .github/workflows/deploy.yml "], [" .github/workflows/deploy.yml "]),
+        # git quotes a name with an unusual character: the folder's own name has none.
+        (['".github/workflows/\\303\\251.yml"'], ['".github/workflows/\\303\\251.yml"']),
+        ([".github/actions/setup/action.yml", ".github/ISSUE_TEMPLATE/bug.md"], []),
+        ([".github/workflows-old/ci.yml", "docs/.github/workflows/ci.yml", ".github"], []),
+    ],
+)
+def test_only_a_path_under_the_workflows_folder_needs_the_workflows_permission(paths, found):
+    assert code_hosts.workflow_files(paths) == found
 
 
 async def test_a_script_a_workflow_runs_is_in_the_change(origin, run_dir, access, monkeypatch):  # noqa: F811
