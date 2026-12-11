@@ -409,13 +409,15 @@ class MergeChecksRequest:
 @dataclass
 class ChecksResult:
     """How the code host's checks on a commit ended: passed, failed, none (the repo runs no checks), or pending
-    (a merge commit's checks still running when the wait gave up)."""
+    (a merge commit's checks still running when the wait gave up). failed holds only the change's own failures,
+    and inherited the base's beside them, so a commit whose every failure is the base's has passed."""
 
     state: str
     failed: list[FailedCheck] = field(default_factory=list)
     # The names of the checks that passed, so a review of this commit need not run them again.
     passed: list[str] = field(default_factory=list)
-    # A merge commit's failed checks that the merge did not break, so they are not this task's to fix.
+    # The failed checks the base fails too, which the change did not break, so they are not this task's to fix
+    # (base_failures.py). A review is told of them, and a fix run is not spent on them.
     inherited: list[str] = field(default_factory=list)
 
 
@@ -666,7 +668,8 @@ class MergeResult:
     # With insecure: what a security review found in the pull request, for a fix run.
     findings: list[dict] = field(default_factory=list)
     # With blocked: how the head's checks stood against what the base requires when GitHub refused the merge
-    # (code_hosts.checks_state): missing when a required check never started, pending while one still runs.
+    # (code_hosts.checks_state): missing when a required check never started, pending while one still runs,
+    # inherited when every failed check fails on the base too (base_failures.py).
     # Empty when they could not be read. Data only: the workflow words its reason from it.
     checks: str = ""
     # With checks missing: the required checks that have no run on the head.

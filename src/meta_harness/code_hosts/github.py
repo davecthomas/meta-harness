@@ -1532,6 +1532,12 @@ class GitHub:
         compare = await self._github(repo, READ_CODE, "GET", f"/repos/{repo}/compare/{sha}...{commit}") or {}
         return compare.get("status") in ("ahead", "identical")
 
+    async def merge_base(self, repo: str, base: str, sha: str) -> str:
+        """The newest commit of base that sha holds: where a branch's change sits on its base. "" when GitHub does
+        not say."""
+        compare = await self._github(repo, READ_CODE, "GET", f"/repos/{repo}/compare/{base}...{sha}") or {}
+        return str((compare.get("merge_base_commit") or {}).get("sha") or "")
+
     async def releases(self, repo: str) -> list[Release]:
         """The repo's newest published releases, newest first, drafts and prereleases left out. A repo with no
         releases has an empty list."""

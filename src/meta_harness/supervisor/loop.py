@@ -51,7 +51,7 @@ from meta_harness.supervisor.remedies import registry
 from meta_harness.supervisor.remedies.drive import UNCOUNTED_SITUATIONS, Retry
 from meta_harness.supervisor.remedies.raise_limit import for_task, over_ceiling, will_raise
 from meta_harness.config.kinds import max_turns_for, remedy_tries
-from meta_harness.run_service import routing
+from meta_harness.run_service import base_failures, routing
 from meta_harness.scheduler.admission import has_open_pull_request
 from meta_harness.supervisor.rules import (
     GOES_STALE,
@@ -625,8 +625,9 @@ class Supervisor:
         try:
             raw = await self.host.pull_request(pull.repo, pull.number)
             head = str((raw.get("head") or {}).get("sha") or pull.head_sha)
+            base = str((raw.get("base") or {}).get("ref") or "")
             # What the base branch requires: a required check with no run on the head is not a pass.
-            required = await self.host.required_checks(pull.repo, str((raw.get("base") or {}).get("ref") or ""))
+            required = await self.host.required_checks(pull.repo, base)
             checks = (
                 code_hosts.checks_state(await self.host.check_runs(pull.repo, head), required)
                 if head
@@ -634,7 +635,13 @@ class Supervisor:
             )
         except Exception:  # noqa: BLE001 - unknown, and the next pass asks again
             return "unknown"
-        how = pulls.mergeable(raw, checks.state)
+        state = checks.state
+        if state == "failed":
+            # A failure the base has too is not the change's, as the run's own wait judged it (base_failures.py).
+            whose = await base_failures.of_head(pull.repo, base, head, checks.failed, host=self.host)
+            if not whose.caused:
+                state = pulls.INHERITED if whose.unfixed else pulls.FIXED_ON_BASE
+        how = pulls.mergeable(raw, state)
         self._mergeable[task["id"]] = (time.monotonic(), how, tuple(checks.missing))
         return how
 

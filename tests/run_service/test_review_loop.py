@@ -89,7 +89,8 @@ CHANGES = {
 class Script:
     """The loop's world: checks per head commit, verdicts per review, commits per fix, and what was asked."""
 
-    # The checks' state on each head commit; a head not listed passes.
+    # The checks' state on each head commit; a head not listed passes. inherited: a check failed there that fails
+    # on the base too, which wait_checks leaves out of failed (base_failures.py).
     checks: dict[str, str] = field(default_factory=dict)
     # Each review run's verdict, in order: a dict, or None for a run that ends without one.
     verdicts: list[dict | None] = field(default_factory=list)
@@ -334,6 +335,9 @@ class Script:
                 self.loop_restarts -= 1
                 raise ApplicationError("Worker is shutting down", type="WorkerShutdown", non_retryable=True)
             state = self.checks.get(request.head_sha, "passed")
+            if state == "inherited":
+                # tests failed, and fails on the base too: wait_checks says it passed, with the base's failure beside.
+                return ChecksResult(state="passed", passed=["lint"], inherited=["tests"])
             failed = [FailedCheck("tests", "1 failed: test_app")] if state == "failed" else []
             return ChecksResult(state=state, failed=failed, passed=["tests"] if state == "passed" else [])
 
@@ -571,6 +575,45 @@ async def test_failed_checks_go_to_a_fix_with_the_check_output_before_any_review
     assert fix_prompt.kind == "fix"
     assert [c.name for c in fix_prompt.failed_checks] == ["tests"]
     assert script.waited_on == ["c0", "c1"]
+
+
+async def test_a_pull_request_whose_only_failed_check_fails_on_the_base_too_goes_to_review_with_no_fix(env):
+    # The base's own failing check is separate work (first principle 2): a fix run told to leave it changed
+    # nothing, and the task ended review_unresolved.
+    script = Script(checks={"c0": "inherited"}, verdicts=[CLEAN], auto_merge=True)
+
+    result = await _run(env, script, goal_id="g-1")
+
+    assert result.outcome == "merged"
+    assert _kinds(result) == ["standard", "review"], "no fix run"
+    assert all(p.kind != "fix" for p in script.prompts)
+    review_prompt = next(p for p in script.prompts if p.kind == "review")
+    assert review_prompt.base_failing == ["tests"], "the reviewer is told the base fails it too"
+    assert review_prompt.passed_checks == ["lint"]
+    assert script.waited_on == ["c0"]
+
+
+async def test_a_failure_only_the_pull_request_has_still_goes_to_a_fix(env):
+    script = Script(checks={"c0": "failed"}, verdicts=[CLEAN], fix_commits=["c1"], auto_merge=True)
+
+    result = await _run(env, script, goal_id="g-1")
+
+    assert result.outcome == "merged"
+    assert _kinds(result) == ["standard", "fix", "review"]
+    assert [c.name for c in next(p for p in script.prompts if p.kind == "fix").failed_checks] == ["tests"]
+
+
+async def test_a_merge_github_refuses_for_checks_the_base_fails_too_waits_for_the_base(env):
+    refused = MergeResult(
+        state="blocked", head_sha="c0", detail="405: required status check tests failed", checks="inherited"
+    )
+    script = Script(checks={"c0": "inherited"}, verdicts=[CLEAN], auto_merge=True, merges=[refused])
+
+    result = await _run(env, script, goal_id="g-1")
+
+    assert result.outcome == "clean", "the task ends ready, and the Task Manager merges it once the base passes"
+    assert "once the default branch's checks pass" in result.outcome_reason
+    assert _kinds(result) == ["standard", "review"]
 
 
 async def test_the_loop_stops_unresolved_after_max_rounds_of_fixes(env):

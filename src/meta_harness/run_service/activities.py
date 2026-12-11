@@ -62,6 +62,7 @@ from meta_harness.run_service import (
     disk_watch,
     earlier_rounds,
     owner_route,
+    base_failures,
     base_repair,
     events,
     harness_client,
@@ -1763,9 +1764,14 @@ async def wait_checks(request: ChecksRequest) -> ChecksResult:
             waited += CHECKS_POLL_SECONDS
             continue
         if runs and not pending:
-            failed = await _failed_checks(request.repo, runs)
             passed = sorted({r.name for r in runs if r.conclusion in PASSING_CONCLUSIONS})
-            result = ChecksResult(state="failed" if failed else "passed", failed=failed, passed=passed)
+            # A failure the base has too is not the change's: no fix run is spent on it, and the review goes on.
+            unpassed = [r.name for r in runs if r.conclusion not in PASSING_CONCLUSIONS]
+            whose = await base_failures.of_head(request.repo, request.base, request.head_sha, unpassed)
+            failed = await _failed_checks(request.repo, [r for r in runs if r.name not in whose.inherited])
+            result = ChecksResult(
+                state="failed" if failed else "passed", failed=failed, passed=passed, inherited=whose.inherited
+            )
             break
         if not runs and waited >= NO_CHECKS_SECONDS:
             result = ChecksResult(state="none")
@@ -1774,18 +1780,26 @@ async def wait_checks(request: ChecksRequest) -> ChecksResult:
         await _poll_pause()
         waited += CHECKS_POLL_SECONDS
     if request.task_id:
+        # The base's own failures ride beside the change's, as a merge commit's do (merge_checks).
+        inherited = {"inherited": result.inherited} if result.inherited else {}
         events.emit(
             "pull_request_checks",
-            {"head_sha": request.head_sha, "state": result.state, "failed": [f.name for f in result.failed]},
+            {
+                "head_sha": request.head_sha,
+                "state": result.state,
+                "failed": [f.name for f in result.failed],
+                **inherited,
+            },
             task_id=request.task_id,
             event_id=events.stable_id(request.task_id, "pull_request_checks", request.head_sha),
         )
     activity.logger.info(
-        "wait_checks: %s at %s: %s%s",
+        "wait_checks: %s at %s: %s%s%s",
         request.repo,
         request.head_sha[:12],
         result.state,
         f" ({', '.join(f.name for f in result.failed)})" if result.failed else "",
+        f", failing on the base too: {', '.join(result.inherited)}" if result.inherited else "",
     )
     return result
 
@@ -1914,18 +1928,16 @@ async def _not_this_merges(request: MergeChecksRequest, failed: list[FailedCheck
     The base is looked at so that its repair starts. When it cannot be told, every failure is this merge's, as
     it was."""
     names = {check.name for check in failed}
-
-    def failures(runs: list[code_hosts.CheckRun]) -> set[str]:
-        return {r.name for r in runs if r.status == "completed" and r.conclusion not in base_repair.HEALTHY_CONCLUSIONS}
-
     try:
+        # The commit before the merge is the base the change stood on (base_failures.py).
         before = await code_hosts.of().parent_of(request.repo, request.merge_sha)
-        found = names & failures(await code_hosts.of().check_runs(request.repo, before) if before else [])
+        found = set(await base_failures.shared(request.repo, names, [before]))
         newest = await code_hosts.of().newest_containing(request.repo, request.base, request.merge_sha)
         if newest and newest != request.merge_sha:
             theirs = await asyncio.to_thread(base_repair.merged_by, request.repo, newest)
             if theirs and theirs != request.task_id:
-                found |= names - failures(await code_hosts.of().check_runs(request.repo, request.merge_sha))
+                merge_runs = await code_hosts.of().check_runs(request.repo, request.merge_sha)
+                found |= names - base_failures.failing(merge_runs)
         if found:
             await look_at_base(request.repo, request.base, request.task_id, "")
     except Exception as err:  # noqa: BLE001 - the failures then go to this task's fix run, as before
@@ -2275,7 +2287,9 @@ BASE_LOOK_SECONDS = 15.0
 async def _failing_on_base(request: LoopPromptRequest) -> dict[str, FailedCheck]:
     """The pull request's failed checks that fail on its base's newest commit too, by name, each with the base's
     own log. The task that repairs the base fixes those (base_repair.py, planner/base_fix.py). When each fix run
-    fixed them too, every pull request open at the time changed the same lines, and they conflicted.
+    fixed them too, every pull request open at the time changed the same lines, and they conflicted. wait_checks
+    leaves out a failure the base shared when it ended (base_failures.py), so this finds one only when the base
+    failed it after that, or could not be read then.
 
     Nothing for a conflict, for a merge's fix (whose base failures are left out already: _not_this_merges), for a
     local repo, for the task that repairs the base, and when the base cannot be read in BASE_LOOK_SECONDS: the fix
@@ -2288,11 +2302,8 @@ async def _failing_on_base(request: LoopPromptRequest) -> dict[str, FailedCheck]
     async def look() -> dict[str, FailedCheck]:
         sha = await code_hosts.of().branch_head(request.repo, request.base)
         runs = await code_hosts.of().check_runs(request.repo, sha) if sha else []
-        failing = [
-            run
-            for run in runs
-            if run.name in names and run.status == "completed" and run.conclusion not in base_repair.HEALTHY_CONCLUSIONS
-        ]
+        shared = names & base_failures.failing(runs)
+        failing = [run for run in runs if run.name in shared]
         if not failing or await asyncio.to_thread(base_checks.repairs_base, request.task_id):
             return {}
         return {check.name: check for check in await _failed_checks(request.repo, failing)}
@@ -2877,10 +2888,14 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
 
 async def _refused_checks(repo: str, head_sha: str, base: str) -> code_hosts.ChecksState | None:
     """How the head's checks stood against what the base requires, for a merge GitHub refused: a required check
-    that never started (a GitHub Actions outage) is said apart from a rule only a person meets. None when they
-    cannot be read: the refusal is then said as it was."""
+    that never started (a GitHub Actions outage) is said apart from a rule only a person meets, and so are failed
+    checks that all fail on the base too (inherited): the merge waits for the base's repair (base_failures.py).
+    None when they cannot be read: the refusal is then said as it was."""
     try:
-        return await code_hosts.of().head_checks(repo, head_sha, base)
+        checks = await code_hosts.of().head_checks(repo, head_sha, base)
+        if checks.state == "failed" and not (await base_failures.of_head(repo, base, head_sha, checks.failed)).caused:
+            return code_hosts.ChecksState("inherited", checks.failed, checks.missing)
+        return checks
     except code_hosts.CodeHostError as err:
         activity.logger.warning(
             "merge_pr: the checks at %s could not be read after the refusal: %s",

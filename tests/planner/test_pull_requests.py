@@ -66,6 +66,16 @@ class Host:
     async def check_runs(self, repo, sha):
         return self.runs.get(sha, [])
 
+    # Every pull request merges into main, whose newest commit is base, and sits on it: its checks are runs["base"].
+    async def pull_request(self, repo, number):
+        return {"base": {"ref": "main"}}
+
+    async def branch_head(self, repo, branch):
+        return "base"
+
+    async def merge_base(self, repo, base, sha):
+        return "base"
+
 
 def _task(task_id: str, number: int, status: str = "ready") -> dict:
     return {
@@ -230,6 +240,17 @@ async def test_settled_checks_on_a_new_head_are_recorded_once_per_head():
     assert first["payload"] == {"head_sha": "h2", "state": "failed", "failed": ["tests"]}
     # A repeated sweep sends the same event id, so the event service keeps one.
     assert first["event_id"] == second["event_id"] == run_events.stable_id("t-3", "pull_request_checks", "h2")
+
+
+async def test_a_failure_the_base_has_too_is_recorded_beside_the_pass_as_the_runs_wait_records_it():
+    tasks = Tasks(_task("t-5", 15))
+    failing = [_run("lint"), _run("tests", conclusion="failure")]
+    host = Host({15: _pull(15, "open", head="h4")}, {"h4": failing, "base": [_run("tests", conclusion="failure")]})
+    events = Events()
+    await _watch(tasks, host, events)
+
+    [recorded] = events.events
+    assert recorded["payload"] == {"head_sha": "h4", "state": "passed", "failed": [], "inherited": ["tests"]}
 
 
 @pytest.mark.parametrize("runs", [[], [_run("tests", status="in_progress", conclusion=None)]])
