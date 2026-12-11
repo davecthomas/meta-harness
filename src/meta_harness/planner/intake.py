@@ -18,6 +18,7 @@ as on any other minute. `planner.goal.intake_at` holds when the open intake star
 - Approving the plan applies it, ends the intake (`close`) and sweeps the goal.
 """
 
+import asyncio
 from datetime import UTC, datetime
 from typing import Any
 
@@ -125,11 +126,24 @@ def close(goal_id: str) -> None:
     _open(goal_id, None)
 
 
+def _close_unless_recorded(goal_id: str) -> None:
+    """Ends the goal's open intake unless the goal records its planning task. An intake closed on a recorded
+    task leaves an active goal with a run nothing collects (plan_pass.planning), and its issues held for good."""
+    with db.session(autocommit=True) as conn:
+        if not store.get(conn, goal_id).get("plan_task_id"):
+            store.set_intake(conn, goal_id, None)
+
+
 async def start(goal: dict[str, Any], tasks: Any, events: Any, issues_of: Any) -> dict | None:
     """Opens an intake for the goal and starts its planning run, as Muxxy's own. A stranded intake keeps the
     time it opened, so its run plans the issues it was opened for. issues_of(goal): the issues the run plans
     (service.issues_to_plan), read for the goal with its intake open. Returns the planning task, or None when
     no issue is left to plan, and then no intake stays open.
+
+    A start that fails ends the intake only when the goal records no planning task, so the next sweep starts a
+    new one. A start the planner's stop cancels (a deploy) keeps the intake open, as a planner that was killed
+    leaves it, so the next planner goes on with the work: its plan turn collects a recorded run, and its sweep
+    starts an unrecorded one again (stranded).
 
     Raises:
         PlanError: The run could not start, or no planning run may start for the goal now.
@@ -148,8 +162,14 @@ async def start(goal: dict[str, Any], tasks: Any, events: Any, issues_of: Any) -
             close(goal["id"])
             return None
         return await planning.start(opened, tasks, events, plan_review.PLANNER, issues=issues, unasked=True)
+    except asyncio.CancelledError:
+        # Only the planner's stop cancels a sweep. Reading the goal here would race the thread that records the
+        # run, which a cancel does not stop. Left open, the intake is safe either way: a recorded run is a draft
+        # the next planner collects, and an unrecorded one is stranded, so its run starts again and finds the
+        # task this start made (one planning task per plan asked for, planning.start).
+        raise
     except BaseException:
-        close(goal["id"])
+        await asyncio.shield(asyncio.to_thread(_close_unless_recorded, goal["id"]))
         raise
 
 
