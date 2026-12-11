@@ -22,6 +22,10 @@ the outside system the reason points to (meta_harness/outside.py): while that sy
 it, asks nobody and is not retried into it. `permission` names what only a person can give (a GitHub
 connection, a model key, the GitHub App's access): no model and no retry supplies it, so the person is asked
 for it at every level of autonomy.
+
+Each reading also says what lifts the failure (`lift`): a new run, a wait for what Muxxy watches, or a person's step.
+The moves a person is offered and the needs list both take a failed task's action from it, never from its status
+alone, so Retry is offered only when a new run can pass now.
 """
 
 import re
@@ -72,6 +76,7 @@ _PERMANENT = re.compile(
     "|".join(
         [
             r"HarnessConfigError",
+            r"ImageMissing",
             r"spend limit",
             r"\((?:max_turns|turn_limit|max_minutes|time_limit|spend_limit)\)",
             r"pi changed nothing",
@@ -147,6 +152,23 @@ _PERMISSION: tuple[tuple[str, re.Pattern[str]], ...] = (
 # (`permission`). none: the stop was the task's own.
 DECISIONS = ("retry_free", "retry", "wait", "ask", "none")
 
+# What lifts a cause (Cause.lift, Read.lift), which the moves a person is offered (moves.ranked) and the needs list
+# (planner/actions.py) both read. RUN: a new run can pass now, so Retry is the move. WAIT: Muxxy waits for what it
+# watches, the outside system the cause names, and asks nobody; once that is back, a new run can pass. PERSON: only
+# a person's step lifts it, and no button does that step, such as fixing a setting or raising a spend limit: the
+# task's page says it. Any other value is the move whose button does a person's step (moves.MOVES), such as
+# editing the issue or adding a model key, after which a new run can pass.
+RUN = "retry"
+WAIT = "wait"
+PERSON = "person"
+# The move that gives what only a person can give (PERMISSIONS): the first move of its situation (moves.ranked).
+PERMISSION_LIFTS = {
+    "github_connection": "reconnect_github",
+    "model_key": "add_model_key",
+    "github_app": "install_app",
+    "sandbox": "edit_issue",
+}
+
 
 @dataclass(frozen=True)
 class Cause:
@@ -163,42 +185,54 @@ class Cause:
     out_of_run: bool = False
     # The review ended clean, and only a conflict with the base kept the merge.
     clean_blocked: bool = False
+    # What lifts it: RUN, WAIT, PERSON or a person's move (moves.MOVES).
+    lift: str = RUN
 
 
 CAUSES: dict[str, Cause] = {
     # --- the type of the error an activity raised ---
-    "WorkerShutdown": Cause("retry_free", "infrastructure"),
-    "SandboxUnavailable": Cause("wait", "infrastructure", system="sandbox_host"),
-    "HarnessUnavailable": Cause("wait", "infrastructure", system="sandbox_host"),
-    "ServiceLost": Cause("wait", "infrastructure", system="sandbox_host"),
-    # A run stopped for its disk use: a stronger model or a retry writes as much, so nothing is tried again.
-    "DiskLimit": Cause("none"),
-    "GatewayUnavailable": Cause("wait", system="model_gateway"),
-    "PlannerUnavailable": Cause("retry"),
-    "BudgetUnavailable": Cause("retry"),
-    "NoModelKey": Cause("ask", permission="model_key"),
-    "HarnessConfigError": Cause("none", "config"),
+    "WorkerShutdown": Cause("retry_free", "infrastructure", lift=RUN),
+    # An activity that timed out or lost its heartbeat: Muxxy's side, never the run's turn or time limit.
+    "TimeoutError": Cause("retry", "infrastructure", lift=RUN),
+    "SandboxUnavailable": Cause("wait", "infrastructure", system="sandbox_host", lift=WAIT),
+    "HarnessUnavailable": Cause("wait", "infrastructure", system="sandbox_host", lift=WAIT),
+    "ServiceLost": Cause("wait", "infrastructure", system="sandbox_host", lift=WAIT),
+    # A run stopped for its disk use: a stronger model or a retry writes as much, so nothing is tried again. The
+    # issue is changed to need less.
+    "DiskLimit": Cause("none", lift="edit_issue"),
+    "GatewayUnavailable": Cause("wait", "infrastructure", system="model_gateway", lift=WAIT),
+    "PlannerUnavailable": Cause("retry", lift=RUN),
+    "BudgetUnavailable": Cause("retry", lift=RUN),
+    "NoModelKey": Cause("ask", permission="model_key", lift=PERMISSION_LIFTS["model_key"]),
+    # A person fixes the setting, then retries: a profile's tier or model, or an image the machine lacks.
+    "HarnessConfigError": Cause("none", "config", lift=PERSON),
+    "ImageMissing": Cause("none", "config", lift=PERSON),
     # --- the reason a run ended (the harness server's end_reason) ---
-    "max_turns": Cause("none", "limit", out_of_run=True),
-    "turn_limit": Cause("none", "limit", out_of_run=True),
-    "max_minutes": Cause("none", "limit", out_of_run=True),
-    "time_limit": Cause("none", "limit", out_of_run=True),
-    "spend_limit": Cause("none", "spend_limit"),
-    "model_error": Cause("wait", "model", system="model_provider"),
-    "harness_error": Cause("wait", "infrastructure", system="sandbox_host"),
-    "server_shutdown": Cause("wait", "infrastructure", system="sandbox_host"),
+    # Muxxy tries a stronger model and a split first. After those, a person makes the issue smaller.
+    "max_turns": Cause("none", "limit", out_of_run=True, lift="edit_issue"),
+    "turn_limit": Cause("none", "limit", out_of_run=True, lift="edit_issue"),
+    "max_minutes": Cause("none", "limit", out_of_run=True, lift="edit_issue"),
+    "time_limit": Cause("none", "limit", out_of_run=True, lift="edit_issue"),
+    # A new run with the same limit stops at it again: a person raises the limit.
+    "spend_limit": Cause("none", "spend_limit", lift=PERSON),
+    "model_error": Cause("wait", "model", system="model_provider", lift=WAIT),
+    "harness_error": Cause("wait", "infrastructure", system="sandbox_host", lift=WAIT),
+    "server_shutdown": Cause("wait", "infrastructure", system="sandbox_host", lift=WAIT),
     # --- the kind of stop the workflow decided (said.py KINDS) ---
-    "every_candidate_failed": Cause("wait", "model", system="model_provider"),
-    "no_attempt_finished": Cause("wait", "model", system="model_provider"),
-    "nothing_changed": Cause("none", "no_change"),
-    # The model's replies hit the output limit before it made the change: another try may do the same.
-    "cut_off": Cause("none", "cut_off"),
+    "every_candidate_failed": Cause("wait", "model", system="model_provider", lift=WAIT),
+    "no_attempt_finished": Cause("wait", "model", system="model_provider", lift=WAIT),
+    # A person says in the issue what to change, and a new run can make the change.
+    "nothing_changed": Cause("none", "no_change", lift="edit_issue"),
+    # The model's replies hit the output limit before it made the change. Another try may do the same, so Muxxy
+    # does not retry it by itself, but a new run a person starts can pass.
+    "cut_off": Cause("none", "cut_off", lift=RUN),
     # The agent's blocked tool ended the run: the sandbox, its profile or a missing permission stopped the work.
     # A stronger model or a split meets the same wall, so a person is asked at every level of autonomy.
-    "sandbox_blocked": Cause("ask", permission="sandbox"),
-    "spend_limit_used": Cause("none", "spend_limit"),
-    "fix_rounds_used": Cause("none", "fix_rounds"),
-    "clean_conflict_no_round": Cause("none", "clean_conflict", clean_blocked=True),
+    "sandbox_blocked": Cause("ask", permission="sandbox", lift=PERMISSION_LIFTS["sandbox"]),
+    "spend_limit_used": Cause("none", "spend_limit", lift=PERSON),
+    # Another set of fix rounds can settle the review.
+    "fix_rounds_used": Cause("none", "fix_rounds", lift=RUN),
+    "clean_conflict_no_round": Cause("none", "clean_conflict", clean_blocked=True, lift="resolve_and_merge"),
 }
 
 
@@ -243,20 +277,35 @@ DIAGNOSES: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(r"refused the run grant \(422\).*spend_limit_usd.*'input': '([0-9.]+)'", re.DOTALL),
     ),
     ("grant_refused", re.compile(r"refused the run grant \((\d+)\)")),
-    ("config", re.compile(r"HarnessConfigError")),
+    ("config", re.compile(r"HarnessConfigError|ImageMissing")),
     ("spend_limit", re.compile(r"spent its (\$[0-9.,]+) spend limit|spend_limit")),
     ("cut_off", re.compile(r"\(cut_off\)")),
     ("no_change", re.compile(r"pi changed nothing")),
     (
         "limit",
-        re.compile(r"\((turn_limit|time_limit|max_turns|max_minutes|timeout)\)|TimeoutError|timed out", re.IGNORECASE),
+        re.compile(r"\((turn_limit|time_limit|max_turns|max_minutes|timeout)\)|timed out", re.IGNORECASE),
     ),
     ("model", re.compile(r"every candidate failed|model_error|none of the \d+ attempts finished")),
-    ("infrastructure", re.compile(r"harness_error|server_shutdown|sandbox|worker|container", re.IGNORECASE)),
+    # A lost heartbeat or an activity's timeout (TimeoutError) is Muxxy's side, never the run's limit.
+    (
+        "infrastructure",
+        re.compile(r"harness_error|server_shutdown|sandbox|worker|container|TimeoutError|heartbeat", re.IGNORECASE),
+    ),
     ("clean_conflict", re.compile(r"came back clean.*conflicts with its base", re.DOTALL)),
     ("fix_rounds", re.compile(r"used its (\d+) fix rounds")),
     ("no_verdict", re.compile(r"got no verdict|the review loop stopped")),
 )
+# What lifts a failure the task's own work caused, by the diagnosis its words name, for a record with no cause the
+# table knows (as CAUSES says it for the causes that name each diagnosis). A diagnosis not here is lifted by a new
+# run, and so is a failure no rule reads: nothing says a new run cannot pass.
+DIAGNOSIS_LIFTS = {
+    "grant_refused": PERSON,
+    "config": PERSON,
+    "spend_limit": PERSON,
+    "no_change": "edit_issue",
+    "limit": "edit_issue",
+    "clean_conflict": "resolve_and_merge",
+}
 # What a second model found missing after a run changed nothing, and an issue refused for having no checks.
 _MISSING = re.compile(r"the base branch does not have the work yet: (.+)$", re.DOTALL)
 _NO_CHECKS = re.compile(r"no ## Acceptance checks")
@@ -303,6 +352,8 @@ class Read:
     missing: str = ""
     # The issue was refused for having no acceptance checks.
     no_checks: bool = False
+    # What lifts the failure: RUN, WAIT, PERSON or a person's move (Cause.lift).
+    lift: str = RUN
 
 
 def cause_of(reason_kind: str | None, facts: dict[str, Any] | None) -> str:
@@ -337,6 +388,7 @@ def read(reason: str | None, reason_kind: str | None = None, facts: dict[str, An
         clean_blocked=cause.clean_blocked,
         diagnosis=cause.diagnosis,
         cause=name,
+        lift=cause.lift,
     )
 
 
@@ -350,6 +402,12 @@ def waits_for_base(task: dict[str, Any]) -> bool:
 def of(task: dict[str, Any]) -> Read:
     """What a task's failure comes to, from its recorded reason, kind and facts."""
     return read(task.get("status_reason"), task.get("reason_kind"), task.get("reason_facts"))
+
+
+def lift_of(task: dict[str, Any], permission: str | None = None) -> str:
+    """What lifts a stopped task's cause (Read.lift). permission: what only a person can give that a model's
+    reading of the failure found, such as a missing model key: the move that gives it lifts the cause."""
+    return PERMISSION_LIFTS[permission] if permission else of(task).lift
 
 
 def from_words(reason: str | None) -> Read:
@@ -385,8 +443,16 @@ def from_words(reason: str | None) -> Read:
         kind = PERMANENT
     else:
         kind = TRANSIENT if transient else PERMANENT
+    diagnosis = named[0] if named else ""
+    if permission:
+        lift = PERMISSION_LIFTS[permission]
+    elif outside:
+        lift = WAIT
+    else:
+        lift = RUN if kind == TRANSIENT else DIAGNOSIS_LIFTS.get(diagnosis, RUN)
     return Read(
         kind=kind,
+        lift=lift,
         known=bool(permission or outside or permanent or transient),
         restart=bool(_RESTART.search(text)) and not permanent,
         permission=permission,
@@ -395,7 +461,7 @@ def from_words(reason: str | None) -> Read:
         clean_blocked=bool(_CLEAN_BLOCKED.search(text)),
         merge_waits_on_checks=bool(_CHECK_RUNNING.search(text)),
         hold=hold,
-        diagnosis=named[0] if named else "",
+        diagnosis=diagnosis,
         found=named[1].groups() if named else (),
         missing=missing[1].strip() if missing else "",
         no_checks=bool(_NO_CHECKS.search(text)),
@@ -438,8 +504,7 @@ NEXT_CANDIDATE = "next_candidate"
 FINAL = "final"
 
 # Error types an activity raised when Muxxy's side failed: the worker stopped, a timeout or lost heartbeat, or the
-# sandbox, the harness server or the HTTP Gateway did not answer. ServiceLost is a service the run was given
-# (its database, the egress proxy) stopping under it.
+# sandbox, the harness server or the HTTP Gateway did not answer.
 MUXXY_ERROR_TYPES = frozenset(
     {
         "WorkerShutdown",
@@ -447,9 +512,13 @@ MUXXY_ERROR_TYPES = frozenset(
         "SandboxUnavailable",
         "HarnessUnavailable",
         "GatewayUnavailable",
-        "ServiceLost",
     }
 )
+# Error types on Muxxy's side that the same run cannot get past, so the next candidate starts with a sandbox of its
+# own: a service the run was given (its database, the egress proxy) stopped under it and the run was stopped at once
+# (run_service/activities.py _watch_services), or the candidate's harness profile names an image this machine does
+# not have (run_service/sandbox.py ImageMissing), which another candidate's profile may have.
+NEW_SANDBOX_ERROR_TYPES = frozenset({"ServiceLost", "ImageMissing"})
 # Run end reasons that are Muxxy's: the harness or its server failed, not the model.
 MUXXY_END_REASONS = frozenset({"harness_error", "server_shutdown"})
 # Run end reasons that are the model provider's.
@@ -474,6 +543,8 @@ def of_run(error_type: str, end_reason: str, detail: str) -> RunFailure:
     """Whose a run's failure is and what to do next, from the error type an activity raised, the reason the run
     ended and the detail. Muxxy's own failures take the run up again, whatever the model; the provider's move to
     the next candidate; a failure of the work ends the task, as the workflow does today."""
+    if error_type in NEW_SANDBOX_ERROR_TYPES:
+        return RunFailure(MUXXY, NEXT_CANDIDATE, error_type)
     if error_type in MUXXY_ERROR_TYPES:
         return RunFailure(MUXXY, TAKE_UP_AGAIN, error_type)
     if end_reason in MUXXY_END_REASONS:
@@ -481,3 +552,20 @@ def of_run(error_type: str, end_reason: str, detail: str) -> RunFailure:
     if end_reason in PROVIDER_END_REASONS or (not end_reason and _PROVIDER_WORDS.search(detail or "")):
         return RunFailure(PROVIDER, NEXT_CANDIDATE, end_reason or detail)
     return RunFailure(WORK, FINAL, error_type or end_reason or detail)
+
+
+# The steps the run workflow took before it asked of_run, which its workflows from before that change still take,
+# so they replay as they ran (run_service/workflows.py, patch run-failure-owner). They go with that patch's old branch.
+# ImageMissing was a SandboxUnavailable then, so it moves on there too.
+_EARLIER_NEXT_ERROR_TYPES = frozenset(
+    {"SandboxUnavailable", "HarnessUnavailable", "GatewayUnavailable", "ServiceLost", "TimeoutError", "ImageMissing"}
+)
+_EARLIER_NEXT_END_REASONS = frozenset({"model_error", "harness_error", "server_shutdown"})
+
+
+def earlier_step(error_type: str, end_reason: str) -> str:
+    """The step the run workflow took for a failure before it asked of_run: the next candidate for Muxxy's side
+    and the provider's, final for the rest, a worker's stop included."""
+    if error_type:
+        return NEXT_CANDIDATE if error_type in _EARLIER_NEXT_ERROR_TYPES else FINAL
+    return NEXT_CANDIDATE if end_reason in _EARLIER_NEXT_END_REASONS else FINAL

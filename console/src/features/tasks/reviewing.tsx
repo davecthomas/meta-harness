@@ -97,7 +97,7 @@ export function ReviewsInProgress() {
 }
 
 // At the top of a task's page while an agent reviews its pull request.
-export function ReviewBanner({ task, events, onChanged }: { task: Task; events: MhEvent[]; onChanged?: (task: Task) => void }) {
+export function ReviewBanner({ task, events }: { task: Task; events: MhEvent[] }) {
   // Once an operator holds the review, the page's operator review panel says so instead.
   if (task.status !== "running" || task.review_claimed_by) return null;
   const review = reviewsInProgress(events).find((r) => r.task_id === task.id);
@@ -110,7 +110,7 @@ export function ReviewBanner({ task, events, onChanged }: { task: Task; events: 
           on the diff's lines. Your comments post to the pull request with your name in their text.
         </Text>
         <Group gap="sm">
-          {onChanged && <TakeOverReview task={task} onChanged={onChanged} />}
+          <TakeOverReview task={task} />
           <Button component={Link} to={reviewLink(task.id)} size="xs" variant="light" color="violet" leftSection={<IconEye size={14} />}>Open the diff</Button>
           {task.pr_url && <PrLink url={task.pr_url} />}
         </Group>

@@ -1,13 +1,13 @@
 import { speaking } from "../speech/SpeakButton";
-import { errorText } from "../../components/ReadFailed";
 import { useState } from "react";
-import { Button, Group, Paper, Stack, Text, Textarea } from "@mantine/core";
+import { Group, Paper, Stack, Text, Textarea } from "@mantine/core";
 import { IconPlayerStop, IconSend } from "@tabler/icons-react";
 import { notifications } from "@mantine/notifications";
 import { api, type MhEvent } from "../../api";
 import { AiTyping } from "../../components/AiWriting";
-import { ErrorAlert, SubTitle } from "../../components/ui";
-import { notMovedSend } from "../../action";
+import { SubTitle } from "../../components/ui";
+import { ActionButton } from "../../components/ActionButton";
+import type { Run } from "../../action";
 
 // Whether an agent run is going: the newest run_prompt has no attempt_finished after it.
 export function runInProgress(events: MhEvent[]): boolean {
@@ -36,24 +36,23 @@ export function SteerBox({ taskId, events, between = false }: { taskId: string; 
 }
 
 // Asks Muxxy a question about a task between its runs. It answers from the task's record: its issue, its runs
-// and its pull request. The question shows under the typing marker until the answer comes.
+// and its pull request. The question shows under the typing marker until the answer comes. Ask is busy until then;
+// a failure shows beside it and puts the question back in the box.
 function AskMuxxy({ taskId }: { taskId: string }) {
   const [text, setText] = useState("");
   const [asked, setAsked] = useState<{ question: string; answer: string | null } | null>(null);
-  const [error, setError] = useState<string | null>(null);
 
-  async function ask() {
+  async function ask(run: Run) {
     const question = text.trim();
-    setError(null);
     setAsked({ question, answer: null });
     setText("");
     try {
-      const reply = await notMovedSend(api.askTask(taskId, question));
+      const reply = await run(api.askTask(taskId, question));
       setAsked({ question, answer: reply.answer });
     } catch (err) {
       setAsked(null);
       setText(question);
-      setError(errorText(err));
+      throw err;
     }
   }
 
@@ -61,7 +60,6 @@ function AskMuxxy({ taskId }: { taskId: string }) {
     <Paper withBorder p="sm" mb="md">
       <Stack gap="xs">
         <SubTitle>Ask Muxxy about this task</SubTitle>
-        <ErrorAlert error={error} />
         {asked && (
           <Stack gap={4} data-testid="ask-asked">
             <Text size="sm">{asked.question}</Text>
@@ -70,37 +68,28 @@ function AskMuxxy({ taskId }: { taskId: string }) {
         )}
         <Textarea aria-label="Question about the task" placeholder="Ask what the task is doing or waiting for" autosize minRows={2} value={text} onChange={(e) => setText(e.currentTarget.value)} {...speaking(text, setText)} />
         <Group>
-          <Button size="xs" leftSection={<IconSend size={14} />} disabled={!text.trim() || asked?.answer === null} onClick={() => void ask()}>Ask</Button>
+          <ActionButton size="xs" leftSection={<IconSend size={14} />} disabled={!text.trim() || asked?.answer === null} doing="Asking…" run={ask}>Ask</ActionButton>
         </Group>
       </Stack>
     </Paper>
   );
 }
 
+// Each button is busy from the press until the message is recorded, with a failure beside it (action.ts).
 function Steering({ taskId, events }: { taskId: string; events: MhEvent[] }) {
   const [text, setText] = useState("");
-  const [busy, setBusy] = useState<string | null>(null);
   const [sent, setSent] = useState<{ text: string; after: number } | null>(null);
-  const [error, setError] = useState<string | null>(null);
 
-  async function send(when: "next_turn" | "after_stop" | "stop") {
-    setBusy(when);
-    setError(null);
-    try {
-      await notMovedSend(api.messageTask(taskId, when === "stop" ? "" : text.trim(), when));
-      notifications.show({
-        color: "teal",
-        title: when === "stop" ? "Stopping after this turn" : "Message sent",
-        message: when === "stop" ? "The run ends after this turn and keeps its work." : when === "next_turn" ? "The agent reads it at its next turn." : "The agent gets it when it would otherwise stop.",
-      });
-      if (when === "next_turn") setSent({ text: text.trim(), after: Math.max(0, ...events.map((e) => e.position)) });
-      if (when !== "stop") setText("");
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(null);
-    }
-  }
+  const send = (when: "next_turn" | "after_stop" | "stop") => async (run: Run) => {
+    await run(api.messageTask(taskId, when === "stop" ? "" : text.trim(), when));
+    notifications.show({
+      color: "teal",
+      title: when === "stop" ? "Stopping after this turn" : "Message sent",
+      message: when === "stop" ? "The run ends after this turn and keeps its work." : when === "next_turn" ? "The agent reads it at its next turn." : "The agent gets it when it would otherwise stop.",
+    });
+    if (when === "next_turn") setSent({ text: text.trim(), after: Math.max(0, ...events.map((e) => e.position)) });
+    if (when !== "stop") setText("");
+  };
 
   const answer = sent ? answerTo(events, sent.text, sent.after) : null;
 
@@ -108,7 +97,6 @@ function Steering({ taskId, events }: { taskId: string; events: MhEvent[] }) {
     <Paper withBorder p="sm" mb="md">
       <Stack gap="xs">
         <SubTitle>Steer the run</SubTitle>
-        <ErrorAlert error={error} />
         {sent && (
           <Stack gap={4} data-testid="steer-sent">
             <Text size="sm">{sent.text}</Text>
@@ -118,12 +106,12 @@ function Steering({ taskId, events }: { taskId: string; events: MhEvent[] }) {
         <Textarea aria-label="Message to the agent" placeholder="A message for the agent" autosize minRows={2} value={text} onChange={(e) => setText(e.currentTarget.value)} {...speaking(text, setText)} />
         <Group justify="space-between">
           <Group gap="xs">
-            <Button size="xs" leftSection={<IconSend size={14} />} disabled={!text.trim()} loading={busy === "next_turn"} onClick={() => void send("next_turn")}>Send</Button>
-            <Button size="xs" variant="default" disabled={!text.trim()} loading={busy === "after_stop"} onClick={() => void send("after_stop")}>Send when the agent stops</Button>
+            <ActionButton size="xs" leftSection={<IconSend size={14} />} disabled={!text.trim()} doing="Sending…" run={send("next_turn")}>Send</ActionButton>
+            <ActionButton size="xs" variant="default" disabled={!text.trim()} doing="Sending…" run={send("after_stop")}>Send when the agent stops</ActionButton>
           </Group>
-          <Button size="xs" color="orange" variant="light" leftSection={<IconPlayerStop size={14} />} loading={busy === "stop"} onClick={() => void send("stop")}>
+          <ActionButton size="xs" color="orange" variant="light" leftSection={<IconPlayerStop size={14} />} doing="Stopping…" run={send("stop")}>
             Stop after this turn
-          </Button>
+          </ActionButton>
         </Group>
       </Stack>
     </Paper>

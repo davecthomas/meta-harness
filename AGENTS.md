@@ -193,6 +193,13 @@ from colliding:
   version is worked out when its pull request merges (the versioning rule
   above), so parallel pull requests never meet there.
 
+## Design and scope
+
+- A change reaches every place that does or shows what it changes: search for
+  its name, its labels and the fields it reads, and update each copy. Merge
+  the copies when that is small; otherwise the summary names them as a
+  follow-up.
+
 ## Style
 
 - US English in code, comments and docs.

@@ -1,9 +1,9 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { useState } from "react";
+import { useData } from "../../data";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
-import type { Task } from "../../api";
+import { api, type Task } from "../../api";
 import { theme } from "../../theme";
 import { BudgetHold } from "./BudgetHold";
 import { REREAD_MS } from "./budgetAnswer";
@@ -34,7 +34,6 @@ const WRITTEN_AT = "2026-11-18T10:00:09Z";
 
 function show(task: Task) {
   const asked: { url: string; body: any }[] = [];
-  const answered: Task[] = [];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     asked.push({ url, body: JSON.parse(String(init?.body ?? "{}")) });
     return Promise.resolve(new Response(JSON.stringify(asServed({ ...task, waiting_on: "budget" })), { status: 202, headers: { "Content-Type": "application/json" } }));
@@ -42,15 +41,15 @@ function show(task: Task) {
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <BudgetHold task={asServed(task)} onAnswered={(t) => answered.push(t)} />
+        <BudgetHold task={asServed(task)} />
       </MemoryRouter>
     </MantineProvider>,
   );
-  return { asked, answered };
+  return { asked };
 }
 
 test("a task held for its own limit asks for a new limit, above the old one, and sends it", async () => {
-  const { asked, answered } = show(HELD);
+  const { asked } = show(HELD);
   expect(screen.getByRole("alert").textContent).toContain("Fix run 4 needs about $1.00");
   const input = screen.getByLabelText(/New spend limit/) as HTMLInputElement;
   expect(input.value).toBe("$15");
@@ -58,7 +57,7 @@ test("a task held for its own limit asks for a new limit, above the old one, and
   expect((screen.getByRole("button", { name: "Raise the limit and carry on" }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.change(input, { target: { value: "20" } });
   fireEvent.click(screen.getByRole("button", { name: "Raise the limit and carry on" }));
-  await waitFor(() => expect(answered).toHaveLength(1));
+  await screen.findByRole("status");
   expect(asked[0]).toEqual({ url: "/v1/tasks/t-1/budget", body: { action: "raise", max_usd: 20 } });
 });
 
@@ -74,7 +73,7 @@ test("a task held for its goal's budget has a field for the goal's new budget, l
   const dialog = within(await screen.findByRole("dialog"));
   expect(asked).toHaveLength(0);
   fireEvent.click(dialog.getByRole("button", { name: "End the task" }));
-  await waitFor(() => expect(asked).toHaveLength(1));
+  await screen.findByRole("status");
   expect(asked[0].body).toEqual({ action: "end" });
 });
 
@@ -85,37 +84,42 @@ test("a task that is not held shows nothing", () => {
 
 test("a hold that says what it asks for is granted in one click, and another limit can still be set", async () => {
   const request = { for: "task" as const, what: "fix run 4", needs_usd: "1.00", left_usd: "0.20", limit_usd: "10.00", add_usd: "1", to_usd: "11.00" };
-  const { asked, answered } = show({ ...HELD, budget_request: request });
+  const { asked } = show({ ...HELD, budget_request: request });
   expect(screen.getByRole("alert").textContent).toContain("this task needs $1.00 more");
   // The other limit starts at what the request asks for, not at a guess.
   expect((screen.getByLabelText(/Or set another limit/) as HTMLInputElement).value).toBe("$11");
 
   fireEvent.click(screen.getByRole("button", { name: "Add $1.00 (new limit $11.00)" }));
-  await waitFor(() => expect(answered).toHaveLength(1));
+  await screen.findByRole("status");
   expect(asked[0]).toEqual({ url: "/v1/tasks/t-1/budget", body: { action: "raise", max_usd: 11 } });
 });
 
 const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
 
-// The task's page as far as the hold goes: it keeps the task, and takes every answer and read of it.
+// The task's page as far as the hold goes: it shows the task as the store holds it, which every answer and read
+// of it reaches.
 function Page({ first }: { first: Task }) {
-  const [task, setTask] = useState(first);
-  return <BudgetHold task={task} onAnswered={setTask} />;
+  const task = useData(api.task(first.id)).data ?? first;
+  return <BudgetHold task={task} />;
 }
 
 // Serves the answer (the task as the Task API returns it: still held, with its old reason, and any new limit,
-// which moves its updated_at) and each later read of the task: the next of reads each time, the last again
-// once they run out.
+// which moves its updated_at) and each later read of the task: the task as it was until an answer is sent, then
+// the next of reads each time, the last again once they run out.
 function served(task: Task, reads: Partial<Task>[], other: (url: string) => Promise<Response> | null = () => null) {
   const asked: { url: string; body: any }[] = [];
   let read = 0;
+  let answered = false;
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     const body = init?.body ? JSON.parse(String(init.body)) : null;
     asked.push({ url, body });
     const elsewhere = other(url);
     if (elsewhere) return elsewhere;
-    if (url === "/v1/tasks/t-1/budget") return json(asServed({ ...task, ...(body.max_usd ? { max_usd: String(body.max_usd), updated_at: ANSWERED_AT } : {}) }), 202);
-    if (url === "/v1/tasks/t-1") return json(asServed({ ...task, ...reads[Math.min(read++, reads.length - 1)] } as Task));
+    if (url === "/v1/tasks/t-1/budget") {
+      answered = true;
+      return json(asServed({ ...task, ...(body.max_usd ? { max_usd: String(body.max_usd), updated_at: ANSWERED_AT } : {}) }), 202);
+    }
+    if (url === "/v1/tasks/t-1") return json(asServed(answered ? ({ ...task, ...reads[Math.min(read++, reads.length - 1)] } as Task) : task));
     return json({ detail: "not here" }, 404);
   });
   render(
@@ -150,7 +154,8 @@ test("once a raised limit is accepted, the alert gives way to what was sent, whi
   await pass(REREAD_MS);
   await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
   expect(screen.queryByRole("alert")).toBeNull();
-  expect(asked.filter((a) => a.url === "/v1/tasks/t-1")).toHaveLength(2);
+  // The page's own first read, and one on each pass of the pace.
+  expect(asked.filter((a) => a.url === "/v1/tasks/t-1")).toHaveLength(3);
 });
 
 test("a task held for a new reason after its workflow looked again shows the alert again, with that reason", async () => {
@@ -248,7 +253,7 @@ test("a goal raise that did not tell this task, and a task that could not be ask
   served(FOR_GOAL, [{}], (url) => (url === "/v1/tasks/t-1/budget" ? json({ detail: "the task's workflow did not answer" }, 503) : goalNotTelling(url)));
   await screen.findByLabelText(/New goal budget/);
   fireEvent.click(screen.getByRole("button", { name: "Raise the goal's budget and carry on" }));
-  await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("could not tell the task to check it again"));
+  expect((await screen.findByTestId("action-failed")).textContent).toContain("could not tell the task to check it again");
   expect(screen.queryByRole("status")).toBeNull();
 });
 
@@ -308,23 +313,92 @@ test("on an open page the task is read again when the 2 minutes end, and the but
   const urls: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
     urls.push(url);
-    return Promise.resolve(new Response(JSON.stringify(later), { status: 200, headers: { "Content-Type": "application/json" } }));
+    return Promise.resolve(new Response(JSON.stringify(urls.length === 1 ? raising : later), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
-  function Page() {
-    const [task, setTask] = useState<Task>(raising);
-    return (
-      <MantineProvider theme={theme}>
-        <MemoryRouter>
-          <BudgetHold task={task} onAnswered={setTask} />
-        </MemoryRouter>
-      </MantineProvider>
-    );
-  }
-  render(<Page />);
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <Page first={raising} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
   expect(screen.queryByTestId("grant-request")).toBeNull();
   await act(async () => {
     await vi.advanceTimersByTimeAsync(121_000);
   });
-  expect(urls.length).toBe(1);
+  // The page's own first read, and the one when the 2 minutes end.
+  expect(urls.length).toBe(2);
   expect(screen.getByTestId("grant-request")).toBeTruthy();
+});
+
+// Holds the answer to the hold until the test refuses it. Each read of the task answers it as it is.
+function refusing(detail: string, task: Task = HELD): () => void {
+  let refuse!: () => void;
+  vi.stubGlobal("fetch", (url: string) =>
+    url === "/v1/tasks/t-1/budget"
+      ? new Promise<Response>((done) => (refuse = () => done(new Response(JSON.stringify({ detail }), { status: 409 }))))
+      : json(asServed(task)),
+  );
+  return () => refuse();
+}
+
+function drawn(task: Task) {
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <Page first={asServed(task)} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+}
+
+test("Raise the limit is busy from the press, holds the other answers back, and a refusal shows beside it", async () => {
+  const refuse = refusing("The task is no longer held.");
+  drawn(HELD);
+  const raise = await screen.findByRole("button", { name: "Raise the limit and carry on" });
+  fireEvent.click(raise);
+  expect(raise.getAttribute("aria-busy")).toBe("true");
+  expect(raise.textContent).toBe("Raising…");
+  expect((screen.getByRole("button", { name: "End the task" }) as HTMLButtonElement).disabled).toBe(true);
+  refuse();
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain("The task is no longer held. Nothing changed.");
+  expect(raise.parentElement?.contains(failed)).toBe(true);
+});
+
+test("Add the asked amount is busy from the press, and a refusal shows beside it", async () => {
+  const asking = { ...HELD, budget_request: { for: "task", what: "fix run 4", needs_usd: "1.00", limit_usd: "10.00", add_usd: "1", to_usd: "11.00" } } as Task;
+  const refuse = refusing("The task is no longer held.", asking);
+  drawn(asking);
+  const grant = await screen.findByTestId("grant-request");
+  fireEvent.click(grant);
+  expect(grant.getAttribute("aria-busy")).toBe("true");
+  expect(grant.textContent).toBe("Adding…");
+  refuse();
+  const failed = await screen.findByTestId("action-failed");
+  expect(grant.parentElement?.contains(failed)).toBe(true);
+});
+
+test("Check the budget again is busy from the press, and a refusal shows beside it", async () => {
+  const refuse = refusing("The task is no longer held.", FOR_GOAL);
+  drawn(FOR_GOAL);
+  const check = await screen.findByRole("button", { name: "Check the budget again" });
+  fireEvent.click(check);
+  expect(check.getAttribute("aria-busy")).toBe("true");
+  expect(check.textContent).toBe("Checking…");
+  refuse();
+  const failed = await screen.findByTestId("action-failed");
+  expect(check.parentElement?.contains(failed)).toBe(true);
+});
+
+test("End the task is busy from the press, and a refusal shows in its dialog", async () => {
+  const refuse = refusing("The task has already ended.");
+  drawn(HELD);
+  fireEvent.click(await screen.findByRole("button", { name: "End the task" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  const end = dialog.getByRole("button", { name: "End the task" });
+  fireEvent.click(end);
+  expect(end.getAttribute("data-loading")).toBe("true");
+  refuse();
+  expect((await dialog.findByTestId("confirm-failed")).textContent).toContain("The task has already ended.");
 });

@@ -3,9 +3,10 @@
 Every MH_ADMISSION_SECONDS the meta-harness scheduler runs one admission pass:
 
 1. It releases the repo-area locks of tasks that are no longer queued or
-   running (a task whose pull request is open, `ready`, releases its lock;
-   until the meta-harness sees merges, holding the lock to merge would stop
-   every other task on the repo), and renews the rest.
+   running, and renews the rest by LOCK_TTL, so a review loop that runs for
+   hours keeps its lock. A lock row is a task slot in use: a task that ends
+   `ready` or `review_unresolved` gives its row back, and its open pull
+   request keeps its paths (step 3).
 2. It takes queued tasks by priority, then age, in two lanes. A sysadmin
    goal's task starts while fewer such tasks hold locks than the task
    policy's system_parallel, and every other task while fewer others hold
@@ -16,8 +17,16 @@ Every MH_ADMISSION_SECONDS the meta-harness scheduler runs one admission pass:
    to its blocking line (its `max_usd` plus its allowed overage; a `warn`
    goal is never held for budget), whose goal already runs its
    `max_parallel` tasks, or whose repo
-   area another task holds while writing its change: a task whose pull
-   request is open blocks no one with its areas. A task's areas are its `paths`, from its issue's
+   area another task holds, in any goal. A task holds its paths from its start
+   until its pull request merges or closes: while it writes its change, and
+   while its pull request is open (has_open_pull_request), through its review
+   loop, `ready`, `review_unresolved` and a return to the queue to merge it or
+   to its review. A second change to the same files started meanwhile
+   conflicted with the first once either merged. A task that goes back to its
+   own open pull request waits only for a task writing in its areas, so two
+   open pull requests never wait for each other. A canceled or failed task
+   holds no area, even with its pull request left open: no run of Muxxy's
+   works on it. A task's areas are its `paths`, from its issue's
    `Paths:` lines. Two areas conflict when they are the same path or one is a
    directory above the other. A task with none takes no area and runs beside
    the others, since each run has its own clone and branch and the merge step
@@ -62,6 +71,11 @@ LOCK_TTL = timedelta(hours=6)
 # max_parallel.
 USER_LANE = "user"
 SYSTEM_LANE = "system"
+# The statuses of a task that ended with its pull request open. A goal sweep watches that pull request and moves the
+# task on when it merges (closed) or closes unmerged (canceled): planner/sweep.py.
+AT_PULL_REQUEST = ("ready", "review_unresolved")
+# How a task sent back to the queue goes on at its open pull request: to merge it, or through its review loop.
+BACK_TO_PULL_REQUEST = ("merge", "review")
 
 
 @dataclass
@@ -72,14 +86,34 @@ class AdmissionResult:
     canceled: list[str] = field(default_factory=list)
 
 
+def paths_for(task: dict) -> list[str]:
+    """The task's paths, without leading and trailing slashes; none for a task that names no paths."""
+    return sorted({p.strip().removeprefix("./").strip("/") for p in task.get("paths") or []} - {""})
+
+
 def areas_for(task: dict) -> list[str]:
-    """The task's paths, without leading and trailing slashes; none for a task that names no paths. None for a
-    task sent back only to merge its reviewed pull request either: it writes no code, so it waits on no other
-    task's area, and holds none. (Held behind a task running in its area, a ready pull request waited for that
-    whole run before it could merge.)"""
+    """The areas a queued task waits on and locks: its paths. None for a task sent back only to merge its reviewed
+    pull request: it writes no code, so it waits on no other task's area, and locks none. (Held behind a task
+    running in its area, a ready pull request waited for that whole run before it could merge.) Its open pull
+    request still holds its paths for the tasks after it (has_open_pull_request)."""
     if task.get("resume") == "merge":
         return []
-    return sorted({p.strip().removeprefix("./").strip("/") for p in task.get("paths") or []} - {""})
+    return paths_for(task)
+
+
+def has_open_pull_request(task: dict) -> bool:
+    """Whether the task's pull request is open, so its paths stay held until it merges or closes. A task that ended
+    `ready` or `review_unresolved` has one, and so does a queued task sent back to it (to merge it, or to its
+    review) and a running task once its pull request is recorded. A task started over (`restart`) writes a new
+    change: its run closes the old pull request first. A canceled or failed task holds its paths no more, even
+    with its pull request left open, since no run works on it."""
+    if not task.get("pr_url"):
+        return False
+    if task.get("status") in AT_PULL_REQUEST:
+        return True
+    if task.get("status") == "queued":
+        return task.get("resume") in BACK_TO_PULL_REQUEST
+    return task.get("status") in ("running", "taken_over") and task.get("resume") != "restart"
 
 
 def _overlap(a: str, b: str) -> bool:
@@ -150,8 +184,8 @@ class Admission:
         self.health = health or outside.health
         # Each task holding a lock, with its goal (None for a task with no goal), from the last release pass.
         self._running_goal: dict[str, str | None] = {}
-        # Tasks whose pull request is open: their locks block no one (see _release_and_renew).
-        self._published: set[str] = set()
+        # Each task holding a lock, as last read: a hold names it by its name and goal.
+        self._holding: dict[str, dict] = {}
         # Tasks whose workflow was sent a cancel that has not taken effect yet (see _stop_running).
         self._canceling: set[str] = set()
         # Tasks the kill switch is stopping whose record of it is not saved yet, each with the try it stopped.
@@ -185,6 +219,7 @@ class Admission:
             return result
         limit = await _read(self.max_running)
         system_limit = await _read(self.system_running)
+        opened = await self._open_pull_requests(queued)
         locked = await asyncio.to_thread(_locks)
         in_flight = {row["task_id"] for row in locked}
         goals: dict[str, dict] = {}
@@ -211,7 +246,7 @@ class Admission:
             if hold is None:
                 hold = self._goal_parallel_hold(task, goals, per_goal)
             if hold is None:
-                hold = await asyncio.to_thread(_lock, task["id"], task["repo"], areas_for(task), self._published)
+                hold = await self._take_areas(task, opened, goals)
             if hold is not None:
                 found[task["id"]] = hold
                 return
@@ -235,6 +270,8 @@ class Admission:
             in_flight.add(task["id"])
             (system_flight if task_lane == SYSTEM_LANE else user_flight).add(task["id"])
             self._running_goal[task["id"]] = task.get("goal_id")
+            # A task held behind this one later in the pass names it as the next passes will.
+            self._holding[task["id"]] = task
             if task.get("goal_id"):
                 per_goal[task["goal_id"]] = per_goal.get(task["goal_id"], 0) + 1
             self.events.emit(
@@ -382,8 +419,9 @@ class Admission:
         await asyncio.gather(*(mark(task_id, retries) for task_id, retries in list(self._unmarked.items())))
 
     async def _release_and_renew(self, result: AdmissionResult) -> None:
+        """Frees the lock rows of tasks no longer queued or running, and renews the rest by LOCK_TTL."""
         running: dict[str, str | None] = {}
-        published: set[str] = set()
+        holding: dict[str, dict] = {}
         for task_id in {row["task_id"] for row in await asyncio.to_thread(_locks)}:
             try:
                 task = await asyncio.to_thread(self.tasks.get, task_id)
@@ -393,17 +431,72 @@ class Admission:
             if task["status"] in ("queued", "running", "taken_over"):
                 await asyncio.to_thread(_renew, task_id)
                 running[task_id] = task.get("goal_id")
-                # A task with its pull request open is in its review loop: checks, reviews and short fix runs.
-                # It still counts as running, but its areas block no one. Held for that loop, they jammed every
-                # task behind it for hours; a conflict a later merge brings is settled by the task's own merge,
-                # which takes in the base first and sends a conflict to a fix run.
-                if task.get("pr_url"):
-                    published.add(task_id)
+                # Every task holding a lock counts as running, one in its review loop too (checks, reviews and short
+                # fix runs). A hold names it from what is read here, and its open pull request holds its paths.
+                holding[task_id] = task
             else:
                 await asyncio.to_thread(_unlock, task_id)
                 result.released.append(task_id)
         self._running_goal = running
-        self._published = published
+        self._holding = holding
+
+    async def _open_pull_requests(self, queued: list[dict]) -> dict[str, dict]:
+        """Every task whose pull request is open, by id: running in its review loop, queued to go back to it, or
+        waiting on it (`ready`, `review_unresolved`). Their paths stay held until it merges or closes."""
+        waiting = await asyncio.to_thread(self.tasks.list, list(AT_PULL_REQUEST), None, None)
+        return {
+            task["id"]: task for task in [*self._holding.values(), *queued, *waiting] if has_open_pull_request(task)
+        }
+
+    async def _take_areas(self, task: dict, opened: dict[str, dict], goals: dict) -> Hold | None:
+        """Locks the task's areas, or says which tasks hold them: a task writing in them, and, for a task that
+        writes a new change, a task whose pull request on them is open, in any goal. A task that goes back to its
+        own open pull request waits only for a writer: two open pull requests waiting for each other would never
+        start."""
+        areas = areas_for(task)
+        repo = task["repo"].lower()
+        reviewed: dict[str, list[str]] = {}
+        if areas and not has_open_pull_request(task):
+            for other in opened.values():
+                paths = paths_for(other)
+                if other["id"] != task["id"] and other["repo"].lower() == repo and conflicts(areas, paths):
+                    reviewed[other["id"]] = paths
+        # The rows of a task with its pull request open count no writer: its pull request holds its paths above.
+        writing = await asyncio.to_thread(_lock, task["id"], repo, areas, set(opened), not reviewed)
+        if not writing and not reviewed:
+            return None
+        about = {**self._holding, **opened}
+        names = {holder: await self._name(holder, about.get(holder), goals) for holder in {*writing, *reviewed}}
+        hold = _area_hold(repo, areas, writing, reviewed, names)
+        goal_of = {
+            holder: about[holder]["goal_id"]
+            for holder in hold.detail["holders"]
+            if about.get(holder, {}).get("goal_id")
+        }
+        if goal_of:
+            hold.detail["goals"] = goal_of
+        if reviewed:
+            hold.detail["pull_requests"] = {holder: opened[holder]["pr_url"] for holder in sorted(reviewed)}
+        return hold
+
+    async def _name(self, task_id: str, task: dict | None, goals: dict) -> str:
+        """A task as a hold names it: its name or title, quoted, with its goal's title. Its id when it was not read,
+        and its goal's id when the goal cannot be read."""
+        if task is None:
+            return task_id
+        label = task.get("name") or task.get("title")
+        named = f'"{label}"' if label else task_id
+        goal_id = task.get("goal_id")
+        if not goal_id:
+            return named
+        goal = goals.get(goal_id)
+        if goal is None and self.goals is not None:
+            try:
+                goal = goals[goal_id] = await asyncio.to_thread(self.goals.get, goal_id)
+            except Exception:  # noqa: BLE001 - its id names the goal
+                goal = None
+        title = (goal or {}).get("title")
+        return f'{named} in goal "{title}"' if title else f"{named} in goal {goal_id}"
 
     async def _in_turn(self, queued: list[dict], in_flight: set[str], goals: dict) -> list[dict]:
         """The queued tasks in the order they are considered: users take turns (fair_order). A task's user is
@@ -606,9 +699,12 @@ def _locks() -> list[dict]:
     return [{"task_id": r[0], "repo": r[1], "area": r[2]} for r in rows]
 
 
-def _lock(task_id: str, repo: str, areas: list[str], published: set[str] | frozenset[str] = frozenset()) -> Hold | None:
-    """Locks the task's areas, or returns why it cannot: the tasks holding a conflicting area. A task in
-    `published` has its pull request open, and its areas block no one."""
+def _lock(
+    task_id: str, repo: str, areas: list[str], published: set[str] | frozenset[str] = frozenset(), take: bool = True
+) -> dict[str, list[str]]:
+    """Locks the task's areas, or returns the tasks writing in them, each with the areas it holds. A task in
+    `published` has its pull request open: its rows count no writer. With take False the areas are only looked
+    at, for a task another holder keeps waiting."""
     repo = repo.lower()
     with db.session(autocommit=True) as conn, conn.transaction():
         # One admission pass at a time per repo, so two schedulers never lock the same area.
@@ -620,21 +716,9 @@ def _lock(task_id: str, repo: str, areas: list[str], published: set[str] | froze
         ).fetchall():
             if holder not in published:
                 held.setdefault(holder, []).append(area)
-        # Every task in the way, in a fixed order: naming only the first one found made the reason flip between
-        # holders from one pass to the next, and each flip was recorded as a new hold.
-        blocking = sorted(holder for holder, holder_areas in held.items() if conflicts(areas, holder_areas))
-        if blocking:
-            return Hold(
-                "repo_area",
-                f"{', '.join(blocking)} {'is' if len(blocking) == 1 else 'are'} changing the same files in {repo}"
-                f"{' (' + ', '.join(areas) + ')' if areas else ''}. This task starts when "
-                f"{'it finishes' if len(blocking) == 1 else 'they finish'}",
-                {
-                    "holders": blocking,
-                    "paths": areas,
-                    "held_paths": sorted({a for holder in blocking for a in held[holder] if a}),
-                },
-            )
+        writing = {holder: holder_areas for holder, holder_areas in held.items() if conflicts(areas, holder_areas)}
+        if writing or not take:
+            return writing
         # A task with no area still holds one row, so it counts as running.
         for area in areas or [NO_AREA]:
             conn.execute(
@@ -642,7 +726,45 @@ def _lock(task_id: str, repo: str, areas: list[str], published: set[str] | froze
                 "ON CONFLICT (task_id, area) DO UPDATE SET expires_at = EXCLUDED.expires_at",
                 (task_id, repo, area, LOCK_TTL),
             )
-    return None
+    return {}
+
+
+def _area_hold(
+    repo: str,
+    areas: list[str],
+    writing: dict[str, list[str]],
+    reviewed: dict[str, list[str]],
+    names: dict[str, str],
+) -> Hold:
+    """Why a task waits for its repo area: the tasks writing in it, then the tasks whose pull request on it is open,
+    each named, in a fixed order. Naming only the first one found made the reason flip between holders from one
+    pass to the next, and each flip was recorded as a new hold."""
+    where = f"in {repo}{' (' + ', '.join(areas) + ')' if areas else ''}"
+    said: list[str] = []
+    until: list[str] = []
+    if writing:
+        one = len(writing) == 1
+        said.append(f"{_named(writing, names)} {'is' if one else 'are'} changing the same files {where}")
+        until.append("it finishes" if one else "they finish")
+    if reviewed:
+        one = len(reviewed) == 1
+        opened = "has a pull request open" if one else "have pull requests open"
+        said.append(f"{_named(reviewed, names)} {opened} on the same files{'' if writing else ' ' + where}")
+        until.append("that pull request merges or closes" if one else "those pull requests merge or close")
+    return Hold(
+        "repo_area",
+        f"{', and '.join(said)}. This task starts when {' and '.join(until)}",
+        {
+            "holders": sorted({*writing, *reviewed}),
+            "paths": areas,
+            "held_paths": sorted({a for held in (*writing.values(), *reviewed.values()) for a in held if a}),
+        },
+    )
+
+
+def _named(holders: dict[str, list[str]], names: dict[str, str]) -> str:
+    """The holders as a hold names them, in the order of their ids."""
+    return ", ".join(names.get(holder, holder) for holder in sorted(holders))
 
 
 def _renew(task_id: str) -> None:

@@ -27,7 +27,7 @@ function show(spend: TaskSpend) {
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <SpendReport taskId="t" status="failed" />
+        <SpendReport taskId="t" />
       </MemoryRouter>
     </MantineProvider>,
   );

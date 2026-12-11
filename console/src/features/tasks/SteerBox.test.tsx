@@ -85,3 +85,53 @@ test("a question asked between runs shows the typing marker, then Muxxy's answer
   await waitFor(() => expect(screen.getByTestId("ask-answer").textContent).toBe("The checks on its pull request."));
   expect(screen.queryByTestId("ai-typing")).toBeNull();
 });
+
+// Holds every send until the test refuses it.
+function refusing(detail: string): () => void {
+  let refuse!: () => void;
+  vi.stubGlobal("fetch", () => new Promise<Response>((done) => (refuse = () => done(new Response(JSON.stringify({ detail }), { status: 409 })))));
+  return () => refuse();
+}
+
+test("each steering button is busy from the press, and a refusal shows beside it", async () => {
+  for (const [name, doing] of [["Send", "Sending…"], ["Send when the agent stops", "Sending…"], ["Stop after this turn", "Stopping…"]]) {
+    const refuse = refusing("The run has ended.");
+    const page = render(
+      <MantineProvider theme={theme}>
+        <SteerBox taskId="t-1" events={[]} />
+      </MantineProvider>,
+    );
+    fireEvent.change(screen.getByLabelText("Message to the agent"), { target: { value: "Use the helper." } });
+    const button = screen.getByRole("button", { name });
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    expect(button.textContent).toBe(doing);
+    refuse();
+    const failed = await screen.findByTestId("action-failed");
+    expect(failed.textContent).toContain("The run has ended. Nothing changed.");
+    expect(button.parentElement?.contains(failed)).toBe(true);
+    // The message stays, to send again.
+    expect((screen.getByLabelText("Message to the agent") as HTMLTextAreaElement).value).toBe("Use the helper.");
+    page.unmount();
+  }
+});
+
+test("Ask is busy from the press, and a refusal shows beside it with the question back in the box", async () => {
+  const refuse = refusing("Muxxy cannot answer now.");
+  render(
+    <MantineProvider theme={theme}>
+      <SteerBox taskId="t-1" events={[]} between />
+    </MantineProvider>,
+  );
+  fireEvent.change(screen.getByLabelText("Question about the task"), { target: { value: "What is it waiting for?" } });
+  const ask = screen.getByRole("button", { name: "Ask" });
+  fireEvent.click(ask);
+  expect(ask.getAttribute("aria-busy")).toBe("true");
+  expect(ask.textContent).toBe("Asking…");
+  refuse();
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain("Muxxy cannot answer now. Nothing changed.");
+  expect(ask.parentElement?.contains(failed)).toBe(true);
+  expect((screen.getByLabelText("Question about the task") as HTMLTextAreaElement).value).toBe("What is it waiting for?");
+  expect(screen.queryByTestId("ask-asked")).toBeNull();
+});

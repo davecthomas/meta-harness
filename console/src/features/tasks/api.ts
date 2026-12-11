@@ -140,6 +140,10 @@ export interface SupervisorState {
   said?: Served | null;
 }
 
+// How often a task is read while an answer to its budget hold waits for its workflow: the scheduler's pass is a
+// few seconds.
+export const BUDGET_ANSWER_MS = 3_000;
+
 // The tasks feature's calls; src/api.ts spreads them into `api`.
 // How often a pull request's checks are read again: while one still runs, and once all have ended.
 export const CHECKS_GOING_MS = 5000;
@@ -185,6 +189,16 @@ export const tasksApi = {
     );
   },
   task: (id: string) => read<Task>(`/v1/tasks/${id}`, { on: ["task"], task: id, row: "task" }),
+  // The same task while an answer to its budget hold waits for its workflow, which takes it at the scheduler's next
+  // pass and writes the task then. Read while the tab is out of view too: the page's line says what was sent.
+  taskAnswered: (id: string) =>
+    read<Task>(`/v1/tasks/${id}`, {
+      on: ["task"],
+      task: id,
+      row: "task",
+      always: true,
+      every: { ms: BUDGET_ANSWER_MS, why: "the workflow takes a budget answer at the scheduler's next pass, and no event says when" },
+    }),
   // One run's events, oldest first: its turns, for the run's step on the task's path.
   runEvents: (runId: string) =>
     read<MhEvent[]>("/v1/events" + query({ run_id: runId, from_position: 0, limit: 5000 }), { on: ["task"] }, (r: unknown) => listed(r, "events")),
@@ -210,14 +224,16 @@ export const tasksApi = {
   setAttempts: (id: string, count: number) => send<Task>(`/v1/tasks/${id}/attempts`, { method: "POST", body: JSON.stringify({ count }) }, { row: { kind: "task", id }, changes: [{ kinds: ["needs"] }] }),
   attempts: (taskId: string) => read<AttemptsCompare>(`/v1/pulls/${taskId}/attempts`, { on: ["task"], task: taskId }),
   // An operator's word on a review its task holds for them: dismiss a finding with why, or go on to the fix now.
+  // Each changes the task's review rounds too, which the task's change reads again.
   dismissFinding: (id: string, round: number, finding: number, reason: string) =>
-    send<Task>(`/v1/tasks/${id}/reviews/${round}/findings/${finding}/dismiss`, { method: "POST", body: JSON.stringify({ reason }) }, { row: { kind: "task", id }, changes: [{ kinds: ["needs"] }] }),
+    send<Task>(`/v1/tasks/${id}/reviews/${round}/findings/${finding}/dismiss`, { method: "POST", body: JSON.stringify({ reason }) }, { row: { kind: "task", id }, changes: [{ kinds: ["task"], task: id }, { kinds: ["needs"] }] }),
   // An operator's own review: take the round over, give it back, or give the verdict it waits for.
   claimReview: (id: string) => send<Task>(`/v1/tasks/${id}/review/claim`, { method: "POST" }, { row: { kind: "task", id }, changes: [{ kinds: ["needs"] }] }),
   releaseReview: (id: string) => send<Task>(`/v1/tasks/${id}/review/release`, { method: "POST" }, { row: { kind: "task", id }, changes: [{ kinds: ["needs"] }] }),
   reviewVerdict: (id: string, body: { verdict: "clean" | "changes"; keep: number[]; findings: { body: string; path?: string; line?: number }[] }) =>
     send<Task>(`/v1/tasks/${id}/review/verdict`, { method: "POST", body: JSON.stringify(body) }, { row: { kind: "task", id }, changes: [{ kinds: ["needs"] }] }),
-  proceedReview: (id: string, round: number) => send<Task>(`/v1/tasks/${id}/reviews/${round}/proceed`, { method: "POST" }, { row: { kind: "task", id }, changes: [{ kinds: ["needs"] }] }),
+  proceedReview: (id: string, round: number) =>
+    send<Task>(`/v1/tasks/${id}/reviews/${round}/proceed`, { method: "POST" }, { row: { kind: "task", id }, changes: [{ kinds: ["task"], task: id }, { kinds: ["needs"] }] }),
   // Where the task's money went: its runs, with their turns, tokens and cost.
   taskSpend: (id: string) => read<TaskSpend>(`/v1/tasks/${id}/spend`, { on: ["task", "spend"], task: id }),
   clearTask: (id: string) => send<Task>(`/v1/tasks/${id}/clear`, { method: "POST" }, { row: { kind: "task", id }, changes: [{ kinds: ["needs"] }] }),
