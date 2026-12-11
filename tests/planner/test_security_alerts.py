@@ -351,3 +351,43 @@ def test_a_filing_refused_for_a_setting_with_a_place_is_setup_with_that_place(re
 
     [record] = [r for r in caplog.records if "could not be filed" in r.getMessage()]
     assert (problems.mark(record), problems.fix_at(record)) == ("setup", "config:trackers")
+
+
+def test_on_jira_an_alert_is_filed_in_the_sites_default_project_and_waits_while_there_is_none(
+    repo, monkeypatch, caplog
+):
+    """The filing is for no goal, so it uses the project a new goal starts with. In one week of production it was
+    logged 125 times, as it asked for a goal's project and found none."""
+    from meta_harness.trackers import GitHubTracker, Issue, Trackers, registry
+    from meta_harness.trackers.jira import JiraTracker, Site
+
+    site = {"site": "https://example.atlassian.net", "projects": {"PROJ": {}}}
+    monkeypatch.setattr(registry, "document", lambda: {"default": "jira", "trackers": {"jira": site}})
+    created: list[tuple[str, str]] = []
+
+    async def create_issue(self, repo_name, title, body, labels, parent=None):
+        project = self._project()
+        created.append((project, title))
+        number = 1_000_000 + uuid.uuid4().int % 10**6
+        return Issue(f"jira:{project}-{number}", repo_name, number, title, body, labels, "open")
+
+    async def list_open(self, repo_name, label):
+        return []
+
+    monkeypatch.setattr(JiraTracker, "create_issue", create_issue)
+    monkeypatch.setattr(JiraTracker, "list_open", list_open)
+    jira = JiraTracker("bot@example.com", "t", site=lambda: Site(site=site["site"]))
+    trackers = Trackers([GitHubTracker(None), jira], default=registry.default)
+    _serve_kinds(monkeypatch, [CODE_ALERT], [])
+
+    with caplog.at_level("WARNING"):
+        assert asyncio.run(security_alerts.file_all(trackers, Events())) == []
+    [record] = [r for r in caplog.records if "could not be filed" in r.getMessage()]
+    assert problems.mark(record) == "defect" and "no Jira project is named" in record.getMessage()
+    assert created == [] and security_alerts._known(repo) == set()
+
+    site["default_project"] = "PROJ"
+    [ref] = asyncio.run(security_alerts.file_all(trackers, Events()))
+
+    assert ref.startswith("jira:PROJ-") and [project for project, _ in created] == ["PROJ"]
+    assert security_alerts._known(repo) == {("code_scanning", 3)}

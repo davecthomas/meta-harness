@@ -180,8 +180,16 @@ class Trackers:
         return WithOwn(adapter.bound(source), own.bound(source))
 
     def for_repo(self, repo: str) -> Tracker:
-        """With no goal to say, a repo's issues are read from the default tracker."""
-        return self.named(self.default(), "the default")
+        """With no goal to say, a repo's issues are read from the default tracker, bound to the repo and to what a
+        new goal on that tracker starts with (for Jira, the site's default project), so work filed for no goal,
+        such as a security alert, lands where a new goal's would."""
+        scheme = self.default()
+        adapter = self.named(scheme, "the default")
+        if not hasattr(adapter, "bound"):
+            return adapter
+        spec = registry.spec(scheme)
+        settings = spec.goal_defaults(registry.settings(scheme)) if spec else {}
+        return adapter.bound(Source((repo,), dict(settings)))
 
     def for_ref(self, ref: str) -> Tracker:
         return self.named(scheme_of(ref), ref)
