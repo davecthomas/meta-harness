@@ -73,6 +73,11 @@ class SandboxError(errors.OutsideError):
     """The per-run sandbox could not start, or its harness server is gone."""
 
 
+class ImageMissing(errors.SettingError):
+    """The harness profile names an image this machine does not have. Images are built here and never pulled, so
+    the same run cannot start until someone builds it, while another candidate's profile may name one that is here."""
+
+
 @dataclass
 class Sandbox:
     name: str
@@ -385,6 +390,10 @@ async def ensure(
             return existing
         await _docker("rm", "--force", database_name(run_id))
         await _remove_network(network)
+        if "No such image" in err:
+            raise ImageMissing(
+                f"the image {image} is not on this machine. Build it, or name an image it has in the harness profile"
+            )
         raise SandboxError(f"docker run {name} failed: {err.strip()}")
     sandbox = Sandbox(name=name, url=f"http://{name}:{CONTAINER_PORT}", token=token, proxy=proxy, created=True)
     await _wait_ready(sandbox, run_id, ref)

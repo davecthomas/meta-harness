@@ -9,6 +9,7 @@ import pytest
 
 from meta_harness import fallback
 from meta_harness.run_service import disk_watch, sandbox, workflows
+from meta_harness.supervisor import failures
 
 GB = disk_watch.GB
 
@@ -112,7 +113,7 @@ def test_the_stop_frees_the_folders_and_keeps_the_log(runs):
 
 
 def test_no_second_model_is_tried_and_the_task_says_what_to_do():
-    assert disk_watch.DISK_LIMIT not in workflows.NEXT_CANDIDATE_ERROR_TYPES
+    assert failures.of_run(disk_watch.DISK_LIMIT, "", "").step == failures.FINAL
     assert workflows.ERROR_KINDS[disk_watch.DISK_LIMIT] == "run_disk_limit"
 
 
