@@ -303,6 +303,31 @@ def test_a_goals_tracker_is_bound_to_its_repos_and_what_it_told_the_tracker():
     assert trackers.for_goal({"id": "g-0", "tracker": None, "repos": ["o/r"]}) is github, "GitHub needs no binding"
 
 
+def test_with_no_goal_the_default_tracker_uses_what_a_new_goal_starts_with(monkeypatch):
+    """A security alert is filed for no goal: on Jira it goes to the site's default project, the one a new goal
+    starts with, where it once asked for a goal's project and failed at every read."""
+    from meta_harness.trackers import TrackerSettingError
+    from meta_harness.trackers.jira import JiraTracker, Site
+
+    site = {"site": "https://example.atlassian.net", "default_project": "PROJ", "projects": {"PROJ": {}}}
+    configured = {"default": "jira", "trackers": {"github": {}, "jira": site}}
+    monkeypatch.setattr(registry, "document", lambda: configured)
+    jira = JiraTracker("bot@example.com", "t", site=lambda: Site(site=site["site"]))
+    trackers = Trackers([GitHubTracker(Apps()), jira], default=registry.default)
+
+    bound = trackers.for_repo("o/r")
+
+    assert bound._project() == "PROJ" and bound.source.repos == ("o/r",)
+    # A site with no default project still names the missing setting.
+    configured["trackers"]["jira"] = {"site": site["site"]}
+    with pytest.raises(TrackerSettingError, match="no Jira project is named"):
+        trackers.for_repo("o/r")._project()
+
+    # GitHub, whose goals start with nothing, is its own adapter as before.
+    configured["default"] = "github"
+    assert trackers.for_repo("o/r") is trackers.adapter("github")
+
+
 async def test_a_github_issue_is_closed_as_not_planned_once():
     apps = Apps({("GET", "/repos/o/r/issues/7"): ISSUE})
     tracker = GitHubTracker(apps)
