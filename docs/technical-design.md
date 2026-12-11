@@ -1880,11 +1880,17 @@ sequenceDiagram
 The task id is the workflow id, so a task never has two workflows running. It gets a new one only when it's sent back
 after the old one ends (`run_service/start.py`).
 
-- **Worker restart:** `run_harness` reconnects to the same run after its last event, and never starts pi twice. After
-  a planned worker shutdown, the workflow takes the run up again, as for any failure on Muxxy's side ([Running a
-  candidate](#running-a-candidate)). The `worker-restart` step of the end-to-end check restarts the worker as a
-  deploy does while three tasks run. It passes when each run re-attaches to its own sandbox and finishes with one run
-  and no heartbeat timeout.
+- **Worker restart:** a deploy stops the worker, which gives a running `run_harness` 60 seconds and then stops it.
+  The Temporal SDK reports that stop as a `WorkerShutdown` failure, which Temporal retries like any other. The stop
+  spends none of the run's three tries: `run_harness` gets five more attempts for stops (`_through_stops` and
+  `RESUMES` in `workflows.py`, behind the `run-stop-keeps-tries` patch). Temporal's next attempt starts from the last
+  heartbeat. It reconnects to the same run after the last event it read, never starts pi twice, and reads the
+  repository's guidance again only when the run had not started. Once the run has used all eight attempts, the workflow
+  takes it up again, as for any failure on Muxxy's side ([Running a candidate](#running-a-candidate)). That new
+  activity has no heartbeat, so it reads the run's events from the start. The `worker-restart` step of the
+  end-to-end check restarts the worker three times, as three deploys do, while three tasks run. It passes when
+  Temporal's fourth attempt finishes each run in its own sandbox and every attempt starts after the last event read
+  before it. The workflow must never take a run up again, and no heartbeat may time out.
 - **Worker restart in the review loop:** a worker shutdown under any of the loop's other steps, such as its wait for
   checks, ends neither the review nor a try of the task's. The loop waits for the new worker and goes on where the pull
   request stands, up to five times, behind the `review-loop-worker-restart` patch. Its rounds count from the task's
@@ -1894,7 +1900,10 @@ after the old one ends (`run_service/start.py`).
   so a command an activity runs finishes in the drain. A stop that still cuts an activity short spends none of its
   tries (`RunTask._activity`, behind the `worker-stop-spends-no-try` patch): it ends the activity at once, and the
   activity runs again once the worker is back, up to five times. The two waits for checks take up their wait where it
-  stopped, so they keep Temporal's retries, with five more of them for stops. Rebuilding the images restarts neither
+  stopped, so they keep Temporal's retries, with five more of them for stops, as a run does. The base's checks
+  (`run_base_checks`), which run beside a task's first run with one try, run again the same way behind the
+  `base-checks-stop-keeps-tries` patch. Only the checks with no result yet run again. Every activity the workflow
+  runs takes one of these two paths through `_through_stops`. Rebuilding the images restarts neither
   the egress proxy nor the worker: their units want the units before them. The worker starts only once the proxy
   runs, and a deploy replaces the proxy whenever it runs another image or allowlist than expected.
 - **Gateway restart:** the gateway waits for running calls, and the harness retries a call the restart refused. The run
@@ -1947,10 +1956,11 @@ The workflow asks `failures.of_run` (`supervisor/failures.py`) whose a failure i
 Manager reads the same module's table (`CAUSES`), so the two agree.
 
 - **Take the same run up again:** after a failure on Muxxy's side: the activity timed out or lost its heartbeat, the
-  worker stopped, the sandbox, the harness server or the HTTP Gateway did not answer, or the run ended
-  `harness_error` or `server_shutdown`. The run keeps its sandbox and its model. The workflow waits 20 seconds and
-  starts `run_harness` again with the same run id, which re-attaches to the run while the harness server still has
-  it. A cancel during a wait stops the run and counts its cost. After five such waits, the task
+  worker stopped more often than the run's attempts for stops allow ([Restarts and
+  send-backs](#restarts-and-send-backs)), the sandbox, the harness server or the HTTP Gateway did not answer, or the
+  run ended `harness_error` or `server_shutdown`. The run keeps its sandbox and its model. The workflow waits 20
+  seconds and starts `run_harness` again with the same run id, which re-attaches to the run while the harness server
+  still has it. A cancel during a wait stops the run and counts its cost. After five such waits, the task
   fails as `run_system_down`, with the cause in its facts, so the Task Manager retries it as a failure outside the
   task. No other candidate runs. A workflow from before the `run-failure-owner` patch tries the next candidate
   instead, and fails at once on its sixth worker shutdown.

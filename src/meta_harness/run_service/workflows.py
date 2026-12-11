@@ -13,6 +13,10 @@ whose a failure is and what comes next:
   server_shutdown. The workflow waits and takes the same run up again by its
   run id, up to WORKER_RESTARTS times. Then the task goes back to the queue as
   failing outside it, naming the cause (behind the run-failure-owner patch).
+  A worker's stop, which a deploy causes, spends none of the run's tries:
+  Temporal's next attempt goes on from the last heartbeat, and the run has
+  WORKER_RESTARTS more attempts for stops (behind the run-stop-keeps-tries
+  patch). The workflow takes the run up again only once those are used.
 - The model provider's failure (model_error) tries the next candidate, and so
   does a run that lost a service it was given, whose sandbox cannot be kept.
 - A run that ended on a limit (max_turns, max_minutes, spend_limit) is final,
@@ -885,13 +889,18 @@ class RunTask:
             return
         if self._base.missing and asked.image:
             asked.commit = self._base.commit
-            self._base_run = workflow.start_activity(
-                run_base_checks,
-                asked,
-                start_to_close_timeout=BASE_CHECKS_TIMEOUT,
-                heartbeat_timeout=BASE_CHECKS_HEARTBEAT,
-                retry_policy=RetryPolicy(maximum_attempts=1),
-            )
+            options: dict[str, Any] = {
+                "start_to_close_timeout": BASE_CHECKS_TIMEOUT,
+                "heartbeat_timeout": BASE_CHECKS_HEARTBEAT,
+                "retry_policy": RetryPolicy(maximum_attempts=1),
+            }
+            # A deploy that stops the checks partway spends none of their one try: they run again once the worker
+            # is back, and only the checks with no result yet run. Behind a patch: a workflow from before it
+            # started them as it did then, and replays so.
+            if workflow.patched("base-checks-stop-keeps-tries"):
+                self._base_run = asyncio.ensure_future(self._activity(run_base_checks, asked, **options))
+            else:
+                self._base_run = workflow.start_activity(run_base_checks, asked, **options)
 
     async def _base_failing(self) -> list[str]:
         """The standing checks that fail on the base, for a review: waits for the base's checks when they are
@@ -2543,7 +2552,7 @@ class RunTask:
         """An activity's result, as workflow.execute_activity gives it. A deploy restarts the worker on every merge,
         and a stop that cuts an activity short is no failure of its work, so it spends none of the activity's tries.
         A worker stop ends the activity at once, and it runs again once the worker is back, up to WORKER_RESTARTS
-        times. An activity that takes up its wait where its last attempt left it (RESUMES) keeps Temporal's own
+        times. An activity that takes up its work where its last attempt left it (RESUMES) keeps Temporal's own
         retries, which carry that over, with WORKER_RESTARTS more of them for the stops. Behind a patch."""
         if workflow.patched("worker-stop-spends-no-try"):
             options["retry_policy"] = _through_stops(fn, options.get("retry_policy"))
@@ -2619,6 +2628,12 @@ class RunTask:
         self._outside = ""
         # The run's result when it stopped after its turn on an operator's word, kept where the result is in hand.
         stopped: HarnessResult | None = None
+        # A deploy that stops the worker under the run spends none of its tries: run_harness keeps Temporal's
+        # retries, whose next attempt goes on from the last heartbeat, with WORKER_RESTARTS more of them for stops
+        # (_through_stops). Behind a patch: a workflow from before it gave the run three tries, and replays so.
+        retries = (
+            _through_stops(run_harness, HARNESS_RETRY) if workflow.patched("run-stop-keeps-tries") else HARNESS_RETRY
+        )
         while True:
             try:
                 harness = await workflow.execute_activity(
@@ -2644,7 +2659,7 @@ class RunTask:
                     ),
                     start_to_close_timeout=harness_timeout(candidate),
                     heartbeat_timeout=HARNESS_HEARTBEAT_TIMEOUT,
-                    retry_policy=HARNESS_RETRY,
+                    retry_policy=retries,
                     # On cancel, wait until the activity has stopped pi before the workflow ends.
                     cancellation_type=workflow.ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
                 )
@@ -2685,8 +2700,10 @@ class RunTask:
                     continue
                 # The worker stopped under the run: a deploy restarts it on every merge. That is not the
                 # run's failure. The run goes on in its sandbox, so the same run is taken up again once the
-                # worker is back: the activity re-attaches to it by its run id. Behind a patch, which is
-                # asked for only here, so a workflow that never meets a restart replays as it ran.
+                # worker is back: the activity re-attaches to it by its run id. Since run-stop-keeps-tries,
+                # Temporal's own attempts take the first stops, and this is reached once they are all used.
+                # Behind a patch, which is asked for only here, so a workflow that never meets a restart
+                # replays as it ran.
                 if kind == WORKER_SHUTDOWN and restarts < WORKER_RESTARTS and workflow.patched("worker-restart"):
                     restarts += 1
                     # A deploy restarted the worker: the run waits for it, as for another system.
@@ -2863,12 +2880,17 @@ class RunTask:
         return route_result.tiers[index + 1]
 
 
-# The activities that take up their wait where the last attempt left it, from their heartbeat (activities.py).
-RESUMES = frozenset({"wait_checks", "wait_merge_checks"})
+# The activities that take up their work where the last attempt left it, from their heartbeat (activities.py): the
+# waits for checks, and a run, whose next attempt re-attaches after the last event it read without reading the
+# repository's guidance again.
+RESUMES = frozenset({"wait_checks", "wait_merge_checks", "run_harness"})
 
 
 def _through_stops(fn: Any, policy: RetryPolicy | None) -> RetryPolicy:
-    """An activity's retry policy with a worker's stop spending none of its tries (RunTask._activity)."""
+    """An activity's retry policy with a worker's stop spending none of its tries (RunTask._activity). A worker's
+    stop fails the activity as WorkerShutdown, which Temporal retries like any other failure. One in RESUMES keeps
+    those retries, since only Temporal's next attempt has the last heartbeat, and gets WORKER_RESTARTS more of them
+    for stops. Any other stops at once, and the workflow runs it again."""
     policy = policy or RetryPolicy()
     if getattr(fn, "__name__", "") in RESUMES:
         more = policy.maximum_attempts + WORKER_RESTARTS if policy.maximum_attempts else 0

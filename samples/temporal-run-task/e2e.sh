@@ -8,8 +8,9 @@
 #   run           the task finishes, and pi wrote hello.txt with the fake's text into the workspace
 #   cancel        a workflow cancel stops pi and the workflow ends canceled
 #   restart       a worker killed mid-run: the next attempt re-attaches to the same per-run sandbox
-#   worker-restart  the worker restarts as a deploy restarts it, under three running tasks. Each run
-#                 re-attaches to its own per-run sandbox and finishes with one run and no heartbeat timeout
+#   worker-restart  the worker restarts three times as deploys restart it, under three running tasks. Each
+#                 run re-attaches to its own per-run sandbox from its last heartbeat, spends none of its tries,
+#                 and finishes with one run and no heartbeat timeout
 #   spend-limit   the fake refuses turn 2 with 402 and the run ends on its spend limit
 #   repo          a repo task against a local bare repo: a fresh clone, pi's change, the branch
 #                 mh/<REF> pushed back, and the pull request written to runs/<REF>/pull-request.md
@@ -87,12 +88,12 @@ else
   fail "restart: expected attempt 2 to re-attach to the running per-run sandbox" restart
 fi
 
-# Each turn takes 75 seconds, so every run outlasts the stopping worker's 60 seconds (worker.GRACEFUL_STOP) and is
-# still going when the new worker takes it up.
-if step worker-restart env REF="e2e-$STAMP-worker-restart" DEMO=worker-restart FAKE_TURN_SECONDS=75 ./stack.sh run; then
-  pass "worker-restart: the worker restarted under three running tasks; each run re-attached to its own sandbox and finished with one run, no heartbeat timeout"
+# Each of a run's two turns takes 135 seconds, so every run outlasts three stops of the worker, each of which waits
+# 60 seconds (worker.GRACEFUL_STOP), and is still going when the new worker takes it up after the third.
+if step worker-restart env REF="e2e-$STAMP-worker-restart" DEMO=worker-restart FAKE_TURN_SECONDS=135 ./stack.sh run; then
+  pass "worker-restart: the worker restarted three times under three running tasks. Each run went on from its last heartbeat, spent none of its tries and finished with one run"
 else
-  fail "worker-restart: expected each of the three runs to re-attach after the worker restarted, and to finish with one run" worker-restart
+  fail "worker-restart: expected each run to go on from its last heartbeat, spend no try and finish with one run" worker-restart
 fi
 
 if step spend-limit env REF="e2e-$STAMP-spend" DEMO=spend-limit SPEND_LIMIT=0.001 ./stack.sh run; then
