@@ -1,6 +1,7 @@
 // Created by the meta-harness in run t-0dc1dc0e11de:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { changed } from "../../../data";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { useEffect } from "react";
@@ -229,7 +230,7 @@ test("a live update for a task changes the Work tab while Overview is selected",
   await screen.findByRole("tab", { name: "Overview" });
   await waitFor(() => expect(document.querySelector("[data-status=running]")).toBeTruthy());
   tasksNow = [task("merged")];
-  window.dispatchEvent(new CustomEvent("mh:goal-changed", { detail: "g-1" }));
+  await act(() => changed({ kinds: ["task"], goal: "g-1" }));
   await waitFor(() => expect(document.querySelector("[data-status=merged]")).toBeTruthy());
   expect(screen.getByRole("tab", { name: "Overview" }).getAttribute("aria-selected")).toBe("true");
 });
