@@ -193,7 +193,7 @@ def test_a_refused_person_is_reported_for_the_original_and_the_split_still_happe
 
 
 async def test_an_original_still_unassigned_is_assigned_then_closed(monkeypatch):
-    from meta_harness.planner import splits
+    from meta_harness.planner import closing, splits
 
     class Tracker(AssigningTracker):
         def __init__(self, refuse=False):
@@ -213,7 +213,7 @@ async def test_an_original_still_unassigned_is_assigned_then_closed(monkeypatch)
 
     who = ["dave-gh"]
     monkeypatch.setattr(assignees, "person_for", person)
-    monkeypatch.setattr(splits, "send", lambda *a, **k: _true())
+    monkeypatch.setattr(closing, "post_decision", lambda *a, **k: _true())
     goal = {"id": "g"}
     links = [
         {"ref": "github:o/r#1", "state": "open", "split_into": ["github:o/r#2"], "goal_id": "g"},

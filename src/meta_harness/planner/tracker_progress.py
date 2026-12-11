@@ -9,6 +9,10 @@ A sweep works out, for each of the goal's issues that has a task, what the track
 only when that differs from what it last wrote (`issue_link.progress`), so a sweep that finds nothing new
 writes nothing, and a write that failed is tried again by the next sweep. The status goes first and the
 comment last: the status and the link are safe to repeat, and the comment is what a repeat would double.
+
+An issue closed because main already has its work is the exception. No pull request closes it, and on GitHub
+nothing else says why it closed, so the comment that says why goes first, to every tracker, and the close only
+once the tracker took it (closing.py).
 """
 
 import asyncio
@@ -18,7 +22,7 @@ from dataclasses import dataclass
 from meta_harness import said as plain_words
 from meta_harness import outbound
 from meta_harness import db
-from meta_harness.planner import assignees, store
+from meta_harness.planner import assignees, closing, store
 from meta_harness.run_service import run_provenance
 from meta_harness import code_hosts
 from meta_harness.run_service.provenance import COMMENT, Provenance
@@ -167,30 +171,23 @@ async def write(goal: dict, tracker: Tracker, tasks, errors: list[str], events=N
             task = await _resolved(task, ref)
             told = told_for(task, link.get("progress")) or told
         accepted = False
+        # The loop goes on only for a link whose task was read (told is None without one).
+        shown: dict = task or {}
         try:
-            if told.status:
-                if _takes(tracker, "tells_status", ref, told.status):
-                    await tracker.set_status(ref, told.status)
-                    accepted = True
-            # The loop goes on only for a link whose task was read (told is None without one).
-            shown: dict = task or {}
+            if told.every_tracker:
+                if not await _decide(goal, tracker, link, shown, told):
+                    continue
+                accepted = True
+            elif told.status and _takes(tracker, "tells_status", ref, told.status):
+                await tracker.set_status(ref, told.status)
+                accepted = True
             if shown.get("pr_url") and _takes(tracker, "tells_progress", ref):
                 if branch_url(shown):
                     await tracker.link_branch(ref, branch_url(shown), branch_of(shown))
                 await tracker.link_pull_request(ref, shown["pr_url"], _pull_title(shown))
                 accepted = True
-            if _takes(tracker, "tells_progress", ref):
-                signed = Provenance(COMMENT, goal=goal["id"], task=task["id"])
-                await tracker.comment(
-                    ref,
-                    await outbound.for_tracker(
-                        told.comment,
-                        ref,
-                        outbound.COMMENT,
-                        outbound.GENERATED if told.generated else outbound.FIXED,
-                        provenance=signed,
-                    ),
-                )
+            if not told.every_tracker and _takes(tracker, "tells_progress", ref):
+                await tracker.comment(ref, await _body(goal, shown, ref, told))
                 accepted = True
         except TrackerError as err:
             errors.append(f"{link['ref']}: could not tell its tracker {told.key.split(':')[0]}: {err}")
@@ -201,6 +198,32 @@ async def write(goal: dict, tracker: Tracker, tasks, errors: list[str], events=N
         await asyncio.to_thread(_save, link["ref"], told.key)
         written.append(link["ref"])
     return written
+
+
+async def _decide(goal: dict, tracker: Tracker, link: dict, task: dict, told: Told) -> bool:
+    """Tells the issue a decision on it: the comment with its reason first, on every tracker, then the status,
+    only once the tracker took the comment (closing.py). Returns whether the tracker took both.
+
+    Raises:
+        TrackerError: The tracker refused the comment or the status.
+    """
+    ref = link["ref"]
+
+    async def body() -> str:
+        return await _body(goal, task, ref, told)
+
+    async def change() -> None:
+        if told.status:
+            await tracker.set_status(ref, told.status)
+
+    return await closing.close_with_reason(tracker, link, told.comment, body, change)
+
+
+async def _body(goal: dict, task: dict, ref: str, told: Told) -> str:
+    """The comment as the tracker gets it, signed with the goal and the task."""
+    signed = Provenance(COMMENT, goal=goal["id"], task=task["id"])
+    source = outbound.GENERATED if told.generated else outbound.FIXED
+    return await outbound.for_tracker(told.comment, ref, outbound.COMMENT, source, provenance=signed)
 
 
 def _pull_title(task: dict) -> str:

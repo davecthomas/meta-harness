@@ -317,6 +317,24 @@ def scheme_of(ref: str) -> str:
     return scheme if colon else ""
 
 
+async def post_decision(tracker: Tracker, ref: str, body: str) -> bool:
+    """Posts a comment that gives a decision on the issue and its reason: why it closed, why it is not started,
+    where its work went. The one way to post such a comment. It is not progress, so it reaches every tracker:
+    a router that leaves progress out for a tracker that shows it by itself (`WithOwn`, for GitHub) sends it.
+    A caller that also changes the issue, such as closing it, posts this first and makes the change only once
+    it was taken, so no reader sees the change without its reason. Returns whether the comment was sent:
+    False only when a router skipped it.
+
+    Raises:
+        TrackerError: The tracker refused the comment.
+    """
+    post = getattr(tracker, "post", None)
+    if post is None:
+        await tracker.comment(ref, body)
+        return True
+    return bool(await post(ref, body, progress=False))
+
+
 @dataclass(frozen=True)
 class Setting:
     """One setting of a tracker, as the console's form shows it."""
