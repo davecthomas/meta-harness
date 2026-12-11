@@ -220,7 +220,7 @@ _WORDS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
             r"SandboxUnavailable|SandboxError|HarnessUnavailable|ServiceLost|\((?:harness_error|server_shutdown)\)"
             r"|container runtime|docker daemon",
         ),
-        ("model_gateway", r"GatewayUnavailable|(?:HTTP )?Gateway .{0,80}?" + _DOWN_WORDS),
+        ("model_gateway", r"GatewayUnavailable|HTTP Gateway unavailable|(?:HTTP )?Gateway .{0,80}?" + _DOWN_WORDS),
         (
             "model_provider",
             r"\(model_error\)|every candidate failed|none of the \d+ attempts finished"
@@ -247,6 +247,8 @@ _WORDS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
 )
 # Statuses with which a service says no for good: asking again gets the same answer, so nothing is down.
 _REFUSED = frozenset({400, 401, 403, 404, 405, 409, 410, 422})
+# A model call's answer as a run records it (images/harness-pi/extension/model-client.ts).
+_MODEL_CALL = re.compile(r"HTTP Gateway answered (\d{3})\b")
 _CODE_HOST = frozenset({"CodeHostError", "GitHubAppError", "GitHubUserError", "ActingError", "RepairError"})
 _BY_TYPE = {
     "GatewayUnavailable": "model_gateway",
@@ -277,10 +279,20 @@ def classify(failure: "str | BaseException | None") -> System | None:
     marked = _MARK.search(text)
     if marked:
         return BY_ID.get(marked.group(1))
+    if _model_call_refused(text):
+        return None
     for system, pattern in _WORDS:
         if pattern.search(text):
             return BY_ID[system]
     return None
+
+
+def _model_call_refused(text: str) -> bool:
+    """Whether every model call the record names was refused for good: the gateway answered a 4xx other than a
+    timeout or a rate limit. The request was the task's own, such as a prompt too long for the model, so asking
+    again fails the same way and no system is down, though the run ended `model_error`."""
+    statuses = [int(status) for status in _MODEL_CALL.findall(text)]
+    return bool(statuses) and all(400 <= status < 500 and status not in (408, 429) for status in statuses)
 
 
 def _of_exception(err: BaseException) -> System | None:
