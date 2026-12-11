@@ -2193,8 +2193,8 @@ also have any approval that [Changes that need approval](#changes-that-need-appr
   those checks aren't required. The wait after the merge then counts them inherited. When one is required, GitHub
   refuses the merge and the task ends `ready`. The Task Manager reads the head's failures the same way
   (`supervisor/loop.py`, `_how_mergeable`). While the base's newest commit still fails them, the merge waits
-  (`merge_waits_for_base`), and that wait doesn't go stale: the base's repair has its own tries and asks. Once the
-  base passes them, the Task Manager asks for the merge (`merge_due`). The merge brings the base in, the new head's
+  (`merge_waits_for_base`). Like every wait no outside system ends, it asks a person after a day
+  (`merge_wait_stale`). Once the base passes them, the Task Manager asks for the merge (`merge_due`). The merge brings the base in, the new head's
   checks run, and it merges once they pass.
 
 ### Failures on the base
@@ -2733,7 +2733,8 @@ Assertive and YOLO, it also ends a hold for a task's own limit that it can't rai
 A wait of the Task Manager's (`action` `wait`) that nothing ends would be a stop with no owner. So each one ends:
 
 - **It goes stale.** A wait that no outside system ends is in `rules.GOES_STALE`: `merge_waiting`, for a pull
-  request's checks or mergeability, and `waits_for_work`, for a change a run needs. After `loop.WAIT_LONGEST` (24
+  request's checks or mergeability, `merge_waits_for_base`, for checks that fail on the base too, and
+  `waits_for_work`, for a change a run needs. After `loop.WAIT_LONGEST` (24
   hours) in that situation, the pass sets `Facts.stale` and `rules._went_stale` turns the wait into its stop
   (`merge_wait_stale`, `waits_for_work_stale`). The stop asks a person, names what the task waited for and offers
   buttons. At Assertive and YOLO, Muxxy sets it aside. It stays that stop while the facts are the same. This is the

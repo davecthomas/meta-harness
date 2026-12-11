@@ -11,6 +11,7 @@ import dataclasses
 
 import pytest
 
+from meta_harness import said
 from meta_harness.code_hosts import CheckRun
 from meta_harness.supervisor import pulls, rules
 from meta_harness.supervisor.loop import Supervisor
@@ -52,7 +53,9 @@ class Pull:
 
 
 def _ready(how: str) -> Facts:
-    return Facts(status="ready", workflow="none", pull="open", goal="active", auto_merge=True, mergeable=how, head="h1")
+    return Facts(
+        status="ready", workflow="none", pull="open", goal="active", auto_merge=True, mergeable=how, head="h1", number=7
+    )
 
 
 async def test_the_merge_waits_while_the_base_fails_the_checks_then_is_asked_for_once_it_passes_them():
@@ -65,7 +68,12 @@ async def test_the_merge_waits_while_the_base_fails_the_checks_then_is_asked_for
     assert how == "base_failing"
     waiting = decide(_ready(how))
     assert (waiting.owner, waiting.action, waiting.kind) == ("supervisor", "wait", "merge_waits_for_base")
-    assert decide(dataclasses.replace(_ready(how), stale=True)).kind == "merge_waits_for_base", "it does not go stale"
+    # A day of it asks a person, as every wait no outside system ends does.
+    stale = decide(dataclasses.replace(_ready(how), stale=True))
+    assert (stale.owner, stale.kind) == ("operator", "merge_wait_stale")
+    assert said.happened(stale.kind, stale.facts) == (
+        "The merge of pull request #7 has waited a day on checks that also fail on the default branch."
+    )
 
     # The base's repair merged: the newest commit passes it, and the head still sits on the commit that failed it.
     host.runs["b2"], host.newest = [_run("tests")], "b2"

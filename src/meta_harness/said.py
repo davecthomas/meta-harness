@@ -874,6 +874,7 @@ _ON = {
     "unknown": "GitHub, which has not said whether it can merge",
     "conflict": "a conflict with the default branch",
     "checks_failed": "checks that failed",
+    "base_failing": "checks that also fail on the default branch",
 }
 _FOUND = {
     "passed": "passed",

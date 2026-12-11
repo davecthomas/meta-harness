@@ -132,7 +132,12 @@ PAUSED_WAITS = "paused_goal_waits"
 # Every wait of the Task Manager's ends (first principle 1). One that no outside system ends goes stale once it has
 # lasted loop.WAIT_LONGEST (Facts.stale): it becomes the stop named here, which asks a person and names what it
 # waited for (_stale), and stays that stop while nothing else changes.
-GOES_STALE = {"merge_waiting": "merge_wait_stale", "waits_for_work": "waits_for_work_stale"}
+GOES_STALE = {
+    "merge_waiting": "merge_wait_stale",
+    # The base's own repair has its tries and asks, and a day on a failing base is still a person's to know of.
+    "merge_waits_for_base": "merge_wait_stale",
+    "waits_for_work": "waits_for_work_stale",
+}
 # What a person is asked at each of those stops. {pr}: the task's pull request, as _pr names it.
 STALE_ASKS = {
     "merge_wait_stale": "Press Restart checks to start the checks of {pr} again, or press Merge to try the merge now.",
@@ -1307,8 +1312,8 @@ def _to_merge(facts: Facts) -> Decision:
     if how == "checks_missing":
         return _checks_missing(facts)
     if how == "base_failing":
-        # The base's repair is separate work, with its own tries and its own asks (base_repair.py): this wait
-        # ends when it does.
+        # The base's repair is separate work, with its own tries and asks (base_repair.py). Once this wait has
+        # lasted a day, it goes stale as every such wait does (_went_stale).
         return Decision(
             "supervisor",
             "merge_waits_for_base",
@@ -1316,7 +1321,7 @@ def _to_merge(facts: Facts) -> Decision:
             "pass there",
             action="wait",
             kind="merge_waits_for_base",
-            facts=_named(facts),
+            facts={"on": how, **_named(facts)},
         )
     if how == "blocked":
         return Decision(
