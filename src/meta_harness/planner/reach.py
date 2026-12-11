@@ -20,7 +20,7 @@ from typing import Any
 import httpx
 from fastapi import Depends, FastAPI, Query
 
-from meta_harness import fallback, github_user, passes
+from meta_harness import acting, fallback, github_user, owners, passes
 from meta_harness.planner import github_api
 
 SETTING = "MH_REACHABLE_REPOS_SECONDS"
@@ -195,6 +195,26 @@ def _answer(identity: str, held: tuple[float, list[dict[str, Any]]], stale: bool
         "stale": stale,
         "why": why,
     }
+
+
+def own_access() -> bool:
+    """Whether the console user asking reads GitHub with their own access alone, so the registry opens no repo to
+    them. An operator's key, and a deployment with no GitHub sign-in set up, read the registry as before."""
+    return owners.asking() is not None and github_user.settings() is not None
+
+
+async def repos_of(
+    identity: str, write: bool = True, transport: httpx.AsyncBaseTransport | None = None
+) -> dict[str, str]:
+    """The repos the operator can push to with their own connection, or with write False read, lowercased name to
+    name; none when they have no working connection or GitHub cannot be read."""
+    if not await asyncio.to_thread(acting.connected, identity):
+        return {}
+    try:
+        found = await offered(identity, transport)
+    except github_user.GitHubUserError:
+        return {}
+    return {r["name"].lower(): r["name"] for r in found["repos"] if r["access"] == "write" or not write}
 
 
 def can_push(identity: str, repo: str) -> bool | None:

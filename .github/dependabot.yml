@@ -1,6 +1,6 @@
 # Updates as pull requests, once a week: one for each of the Python lock file, the console's and the harness
-# server's packages, the pi agent's packages, and the actions the workflows pin by commit. Minor and patch
-# updates only, grouped, so a week's pull request is one that can merge. A major version changes what the code must do, so it is a change
+# server's packages, the pi agent's packages, the actions the workflows pin by commit, and the images the
+# Dockerfiles build on. Minor and patch updates only, grouped, so a week's pull request is one that can merge. A major version changes what the code must do, so it is a change
 # someone asks for, and the nightly audit (security.yml) says when one is needed for a vulnerability.
 version: 2
 updates:
@@ -38,4 +38,22 @@ updates:
       interval: weekly
     groups:
       actions:
+        patterns: ["*"]
+  # The base images of the sandbox image, the edge and the egress proxy. A new tag, or a new digest for the same
+  # tag, brings the fixes its maintainers shipped, and the image rebuilds when the pull request merges. uv's and
+  # Python's minor versions are left alone too: uv is still 0.x, where a minor version can break things, and the
+  # repo pins Python 3.12.
+  - package-ecosystem: docker
+    directories: ["/images/harness-pi", "/deploy", "/samples/temporal-run-task/egress-proxy"]
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "astral-sh/uv"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "python"
+        update-types: ["version-update:semver-minor"]
+    groups:
+      images:
         patterns: ["*"]
