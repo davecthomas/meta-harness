@@ -1,11 +1,19 @@
 """A run's spend is stored before it is counted as spent, and a slow start keeps its activity alive."""
 
+import ast
 import asyncio
+import dataclasses
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 from temporalio.testing import ActivityEnvironment
 
-from meta_harness.run_service import activities, task_activities
+from meta_harness.events import store, types
+from meta_harness.events.client import new_event
+from meta_harness.run_service import activities, task_activities, workflows
+from meta_harness.supervisor import failures
 from meta_harness.run_service.shared import Attempt, AttemptRecord
 
 
@@ -50,6 +58,59 @@ async def test_a_spend_event_that_is_not_stored_fails_the_activity_and_keeps_the
 
     assert len(stored) == 1 and next(iter(stored.values()))["spent_usd"] == "1.25"
     assert done[-2:] == ["event", "release"]
+
+
+async def test_a_run_its_goals_pause_stopped_is_recorded_as_paused(monkeypatch):
+    """A paused run's attempt was refused by the event service (attempt_finished v1 has no `paused`), so the
+    record failed after its tries, the task failed with run_error, and the run's spend was never counted."""
+    stored: list[dict] = []
+
+    def append(event_type, payload, **fields):
+        # What the event service does with it: the event as the client sends it, checked against its schema.
+        event = new_event(event_type, "run", payload, **fields)
+        store.validate(
+            store.NewEvent(
+                event_id=uuid.uuid4(),
+                event_type=event["event_type"],
+                schema_version=event["schema_version"],
+                time_utc=datetime.now(UTC),
+                source="run",
+                payload=event["payload"],
+            )
+        )
+        stored.append(event)
+
+    monkeypatch.setattr(task_activities, "_insert_run", lambda record: None)
+    monkeypatch.setattr(task_activities.goal_grants, "release", lambda task_id: None)
+    monkeypatch.setattr(task_activities.events, "append", append)
+    record = _record()
+    record = dataclasses.replace(
+        record, attempt=dataclasses.replace(record.attempt, decision="paused", detail="its goal was paused")
+    )
+
+    await ActivityEnvironment().run(task_activities.record_attempt, record)
+
+    assert [(e["payload"]["decision"], e["payload"]["spent_usd"]) for e in stored] == [("paused", "1.25")]
+
+
+def test_every_decision_the_run_workflow_records_is_one_its_event_allows():
+    """The workflow gained `paused` while attempt_finished v1 kept three decisions, and nothing tied the two. A
+    decision the schema lacks fails the record, and the task with it."""
+    tree = ast.parse(Path(workflows.__file__).read_text())
+    decided = {failures.NEXT_CANDIDATE, failures.FINAL}  # what _decide answers with, from failures.of_run
+    for node in ast.walk(tree):
+        # `return harness, "finished", detail, run_spent`: a run's answer, whose second value is its decision.
+        if isinstance(node, ast.Return) and isinstance(node.value, ast.Tuple) and len(node.value.elts) == 4:
+            second = node.value.elts[1]
+            if isinstance(second, ast.Constant) and isinstance(second.value, str):
+                decided.add(second.value)
+        if isinstance(node, ast.keyword) and node.arg == "decision" and isinstance(node.value, ast.Constant):
+            decided.add(node.value.value)
+    schema = types.by_key()[("attempt_finished", task_activities.ATTEMPT_FINISHED_VERSION)].json_schema
+    allowed = set(schema["properties"]["decision"]["enum"])
+
+    assert {"finished", "paused"} <= decided, "the scan finds the decisions the workflow names"
+    assert decided <= allowed, f"{sorted(decided - allowed)}: a decision attempt_finished refuses; add a version"
 
 
 async def test_a_slow_start_heartbeats_until_it_is_done(monkeypatch):

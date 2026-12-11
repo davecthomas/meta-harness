@@ -33,6 +33,10 @@ from meta_harness.run_service.shared import (
 from meta_harness.tasks.client import TaskApiError, TaskClient
 from meta_harness import clients
 
+# The version of attempt_finished a run's attempt is recorded under. v2 holds `paused`, a run its goal's pause
+# stopped after its turn: v1 refused it, so the record failed, the task failed and the run's spend went uncounted.
+ATTEMPT_FINISHED_VERSION = 2
+
 # complexity on a task becomes the router's floor.
 FLOOR_FOR_COMPLEXITY = {"high": "complex"}
 # An issue sized small or medium (complexity low or medium) runs no higher than the router's default tier. The
@@ -242,25 +246,33 @@ def _insert_run(record: AttemptRecord) -> None:
         )
 
 
+def attempt_finished(record: AttemptRecord) -> dict:
+    """The attempt_finished payload for one run: how it ended and what it spent. A goal's spend is summed from
+    these, and the event service checks each against version ATTEMPT_FINISHED_VERSION of the type's schema."""
+    a, h = record.attempt, record.harness
+    return {
+        "attempt": a.attempt,
+        "tier": a.tier,
+        "candidate": a.candidate,
+        "decision": a.decision,
+        "detail": a.detail,
+        "spent_usd": a.spent_usd,
+        "status": h.status if h else None,
+        "end_reason": h.end_reason if h else None,
+    }
+
+
 @activity.defn
 async def record_attempt(record: AttemptRecord) -> None:
-    a, h = record.attempt, record.harness
+    a = record.attempt
     await asyncio.to_thread(_insert_run, record)
     # Appended now, not queued: a goal's spend is summed from these events, so one lost with a worker would be
     # money no limit counts. A failure fails the activity, which Temporal retries; the stable id keeps one event.
     await asyncio.to_thread(
         events.append,
         "attempt_finished",
-        {
-            "attempt": a.attempt,
-            "tier": a.tier,
-            "candidate": a.candidate,
-            "decision": a.decision,
-            "detail": a.detail,
-            "spent_usd": a.spent_usd,
-            "status": h.status if h else None,
-            "end_reason": h.end_reason if h else None,
-        },
+        attempt_finished(record),
+        schema_version=ATTEMPT_FINISHED_VERSION,
         task_id=record.task_id,
         run_id=a.run_id,
         event_id=events.stable_id(a.run_id, "attempt_finished"),
