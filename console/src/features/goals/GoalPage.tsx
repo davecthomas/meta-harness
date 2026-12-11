@@ -18,7 +18,7 @@ import { WatchLine } from "./WatchLine";
 import { planningOf } from "./watch";
 import { CancelGoal } from "./CancelGoal";
 import { ImproveGoal } from "./ImproveGoal";
-import { NoSuchRecord } from "../../components/NoSuchRecord";
+import { NoSuchRecord, readNotFound } from "../../components/NoSuchRecord";
 import { WaitsFor } from "./WaitsFor";
 import { GoalStanding } from "./GoalStanding";
 import { HealthProblem } from "./HealthProblem";
@@ -69,7 +69,7 @@ export function GoalPage() {
   // its tasks' come in the console's one stream of changes.
   const goalRead = useData(api.goal(goalId));
   const goal: (Goal & { issues: Issue[] }) | null = goalRead.data;
-  const missing = goalRead.status === 404;
+  const missing = readNotFound(goalRead);
   const tasksRead = useData(api.tasks({ goalId }, 0, 1000));
   const tasks = useMemo<Record<string, Task>>(() => Object.fromEntries((tasksRead.data?.items ?? []).map((t) => [t.id, t])), [tasksRead.data]);
   // For a goal not started yet: its label's open issues, read but not taken in, so the operator sees what Start runs.
