@@ -23,6 +23,7 @@ import psycopg
 from fastapi import Depends, FastAPI
 
 from meta_harness import db
+from meta_harness.planner import store
 from meta_harness.planner.tracker import task_text
 
 # The most a specification holds. Longer than this is several goals' worth of work.
@@ -62,6 +63,13 @@ def of(goal_id: str) -> dict[str, Any] | None:
     """The goal's specification, read on a connection of its own."""
     with db.session(autocommit=True) as conn:
         return get(conn, goal_id)
+
+
+def from_text(conn: psycopg.Connection, goal: dict[str, Any]) -> bool:
+    """Whether a saved goal plans from text, so it needs no open issue to plan: a feature goal drafts its own
+    issues, and a goal with a specification breaks that down. Its first planning run and the wait of a goal saved
+    with Start after both ask this one rule."""
+    return goal.get("modality") in store.PLANNED_MODALITIES or get(conn, goal["id"]) is not None
 
 
 def prompt_block(spec: dict[str, Any], chars: int = PROMPT_CHARS) -> str:
