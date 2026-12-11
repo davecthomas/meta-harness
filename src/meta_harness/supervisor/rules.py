@@ -238,6 +238,9 @@ class Facts:
     # The outside system this task's stop is caused by, when that system is down now (outside.IDS): the task
     # waits for it. Empty when none is, or the stop is not that system's doing.
     outside: str = ""
+    # For a failed task: its run needs a change that has not merged yet (failures.Read.unmerged). A new run would
+    # stop the same way and a person has nothing to give, so Muxxy waits for that change.
+    unmerged: bool = False
     # The systems a run needs that are down now (outside.RUN_NEEDS), whatever stopped this task: nothing that
     # spends is started into one.
     needs_down: tuple[str, ...] = ()
@@ -362,6 +365,7 @@ def retry_coming(
         goal=goal,
         autonomy=autonomy,
         failure=failure,
+        unmerged=failures.of(task).unmerged,
         drives_left=drives_left,
         restarted=restarted,
         restart_retries=restart_retries,
@@ -604,6 +608,14 @@ def _failed(facts: Facts) -> Decision:
         )
     if facts.permission in PERMISSIONS:
         return _permission(facts)
+    if facts.unmerged:
+        return Decision(
+            "supervisor",
+            "waits_for_work",
+            "its run needs another change merged first, and the Task Manager waits for that change",
+            action="wait",
+            kind="waits_for_work",
+        )
     if facts.after_outside and facts.goal in RUNNABLE:
         # What stopped it was down and is back: one more try, which is none of the task's own.
         return Decision(
@@ -1319,6 +1331,7 @@ RULES: dict[str, Rule] = {
     "canceled_with_pull_request": Rule(("canceled_with_pull_request",), _OP),
     "canceled": Rule(("canceled",), _PLAN),
     "failed_goal_ended": Rule(("failed_goal_ended",), _PLAN),
+    "waits_for_work": Rule(("waits_for_work",), _SUP),
     "retry_after_outside": Rule(("retry_after_outside",), _SUP, "system_retry", "after_outside"),
     "failure_unread": Rule(("failure_unread",), _SUP),
     "failed_long_ago": Rule(("failed_long_ago",), _OP),

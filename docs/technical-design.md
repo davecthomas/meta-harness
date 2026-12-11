@@ -818,8 +818,8 @@ recommended:
 A failed task's moves come from what lifts its cause (`failures.CAUSES` `lift`), never from its status alone:
 
 - **A new run can pass now:** the system let the task down. Retry is the move.
-- **Muxxy waits:** it watches what the cause names, such as an outside system that is down, and asks nobody until
-  the system is back.
+- **Muxxy waits** for what the cause names and asks nobody: an outside system that is down, until it is back, or a
+  change the run needs that has not merged (`needs_work`).
 - **A person's step comes first,** such as editing the issue, adding a model key or fixing a setting. Its button is
   the first move, and Retry follows it.
 
@@ -1920,6 +1920,11 @@ Manager reads the same module's table (`CAUSES`), so the two agree.
   task fails.
 - **Fail:** after `max_turns`, `max_minutes`, a clone or configuration error, or any other failure. After a turn or
   time limit, only the stronger-model remedy or an operator can run the task again.
+- **Fail, waiting for a change:** the harness offers a coding task's run the `needs_work` tool (`needs_work: true` in
+  its `POST /run` body). The agent calls it when the work needs a change that is not on the base branch yet, such as
+  another task's that has not merged. The run ends `needs_work`, and Muxxy publishes none of its changes. The task fails
+  with the cause `needs_work` and the change in its facts. The Task Manager waits for that change and asks nobody
+  (behind the `needs-work-cause` patch).
 
 If a review gives no verdict, the next reviewer tries. A fix has no second candidate. Smoke and planning tasks publish
 nothing.

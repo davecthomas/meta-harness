@@ -191,6 +191,7 @@ KINDS: dict[str, Kind] = {
         "Muxxy retries it at {at}.",
         "Nothing is needed from you.",
     ),
+    "waits_for_work": Kind("The task needs another change merged first.", "Muxxy waits for that change to merge."),
     "retry_due": Kind("The task failed on a problem outside it.", "Muxxy retries it now."),
     "failed_too_large": Kind(
         "The task ran out of turns or time.", "Muxxy splits its issue into smaller ones, which run in its place."
@@ -459,6 +460,7 @@ KINDS: dict[str, Kind] = {
         "It needs {needs}, so edit the issue to do without it, or ask a sysadmin to allow it in the sandbox, then retry "
         "the task.",
     ),
+    "needs_work": Kind("The task needs another change merged first: {change}", "Muxxy waits for that change to merge."),
     "no_attempt_finished": Kind(
         "None of the task's {count} attempts finished.", "The Task Manager takes the next step."
     ),
@@ -884,6 +886,7 @@ class _Facts(dict):
             "does": "take the next step",
             "what": "the sandbox stopped the agent",
             "needs": "something the sandbox does not allow",
+            "change": "the run did not say which",
             "how": "have not passed",
             "on": "its checks",
             "system_name": "an outside system",
@@ -899,7 +902,7 @@ def _filled(template: str, facts: dict[str, Any]) -> str:
     for key, value in (facts or {}).items():
         if isinstance(value, list | tuple):
             value = ", ".join(str(v) for v in value if str(v))
-        if key in ("what", "needs"):
+        if key in ("what", "needs", "change"):
             # The agent's own words: a sentence's stop is the template's.
             value = str(value or "").strip().rstrip(".!?")
         if value not in (None, ""):

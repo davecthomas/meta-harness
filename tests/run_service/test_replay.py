@@ -333,6 +333,12 @@ SCENARIOS = {
     "patched-run-failure-owner": {"verdicts": [CLEAN], "goal_id": "g-1", "auto_merge": True, "worker_restarts": 1},
     # And one that keeps failing: after the waits, the task fails outside it, with no other candidate tried.
     "patched-run-failure-owner-outside": {"verdicts": [CLEAN], "goal_id": "g-1", "worker_restarts": 50},
+    # After the needs-work-cause patch: the run ends `needs_work`, so the task records its cause and fails with
+    # nothing published and no other run.
+    "patched-needs-work-cause": {
+        "run_needs_work": {"what": "the tasks client that another task adds, which has not merged"},
+        "goal_id": "g-1",
+    },
 }
 
 

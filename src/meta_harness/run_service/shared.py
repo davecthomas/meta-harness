@@ -177,6 +177,9 @@ class HarnessRequest:
     adds_guidance: bool = False
     # The repos the run reads besides its own: the Lease step clones each read-only at /repos/<owner>/<name>.
     reads: list[str] = field(default_factory=list)
+    # Whether the run is offered the needs_work tool, which ends it when the work needs a change that is not on the
+    # base branch yet: a coding task's run, whose end the workflow reads before it publishes (workflows.py _finish).
+    needs_work: bool = False
 
 
 @dataclass
@@ -253,6 +256,9 @@ class HarnessResult:
     review: dict[str, Any] | None = None
     # What the agent's blocked tool reported when the run ended `blocked`: {"what", "needs"}. None for any other run.
     blocked: dict[str, Any] | None = None
+    # What the agent's needs_work tool reported when the run ended `needs_work`: {"what"}, the change the work needs
+    # that is not on the base branch yet. None for any other run.
+    needs_work: dict[str, Any] | None = None
 
 
 @dataclass
