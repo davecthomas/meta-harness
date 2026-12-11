@@ -328,6 +328,11 @@ SCENARIOS = {
     # After the merge-off-hours-said patch: a System health fix that passes review outside off hours ends ready
     # and says when Muxxy merges it.
     "patched-merge-off-hours-said": {"verdicts": [CLEAN], "goal_id": "g-1", "merge_opens": "7 PM Chicago time"},
+    # After the run-failure-owner patch: a failure on Muxxy's side (failures.of_run) takes the same run up again,
+    # and it finishes and merges.
+    "patched-run-failure-owner": {"verdicts": [CLEAN], "goal_id": "g-1", "auto_merge": True, "worker_restarts": 1},
+    # And one that keeps failing: after the waits, the task fails outside it, with no other candidate tried.
+    "patched-run-failure-owner-outside": {"verdicts": [CLEAN], "goal_id": "g-1", "worker_restarts": 50},
 }
 
 
