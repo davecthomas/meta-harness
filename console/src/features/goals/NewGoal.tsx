@@ -59,7 +59,7 @@ import { AUTONOMY, AutonomyPicker, approvesItself, mergesItself, type Autonomy }
 import { sayEach } from "./sayEach";
 import { DescriptionIssues, useDescriptionKeys, type TakenKeys } from "./DescriptionKeys";
 import { keysInText, withoutKeys } from "./findIssues";
-import { notMoved } from "../../client";
+import { fresh, useData, useDataEach } from "../../data";
 import { useLatestAction } from "./useLatestAction";
 import { useSent } from "./useSent";
 
@@ -131,6 +131,17 @@ function Panel(props: { n: number; question: string; answer: string; open: boole
   );
 }
 
+// Hands a read's first answer to seed, once for each key: the field it starts is the person's after that,
+// whatever a later read of the same thing says.
+function useFirst<T>(data: T | null, seed: (data: T) => void, key = "") {
+  const seeded = useRef<string | null>(null);
+  useEffect(() => {
+    if (data === null || seeded.current === key) return;
+    seeded.current = key;
+    seed(data);
+  }, [data, key]);
+}
+
 export function NewGoal() {
   usePageTitle("New goal");
   const navigate = useNavigate();
@@ -152,9 +163,11 @@ export function NewGoal() {
   const watching = source === "watch";
   const watchingNow = useRef(false);
   watchingNow.current = watching;
-  const [repos, setRepos] = useState<string[]>([]);
-  // Whether the registered repos have been read: only then does "none" mean there are none.
-  const [reposRead, setReposRead] = useState(false);
+  // The registered repos, read through the store. Whether they have been read: only then does "none" mean there
+  // are none.
+  const registered = useData(api.goalRepos());
+  const repos = useMemo(() => (registered.data ?? []).map((x) => x.name), [registered.data]);
+  const reposRead = registered.data !== null;
   const [chosen, setChosen] = useState<string[]>([]);
   const [title, setTitle] = useState("");
   // Whether the operator wrote the title: one they wrote is never written over.
@@ -176,24 +189,18 @@ export function NewGoal() {
   const [label, setLabel] = useState("");
   // The issue tracker the goal uses, one for all its issues: the default one until another is chosen.
   const [tracker, setTracker] = useState("");
-  const [trackers, setTrackers] = useState<Tracker[]>([]);
+  const listed = useData(api.trackers());
+  const trackers = useMemo<Tracker[]>(() => (listed.data?.trackers ?? []).filter((t) => t.configured), [listed.data]);
   // Until the trackers are read, what the goal's tracker asks of it is not known, so no issues are read for it.
-  const [trackersRead, setTrackersRead] = useState(false);
+  const trackersRead = listed.data !== null || listed.error !== null;
   // What the tracker asks of a goal besides its repos, such as the Jira project its issues are in.
   const [trackerSettings, setTrackerSettings] = useState<Record<string, string>>({});
-  useEffect(() => {
-    notMoved(api.trackers()).then(
-      (found) => {
-        setTrackersRead(true);
-        setTrackers(found.trackers.filter((t) => t.configured));
-        setTracker((now) => now || found.default);
-        // A goal starts with what its tracker's setup says a new one does: Jira's default project.
-        const defaults = found.trackers.find((t) => t.scheme === found.default)?.goal_defaults ?? {};
-        setTrackerSettings((now) => (Object.keys(now).length ? now : { ...defaults }));
-      },
-      () => setTrackersRead(true),
-    );
-  }, []);
+  useFirst(listed.data, (found) => {
+    setTracker((now) => now || found.default);
+    // A goal starts with what its tracker's setup says a new one does: Jira's default project.
+    const defaults = found.trackers.find((t) => t.scheme === found.default)?.goal_defaults ?? {};
+    setTrackerSettings((now) => (Object.keys(now).length ? now : { ...defaults }));
+  });
   // Another tracker's issues, or another project's, are other issues: the picked ones start again.
   function chooseTracker(next: string) {
     setTracker(next);
@@ -231,15 +238,7 @@ export function NewGoal() {
   const [budget, setBudget] = useState<string | number>("");
   const [overage, setOverage] = useState<string | number>(10);
   const [parallel, setParallel] = useState<string | number>("");
-  const [systemParallel, setSystemParallel] = useState<number | null>(null);
-  useEffect(() => {
-    notMoved(api.limits()).then(
-      (l) => {
-        setSystemParallel(l.max_parallel);
-      },
-      () => setSystemParallel(null),
-    );
-  }, []);
+  const systemParallel = useData(api.limits()).data?.max_parallel ?? null;
   const [priority, setPriority] = useState<string | number>(0);
   const [autonomy, setAutonomy] = useState<Autonomy>("standard");
   // Whether a second model reviews the goal's plan before it is approved. Starts from the last choice saved.
@@ -264,58 +263,52 @@ export function NewGoal() {
   // The goal this one follows on from: its repos and settings fill the form, and the statement starts with its
   // title and merged pull requests. The person writes the rest.
   const follow = params.get("follow") ?? "";
+  const earlierRead = useData(follow ? api.goal(follow) : null);
+  // The pull requests it merged come from its issues; a goal whose issues cannot be read has none to name.
+  const earlierIssues = useData(follow ? api.goalIssuesChecked(follow) : null);
+  const earlierAnswer = earlierRead.data && (earlierIssues.data || earlierIssues.error) ? { earlier: earlierRead.data, issues: earlierIssues.data?.issues ?? [] } : null;
   useEffect(() => {
-    if (!follow) return;
-    let stale = false;
-    // The pull requests it merged come from its issues; a goal whose issues cannot be read has none to name.
-    Promise.all([notMoved(api.goal(follow)), notMoved(api.goalIssuesChecked(follow)).then((r) => r.issues).catch(() => [])]).then(
-      ([earlier, issues]) => {
-        if (stale) return;
-        const name = earlier.title || earlier.statement.slice(0, 80);
-        const merged = [...new Set(issues.filter((i) => i.pr_state === "merged" && i.pr_url).map((i) => i.pr_url as string))];
-        setChosen(earlier.repos);
-        if (earlier.tracker) setTracker(earlier.tracker);
-        if (earlier.tracker_settings) setTrackerSettings({ ...earlier.tracker_settings });
-        if (earlier.max_usd) setBudget(Number(earlier.max_usd));
-        if (earlier.budget_overage_percent !== undefined) setOverage(earlier.budget_overage_percent);
-        if (earlier.max_parallel != null) setParallel(earlier.max_parallel);
-        setPriority(earlier.priority ?? 0);
-        if (earlier.autonomy) setAutonomy(earlier.autonomy);
-        setStatement(`Follow on from ${name}${merged.length ? ` (${merged.join(", ")})` : ""}: `);
-        setStatementOwn(true);
-      },
-      (err) => !stale && setError(errorText(err)),
-    );
-    return () => {
-      stale = true;
-    };
-  }, [follow]);
+    if (earlierRead.error) setError(earlierRead.error);
+  }, [earlierRead.error]);
+  useFirst(
+    earlierAnswer,
+    ({ earlier, issues }) => {
+      const name = earlier.title || earlier.statement.slice(0, 80);
+      const merged = [...new Set(issues.filter((i) => i.pr_state === "merged" && i.pr_url).map((i) => i.pr_url as string))];
+      setChosen(earlier.repos);
+      if (earlier.tracker) setTracker(earlier.tracker);
+      if (earlier.tracker_settings) setTrackerSettings({ ...earlier.tracker_settings });
+      if (earlier.max_usd) setBudget(Number(earlier.max_usd));
+      if (earlier.budget_overage_percent !== undefined) setOverage(earlier.budget_overage_percent);
+      if (earlier.max_parallel != null) setParallel(earlier.max_parallel);
+      setPriority(earlier.priority ?? 0);
+      if (earlier.autonomy) setAutonomy(earlier.autonomy);
+      setStatement(`Follow on from ${name}${merged.length ? ` (${merged.join(", ")})` : ""}: `);
+      setStatementOwn(true);
+    },
+    follow,
+  );
 
   useEffect(() => {
-    notMoved(api.goalRepos()).then(
-      (r) => {
-        const names = r.map((x) => x.name);
-        setRepos(names);
-        setReposRead(true);
-        // A single registered repo is the only choice there is, so it starts chosen.
-        if (names.length === 1) setChosen((now) => (now.length || watchingNow.current ? now : names));
-      },
-      (err) => setError(errorText(err)),
-    );
-    // The form starts from the user's planner defaults, filling only what they haven't touched yet.
-    notMoved(api.settings()).then(
-      (s) => {
-        saved.current = s;
-        setChosen((now) => (now.length || watchingNow.current ? now : s.planner.repos));
-        setBudget((now) => (now === "" && s.planner.max_usd ? Number(s.planner.max_usd) : now));
-        // What was chosen last time is where this goal starts.
-        const last = s.planner.autonomy ?? (s.planner.auto_merge ? "full" : "standard");
-        setAutonomy((now) => (now === "standard" && !follow ? last : now));
-        if (!reviewTouched.current) setReviews(s.planner.plan_review ?? false);
-      },
-      () => undefined,
-    );
-  }, []);
+    if (registered.error) setError(registered.error);
+  }, [registered.error]);
+  // A single registered repo is the only choice there is, so it starts chosen.
+  useFirst(registered.data, (r) => {
+    if (r.length === 1) setChosen((now) => (now.length || watchingNow.current ? now : [r[0].name]));
+  });
+  // The form starts from the user's planner defaults, filling only what they haven't touched yet.
+  const mySettings = useData(api.settings());
+  useEffect(() => {
+    if (mySettings.data) saved.current = mySettings.data;
+  }, [mySettings.data]);
+  useFirst(mySettings.data, (s) => {
+    setChosen((now) => (now.length || watchingNow.current ? now : s.planner.repos));
+    setBudget((now) => (now === "" && s.planner.max_usd ? Number(s.planner.max_usd) : now));
+    // What was chosen last time is where this goal starts.
+    const last = s.planner.autonomy ?? (s.planner.auto_merge ? "full" : "standard");
+    setAutonomy((now) => (now === "standard" && !follow ? last : now));
+    if (!reviewTouched.current) setReviews(s.planner.plan_review ?? false);
+  });
 
   // The open issues the goal's label takes, in its repos, so the form shows what the goal will run.
   const [labeled, setLabeled] = useState<LabeledIssue[] | null>(null);
@@ -323,32 +316,31 @@ export function NewGoal() {
   const selection = JSON.stringify([label.trim(), label.trim() ? [] : refs, chosen, tracker, places.map((s) => trackerSettings[s.name] ?? "")]);
   // The choice that labeled was read for: while a label is typed or changed, labeled can be another label's.
   const [labeledFor, setLabeledFor] = useState("");
+  // The choice once it has stood for 300 ms, so a label being typed is not read at each letter.
+  const [settled, setSettled] = useState<{ name: string; repos: string[]; source?: IssueSource; selection: string } | null>(null);
   useEffect(() => {
     const name = label.trim();
     if (!name || !chosen.length || !readable) {
+      setSettled(null);
       setLabeled(null);
       return;
     }
-    let stale = false;
-    const wait = setTimeout(() => {
-      Promise.all(chosen.map(async (repo) => (await notMoved(api.labelIssues(repo, name, issueSource))).map((issue) => ({ ...issue, repo })))).then(
-        (found) => {
-          if (stale) return;
-          setLabeled(found.flat());
-          setLabeledFor(selection);
-        },
-        () => {
-          if (stale) return;
-          setLabeled(null);
-          setLabeledFor(selection);
-        },
-      );
-    }, 300);
-    return () => {
-      stale = true;
-      clearTimeout(wait);
-    };
+    const wait = setTimeout(() => setSettled({ name, repos: chosen, source: issueSource, selection }), 300);
+    return () => clearTimeout(wait);
   }, [label, chosen, issueSource, readable, selection]);
+  // Each repo's issues with the label, read through the store: a new issue with it shows as it is labeled.
+  const labelReads = useDataEach(settled ? settled.repos.map((repo) => api.labelIssues(repo, settled.name, settled.source)) : []);
+  // Until every repo has answered, the form shows what the choice before it brought in.
+  const answered = useMemo(() => {
+    if (!settled || !labelReads.every((read) => read.data !== null || read.error !== null)) return null;
+    const found = labelReads.every((read) => read.data) ? labelReads.flatMap((read, i) => read.data!.map((issue) => ({ ...issue, repo: settled.repos[i] }))) : null;
+    return { found, selection: settled.selection };
+  }, [settled, labelReads]);
+  useEffect(() => {
+    if (!answered) return;
+    setLabeled(answered.found);
+    setLabeledFor(answered.selection);
+  }, [answered]);
   const viaLabel = useMemo(() => (labeled ?? []).filter((i) => !i.held_by).map((i) => i.ref), [labeled]);
 
   // The issue the goal names as its parent, where its tracker has parents: its description can be the spec.
@@ -636,8 +628,7 @@ export function NewGoal() {
       const sameProject = !project || mineFor[tracker]?.project === project;
       if (mine && (mine.planner.autonomy !== autonomy || (mine.planner.plan_review ?? false) !== reviews || (chosen.length > 0 && !sameRepos) || !sameProject)) {
         // Applied to the settings as they are now, so nothing else this form did not choose is put back.
-        void notMoved(api
-          .settings())
+        void fresh(api.settings())
           .then((now) => saver.send(api.saveSettings({ ...now, planner: { ...now.planner, autonomy, plan_review: reviews, auto_merge: mergesItself(autonomy), repos: chosen.length ? chosen : now.planner.repos, tracker_settings: { ...(now.planner.tracker_settings ?? {}), ...(sameProject ? {} : { [tracker]: { ...((now.planner.tracker_settings ?? {})[tracker] ?? {}), project } }) } } })))
           .then((s) => (saved.current = s), () => undefined);
       }

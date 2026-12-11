@@ -239,9 +239,9 @@ from colliding:
   No page, control or prompt works it out from a task's or a goal's fields: that
   is how the Overview came to say a plan waited while the list under it said
   nothing did. A new kind of need is a new action in `planner/actions.py`, with
-  its sentence (`said`) and its label (`ASKS`). After anything the operator does
-  that can change the list, call `reloadNeeds()`, so every page showing it
-  changes together. `tests/planner/test_needs.py` fails a page that reads the
+  its sentence (`said`) and its label (`ASKS`). A send that can change the list
+  names `needs` among the kinds it changes. The store reads the list again, and
+  every page showing it changes together. `tests/planner/test_needs.py` fails a page that reads the
   list by itself or a copy that decides anything.
 - Every list of tasks is drawn by `TaskList` (`console/src/features/tasks/TaskList.tsx`). A new column goes there, so it
   shows on every page. A page picks its optional columns and fills the select and actions slots; it keeps no table of
