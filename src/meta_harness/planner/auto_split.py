@@ -13,6 +13,10 @@ While Muxxy has a try left, the issue's Board card shows no Split or Run anyway 
 buttons come back with why. Muxxy and a person who presses a button as it splits both claim the split
 (store.claim_split, store.run_anyway): one wins, and Muxxy leaves an issue someone else answered without counting
 a try.
+
+An issue whose task failed larger than one run is split the same way, and its task is closed once the parts
+exist. Once Muxxy's tries for it are used, its card offers a person Split (`offers_split`), and the split routes
+take it (`splittable`).
 """
 
 import asyncio
@@ -22,11 +26,11 @@ from typing import Any
 
 from meta_harness.config.kinds import remedy_tries
 from meta_harness.planner import splits, store
-from meta_harness.planner.split_issue import SplitRefused, split_issue
+from meta_harness.planner.split_issue import SplitRefused, close_replaced, split_issue
 from meta_harness.planner.sweep import goal_tracker, still_as_read
 from meta_harness.run_service import routing
 from meta_harness.supervisor import failures, ledger
-from meta_harness.supervisor.too_large import too_large
+from meta_harness.supervisor.too_large import larger_than_a_run, too_large, tries_left
 from meta_harness.tasks.client import TaskApiError
 from meta_harness.trackers.base import TrackerError
 from meta_harness import db
@@ -109,6 +113,37 @@ def mark(goal: dict, issues: list[dict]) -> None:
         issue["muxxy_split"] = found.get(issue["ref"])
 
 
+def _unsplit(link: dict, task: dict | None) -> bool:
+    """Whether the issue is open, the goal's still, never split, and its task is this one."""
+    return (
+        task is not None
+        and link.get("task_id") == task["id"]
+        and link["state"] == "open"
+        and link.get("split_into") is None
+        and not link.get("dropped")
+    )
+
+
+def splittable(link: dict, task: dict | None, events: Any) -> bool:
+    """Whether a person may split the issue in place of its failed task: the issue is open and not split, and
+    its task stopped larger than one run with no pull request (too_large.larger_than_a_run). The split routes
+    take such an issue, and its card offers Split once Muxxy no longer splits it itself (`offers_split`)."""
+    return _unsplit(link, task) and larger_than_a_run(task or {}, events)
+
+
+def offers_split(links: list[dict], tasks: list[dict], events: Any) -> set[str]:
+    """The refs of the issues whose card offers a person Split for a failed task (`splittable`): those Muxxy
+    does not split itself, its tries used or its split once undone. While Muxxy has a try left, it splits the
+    issue after the goal's next sweep (`run`)."""
+    by_id = {task["id"]: task for task in tasks}
+    return {
+        link["ref"]
+        for link in links
+        if splittable(link, by_id.get(link.get("task_id") or ""), events)
+        and (link.get("split_undone") is not None or not tries_left(link["ref"]))
+    }
+
+
 def _too_large_for_a_run(goal_id: str, tasks: Any, events: Any) -> list[tuple[dict, str]]:
     """Each open issue of the goal whose failed task is too large for one run (supervisor.too_large),
     and that no one has split. With the task's id."""
@@ -119,11 +154,9 @@ def _too_large_for_a_run(goal_id: str, tasks: Any, events: Any) -> list[tuple[di
         link = links.get(task["id"])
         if (
             link
-            and link["state"] == "open"
-            and link.get("split_into") is None
+            and _unsplit(link, task)
             # A person undid its split: it runs as one, and Muxxy does not split it again by itself.
             and link.get("split_undone") is None
-            and not link.get("dropped")
             and too_large(task, events, link["ref"])
         ):
             found.append((link, task["id"]))
@@ -196,19 +229,8 @@ async def run(goal: dict, tracker: Any, events: Any, tasks: Any = None) -> list[
             await _failed(events, goal, link, record, tried, most, err)
             continue
         names = ", ".join(splits.short(r) for r in created)
-        if failed_task and created:
-            reason = f"its issue was split into {names}, which run in its place"
-            try:
-                await asyncio.to_thread(tasks.set_status, failed_task, "closed", reason)
-            except TaskApiError as err:
-                log.warning(
-                    "goal %s: split %s, and could not close its task %s: %s",
-                    goal["id"],
-                    link["ref"],
-                    failed_task,
-                    err,
-                    extra={"problem": "outside"},
-                )
+        if failed_task:
+            await close_replaced(tasks, goal["id"], link["ref"], failed_task, created)
         await _record(
             events,
             {

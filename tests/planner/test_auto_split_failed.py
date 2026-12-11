@@ -5,6 +5,7 @@ import asyncio
 import pytest
 
 from meta_harness.planner import auto_split
+from meta_harness.supervisor import too_large
 
 LINK = {"ref": "jira:ABC-1", "state": "open", "task_id": "t-1", "split_into": None, "dropped": False}
 FAILED = {
@@ -93,3 +94,25 @@ def test_a_task_a_stronger_model_may_still_fix_or_with_a_pull_request_or_another
 
     assert asyncio.run(auto_split.run({"id": "g-1", "status": "active"}, None, Events(tier), Tasks(task))) == []
     assert split == []
+
+
+@pytest.mark.parametrize(
+    ("tried", "link", "task", "splittable", "offered"),
+    [
+        (1, LINK, FAILED, True, True),
+        (0, LINK, FAILED, True, False),
+        (0, {**LINK, "split_undone": ["jira:ABC-2"]}, FAILED, True, True),
+        (1, LINK, {**FAILED, "pr_url": "https://github.com/o/r/pull/9"}, False, False),
+        (1, {**LINK, "split_into": ["jira:ABC-2"]}, FAILED, False, False),
+        (1, {**LINK, "state": "closed"}, FAILED, False, False),
+    ],
+)
+def test_a_person_may_split_an_outgrown_task_and_is_offered_split_once_muxxy_no_longer_splits_it(
+    monkeypatch, tried, link, task, splittable, offered
+):
+    monkeypatch.setattr(too_large.ledger, "tries_for_issue", lambda ref, remedy: tried)
+    monkeypatch.setattr(too_large, "remedy_tries", lambda policy, remedy: 1)
+    monkeypatch.setattr(too_large.routing, "task_policy", lambda: {})
+
+    assert auto_split.splittable(link, task, Events("complex")) is splittable
+    assert auto_split.offers_split([link], [task], Events("complex")) == ({"jira:ABC-1"} if offered else set())

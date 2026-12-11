@@ -91,6 +91,9 @@ LIFT_BUTTONS = {
     "open_issue": ("open_issue",),
     "": (),
 }
+# What an issue's card offers when its failed task stopped larger than one run and Muxxy no longer splits it itself
+# (auto_split.offers_split): a person's Split, whose parts run in the task's place.
+OUTGROWN_BUTTONS = ("split",)
 # The holds Muxxy lifts itself at Assertive and YOLO (aside.runs_anyway): an issue with gaps runs as it is, so its
 # hold is not the person's there and is offered as no need. A large one is split first, and auto_split.py offers
 # its Split and Run anyway again when that split is late, so its hold stays here.
@@ -139,16 +142,19 @@ def set_aside_button(row: dict) -> str:
     return run_label(row.get("held_kind"))
 
 
-def held_view(link: dict) -> dict:
+def held_view(link: dict, outgrown: bool = False) -> dict:
     """What an issue's card draws for its hold: its kind (failures.HOLDS), what lifts it (LIFTS) with the buttons
-    that does (LIFT_BUTTONS), and the hold in one served sentence, the recorded reason whole under `raw`."""
+    that does (LIFT_BUTTONS), and the hold in one served sentence, the recorded reason whole under `raw`. outgrown:
+    its failed task stopped larger than one run and Muxxy no longer splits it (auto_split.offers_split), so with
+    no hold of its own the card offers Split (OUTGROWN_BUTTONS)."""
     held = bool(link.get("held_reason"))
     kind = failures.hold_of(link) if held else ""
     lift = lifted_by(link)
+    buttons = LIFT_BUTTONS.get(lift, ()) if lift else (OUTGROWN_BUTTONS if outgrown else ())
     return {
         "held_kind": kind or None,
         "lifted_by": lift or None,
-        "held_buttons": list(LIFT_BUTTONS.get(lift, ())),
+        "held_buttons": list(buttons),
         # What its run_anyway button says (RUN_LABELS).
         "run_label": run_label(kind) if held else None,
         "held_said": plain_words.held_served(link.get("held_reason"), kind) if held else None,

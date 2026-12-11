@@ -6,6 +6,9 @@
     POST /v1/goals/{id}/issues/fix-draft, /fix-accept: draft and write what a marked issue lacks (fix_issue.py)
     POST /v1/goals/{id}/issues/undo-split   {ref}: take back a split issue's parts and run it as one (undo_split.py)
 
+The two split routes also take an open issue whose failed task stopped larger than one run with no pull request
+(auto_split.splittable), whatever Muxxy's own split tries: its task closes once its parts exist.
+
 A split creates each issue in the held issue's repo with the goal's label, so
 the goal's next sweep takes them in; a goal with no label holds them by ref
 instead. Each one is a complete issue (planner/splits.py): its body has
@@ -34,9 +37,9 @@ from pydantic import BaseModel, Field
 
 from meta_harness import passes
 from meta_harness import db
-from meta_harness.planner import fix_issue, sizing, splits, store, undo_split
+from meta_harness.planner import auto_split, fix_issue, sizing, splits, store, undo_split
 from meta_harness.supervisor import failures
-from meta_harness.planner.split_issue import split_issue
+from meta_harness.planner.split_issue import close_replaced, split_issue
 from meta_harness.planner.sweep import goal_tracker
 
 MAX_SPLIT_ISSUES = 20
@@ -72,8 +75,8 @@ def register(
         fix_issue.register(app, operator, load, events, tracker, tasks, sizer, swept)
         undo_split.register(app, operator, load, events, tracker, tasks, swept)
 
-    def held(goal_id: str, ref: str) -> tuple[dict, dict]:
-        """The open goal and its held link for ref. 404 when the goal does not hold it, 409 when it is not held."""
+    def open_link(goal_id: str, ref: str) -> tuple[dict, dict]:
+        """The open goal and its open link for ref. 404 when the goal does not hold it, 409 when it is closed."""
         goal = load(goal_id)
         if goal["status"] in ("met", "canceled"):
             raise errors.NotNow(f"the goal is {goal['status']}: reopen it first")
@@ -86,6 +89,10 @@ def register(
             raise errors.NotNow(
                 f"{ref} is {link['state']}, and only an open issue becomes a task. Reopen it in its tracker first"
             )
+        return goal, link
+
+    def held_only(ref: str, link: dict) -> None:
+        """409 unless the issue waits for a person's decision: held, with no task, and not waiting for a plan."""
         if not link["held_reason"] or link["task_id"]:
             raise errors.NotNow(
                 f"{ref} is not waiting for your decision: it has a task already, or nothing keeps it from starting. Reload the page"
@@ -93,6 +100,11 @@ def register(
         if failures.hold_of(link) == "after_plan":
             # No plan, no start: the plan decides on it first, and splitting it would run its parts unplanned.
             raise errors.NotNow(f"{ref} joined after the plan was approved. Press Plan again to take it into the plan")
+
+    def held(goal_id: str, ref: str) -> tuple[dict, dict]:
+        """The open goal and its held link for ref. 404 when the goal does not hold it, 409 when it is not held."""
+        goal, link = open_link(goal_id, ref)
+        held_only(ref, link)
         return goal, link
 
     async def still_open(ref: str) -> None:
@@ -116,6 +128,28 @@ def register(
         goal, link = await asyncio.to_thread(held, goal_id, ref)
         await still_open(ref)
         return goal, link
+
+    def outgrown(goal_id: str, ref: str) -> tuple[dict, dict, str | None]:
+        """For a split: the goal and its link for ref when the issue is held, or when its failed task stopped larger
+        than one run with no pull request (auto_split.splittable), with that task's id. 409 for any other issue."""
+        goal, link = open_link(goal_id, ref)
+        if not link["task_id"] or tasks is None:
+            held_only(ref, link)
+            return goal, link, None
+        with inbound.reading(link["task_id"], "Try Split again"):
+            task = tasks.get(link["task_id"])
+        if not auto_split.splittable(link, task, events):
+            raise errors.NotNow(
+                f"{ref} already has a task. Split takes an issue only when its task ran out of turns or time "
+                "without a pull request. Open the task to retry or cancel it"
+            )
+        return goal, link, link["task_id"]
+
+    async def to_split(goal_id: str, ref: str) -> tuple[dict, dict, str | None]:
+        """outgrown(), then still_open(): the issue may be split, and the tracker still has it open."""
+        goal, link, failed_task = await asyncio.to_thread(outgrown, goal_id, ref)
+        await still_open(ref)
+        return goal, link, failed_task
 
     def sweep_if_active(goal: dict) -> None:
         if goal["status"] == "active":
@@ -142,9 +176,13 @@ def register(
 
     @app.post("/v1/goals/{goal_id}/issues/split", status_code=201)
     async def split(goal_id: str, body: SplitIn, who: str = Depends(operator)) -> dict:
-        """Create the smaller issues a held one splits into, each a complete issue with the goal's label."""
-        goal, link = await held_open(goal_id, body.ref)
-        created = await split_issue(goal, link, [(i.title, i.body) for i in body.issues], tracker, events, who)
+        """Create the smaller issues a held one splits into, each a complete issue with the goal's label. An issue
+        whose failed task outgrew one run is split the same way, and its task closes once the parts exist."""
+        goal, link, failed_task = await to_split(goal_id, body.ref)
+        parts = [(i.title, i.body) for i in body.issues]
+        created = await split_issue(goal, link, parts, tracker, events, who, failed_task)
+        if failed_task:
+            await close_replaced(tasks, goal_id, body.ref, failed_task, created)
         sweep_if_active(goal)
         return {"goal_id": goal_id, "ref": body.ref, "created": created}
 
@@ -152,7 +190,7 @@ def register(
     async def split_drafts(goal_id: str, body: HeldIn, who: str = Depends(operator)) -> dict:
         """The parts of a held issue as a model drafts them, each a complete issue to edit before splitting.
         502 when the issue cannot be read or the model cannot draft them, saying what to do."""
-        goal, link = await held_open(goal_id, body.ref)
+        goal, link, _ = await to_split(goal_id, body.ref)
         with inbound.reading(body.ref, "Try Split again"):
             issue = await goal_tracker(tracker, goal).read(body.ref)
             titles = list(((link.get("sizing") or {}).get("split")) or [])
