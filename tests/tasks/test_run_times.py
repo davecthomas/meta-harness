@@ -85,3 +85,27 @@ def test_an_event_service_that_does_not_answer_leaves_the_times_unknown() -> Non
 
     unknown = {"run_seconds": None, "running_since": None}
     assert run_times.for_tasks(NoAnswer(), ["a", "b"]) == {"a": unknown, "b": unknown}
+
+
+class Paged:
+    """An event service that answers at most `limit` events after from_position, as the real one does."""
+
+    def __init__(self, events: list[dict]) -> None:
+        self.events = events
+
+    def read(self, from_position=0, limit=500, before_position=None, **filters):
+        return {"events": [e for e in self.events if e["position"] > from_position][:limit]}
+
+
+def test_a_page_whose_tasks_have_more_than_5000_events_still_gives_the_newest_runs_start() -> None:
+    """The newest events hold the run going now: a read that stops at one page of the oldest drops it."""
+    recorded: list[dict] = []
+    for n in range(2600):
+        at = f"2025-01-01T{n // 60 % 24:02d}:{n % 60:02d}:00+00:00"
+        recorded += [
+            _event(2 * n + 1, "run_prompt", "a", f"r{n}", at),
+            _event(2 * n + 2, "attempt_finished", "a", f"r{n}", at),
+        ]
+    recorded.append(_event(5201, "run_prompt", "a", "r-now", "2025-01-02T09:00:00+00:00"))
+
+    assert run_times.for_tasks(Paged(recorded), ["a"])["a"]["running_since"] == "2025-01-02T09:00:00+00:00"

@@ -3,6 +3,7 @@
 """Start after: a goal saved to wait for other goals starts by itself once they end, takes the issues they
 held, and may be started at once. The API runs against Postgres with fakes for the tracker and the Task API."""
 
+import dataclasses
 import uuid
 
 import pytest
@@ -48,6 +49,17 @@ def _release(client) -> None:
 def _holder(ref: str) -> str | None:
     with db.session(autocommit=True) as conn:
         return store.holders(conn, [ref]).get(ref)
+
+
+def _moves(events, goal: dict) -> int:
+    """How many goal_changed events the goal has: a move between paused and planning records one."""
+    return sum(1 for kind, payload in events.events if kind == "goal_changed" and payload.get("goal_id") == goal["id"])
+
+
+def _starts(client, goal: dict) -> list[dict]:
+    """The Start now needs of a waiting goal."""
+    found = client.get("/v1/needs", headers=OPERATOR).json()["needs"]
+    return [n for n in found if n["action"] == "resume" and n["goal_id"] == goal["id"]]
 
 
 def test_a_goal_saved_with_start_after_waits_then_starts_and_plans_when_the_goal_it_waits_for_is_met(planned):  # noqa: F811
@@ -142,15 +154,11 @@ def test_an_awaited_goal_that_stopped_raises_the_need_and_start_now_starts_the_w
     first, _ = _labeled(client, github, ["Crash on save"])
     second, _ = _labeled(client, github, ["Slow export"], start_after=[first["id"]])
 
-    def starts() -> list[dict]:
-        found = client.get("/v1/needs", headers=OPERATOR).json()["needs"]
-        return [n for n in found if n["action"] == "resume" and n["goal_id"] == second["id"]]
-
-    assert not starts()
+    assert not _starts(client, second)
 
     assert client.post(f"/v1/goals/{first['id']}/pause", headers=OPERATOR).status_code == 200
 
-    [need] = starts()
+    [need] = _starts(client, second)
     assert need["asks"] == "Start now"
     assert need["what"] == f"{second['statement']} waits for {first['statement']}, which is paused."
     assert client.post(f"/v1/goals/{need['goal_id']}/resume", headers=OPERATOR).status_code == 200
@@ -185,3 +193,96 @@ def test_the_api_refuses_a_wait_it_cannot_keep(planned):  # noqa: F811
     assert _post(client, start_after=["g-000000000000"], **label).status_code == 422
     assert _post(client, start_after=[live["id"]], start=False, **label).status_code == 422
     assert _post(client, start_after=[live["id"]], **label).status_code == 201
+
+
+@pytest.mark.parametrize(("status", "said"), [("stalled", "stalled"), ("budget_exhausted", "out of budget")])
+def test_an_awaited_goal_stalled_or_out_of_budget_raises_the_start_now_need_as_a_paused_one_does(
+    planned,  # noqa: F811
+    status: str,
+    said: str,
+):
+    client, _, github, _, _ = planned
+    first, _ = _labeled(client, github, ["Crash on save"])
+    second, _ = _labeled(client, github, ["Slow export"], start_after=[first["id"]])
+    assert not _starts(client, second)
+
+    # Only a goal under way stalls or runs out of budget, so it gets there with an approved plan.
+    with db.session(autocommit=True) as conn:
+        conn.execute(
+            "UPDATE planner.goal SET status = %s, plan_approved_at = now() WHERE id = %s", (status, first["id"])
+        )
+
+    [need] = _starts(client, second)
+    assert need["asks"] == "Start now"
+    assert need["what"] == f"{second['statement']} waits for {first['statement']}, which is {said}."
+
+
+def test_a_waiting_goal_whose_issue_a_third_goal_holds_stays_put_until_that_goal_lets_it_go(planned):  # noqa: F811
+    client, events, github, tasks, _ = planned
+    first, ref = _held(client, github)
+    second = _post(client, refs=[ref], start_after=[first["id"]]).json()
+    client.post(f"/v1/goals/{first['id']}/cancel", headers=OPERATOR)
+    # The awaited goal has ended, and before the release pass runs, a third goal takes the issue.
+    third = _post(client, refs=[ref]).json()
+    assert _holder(ref) == third["id"]
+    before = _moves(events, second)
+
+    _release(client)
+    _release(client)
+
+    assert _moves(events, second) == before, "the waiting goal never moves while it has nothing to plan"
+    kept = _read(client, second)
+    assert kept["status"] == "paused" and kept["start_after"] == [first["id"]]
+    assert kept["start_after_pending"] == [ref] and not _plans(tasks, second)
+    # Its read names the goal that holds the issue, beside the goal it waited for.
+    assert [(w["id"], w["holds"]) for w in kept["waits_for"]] == [(first["id"], []), (third["id"], [ref])]
+
+    client.post(f"/v1/goals/{third['id']}/cancel", headers=OPERATOR)
+    _release(client)
+
+    started = _read(client, second)
+    assert started["status"] == "planning" and started["start_after"] == [] and started["start_after_refs"] == []
+    assert [link["ref"] for link in started["issues"]] == [ref]
+    assert _holder(ref) == second["id"] and _plans(tasks, second)
+
+
+def test_a_waiting_goal_whose_label_has_no_issue_when_its_wait_ends_stays_paused_and_is_not_started_again(
+    planned,  # noqa: F811
+):
+    client, events, github, tasks, _ = planned
+    first, _ = _labeled(client, github, ["Crash on save"])
+    second, _ = _labeled(client, github, [], start_after=[first["id"]])
+    client.post(f"/v1/goals/{first['id']}/cancel", headers=OPERATOR)
+
+    _release(client)
+
+    # Its start found nothing to plan: the wait has ended, and the goal stays paused as any goal started with
+    # nothing to plan does.
+    ended = _read(client, second)
+    assert ended["status"] == "paused" and ended["start_after"] == [] and not _plans(tasks, second)
+    before = _moves(events, second)
+    _release(client)
+    _release(client)
+    assert _moves(events, second) == before
+
+
+def test_a_start_that_finds_its_held_issue_closed_does_not_put_back_a_wait_that_is_due_again(planned):  # noqa: F811
+    client, events, github, tasks, _ = planned
+    awaited, pending = _held(client, github)
+    picked = github.add(REPO, _number(), body="Do it.\n\n## Acceptance checks\n- make test", title="Picked")
+    second = _post(client, refs=[picked, pending], start_after=[awaited["id"]]).json()
+    assert _holder(picked) == second["id"] and _read(client, second)["start_after_pending"] == [pending]
+    client.post(f"/v1/goals/{awaited['id']}/cancel", headers=OPERATOR)
+    third = _post(client, refs=[pending]).json()
+    # The issue it holds closed on the tracker while it waited; its record still says open.
+    github.issues[picked] = dataclasses.replace(github.issues[picked], state="closed")
+
+    _release(client)
+
+    ended = _read(client, second)
+    assert ended["status"] == "paused" and ended["start_after"] == [] and not _plans(tasks, second)
+    assert _holder(pending) == third["id"]
+    before = _moves(events, second)
+    _release(client)
+    _release(client)
+    assert _moves(events, second) == before

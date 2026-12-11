@@ -88,10 +88,6 @@ def test_a_suggested_step_gets_the_goals_own_needs_of_its_kind_or_the_way_to_the
     assert kinds("open_plan", {**goal, "status": "planning"}, []) == [("open_goal", "plan")]
     assert kinds("next_steps", {**goal, "status": "met"}, []) == [("open_goal", "next_steps")]
     assert kinds("next_steps") == [("open_goal", "goal")], "a running goal has not left anything for later yet"
-    # A watching goal's month budget is raised from the need that also offers to stop watching.
-    watching = {**goal, "status": "budget_exhausted", "watch": {"repos": [], "stopped_at": None}}
-    monthly = [{"action": actions.WATCH_BUDGET, "ref": "", "task_id": ""}]
-    assert kinds("raise_budget", watching, monthly) == [(actions.WATCH_BUDGET, "")]
 
 
 def test_each_action_says_what_its_button_is_for_from_the_records():
@@ -206,10 +202,24 @@ def test_yolo_spend_stop_keeps_approve_for_a_ready_plan_and_stops_runs():
     assert stopped["buttons"][0]["action"] == "replan"
     assert stopped["yolo_stop"] == reason
 
+    # Open serious findings: YOLO takes no step (Plan again is first and bounded), and the owner keeps Approve
+    # with N open, as they have at every other autonomy.
     review = {"findings": [{"status": "open", "severity": "blocking", "says": "a problem"}], "counts": {"found": 1}}
-    blocked = actions.plan_decision(goal, plan, review=review, yolo_stop=reason)
-    assert blocked["state"] == "waiting"
-    assert blocked["buttons"][0]["action"] == "replan"
+    blocked = actions.plan_decision(goal, plan, review=review, yolo_stop=reason, planning_usd="2.00")
+    assert _core(blocked) == {
+        "state": "waiting",
+        "says": reason,
+        "buttons": [
+            {"action": "replan", "label": "Plan again (up to $2)"},
+            {"action": "approve_plan", "label": "Approve with 1 open"},
+        ],
+        "yolo_stop": reason,
+    }
+    two = {**review, "findings": [*review["findings"], {"status": "open", "severity": "blocking", "says": "another"}]}
+    assert actions.plan_decision(goal, plan, review=two, yolo_stop=reason)["buttons"][1] == {
+        "action": "approve_plan",
+        "label": "Approve with 2 open",
+    }
 
 
 def test_a_plan_being_approved_says_its_progress_and_offers_no_button():

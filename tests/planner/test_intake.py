@@ -26,7 +26,7 @@ from meta_harness.planner import (
 )
 from meta_harness.planner.service import create_app
 
-from .test_label_watch import OTHER, Tasks, Tracker, _goal, _link, _turn
+from .test_label_watch import OTHER, Tasks, Tracker, _goal, _link, _owner_can_push_to, _places, _turn
 from .test_planner import OPERATOR, REPO, Events, _label, _no_title, _number, migrated, registry  # noqa: F401
 from .test_planner import look_ended, looks
 
@@ -374,6 +374,54 @@ def test_two_issues_that_join_during_an_open_intake_go_into_one_later_intake(cli
     assert len(later) == 1 and _goal(goal["id"])["plan_task_id"] == later[0]["id"]
     assert _plan_issues(goal) == [second, third]
     assert first in _work_tasks(tasks, goal) and not {second, third} & _work_tasks(tasks, goal)
+
+
+def test_an_issue_held_for_its_repo_stays_held_through_a_close_and_a_reopen_and_no_intake_plans_it(
+    client, parts, monkeypatch
+):
+    """Jira's tracker gives every issue of a goal with one repo that repo (jira.repo_for), which the issue never
+    named. The watch's hold stays through a sweep, a close and a reopen, and no intake plans the issue there."""
+    _, tracker, tasks = parts
+    _owner_can_push_to(monkeypatch, REPO)
+    _places(monkeypatch, None)
+    tracker.goal_repos = (REPO,)
+    label = _label()
+    goal = _made(client, label)
+    ref = tracker.jira(f"WATCH-{_number()}", label, body=CHECKS)
+    _turn(client.app)
+    assert _link(ref)["held_kind"] == "no_repo" and _planning(tasks, goal) == []
+
+    tracker.issues[ref].state = "closed"
+    _sweep(client, goal)
+    assert _link(ref)["state"] == "closed"
+    tracker.issues[ref].state = "open"
+    _turn(client.app)
+    _sweep(client, goal)
+
+    link = _link(ref)
+    assert (link["state"], link["held_kind"], link["planned_at"]) == ("open", "no_repo", None), link
+    assert _planning(tasks, goal) == [] and _work_tasks(tasks, goal) == set()
+
+
+def test_an_intake_leaves_out_an_issue_held_for_its_repo(client, parts, monkeypatch):
+    """An issue held for its repo has the goal's first repo as a stand-in on its link. An intake that another
+    issue starts does not plan it there: it waits for its text to name its repo."""
+    _, tracker, tasks = parts
+    _owner_can_push_to(monkeypatch, REPO, OTHER)
+    _places(monkeypatch, None)
+    label = _label()
+    goal = _made(client, label, repos=(REPO, OTHER))
+    held = tracker.jira(f"WATCH-{_number()}", label, body=CHECKS)
+    _turn(client.app)
+    assert _link(held)["held_kind"] == "no_repo" and _planning(tasks, goal) == []
+
+    other = _joins(client, tracker, label, OTHER)
+
+    [run] = _planning(tasks, goal)
+    assert _plan_issues(goal) == [other] and run["repo"] == OTHER
+    assert _link(held)["held_kind"] == "no_repo"
+    with db.session(autocommit=True) as conn:
+        assert intake.refs(conn, _goal(goal["id"]), intake.most()) == [other]
 
 
 def test_an_intake_run_is_given_only_the_new_issues_and_their_repos(client, parts):

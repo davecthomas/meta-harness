@@ -11,9 +11,9 @@ now. A goal is looked at by one look at a time. A look:
 1. reads the open issues with the goal's label (`Tracker.list_labeled`), unless the goal is paused;
 2. routes each by its link: no link, or a link to a goal that has ended, joins this goal; a link to another
    open goal stays there; this goal's dropped link stays out and never goes through `store.add_refs`, which
-   would clear a plan's decision; this goal's closed link goes back to open, to be planned again; this
-   goal's open link that is held for its repo (`no_repo`) is placed again when the issue now names a repo, or
-   when the planner picked a repo for it that was never used;
+   would clear a plan's decision; this goal's closed link goes back to open, to be planned again, and one held
+   for its repo stays held (store.reopen_link); this goal's open link that is held for its repo (`no_repo`) is
+   placed again when the issue now names a repo, or when the planner picked a repo for it that was never used;
 3. gives it a repo: an issue of GitHub or Muxxy's own tracker is in its own repo; any other names it (a
    `Repo:` line or a `repo:<name>` label) among the repos its owner can push to, or goes to
    `repo_pick.place`, whose one repo and reason are kept on the link; with no pick, or a repo the owner cannot
@@ -43,8 +43,6 @@ from meta_harness.trackers.base import TrackerError
 log = logging.getLogger("meta_harness.planner")
 
 JOIN, REOPEN, PLACE, LEAVE = "join", "reopen", "place", "leave"
-# What holds an issue that has no repo to work in (failures.HOLDS).
-NO_REPO = "no_repo"
 # The name of the pass that looks at one goal behind a request (passes.once).
 ONE_GOAL = "label watch of one goal"
 # The trackers whose issues are in a code repo already: the issue's `repo` is where its work is done.
@@ -200,7 +198,7 @@ def _placed_again(link: dict[str, Any], issue: Issue) -> bool:
     the issue now names a repo, or the planner picked a repo for it that was never used, as the sweep once held
     every picked issue of a goal with two repos. One with neither waits for its text to name a repo, so no
     model is asked about it turn after turn."""
-    waits = link["state"] == "open" and not link["task_id"] and link.get("held_kind") == NO_REPO
+    waits = link["state"] == "open" and not link["task_id"] and link.get("held_kind") == store.NO_REPO
     return waits and bool(link.get("repo_reason") or named_repo(issue))
 
 
@@ -217,7 +215,7 @@ def _add(goal_id: str, ref: str, repo: str, placed: Placed) -> bool:
         if placed.reason:
             store.set_link_repo_reason(conn, ref, placed.reason)
         if placed.held:
-            store.set_link_held(conn, ref, placed.held, NO_REPO)
+            store.set_link_held(conn, ref, placed.held, store.NO_REPO)
         return True
 
 
@@ -228,7 +226,7 @@ def _place_again(goal_id: str, ref: str, repo: str, placed: Placed) -> bool:
     with db.session(autocommit=True) as conn:
         if placed.held:
             store.set_link_repo_reason(conn, ref, None)
-            store.set_link_held(conn, ref, placed.held, NO_REPO)
+            store.set_link_held(conn, ref, placed.held, store.NO_REPO)
             return False
         return store.place_link(conn, goal_id, ref, repo, placed.reason)
 
