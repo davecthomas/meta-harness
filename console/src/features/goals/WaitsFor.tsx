@@ -2,7 +2,7 @@
 
 import { List, Stack, Text } from "@mantine/core";
 import type { Goal } from "../../api";
-import { startsWhen } from "./startAfter";
+import { startsWhen } from "./goalsToWaitFor";
 
 const ENDED: Record<string, string> = { met: "met", canceled: "canceled" };
 

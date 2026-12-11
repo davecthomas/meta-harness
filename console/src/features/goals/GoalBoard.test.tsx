@@ -88,6 +88,17 @@ test("a stopped task with nothing asked is in Stopped, which shows only when it 
   expect(within(screen.getByTestId("column-attention")).queryAllByTestId("issue-card")).toHaveLength(0);
 });
 
+test("a set-aside issue is in Stopped with why and its button", () => {
+  const aside = issue(9, {
+    task_status: "review_unresolved", column: "stopped", set_aside: "its review found problems",
+    set_aside_retry: true, set_aside_button: "Run again", title: "Set aside one",
+  });
+  renderIn(<GoalBoard issues={[aside]} tasks={{}} spend={{}} setAsideGoalId="g-1" />);
+  const stopped = screen.getByTestId("column-stopped");
+  expect(within(stopped).getByText("Its review found problems.")).toBeTruthy();
+  expect(within(stopped).getByRole("button", { name: "Run again: Set aside one" })).toBeTruthy();
+});
+
 test("the dependency depth counts the longest chain to an issue, and a cycle does not loop", () => {
   const chain = [issue(1), issue(2, { depends_on: ["github:o/r#1"] }), issue(3, { depends_on: ["github:o/r#2", "github:o/r#1"] })];
   expect([...layout(chain).depth.values()]).toEqual([0, 1, 2]);

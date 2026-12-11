@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { MultiSelect, TextInput } from "@mantine/core";
 import { api, goalTitle, type Goal } from "../../api";
 import { errorOpen } from "../../components/ReadFailed";
-import { OPEN_STATUSES, PAGE, offeredFirst } from "./startAfter";
+import { OPEN_STATUSES, PAGE, offeredFirst } from "./goalsToWaitFor";
 import { notMoved } from "../../client";
 
 // Every goal that has not ended, read page by page until the total is reached, so an older open goal shows.

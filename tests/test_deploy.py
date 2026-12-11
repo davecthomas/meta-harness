@@ -694,15 +694,15 @@ def test_the_deploy_trusts_the_pull_requests_checks_only_for_the_same_tree_and_e
     assert "if: steps.tested.outputs.already != 'true'" in wait
 
 
-def test_a_deploy_a_newer_merge_replaced_stops_before_it_changes_anything():
-    """A goal that merged fourteen tasks in a row queued a deploy for each, one after another."""
+def test_a_waiting_deploy_ships_its_own_commit_when_main_moves_on():
+    """Each deploy once canceled itself when main had a newer commit. With merges landing faster than main's checks
+    finished, every deploy stopped, and twelve in a row shipped nothing. Now the running deploy waits for its own
+    checks and ships, and the concurrency group keeps the newest merge waiting behind it."""
     deploy = (WORKFLOWS / "deploy.yml").read_text()
+    assert "gh run cancel" not in deploy and "actions: write" not in deploy
     wait = deploy.split("- name: wait for main's checks to pass at this commit")[1].split("- name:")[0]
-    assert 'gh run cancel "${{ github.run_id }}"' in wait and "actions: write" in deploy
-    assert '"${{ github.event_name }}" = "push"' in wait, "a deploy run by hand is never stopped this way"
-    # It stops while it waits, before the step that first changes the deployment.
-    assert deploy.index("gh run cancel") < deploy.index("- name: apply the platform stack when it changed")
-    assert "cancel-in-progress: false" in deploy, "a deploy that has started changing things always finishes"
+    assert "commits/main" not in wait, "the wait reads only its own commit's checks"
+    assert "group: deploy\n  cancel-in-progress: false" in deploy, "a running deploy is never canceled"
 
 
 def test_every_platform_default_passes_its_own_validation():
