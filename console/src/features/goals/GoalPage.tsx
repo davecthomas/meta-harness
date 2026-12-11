@@ -53,6 +53,9 @@ const MOVE_BUTTONS: Partial<Record<GoalMove, { label: string; doing: string; act
 // The tab each ?do= link opens: the one that holds what it asks for.
 const TAB_BY_DO: Record<string, string> = { approve: "plan", replan: "plan", budget: "settings", issues: "work" };
 
+// What a link can ask for on arrival. Each one's tab is shown while it is in the address, over ?tab=.
+const ARRIVAL_PARAMS = ["do", NEED_PARAM];
+
 // One of the header's action buttons. run: what its menu item does on a phone; own: it has a dialog of its own, so
 // the menu item presses the button itself.
 type HeaderButton = { key: string; label: string; icon: ReactNode; node: ReactNode; run?: () => void; own?: boolean };
@@ -123,11 +126,18 @@ export function GoalPage() {
   const shown = useRef<string | null>(null);
   // Where the page was scrolled in each tab, put back when the tab is shown again.
   const scrolls = useRef<Record<string, number>>({});
+  // Every tab change starts here. It also drops what a link asked for on arrival (?do=, ?need=), whose tab would
+  // otherwise beat the one picked: a tab the person picks shows at once, and what the link asked is not done.
   const goTab = useCallback((id: string, replace = false) => {
     if (shown.current === id) return;
     if (shown.current) scrolls.current[shown.current] = window.scrollY;
     shown.current = id;
-    setSearchRef.current((now) => { const next = new URLSearchParams(now); next.set("tab", id); return next; }, { replace });
+    setSearchRef.current((now) => {
+      const next = new URLSearchParams(now);
+      for (const arrival of ARRIVAL_PARAMS) next.delete(arrival);
+      next.set("tab", id);
+      return next;
+    }, { replace });
   }, []);
   useLayoutEffect(() => {
     if (picked === null) return;
@@ -157,7 +167,8 @@ export function GoalPage() {
   }, [goTab]);
   // A link from another page can ask for something on arrival, ?do=: the plan's approval, its Plan again,
   // the budget, the issues (needActions.tsx). The tab that holds it opens, the action is done once the goal is
-  // shown, and then ?do= is taken off the address, so a reload does not do it again. Other values stay.
+  // shown, and then ?do= is taken off the address, so a reload does not do it again. Other values stay. A tab the
+  // person picks first takes ?do= off too (goTab), and the action is not done.
   const arrived = goal?.id === goalId;
   const planning = goal ? planningOf(goal) : false;
   // How many of the goal's needs are in each tab, for its mark; and a need's button opens its tab at it.

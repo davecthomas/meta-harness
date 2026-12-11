@@ -202,10 +202,24 @@ def test_yolo_spend_stop_keeps_approve_for_a_ready_plan_and_stops_runs():
     assert stopped["buttons"][0]["action"] == "replan"
     assert stopped["yolo_stop"] == reason
 
+    # Open serious findings: YOLO takes no step (Plan again is first and bounded), and the owner keeps Approve
+    # with N open, as they have at every other autonomy.
     review = {"findings": [{"status": "open", "severity": "blocking", "says": "a problem"}], "counts": {"found": 1}}
-    blocked = actions.plan_decision(goal, plan, review=review, yolo_stop=reason)
-    assert blocked["state"] == "waiting"
-    assert blocked["buttons"][0]["action"] == "replan"
+    blocked = actions.plan_decision(goal, plan, review=review, yolo_stop=reason, planning_usd="2.00")
+    assert _core(blocked) == {
+        "state": "waiting",
+        "says": reason,
+        "buttons": [
+            {"action": "replan", "label": "Plan again (up to $2)"},
+            {"action": "approve_plan", "label": "Approve with 1 open"},
+        ],
+        "yolo_stop": reason,
+    }
+    two = {**review, "findings": [*review["findings"], {"status": "open", "severity": "blocking", "says": "another"}]}
+    assert actions.plan_decision(goal, plan, review=two, yolo_stop=reason)["buttons"][1] == {
+        "action": "approve_plan",
+        "label": "Approve with 2 open",
+    }
 
 
 def test_a_plan_being_approved_says_its_progress_and_offers_no_button():

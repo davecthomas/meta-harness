@@ -772,6 +772,59 @@ test("a ?do= link for a plan approval opens Plan and keeps other values", async 
   window.removeEventListener("mh:approve-plan", hear);
 });
 
+test("a tab the person picks shows while ?do=approve still waits for a plan that has not loaded", async () => {
+  // 2026-12-01: the goal's page stayed on Plan, whatever tab was clicked, until the address was edited by hand.
+  const heard: string[] = [];
+  const hear = () => heard.push("approve");
+  window.addEventListener("mh:approve-plan", hear);
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    // The plan is not read yet: the planner is still drafting it, or its read is slow.
+    if (url.startsWith("/v1/goals/g-1/plan")) return new Promise<Response>(() => undefined);
+    return respond({ ...goal("planning"), planned: true, issues: [] });
+  });
+  const seen = { at: "" };
+  function Where() {
+    seen.at = useLocation().search;
+    return null;
+  }
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={["/goals/g-1?do=approve&view=table"]}>
+        <Routes>
+          <Route path="/goals/:goalId" element={<><GoalPage /><Where /></>} />
+        </Routes>
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  await waitFor(() => expect(seen.at).toBe("?do=approve&view=table&tab=plan"));
+  expect(selected()).toEqual(["Plan"]);
+
+  fireEvent.click(screen.getByRole("tab", { name: "Work" }));
+  await waitFor(() => expect(selected()).toEqual(["Work"]));
+  // The pick drops what the link asked for on arrival, and keeps the other values.
+  expect(seen.at).toBe("?view=table&tab=work");
+  fireEvent.click(screen.getByRole("tab", { name: "Spend" }));
+  await waitFor(() => expect(selected()).toEqual(["Spend"]));
+  expect(heard).toEqual([]);
+  window.removeEventListener("mh:approve-plan", hear);
+});
+
+test.each([
+  ["?do=issues", "Work", "Spend", "?tab=spend"],
+  ["?do=budget", "Settings", "Overview", "?tab=overview"],
+  ["?need=raise_budget", "Spend", "Work", "?tab=work"],
+])("a tab picked before %s is done shows, and the link's own tab does not take over", async (link, opened, pick, address) => {
+  const { seen } = renderTabs(`/goals/g-1${link}`);
+  await waitFor(() => expect(selected()).toEqual([opened]));
+  fireEvent.click(screen.getByRole("tab", { name: pick }));
+  await waitFor(() => expect(selected()).toEqual([pick]));
+  // Past the wait after which the link's action would be done.
+  await act(async () => new Promise((done) => setTimeout(done, 400)));
+  expect(selected()).toEqual([pick]);
+  expect(seen.at).toBe(address);
+});
+
 test("a ?do=issues link, for a failed task, opens Work", async () => {
   const { seen } = renderTabs("/goals/g-1?do=issues");
   await waitFor(() => expect(seen.at).toBe("?tab=work"), { timeout: 3000 });
