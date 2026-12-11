@@ -3,10 +3,10 @@
 import uuid
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any
+from typing import Any, LiteralString
 
 import psycopg
-from psycopg.rows import dict_row
+from psycopg.rows import DictRow, dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import owners, said, shown
@@ -242,7 +242,7 @@ def set_name(conn: psycopg.Connection, task_id: str, name: str) -> dict:
 ON_PULL_REQUEST = ("review", "merge", "restart")
 
 
-def _next_work(row: dict[str, Any], resume: str | None) -> tuple[str | None, str]:
+def _next_work(row: dict[str, Any], resume: str | None) -> tuple[str | None, LiteralString]:
     """The one rule for the pull request a task carries back to the queue, for every send-back: renew, reopen,
     requeue, drive and recover. row is the task as it stands, with its pr_url and resume; resume is where the
     send-back asks its next workflow to go on. Returns where it goes on, and the part of the update that clears
@@ -263,7 +263,7 @@ def _next_work(row: dict[str, Any], resume: str | None) -> tuple[str | None, str
 
 
 def _remake(
-    cur: psycopg.Cursor, task_id: str, task: NewTask, row: dict[str, Any], reason: str, resume: str | None
+    cur: psycopg.Cursor[DictRow], task_id: str, task: NewTask, row: dict[str, Any], reason: str, resume: str | None
 ) -> dict:
     """Make the task over from what its issue says now and send it back to the queue: renew and reopen differ only in
     which tasks they take, the reason and where the next workflow goes on. Its tries, spend and fix rounds start
