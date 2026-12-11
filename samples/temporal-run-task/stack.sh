@@ -536,6 +536,18 @@ wait_for_turn() {
   return 1
 }
 
+# wait_for_reattach REF ATTEMPT: waits until worker.log shows that attempt of task REF's first run re-attaching
+# to the run in its per-run sandbox.
+wait_for_reattach() {
+  local tick
+  for tick in $(seq 1 $((WAIT_SECONDS * 5))); do
+    grep -F "[run-task-$1:run-1 attempt $2]" worker.log | grep -F "Re-attaching after event" >/dev/null && return 0
+    sleep 0.2
+  done
+  log "worker.log never showed attempt $2 of task $1's run re-attaching to its run"
+  return 1
+}
+
 # restart_worker: restarts the worker as a deploy does (systemctl restart mh-worker, deploy/vm/units/mh-worker.service).
 # SIGINT goes to the worker alone. After up to 90 seconds, SIGKILL ends what is left of it, and a new worker starts.
 # The stopping worker gives its runs worker.GRACEFUL_STOP to finish before it stops them.
@@ -607,11 +619,13 @@ cmd_run() {
       wait "$starter_pid"
       ;;
     worker-restart)
-      # Three tasks at once, and the worker restarts under them as a deploy restarts it. The stopping worker
-      # stops each run_harness attempt, and the next attempt, on the new worker, re-attaches to the run in its own
-      # per-run sandbox. Seven runs taken up at once outlasted their heartbeat timeout in production (2026-12-10).
-      # e2e.sh sets FAKE_TURN_SECONDS so each run outlasts the worker's stop.
-      local n dir="$RUNS_DIR/$REF" pids=() failed=0
+      # Three tasks at once, and the worker restarts under them three times, as three deploys restart it. The
+      # stopping worker stops each run_harness attempt, and the next attempt, on the new worker, re-attaches to the
+      # run in its own per-run sandbox. Seven runs taken up at once outlasted their heartbeat timeout in production
+      # (2026-12-10). A stop spends none of the run's three tries, so three stops leave Temporal's fourth attempt
+      # of the same activity to finish the run, from its last heartbeat. e2e.sh sets FAKE_TURN_SECONDS so each run
+      # outlasts all three stops.
+      local n k dir="$RUNS_DIR/$REF" pids=() failed=0
       mkdir -p "$dir"
       for n in 1 2 3; do
         extra_refs="$extra_refs $REF-$n"
@@ -621,7 +635,15 @@ cmd_run() {
       for n in 1 2 3; do
         wait_for_turn "$REF-$n" || exit 1
       done
-      restart_worker
+      for k in 1 2 3; do
+        if [ "$k" -gt 1 ]; then
+          for n in 1 2 3; do
+            wait_for_reattach "$REF-$n" "$k" || exit 1
+          done
+        fi
+        log "deploy $k of 3"
+        restart_worker
+      done
       for n in 1 2 3; do
         wait "${pids[$((n - 1))]}" || { log "task $REF-$n did not finish"; failed=1; }
         echo "[make] --- task $REF-$n"
@@ -632,13 +654,22 @@ cmd_run() {
           || { log "expected task $REF-$n to finish on its run taken up again"; failed=1; }
         [ "$(grep -cE '^\[result\] run [0-9]+: ' "$dir/starter-$n.log")" = 1 ] \
           || { log "expected task $REF-$n to finish with one run"; failed=1; }
-        # Temporal's next attempt takes the run up again ("Worker is shutting down"); once its attempts are spent,
-        # the workflow does, and logs that the worker restarted.
-        { grep -qF 'previous attempt: Worker is shutting down' "$dir/starter-$n.log" \
-          || grep -qF "the worker restarted under run run-task-$REF-$n:run-1;" worker.log; } \
-          || { log "expected task $REF-$n's run to be taken up again after the worker stopped"; failed=1; }
+        # No try spent: Temporal's fourth attempt of the run's one activity took it up after the third stop. With
+        # the stops counted as tries, the third would have used the last of three, and the workflow would have
+        # started the run's activity anew, logging that the worker restarted.
+        grep -qF 'run_harness, attempt 4, previous attempt: Worker is shutting down' "$dir/starter-$n.log" \
+          || { log "expected Temporal's fourth attempt to finish task $REF-$n's run after three stops"; failed=1; }
+        if grep -qF "the worker restarted under run run-task-$REF-$n:run-1;" worker.log; then
+          log "expected no stop to use up task $REF-$n's tries, but the workflow took its run up again"
+          failed=1
+        fi
         grep -F "[run-task-$REF-$n:run-1 attempt " worker.log | grep -F 'still running from an earlier attempt' >/dev/null \
           || { log "expected task $REF-$n's run to re-attach to its own per-run sandbox"; failed=1; }
+        # Each attempt goes on from its last heartbeat: it reads no event a stopped attempt already read.
+        if grep -F "[run-task-$REF-$n:run-1 attempt " worker.log | grep -F 'Re-attaching after event 0,' >/dev/null; then
+          log "expected each attempt of task $REF-$n's run to go on from its last heartbeat, but one read every event again"
+          failed=1
+        fi
       done
       if grep -qF 'Heartbeat timeout' worker.log "$dir"/starter-*.log; then
         log "a run outlasted its heartbeat timeout:"
@@ -646,7 +677,7 @@ cmd_run() {
         failed=1
       fi
       [ "$failed" = 0 ] || exit 1
-      log "the worker restarted under three running tasks, and each re-attached to its own per-run sandbox and finished with one run"
+      log "the worker restarted three times under three running tasks. Each run re-attached to its own per-run sandbox from its last heartbeat, spent none of its tries and finished with one run"
       ;;
     spend-limit)
       status=0

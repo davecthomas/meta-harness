@@ -133,6 +133,12 @@ class Script:
     comments: list = field(default_factory=list)
     # How many times the worker stops under the first run before it is left to finish.
     worker_restarts: int = 0
+    # How many times a deploy stops the worker under the first run, as core reports it (retryable), before it is
+    # left to finish. And each run_harness attempt's number and the heartbeat details it started with.
+    run_stops: int = 0
+    run_attempts: list[tuple[int, list]] = field(default_factory=list)
+    # How many times a deploy stops the worker under the base's checks, as core reports it (retryable).
+    base_stops: int = 0
     # How many times the worker stops under the loop's wait for checks, as a deploy does.
     loop_restarts: int = 0
     # How many times the worker stops under prepare, as a deploy stops it.
@@ -210,6 +216,16 @@ class Script:
         @activity.defn(name="run_harness")
         async def run_harness(request: HarnessRequest) -> HarnessResult:
             self.runs.append(request)
+            info = activity.info()
+            self.run_attempts.append((info.attempt, list(info.heartbeat_details)))
+            if self.run_stops > 0:
+                self.run_stops -= 1
+                # What the run read before the stop, which its heartbeat keeps for the next attempt.
+                activity.heartbeat({"last_event_id": info.attempt * 10, "started": True})
+                # As core reports a worker's stop: retryable, so the retry policy decides whether it spends a try.
+                raise ApplicationError(
+                    "Worker is shutting down and this activity did not complete in time", type="WorkerShutdown"
+                )
             if self.worker_restarts > 0:
                 self.worker_restarts -= 1
                 # What a run activity ends with when its worker shuts down under it.
@@ -443,6 +459,11 @@ class Script:
         @activity.defn(name="run_base_checks")
         async def run_base_checks(request: BaseChecksRequest) -> BaseChecksResult:
             self.base_ran.append(request)
+            if self.base_stops > 0:
+                self.base_stops -= 1
+                raise ApplicationError(
+                    "Worker is shutting down and this activity did not complete in time", type="WorkerShutdown"
+                )
             return BaseChecksResult(commit=request.commit, failing=list(self.base_checks))
 
         return [
@@ -1070,6 +1091,38 @@ async def test_a_worker_that_keeps_stopping_under_a_run_fails_it_in_the_end(env)
 
     assert "WorkerShutdown" in str(failure.value.cause)
     assert len(script.runs) == 6, "the run and five more tries of it"
+
+
+async def test_a_run_a_deploy_stops_more_than_its_tries_goes_on_from_its_last_heartbeat(env):
+    """A deploy stops the worker under a run, and core reports the stop as a failure Temporal retries. Five stops,
+    more than the run's three tries, spend none of them: each next attempt of the same activity goes on from the
+    last heartbeat, so it reads no event twice and no guidance again, and the workflow never takes it up anew."""
+    script = Script(verdicts=[CLEAN], run_stops=5)
+
+    result = await _run(env, script)
+
+    assert result.outcome == "clean", "the stops are not the run's failure"
+    first = script.run_attempts[:6]
+    assert [attempt for attempt, _ in first] == [1, 2, 3, 4, 5, 6], "one activity: Temporal's attempts, in order"
+    assert first[0][1] == [], "the first attempt starts with nothing"
+    for (attempt, seen), (before, _) in zip(first[1:], first):
+        assert seen == [{"last_event_id": before * 10, "started": True}], f"attempt {attempt} has the last heartbeat"
+    assert len({run.run_id for run in script.runs[:6]}) == 1
+    assert _kinds(result) == ["standard", "review"], "one attempt of the task, as with no deploy"
+
+
+async def test_the_base_checks_a_deploy_stops_run_again_and_the_review_reads_them(env):
+    """A deploy that stops the base's checks partway spends none of their one try: they run again once the worker
+    is back, and the review reads what they found."""
+    known = FailedBaseCheck("uv run ruff check .", "E501 line too long")
+    later = FailedBaseCheck("uv run pytest -q", "found later")
+    script = Script(verdicts=[CLEAN], base_checks=[known, later], base_missing=True, base_stops=2)
+
+    result = await _run(env, script)
+
+    assert result.outcome == "clean"
+    assert len(script.base_ran) == 3, "run again after each stop"
+    assert script.prompts[0].base_failing == ["uv run ruff check .", "uv run pytest -q"]
 
 
 async def test_a_later_rounds_new_findings_on_code_it_passed_are_follow_ups_and_the_pull_request_merges(env):

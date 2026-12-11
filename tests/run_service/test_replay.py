@@ -350,6 +350,18 @@ SCENARIOS = {
         "cancel_ends_as": "HarnessUnavailable",
         "cleanup_cost": "2.50",
     },
+    # After the run-stop-keeps-tries patch: a deploy stops the worker under the first run four times, more than
+    # its three tries, and Temporal's next attempt of the same activity goes on each time. The task merges.
+    "patched-run-stop-keeps-tries": {"verdicts": [CLEAN], "goal_id": "g-1", "auto_merge": True, "run_stops": 4},
+    # After the base-checks-stop-keeps-tries patch: a deploy stops the base's checks once, and they run again.
+    "patched-base-checks-stop-keeps-tries": {
+        "verdicts": [CLEAN],
+        "goal_id": "g-1",
+        "auto_merge": True,
+        "base_missing": True,
+        "base_checks": [FailedBaseCheck("uv run pytest -q", "found later")],
+        "base_stops": 1,
+    },
 }
 
 
