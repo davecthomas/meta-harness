@@ -88,6 +88,38 @@ test("a running task whose run has finished shows no Steer box and says what it 
   expect(screen.queryByLabelText("Message to the agent")).toBeNull();
 });
 
+// An event of the task's run `run`, at a time early enough that a clock reads it as long ago.
+const of = (run: string) => (position: number, event_type: string, payload: object) => ({ position, event_id: `e${position}`, event_type, time_utc: "2026-11-26T09:00:00Z", source: "s", actor: null, run_id: run, task_id: "t", payload });
+
+test("a running task whose review run is going shows no Steer box: a message would not reach the agent doing the work", async () => {
+  const [one, two] = [of("t:run-1"), of("t:run-2")];
+  open({ ...BASE, status: "running", pr_url: "https://github.com/o/r/pull/1", status_reason: "" }, [
+    one(1, "run_prompt", { kind: "task", run_id: "t:run-1", prompt: "x" }),
+    one(2, "attempt_finished", { attempt: 1, decision: "finished", spent_usd: 0 }),
+    two(3, "run_prompt", { kind: "review", run_id: "t:run-2", prompt: "x" }),
+  ]);
+  await screen.findByTestId("between-runs");
+  expect(screen.queryByLabelText("Message to the agent")).toBeNull();
+  expect(screen.getByLabelText("Question about the task")).toBeTruthy();
+});
+
+test("a running task with two attempts, one finished, still offers the Steer box", async () => {
+  const [one, two] = [of("t:run-1"), of("t:run-2")];
+  open({ ...BASE, status: "running", status_reason: "" }, [
+    one(1, "run_prompt", { kind: "task", run_id: "t:run-1", prompt: "x" }),
+    two(2, "run_prompt", { kind: "task", run_id: "t:run-2", prompt: "x" }),
+    one(3, "attempt_finished", { attempt: 1, decision: "finished", spent_usd: 0 }),
+  ]);
+  await screen.findByLabelText("Message to the agent");
+  expect(screen.queryByTestId("between-runs")).toBeNull();
+});
+
+test("a running task the Task Manager has not looked at yet reads as going on its timeline", async () => {
+  open({ ...BASE, status: "running", status_reason: "", standing: null, ended: false }, [of("t:run-1")(1, "run_prompt", { kind: "task", run_id: "t:run-1", prompt: "x" })]);
+  const totals = await screen.findByTestId("path-totals");
+  expect(totals.textContent).toContain("from start to now");
+});
+
 test("a change to the task reads it again, and the page shows it", async () => {
   let status = "queued";
   open(() => ({ ...BASE, status, status_reason: null }));

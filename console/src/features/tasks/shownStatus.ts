@@ -1,6 +1,13 @@
 import { useMemo } from "react";
-import type { Task } from "../../api";
+import type { Task, TaskStanding } from "../../api";
 import { useNeedsYou } from "../overview/needsYou";
+
+// Whether a task is still going. Its standing says so once the Task Manager has looked at it, whatever else the
+// task says. Before that first pass the server serves no standing, and a task the Task API says has not ended
+// (ended: Task.ended, decided in tasks/store.py) is going. No page reads that from the raw status.
+export function taskLive(standing: TaskStanding | null | undefined, ended?: boolean): boolean {
+  return standing ? !standing.over : ended === false;
+}
 
 // The status a task shows, on every page: the one the Task API serves as `shown` (src/meta_harness/shown.py), which
 // already knows its review, its hold, an outside system and its goal's pause. A page adds one thing, from the one

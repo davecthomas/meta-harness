@@ -22,7 +22,7 @@ import { STEP_EVENTS } from "./path";
 import { Plan } from "./Plan";
 import { PlanningBoard } from "./PlanningBoard";
 import { PLANNING_EVENTS } from "./planning";
-import { SteerBox, runInProgress } from "./SteerBox";
+import { SteerBox, steerable } from "./SteerBox";
 import { CompareAttempts, RunAttempts } from "./Attempts";
 import { Changes } from "./Changes";
 import { OpeningSummaryBadge, PullSummaries } from "./PullSummaries";
@@ -271,7 +271,8 @@ export function TaskPage() {
   const shown = statusOf(status === task.status ? task : { ...task, status, shown: undefined }, needed);
   // Only a running task has a run under way; an ended one's output is the record of its runs.
   const running = status === "running";
-  const ended = ["closed", "failed", "canceled"].includes(status);
+  // Whether it has ended is the Task API's to say (tasks/store.py), never the page's from the raw status.
+  const ended = !!task.ended;
   // Whether a person may stop it is the server's (moves.served); a task the Task Manager has asked about offers
   // its cancel among its moves, in its panel.
   const cancellable = offers(task, "cancel") && !task.standing?.recommended;
@@ -375,7 +376,7 @@ export function TaskPage() {
                 {task.cancel_requested && status === "running" && " (cancel requested)"}
               </Text>
             )],
-            ...taskTimeFacts(task.created_at, events, !!task.ended),
+            ...taskTimeFacts(task, events),
             ["Repo", <Code>{task.repo}</Code>],
             // A planner task works for its goal, not an issue: its ref is Muxxy's own, so it shows none.
             ...(planner ? [] : [["Issue", <IssueLink issueRef={task.external_ref} />] as [string, React.ReactNode]]),
@@ -390,12 +391,12 @@ export function TaskPage() {
           </div>
         )}
       </Paper>
-      {status === "running" && !runInProgress(events) && newestStep && (
+      {status === "running" && !steerable(events) && newestStep && (
         <Paper withBorder p="sm" mb="md" data-testid="between-runs">
           <Text size="sm">The task is at this step: {newestStep.title}</Text>
         </Paper>
       )}
-      {status === "running" && <SteerBox taskId={task.id} events={events} between={!runInProgress(events)} />}
+      {status === "running" && <SteerBox taskId={task.id} events={events} />}
       {/* Several attempts at once is a choice made before a task's first run, not one it can take with a pull request open. */}
       {["queued", "blocked"].includes(status) && !task.pr_url && (
         <RunAttempts taskId={task.id} attempts={task.attempts ?? 1} />
@@ -443,6 +444,7 @@ export function TaskPage() {
         <TaskPath
           waits={{ title: statusLabel(shown), detail: sayServed(task.held?.said ?? task.starts), parked: task.standing?.over ? "" : sayServed(task.standing?.said) }}
           standing={task.standing}
+          ended={task.ended}
           events={events}
           checks={checks}
           usd={spent}
