@@ -8,6 +8,7 @@ import pytest
 from meta_harness import db, migrations
 from meta_harness.scheduler import holds
 from meta_harness.scheduler.admission import LOCK_TTL, Admission, areas_for, conflicts, has_open_pull_request
+from meta_harness.tasks import store as task_store
 
 pytestmark = pytest.mark.db
 
@@ -281,6 +282,85 @@ def test_which_tasks_have_an_open_pull_request():
     assert not has_open_pull_request(task("queued"))
     assert not any(has_open_pull_request(task(s)) for s in ("closed", "canceled", "failed", "blocked"))
     assert not has_open_pull_request(task("ready", pr_url=None))
+
+
+NEW_PULL = "https://github.com/o/r/pull/8"
+OTHER_PULL = "https://github.com/o/r/pull/9"
+
+
+def _started_over(repo: str, paths: list[str]) -> str:
+    """A task in the task store that waited at its pull request PULL, then was started over: queued with `restart`."""
+    with db.connect(autocommit=True) as conn:
+        new = task_store.NewTask(
+            external_ref=f"test:{uuid.uuid4().hex[:8]}",
+            repo=repo,
+            task_type="bug",
+            priority=2,
+            title="Fix the parser",
+            description="Fix the parser.",
+            acceptance_checks=["the tests pass"],
+            paths=paths,
+        )
+        task_id = task_store.create(conn, "dave", new)[0]["id"]
+        task_store.set_status(conn, task_id, "running", "Muxxy started the task's run")
+        task_store.set_status(conn, task_id, "ready", "its review passed", pr_url=PULL)
+        task_store.requeue(conn, task_id, "restart", None, "dave")
+    return task_id
+
+
+def _from_store(tasks: Tasks, task_id: str, reason: str | None = None, **fields) -> dict:
+    """Saves what the task's run says (a reason, and any fields) in the task store, and gives the scheduler the row
+    the store has now."""
+    with db.connect(autocommit=True) as conn:
+        if reason:
+            task_store.set_status(conn, task_id, "running", reason, **fields)
+        row = task_store.get(conn, task_id)
+    tasks.tasks[task_id] = {**row, "n": -1}
+    return row
+
+
+async def test_a_task_started_over_holds_its_paths_by_its_new_pull_request_once_its_run_records_it(repo):
+    """Its run closes the old pull request before it writes, so until the new one opens the task holds no pull
+    request: queued, it holds nothing, and running, it holds its paths as any task writing does. Once its run
+    records the new pull request, the task store ends its `restart`, and that pull request holds its paths."""
+    tasks = Tasks()
+    over = _started_over(repo, ["src"])
+    queued = _from_store(tasks, over)
+    first = tasks.add(repo, priority=3, paths=["src/a.py"])
+    admission, started = _admission(tasks)
+
+    result = await admission.pass_once()
+
+    assert queued["resume"] == "restart" and not has_open_pull_request(queued)
+    assert started == [first], "its old pull request holds nothing"
+    assert result.held[over].startswith(first + " is changing the same files")
+
+    tasks.tasks[first]["status"] = "closed"
+    await admission.pass_once()
+    assert started == [first, over]
+    _from_store(tasks, over, "Muxxy started the task's run", reason_kind="run_started")
+    # The old pull request's URL again ends nothing: only a new one does.
+    running = _from_store(tasks, over, "its goal is paused, so it waits to go on", pr_url=PULL)
+    reviewed = tasks.add(repo, priority=1, paths=["src/b"], resume="review")
+    tasks.tasks[reviewed]["pr_url"] = OTHER_PULL
+    later = tasks.add(repo, paths=["src/a.py"])
+
+    result = await admission.pass_once()
+
+    assert running["resume"] == "restart" and not has_open_pull_request(running)
+    assert result.held[reviewed].startswith('"Fix the parser" is changing the same files')
+    assert result.held[later].startswith('"Fix the parser" is changing the same files')
+
+    opened = _from_store(tasks, over, "its pull request is open, waiting for its checks", pr_url=NEW_PULL)
+    result = await admission.pass_once()
+
+    assert opened["resume"] is None and has_open_pull_request(opened)
+    assert result.started == [reviewed], "two open pull requests never wait for each other"
+    assert result.held[later] == (
+        f'"Fix the parser" has a pull request open on the same files in {repo} (src/a.py). This task starts when '
+        "that pull request merges or closes"
+    )
+    assert _held(later)["detail"]["pull_requests"] == {over: NEW_PULL}
 
 
 async def test_a_task_back_only_to_merge_waits_on_no_area(repo):
