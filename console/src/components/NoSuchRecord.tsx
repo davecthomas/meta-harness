@@ -6,6 +6,8 @@ import { usePageTitle } from "./ui";
 // A task or goal read that the service answered with "no such": nothing failed, the id is not one. It reads
 // like the page an unknown address gets, with the ways on.
 export const isNotFound = (err: unknown): boolean => err instanceof ApiError && err.status === 404;
+// The same, for a read through the store (data.ts), which keeps the status its last failed read was answered with.
+export const readNotFound = (read: { status?: number }): boolean => read.status === 404;
 
 export function NoSuchRecord({ kind, id }: { kind: "task" | "goal"; id: string }) {
   usePageTitle(`No such ${kind}`);

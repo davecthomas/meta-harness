@@ -553,7 +553,6 @@ const having = (pattern: RegExp, skip: string[] = []) => Object.keys(files).filt
 // The files that still run a read themselves, outside the store. The list only shrinks: a part that moves shows
 // its read with `useData(api.member())` and leaves it.
 const NOT_MOVED = [
-  "features/goals/GoalPage.tsx",
   "features/goals/NewGoal.tsx",
 ];
 
@@ -584,9 +583,7 @@ test("a control that runs a send shows that it is busy", () => {
 
 // The files that still send or hear a signal from before the store: "this goal changed", "the work changed",
 // "the plan changed", "read the needs again". The store hears every change itself, so the list only shrinks.
-const OLD_SIGNALS = [
-  "features/goals/GoalPage.tsx",
-];
+const OLD_SIGNALS: string[] = [];
 
 test("no new file sends or hears a signal from before the store", () => {
   const found = having(/\b(useWorkChanged|useGoalChanged|goalChanged|workChanged|reloadNeeds)\(|PLAN_CHANGED/, ["features/goals/goalSync.ts", "features/overview/needsYou.ts"]);
@@ -595,9 +592,7 @@ test("no new file sends or hears a signal from before the store", () => {
 });
 
 // The files that read again on a pace of their own, with a copy of their own. The list only shrinks.
-const OWN_PACE = [
-  "features/goals/GoalPage.tsx",
-];
+const OWN_PACE: string[] = [];
 
 test("no new file reads again on a pace of its own", () => {
   const found = having(/\buseReread\(/, ["data.ts"]);

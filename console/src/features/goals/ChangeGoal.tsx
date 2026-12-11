@@ -22,8 +22,9 @@ function dollars(amount: string): string {
 
 // The goal page's one way to change a goal that has not ended: pick issues by hand, or describe a change in words
 // for the planner. It offers no epic, specification, repos or autonomy: those are set when the goal is made.
-// onAddIssues: opens the issue picker. onSaved: given the goal as it is with the change saved.
-export function ChangeGoal({ goalId, onAddIssues, onSaved }: { goalId: string; onAddIssues: () => void; onSaved: (goal: Goal & { issues: IssueLink[] }) => void }) {
+// onAddIssues: opens the issue picker. onSaved: given the goal as it is with the change saved. Every page showing
+// the goal shows the change without it: the store reads it again.
+export function ChangeGoal({ goalId, onAddIssues, onSaved }: { goalId: string; onAddIssues: () => void; onSaved?: (goal: Goal & { issues: IssueLink[] }) => void }) {
   const [opened, setOpened] = useState(false);
   const [mode, setMode] = useState(ADD);
   const [text, setText] = useState("");
@@ -44,7 +45,7 @@ export function ChangeGoal({ goalId, onAddIssues, onSaved }: { goalId: string; o
         const saved = await run(api.changeGoal(goalId, text.trim()));
         setOpened(false);
         setText("");
-        onSaved(saved);
+        onSaved?.(saved);
       } catch (err) {
         setError(errorText(err));
       }
