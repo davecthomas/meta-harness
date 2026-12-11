@@ -25,6 +25,7 @@ def _failed(cause: str, **more) -> Facts:
         failure=read.kind,
         permission=read.permission or "",
         lift=read.lift,
+        unmerged=read.unmerged,
         stronger_left=False,
         drives_left=True,
         retry_due=True,
@@ -97,6 +98,16 @@ def test_a_wait_holds_only_while_its_system_is_down():
     assert moves.taken_at_yolo("failed_long_ago", back) == "retry"
 
 
+def test_a_wait_for_an_unmerged_change_holds_and_asks_nobody_at_any_level():
+    """Nothing says when the change merges, so the wait holds: a new run would stop the same way."""
+    for autonomy in ("ask", "standard", "full", "yolo"):
+        facts = _failed("needs_work", autonomy=autonomy, failed_long_ago=True)
+        assert facts.lift == failures.WAIT and facts.unmerged and not facts.outside
+        assert moves.holds(facts) and moves.taken_at_yolo("failed_long_ago", facts) is None
+        decision = decide(facts)
+        assert (decision.owner, decision.action, decision.moves) == ("supervisor", "wait", ()), autonomy
+
+
 def test_a_person_step_with_no_button_offers_retry_after_it_and_muxxy_takes_none():
     facts = _failed("HarnessConfigError")
     assert facts.lift == failures.PERSON
@@ -130,6 +141,7 @@ def test_the_task_manager_reads_the_lift_of_a_permission_a_model_found():
     ("reason", "lift"),
     [
         ("run 1 ended blocked: the sandbox refused a host; it needs egress to it", "edit_issue"),
+        ("run 1 needs work that is not on the base branch yet: a route; ended blocked: no", failures.WAIT),
         ("NoModelKey: the goal's owner has set no model key", "add_model_key"),
         ("run 1 finished, but pi changed nothing in o/r", "edit_issue"),
         ("run 1 on harness:pi/claude:opus ended for good: ended ERROR (max_turns): None", "edit_issue"),

@@ -153,9 +153,10 @@ TAKEN_AT_YOLO = ("retry_stronger", "retry", "resolve_and_merge")
 
 def holds(facts: "Facts") -> bool:
     """Whether the task's cause still holds, so a new run would stop the same way: Muxxy waits for a system that is
-    still down, or only a person's step lifts it (failures.Read.lift). A move Muxxy takes itself lifts it too."""
+    still down or for a change its run needs that has not merged, or only a person's step lifts it
+    (failures.Read.lift). A move Muxxy takes itself lifts it too."""
     if facts.lift == failures.WAIT:
-        return bool(facts.outside)
+        return bool(facts.outside) or facts.unmerged
     return facts.lift not in (failures.RUN, *TAKEN_AT_YOLO)
 
 

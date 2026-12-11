@@ -71,6 +71,7 @@ FLIPS: dict[str, tuple] = {
             "merge_refused_at_head",
             "stale",
             "after_outside",
+            "unmerged",
             "retry_due",
             "failed_long_ago",
             "stronger_left",

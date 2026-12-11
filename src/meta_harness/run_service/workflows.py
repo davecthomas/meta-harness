@@ -929,6 +929,15 @@ class RunTask:
                 outcome="planned",
                 outcome_reason="the planning run finished, and the planner reads its drafts into the goal's plan",
             )
+        # The agent said the work needs a change that is not on the base branch yet, such as another task's that has
+        # not merged. Nothing it did is published: the task fails with that cause, which Muxxy waits out without
+        # asking anyone (supervisor/failures.py). Behind a patch, asked for only here, so a workflow that never
+        # meets that end replays as it ran.
+        if harness.end_reason == "needs_work" and workflow.patched("needs-work-cause"):
+            change = str((harness.needs_work or {}).get("what") or "")
+            self._because("needs_work", run=attempt, change=change)
+            said = f"run {attempt} needs work that is not on the base branch yet" + (f": {change}" if change else "")
+            raise _failed(said[:500], attempts)
         published = None
         if prepared.repo:
             # What a fix run needs, should a security review not pass a workflow change of this run: the task's
@@ -2607,6 +2616,8 @@ class RunTask:
                         guidance=gets_guidance(repo, template),
                         adds_guidance=adds_guidance(repo, run_kind, template),
                         reads=self._reads,
+                        # A coding task's run may end needs_work: _finish reads that end before it publishes.
+                        needs_work=run_kind == "task" and self._task_type not in ("plan", "smoke"),
                     ),
                     start_to_close_timeout=harness_timeout(candidate),
                     heartbeat_timeout=HARNESS_HEARTBEAT_TIMEOUT,

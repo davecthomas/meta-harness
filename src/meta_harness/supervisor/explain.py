@@ -262,11 +262,15 @@ def _unmatched(
 
 def _lifted(read: "Read") -> str:
     """What to do about a failed task, from what lifts its cause (failures.Read.lift): retry it now; retry it once
-    the outside system it waits for answers; take the person's step the move names, then retry; or, for a step no
-    button does, the step said.py STOPS gives for its diagnosis."""
+    the outside system it waits for answers; nothing, while Muxxy waits for a change its run needs to merge; take
+    the person's step the move names, then retry; or, for a step no button does, the step said.py STOPS gives for
+    its diagnosis."""
     from meta_harness import outside, said
     from meta_harness.supervisor import failures, moves
 
+    if read.lift == failures.WAIT and read.unmerged:
+        # The Task Manager's own words for that wait (rules.py waits_for_work), so the card and the standing agree.
+        return said.KINDS["waits_for_work"].next
     if read.lift == failures.WAIT:
         system = outside.get(read.outside)
         if system is None:

@@ -163,6 +163,8 @@ class Script:
 
     # What the agent's blocked tool reported: the first run ends `blocked` with it, and changes nothing.
     run_blocked: dict | None = None
+    # What the agent's needs_work tool reported: the first run ends `needs_work` with it, after changing a file.
+    run_needs_work: dict | None = None
     runs: list[HarnessRequest] = field(default_factory=list)
     prompts: list[LoopPromptRequest] = field(default_factory=list)
     waited_on: list[str] = field(default_factory=list)
@@ -242,6 +244,24 @@ class Script:
                     spend_limit_usd=request.spend_limit_usd,
                     grant_spent_usd=self.run_cost,
                     blocked=self.run_blocked,
+                )
+            if self.run_needs_work is not None and request.prompt == "task":
+                return HarnessResult(
+                    attempt=1,
+                    run_id=request.run_id,
+                    status="FINISHED",
+                    end_reason="needs_work",
+                    reattached=False,
+                    turns=4,
+                    failed_calls=0,
+                    tokens_in=10,
+                    tokens_out=5,
+                    usd=1.0,
+                    files_changed=["app.py"],
+                    answer=None,
+                    spend_limit_usd=request.spend_limit_usd,
+                    grant_spent_usd=self.run_cost,
+                    needs_work=self.run_needs_work,
                 )
             if request.prompt in ("review", "already_done"):
                 review = self.verdicts.pop(0)
