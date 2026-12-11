@@ -39,19 +39,27 @@ PLANNED = (
     "- No row of one goal shows in another goal's plan_rows answer\n\n"
     "Paths: src/meta_harness/planner/store.py, tests/planner/test_store.py\n\n"
     "Depends on: #12, owner/repo#13\n\n"
-    "Repo: davecthomas/meta-harness\n"
+    "Repo: acme/exports\n"
 )
 # A review's summary and a pull request's description: names of code, a path with its line, a block of code.
 REVIEWED = (
     "## Summary\n\n"
     "The change moves `_checked` into writing.py. It calls said.checked from check_all, and a timeout raises "
     "asyncio.TimeoutError. See src/meta_harness/run_service/writing.py:486 for the last step.\n\n"
-    "```python\nreturn _checked(outcome)\n```\n\n"
-    "## More acceptance checks\n\n"
-    "- uv run pytest -q tests/run_service/test_writing.py\n\n"
-    "Split from github:o/r#4\n"
+    "```python\nreturn _checked(outcome)\n```\n"
 )
-TEXTS = (FOLLOW_UPS, PLANNED, REVIEWED)
+# A split's part, with the lines Muxxy reads back before its checks, so each is kept by its own rule.
+PART = (
+    "Read each goal's rows on their own.\n\n"
+    "Paths: src/meta_harness/planner/store.py\n\n"
+    "Depends on: #12\n\n"
+    "Repo: acme/exports\n\n"
+    "Split from github:o/r#4\n\n"
+    "## More acceptance checks\n\n"
+    "- A goal reads no other goal's rows\n"
+)
+TEXTS = (FOLLOW_UPS, PLANNED, REVIEWED, PART)
+IDS = ["follow-ups", "plan issue", "review", "split part"]
 # The names of code in those texts, outside code spans.
 CODE_NAMES = (
     "renew_one",
@@ -124,20 +132,28 @@ def always_rewritten(monkeypatch):
 
 def harmed(text: str) -> list[str]:
     """Answers a model could give that each take something out of text: each line left out, each sentence left
-    out, each code span written without its backticks, each name of code written as "it", and each Paths: line
-    cut to its first path."""
+    out, each code span written without its backticks, each name of code written as "it", each Paths: line cut
+    to its first path, and each line Muxxy reads back, or its checks heading, worded another way."""
     lines = text.split("\n")
     answers = ["\n".join(lines[:at] + lines[at + 1 :]) for at, line in enumerate(lines) if line.strip()]
     answers += [text.replace(sentence, "", 1) for sentence in re.split(r"(?<=[.:])\s+", text) if sentence.strip()]
     answers += [text.replace(span, span.strip("`"), 1) for span in set(re.findall(r"`[^`\n]+`", text))]
     answers += [text.replace(name, "it") for name in CODE_NAMES if name in text]
     answers += [re.sub(r"^(Paths: [^,\n]+),.*$", r"\1", text, flags=re.MULTILINE)]
+    for lead, other in (("Paths:", "Files:"), ("Depends on:", "Waits on:"), ("Repo:", "Repository:")):
+        answers += [text.replace(lead, other)]
+    answers += [
+        text.replace("Split from", "Came from"),
+        text.replace("acceptance checks", "checks"),
+        text.replace("Acceptance checks", "Checks"),
+    ]
     return [answer for answer in dict.fromkeys(answers) if answer.strip() and answer.strip() != text.strip()]
 
 
 def stripped(text: str) -> str:
     """The text with each line Muxxy reads back left out, its code spans unwrapped and its names of code gone."""
     text = re.sub(r"^(?:Paths|Depends on|Repo|Split from)\b.*$", "", text, flags=re.MULTILINE)
+    text = text.replace("acceptance checks", "checks")
     text = re.sub(r"`([^`\n]+)`", r"\1", text)
     for name in CODE_NAMES:
         text = text.replace(name, "it")
@@ -261,7 +277,7 @@ async def _as_written(text: str) -> writing.Outcome:
 # --- Nothing the pass returns has lost what its input had ---------------------------------------------------
 
 
-@pytest.mark.parametrize("text", TEXTS, ids=["follow-ups", "plan issue", "review"])
+@pytest.mark.parametrize("text", TEXTS, ids=IDS)
 async def test_no_answer_a_model_gives_takes_a_read_back_line_a_code_span_or_a_code_name_out(always_rewritten, text):
     for answer in harmed(text):
         outcome = await writing.check(text, answered([answer, answer]))
@@ -269,7 +285,7 @@ async def test_no_answer_a_model_gives_takes_a_read_back_line_a_code_span_or_a_c
         assert meaning(outcome.text) == meaning(text), f"the model answered:\n{answer}"
 
 
-@pytest.mark.parametrize("text", TEXTS, ids=["follow-ups", "plan issue", "review"])
+@pytest.mark.parametrize("text", TEXTS, ids=IDS)
 async def test_nothing_the_pass_returns_for_an_engineer_has_lost_what_its_input_had(monkeypatch, text):
     """Each way the pass ends: no finding, a clean rewrite, a failed call, a rewrite that loses something, the daily
     limit spent, and out of time; at each destination and kind an engineer reads."""
@@ -306,3 +322,11 @@ async def test_nothing_the_pass_returns_for_an_engineer_has_lost_what_its_input_
     monkeypatch.setattr(writing, "PASS_SECONDS", 0)
     [late] = await writing.check_all([text], answered([text]))
     assert meaning(late.text) == meaning(text), "out of time"
+
+
+def test_a_rewrite_may_put_a_name_of_code_in_a_code_span_but_not_drop_or_rename_it():
+    text = "No test runs renew_one, and it raises ValueError."
+
+    assert writing.lost(text, "No test runs `renew_one`. It raises `ValueError`.") == ""
+    assert "name of code" in writing.lost(text, "No test runs the renew pass. It raises an error.")
+    assert writing.lost(text, "No test runs the renew pass.", writing.OPERATOR) == "", "an operator's may lose it"

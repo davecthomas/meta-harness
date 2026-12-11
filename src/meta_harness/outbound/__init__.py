@@ -10,10 +10,12 @@ the pipeline fails the first time it runs.
              later stage or model sees one. Off unless the task policy turns it on (credentials.py), or the
              text's Context does (`redact`)
     deslop   model-written text goes through the writing pass (run_service/writing.py); a person's own words
-             and the fixed strings in this code do not
+             and the fixed strings in this code do not. The Context's `audience` decides how: an operator's
+             text loses each sentence that names internals, and an engineer's keeps every sentence
     inert    on its way to GitHub, an @mention and an issue a model's text says it closes are put in code
              spans, so the text notifies no one and closes nothing; a person's own words are left alone
-    fit      the text is cut to what its destination takes, with a line saying so
+    fit      the text is cut to what its destination takes, with a line saying so; the lines Muxxy reads
+             back from what was cut are kept after it
     stamp    the provenance line goes last, where nothing rewrites it
 
 A stage is a small class (stages.py): `applies(context)` says whether it runs for this text, and `run` returns
@@ -78,6 +80,15 @@ class Context:
         ):
             if value not in known:
                 raise ValueError(f"an outbound text's {what} must be one of {', '.join(known)}, not {value!r}")
+
+    @property
+    def audience(self) -> str:
+        """Who the writing pass writes the text for, which decides its skill and its last step
+        (run_service/writing.py). OPERATOR only for Muxxy's own pages that name an operator as the reader: their
+        text leaves out a sentence that names internals. A tracker's and a code host's text is an ENGINEER's
+        whatever `reader` says, and so is an issue in Muxxy's own tracker: engineers and agents work from it,
+        and Muxxy reads its Paths:, Depends on: and Repo: lines back, so it keeps every sentence."""
+        return OPERATOR if self.destination == OWN and self.reader == OPERATOR else ENGINEER
 
 
 @dataclass

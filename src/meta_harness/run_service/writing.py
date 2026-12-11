@@ -13,9 +13,15 @@ Each text is cleaned by one skill, chosen by who reads it (`skill_for`):
        finding is done.
     2. Otherwise one model call runs the skill: the model is given the shipped skill's own file (both
        skills are locked) and, for the writing skill, the scan's report.
-    3. The result is kept when it lost no heading, link, code span, code block, number or name of the
-       original and, for the writing skill, has fewer findings than before. With findings left, or after a
-       failed call, the pass tries once more.
+    3. The result is kept when it lost no heading, link, code span, code block, number, name or line Muxxy
+       reads back of the original (`kept_parts`), nor, in an engineer's text, a name of code or a path, and,
+       for the writing skill, has fewer findings than before. With findings left, or after a failed call, the
+       pass tries once more.
+    4. The last step, by who reads the text (`_last_step`). An operator's text has each sentence that still
+       breaks the rule for Muxxy's own pages left out (`said.checked`): those pages show no internals. An
+       engineer's text keeps every sentence. It names code, paths and errors on purpose, and Muxxy reads its
+       Paths:, Depends on: and Repo: lines back. So the pass may rewrite such a sentence but never drops it,
+       and a text that lost any part above goes out as it was written.
 
 The pass never stops a post: a scanner that cannot run, a HTTP Gateway that does not answer, or a rewrite
 that fails its checks all leave the original text, with the reason in the outcome. The task policy's
@@ -96,7 +102,8 @@ class Outcome:
     model: str = ""
     usd_cost: str = "0"
     before: str = ""
-    # Every sentence of the text broke the rule, so `said.checked` left nothing: `before` holds the text as written.
+    # Every sentence of an operator's text broke the rule, so `said.checked` left nothing: `before` holds the text
+    # as written. An engineer's text is never emptied.
     emptied: bool = False
 
 
@@ -314,9 +321,30 @@ URL = re.compile(r"https?://[^\s)>\]]+")
 NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 WORD = re.compile(r"[a-z][a-z0-9]*")
 # Lines the control plane reads back from an issue or a pull request, which a rewrite must leave as they are:
-# an issue's paths and dependencies, what a pull request closes, and each line of an issue's acceptance checks.
-READ_BACK = re.compile(r"^(?:Paths|Depends on|Closes|Fixes|Resolves)\b.*$", re.MULTILINE | re.IGNORECASE)
-CHECKS_SECTION = re.compile(r"^#{1,6}[ \t]+Acceptance checks[ \t]*\n(.*?)(?=^#{1,6}[ \t]|\Z)", re.MULTILINE | re.DOTALL)
+# an issue's paths, dependencies, repo and the issue it was split from, what a pull request closes, and each line
+# of an issue's acceptance checks (issue_text.py, trackers/*.py).
+READ_BACK = re.compile(
+    r"^[ \t]*(?:Paths|Depends on|Repo|Split from|Closes|Fixes|Resolves)\b.*$", re.MULTILINE | re.IGNORECASE
+)
+CHECKS_SECTION = re.compile(
+    r"^#{1,6}[ \t]+(?:More )?Acceptance checks[ \t]*\n(.*?)(?=^#{1,6}[ \t]|\Z)",
+    re.MULTILINE | re.DOTALL | re.IGNORECASE,
+)
+# Names of code in prose, outside code spans, which an engineer's text keeps as written: a name with an underscore
+# (renew_one, _checked, MH_DATABASE_URL), a dotted name (said.checked, store.py), a name in camel case
+# (PostReviewRequest, useData), an error class (ValueError, HTTPException) and a placeholder in braces ({err}).
+CODE_NAME = re.compile(
+    r"\{[^{}\n]*\}"
+    r"|\b(?=\w*_)(?=\w*[A-Za-z])\w+\b"
+    r"|\b[A-Za-z_]\w+(?:\.[A-Za-z_]\w+)+(?:\(\))?"
+    r"|\b[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]*)+\b"
+    r"|\b[a-z][a-z0-9]*[A-Z]\w*\b"
+    r"|\b[A-Z]\w*(?:Error|Exception)\b"
+)
+# A path in prose: two slashes or more, or a file's name with its extension, with the line it names if any
+# (src/meta_harness/said.py:1077, console/src/features, planner/store.py).
+PATH = re.compile(r"(?<![\w/.:-])(?:[\w.-]+/)+[\w.-]*\w(?::\d+(?:-\d+)?)?")
+MARKDOWN_LINK = re.compile(r"\]\([^)\s]+\)")
 
 
 def read_back_lines(text: str) -> set[int]:
@@ -356,19 +384,35 @@ def findings(text: str, source: str | None = None) -> list[dict[str, Any]]:
     return scanned(text, source)[0]
 
 
-def kept_parts(text: str) -> dict[str, Counter]:
+def read_back(text: str) -> list[str]:
+    """The lines the control plane reads back from a text (READ_BACK, and each line under an Acceptance checks
+    heading), outside code blocks, in order and stripped."""
+    prose = FENCE.sub("", text)
+    checks = [
+        line.strip() for section in CHECKS_SECTION.findall(prose) for line in section.splitlines() if line.strip()
+    ]
+    return [line.strip() for line in READ_BACK.findall(prose)] + checks
+
+
+def code_names(prose: str) -> list[str]:
+    """The names of code and the paths in prose, in code spans or not, outside links and URLs: what an engineer's
+    text keeps as written (CODE_NAME, PATH). A name a rewrite puts in a code span is still kept."""
+    plain = URL.sub(" ", MARKDOWN_LINK.sub("]", prose.replace("`", " ")))
+    paths = [p for p in PATH.findall(plain) if p.count("/") >= 2 or "." in p.rsplit("/", 1)[-1]]
+    return paths + CODE_NAME.findall(PATH.sub(" ", plain))
+
+
+def kept_parts(text: str, reader: str = ENGINEER) -> dict[str, Counter]:
     """The parts of a text a rewrite must keep, each with how often it occurs: the lines the control plane
     reads back, fenced code blocks, code spans, headings, link targets, and the numbers and this deployment's
-    names outside code."""
+    names outside code. An engineer's text keeps its names of code and its paths too; an operator's may lose
+    them, since the plain-language skill writes them in plain words."""
     blocks = [match.group(0) for match in FENCE.finditer(text)]
     prose = FENCE.sub("", text)
     spans = CODE_SPAN.findall(prose)
     outside = CODE_SPAN.sub("", prose)
-    checks = [
-        line.strip() for section in CHECKS_SECTION.findall(prose) for line in section.splitlines() if line.strip()
-    ]
-    return {
-        "line Muxxy reads back": Counter([line.strip() for line in READ_BACK.findall(prose)] + checks),
+    parts = {
+        "line Muxxy reads back": Counter(read_back(text)),
         "code block": Counter(blocks),
         "code span": Counter(spans),
         "heading": Counter(line.rstrip() for line in HEADING.findall(outside)),
@@ -376,11 +420,14 @@ def kept_parts(text: str) -> dict[str, Counter]:
         "number": Counter(NUMBER.findall(outside)),
         "name": Counter(word for word in WORD.findall(outside.lower()) if word in names()),
     }
+    if reader != OPERATOR:
+        parts["name of code"] = Counter(code_names(prose))
+    return parts
 
 
-def lost(original: str, rewrite: str) -> str:
+def lost(original: str, rewrite: str, reader: str = ENGINEER) -> str:
     """What a rewrite dropped that the original had, as a reason; empty when it kept everything."""
-    before, after = kept_parts(original), kept_parts(rewrite)
+    before, after = kept_parts(original, reader), kept_parts(rewrite, reader)
     for name, parts in before.items():
         missing = parts - after[name]
         if missing:
@@ -483,13 +530,21 @@ async def rewrite(
     return written, str(result.get("usd_cost") or "0")
 
 
-def _checked(outcome: Outcome) -> Outcome:
-    """The outcome with `said.checked` run on its text: the last step of the pass, whatever came before."""
-    text = said.checked(outcome.text)
-    if text != outcome.text:
-        outcome.before = outcome.before or outcome.text
-        outcome.text, outcome.kept = text, True
-        outcome.emptied = not text.strip()
+def _last_step(outcome: Outcome, original: str, reader: str) -> Outcome:
+    """The pass's last step, whatever came before it, by who reads the text. An operator's text, on Muxxy's own
+    pages, has each sentence that still breaks the rule for those pages left out (`said.checked`). An engineer's
+    text keeps every sentence: it names code, paths and errors on purpose, and Muxxy reads its structured lines
+    back. Its rewrite was held to `lost` already; held to it again here, so a text that lost any part goes out
+    as it was written, whatever step comes before this one."""
+    if reader == OPERATOR:
+        text = said.checked(outcome.text)
+        if text != outcome.text:
+            outcome.before = outcome.before or outcome.text
+            outcome.text, outcome.kept = text, True
+            outcome.emptied = not text.strip()
+        return outcome
+    if outcome.text != original and (reason := lost(original, outcome.text, reader)):
+        outcome.text, outcome.before, outcome.kept, outcome.reason = original, "", False, reason
     return outcome
 
 
@@ -530,12 +585,13 @@ def limit_spent() -> bool:
 async def check(
     text: str, transport: httpx.AsyncBaseTransport | None = None, *, reader: str = ENGINEER, short: bool = False
 ) -> Outcome | None:
-    """Run the pass on one text, ending with `said.checked`. reader: who reads it. short: it is a title or a
-    name. Returns None when the pass is off or the text is empty: nothing to record. Never raises: whatever
-    goes wrong, the outcome carries the original text and the reason."""
+    """Run the pass on one text, ending with the last step for its reader (`_last_step`). reader: who reads it,
+    the outbound Context's `audience`. short: it is a title or a name. Returns None when the pass is off or the
+    text is empty: nothing to record. Never raises: whatever goes wrong, the outcome carries the original text
+    and the reason."""
     if not text.strip() or not enabled():
         return None
-    return _checked(await _rewritten(text, transport, reader, short))
+    return _last_step(await _rewritten(text, transport, reader, short), text, reader)
 
 
 async def _rewritten(text: str, transport: httpx.AsyncBaseTransport | None, reader: str, short: bool) -> Outcome:
@@ -574,7 +630,7 @@ async def _rewritten(text: str, transport: httpx.AsyncBaseTransport | None, read
                 outcome.reason = str(err)
                 continue
             outcome.rewritten, cost = True, cost + Decimal(usd or "0")
-            if reason := lost(text, written):
+            if reason := lost(text, written, reader):
                 outcome.reason = reason
                 continue
             if not checks:
@@ -620,7 +676,8 @@ async def check_all(
     for text, job in zip(texts, jobs, strict=True):
         if job in late:
             job.cancel()
-            outcomes.append(_checked(Outcome(text=text, reason=f"the writing pass took over {PASS_SECONDS} seconds")))
+            late_one = Outcome(text=text, reason=f"the writing pass took over {PASS_SECONDS} seconds")
+            outcomes.append(_last_step(late_one, text, reader))
         else:
             outcomes.append(job.result())
     return outcomes
