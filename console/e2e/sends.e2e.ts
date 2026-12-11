@@ -1,8 +1,8 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { answer } from "./world";
 
-// A press is answered in the same frame, and its answer is shown with no read (docs/specs/console-feedback.md,
-// part 3). The service's answer to the press is held back until the test lets it go.
+// A press is answered in the same frame, and its answer is shown with no read (docs/technical-design.md,
+// "Console rules", Updates). The service's answer to the press is held back until the test lets it go.
 
 async function serve(page: Page, held: (route: Route) => void, asked: string[]): Promise<void> {
   await page.addInitScript(() => {

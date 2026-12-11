@@ -1,6 +1,6 @@
 """A goal's row is built in one place (planner/service.py `rows`): the goal list and a goal's own read serve the
 same row, so a page that reads one goal can put its row into every list that holds the goal
-(docs/specs/console-feedback.md)."""
+(docs/technical-design.md, "Console rules", Updates)."""
 
 import pytest
 
