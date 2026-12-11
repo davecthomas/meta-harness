@@ -535,7 +535,6 @@ const NOT_MOVED = [
   "features/goals/SpecField.tsx",
   "features/goals/StartAfter.tsx",
   "features/goals/budget.tsx",
-  "features/tasks/TasksPage.tsx",
 ];
 
 test("no new file runs a read outside the store", () => {
@@ -546,9 +545,7 @@ test("no new file runs a read outside the store", () => {
 
 // The files that still run a send themselves, with a busy flag of their own. The list only shrinks: a control
 // that moves runs its send through useAction (action.ts), or is ActionButton, ConfirmButton or InlineField.
-const SENDS_NOT_MOVED = [
-  "features/tasks/TasksPage.tsx",
-];
+const SENDS_NOT_MOVED: string[] = [];
 
 test("no new file runs a send outside useAction", () => {
   const found = having(/\bnotMovedSend\(/, ["action.ts"]);
@@ -579,7 +576,6 @@ const OLD_SIGNALS = [
   "features/goals/needActions.tsx",
   "features/goals/tabs/PlanTab.tsx",
   "features/goals/tabs/WorkTab.tsx",
-  "features/tasks/TasksPage.tsx",
 ];
 
 test("no new file sends or hears a signal from before the store", () => {
