@@ -132,8 +132,6 @@ UNFINISHED_TASK_STATUSES = ["queued", "blocked", "running", "taken_over", "ready
 # A watching goal in one of these has a timed sweep, which leaves out its ended closed issues.
 SWEPT_WATCHING_STATUSES = ("active", "budget_exhausted")
 FOLLOWED_UP_STATUSES = ["met", "canceled", "paused", "stalled"]
-# Where a repo's workflow files are: GitHub takes a push that changes one only from access that allows it.
-WORKFLOW_FILES = f"{code_hosts.WORKFLOWS_DIR}/"
 FOLLOW_UP_SECONDS = 3600.0
 
 log = logging.getLogger("meta_harness.planner")
@@ -609,7 +607,8 @@ async def _take_in_one(
     # An issue that changes a workflow file runs only where the goal's access may push one: without it the task
     # would run to the end and fail at the push. No answer lifts this hold. The access it names does, at the next
     # sweep. A person still approves the change itself before it is pushed (tasks/workflow_changes.py).
-    workflow_files = [p for p in issue.paths if p.strip().removeprefix("./").startswith(WORKFLOW_FILES)]
+    # The push asks the same rule (code_hosts.workflow_files): a local action needs no such permission.
+    workflow_files = code_hosts.workflow_files(issue.paths)
     try:
         refused = await code_hosts.of().why_no_workflows(issue.repo) if workflow_files else ""
         unread = None

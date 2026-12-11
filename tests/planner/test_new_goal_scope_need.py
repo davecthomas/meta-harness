@@ -63,7 +63,13 @@ def test_a_workflow_path_asks_for_the_scope_when_it_is_missing_and_not_when_it_i
 
 
 def test_for_new_goal_names_only_the_issues_that_change_a_workflow_file():
-    paths = {"a#1": ["./.github/workflows/ci.yml"], "a#2": ["src"]}
+    paths = {
+        "a#1": ["./.github/workflows/ci.yml"],
+        "a#2": ["src"],
+        "a#3": [".github/workflows"],
+        # GitHub needs no workflows permission to push a local action.
+        "a#4": [".github/actions/setup/action.yml"],
+    }
     [need] = for_new_goal(paths, [github_user.WORKFLOW_SCOPE], "dave")
-    assert need["issues"] == ["a#1"] and need["signature"] == "github_scope:dave:workflow"
+    assert need["issues"] == ["a#1", "a#3"] and need["signature"] == "github_scope:dave:workflow"
     assert for_new_goal(paths, [], "dave") == []
