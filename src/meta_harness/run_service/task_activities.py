@@ -20,7 +20,7 @@ from psycopg.types.json import Jsonb
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from meta_harness import db
+from meta_harness import db, outside
 from meta_harness.run_service import events, goal_grants
 from meta_harness.run_service.shared import (
     DEFAULT_SPEND_LIMIT_USD,
@@ -30,6 +30,7 @@ from meta_harness.run_service.shared import (
     TaskSpec,
     TaskStatusRequest,
 )
+from meta_harness.supervisor import failures
 from meta_harness.tasks.client import TaskApiError, TaskClient
 from meta_harness import clients
 
@@ -279,6 +280,31 @@ async def record_attempt(record: AttemptRecord) -> None:
     )
     # Only once the event is stored is the spend counted as spent, so the goal holds its grant back till then.
     await asyncio.to_thread(goal_grants.release, record.task_id)
+    # Last, so a retry of this activity after a failure above counts the run once.
+    observe_models(record)
+
+
+# The systems a run's model calls go through. They happen inside the run's sandbox, out of the control plane's sight.
+MODEL_SYSTEMS = ("model_gateway", "model_provider")
+
+
+def observe_models(record: AttemptRecord) -> None:
+    """What a run's record shows of the model gateway and the model provider (outside.py), the only place the
+    control plane sees them. A run that ended on their failure counts as a give-up of the system its error names,
+    so enough of them put it down: the scheduler starts no run into it, and a task it failed waits for it and runs
+    once more when it is back. A run whose model answered counts as both systems answering. A call the gateway
+    refused for good names no system (outside.classify), so one task's own bad request puts nothing down."""
+    harness = record.harness
+    if harness is None:
+        return
+    if harness.end_reason in failures.PROVIDER_END_REASONS:
+        system = outside.classify(f"({harness.end_reason}): {harness.error or ''}")
+        if system is not None and system.id in MODEL_SYSTEMS:
+            outside.gave_up(system, harness.error or harness.end_reason)
+        return
+    if harness.tokens_out > 0:
+        for system in MODEL_SYSTEMS:
+            outside.worked(system)
 
 
 @activity.defn
