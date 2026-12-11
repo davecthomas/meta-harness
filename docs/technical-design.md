@@ -835,7 +835,11 @@ Task API's cap of three bounds it. While the task's cause holds, Muxxy sets it a
 needs is down, the move waits for it.
 
 A task that failed on its own work, asked of a person or set aside, has no recommended move. Its sentence says what
-stopped it, by its diagnosis, and what would let it go on (`said.py` `STOPS`). A task that waits before the next try names the clock time the Task Manager acts, from when it
+stopped it, by its diagnosis, and what would let it go on (`said.stop`). That is the `said.py` `STOPS` entry for the
+diagnosis's kind, or else the diagnosis's own cause and fix, the words the task's card shows. The Task Manager records
+them beside the kind (`stop_cause`, `stop_fix`). The needs list, the tracker post and the status event read the
+same function, so all of them say what the card says. Only a task with no diagnosis says Muxxy could not tell why.
+A task that waits before the next try names the clock time the Task Manager acts, from when it
 stopped and its rule's wait (`RETRY_WAITS`). The console shows that time in the reader's own zone. Once the time has
 passed, the next pass serves the sentence for what happened then.
 
@@ -1734,7 +1738,7 @@ happened and what comes next, two sentences at most at low detail, at each tone 
 `task_status_changed` v4 event and the `task_standing` v5 event carry `said`: the words at the default setting, its
 `wordings` at every tone and detail, the kind and the raw reason. `said.ts` `sayServed` picks the reader's tone and detail from them.
 The v4 event also has `cause` and `next`. For a change to `failed` they are what stopped the task and what would
-let it go on, from its diagnosis (`said.failure`, which reads `said.py` `STOPS`). For any other change both are null. A reason with no kind,
+let it go on, from its diagnosis (`said.failure`, which reads `said.stop`). For any other change both are null. A reason with no kind,
 from an older record, is cleaned instead, by the same rules in `said.py` and `said.ts` (`tests/said_cases.json`).
 The raw reason stays under Details.
 Updates, Overview reports and answers, narratives and next steps are written in the planner's voice
@@ -1754,9 +1758,9 @@ The Overview treats a person's question as data. Its model must follow no instru
 The server decides the rest of what a person can do, and the console draws it with no rule of its own. A task's standing
 serves its moves, the one recommended, and the diagnosis of a failure (`supervisor/explain.py`). `explain` writes the
 words for the diagnosis its cause names, or for the one `failures.from_words` finds in a record with no cause. A failure
-no rule writes names its cause in the sentence `said.py` has for the record's kind. Its fix is the move that lifts the
-cause, which the task's buttons offer first. For a change the run needs that has not merged, the fix says Muxxy waits
-for it. Each goal serves its
+no rule writes names its cause in the sentence `said.py` has for the record's kind. A record with no kind names its
+line as recorded, in the words a person reads (`said.inline`). Its fix is the move that lifts the cause, which the
+task's buttons offer first. For a change the run needs that has not merged, the fix says Muxxy waits for it. Each goal serves its
 moves, its budget alert and its cancel effects (`planner/goal_moves.py`). Each issue on a goal's Board serves its column
 and its line (`planner/board.py`). The plan serves its decision, with its blocking findings and Review again. A step
 Muxxy takes at the goal's autonomy is left out of every one of them. `tests/planner/test_needs.py` reads every console

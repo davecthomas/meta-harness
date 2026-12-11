@@ -173,6 +173,29 @@ def test_failed_status_event_carries_its_diagnosis_and_other_statuses_carry_null
     assert (failure[1]["cause"], failure[1]["next"]) == said.STOPS["no_change"]
 
 
+def test_a_failed_status_event_carries_the_cause_its_card_shows_when_no_rule_writes_it(api, events):
+    """A run stopped for its disk use has no sentence in said.py STOPS: the event says what the task's card says."""
+    from meta_harness.supervisor import explain
+
+    task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
+    api.post(f"/v1/tasks/{task['id']}/status", json={"status": "running"}, headers=_as(SERVICE_KEY))
+    failed = api.post(
+        f"/v1/tasks/{task['id']}/status",
+        json={
+            "status": "failed",
+            "reason": "DiskLimit: Muxxy stopped the run because its files held 11.0 GB",
+            "reason_kind": "run_disk_limit",
+            "reason_facts": {"cause": "DiskLimit"},
+        },
+        headers=_as(SERVICE_KEY),
+    ).json()
+
+    found = explain.diagnose(failed)
+    [*_, failure] = [event for event in events.events if event[0] == "task_status_changed"]
+    assert (failure[1]["cause"], failure[1]["next"]) == (found["cause"], found["fix"])
+    assert failure[1]["cause"] == "Muxxy stopped the task's run because it wrote more to disk than one run may."
+
+
 def test_cancel_ends_a_queued_task_and_flags_a_running_one(api, events):
     queued = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
     canceled = api.post(f"/v1/tasks/{queued['id']}/cancel", headers=_as(CALLER_KEY)).json()

@@ -233,7 +233,8 @@ def test_a_tasks_sentence_is_written_from_its_facts_not_its_recorded_reason():
 
     said = [n["what"] for n in actions.for_goal(goal, links, tasks, most=10)]
 
-    assert "Export failed after opening PR #12: merge refused. Retry runs it again." in said
+    # A failed task is said as its card says it (said.failure): a record no rule reads names its line, cleaned.
+    assert "Export failed after opening PR #12. Muxxy recorded: merge refused. Retry runs it again." in said
     assert "Import reached its spend limit." in said
     assert "Billing: merge refused. Merge refused." in said
     assert "Search has not started: it waits for you to decide." in said

@@ -237,14 +237,17 @@ def _unmatched(
     detail: str, unresolved: bool, read: "Read", kind: str | None, facts: dict[str, Any] | None
 ) -> Diagnosis:
     """A failure no rule writes. Its cause is the sentence said.py has for the record's kind, else the line as
-    recorded. Its fix is the move that lifts the cause (failures.Read.lift), which a failed task's moves offer first
-    (moves.ranked), so the card and the buttons agree. A review loop's fix is the review's own."""
+    recorded, in the words a person reads (said.inline): the needs list, the tracker and the Task Manager say this
+    cause too (said.stop), so it holds no internals. Its fix is the move that lifts the cause
+    (failures.Read.lift), which a failed task's moves offer first (moves.ranked), so the card and the buttons
+    agree. A review loop's fix is the review's own."""
     from meta_harness import said
 
     if kind and kind in said.KINDS:
         cause = said.happened(kind, facts)
     else:
-        cause = f"Muxxy recorded: {detail}" if detail else "No reason was recorded."
+        line = said.inline(detail)
+        cause = f"Muxxy recorded: {line}" if line else "No reason was recorded."
     if unresolved:
         fix = "Read the last review on the task's page, then merge, retry or fix it yourself."
     else:
