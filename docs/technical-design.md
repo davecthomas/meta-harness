@@ -2128,12 +2128,19 @@ request makes the fix, in a new clone.
 - **Check logs:** for a failed check that a GitHub Actions job ran, a fix run's prompt holds that job's log up to
   its last error line, cut to 4,000 characters, for at most five checks (`GitHub.failed_job_log`,
   `activities._failed_checks`). The log is data between markers. A check with no log keeps its summary.
-- **Checks the base fails too:** for a failed check that also failed on the base's newest commit, the fix run's
-  prompt quotes the base's log as well and tells the run to leave that failure to the task that repairs the base
-  (`fix-check-on-base`, `activities._failing_on_base`). When each fix run fixed the base's failure itself, every open
-  pull request changed the same lines, and they conflicted. The task that repairs the base (`planner/base_fix.py`)
-  gets no such note. A run whose every failure is the base's changes nothing, so the task ends `review_unresolved`
-  (Fix limits). A base that can't be read in 15 seconds leaves the prompt as it was.
+- **Checks the base fails too:** a failed check that also failed on the base is the base's, not the pull request's
+  (`run_service/base_failures.py`). "The base" is its newest commit and the base commit the head was built on. So a
+  failure the base has fixed since stays the base's: bringing the base in clears it. `wait_checks` leaves such a
+  check out of the failures and lists it in `ChecksResult.inherited`. A pull request whose every failure is the
+  base's has passed. No fix run starts, and it goes on to its review. Its status says its checks passed, apart from
+  checks already failing on the default branch. The reviewer is told those checks don't hold it. A base that can't
+  be read leaves every failure the pull request's.
+- **Base failures in a fix:** a fix run for the pull request's own failures may meet a check the base started
+  failing after the wait. Its prompt quotes the base's log of that check and tells the run to leave it to the task
+  that repairs the base (`fix-check-on-base`, `activities._failing_on_base`). When each fix run fixed the base's
+  failure itself, every open pull request changed the same lines, and they conflicted. The task that repairs the
+  base (`planner/base_fix.py`) gets no such note. A base that can't be read in 15 seconds leaves the prompt as it
+  was.
 - **Tests in a run:** a task's run tests the files it changed and each acceptance check. The repo's own checks run
   the whole suite on the pull request (`repo-task-v6`).
 - **Status:** the task's status says each step as it starts: waiting for checks, review N running, or fixing what
@@ -2152,7 +2159,9 @@ request makes the fix, in a new clone.
   reviewer is available, it ends `ready` and unreviewed. Only an operator can merge it.
 - **Merge reasons:** the reason names the pull request by its number and says what happens next. It never holds a
   commit, a model, GitHub's refusal or its API path, which go to the log. A refusal for required checks that haven't
-  started reads "Ready to merge pull request #N once GitHub runs its required checks."
+  started reads "Ready to merge pull request #N once GitHub runs its required checks." A refusal for checks that
+  fail on the base too reads "Ready to merge pull request #N once the default branch's checks pass." That task ends
+  with the reason kind `base_failing` (A failing base, below).
 
 At Chill and Standard, an operator can dismiss findings during `hold_minutes` (0 by default). Assertive and YOLO skip
 this hold. At any level, an operator can take over one round, and only they can release it. Their verdict replaces the
@@ -2175,6 +2184,14 @@ also have any approval that [Changes that need approval](#changes-that-need-appr
   comes first.
 - **Retries:** if the head is still the last one with a clean review, only its checks run again. If the review record
   can't be read, the pull request is reviewed again.
+- **A failing base:** no merge waits for the base's own checks: `merge_wait_minutes` only turns base repair on. A
+  pull request whose only failed checks fail on the base too merges at once when GitHub lets it, as it does when
+  those checks aren't required. The wait after the merge then counts them inherited. When one is required, GitHub
+  refuses the merge and the task ends `ready`. The Task Manager reads the head's failures the same way
+  (`supervisor/loop.py`, `_how_mergeable`). While the base's newest commit still fails them, the merge waits
+  (`merge_waits_for_base`), and that wait doesn't go stale: the base's repair has its own tries and asks. Once the
+  base passes them, the Task Manager asks for the merge (`merge_due`). The merge brings the base in, the new head's
+  checks run, and it merges once they pass.
 
 ### Failures on the base
 
@@ -2190,6 +2207,12 @@ Failures already on the base shouldn't count against a pull request. Muxxy finds
   `MH_BASE_CHECK_SECONDS` (1200) counts as failing. The run's prompt lists each failing check with the end of its
   output and tells the run to leave it alone (`said_to_run`). The review's prompt says a failure the base has too does
   not hold the pull request (`said_to_review`). The workflow takes this path behind `workflow.patched("base-checks")`.
+- **A change's code-host checks:** one function says which of a change's failed checks the change caused
+  (`run_service/base_failures.py`). Every reader of a change's checks uses it: the wait before a review
+  (`wait_checks`), the wait after a merge (`_not_this_merges`), a merge GitHub refused (`_refused_checks`), the Task
+  Manager's read of a parked pull request, and the goal sweep's record of one (`planner/sweep.py`). Each records
+  the base's failures beside the change's, as `inherited` on `pull_request_checks` and `merge_checks`. The
+  console's Checks tab still shows each check as the code host reports it.
 - **The code host's word:** before the sandbox runs a base commit's standing checks, Muxxy reads that commit's
   code-host checks. When at least one ran, none is still running and none failed, it keeps the standing checks as
   passing and the sandbox runs nothing (`base_checks.host_passed`). Muxxy takes the host's word only for a passing
@@ -2222,7 +2245,7 @@ When base repair is on, no base fix for this merge commit starts until the task 
 Failed GitHub Actions jobs rerun only while the commit is the base's newest. Each remaining failure has one owner, in
 this order:
 
-1. Base repair owns a check that failed on the commit before the merge.
+1. Base repair owns a check that failed on the commit before the merge (`base_failures.shared`, as before a review).
 2. This task owns a check that failed on its merge commit, even if another task merged later.
 3. If a check failed only on the newer commit whose result Muxxy used, the other task that merged that commit owns it.
    If no other task did, this task owns it.
@@ -3748,7 +3771,7 @@ name used more than once in the code has its module beside it.
 | `BudgetHold` | none (dataclass) | Marks a running task as waiting on an operator, or not. |
 | `Candidate` | none (dataclass) | Pairs a harness profile with a model for a run. |
 | `ChecksRequest` | none (dataclass) | Asks for the checks on a commit. |
-| `ChecksResult` | none (dataclass) | Reports how a commit's checks ended, or that they're pending. |
+| `ChecksResult` | none (dataclass) | Reports how a commit's checks ended, or that they're pending, with the base's failures apart from the change's. |
 | `CleanupResult` | none (dataclass) | Reports a run's grant spend after its cleanup. |
 | `CommentRequest` | none (dataclass) | Asks to comment on a task's pull request. |
 | `DeliverRequest` | none (dataclass) | Carries an operator's message to a run. |

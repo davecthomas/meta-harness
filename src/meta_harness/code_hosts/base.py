@@ -361,6 +361,10 @@ class CodeHost(Protocol):
     # Whether commit is sha or comes after it on its history, so it holds sha's change.
     async def contains(self, repo: str, commit: str, sha: str) -> bool: ...
 
+    # The newest commit of base that sha holds: where a branch's change sits on its base. "" when the host does not
+    # say.
+    async def merge_base(self, repo: str, base: str, sha: str) -> str: ...
+
     # The repo's newest published releases, newest first, drafts and prereleases left out. A repo with no releases
     # has an empty list.
     async def releases(self, repo: str) -> list[Release]: ...

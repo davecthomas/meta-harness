@@ -172,7 +172,16 @@ FAILURES = ("transient", "permanent")
 # The goals under which a task the supervisor retries would run: a task of any other goal would only be held.
 RUNNABLE = ("none", "active", "budget_exhausted")
 # How a parked task's open pull request stands for a merge (pulls.MERGEABLE).
-MERGEABLE = ("clean", "conflict", "checks_failed", "checks_pending", "checks_missing", "blocked", "unknown")
+MERGEABLE = (
+    "clean",
+    "conflict",
+    "checks_failed",
+    "base_failing",
+    "checks_pending",
+    "checks_missing",
+    "blocked",
+    "unknown",
+)
 # The operator's situations whose buttons are on the task's page already, beside its status: a budget hold, a
 # review hold, a review a person took, a workflow change to approve. Every other operator's situation offers
 # moves (moves.ranked), so each ask has a button that does it.
@@ -1221,12 +1230,26 @@ def _to_merge(facts: Facts) -> Decision:
     """A ready task of a goal that merges by itself: its workflow ended without merging, so the supervisor
     sees the merge through. It asks for the merge when the code host would take it, sends a conflict or a
     failed check back for a fix, waits on checks that have not reported, and starts again checks that never
-    started. It hands the task to an operator only when the code host wants something only a person gives,
+    started. A check that fails on the default branch too is not the pull request's to fix (first principle 2):
+    the merge waits until the default branch passes it, and is then asked for, since the merge brings the base in
+    first. It hands the task to an operator only when the code host wants something only a person gives,
     when its own tries are used up, or when a wait has gone on too long, and offers a button that does the
     next step."""
     how = facts.mergeable
     if how == "checks_missing":
         return _checks_missing(facts)
+    if how == "base_failing":
+        # The base's repair is separate work, with its own tries and its own asks (base_repair.py): this wait
+        # ends when it does.
+        return Decision(
+            "supervisor",
+            "merge_waits_for_base",
+            f"the checks that fail on {_pr(facts)} also fail on the default branch, so the merge waits until they "
+            "pass there",
+            action="wait",
+            kind="merge_waits_for_base",
+            facts=_named(facts),
+        )
     if how == "blocked":
         return Decision(
             "operator",
@@ -1467,6 +1490,7 @@ RULES: dict[str, Rule] = {
     "merge_tries_used": Rule(("merge_tries_used",), _OP),
     "merge_conflict": Rule(("merge_conflict",), _SUP, "conflict", "drives_left"),
     "merge_checks_failed": Rule(("merge_checks_failed",), _SUP, "flaky_check", "drives_left"),
+    "merge_waits_for_base": Rule(("merge_waits_for_base",), _SUP),
     "checks_missing_waiting": Rule(("checks_missing_waiting",), _SUP),
     "checks_missing": Rule(("checks_missing",), _SUP, "flaky_check", "checks_restarted"),
     "checks_missing_restarted": Rule(("checks_missing_restarted",), _OP),

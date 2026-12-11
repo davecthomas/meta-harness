@@ -372,6 +372,9 @@ KINDS: dict[str, Kind] = {
     "merge_checks_failed": Kind(
         "The checks of {pr} failed after its review.", "Muxxy runs them again, and fixes what still fails."
     ),
+    "merge_waits_for_base": Kind(
+        "The checks that fail on {pr} also fail on the default branch.", "Muxxy merges it once they pass there."
+    ),
     "checks_missing_waiting": Kind(
         "GitHub has not started the checks {pr} needs ({checks}) yet.", "The merge waits for them."
     ),
@@ -395,7 +398,7 @@ KINDS: dict[str, Kind] = {
     ),
     "back_to_review": Kind("{Pr} is open again.", "Its checks and a review come next."),
     "waiting_for_checks": Kind("{Pr} is open.", "Muxxy waits for its checks."),
-    "reviewing": Kind("The checks of {pr} passed.", "Review {round} is running."),
+    "reviewing": Kind("The checks of {pr} {checks_found}.", "Review {round} is running."),
     "base_in_review_stands": Kind(
         "Muxxy merged the latest {base} into {pr}, and the pull request's own changes are the same as at its last "
         "review.",

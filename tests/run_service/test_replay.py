@@ -38,6 +38,7 @@ from meta_harness.run_service.budget_activities import BudgetHold, GoalBudget
 from meta_harness.run_service.prompt_activities import RunPromptRecord
 from meta_harness.run_service.shared import (
     AttemptRecord,
+    MergeResult,
     OperatorMessage,
     PublishedRecord,
     RouteRecord,
@@ -361,6 +362,25 @@ SCENARIOS = {
         "base_missing": True,
         "base_checks": [FailedBaseCheck("uv run pytest -q", "found later")],
         "base_stops": 1,
+    },
+    # The head's only failed check fails on the base too: wait_checks says it passed with the base's failure
+    # beside it, so no fix run starts, and the review and the merge follow. The workflow runs the steps it ran for
+    # a pass before, so this needs no patch: it keeps the new path's answer under replay.
+    "base-failures-reviewed": {
+        "verdicts": [CLEAN],
+        "goal_id": "g-1",
+        "auto_merge": True,
+        "checks": {"c0": "inherited"},
+    },
+    # The same, with GitHub refusing the merge for that check: the task ends ready, waiting for the base.
+    "base-failures-merge-waits": {
+        "verdicts": [CLEAN],
+        "goal_id": "g-1",
+        "auto_merge": True,
+        "checks": {"c0": "inherited"},
+        "merges": [
+            MergeResult(state="blocked", head_sha="c0", detail="405: required check failed", checks="inherited")
+        ],
     },
 }
 
