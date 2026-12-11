@@ -1,8 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Goal, GoalPlan as Plan, PlanAsk } from "../../api";
+import { readNow } from "../../data";
 import { theme } from "../../theme";
 import { saysOnce } from "../../saysOnce";
 import { ActionButton } from "../../components/ActionButton";
@@ -502,4 +503,37 @@ test("the decision boxes the page draws say each fact once", () => {
     saysOnce(container);
     unmount();
   }
+});
+
+// The configuration is read again when it changes, when the tab comes back into view and when the stream of
+// changes opens again. None of those undoes what the operator chose for this plan.
+test("keeping the new tasks out of the tracker stays chosen when the configuration is read again", async () => {
+  let limitsRead = 0;
+  const plan = {
+    goal_id: "g-1", status: "planning", planning_task_id: null, approved_at: null, label: "x", planning_usd: "4.00", decision: READY, glance: null,
+    plan: { version: 3, drafts: [{ draft_id: "api", repo: "o/r", title: "Build api", body: "", labels: [], depends_on: [] }], gaps: [], gap_choices: {}, invalid: [], source: "planned", task_id: null, note: null, created: {}, created_by: "x", created_at: "2025-01-01T00:00:00Z" },
+  };
+  const json = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
+  vi.stubGlobal("fetch", (url: string) => {
+    const path = String(url).split("?")[0];
+    if (path.endsWith("/v1/limits")) {
+      limitsRead += 1;
+      return json({ max_parallel: null, max_sandboxes: null, track_new_tasks: true });
+    }
+    if (path.endsWith("/v1/goals/g-1/plan")) return json(plan);
+    if (/\/v1\/(tasks|goals)\b/.test(path)) return json({ items: [], total: 0 });
+    return json({});
+  });
+  const { PlanBody } = await import("./PlanPage");
+  const goal = { id: "g-1", status: "planning", tracker: "github" } as unknown as Goal;
+  shown(<PlanBody goal={goal} onApproved={() => undefined} onChanged={() => undefined} />);
+  const track = () => screen.getByTestId("approve-track") as HTMLInputElement;
+  await screen.findByTestId("approve-track");
+  await waitFor(() => expect(limitsRead).toBe(1));
+  expect(track().checked).toBe(true);
+  fireEvent.click(track());
+  expect(track().checked).toBe(false);
+  await act(() => readNow(planApi.limits()));
+  expect(limitsRead).toBe(2);
+  expect(track().checked).toBe(false);
 });

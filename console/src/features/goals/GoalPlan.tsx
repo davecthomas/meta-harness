@@ -291,6 +291,15 @@ export function plannedIn(plan: { source: string; created_at: string }, asked: s
   return `Planned in ${spanWords(made - Date.parse(asked))}, ${waited}`;
 }
 
+// Whether a plan's new tasks go to the goal's tracker when it is approved, or stay in the meta-harness. It
+// starts as the planning configuration says, until the operator chooses the other for this plan. A later read
+// of the configuration keeps their choice.
+export function useTrackNewTasks(): [boolean, (track: boolean) => void] {
+  const configured = useData(api.limits()).data?.track_new_tasks !== false;
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  return [chosen ?? configured, setChosen];
+}
+
 // embedded: the section is part of the Plan page, which draws the plan's decision and its changes itself: the
 // section then shows the tasks alone, with no Approve or Plan again of its own. onShown: told each plan read.
 export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal: Goal; onApproved: () => void; embedded?: boolean; onShown?: (plan: Plan | null) => void }) {
@@ -307,11 +316,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
   const [edited, setEdited] = useState<PlanDraft[] | null>(null);
   // The decisions on the goal's issues as edited here and not yet saved; null when they are the saved version's.
   const [editedItems, setEditedItems] = useState<PlanItem[] | null>(null);
-  // Whether the new tasks go to the goal's tracker when the plan is approved, or stay in the meta-harness. It
-  // starts as the planning configuration says, until the operator chooses the other for this plan.
-  const configured = useData(api.limits()).data?.track_new_tasks !== false;
-  const [chosen, setTrack] = useState<boolean | null>(null);
-  const track = chosen ?? configured;
+  const [track, setTrack] = useTrackNewTasks();
   const [editing, setEditing] = useState<{ draft: PlanDraft; isNew: boolean } | null>(null);
   const [asking, setAsking] = useState<"approve" | "replan" | null>(null);
   const [note, setNote] = useState("");

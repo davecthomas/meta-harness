@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { NativeSelect, Select, Stack, Switch, Text, TextInput } from "@mantine/core";
-import { api, type Tracker, type TrackerChoices } from "../../api";
+import { api, type Tracker } from "../../api";
 import { useData } from "../../data";
 import { NewGoalAssignee } from "./NewGoalAssignee";
 
@@ -131,19 +131,12 @@ export function ChoiceField(props: {
   scope?: Record<string, string>;
   waiting?: string;
   keyCase?: boolean;
-  // Told each list as it is read.
-  onLoaded?: (found: TrackerChoices) => void;
 }) {
-  const told = useRef(props.onLoaded);
-  told.current = props.onLoaded;
   // The scope as text, so a new object with the same values is the same read.
   const scope = JSON.stringify(props.scope ?? {});
   const { data, error: failed } = useData(props.waiting ? null : api.trackerChoiceList(props.scheme, props.name, JSON.parse(scope)));
   const choices = data?.choices ?? null;
   const error = data ? null : failed;
-  useEffect(() => {
-    if (data) told.current?.(data);
-  }, [data]);
   const chosen = props.value.trim();
   if (error) {
     return (
