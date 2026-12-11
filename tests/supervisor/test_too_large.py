@@ -108,3 +108,14 @@ def test_a_task_with_a_pull_request_or_another_failure_is_not_too_large(world):
     assert not too_large.too_large({**TASK, "pr_url": "https://github.com/o/r/pull/1"}, None)
     assert not too_large.too_large({**TASK, "status_reason": "ended ERROR (spend_limit)"}, None)
     assert too_large.too_large({**TASK, "complexity": "high"}, None)
+
+
+def test_the_size_test_holds_whatever_muxxys_tries_and_its_own_split_adds_them(world):
+    world["tried"] = 1
+
+    assert too_large.larger_than_a_run(TASK, None), "a person's Split still takes it"
+    assert not too_large.too_large(TASK, None), "Muxxy's own tries are used"
+    assert not too_large.larger_than_a_run({**TASK, "pr_url": "https://github.com/o/r/pull/1"}, None)
+    assert not too_large.larger_than_a_run({**TASK, "status_reason": "ended ERROR (spend_limit)"}, None)
+    world["over"] = False
+    assert not too_large.larger_than_a_run(TASK, None), "a task that fits one run is retried, not split"

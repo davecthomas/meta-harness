@@ -11,6 +11,7 @@ comment naming its parts (splits.announce).
 
 import asyncio
 import functools
+import logging
 from typing import Any
 
 from meta_harness import outbound
@@ -18,8 +19,11 @@ from meta_harness import db
 from meta_harness.planner import assignees, filings, ready, splits, store
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.run_service import provenance, writing
+from meta_harness.tasks.client import TaskApiError
 from meta_harness.trackers.base import TrackerError
 from meta_harness import errors
+
+log = logging.getLogger("meta_harness.planner")
 
 
 class SplitRefused(errors.NotNow):
@@ -139,6 +143,28 @@ async def split_issue(
     audit(created, await asyncio.to_thread(record, created))
     await splits.announce(writer, ref, created, goal_id=goal_id, by=who)
     return created
+
+
+async def close_replaced(tasks: Any, goal_id: str, ref: str, task_id: str, created: list[str]) -> None:
+    """Close the failed task whose issue was split, naming the parts that run in its place: Muxxy's own split
+    (auto_split.py) and a person's Split both end it here. A Task API that does not answer is logged, and the
+    parts run whatever becomes of the task."""
+    if not created:
+        return
+    names = ", ".join(splits.short(r) for r in created)
+    try:
+        await asyncio.to_thread(
+            tasks.set_status, task_id, "closed", f"its issue was split into {names}, which run in its place"
+        )
+    except TaskApiError as err:
+        log.warning(
+            "goal %s: split %s, and could not close its task %s: %s",
+            goal_id,
+            ref,
+            task_id,
+            err,
+            extra={"problem": "outside"},
+        )
 
 
 def parent_refused(events: Any, goal_id: str, original: str, part: str, parent: str) -> None:

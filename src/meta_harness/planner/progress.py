@@ -8,6 +8,7 @@ recorded on the task (`pull_request_opened`, `pull_request_checks`,
 summary is from `pull_request_summary`.
 """
 
+from collections.abc import Collection
 from typing import Any, Protocol
 
 from meta_harness.planner import actions, ready, splits
@@ -96,8 +97,11 @@ def pull_request_view(task: dict | None, events: list[dict]) -> dict[str, Any]:
     }
 
 
-def issues_progress(links: list[dict], tasks: list[dict], events: list[dict]) -> list[dict]:
-    """Each issue link with its task's status, pull request URL, pull request state and checks."""
+def issues_progress(
+    links: list[dict], tasks: list[dict], events: list[dict], outgrown: Collection[str] = ()
+) -> list[dict]:
+    """Each issue link with its task's status, pull request URL, pull request state and checks. outgrown: the
+    refs whose card offers Split for a failed task that stopped larger than one run (auto_split.offers_split)."""
     by_id = {task["id"]: task for task in tasks}
     by_task: dict[str, list[dict]] = {}
     for event in events:
@@ -116,7 +120,7 @@ def issues_progress(links: list[dict], tasks: list[dict], events: list[dict]) ->
                 "state": link["state"],
                 "depends_on": link.get("depends_on") or [],
                 "refused_reason": link.get("refused_reason"),
-                **_sizing_view(link),
+                **_sizing_view(link, link["ref"] in outgrown),
                 "task_id": task_id,
                 "task_status": task["status"] if task else None,
                 "task_status_reason": task.get("status_reason") if task else None,
@@ -132,7 +136,7 @@ def issues_progress(links: list[dict], tasks: list[dict], events: list[dict]) ->
     return shown
 
 
-def _sizing_view(link: dict) -> dict[str, Any]:
+def _sizing_view(link: dict, outgrown: bool = False) -> dict[str, Any]:
     """The issue's size and what its sizing found, for its card: null and empty for an issue not sized."""
     sizing = link.get("sizing") or {}
     return {
@@ -152,7 +156,7 @@ def _sizing_view(link: dict) -> dict[str, Any]:
         # The outside system the hold waits on, when it waits on one (failures.system_of reads it).
         "held_system": link.get("held_system"),
         # What holds it, what lifts that and with which buttons, and the hold in one sentence (actions.held_view).
-        **actions.held_view(link),
+        **actions.held_view(link, outgrown),
         # The status it is in and the one it needs, and what the goal's owner chose for it (ready.py).
         "tracker_status": link.get("tracker_status"),
         "awaits_status": link.get("awaits_status"),
