@@ -2544,14 +2544,19 @@ request, that its merge was held for an operator, or that the default branch alr
 `github_webhooks`, `tracker_github_issues`, `tracker_jira`, `model_provider`, `model_gateway`, `sandbox_host`, and
 Muxxy's own `temporal`, `database` and `event_service`. `classify` reads an exception or a recorded reason to the
 system it names. It reads the exception's type and facts first (`retryable`, an HTTP status), then a mark the
-recording code left (`outside.mark`), then the words. A refusal for good, such as a 404, names no system.
+recording code left (`outside.mark`), then the words. A refusal for good, such as a 404, names no system. So does a
+run's `model_error` when the gateway refused every call it names with a 4xx other than 408 or 429: the request was the
+task's own.
 
 - **Down.** GitHub's parts are read from its status page once a minute (`github_status.py`). Every other system is
   observed: each HTTP call that gives up after its retries counts against its host's system, as do the Temporal and
-  sandbox failures the code reports. `MH_OUTSIDE_GIVE_UPS` (3) give-ups within `MH_OUTSIDE_WINDOW_SECONDS` (300) with
-  no success between put it down. The first success brings it back. A down system nothing has tried for a whole
-  window is tried by one task. Services share what they see as `outside_observed` events. Unknown or unreadable
-  counts as up. A bad value for either setting falls back to its default (`fallback.py`).
+  sandbox failures the code reports. A run's model calls happen in its sandbox, so `record_attempt` reports them
+  (`task_activities.observe_models`): a run that ended `model_error` counts against the system its error names, the
+  model gateway or the model provider, and a run whose model answered counts as both answering. `MH_OUTSIDE_GIVE_UPS`
+  (3) give-ups within `MH_OUTSIDE_WINDOW_SECONDS` (300) with no success between put it down. The first success brings
+  it back. A down system nothing has tried for a whole window is tried by one task. Services share what they see as
+  `outside_observed` events. Unknown or unreadable counts as up. A bad value for either setting falls back to its
+  default (`fallback.py`).
 - **Waiting.** A failed or unresolved task whose reason names a down system waits on it. So does a merge waiting on
   checks while Actions is down, one the code host will not describe while GitHub is down, and any task whose
   workflow Temporal cannot be asked about. The supervisor starts no retry, stronger model, fix round, start-over or
