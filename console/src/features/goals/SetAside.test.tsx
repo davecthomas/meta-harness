@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { IssueProgress } from "../../api";
 import { theme } from "../../theme";
 import { leftUnfinished } from "./GoalFailures";
-import { goalChanged } from "./goalSync";
+import { changed } from "../../data";
 import { SetAsideIssues } from "./SetAside";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -30,7 +30,7 @@ function serve(status = 200, body: unknown = { did: "retried it" }, left: unknow
 }
 // The list starts folded under its count; open() unfolds it, as a person's click does.
 const show = (status: string, issues = [STUCK, COPY, issue("github:o/r#3", {})], onChanged = () => {}) =>
-  render(<MantineProvider theme={theme}><MemoryRouter><SetAsideIssues goalId="g-1" issues={offered(issues, status !== "paused")} ended={status === "met"} onChanged={onChanged} /></MemoryRouter></MantineProvider>);
+  render(<MantineProvider theme={theme}><MemoryRouter><SetAsideIssues goalId="g-1" issues={offered(issues, status !== "paused")} onChanged={onChanged} /></MemoryRouter></MantineProvider>);
 const open = () => fireEvent.click(screen.getByRole("button", { name: /^Set aside/ }));
 
 test("each issue set aside is listed with why, and a stopped task is tried again at once", async () => {
@@ -131,20 +131,20 @@ test("what was left out is read once for a change, however often the page hands 
     return Promise.resolve(new Response(JSON.stringify(url.endsWith("/left-out") ? { plan: [], bases: [] } : { needs: [], informs: [] }), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
   const reads = () => asked.filter((url) => url === "/v1/goals/g-1/left-out").length;
-  const part = (issues: IssueProgress[]) => <MantineProvider theme={theme}><MemoryRouter><SetAsideIssues goalId="g-1" issues={issues} ended={false} onChanged={() => {}} /></MemoryRouter></MantineProvider>;
+  const part = (issues: IssueProgress[]) => <MantineProvider theme={theme}><MemoryRouter><SetAsideIssues goalId="g-1" issues={issues} onChanged={() => {}} /></MemoryRouter></MantineProvider>;
   const { rerender } = render(part([STUCK, COPY]));
   await waitFor(() => expect(reads()).toBe(1));
   // The page reads its issues every few seconds: a new list each time, saying what the last one said.
   for (let n = 0; n < 5; n++) rerender(part([{ ...STUCK }, { ...COPY }]));
   await act(async () => {});
   expect(reads()).toBe(1);
-  // An issue's task ends: the list says something new.
-  rerender(part([{ ...STUCK, task_status: "merged" }, { ...COPY }]));
-  await waitFor(() => expect(reads()).toBe(2));
+  // An issue's task ends: the stream says the goal's issues changed, and the store reads it again.
+  await act(() => changed({ kinds: ["issue", "task"], goal: "g-1" }));
+  expect(reads()).toBe(2);
   // The goal changes with its issues as they were, as when its plan leaves one out.
-  act(() => goalChanged("g-1"));
-  await waitFor(() => expect(reads()).toBe(3));
-  act(() => goalChanged("g-2"));
-  await act(async () => {});
+  await act(() => changed({ kinds: ["plan"], goal: "g-1" }));
+  expect(reads()).toBe(3);
+  // Another goal's change leaves it alone.
+  await act(() => changed({ kinds: ["goal", "issue", "plan"], goal: "g-2" }));
   expect(reads()).toBe(3);
 });
