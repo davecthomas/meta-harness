@@ -35,8 +35,9 @@ export function GrantGitHub() {
 }
 
 export function TaskNeedAction({ taskId, action, onDone }: { taskId: string; action: NeedAction | ""; onDone: () => void }) {
-  // The task is read only for the spend limit a retry starts from. Which buttons show is the need's action.
-  const limit = useData(tasksApi.task(taskId)).data?.max_usd ?? null;
+  // The task is read only for the spend limit a retry sends. Until the read lands a retry sends none, and the task
+  // keeps the limit the server holds (retryLimit). Which buttons show is the need's action.
+  const task = useData(tasksApi.task(taskId)).data;
   const open = <Button size="xs" variant="default" component={Link} to={`/tasks/${taskId}`}>Open the task</Button>;
   // The answer is the task's new row, shown at once in every list. The need is settled: the button stays busy
   // until every page that lists the needs has read them again (the send's changes), so the press is answered
@@ -58,7 +59,7 @@ export function TaskNeedAction({ taskId, action, onDone }: { taskId: string; act
     />
   );
   const retry = (label: string) => (
-    <ActionButton size="xs" variant="default" doing="Retrying…" leftSection={<IconRefresh size={14} />} run={settle(() => tasksApi.retryTask(taskId, retryLimit({ max_usd: limit }, false)))}>
+    <ActionButton size="xs" variant="default" doing="Retrying…" leftSection={<IconRefresh size={14} />} run={settle(() => tasksApi.retryTask(taskId, retryLimit(task, false)))}>
       {label}
     </ActionButton>
   );
@@ -309,9 +310,9 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
           </ActionButton>
         </Group>
       );
-    // A need about a task gets the buttons its task's state calls for now (needActions.tsx): merge or try
-    // another fix on a review no fix settled, retry a failed task, and none once it is under way again. Its
-    // issue's own served buttons come first, such as Split for a task too large for one run.
+    // A need about a task gets the buttons its action names (TaskNeedAction): merge or try another fix on a review
+    // no fix settled, merge a pull request, retry a failed task, and Open the task for the rest. Its issue's own
+    // served buttons come first, such as Split for a task too large for one run.
     case "merge":
     case "review":
     case "settle_review":
