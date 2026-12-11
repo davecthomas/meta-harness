@@ -4,6 +4,7 @@ check runs them.
 """
 
 import uuid
+from contextlib import contextmanager
 
 import pytest
 from fastapi.testclient import TestClient
@@ -55,8 +56,10 @@ def test_a_plan_waiting_for_approval_needs_the_operator_everywhere_at_once(world
     assert not [n for n in _mine(client, goal["id"]) if n["action"] == "approve_plan"], "approved: asked no more"
 
 
+@contextmanager
 def _real_events():
-    """The planner over the real event service's access rules: an EventClient whose HTTP goes to that app."""
+    """The planner over the real event service's access rules: an EventClient whose HTTP goes to that app. This
+    closes the client before the app stops: a send its outbox still ran would hold the app's exit forever."""
     from meta_harness.events.client import EventClient, new_event
     from meta_harness.events.service import create_app as events_app
 
@@ -88,14 +91,17 @@ def _real_events():
                 ),
             ]
         )
-        yield reader
+        try:
+            yield reader
+        finally:
+            reader.close()
 
 
 @pytest.fixture
 def edge(migrated):  # noqa: F811
     from meta_harness.planner.service import create_app
 
-    for reader in _real_events():
+    with _real_events() as reader:
         app = create_app(
             reader, WritingTracker(), FakeTasks(), operator_keys={}, service_keys={"edge-key": "edge"},
             sweep_seconds=0, titler=_no_title,

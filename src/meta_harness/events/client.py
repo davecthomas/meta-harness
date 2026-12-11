@@ -5,7 +5,7 @@ returns at once. A background thread sends the outbox in batches and retries
 while the event service is down, so an event service outage never blocks a run.
 A rejected event (422) is a producer bug: the outbox logs it and drops it,
 never retrying. The outbox lives in memory, so events still queued when a
-process dies are lost; `close` flushes it first.
+process dies are lost; `close` flushes it first and waits for the sender to stop.
 
 Consumers call `read` for history and `tail` for a live stream that reconnects
 from its last position after any disconnect.
@@ -140,8 +140,12 @@ class EventClient:
         return False
 
     def close(self, timeout: float = 10.0) -> None:
+        """Sends what the outbox holds, then stops the sender and waits for it to end. Once this returns, the
+        client sends nothing more, so whatever it sends through can shut down without a send still running."""
         self.flush(timeout)
         self._stop.set()
+        if self._sender is not None:
+            self._sender.join(timeout)
         self.http.close()
 
     def _start_sender(self) -> None:
@@ -169,7 +173,8 @@ class EventClient:
                         backoff,
                         extra={"problem": "outside"},
                     )
-                    time.sleep(backoff)
+                    # A close ends this wait at once.
+                    self._stop.wait(backoff)
                     backoff = min(backoff * 2, MAX_BACKOFF_SECONDS)
             if self._outbox.empty():
                 self._idle.set()
