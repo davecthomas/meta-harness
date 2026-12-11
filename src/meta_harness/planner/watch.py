@@ -13,7 +13,10 @@ label, and it is never met while it watches. Once it stops watching it is met wh
 An issue goes to one goal, so a goal may not watch a label that another open goal watches in the same place:
 the same Jira project, or a GitHub repo the two share. A watch with no limit covers every GitHub repo, so it
 meets any other GitHub watch of its label. The look reads every goal, as the deployment, since the row rules
-hide other people's goals from the person who asks. The refusal names the other goal only to its owner.
+hide other people's goals from the person who asks. The refusal names the other goal, and a repo only its watch
+names, to its owner alone. The look runs in the transaction that saves the watch, under a lock on the label, so
+two requests for one label never both pass it. A goal made, a watch turned on, a goal reopened while its watch is
+on and a new label all take that look.
 """
 
 from __future__ import annotations
@@ -126,9 +129,11 @@ def _limit(goal: dict[str, Any]) -> dict[str, str]:
     return {name.lower(): name for name in (goal.get("watch") or {}).get("repos") or []}
 
 
-def place(mine: dict[str, Any], theirs: dict[str, Any]) -> str | None:
-    """Where two watches of one label could take the same issue, as a person reads it; None when they cannot.
-    mine and theirs: goals, or a goal to be, with their tracker, tracker settings and watch."""
+def place(mine: dict[str, Any], theirs: dict[str, Any], *, yours: bool) -> str | None:
+    """Where two watches of one label could take the same issue, as the person who asks reads it; None when they
+    cannot. mine and theirs: goals, or a goal to be, with their tracker, tracker settings and watch. yours:
+    whether the person who asks owns theirs. Only its owner reads the repos that theirs alone names: the row rules
+    hide another person's goal, and those repos with it."""
     if (mine.get("tracker") or "") != (theirs.get("tracker") or ""):
         return None
     if mine.get("tracker") == JIRA:
@@ -138,27 +143,54 @@ def place(mine: dict[str, Any], theirs: dict[str, Any]) -> str | None:
     if ours and other:
         shared = [name for key, name in sorted(ours.items()) if key in other]
         return ", ".join(shared) or None
-    limited = ours or other
-    return ", ".join(name for _, name in sorted(limited.items())) if limited else "GitHub"
+    shown = ours or (other if yours else {})
+    return ", ".join(name for _, name in sorted(shown.items())) if shown else "GitHub"
 
 
-def refuse_taken(goal: dict[str, Any], who: str) -> None:
-    """Refuses a watch whose label another open goal watches in the same place. goal: the goal, or the goal to
-    be, with its label, tracker, tracker settings and watch. who: the person asking, who is told which goal
-    only when it is their own."""
-    label = str(goal.get("label") or "").strip().lower()
-    with db.session(work.Work.for_deployment("the goals that watch a label"), autocommit=True) as conn:
-        others = store.watching_goals(conn)
+def _label(goal: dict[str, Any]) -> str:
+    return str(goal.get("label") or "").strip().lower()
+
+
+def refuse_taken(conn: psycopg.Connection, goal: dict[str, Any], who: str) -> None:
+    """Refuses a watch whose label another open goal watches in the same place. Run it in the transaction that
+    saves the watch: it locks the label until that transaction ends, so a second request for the label waits,
+    then sees the first one's watch. conn: that transaction's connection. goal: the goal, or the goal to be, with
+    its label, tracker, tracker settings and watch. who: the person asking, who is told which goal only when it
+    is their own."""
+    if conn.info.transaction_status != psycopg.pq.TransactionStatus.INTRANS:
+        raise errors.Fault("The look for another goal that watches the label ran outside a transaction.")
+    label = _label(goal)
+    conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"watch:{label}",))
+    # On a connection of its own, as the deployment: the row rules hide other people's goals from the person who
+    # asks. The lock keeps what it reads true until the save commits, since every save of a watch takes it first.
+    with db.session(work.Work.for_deployment("the goals that watch a label"), autocommit=True) as read:
+        others = store.watching_goals(read)
     for other in others:
-        if other["id"] == goal.get("id") or str(other.get("label") or "").strip().lower() != label:
+        if other["id"] == goal.get("id") or _label(other) != label:
             continue
-        where = place(goal, other)
+        yours = owners.owner_of(other) == who.strip().lower()
+        where = place(goal, other, yours=yours)
         if where is None:
             continue
-        if owners.owner_of(other) == who.strip().lower():
+        if yours:
             name = other.get("title") or other["id"]
             raise errors.NotNow(YOURS.format(title=name, label=goal["label"], place=where))
         raise errors.NotNow(OTHERS.format(label=goal["label"], place=where))
+
+
+def refuse_change(conn: psycopg.Connection, goal_id: str, fields: dict[str, Any], who: str) -> None:
+    """Refuses a change that would make a goal watch a label another open goal watches in the same place: a met
+    or canceled goal reopened while its watch is on, or a new label. Run it in the change's transaction, as
+    refuse_taken. fields: the goal's fields the change sets."""
+    if fields.get("status") not in store.OPEN_GOAL_STATUSES and "label" not in fields:
+        return
+    goal = store.get(conn, goal_id)
+    after = {**goal, **fields}
+    if not watching(after) or after["status"] not in store.OPEN_GOAL_STATUSES or not _label(after):
+        return
+    if goal["status"] in store.OPEN_GOAL_STATUSES and _label(goal) == _label(after):
+        return
+    refuse_taken(conn, after, who)
 
 
 def start(conn: psycopg.Connection, goal: dict[str, Any], who: str) -> tuple[dict[str, Any], int, dict[str, Any]]:
@@ -244,13 +276,14 @@ def register(
         if body.on:
             if goal["status"] not in store.OPEN_GOAL_STATUSES:
                 raise errors.NotNow(ENDED)
-            await asyncio.to_thread(refuse_taken, goal, who)
             changed = {**watch, "stopped_at": None}
         else:
             changed = {**watch, "stopped_at": datetime.now(UTC).isoformat()}
 
         def save() -> None:
-            with db.session(autocommit=True) as conn:
+            with db.session(autocommit=True) as conn, conn.transaction():
+                if body.on:
+                    refuse_taken(conn, goal, who)
                 store.set_watch(conn, goal_id, changed)
 
         await asyncio.to_thread(save)
