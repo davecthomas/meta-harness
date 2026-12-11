@@ -136,6 +136,7 @@ from meta_harness.planner import (
     specs,
     start_after,
     store,
+    themes,
     unstick_api,
     sysadmin,
     watch,
@@ -451,7 +452,8 @@ def create_app(
     async def sweep_one(goal: dict) -> SweepResult:
         async with locks.setdefault(goal["id"], asyncio.Lock()):
             result = await sweep_goal(goal, tracker, tasks, events, host, size)
-            # A merged pull request's follow-up findings become one issue, for a later goal to take in.
+            # A merged pull request's follow-up findings become issues, one for each theme, for a later goal to take
+            # in.
             try:
                 result.follow_ups = await follow_ups.file(goal, tracker, events, result.errors)
             except Exception as err:  # noqa: BLE001 - logged; the next sweep looks again
@@ -1250,6 +1252,7 @@ def create_app(
     charter.check_settings()
     prompts.check_settings()
     health_settings.check_settings()
+    themes.check_settings()
     draft = drafter or drafting.draft_goal
 
     # What a console user is told when they start a goal before connecting GitHub. The console draws the

@@ -8,7 +8,12 @@ finds the key recorded with no issue looks for the mark among the repo's open is
 carries it.
 
 An issue Muxxy files on its own, with no goal to take it in, goes to its project's pick-up status through `settle`,
-so a person or a goal can pick it up: System health's issues and the security alerts' alike.
+so a person or a goal can pick it up: System health's issues, the security alerts' and a review's follow-ups alike.
+
+A key can also name a part of what an issue holds, such as one finding of a review's follow-ups. `hold` records
+the keys against the issue, and `holding` finds the open issue that holds each one, so the same thing raised again
+goes on that issue and is not filed twice. These records name no goal: a finding is the repo's, whichever goal's
+pull request raised it, so every goal's sweep reads them.
 """
 
 from __future__ import annotations
@@ -133,6 +138,26 @@ async def settle(writer: Any, ref: str, assignee: str = "") -> Settled:
     return Settled(moved, assigned)
 
 
+async def holding(reader: Any, keys: Sequence[str]) -> dict[str, str]:
+    """For each of the keys recorded against an issue that is still open, that issue's ref. READER reads any
+    issue by its ref. An issue closed or gone since holds nothing.
+
+    Raises:
+        TrackerError: The tracker could not be read.
+    """
+    recorded = await asyncio.to_thread(_refs, list(dict.fromkeys(keys)))
+    still: dict[str, bool] = {}
+    for ref in dict.fromkeys(recorded.values()):
+        still[ref] = await still_open(reader, ref) is not None
+    return {key: ref for key, ref in recorded.items() if still[ref]}
+
+
+async def hold(keys: Sequence[str], repo: str, ref: str) -> None:
+    """Records the keys against the issue at REF: from now on it holds what they name, in place of any issue
+    that held them before."""
+    await asyncio.to_thread(_hold, list(dict.fromkeys(keys)), repo, ref)
+
+
 async def _marked_among(writer: Any, repos: list[str], label: str | None, key: str) -> Any:
     """The open issue that carries the key's mark, in any of the repos; None when none does."""
     for repo in dict.fromkeys(repos):
@@ -159,3 +184,23 @@ def _start(key: str, repo: str, goal_id: str) -> None:
 def _filed(key: str, ref: str) -> None:
     with db.session(autocommit=True) as conn:
         conn.execute("UPDATE planner.filing SET ref = %s, filed_at = now() WHERE key = %s", (ref, key))
+
+
+def _refs(keys: list[str]) -> dict[str, str]:
+    if not keys:
+        return {}
+    with db.session(autocommit=True) as conn:
+        rows = conn.execute(
+            "SELECT key, ref FROM planner.filing WHERE key = ANY(%s) AND ref IS NOT NULL", (keys,)
+        ).fetchall()
+    return {row[0]: row[1] for row in rows}
+
+
+def _hold(keys: list[str], repo: str, ref: str) -> None:
+    with db.session(autocommit=True) as conn:
+        for key in keys:
+            conn.execute(
+                "INSERT INTO planner.filing (key, repo, ref, filed_at) VALUES (%s, %s, %s, now()) "
+                "ON CONFLICT (key) DO UPDATE SET ref = EXCLUDED.ref, repo = EXCLUDED.repo, filed_at = now()",
+                (key, repo, ref),
+            )
