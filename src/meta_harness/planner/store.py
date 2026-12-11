@@ -183,7 +183,9 @@ def new_goal_id() -> str:
     return f"g-{uuid.uuid4().hex[:12]}"
 
 
-def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
+def check_new(goal: NewGoal) -> None:
+    """Refuses a goal no one may create, from its fields alone. `create` checks this, and the create route checks
+    it before anything that costs money, such as a model's pick of the goal's repos. Raises Invalid."""
     if goal.modality not in MODALITIES:
         raise Invalid(f"modality {goal.modality!r} is not one of {sorted(MODALITIES)}")
     if goal.modality not in BUILT_MODALITIES:
@@ -191,12 +193,16 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
     if goal.audience not in (None, owners.SYSADMIN):
         raise Invalid(f"audience {goal.audience!r} is not {owners.SYSADMIN!r}; leave it out for a person's goal")
     check_budget(goal.budget_mode, goal.budget_overage_percent, goal.max_usd)
+    if goal.start_after and len(set(goal.start_after)) != len(goal.start_after):
+        raise Invalid("start_after names a goal more than once")
+
+
+def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
+    check_new(goal)
     goal_id = new_goal_id()
     waits_for = goal.start_after or None
     if waits_for and goal_id in waits_for:
         raise Invalid("a goal cannot start after itself")
-    if waits_for and len(set(waits_for)) != len(waits_for):
-        raise Invalid("start_after names a goal more than once")
     start = goal.start and not waits_for
     # Every goal is planned before any of its work: a started one begins in planning (docs/technical-design.md, "Creating a goal").
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:

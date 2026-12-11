@@ -823,6 +823,22 @@ test("a described goal saves with no repos chosen, leaves the saved default repo
   expect(put.filter((body) => (body.planner as { repos: string[] }).repos.length === 0)).toEqual([]);
 });
 
+test("a described goal given a label needs its repos chosen", async () => {
+  stub([]);
+  show();
+  await pick("describe");
+  fireEvent.click(await screen.findByRole("checkbox", { name: "o/a", checked: true }));
+  await next(2);
+  fireEvent.change(screen.getByTestId("description"), { target: { value: "Add CSV export" } });
+  await next(3);
+  expect(screen.queryByTestId("goal-lacking")).toBeNull();
+  fireEvent.click(await screen.findByTestId("more-settings"));
+  fireEvent.change(await screen.findByLabelText("Label"), { target: { value: "exports" } });
+
+  expect((await screen.findByTestId("goal-lacking")).textContent).toBe("Choose the goal's repositories and tracker in step 2.");
+  expect((screen.getByRole("button", { name: "Save and plan" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
 test("a goal on issues still needs a repo chosen", async () => {
   stub([]);
   show();
