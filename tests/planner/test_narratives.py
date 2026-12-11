@@ -1,5 +1,7 @@
 """Narrative summaries: one stored for each goal and reader, written again only when the goal changes."""
 
+import asyncio
+import threading
 import time
 
 import pytest
@@ -23,8 +25,12 @@ class Writer:
     def __init__(self):
         self.calls: list[tuple[str, str]] = []
         self.fails = False
+        # Set, the model answers only once it is: a test holds a write there.
+        self.held: threading.Event | None = None
 
     async def __call__(self, system, prompt, reader):
+        if self.held is not None:
+            assert await asyncio.to_thread(self.held.wait, 5), "the write was held too long"
         if self.fails:
             raise narratives.NarrativeError("the HTTP Gateway is unreachable")
         self.calls.append((system.text, prompt.text, reader.text))
@@ -206,3 +212,40 @@ def test_a_read_never_waits_for_the_model_and_says_a_narrative_is_being_written(
     during = client.get(f"/v1/goals/{goal['id']}/narrative", params={"persona": "product"}, headers=OPERATOR).json()
     assert (during["writing"], during["stale"], during["text"]) == (True, True, done["text"])
     assert _read(client, goal["id"], "product").json()["text"] == "A narrative for product, number 2."
+
+
+def test_a_read_that_looked_at_storage_while_a_write_ran_starts_no_second_write(world, monkeypatch):
+    """A read looks at storage, then at the write under way. A write that saved and ended between the two was
+    taken for none at all, and the same narrative was written again: a second model call for the same facts."""
+    client, events, _, writer = world
+    goal = _goal(client, _label())
+    looked, ended = threading.Event(), threading.Event()
+    real_stored, real_emit = narratives.stored, events.emit
+    reads: list[dict | None] = []
+
+    def stored(scope: str, persona: str) -> dict | None:
+        kept = real_stored(scope, persona)
+        reads.append(kept)
+        if len(reads) == 2:
+            # The second read has looked at storage: the first read's write saves and ends before it goes on.
+            looked.set()
+            assert ended.wait(5), "the write did not end"
+        return kept
+
+    def emit(event_type: str, payload: dict | None = None, **fields) -> str:
+        event_id = real_emit(event_type, payload, **fields)
+        if event_type == "narrative_written":
+            ended.set()
+        return event_id
+
+    monkeypatch.setattr(narratives, "stored", stored)
+    monkeypatch.setattr(events, "emit", emit)
+    writer.held = looked
+    path = f"/v1/goals/{goal['id']}/narrative"
+
+    first = client.get(path, params={"persona": "product"}, headers=OPERATOR).json()
+    during = client.get(path, params={"persona": "product"}, headers=OPERATOR).json()
+
+    assert (first["writing"], during["writing"], during["text"]) == (True, True, "")
+    done = _read(client, goal["id"], "product").json()
+    assert (done["text"], len(writer.calls)) == ("A narrative for product, number 1.", 1), "written once"
