@@ -10,6 +10,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import owners, said, shown
+from meta_harness.supervisor import failures
 from meta_harness.money import usd
 from meta_harness import errors
 
@@ -605,6 +606,21 @@ def add_message(conn: psycopg.Connection, task_id: str, body: str, deliver: str,
         return dict(cur.fetchone())
 
 
+# What a send-back reads of a task to say where its next workflow picks up, its failure included (retried_from).
+RETRY_COLUMNS = "status, pr_url, status_reason, reason_kind, reason_facts"
+
+
+def retried_from(row: dict[str, Any], complexity: str | None) -> str | None:
+    """Where a retried task's next workflow picks up: at its pull request when it has one. Without one, it goes on
+    from the work its last run kept when its failure was not the work's (failures.goes_on), unless a stronger model
+    was asked for, which tries the task afresh. Else a new first run starts from the base (None)."""
+    if row["pr_url"]:
+        return "review"
+    if complexity is None and failures.goes_on(row):
+        return failures.GOES_ON
+    return None
+
+
 def requeue(
     conn: psycopg.Connection,
     task_id: str,
@@ -618,7 +634,8 @@ def requeue(
     action restart: from ready, review_unresolved, failed or canceled, with a pull request; the workflow closes
     the pull request, deletes its branch and starts a new first run from the current base.
     action retry: from review_unresolved, failed or canceled. A task with a pull request resumes at its review
-    loop; one without starts with a new first run. action merge: from ready or review_unresolved, with a pull
+    loop. One without goes on from the work its last run kept when its failure was not the work's, and starts
+    with a new first run otherwise (retried_from). action merge: from ready or review_unresolved, with a pull
     request; the workflow merges it and waits for the merge commit's checks. max_usd, when given, is the task's
     new spend limit; either way the new workflow's runs start from nothing spent. complexity, when given, is
     set on the task, so its next runs route to a stronger tier (high: complex).
@@ -627,7 +644,7 @@ def requeue(
         raise TaskError(f"complexity {complexity!r} is not one of {sorted(COMPLEXITIES)}")
     allowed = {"retry": RETRYABLE, "merge": MERGEABLE, "restart": RESTARTABLE}[action]
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-        cur.execute("SELECT status, pr_url FROM tasks.task WHERE id = %s FOR UPDATE", (task_id,))
+        cur.execute(f"SELECT {RETRY_COLUMNS} FROM tasks.task WHERE id = %s FOR UPDATE", (task_id,))
         row = cur.fetchone()
         if row is None:
             raise NotFound(task_id)
@@ -638,7 +655,7 @@ def requeue(
             raise TaskError("the task has no pull request to merge")
         if action == "restart" and not row["pr_url"]:
             raise TaskError("the task has no pull request to start over from: retry it instead")
-        resume = action if action in ("merge", "restart") else ("review" if row["pr_url"] else None)
+        resume = action if action in ("merge", "restart") else retried_from(row, complexity)
         what = {
             "merge": "asked for its pull request's merge",
             "restart": "started it over from the current default branch",
@@ -672,7 +689,7 @@ def drive(
     action merge: its next workflow merges the pull request, and resolves a conflict with its base first.
     action restart: its pull request is closed and its branch deleted, and it runs fresh from the current base,
     its tries counted from nothing, as after an operator's Start over. action review: its pull request goes back through checks, review and fixes. action retry: a `failed`
-    task whose failure was the system's runs again. Any way the workflow
+    task whose failure was the system's runs again, from the work its last run kept (retried_from). Any way the workflow
     counts spent_usd, what the task's runs spent so far, against its spend limit: unlike an operator's retry,
     a drive never gives a task its limit again. Refused once the task has been driven MAX_DRIVES times.
     counted False: the drive is not one of those tries, for a retry after the worker's own restart, which a
@@ -683,7 +700,7 @@ def drive(
     if action not in ("merge", "review", "retry", "restart"):
         raise TaskError(f"a drive is merge, review, retry or restart, not {action!r}")
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-        cur.execute("SELECT status, pr_url, drives FROM tasks.task WHERE id = %s FOR UPDATE", (task_id,))
+        cur.execute(f"SELECT {RETRY_COLUMNS}, drives FROM tasks.task WHERE id = %s FOR UPDATE", (task_id,))
         row = cur.fetchone()
         if row is None:
             raise NotFound(task_id)
@@ -704,8 +721,7 @@ def drive(
             "retry": "retried it",
             "restart": "started it over from the current default branch",
         }[action]
-        # A retried task resumes at its pull request when it has one, and starts over when it has none.
-        resume = action if action != "retry" else ("review" if row["pr_url"] else None)
+        resume = action if action != "retry" else retried_from(row, complexity)
         cur.execute(
             "UPDATE tasks.task SET status = 'queued', status_reason = %s, reason_kind = NULL, reason_facts = NULL, reason_author = NULL, resume = %s, resume_by = 'supervisor', "
             "retries = retries + 1, "
@@ -743,7 +759,8 @@ def recover(conn: psycopg.Connection, task_id: str, why: str, spent_usd: Decimal
     ended or never existed (why says which). A task asked to cancel, or that the kill switch stopped, is
     canceled: nothing is left to stop.
     Otherwise it goes back to the queue for a new workflow, which resumes at its pull request when it has
-    one and counts spent_usd, what its runs spent so far, against its spend limit. After MAX_RECOVERIES it
+    one, and goes on from the work its last run kept when it has none. It counts spent_usd, what its runs spent
+    so far, against its spend limit. After MAX_RECOVERIES it
     fails instead, for an operator. Returns (task, previous status).
     """
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
@@ -768,7 +785,9 @@ def recover(conn: psycopg.Connection, task_id: str, why: str, spent_usd: Decimal
                 "so it was not started again"
             )
         else:
-            status, resume = "queued", ("review" if row["pr_url"] else None)
+            # Its workflow ended or never was, which is Muxxy's failure and not the work's: with no pull request,
+            # the next run goes on from the work the last one kept.
+            status, resume = "queued", ("review" if row["pr_url"] else failures.GOES_ON)
             reason = f"{why}, so the Task Manager sent it back to the queue (recovery {row['recoveries'] + 1})"
         recovered = 1 if status == "queued" else 0
         cur.execute(

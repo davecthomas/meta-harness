@@ -17,6 +17,8 @@ whose a failure is and what comes next:
   Temporal's next attempt goes on from the last heartbeat, and the run has
   WORKER_RESTARTS more attempts for stops (behind the run-stop-keeps-tries
   patch). The workflow takes the run up again only once those are used.
+  The task's retry then goes on from the run's work on the same model, not
+  from the base (_kept_work, behind the retry-keeps-work patch).
 - The model provider's failure (model_error) tries the next candidate, and so
   does a run that lost a service it was given, whose sandbox cannot be kept.
 - A run that ended on a limit (max_turns, max_minutes, spend_limit) is final,
@@ -143,7 +145,7 @@ with workflow.unsafe.imports_passed_through():
     from meta_harness.run_service.prompt_activities import RunPromptRecord, loop_template, record_prompt
     from meta_harness.run_service import run_provenance
     from meta_harness.run_service.security_review import TEMPLATE as SECURITY_TEMPLATE
-    from meta_harness.run_service.resume_activities import resume_state
+    from meta_harness.run_service.resume_activities import ResumeState, resume_state
     from meta_harness.run_service.restart_activities import RestartRequest, close_for_restart
     from meta_harness.money import usd
     from meta_harness import budget_request
@@ -235,6 +237,12 @@ STOPPED_BY_OPERATOR = "stopped_by_operator"
 RESUMED = (
     "Your goal was paused partway through this task, and is running again. The work done before the pause is "
     "in the workspace, not yet committed. Read it first, then finish the task.\n\n"
+)
+# What a run that goes on from its task's last try is told first, when that try stopped on a failure that was not
+# the work's (failures.goes_on) and left work.
+RETRIED = (
+    "The last try at this task stopped when a system it needed failed. The work it did before it stopped is in the "
+    "workspace, uncommitted. Read it first, then finish the task.\n\n"
 )
 # The review loop's steps. A repo's checks may take a while; wait_checks heartbeats while it polls.
 CHECKS_TIMEOUT = timedelta(minutes=75)
@@ -330,6 +338,9 @@ class RunTask:
         self._pause_stopping = ""
         # The runs whose cancel was counted (_record_canceled), so a run is counted once wherever its cancel came.
         self._canceled_runs: set[str] = set()
+        # The run a retried task's first run goes on from, and that run's pair, when the task was sent back after a
+        # failure that was not the work's and the run left work (_kept_work). Data only: set where it is decided.
+        self._go_on: tuple[str, Candidate] | None = None
 
     @workflow.signal
     def operator_message(self, message: OperatorMessage) -> None:
@@ -649,14 +660,20 @@ class RunTask:
         await workflow.wait_condition(lambda: not self._goal_paused)
         await self._task_status("running", "its goal resumed, so it goes on", pr_url, kind="resumed_with_goal")
 
-    async def _keep_paused(self, run_id: str, pr_url: str = "") -> str:
-        """Keeps a paused run's work as a commit that is never pushed, waits for the goal to resume, and returns
-        the run the next one goes on from: run_id, or "" when it changed nothing."""
+    async def _keep(self, run_id: str) -> str:
+        """Keeps a run's work as a commit that is never pushed, and returns the run the next one goes on from:
+        run_id, or "" when it left nothing to go on from (pause_activities.py)."""
         kept = await self._activity(
             keep_paused_work, run_id, start_to_close_timeout=CLEANUP_TIMEOUT, retry_policy=PREPARE_RETRY
         )
-        await self._hold_paused(pr_url)
         return run_id if kept else ""
+
+    async def _keep_paused(self, run_id: str, pr_url: str = "") -> str:
+        """Keeps a paused run's work, waits for the goal to resume, and returns the run the next one goes on from:
+        run_id, or "" when it changed nothing."""
+        kept = await self._keep(run_id)
+        await self._hold_paused(pr_url)
+        return kept
 
     def _where(self, run_id: str = "") -> str:
         """How a warning or error names its task and run, so a search for either id finds every line about it."""
@@ -761,6 +778,11 @@ class RunTask:
             pending = list(candidates)
             # The paused run the next one goes on from, and whether its prompt says it was paused.
             resume_from, resumed = "", False
+            if self._go_on is not None:
+                # A retry after a failure that was not the work's: the pair of the last try goes first, on its work.
+                resume_from, kept_by = self._go_on
+                self._go_on = None
+                pending = [kept_by, *(c for c in pending if c.label != kept_by.label)]
             while pending:
                 candidate = pending.pop(0)
                 if not self._base_asked and prepared.repo and request.task_type not in ("plan", "smoke"):
@@ -777,7 +799,9 @@ class RunTask:
                 run_id = run_id_for(info.workflow_id, attempt)
                 self._current_run_id = run_id
                 harness, decision, detail, run_spent = await self._try(
-                    (RESUMED if resumed else "") + prepared.prompt + said_to_run(self._base.failing),
+                    (RESUMED if resumed else RETRIED if resume_from else "")
+                    + prepared.prompt
+                    + said_to_run(self._base.failing),
                     run_id,
                     candidate,
                     left,
@@ -1392,7 +1416,8 @@ class RunTask:
     ) -> tuple[RunTaskResult | None, list[Attempt]]:
         """Picks a retried task up at its pull request. Returns the result, or None with the earlier runs when
         a new first run must be made: the task has no pull request, it was closed unmerged, or the pair that
-        wrote it can no longer be resolved.
+        wrote it can no longer be resolved. A task sent back after a failure that was not the work's has that
+        first run go on from its last try's work (_kept_work).
 
         An open pull request goes back through the review loop with the task's fix rounds counted afresh, or,
         when an operator asked for the merge, is merged whatever its goal's auto_merge says. One that has
@@ -1439,6 +1464,10 @@ class RunTask:
                 )
             return None, attempts
         if state.pr_state != "open" or state.published is None or state.author is None:
+            # Sent back after a failure that was not the work's: the new first run goes on from the last try's
+            # work. A new resume value, asked for only here, so no earlier history reaches the patch.
+            if request.resume == failures.GOES_ON and workflow.patched("retry-keeps-work"):
+                self._go_on = await self._kept_work(request, prepared, state)
             return None, attempts
         loop = _Loop(request, prepared, state.author, state.published, limit, Decimal(0), attempts, None)
         await self._task_status(
@@ -1486,6 +1515,39 @@ class RunTask:
         if outcome == "merged" and loop.merge_sha:
             outcome, reason = await self._after_merge(loop, reason)
         return result(outcome, reason, loop.published, loop.spent), attempts
+
+    async def _kept_work(
+        self, request: RunTaskInput, prepared: PreparedRun, state: ResumeState
+    ) -> tuple[str, Candidate] | None:
+        """The run a retried task goes on from, and the pair that made it: its last coding run, once that run's
+        work is kept as a commit that is never pushed, the way a paused run's is (_keep). Its sandbox is gone, and
+        its workspace stays in the task's run folder. None, so the task's first run starts from the base, when the
+        task publishes nothing or makes several attempts at once, the run left no work or its folder is gone, or
+        its pair can no longer be resolved."""
+        where = self._where()
+        if request.task_type in ("plan", "smoke") or (request.attempts > 1 and not prepared.pinned):
+            return None
+        if not state.last_run or state.last_by is None:
+            workflow.logger.info("%s: no earlier run it can go on from, so it starts from the base", where)
+            return None
+        try:
+            kept = await self._keep(state.last_run)
+        except ActivityError as err:
+            if isinstance(err.cause, CancelledError):
+                raise
+            workflow.logger.warning(
+                "%s: could not keep the work of run %s, so the task starts from the base: %s",
+                where,
+                state.last_run,
+                err.cause or err,
+                extra={"problem": "defect"},
+            )
+            return None
+        if not kept:
+            workflow.logger.info("%s: run %s left no work, so the task starts from the base", where, state.last_run)
+            return None
+        workflow.logger.info("%s: goes on from the work of run %s on %s", where, kept, state.last_by.label)
+        return kept, state.last_by
 
     async def _review_loop(
         self,

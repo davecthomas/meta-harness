@@ -755,7 +755,8 @@ it goes on without a person, and which known problems it must prevent.
    the merge. After the merge, the follow-ups are filed as one issue for a later pull request. Quality
    comes from many pull requests layered on each other.
 3. **Progress is kept.** A clean review stands for the commit it read. A conflict with the base is resolved before a
-   review, so a clean review can merge at once. A retry starts where the last try stopped.
+   review, so a clean review can merge at once. A retry starts where the last try stopped: at its pull request, or,
+   after a failure that was not the work's, from the work its last run kept.
 4. **The obvious next step is taken without asking.** No person is needed to resolve a conflict, run a flaky check
    again, or merge what passed the merge test. The same holds for a retry after a system failure or with a stronger
    model.
@@ -788,7 +789,7 @@ it goes on without a person, and which known problems it must prevent.
     code host, a model provider, the tracker and Muxxy's own Temporal and database are named in one registry
     (`outside.py`). A task stopped by one that is down has the owner `outside` at every level. It is told so in one
     sentence, is never set aside, and none of its tries or clocks run until the system is back. Then it is tried
-    once more, which is none of its tries. What only a person can give is the opposite case: a GitHub connection,
+    once more, which is none of its tries, from the work its last run kept. What only a person can give is the opposite case: a GitHub connection,
     a model key or the GitHub App's access is asked of that person at every level, with a button to the fix.
 13. **A deploy disrupts no work.** Muxxy deploys itself on every merge while people's goals run. No task, run,
     review, plan, sweep, model call or request fails, restarts or loses progress because of a deploy. Old and new
@@ -1013,9 +1014,9 @@ task's paths and versions, and the frame around the repository's guidance. `test
 asks a model with text `prompts.render` did not return. A smaller prompt goes into a larger one whole, or several
 through `prompts.joined`, so a change to any file in `config/prompts` the call's prompt is built from changes its
 `name@digest`. The test fails code that takes `.text` off a rendered prompt, except where the text is a run's
-prompt, which its `run_prompt` event keeps whole (`TEXT_TAKEN`). Two texts stay in the run workflow's code, which
-reads no file: what a run is told when its goal resumes (`workflows.RESUMED`), and the checks that fail on the base
-(`base_checks.said_to_run`). The planner and the task service check the folder at startup, as the
+prompt, which its `run_prompt` event keeps whole (`TEXT_TAKEN`). Some texts stay in the run workflow's code, which
+reads no file: what a run is told when its goal resumes (`workflows.RESUMED`) or when it goes on after a failure that
+was not the work's (`workflows.RETRIED`), and the checks that fail on the base (`base_checks.said_to_run`). The planner and the task service check the folder at startup, as the
 worker does.
 
 ## Goals and planning
@@ -1043,7 +1044,8 @@ link, the record of which goal has it, says why.
   commit that is never pushed, and the task holds as `paused_with_goal`. The stopped run's `attempt_finished` (v2)
   records its spend with the decision `paused`, which v1 refused. On resume the next run goes on from that
   work (`from_run`), told it was paused. Reviews, checks and merges go on. The workflow takes this path behind
-  `workflow.patched("goal-pause")` (`run_service/pause_activities.py`). Every view shows such a task as Paused, and
+  `workflow.patched("goal-pause")` (`run_service/pause_activities.py`). A retry after a failure that was not the
+  work's keeps its work the same way ([Restarts and send-backs](#restarts-and-send-backs)). Every view shows such a task as Paused, and
   one whose run is finishing its turn as Pausing.
 - `budget_exhausted`: the goal reached its [blocking line](#budgets). No task starts, but sweeps go on.
 - `met` and `canceled`: the goal has ended, but can be reopened.
@@ -1918,6 +1920,17 @@ after the old one ends (`run_service/start.py`).
 - **Sent back:** run and review numbers continue, but fix counts restart. If its pull request has merged, the task
   closes. An open one goes back to review or merge. Otherwise, or if its author candidate no longer exists, a new run
   starts. A start-over closes an open pull request, deletes its branch and starts a new run.
+- **Sent back after a failure that was not the work's:** the send-back reads whose the failure was before it clears
+  it (`failures.goes_on`): Muxxy's own, such as `run_system_down`, or an outside system's that came back. A task
+  with no pull request then gets the resume value `go_on` (`tasks/store.py` `retried_from`), from the Task
+  Manager's retry, `retry_after_outside`, a person's Retry and a recovery alike. Its new workflow keeps the last
+  coding run's work as a commit that is never pushed, as a paused run's is (`keep_paused_work`). That run's sandbox
+  is gone, and its workspace stays in the task's run folder for `failed_run_days` (7). The first run goes on from
+  that commit (`from_run`) on the same pair, which goes before the route's candidates, and is told why
+  (`workflows.RETRIED`). It starts from the base instead when the run left no work or its folder is gone, its pair
+  no longer resolves (`CandidateError`), the task asked for a stronger model or several attempts, or it is a
+  planning or smoke task. Behind `workflow.patched("retry-keeps-work")`. A failure of the work, or a run that needs
+  a change not merged yet, still starts from the base.
 
 ### Running a candidate
 
@@ -1962,7 +1975,8 @@ Manager reads the same module's table (`CAUSES`), so the two agree.
   seconds and starts `run_harness` again with the same run id, which re-attaches to the run while the harness server
   still has it. A cancel during a wait stops the run and counts its cost. After five such waits, the task
   fails as `run_system_down`, with the cause in its facts, so the Task Manager retries it as a failure outside the
-  task. No other candidate runs. A workflow from before the `run-failure-owner` patch tries the next candidate
+  task, and the retry goes on from the run's work ([Restarts and send-backs](#restarts-and-send-backs)). No other
+  candidate runs. A workflow from before the `run-failure-owner` patch tries the next candidate
   instead, and fails at once on its sixth worker shutdown.
 - **Try the next candidate:** after `model_error`, the model provider's failure. Muxxy also does this when the run
   loses a service Muxxy gave it (`ServiceLost`). Its sandbox can't be kept, so the next candidate gets its own. It
@@ -2588,7 +2602,8 @@ task's own.
   review while a system a run needs is down.
 - **Clocks.** The wait counts toward no limit: not the three send-backs, the day after which a failure or a merge
   wait goes to a person, or the wait for missing checks. Each starts when the system is back.
-- **Recovery.** `retry_after_outside` sends the task back once, uncounted. Later failures follow the usual rules.
+- **Recovery.** `retry_after_outside` sends the task back once, uncounted, and it goes on from the work its last
+  run kept. Later failures follow the usual rules.
 - **Ours.** Temporal, the database and the event service are Muxxy's own. A person is told the same thing, and the
   sysadmin still gets the problem.
 
@@ -2689,14 +2704,14 @@ Assertive and YOLO, it also ends a hold for a task's own limit that it can't rai
 
 | Remedy | Action | Limit |
 |---|---|---|
-| `recover` | Requeue a task with no workflow | 3 |
+| `recover` | Requeue a task with no workflow, going on from its kept work | 3 |
 | `end_at_pull_request` | End a task whose pull request ended, unless its goal is swept, and a queued task whose pull request ended outside Muxxy | None |
 | `stop_at_pull_request` | Stop the run of a task whose pull request merged or closed outside Muxxy, in every goal | None |
 | `cancel_for_goal` | Cancel an ended goal's unstarted tasks, or a canceled goal's running ones | None |
 | `wait` | Wait for checks, mergeability or a retry | 1 day, except retries |
 | `merge` | Make an allowed merge, fixing conflicts first | `drives`; `clean` doesn't use one |
 | `review` | Review again | `drives` |
-| `retry` | Retry a system failure | `drives` or `restart_retries` |
+| `retry` | Retry a system failure, going on from its kept work | `drives` or `restart_retries` |
 | `retry_stronger`, `fix_again` | Retry, or fix findings, on the complex tier | Policy and `drives` |
 | `start_over` | After a swept goal's unresolved review or conflict, close the pull request, delete its branch and restart | Policy, per task |
 | `raise_limit`, `end_hold` | Raise a limit, or end a hold | Budget holds |
@@ -3753,7 +3768,7 @@ name used more than once in the code has its module beside it.
 | `PublishResult` | none (dataclass) | Returns the publish activity's branch and pull request. |
 | `Resources` | none (dataclass) | Limits the resources of one per-run sandbox. |
 | `RestartRequest` | none (dataclass) | Names the pull request and branch to close before starting over. |
-| `ResumeState` | none (dataclass) | Gives a requeued task its pull request and earlier runs. |
+| `ResumeState` | none (dataclass) | Gives a requeued task its pull request and earlier runs, and the run a retry goes on from. |
 | `ReviewPolicy` | none (dataclass) | Holds the review rules and available reviewer candidates. |
 | `RouteRecord` | none (dataclass) | Records a routing decision in its table and an event. |
 | `RouteRequest` | none (dataclass) | Gives the router a prompt, floor, ceiling and task. |

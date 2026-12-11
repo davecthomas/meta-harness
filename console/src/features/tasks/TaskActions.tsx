@@ -15,7 +15,7 @@ export function describe(action: "retry" | "merge" | "cancel" | "done", task: Ta
   if (action === "retry")
     return task.pr_url
       ? "Sends the task back to the queue. Its pull request goes through checks, review and fixes again. Its fix rounds and its spend start again from zero. If the pull request has merged, the task closes."
-      : "Sends the task back to the queue to run from the start. Its spend starts again from zero.";
+      : "Sends the task back to the queue. If a problem outside the task stopped it, the next run goes on from the last run's work. Otherwise it runs from the start. Its spend starts again from zero.";
   if (action === "merge")
     return "Merges the pull request through the merge queue, even if the goal's auto-merge is off. The task then waits for the checks on the merge commit.";
   if (action === "done") return "Marks the task closed, because its pull request merged. Nothing changes on GitHub.";

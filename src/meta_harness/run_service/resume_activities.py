@@ -5,6 +5,10 @@ a new RunTask workflow. Its pull request, when it is still open, already holds t
 workflow goes back into the review loop on it (or straight to the merge) rather than starting over. This
 activity reads what that takes: the pull request's state, branch and head from the code host, the pair that
 wrote it, and the task's earlier runs, so the new workflow's runs are numbered after them.
+
+A task with no pull request that was sent back after a failure that was not the work's (failures.goes_on) goes on
+from its last coding run's work, the way a run paused with its goal does (pause_activities.py). So this activity
+also names that run and its pair, which the new workflow goes on from on the same model.
 """
 
 import asyncio
@@ -19,6 +23,7 @@ from meta_harness.run_service import events, routing
 from meta_harness import code_hosts
 from meta_harness.run_service.shared import Attempt, Candidate, PublishResult
 from meta_harness.run_service.task_activities import _task_api_error, _tasks
+from meta_harness.supervisor import failures
 from meta_harness.tasks.client import TaskApiError
 
 LOOP_TIERS = ("review", "fix")
@@ -39,6 +44,11 @@ class ResumeState:
     # for changes or it has had none. A pull request still at that commit is not reviewed again.
     clean_head: str = ""
     clean: str = ""
+    # The task's last coding run, which a retry after a failure that was not the work's goes on from, and its pair.
+    # "" and None when the task has a pull request or no coding run. None for the pair when it can no longer be
+    # resolved: the retry then starts from the base.
+    last_run: str = ""
+    last_by: Candidate | None = None
 
 
 def _earlier_runs(task_id: str) -> list[Attempt]:
@@ -82,15 +92,29 @@ def last_clean_review(task_id: str) -> tuple[str, str]:
     return head, f"review round {payload.get('round')} by {payload.get('reviewer')} came back clean at {head[:12]}"
 
 
+def _pair(label: str) -> Candidate | None:
+    """A run's pair as a Candidate, or None when it names a profile or an engine that no longer exists."""
+    try:
+        return routing.pinned(routing.replace_engine(label))
+    except routing.CandidateError:
+        return None
+
+
 def author_of(attempts: list[Attempt]) -> Candidate | None:
     """The pair of the last run that was not a review or a fix and finished: the one whose work was published."""
     for attempt in reversed(attempts):
         if attempt.tier not in LOOP_TIERS and attempt.decision == "finished":
-            try:
-                return routing.pinned(routing.replace_engine(attempt.candidate))
-            except routing.CandidateError:
-                return None
+            return _pair(attempt.candidate)
     return None
+
+
+def last_coding_run(attempts: list[Attempt]) -> tuple[str, Candidate | None]:
+    """The task's last run that was not a review or a fix, and its pair: the run whose work a retry after a failure
+    that was not the work's goes on from. ("", None) when it has none."""
+    for attempt in reversed(attempts):
+        if attempt.tier not in LOOP_TIERS:
+            return attempt.run_id, _pair(attempt.candidate)
+    return "", None
 
 
 @activity.defn
@@ -102,7 +126,10 @@ async def resume_state(task_id: str) -> ResumeState:
     attempts = await asyncio.to_thread(_earlier_runs, task_id)
     pr_url = task.get("pr_url") or ""
     if not pr_url or code_hosts.is_local(task["repo"]):
-        return ResumeState(attempts=attempts)
+        if task.get("resume") != failures.GOES_ON:
+            return ResumeState(attempts=attempts)
+        last_run, last_by = last_coding_run(attempts)
+        return ResumeState(attempts=attempts, last_run=last_run, last_by=last_by)
     try:
         repo, number = code_hosts.pr_number(pr_url)
         pull = await code_hosts.of().pull_request(repo, number)
