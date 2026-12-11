@@ -34,6 +34,18 @@ def test_nothing_is_set_aside_where_a_person_is_asked_or_the_work_goes_on():
         assert aside.why(other, None, YOLO) is None
 
 
+def test_a_set_aside_task_that_muxxy_moves_at_yolo_keeps_no_set_aside_reason():
+    """At YOLO the next pass takes the move left on a task set aside, such as once its goal resumes: the reason
+    it was set aside goes with it."""
+    from meta_harness.supervisor.rules import Facts, decide
+
+    taken = decide(Facts("review_unresolved", "ended", "open", "active", autonomy="yolo"))
+    assert taken.owner == "supervisor"
+    standing = {"owner": taken.owner, "situation": taken.situation, "reason": taken.reason}
+    moved = {"id": "t-1", "status": "review_unresolved", "standing": standing}
+    assert aside.why(_link(task_id="t-1", set_aside="every try failed"), moved, YOLO) is None
+
+
 def test_access_only_a_person_can_give_is_asked_for_and_never_set_aside():
     from pathlib import Path
 
