@@ -4,7 +4,7 @@ import { KINDS, read, retries, type Read, type Rows } from "./client";
 import { Refreshing, REFRESHING_AFTER_MS } from "./components/Refreshing";
 import { MantineProvider } from "@mantine/core";
 import { theme } from "./theme";
-import { changed, DOWN_MS, forget, fresh, LATE_AFTER_MS, put, putRow, READ_AGAIN_MS, readNow, rowsAre, streamIs, useData, useLate, useReread } from "./data";
+import { changed, DOWN_MS, forget, fresh, LATE_AFTER_MS, put, putRow, READ_AGAIN_MS, readNow, rowsAre, streamIs, useData, useDataEach, useLate, useReread } from "./data";
 
 // What the service answers at each path, and every path asked for, in order.
 const answers = new Map<string, () => unknown>();
@@ -146,6 +146,31 @@ test("changes heard in the same turn as a read make no second read", async () =>
   await waitFor(() => expect(text("a")).toBe('"s"'));
   await act(() => Promise.all([changed({ kinds: ["config"] }), changed({ kinds: ["config"] }), readNow(SETTINGS)]));
   expect(times("/settings")).toBe(2);
+});
+
+function ShowsEach({ of }: { of: Read<any>[] }) {
+  const each = useDataEach(of);
+  return <p data-testid="each">{each.map((d) => (d.loading ? "loading" : `${JSON.stringify(d.data)}${d.error ? ` (${d.error})` : ""}`)).join(" | ")}</p>;
+}
+
+test("a part showing several reads shares each with the parts showing it, and a change reads only what it touches", async () => {
+  let settings = "one";
+  answers.set("/settings", () => settings);
+  answers.set("/users", () => "people");
+  const page = render(<><ShowsEach of={[SETTINGS, USERS]} /><Shows name="a" of={SETTINGS} /></>);
+  await waitFor(() => expect(text("each")).toBe('"one" | "people"'));
+  expect(times("/settings")).toBe(1);
+  settings = "two";
+  await act(() => changed({ kinds: ["config"] }));
+  expect(text("each")).toBe('"two" | "people"');
+  expect(text("a")).toBe('"two"');
+  expect(times("/users")).toBe(1);
+  // A read added later is read once it is shown, and the others are not read again.
+  answers.set("/third", () => "three");
+  page.rerender(<><ShowsEach of={[SETTINGS, USERS, read<string>("/third", { on: ["repo"] })]} /><Shows name="a" of={SETTINGS} /></>);
+  await waitFor(() => expect(text("each")).toBe('"two" | "people" | "three"'));
+  expect(times("/settings")).toBe(2);
+  expect(times("/users")).toBe(1);
 });
 
 test("fresh reads again and gives the answer, and a read that fails rejects with why", async () => {
@@ -529,12 +554,7 @@ const having = (pattern: RegExp, skip: string[] = []) => Object.keys(files).filt
 // its read with `useData(api.member())` and leaves it.
 const NOT_MOVED = [
   "features/goals/GoalPage.tsx",
-  "features/goals/GoalPlan.tsx",
-  "features/goals/GoalsPage.tsx",
   "features/goals/NewGoal.tsx",
-  "features/goals/SpecField.tsx",
-  "features/goals/StartAfter.tsx",
-  "features/goals/budget.tsx",
 ];
 
 test("no new file runs a read outside the store", () => {
@@ -567,14 +587,10 @@ test("a control that runs a send shows that it is busy", () => {
 const OLD_SIGNALS = [
   "features/goals/ChangeGoal.tsx",
   "features/goals/GoalPage.tsx",
-  "features/goals/GoalPlan.tsx",
   "features/goals/NextSteps.tsx",
   "features/goals/NotReady.tsx",
-  "features/goals/PlannerUpdates.tsx",
   "features/goals/SetAside.tsx",
   "features/goals/UndoSplit.tsx",
-  "features/goals/needActions.tsx",
-  "features/goals/tabs/PlanTab.tsx",
   "features/goals/tabs/WorkTab.tsx",
 ];
 
@@ -587,8 +603,6 @@ test("no new file sends or hears a signal from before the store", () => {
 // The files that read again on a pace of their own, with a copy of their own. The list only shrinks.
 const OWN_PACE = [
   "features/goals/GoalPage.tsx",
-  "features/goals/GoalPlan.tsx",
-  "features/goals/PlannerUpdates.tsx",
 ];
 
 test("no new file reads again on a pace of its own", () => {

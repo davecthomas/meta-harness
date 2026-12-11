@@ -1,7 +1,7 @@
 import { Details, Said } from "../../components/Said";
 import { errorText } from "../../components/ReadFailed";
-import { useCallback, useEffect, useState } from "react";
-import { useReread } from "../../data";
+import { useState } from "react";
+import { useNow } from "../../clock";
 import { Link } from "react-router-dom";
 import type { Served } from "../../said";
 import { Alert, Anchor, Badge, Button, Collapse, Group, Loader, Paper, Stack, Text, Timeline } from "@mantine/core";
@@ -10,16 +10,15 @@ import { VoiceMark } from "../../components/Voice";
 import { api } from "../../api";
 import { SubTitle, when } from "../../components/ui";
 import { NeedButton, type Need } from "./needActions";
-import { reloadNeeds, useWaitingNeeds } from "../overview/needsYou";
+import { useWaitingNeeds } from "../overview/needsYou";
 import { WaitsOnOutside } from "../../components/Outside";
-import { useGoalChanged } from "./goalSync";
 import { AiTyping } from "../../components/AiWriting";
-import { readNow, useData } from "../../data";
+import { useData } from "../../data";
 import { useAction } from "../../action";
 
 // The need's shape, its actions and the events a need's button sends live with the buttons (needActions.tsx).
 // They are named here too, for the pages that have always read them from the planner's panel.
-export { APPROVE_PLAN, OPEN_SETTINGS, PLAN_CHANGED, REPLAN, SHOW_ISSUES } from "./needActions";
+export { APPROVE_PLAN, OPEN_SETTINGS, REPLAN, SHOW_ISSUES } from "./needActions";
 export type { Need, NeedAction } from "./needActions";
 
 // One update the planner wrote for the goal: where it stands, what changed, what needs the operator and what
@@ -57,8 +56,6 @@ export interface PlannerUpdatesRead {
   // replanning and capped.
   says?: Record<string, Served>;
 }
-
-const REFRESH_MS = 15000;
 
 // How long ago, in the words a person would use.
 export function since(iso: string, now = Date.now()): string {
@@ -130,22 +127,9 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
   const [refused, setRefused] = useState<string | null>(null);
   const [acted, setActed] = useState(false);
   const [earlier, setEarlier] = useState(false);
-  const [, setNow] = useState(0);
-
-  const load = useCallback(() => readNow(api.goalUpdates(goalId)), [goalId]);
-  // Read again the moment the goal changes, with the rest of its page (goalSync.ts).
-  useGoalChanged(goalId, () => void load());
-
-  useEffect(() => void load(), [load, open]);
-  // A tab that was out of view reads the latest as soon as it is looked at again.
-  useReread(
-    () => {
-      void load();
-      setNow(Date.now());
-    },
-    REFRESH_MS,
-    open,
-  );
+  // The store reads the updates again when the goal changes, a new update included (goal_update_written). The
+  // clock keeps the latest's age true in between.
+  const now = useNow(open, 60_000);
 
   const { busy: asking, act } = useAction();
   const ask = () =>
@@ -153,7 +137,6 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
       setRefused(null);
       try {
         await run(api.askForGoalUpdate(goalId));
-        await load();
       } catch (err) {
         setRefused(errorText(err));
       }
@@ -162,8 +145,6 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
   // An action taken from the panel: the need it answered is hidden at once, and a new update is asked for.
   async function done() {
     setActed(true);
-    // What needs the operator changed: every page showing the one list reads it again.
-    void reloadNeeds();
     try {
       await ask();
     } finally {
@@ -207,7 +188,7 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
           <VoiceMark who="planner" size={38} />
           <Stack gap={2}>
             <Text size="xs" tt="uppercase" fw={700} c="indigo" style={{ letterSpacing: 0.4 }}>
-              Goal Planner{latest ? ` · ${since(latest.created_at)}` : ""}
+              Goal Planner{latest ? ` · ${since(latest.created_at, now)}` : ""}
             </Text>
             {latest && moved ? (
               <Stack gap={4} data-testid="planner-moved">

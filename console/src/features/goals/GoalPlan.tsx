@@ -1,20 +1,18 @@
 import { planningElapsed, setPlanningStart, useClock } from "./planClock";
 import { speaking } from "../speech/SpeakButton";
 import { spanWords } from "../tasks/path";
-import { useCallback, useEffect, useMemo, useState, useRef } from "react";
-import { useReread } from "../../data";
+import { useEffect, useMemo, useState, useRef } from "react";
+import { readNow, shown as held, useData } from "../../data";
 import { Alert, Anchor, Badge, Button, Card, Code, Collapse, Group, List, Loader, Modal, Paper, Select, Stack, Switch, TagsInput, Text, TextInput, Textarea, UnstyledButton } from "@mantine/core";
 import { IconCheck, IconChevronDown, IconChevronRight, IconEdit, IconPlus, IconRefresh, IconTrash } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { api, type Goal, type GoalPlan as Plan, type PlanDraft, type PlanItem } from "../../api";
-import { ApiError, notMoved } from "../../client";
+import { ApiError } from "../../client";
 import { OWN, goalSource, refLabel, trackerTitle } from "../trackers/refs";
 import { SIGNED_ISSUES } from "./provenance";
 import { finder } from "./issueFinder";
 import { IssueDecisions, OrderOfWork, planSentence, tasksOf } from "./PlanReview";
-import { APPROVE_PLAN, FixFacts, PLAN_CHANGED, REPLAN } from "./PlannerUpdates";
-import { reloadNeeds } from "../overview/needsYou";
-import { goalChanged } from "./goalSync";
+import { APPROVE_PLAN, FixFacts, REPLAN } from "./PlannerUpdates";
 import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { AiTyping } from "../../components/AiWriting";
 import { errorText } from "../../components/ReadFailed";
@@ -24,9 +22,10 @@ import { ActionButton } from "../../components/ActionButton";
 import { useAction, type Run } from "../../action";
 
 const CHECKS = /^##\s+acceptance checks\s*$/im;
-const REFRESH_MS = 5000;
-// While an approval creates the plan's tasks, how often the count is read again.
-const APPROVING_MS = 2000;
+// While the planner drafts, how often the plan is read again for its draft.
+const DRAFTING = { ms: 5000, why: "the planning task's draft lands with no event that names its steps" };
+// While an approval creates the plan's tasks, how often the count is read again, in view or not.
+const APPROVING = { ms: 2000, why: "an approval creates its tasks one by one, and the count moves with no event of its own", always: true };
 
 // The drafts with each one after the drafts it depends on, otherwise as given. A cycle is left as it stands:
 // the planner names it among the plan's reasons.
@@ -295,40 +294,32 @@ export function plannedIn(plan: { source: string; created_at: string }, asked: s
 // embedded: the section is part of the Plan page, which draws the plan's decision and its changes itself: the
 // section then shows the tasks alone, with no Approve or Plan again of its own. onShown: told each plan read.
 export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal: Goal; onApproved: () => void; embedded?: boolean; onShown?: (plan: Plan | null) => void }) {
-  const [shown, setShown] = useState<Plan | null>(null);
+  // An approval this page started, or found running: its tasks are being created, and the count is watched.
+  const [watching, setWatching] = useState(false);
+  // The plan, read through the store, which reads it again when it changes. It is also read on a pace while the
+  // plan last read says the planner drafts, or an approval creates its tasks.
+  const last = held(api.goalPlan(goal.id));
+  const pace = watching || last?.approving ? APPROVING : last?.planning_task_id || last?.decision?.state === "waiting" ? DRAFTING : undefined;
+  const read = useData(api.goalPlan(goal.id, pace));
+  const shown = read.data;
   useEffect(() => onShown?.(shown), [shown, onShown]);
   // The drafts as edited here and not yet saved; null when they are the saved version's.
   const [edited, setEdited] = useState<PlanDraft[] | null>(null);
   // The decisions on the goal's issues as edited here and not yet saved; null when they are the saved version's.
   const [editedItems, setEditedItems] = useState<PlanItem[] | null>(null);
-  // Whether the new tasks go to the goal's tracker when the plan is approved, or stay in the meta-harness.
-  const [track, setTrack] = useState(true);
-  // It starts as the planning configuration says; the operator may choose the other for this plan.
-  useEffect(() => {
-    notMoved(api.limits()).then((l) => setTrack(l.track_new_tasks !== false), () => undefined);
-  }, []);
+  // Whether the new tasks go to the goal's tracker when the plan is approved, or stay in the meta-harness. It
+  // starts as the planning configuration says, until the operator chooses the other for this plan.
+  const configured = useData(api.limits()).data?.track_new_tasks !== false;
+  const [chosen, setTrack] = useState<boolean | null>(null);
+  const track = chosen ?? configured;
   const [editing, setEditing] = useState<{ draft: PlanDraft; isNew: boolean } | null>(null);
   const [asking, setAsking] = useState<"approve" | "replan" | null>(null);
   const [note, setNote] = useState("");
   const { busy, act } = useAction();
   const approver = useAction();
   const [error, setError] = useState<string | null>(null);
-  // An approval this page started, or found running: its tasks are being created, and the count is watched.
-  const [watching, setWatching] = useState(false);
 
-  const load = useCallback(async () => {
-    try {
-      setShown(await notMoved(api.goalPlan(goal.id)));
-    } catch (err) {
-      setError(errorText(err));
-    }
-  }, [goal.id]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  // While the planning task drafts, look again every few seconds for its plan.
+  // Whether the planning task is drafting the plan.
   const drafting = !!shown?.planning_task_id;
   // Planning with no plan and no planning task yet: the task waits its turn (for a sandbox, say). The server
   // serves that as the decision's state, and the page looks again for the task.
@@ -339,13 +330,11 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
   useEffect(() => {
     setPlanningStart(goal.id, askedAt);
   }, [goal.id, askedAt]);
-  useReread(() => void load(), REFRESH_MS, drafting || waiting);
 
   // An approval writes each new task to the tracker, which can outlast the browser's wait for an answer. So
   // the page does not wait on the answer: it reads the plan again every two seconds, shows how many tasks
   // exist so far, and ends when the goal has started or the approval says why it stopped.
   const approving = watching || !!shown?.approving;
-  useReread(() => void load(), APPROVING_MS, approving, true);
   useEffect(() => {
     if (!watching || !shown) return;
     // The plan's decision says when it is no longer being decided: the goal started.
@@ -367,12 +356,12 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
     setError(null);
     setWatching(true);
     try {
-      setShown(await send(api.approvePlan(goal.id, tracked)));
+      await send(api.approvePlan(goal.id, tracked));
     } catch (err) {
       // No answer in time, or one saying an approval is already running: the approval goes on, and the count
       // on this page is how it is followed. Any other refusal is the answer, and is shown here.
       const running = !(err instanceof ApiError) || err.status >= 500 || /being approved already/.test(err.detail);
-      if (running) return void load();
+      if (running) return void readNow(api.goalPlan(goal.id));
       setWatching(false);
       setError(errorText(err));
       // The refusal is said in the approval's dialog, which offers it again.
@@ -386,7 +375,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
     await act(async (send) => {
       setError(null);
       try {
-        setShown(await job(send));
+        await job(send);
         setEdited(null);
         setEditedItems(null);
         setAsking(null);
@@ -427,24 +416,22 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
       void approveNow(now.untracked ? false : asked?.track ?? now.track);
     };
     const replan = () => setAsking("replan");
-    const changed = () => void load();
     window.addEventListener(APPROVE_PLAN, approve);
     window.addEventListener(REPLAN, replan);
-    window.addEventListener(PLAN_CHANGED, changed);
     return () => {
       window.removeEventListener(APPROVE_PLAN, approve);
       window.removeEventListener(REPLAN, replan);
-      window.removeEventListener(PLAN_CHANGED, changed);
     };
-  }, [load]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [goal.id]);
 
   // Until the plan is read the section says so, under its own title: a spinner alone said nothing was there.
   if (!shown) {
     return (
       <>
         <SectionTitle>The plan</SectionTitle>
-        {error ? (
-          <ErrorAlert error={error} />
+        {error ?? read.error ? (
+          <ErrorAlert error={error ?? read.error} />
         ) : (
           <Group gap="xs" mb="md" role="status" data-testid="plan-reading">
             <Loader size="xs" />
@@ -492,7 +479,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
         {embedded ? "Tasks" : "The plan"}
       </SectionTitle>
       {unsaved.element}
-      <ErrorAlert error={error} />
+      <ErrorAlert error={error ?? read.error} />
       {/* An approval in progress says so in the page, where the plan is: a popup over it asked for nothing. */}
       {approving && (
         <Alert color="blue" mb="md" title="Starting the goal" data-testid="approve-progress" role="status">
@@ -551,7 +538,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
             <Alert color="blue" variant="light" title={`The planner fixed ${shown.applied_fix.fixes.length === 1 ? "a gap" : `${shown.applied_fix.fixes.length} gaps`} in its plan`} data-testid="plan-applied-fix">
               <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
                 <div style={{ flex: "1 1 280px" }}><FixFacts need={shown.applied_fix} /></div>
-                <ActionButton size="xs" variant="default" disabled={busy} doing="Undoing…" run={() => run((send) => send(api.undoFix(goal.id)), () => void reloadNeeds())}>
+                <ActionButton size="xs" variant="default" disabled={busy} doing="Undoing…" run={() => run((send) => send(api.undoFix(goal.id)))}>
                   Undo the fix
                 </ActionButton>
               </Group>
@@ -711,7 +698,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
 // approved plan), and a Plan again pressed elsewhere on the page (REPLAN) opens the same dialog.
 // onPlanAgain: called once the goal went back to planning; given where this section draws its own button.
 export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: () => void }) {
-  const [shown, setShown] = useState<Plan | null>(null);
+  const shown = useData(api.goalPlan(goal.id)).data;
   const [open, setOpen] = useState(true);
   const [asking, setAsking] = useState(false);
   const [note, setNote] = useState("");
@@ -724,14 +711,10 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
         await send(api.replan(goal.id, note.trim()));
         setAsking(false);
         onPlanAgain?.();
-        goalChanged(goal.id);
       } catch (err) {
         setError(errorText(err));
       }
     });
-  useEffect(() => {
-    notMoved(api.goalPlan(goal.id)).then(setShown, () => setShown(null));
-  }, [goal.id]);
   const replan = shown?.decision?.buttons.find((b) => b.action === "replan") ?? null;
   useEffect(() => {
     if (!replan) return;

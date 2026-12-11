@@ -86,7 +86,10 @@ test("an open goal with no update yet says one is coming, and asking writes one 
   const posts = show([{ updates: [], enabled: true, error: null }, { updates: [LATEST], enabled: true, error: null }]);
 
   expect(await screen.findByText(/Its first update comes once it has read the goal/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Ask for an update" }));
+  const button = screen.getByRole("button", { name: "Ask for an update" });
+  fireEvent.click(button);
+  // Busy from the press, in the same frame, until the panel shows the new update.
+  expect(button.hasAttribute("data-loading")).toBe(true);
 
   await waitFor(() => expect(posts).toEqual(["/v1/goals/g-1/updates"]));
   expect((await screen.findByTestId("planner-headline")).textContent).toBe("Two of three tasks are in review.");
@@ -215,12 +218,13 @@ test("an update written before the goal moved is not shown as how things stand",
   expect(panel).not.toContain("once you approve");
 });
 
-test("the panel reads again the moment its goal changes", async () => {
-  const { goalChanged } = await import("./goalSync");
+test("the panel reads again the moment its goal changes, a new update included", async () => {
+  const { changed } = await import("../../data");
   const fresh = { ...LATEST, headline: "Both tasks are running." };
   show([{ updates: [LATEST], stale: true }, { updates: [fresh], stale: false }]);
   await screen.findByTestId("planner-moved");
-  goalChanged("g-1");
+  // What the stream says for goal_update_written (changes.ts).
+  void changed({ kinds: ["goal"], goal: "g-1" });
   await waitFor(() => expect(screen.getByTestId("planner-headline").textContent).toBe("Both tasks are running."));
 });
 

@@ -3,7 +3,6 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { read } from "../../client";
 import { forget, useData } from "../../data";
 import { goalChanged, useGoalChanged } from "./goalSync";
-import { PLAN_CHANGED } from "./needActions";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -22,13 +21,12 @@ function Part({ goalId, onChange }: { goalId: string; onChange: () => void }) {
   useGoalChanged(goalId, onChange);
   return null;
 }
-test("an action on a goal tells every part of its page, the plan and what needs the operator, at once", () => {
+test("an action on a goal tells every part of its page at once", () => {
   const heard: string[] = [];
-  window.addEventListener(PLAN_CHANGED, () => heard.push("plan"));
   render(<><Part goalId="g-1" onChange={() => heard.push("a")} /><Part goalId="g-1" onChange={() => heard.push("b")} /><Part goalId="g-2" onChange={() => heard.push("other")} /></>);
   act(() => goalChanged("g-1"));
   // Both parts of g-1's page in the same moment; another goal's page is left alone.
-  expect(heard).toEqual(["a", "b", "plan"]);
+  expect(heard).toEqual(["a", "b"]);
 });
 
 test("an action on a goal tells the store, which reads what the goal's work touches and nothing of another goal", async () => {

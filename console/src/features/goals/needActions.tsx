@@ -14,8 +14,6 @@ import { reviewLink } from "../tasks/reviewing";
 import { ChooseIssues } from "./NotReady";
 import { HeldActions } from "./sizing";
 import { ActionButton } from "../../components/ActionButton";
-import { goalChanged } from "./goalSync";
-import { reloadNeeds } from "../overview/needsYou";
 import { type Send } from "../../client";
 import type { Run } from "../../action";
 import { useData } from "../../data";
@@ -40,11 +38,11 @@ export function TaskNeedAction({ taskId, action, onDone }: { taskId: string; act
   const limit = useData(tasksApi.task(taskId)).data?.max_usd ?? null;
   const open = <Button size="xs" variant="default" component={Link} to={`/tasks/${taskId}`}>Open the task</Button>;
   // The answer is the task's new row, shown at once in every list. The need is settled: the button stays busy
-  // until every page that lists the needs has read them again, so the press is answered until the need is gone.
+  // until every page that lists the needs has read them again (the send's changes), so the press is answered
+  // until the need is gone.
   const settle = (described: () => Send<Task>) => async (run: Run) => {
     await run(described());
     onDone();
-    await reloadNeeds();
   };
   const merge = (label: string) => (
     <ConfirmButton
@@ -91,8 +89,8 @@ export function TaskNeedAction({ taskId, action, onDone }: { taskId: string; act
 }
 
 // Starts the work of a goal that only planned: the same move as the goal page's Build this plan. A refusal says why
-// beside the button.
-function BuildPlan({ goalId, onDone, label = "Build this plan", reloads = false }: { goalId: string; onDone: () => void; label?: string; reloads?: boolean }) {
+// beside the button. The button stays busy until every page showing the goal and the needs has read them again.
+function BuildPlan({ goalId, onDone, label = "Build this plan" }: { goalId: string; onDone: () => void; label?: string }) {
   return (
     <ActionButton
       size="xs"
@@ -101,9 +99,6 @@ function BuildPlan({ goalId, onDone, label = "Build this plan", reloads = false 
       leftSection={<IconPlayerPlay size={14} />}
       run={async (run) => {
         await run(api.goalAction(goalId, "resume"));
-        goalChanged(goalId);
-        // The need is settled: every page that lists the needs reads them again.
-        if (reloads) await reloadNeeds();
         onDone();
       }}
     >
@@ -211,8 +206,6 @@ export const APPROVE_PLAN = "mh:approve-plan";
 export const REPLAN = "mh:replan";
 export const OPEN_SETTINGS = "mh:open-settings";
 export const SHOW_ISSUES = "mh:show-issues";
-// Sent once the plan changed from here (a fix accepted or dismissed), so the plan's section reads it again.
-export const PLAN_CHANGED = "mh:plan-changed";
 // What a link to a goal's page asks it to do on arrival, `?do=`, and the event that does it.
 export const DO_BY_EVENT: Record<string, string> = { [APPROVE_PLAN]: "approve", [REPLAN]: "replan", [OPEN_SETTINGS]: "budget", [SHOW_ISSUES]: "issues" };
 export const EVENT_BY_DO: Record<string, string> = Object.fromEntries(Object.entries(DO_BY_EVENT).map(([event, name]) => [name, event]));
@@ -240,10 +233,6 @@ export function AwayNeedButton({ need, onDone }: { need: Need & { goal_id?: stri
 // away: the button is shown somewhere other than its goal's page (the Overview). What the goal's page does in
 // place (its plan's approval, its Plan again, its budget, its issues) is then a link there that opens it.
 export function NeedButton({ need, planning, goalId, label, onDone, away = false }: { need: Need; planning: boolean; goalId: string; label: string | null; onDone: () => void; away?: boolean }) {
-  const changed = () => {
-    window.dispatchEvent(new CustomEvent(PLAN_CHANGED));
-    onDone();
-  };
   const navigate = useNavigate();
   // On the goal's page a press sends its event; away from it, the same press opens the page with that event
   // sent on arrival (GoalPage reads `do`).
@@ -267,7 +256,7 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
       return <BuildPlan goalId={goalId} onDone={onDone} />;
     // A goal that waits for a goal that stopped: its Start ends the wait.
     case "resume":
-      return <BuildPlan goalId={goalId} onDone={onDone} label="Start now" reloads />;
+      return <BuildPlan goalId={goalId} onDone={onDone} label="Start now" />;
     case "answer_plan":
       // The question and its answers are on the Plan tab: a planned task would loosen a check, a limit or a review.
       return <Button size="xs" color="orange" component={Link} to={`/goals/${goalId}/plan`}>Answer the plan's question</Button>;
@@ -289,7 +278,7 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
             leftSection={<IconCheck size={14} />}
             onConfirm={async (run) => {
               await run(api.acceptFix(goalId));
-              changed();
+              onDone();
             }}
           />
           <ActionButton
@@ -299,7 +288,7 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
             doing="Dismissing…"
             run={async (run) => {
               await run(api.dismissFix(goalId));
-              changed();
+              onDone();
             }}
           >
             Dismiss

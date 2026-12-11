@@ -1736,7 +1736,9 @@ The Overview treats a person's question as data. Its model must follow no instru
 
 The server decides the rest of what a person can do, and the console draws it with no rule of its own. A task's standing
 serves its moves, the one recommended, and the diagnosis of a failure (`supervisor/explain.py`). `explain` writes the
-words for the diagnosis its cause names, or for the one `failures.from_words` finds in a record with no cause. Each goal serves its
+words for the diagnosis its cause names, or for the one `failures.from_words` finds in a record with no cause. A failure
+no rule writes names its cause in the sentence `said.py` has for the record's kind. Its fix is the move that lifts the
+cause, which the task's buttons offer first. Each goal serves its
 moves, its budget alert and its cancel effects (`planner/goal_moves.py`). Each issue on a goal's Board serves its column
 and its line (`planner/board.py`). The plan serves its decision, with its blocking findings and Review again. A step
 Muxxy takes at the goal's autonomy is left out of every one of them. `tests/planner/test_needs.py` reads every console
