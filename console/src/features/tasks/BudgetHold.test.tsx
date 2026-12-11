@@ -1,16 +1,16 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useData } from "../../data";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { api, type Task } from "../../api";
 import { theme } from "../../theme";
+import { fakeTime, pass } from "../../testClock";
 import { BudgetHold } from "./BudgetHold";
 import { REREAD_MS } from "./budgetAnswer";
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  vi.useRealTimers();
 });
 
 // The task as the Task API serves it: its standing's moves offer the hold's answers while it waits on budget
@@ -132,17 +132,11 @@ function served(task: Task, reads: Partial<Task>[], other: (url: string) => Prom
   return asked;
 }
 
-async function pass(ms: number) {
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(ms);
-  });
-}
-
 const raised = { max_usd: "15.00", updated_at: ANSWERED_AT };
 const carriedOn = { max_usd: "15.00", waiting_on: null, status_reason: "the budget was raised; carrying on with fix run 4", updated_at: WRITTEN_AT };
 
 test("once a raised limit is accepted, the alert gives way to what was sent, which clears when the task waits no more", async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+  fakeTime();
   const asked = served(HELD, [raised, carriedOn]);
   fireEvent.click(screen.getByRole("button", { name: "Raise the limit and carry on" }));
   expect((await screen.findByRole("status")).textContent).toBe("You raised the limit to $15.00. The task continues at its next step.");
@@ -159,7 +153,7 @@ test("once a raised limit is accepted, the alert gives way to what was sent, whi
 });
 
 test("a task held for a new reason after its workflow looked again shows the alert again, with that reason", async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+  fakeTime();
   const again = "fix run 4 needs about $6.00, and the task has $5.20 left of its $15.00 spend limit.";
   served(HELD, [{ ...raised, status_reason: again, updated_at: WRITTEN_AT }]);
   fireEvent.click(screen.getByRole("button", { name: "Raise the limit and carry on" }));
@@ -172,7 +166,7 @@ test("a task held for a new reason after its workflow looked again shows the ale
 });
 
 test("the line stays however long the scheduler takes, and the alert comes back once the workflow holds the task again", async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+  fakeTime();
   // A minute of reads with the answer not yet taken, then the workflow writes the hold again, its reason unchanged.
   const waiting = Array.from({ length: 20 }, () => raised);
   served(HELD, [...waiting, { ...raised, updated_at: WRITTEN_AT }]);
@@ -220,7 +214,7 @@ test("Look again now, on a task held for its goal's budget, says what was sent i
 });
 
 test("a read of the task from before the answer, arriving after it, leaves the line in place", async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+  fakeTime();
   // The first read was on its way before the answer was sent: the task as it was, held, with the old limit.
   const before = { max_usd: "10.00", updated_at: HELD.updated_at };
   served(HELD, [before, raised, carriedOn]);
@@ -303,8 +297,7 @@ test("a raise that did not happen brings the buttons back with the reason", () =
 });
 
 test("on an open page the task is read again when the 2 minutes end, and the buttons come back", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-  vi.setSystemTime(new Date("2026-11-18T10:00:00Z"));
+  fakeTime("2026-11-18T10:00:00Z");
   const until = "2026-11-18T10:02:00Z";
   // While the Task Manager raises the limit it has the task, so no answer is served; once its 2 minutes end with
   // no raise, the hold is the operator's again and its answers are served (moves.served).
@@ -323,9 +316,7 @@ test("on an open page the task is read again when the 2 minutes end, and the but
     </MantineProvider>,
   );
   expect(screen.queryByTestId("grant-request")).toBeNull();
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(121_000);
-  });
+  await pass(121_000);
   // The page's own first read, and the one when the 2 minutes end.
   expect(urls.length).toBe(2);
   expect(screen.getByTestId("grant-request")).toBeTruthy();

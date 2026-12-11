@@ -3,10 +3,11 @@
 import { act, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import type { Task } from "../../api";
 import { TaskList, type TaskColumns, type TaskRow } from "./TaskList";
 import { theme } from "../../theme";
+import { fakeTime } from "../../testClock";
 
 const TASK = {
   id: "t-1",
@@ -33,8 +34,7 @@ function show(rows: TaskRow[], columns?: TaskColumns, more: Partial<React.Compon
 const heads = () => within(screen.getByTestId("rows-table")).queryAllByRole("columnheader").map((h) => h.textContent);
 const row = (task: Partial<Task> = {}, more: Partial<TaskRow> = {}): TaskRow => ({ key: "t-1", task: { ...TASK, ...task }, issueRef: "github:o/r#55", ...more });
 
-beforeEach(() => vi.useFakeTimers({ now: new Date("2026-11-08T21:00:00Z"), toFake: ["Date", "setInterval", "clearInterval"] }));
-afterEach(() => vi.useRealTimers());
+beforeEach(() => fakeTime("2026-11-08T21:00:00Z"));
 
 test("the shared columns always show", () => {
   show([row()]);

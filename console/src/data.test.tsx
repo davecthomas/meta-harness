@@ -539,6 +539,18 @@ test("only data.ts reads on a timer", () => {
   expect([...found], "read it with useData, or reread it with useReread (data.ts)").toEqual([]);
 });
 
+// Vitest can let real time move a fake clock. A page's timer then runs when the machine gets to it, and a read the
+// test did not count can take the next answer early. A test starts fake time with fakeTime (testClock.ts), and only
+// the test moves it. The pattern spells the option's name with a bracket, so this file does not match it.
+const REAL_TIME_MOVES_IT = /shouldAdvance[T]ime/;
+
+test("no test lets real time move its fake clock", () => {
+  const found = Object.entries(sources)
+    .filter(([, text]) => REAL_TIME_MOVES_IT.test(text))
+    .map(([path]) => path.replace("/src/", ""));
+  expect(found, "start fake time with fakeTime (testClock.ts): only the test moves it").toEqual([]);
+});
+
 test("only TaskList draws a table of tasks", () => {
   const found = Object.entries(sources)
     .filter(([path, text]) => !/\.test\./.test(path) && /head=\{\[[^\]]*"Task"[^\]]*"Pull request"/.test(text))

@@ -3,7 +3,8 @@ import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { theme } from "../../theme";
-import { Narrative } from "./Narrative";
+import { fakeTime, pass } from "../../testClock";
+import { AGAIN_MS, Narrative } from "./Narrative";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -77,6 +78,8 @@ test("with no narrative stored and none written, the reason and what to do are s
 });
 
 test("a narrative being written says so, and appears by itself when it is done", async () => {
+  // The page asks again on a timer, and each read takes the next answer: only the test moves the clock.
+  fakeTime();
   let asked = 0;
   vi.stubGlobal("fetch", (url: string) => {
     const body = url === "/v1/overview/personas" ? PERSONAS : asked++ === 0 ? read("product", "", { writing: true, written_at: null }) : read("product", "Users can now export their data.", { writing: false });
@@ -94,6 +97,7 @@ test("a narrative being written says so, and appears by itself when it is done",
   expect((await screen.findByTestId("narrative-writing")).textContent).toContain("AI is writing it");
   expect(screen.queryByText(/No goal is running/)).toBeNull();
   // The page asks again by itself.
-  expect((await screen.findByTestId("narrative-text", {}, { timeout: 5000 })).textContent).toBe("Users can now export their data.");
+  await pass(AGAIN_MS);
+  expect(screen.getByTestId("narrative-text").textContent).toBe("Users can now export their data.");
   expect(screen.queryByTestId("narrative-writing")).toBeNull();
 });
