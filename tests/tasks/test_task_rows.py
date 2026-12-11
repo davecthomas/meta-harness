@@ -1,6 +1,6 @@
 """A task's row is built in one place (tasks/service.py `rows`): the list and the task's own read serve the same
 row, so a page that reads one task can put its row into every list that holds the task
-(docs/specs/console-feedback.md)."""
+(docs/technical-design.md, "Console rules", Updates)."""
 
 import pytest
 

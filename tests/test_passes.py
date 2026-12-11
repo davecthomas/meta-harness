@@ -3,11 +3,13 @@
 import asyncio
 import logging
 import re
+import uuid
 from pathlib import Path
 
+import psycopg
 import pytest
 
-from meta_harness import passes, work
+from meta_harness import db, migrations, passes, work
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "meta_harness"
 # A workflow's tasks are Temporal's: it replays them, and a workflow may not log, keep time or hold state here.
@@ -17,6 +19,13 @@ TEMPORALS = {"run_service/workflows.py"}
 @pytest.fixture(autouse=True)
 def fresh(monkeypatch):
     monkeypatch.setattr(passes, "_statuses", {})
+
+
+@pytest.fixture
+def name(conn) -> str:
+    """A pass of this test's own, in a migrated database."""
+    migrations.apply(conn)
+    return f"test pass {uuid.uuid4().hex[:8]}"
 
 
 async def test_a_turn_that_fails_is_recorded_and_logged_and_the_next_still_runs(caplog):
@@ -108,3 +117,44 @@ def test_only_passes_starts_a_task():
         and starts.search(p.read_text(encoding="utf-8"))
     }
     assert not found, f"start it with passes.once, passes.awaited or passes.every: {sorted(found)}"
+
+
+@pytest.mark.db
+async def test_work_due_once_a_day_runs_once_whatever_restarts_come_between(name):
+    """The planner read the security alerts once a day by a clock in its memory, so each deploy's restart read
+    them again, and filed up to ten more issues (production, 2026-12-10)."""
+    assert await passes.due(name, 86400)
+    assert not await passes.due(name, 86400), "a restarted planner finds it ran today"
+
+    with db.session(autocommit=True) as conn:
+        conn.execute("UPDATE planner.pass_due SET started_at = now() - interval '25 hours' WHERE name = %s", (name,))
+    assert await passes.due(name, 86400), "and runs it once its day has passed"
+
+
+@pytest.mark.db
+async def test_of_planners_side_by_side_in_a_deploy_one_runs_the_work(name):
+    answers = await asyncio.gather(*(passes.due(name, 3600) for _ in range(5)))
+
+    assert sorted(answers) == [False, False, False, False, True]
+
+
+@pytest.mark.db
+async def test_a_part_when_due_runs_once_in_its_time_and_a_failed_read_is_its_own_failure(name, monkeypatch, caplog):
+    runs = []
+
+    async def body() -> str:
+        runs.append(name)
+        return "done"
+
+    assert await passes.when_due(name, 3600, body) == "done"
+    assert await passes.when_due(name, 3600, body) is None
+    assert runs == [name] and passes.status(name).runs == 1
+
+    def down(*_: object) -> bool:
+        raise psycopg.OperationalError("the database is down")
+
+    monkeypatch.setattr(passes, "_claim", down)
+    with caplog.at_level(logging.ERROR):
+        assert await passes.when_due(name, 0, body) is None
+    assert runs == [name] and "the database is down" in passes.status(name).last_error
+    assert any(name in r.name and "the database is down" in r.getMessage() for r in caplog.records)

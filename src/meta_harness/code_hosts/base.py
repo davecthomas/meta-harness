@@ -303,8 +303,9 @@ class CodeHost(Protocol):
 
     # The repo's open security alerts on the code host, code scanning and dependency alike, each as its kind
     # (code_scanning or dependency), number, severity (critical, high, medium or low), a one-line summary, where
-    # it is, the version that fixes it when one does, and its address. A repo with a kind of alert turned off has
-    # none of that kind.
+    # it is, the version that fixes it when one does, and its address. Each also has its advisory, a CVE or GHSA
+    # id ("" for none), and a code scanning alert its rule. A repo with a kind of alert turned off has none of that
+    # kind.
     async def security_alerts(self, repo: str) -> list[dict[str, Any]]: ...
 
     # The newest commit of the repo's default branch: the base a task's run starts from.
