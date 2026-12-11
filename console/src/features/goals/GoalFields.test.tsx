@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { forget } from "../../data";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
@@ -251,11 +252,13 @@ test("a parent that is no longer an open epic is marked, one that cannot be read
   renderGoal(jira({ parent: "jira:VL-9" }), undefined, [], [{ value: "jira:VL-100", label: "VL-100: Checkout" }]);
   expect((await screen.findByText(/jira:VL-9 is not one of the project's open epics now/)).textContent).toContain("set each issue's parent in Jira");
   cleanup();
+  forget();
 
   renderGoal(jira({ parent: "jira:VL-9" }), undefined, [], "Jira could not be reached");
   expect((await screen.findByText(/The project's epics could not be read/)).textContent).toContain("Jira could not be reached");
   expect(screen.getByTestId("goal-parent").textContent).toContain("VL-9");
   cleanup();
+  forget();
   trackerAsks.length = 0;
 
   renderGoal(jira({}));
