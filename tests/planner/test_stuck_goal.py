@@ -1,0 +1,181 @@
+"""An active goal whose open issues nothing moves on is a need, and each stuck issue is logged as Muxxy's error.
+
+Nothing moves an issue on when no task of its goal runs or waits its turn, nothing in the goal is asked of a
+person, and nothing waits on a system or a cause Muxxy watches. Muxxy has no next step for it, which is its own
+fault: the need names each one, and System health lists the error logged for each."""
+
+import logging
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from meta_harness.planner import actions
+
+GOAL = {
+    "id": "g-0123456789ab",
+    "label": "mh:x",
+    "status": "active",
+    "autonomy": "standard",
+    "updated_at": "2026-12-10T09:00:00+00:00",
+}
+READ = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
+LATER = READ + actions.STUCK_AFTER
+
+
+@pytest.fixture(autouse=True)
+def fresh(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each test starts with no goal found standing still and nothing logged."""
+    monkeypatch.setattr(actions, "_still", actions.StandingStill())
+
+
+def _issue(ref: str, title: str, task_id: str | None = None, **more: object) -> dict:
+    return {
+        "ref": ref,
+        "state": "open",
+        "task_id": task_id,
+        "title": title,
+        "first_seen_at": "2026-12-10T08:00:00+00:00",
+        **more,
+    }
+
+
+def _task(task_id: str, status: str, **more: object) -> dict:
+    return {
+        "id": task_id,
+        "name": f"Task {task_id}",
+        "status": status,
+        "status_changed_at": "2026-12-10T10:00:00+00:00",
+        **more,
+    }
+
+
+def _stuck(links: list[dict], tasks: list[dict], goal: dict = GOAL) -> list[dict]:
+    """The goal's stuck-goal needs at its second read, once it could have stood still long enough."""
+    actions.for_goal(goal, links, tasks, now=READ)
+    return [need for need in actions.for_goal(goal, links, tasks, now=LATER) if need["action"] == actions.STUCK]
+
+
+def _errors(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [r for r in caplog.records if r.levelno == logging.ERROR and "is stuck" in r.getMessage()]
+
+
+# A goal whose one task was canceled and whose second issue never got a task: nothing moves either on.
+LINKS = [_issue("jira:VL-1", "Add a cache", "t-1"), _issue("jira:VL-2", "Fix the login")]
+TASKS = [_task("t-1", "canceled")]
+
+
+def test_a_goal_that_stands_still_names_each_stuck_issue_and_logs_each_once(caplog: pytest.LogCaptureFixture):
+    caplog.set_level(logging.ERROR, logger="meta_harness.planner")
+
+    assert actions.for_goal(GOAL, LINKS, TASKS, now=READ) == [], "first found standing still: it may move at once"
+    assert _errors(caplog) == []
+    [need] = actions.for_goal(GOAL, LINKS, TASKS, now=LATER)
+
+    assert (need["action"], need["asks"], need["goal_id"]) == (actions.STUCK, "Decide on stuck issues", GOAL["id"])
+    assert need["issues"] == ["jira:VL-1", "jira:VL-2"]
+    assert need["what"] == (
+        "This goal is stuck: Muxxy has no next step for Task t-1 and Fix the login. Muxxy logged this as its own error."
+    )
+    logged = _errors(caplog)
+    assert [r.args for r in logged] == [("jira:VL-1", GOAL["id"]), ("jira:VL-2", GOAL["id"])]
+    assert {r.problem for r in logged} == {"defect"}, "Muxxy's own fault, which System health lists"
+
+    assert actions.for_goal(GOAL, LINKS, TASKS, now=LATER + timedelta(hours=2))[0]["action"] == actions.STUCK
+    assert len(_errors(caplog)) == 2, "each stuck issue is logged once while its goal stands still"
+
+
+def test_a_goal_that_moves_and_stands_still_again_is_logged_again(caplog: pytest.LogCaptureFixture):
+    caplog.set_level(logging.ERROR, logger="meta_harness.planner")
+    assert _stuck(LINKS, TASKS)
+    assert actions.for_goal(GOAL, LINKS, [_task("t-1", "running")], now=LATER) == [], "it moves"
+
+    again = LATER + timedelta(minutes=1)
+    assert actions.for_goal(GOAL, LINKS, TASKS, now=again) == [], "its wait starts again"
+    [need] = actions.for_goal(GOAL, LINKS, TASKS, now=again + actions.STUCK_AFTER)
+    assert need["action"] == actions.STUCK
+    assert len(_errors(caplog)) == 4
+
+
+def test_a_recent_change_is_not_standing_still():
+    """A task that just stopped, or an issue that just joined, is between two of Muxxy's steps."""
+    just = (LATER - timedelta(minutes=5)).isoformat()
+    assert _stuck(LINKS, [_task("t-1", "canceled", status_changed_at=just)]) == []
+    assert _stuck([*LINKS, _issue("jira:VL-3", "New", first_seen_at=just)], TASKS) == []
+    assert _stuck(LINKS, TASKS, {**GOAL, "updated_at": just}) == [], "the goal was resumed just now"
+
+
+def test_a_goal_with_no_recorded_time_is_never_stuck():
+    plain = {key: value for key, value in GOAL.items() if key != "updated_at"}
+    links = [{key: value for key, value in link.items() if key != "first_seen_at"} for link in LINKS]
+    tasks = [{"id": "t-1", "status": "canceled"}]
+    assert _stuck(links, tasks, plain) == []
+
+
+ASKED = {"owner": "operator", "situation": "failed", "reason": "it failed on its own work", "moves": ["retry"]}
+TASK_MANAGERS = {"owner": "supervisor", "situation": "retrying", "reason": "it retries"}
+SET_ASIDE = {"owner": "planner", "situation": "set_aside", "reason": "every step was tried"}
+OUTSIDE = {"owner": "outside", "situation": "waits_on_outside", "reason": "GitHub is down", "system": "github_api"}
+BLOCKED = {"owner": "planner", "situation": "blocked", "reason": "it waits on other issues"}
+WAITED = {"reason_kind": "run_error", "reason_facts": {"cause": "model_error"}, "status_reason": "model_error: down"}
+
+
+@pytest.mark.parametrize(
+    "task",
+    [
+        _task("t-1", "running"),
+        _task("t-1", "queued"),
+        _task("t-1", "taken_over"),
+        _task("t-1", "failed", standing=TASK_MANAGERS),
+        _task("t-1", "failed", standing=ASKED),
+        _task("t-1", "failed", standing=OUTSIDE),
+        _task("t-1", "ready", pr_url="https://github.com/o/r/pull/7"),
+        _task("t-1", "blocked", standing=BLOCKED),
+        # A cause Muxxy waits out (failures.Read.lift), whatever the Task Manager last said of it.
+        _task("t-1", "failed", standing=SET_ASIDE, **WAITED),
+        # Not looked at yet, or changed since it last was: the Task Manager's next pass decides.
+        _task("t-1", "blocked"),
+        _task("t-1", "failed", standing={**SET_ASIDE, "checked_at": "2026-12-10T09:30:00+00:00"}),
+    ],
+    ids=[
+        "running",
+        "queued",
+        "taken_over",
+        "retrying",
+        "asked",
+        "outside",
+        "ready",
+        "waits_on_issues",
+        "waits_out_its_cause",
+        "unread",
+        "changed_since_read",
+    ],
+)
+def test_nothing_is_stuck_while_a_task_runs_waits_its_turn_is_asked_or_waited_on(
+    task: dict, caplog: pytest.LogCaptureFixture
+):
+    caplog.set_level(logging.ERROR, logger="meta_harness.planner")
+    assert _stuck(LINKS, [task]) == []
+    assert _errors(caplog) == []
+
+
+def test_an_issue_a_system_outside_muxxy_holds_is_waited_on():
+    held = _issue(
+        "jira:VL-2", "Fix the login", held_reason="GitHub did not answer", held_kind="outside", held_system="github_api"
+    )
+    assert _stuck([LINKS[0], held], TASKS) == []
+
+
+def test_only_open_work_of_an_active_goal_is_stuck():
+    aside = [_issue("jira:VL-1", "Add a cache", "t-1", set_aside=True)]
+    assert _stuck(aside, [_task("t-1", "failed", standing=SET_ASIDE)]) == [], "the goal goes on without it"
+    assert _stuck([{**LINKS[0], "state": "closed"}], TASKS) == []
+    for status in ("paused", "planning", "met", "canceled"):
+        assert _stuck(LINKS, TASKS, {**GOAL, "status": status}) == [], status
+    assert _stuck(LINKS, TASKS, {**GOAL, "plan_task_id": "t-9"}) == [], "its planner task is at work"
+
+
+def test_the_need_and_its_sentence_without_names():
+    assert actions.ASKS[actions.STUCK] == "Decide on stuck issues"
+    said = actions.said({"action": actions.STUCK}, GOAL, None, None, None)
+    assert said == "This goal is stuck: Muxxy has no next step for its open issues. Muxxy logged this as its own error."
+    assert actions.stuck_said(["A", "B", "C"]).startswith("This goal is stuck: Muxxy has no next step for A, B and C.")
