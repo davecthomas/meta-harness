@@ -28,7 +28,8 @@ COMPLEXITIES = {"low", "medium", "high"}
 # Each status and the statuses it may move to. closed is the end. failed and canceled end the task's workflow,
 # and so do ready and review_unresolved; an operator may send any of those four back to queued (retry, merge).
 TRANSITIONS: dict[str, set[str]] = {
-    "queued": {"running", "blocked", "canceled"},
+    # closed: a task sent back to its pull request, which merged outside Muxxy before the task started again.
+    "queued": {"running", "blocked", "canceled", "closed"},
     "blocked": {"queued", "canceled"},
     "running": {"queued", "taken_over", "ready", "review_unresolved", "closed", "failed", "canceled"},
     "taken_over": {"running", "closed", "canceled"},

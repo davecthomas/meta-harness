@@ -118,6 +118,7 @@ from meta_harness.planner import (
 from meta_harness.planner.tracker import Issue, Tracker, outside_author, task_text
 from meta_harness import code_hosts
 from meta_harness.code_hosts import CodeHostError, PullRequest
+from meta_harness.supervisor import pulls
 from meta_harness.tasks.client import TaskApiError, TaskClient
 from meta_harness import work
 from meta_harness.events.client import Events
@@ -309,8 +310,9 @@ async def refresh_states(goal: dict, tracker: Tracker, events: Events, result: S
     return errors
 
 
-# Why a task ended when a person closed its pull request: a task with this reason is not taken up again.
-PULL_REQUEST_CLOSED_REASON = "its pull request was closed without merging"
+# Why a task ended when a person closed its pull request: a task with this reason is not taken up again. One
+# definition, with how a merge ends a task (supervisor/pulls.py end_of).
+PULL_REQUEST_CLOSED_REASON = pulls.CLOSED_REASON
 # Why a task ended when its goal was canceled: each task's task_status_changed carries it.
 GOAL_CANCELED_REASON = "its goal was canceled"
 # A task in one of these has a pull request open that canceling its goal leaves for the operator.
@@ -1218,11 +1220,8 @@ async def _record_checks(goal: dict, task: dict, pull: PullRequest, host: code_h
 async def _record_end(
     goal: dict, task: dict, pull: PullRequest, tasks: TaskClient, events: Events, result: SweepResult
 ) -> None:
-    """A merged pull request closes its task; one closed without merging cancels it."""
-    if pull.state == "merged":
-        status, reason = "closed", "its pull request merged"
-    else:
-        status, reason = "canceled", PULL_REQUEST_CLOSED_REASON
+    """A merged pull request closes its task; one closed without merging cancels it (pulls.end_of)."""
+    status, reason = pulls.end_of(pull.state)
     _emit_end(goal, task, pull, events)
     await asyncio.to_thread(_save_end, task["id"], pull.state)
     await asyncio.to_thread(tasks.set_status, task["id"], status, reason)

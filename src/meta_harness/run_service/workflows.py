@@ -67,6 +67,10 @@ raises the limit or ends it (budget_activities.py). A run run_harness gave up on
 cleanup_run reads off its grant, and so does a run canceled with its workflow (behind the canceled-run-cost
 patch). A run whose cost no one could learn counts its whole spend limit (behind the unknown-run-cost patch).
 
+When a task's pull request merges or closes outside Muxxy, the Task Manager cancels its workflow with a reason
+that says so (supervisor/pulls.py). The run stops and is counted as for any cancel, and the task ends as that end:
+closed when it merged, canceled when it was closed without merging (behind the pr-ended-outside patch).
+
 Workflow code runs in the SDK's sandbox and must be deterministic: no I/O, no
 clocks, no subprocesses. All of that lives in the activities. The activity and
 payload modules are passed through the sandbox so it does not reload them.
@@ -124,7 +128,7 @@ with workflow.unsafe.imports_passed_through():
         said_to_run,
     )
     from meta_harness.run_service.pause_activities import keep_paused_work
-    from meta_harness.supervisor import failures
+    from meta_harness.supervisor import failures, pulls
     from meta_harness.run_service.budget_activities import (
         BudgetHold,
         ParallelRequest,
@@ -442,11 +446,11 @@ class RunTask:
         try:
             result = await self._run_loop(request)
         except asyncio.CancelledError:
-            await self._task_status("canceled", "the task was canceled", kind="run_canceled")
+            await self._end_canceled()
             raise
         except ActivityError as err:
             if isinstance(err.cause, CancelledError):
-                await self._task_status("canceled", "the task was canceled", kind="run_canceled")
+                await self._end_canceled()
             else:
                 kind, facts = _error_kind(err.cause or err)
                 self._log_failed(kind, err.cause or err)
@@ -477,6 +481,25 @@ class RunTask:
         else:
             await self._task_status("closed", "the run finished", kind="run_finished")
         return result
+
+    async def _end_canceled(self) -> None:
+        """Ends the task as its cancel says. A cancel the Task Manager sent because the task's pull request merged
+        or closed outside Muxxy ends it as that end (supervisor/pulls.py end_of): closed when it merged, canceled as
+        closed without merging. Its run was stopped and counted as for any cancel. Any other cancel ends it canceled.
+        Behind a patch, asked for only on the Task Manager's cancel, so every other workflow replays as it ran."""
+        state, pr_url = pulls.ended_outside(workflow.cancellation_reason())
+        if state and workflow.patched("pr-ended-outside"):
+            status, reason = pulls.end_of(state)
+            # The task's own state, which a person changed on the code host: INFO, and no System health problem.
+            workflow.logger.info("%s: its pull request %s outside Muxxy, so it ends %s", self._where(), state, status)
+            await self._task_status(
+                status,
+                reason,
+                pr_url,
+                kind="pull_merged_outside" if state == "merged" else "pull_closed_outside",
+            )
+            return
+        await self._task_status("canceled", "the task was canceled", kind="run_canceled")
 
     def _because(self, kind: str, **facts: Any) -> None:
         """Records the kind and facts of how the task ends (said.py KINDS), for the status the workflow writes

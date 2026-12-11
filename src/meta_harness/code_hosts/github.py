@@ -1263,6 +1263,7 @@ class GitHub:
             state=state,
             head_sha=str((pull.get("head") or {}).get("sha") or ""),
             merge_sha=str(pull.get("merge_commit_sha") or "") if state == "merged" else "",
+            ended_at=str(pull.get("merged_at") or pull.get("closed_at") or "") if state in ("merged", "closed") else "",
         )
 
     async def head_commit(self, repo: str) -> dict[str, str]:

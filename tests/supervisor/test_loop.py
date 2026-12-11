@@ -91,7 +91,7 @@ class Tasks:
         return self.tasks[task_id]
 
     def set_status(self, task_id, status, reason=None, **fields):
-        self.tasks[task_id]["status"] = status
+        self.tasks[task_id].update(status=status, status_reason=reason)
         return self.tasks[task_id]
 
 
@@ -113,9 +113,15 @@ class Events:
 class Workflows:
     def __init__(self):
         self.states: dict[str, str] = {}
+        # Each run the Task Manager stopped because its pull request ended outside Muxxy: (task, state, pr_url).
+        self.stopped: list[tuple[str, str, str]] = []
 
     async def state(self, task_id):
         return self.states.get(task_id, "none")
+
+    async def end_at_pull_request(self, task_id, state, pr_url):
+        self.stopped.append((task_id, state, pr_url))
+        return self.states.get(task_id) == "running"
 
 
 class Host:
@@ -128,6 +134,8 @@ class Host:
         # The checks each base branch requires, and the pull requests whose checks were restarted.
         self.required: dict[str, list[str]] = {}
         self.restarted: list[int] = []
+        # When each pull request that ended did, as the code host says it; none given: not said.
+        self.ended: dict[int, str] = {}
 
     async def pull_request(self, repo, number):
         return {"head": {"sha": f"head-{number}"}, **self.raw[number]}
@@ -144,7 +152,8 @@ class Host:
     async def read_pull_request(self, repo, number):
         self.reads += 1
         state = self.pulls[number]
-        return PullRequest(repo, number, f"https://github.com/{repo}/pull/{number}", state, "abc", "def")
+        url = f"https://github.com/{repo}/pull/{number}"
+        return PullRequest(repo, number, url, state, "abc", "def", self.ended.get(number, ""))
 
 
 @pytest.fixture
@@ -766,32 +775,104 @@ async def test_a_manual_retry_sent_as_the_remedy_runs_leaves_one_retry(world):
     assert not [e for e in events.emitted if e[0] == "remedy_applied"], "no second retry is recorded"
 
 
-async def test_a_held_tasks_wait_ends_when_a_person_merged_its_pull_request_and_not_when_muxxy_did(world):
+async def test_a_held_tasks_run_is_stopped_when_a_person_merged_its_pull_request_and_not_when_muxxy_did(world):
     from meta_harness import budget_request
 
     supervisor, tasks, events, workflows, host = world
     reason = budget_request.hold_reason("fix run 14", "0.22", budget_request.task_why("0.18", "8"))
 
-    def held(number: int) -> dict:
+    def held(number: int, **fields) -> dict:
         task = tasks.add(
             "running",
-            waiting_on="budget",
             status_reason=reason,
             max_usd="8.00",
             pr_url=f"https://github.com/{REPO}/pull/{number}",
+            **fields,
         )
         workflows.states[task["id"]] = "running"
         host.pulls[number] = "merged"
         return task
 
-    theirs, ours = held(61), held(62)
-    events.stored.append({"task_id": ours["id"], "event_type": "pull_request_merged", "payload": {}})
+    theirs, ours = held(61, waiting_on="budget"), held(62, waiting_on="budget")
+    # Muxxy's own merge, waiting on the merge commit's checks: its run recorded the merge.
+    checking = held(63)
+    for task in (ours, checking):
+        events.stored.append({"task_id": task["id"], "event_type": "pull_request_merged", "source": "run"})
+
+    result = await supervisor.pass_once()
+
+    assert workflows.stopped == [(theirs["id"], "merged", theirs["pr_url"])], "no raise for a run that is not coming"
+    assert theirs["id"] in result.driven and result.errors == []
+    by_task = {task_id: (action, limit) for task_id, action, limit in tasks.budgeted}
+    assert theirs["id"] not in by_task
+    assert by_task[ours["id"]][0] == "raise", "Muxxy's own merge goes on to the merge commit's checks"
+    assert _standing(checking["id"])["owner"] == "workflow"
+    # The end is recorded as the goal sweep records it.
+    ended = [(t, f["task_id"]) for t, _, f in events.emitted if t in ("pull_request_merged", "pull_request_closed")]
+    assert ended == [("pull_request_merged", theirs["id"])]
+
+
+async def test_a_running_task_of_a_paused_goal_whose_pull_request_merged_outside_has_its_run_stopped(world):
+    """On 2026-12-10 six pull requests of a goal merged on GitHub. Their tasks stayed running, Merge refused each,
+    and each held its paths."""
+    supervisor, tasks, events, workflows, host = world
+    task = tasks.add("running", goal_id=_goal("paused"), pr_url=f"https://github.com/{REPO}/pull/1331")
+    workflows.states[task["id"]] = "running"
+    host.pulls[1331] = "merged"
 
     await supervisor.pass_once()
 
-    by_task = {task_id: (action, limit) for task_id, action, limit in tasks.budgeted}
-    assert by_task[theirs["id"]] == ("end", None), "no raise for a run that is not coming"
-    assert by_task[ours["id"]][0] == "raise", "Muxxy's own merge goes on to the merge commit's checks"
+    assert workflows.stopped == [(task["id"], "merged", task["pr_url"])]
+    found = _standing(task["id"])
+    assert (found["owner"], found["situation"]) == ("supervisor", "pull_request_ended")
+    assert (
+        found["said"]["text"]
+        == "Pull request #1331 merged outside Muxxy. Muxxy stops the task's run and ends the task."
+    )
+
+
+async def test_a_queued_task_sent_back_to_its_pull_request_is_ended_as_its_pull_request_ended(world):
+    from meta_harness.supervisor import pulls
+
+    supervisor, tasks, events, workflows, host = world
+    paused = _goal("paused")
+
+    def queued(number: int, state: str, resume: str) -> dict:
+        host.pulls[number] = state
+        return tasks.add("queued", goal_id=paused, resume=resume, pr_url=f"https://github.com/{REPO}/pull/{number}")
+
+    merged, closed = queued(71, "merged", "merge"), queued(72, "closed", "review")
+    # A task started over closes its old pull request itself, and runs fresh.
+    restarted = queued(73, "closed", "restart")
+
+    result = await supervisor.pass_once()
+
+    assert sorted(result.ended) == sorted([merged["id"], closed["id"]]) and workflows.stopped == []
+    assert (merged["status"], merged["status_reason"]) == ("closed", pulls.MERGED_REASON)
+    assert (closed["status"], closed["status_reason"]) == ("canceled", pulls.CLOSED_REASON)
+    assert restarted["status"] == "queued"
+
+
+async def test_a_close_from_before_the_task_was_sent_back_and_a_fresh_merge_end_nothing(world):
+    """An operator retried a task whose pull request a person had closed: its run starts fresh, as they asked. And a
+    merge a few minutes old may be Muxxy's own, whose event is still on its way."""
+    supervisor, tasks, _, workflows, host = world
+    now = datetime.now(UTC)
+    retried = tasks.add(
+        "queued",
+        resume="review",
+        status_changed_at=(now - timedelta(hours=1)).isoformat(),
+        pr_url=f"https://github.com/{REPO}/pull/81",
+    )
+    host.pulls[81], host.ended[81] = "closed", (now - timedelta(hours=2)).isoformat()
+    fresh = tasks.add("running", pr_url=f"https://github.com/{REPO}/pull/82")
+    workflows.states[fresh["id"]] = "running"
+    host.pulls[82], host.ended[82] = "merged", (now - timedelta(minutes=1)).isoformat()
+
+    result = await supervisor.pass_once(now)
+
+    assert result.ended == [] and workflows.stopped == []
+    assert retried["status"] == "queued" and _standing(fresh["id"])["owner"] == "workflow"
 
 
 async def test_a_task_past_its_sizes_turns_is_sent_back_no_more_and_still_merges(world, monkeypatch):

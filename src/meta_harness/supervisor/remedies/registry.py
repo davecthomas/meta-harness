@@ -9,6 +9,7 @@ from meta_harness.supervisor.remedies.raise_limit import RaiseLimit
 from meta_harness.supervisor.remedies.recover import Recover
 from meta_harness.supervisor.remedies.restart_checks import RestartChecks
 from meta_harness.supervisor.remedies.start_over import StartOver
+from meta_harness.supervisor.remedies.stop_at_pull_request import StopAtPullRequest
 from meta_harness.supervisor.remedies.stronger import FixAgain, RetryStronger
 from meta_harness.supervisor.remedies.wait import Wait
 
@@ -17,6 +18,7 @@ REMEDIES: dict[str, Remedy] = {
     for remedy in (
         Recover(),
         EndAtPullRequest(),
+        StopAtPullRequest(),
         Merge(),
         Review(),
         Retry(),

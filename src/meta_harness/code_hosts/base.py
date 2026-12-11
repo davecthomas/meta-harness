@@ -182,6 +182,8 @@ class PullRequest:
     state: str
     head_sha: str
     merge_sha: str
+    # When it merged or closed, as the code host's ISO time; empty while it is open, or when the host does not say.
+    ended_at: str = ""
 
 
 @dataclass(frozen=True)

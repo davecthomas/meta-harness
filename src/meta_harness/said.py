@@ -219,10 +219,6 @@ KINDS: dict[str, Kind] = {
     "stopping": Kind("The task was asked to cancel.", "Its run is stopping."),
     "goal_ended_running": Kind("The task's goal was canceled.", "Muxxy stops its run."),
     "goal_ended_not_started": Kind("The task's goal {ended}.", "Muxxy cancels the task, which never started."),
-    "held_pull_merged": Kind(
-        "The task's pull request was merged on GitHub while the task waited for budget.",
-        "Muxxy ends the wait and closes the task as merged.",
-    ),
     "budget_hold_raise": Kind(
         "The task reached its spend limit.",
         "Muxxy raises it enough for the next run, to at most twice the limit and within the goal's budget.",
@@ -280,6 +276,7 @@ KINDS: dict[str, Kind] = {
         "Cancel it, and make it again without the dependency once the other issues are done.",
     ),
     "pull_request_ended": Kind("{Pr} was {state}.", "Muxxy ends the task."),
+    "pull_request_ended_running": Kind("{Pr} {state} outside Muxxy.", "Muxxy stops the task's run and ends the task."),
     "parked_no_pull_request": Kind(
         "The task's run ended with work to merge, and it has no pull request.",
         "Start it over to open one, or cancel it.",
@@ -424,6 +421,12 @@ KINDS: dict[str, Kind] = {
         "The conflict of {pr} with the default branch is resolved.", "Its checks and a review come next."
     ),
     "run_canceled": Kind("The task was canceled.", "Its run stopped."),
+    "pull_merged_outside": Kind("{Pr} merged outside Muxxy.", "Muxxy stopped the task's run and closed the task."),
+    "pull_closed_outside": Kind(
+        "{Pr} closed outside Muxxy without merging.",
+        "Muxxy stopped the task's run and canceled the task.",
+        "Retry the task to take the work up again.",
+    ),
     "run_error": Kind(
         "The task's run stopped on an error Muxxy did not expect.", "The Task Manager reads it and takes the next step."
     ),
@@ -1119,6 +1122,8 @@ SAYS_WHAT = frozenset(
         "blocked_on_outside",
         "run_started",
         "run_canceled",
+        "pull_merged_outside",
+        "pull_closed_outside",
         "checks_missing_waiting",
         "ready_off_hours",
         "spend_limit_used",

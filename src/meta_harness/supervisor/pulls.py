@@ -1,6 +1,21 @@
-"""How an open pull request stands for a merge, from what the code host says of it and its head's checks."""
+"""How an open pull request stands for a merge, from what the code host says of it and its head's checks, and how
+a pull request's end ends the task that held it."""
 
+from datetime import datetime, timedelta
 from typing import Any
+
+# Why a task ends when its pull request merged, and when it was closed without merging. A task with the second
+# reason is not taken up again (planner/sweep.py), and its issue is not counted as having one open.
+MERGED_REASON = "its pull request merged"
+CLOSED_REASON = "its pull request was closed without merging"
+# How old the end of a held pull request must be before the Task Manager acts on it. Muxxy's own merge is known by an
+# event that may still be on its way (supervisor/loop.py _merged_it), and the Task Manager's restart of a pull
+# request's checks closes it for a moment before it reopens it.
+SETTLES = timedelta(minutes=5)
+# How the Task Manager's cancel of a task's run starts its reason when the task's pull request merged or closed
+# outside Muxxy. The run reads the reason (workflow.cancellation_reason) and ends the task as that end, not as
+# canceled (run_service/workflows.py).
+ENDED_OUTSIDE = "pull_request_ended_outside"
 
 # How a parked task's open pull request stands. checks_missing: a check its base branch requires has no run on
 # its head at all. unknown: the code host has not worked it out, or was not asked.
@@ -36,3 +51,45 @@ def mergeable(pull: dict[str, Any], checks: str) -> str:
     if state == "blocked":
         return "checks_pending" if checks == "none" else "blocked"
     return "unknown"
+
+
+def end_of(state: str) -> tuple[str, str]:
+    """The status and reason a task ends with when its pull request ended: closed when it merged, canceled when it
+    was closed without merging. Every place that ends a task at its pull request's end uses this one answer: the
+    goal sweep, the Task Manager and the run that the Task Manager stops."""
+    return ("closed", MERGED_REASON) if state == "merged" else ("canceled", CLOSED_REASON)
+
+
+def cancel_reason(state: str, pr_url: str) -> str:
+    """The reason the Task Manager gives a run's cancel when the task's pull request merged or closed outside Muxxy."""
+    return f"{ENDED_OUTSIDE}:{state}:{pr_url}"
+
+
+def ended_outside(reason: str | None) -> tuple[str, str]:
+    """From a run's cancel reason: the state the task's pull request ended in (merged or closed) and its URL, when the
+    Task Manager stopped the run for that end; empty strings for any other cancel."""
+    kind, _, rest = (reason or "").partition(":")
+    state, _, pr_url = rest.partition(":")
+    if kind != ENDED_OUTSIDE or state not in ("merged", "closed"):
+        return "", ""
+    return state, pr_url
+
+
+def ended_while_held(pull: Any, task: dict, now: datetime) -> bool:
+    """Whether the task's pull request merged or closed while the task held it, at least SETTLES ago. The tasks that
+    hold one are those scheduler/admission.py `has_open_pull_request` names.
+
+    A merge at any time ends the task, as its run would on taking the pull request up again. A close counts only
+    from when the task last changed status: one before that is a close its run saw as it started, and it starts
+    fresh from there, as after an operator's Retry of a task whose pull request a person closed. An end whose time
+    the code host did not give counts, and is taken as settled."""
+    if pull is None or pull.state not in ("merged", "closed"):
+        return False
+    ended = str(getattr(pull, "ended_at", "") or "")
+    if not ended:
+        return True
+    at = datetime.fromisoformat(ended)
+    if now - at < SETTLES:
+        return False
+    changed = task.get("status_changed_at")
+    return pull.state == "merged" or not changed or at >= datetime.fromisoformat(str(changed))
