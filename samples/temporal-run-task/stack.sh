@@ -29,6 +29,8 @@ ROOT=$(cd ../.. && pwd)
 PY="$ROOT/.venv/bin/python"
 
 temporal_pid=; redis_pid=; gateway_pid=; worker_pid=; tail_pid=; egress_started=
+# The refs of the tasks a demo runs besides REF, whose per-run sandboxes a stop removes too.
+extra_refs=
 EGRESS_PROXY=mh-egress-proxy
 # A new proxy starts under this name beside the running one, and takes $EGRESS_PROXY once it serves.
 EGRESS_NEXT=$EGRESS_PROXY-next
@@ -522,6 +524,36 @@ wait_for_log() {
   return 1
 }
 
+# wait_for_turn REF: waits until worker.log shows turn 1 of task REF's first run starting.
+wait_for_turn() {
+  local tick
+  for tick in $(seq 1 $((WAIT_SECONDS * 5))); do
+    # The second grep reads all of the first's lines (no -q), so no SIGPIPE fails the pipe under pipefail.
+    grep -F "[run-task-$1:run-1 attempt " worker.log | grep -F "turn 1 starts" >/dev/null && return 0
+    sleep 0.2
+  done
+  log "worker.log never showed turn 1 of task $1 starting"
+  return 1
+}
+
+# restart_worker: restarts the worker as a deploy does (systemctl restart mh-worker, deploy/vm/units/mh-worker.service).
+# SIGINT goes to the worker alone. After up to 90 seconds, SIGKILL ends what is left of it, and a new worker starts.
+# The stopping worker gives its runs worker.GRACEFUL_STOP to finish before it stops them.
+restart_worker() {
+  local second
+  log "restarting the worker as a deploy does: SIGINT to the worker alone, then a new worker once it has stopped"
+  kill -INT "$worker_pid"
+  for second in $(seq 1 90); do
+    kill -0 "$worker_pid" 2>/dev/null || break
+    sleep 1
+  done
+  kill -0 "$worker_pid" 2>/dev/null && log "the worker did not stop within 90s: killing it, as systemd does"
+  kill -KILL -- "-$worker_pid" 2>/dev/null || true
+  wait "$worker_pid" 2>/dev/null || true
+  log "the worker stopped after ${second}s; starting a new worker"
+  start_worker worker.log
+}
+
 cmd_run() {
   if stack_alive worker; then
     log "make up is running, and its worker would take some of this run's work. Use make task, or run make down first."
@@ -533,6 +565,8 @@ cmd_run() {
     [ -z "$worker_pid" ] || stop_group "$worker_pid" worker
     [ -z "$tail_pid" ] || { sleep 1; kill "$tail_pid" 2>/dev/null || true; wait "$tail_pid" 2>/dev/null || true; }
     remove_sandboxes "$REF"
+    local other
+    for other in $extra_refs; do remove_sandboxes "$other"; done
     [ -z "$egress_started" ] || stop_egress egress-proxy.log
     [ -z "$gateway_pid" ] || stop_group "$gateway_pid" gateway
     [ -z "$redis_pid" ] || stop_group "$redis_pid" Redis
@@ -571,6 +605,45 @@ cmd_run() {
       log "starting a new worker"
       start_worker worker.log
       wait "$starter_pid"
+      ;;
+    worker-restart)
+      # Three tasks at once, and the worker restarts under them as a deploy restarts it. Each workflow waits for
+      # the new worker and takes its run up again in its own per-run sandbox. Seven runs taken up at once outlasted
+      # their heartbeat timeout in production (2026-12-10). e2e.sh sets FAKE_TURN_SECONDS so each run outlasts
+      # the worker's stop.
+      local n dir="$RUNS_DIR/$REF" pids=() failed=0
+      mkdir -p "$dir"
+      for n in 1 2 3; do
+        extra_refs="$extra_refs $REF-$n"
+        REF="$REF-$n" starter >"$dir/starter-$n.log" 2>&1 &
+        pids+=($!)
+      done
+      for n in 1 2 3; do
+        wait_for_turn "$REF-$n" || exit 1
+      done
+      restart_worker
+      for n in 1 2 3; do
+        wait "${pids[$((n - 1))]}" || { log "task $REF-$n did not finish"; failed=1; }
+        echo "[make] --- task $REF-$n"
+        cat "$dir/starter-$n.log"
+      done
+      for n in 1 2 3; do
+        grep -q 'status=FINISHED' "$dir/starter-$n.log" && grep -q 'reattached=True' "$dir/starter-$n.log" \
+          || { log "expected task $REF-$n to finish on its run taken up again"; failed=1; }
+        [ "$(grep -cE '^\[result\] run [0-9]+: ' "$dir/starter-$n.log")" = 1 ] \
+          || { log "expected task $REF-$n to finish with one run"; failed=1; }
+        grep -qF "the worker restarted under run run-task-$REF-$n:run-1;" worker.log \
+          || { log "expected the workflow of task $REF-$n to take its run up again after the worker restarted"; failed=1; }
+        grep -F "[run-task-$REF-$n:run-1 attempt " worker.log | grep -F 'still running from an earlier attempt' >/dev/null \
+          || { log "expected task $REF-$n's run to re-attach to its own per-run sandbox"; failed=1; }
+      done
+      if grep -qF 'Heartbeat timeout' worker.log "$dir"/starter-*.log; then
+        log "a run outlasted its heartbeat timeout:"
+        grep -hF 'Heartbeat timeout' worker.log "$dir"/starter-*.log | sed 's/^/    /'
+        failed=1
+      fi
+      [ "$failed" = 0 ] || exit 1
+      log "the worker restarted under three running tasks, and each re-attached to its own per-run sandbox and finished with one run"
       ;;
     spend-limit)
       status=0
