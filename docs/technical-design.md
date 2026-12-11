@@ -1025,7 +1025,8 @@ link, the record of which goal has it, says why.
 - `planning`: the plan is being written or awaits approval. Only planning tasks can start.
 - `active`: its plan is approved. Sweeps take in issues, and tasks can start.
 - `paused`: no task starts. A coding or fix run in progress stops after its current turn. Its work is kept as a
-  commit that is never pushed, and the task holds as `paused_with_goal`. On resume the next run goes on from that
+  commit that is never pushed, and the task holds as `paused_with_goal`. The stopped run's `attempt_finished` (v2)
+  records its spend with the decision `paused`, which v1 refused. On resume the next run goes on from that
   work (`from_run`), told it was paused. Reviews, checks and merges go on. The workflow takes this path behind
   `workflow.patched("goal-pause")` (`run_service/pause_activities.py`). Every view shows such a task as Paused, and
   one whose run is finishing its turn as Pausing.

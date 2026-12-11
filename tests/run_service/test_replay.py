@@ -21,7 +21,8 @@ import asyncio
 import json
 import re
 import os
-from datetime import timedelta
+import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -30,6 +31,8 @@ from temporalio.activity import _Definition
 from temporalio.client import WorkflowHistory
 from temporalio.worker import Replayer, Worker
 
+from meta_harness.events import store
+from meta_harness.run_service import task_activities
 from meta_harness.run_service.base_checks import FailedBaseCheck
 from meta_harness.run_service.budget_activities import BudgetHold, GoalBudget
 from meta_harness.run_service.prompt_activities import RunPromptRecord
@@ -342,6 +345,22 @@ SCENARIOS = {
 }
 
 
+def stored_attempt(record: AttemptRecord) -> None:
+    """What the event service does with a run's attempt_finished: it refuses a payload its schema version does not
+    allow, and the record activity fails with it. So a decision the workflow records and the event lacks fails here
+    as it failed in production (a paused run's, before attempt_finished v2)."""
+    store.validate(
+        store.NewEvent(
+            event_id=uuid.uuid4(),
+            event_type="attempt_finished",
+            schema_version=task_activities.ATTEMPT_FINISHED_VERSION,
+            time_utc=datetime.now(UTC),
+            source="run",
+            payload=task_activities.attempt_finished(record),
+        )
+    )
+
+
 def _task_activities(review: bool, goal_id: str, task_type: str = "") -> list:
     """Stand-ins for the task service and the record activities, which a Task API task runs."""
 
@@ -373,7 +392,7 @@ def _task_activities(review: bool, goal_id: str, task_type: str = "") -> list:
 
     @activity.defn(name="record_attempt")
     async def record_attempt(record: AttemptRecord) -> None:
-        return None
+        stored_attempt(record)
 
     @activity.defn(name="record_published")
     async def record_published(record: PublishedRecord) -> None:

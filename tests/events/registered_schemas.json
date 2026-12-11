@@ -3887,5 +3887,57 @@
       "named"
     ],
     "additionalProperties": true
+  },
+  "attempt_finished v2": {
+    "type": "object",
+    "properties": {
+      "attempt": {
+        "type": "integer"
+      },
+      "tier": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "candidate": {
+        "type": "string"
+      },
+      "decision": {
+        "type": "string",
+        "enum": [
+          "finished",
+          "next_candidate",
+          "final",
+          "paused"
+        ]
+      },
+      "detail": {
+        "type": "string"
+      },
+      "spent_usd": {
+        "type": "string"
+      },
+      "status": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "end_reason": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "attempt",
+      "candidate",
+      "decision",
+      "detail",
+      "spent_usd"
+    ],
+    "additionalProperties": true
   }
 }
