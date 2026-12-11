@@ -4,13 +4,15 @@
 
 import asyncio
 import json
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import db, work
+from meta_harness import db, errors, work
 from meta_harness.config import store as config_store
 from meta_harness.planner import plans, store, watch
 from meta_harness.planner.service import create_app
@@ -174,17 +176,126 @@ def test_the_refusal_names_the_other_goal_only_to_its_owner(api):
     assert mine.json()["detail"] == watch.YOURS.format(title=first["title"], label=label, place="GitHub")
 
 
+def test_the_refusal_never_names_a_repo_only_another_persons_watch_names(api):
+    """The row rules hide another person's goal, and the repos its watch is limited to with it: a repo Bo did not
+    name could be a private one of Ana's."""
+    ana, bo, label = f"ana-{uuid.uuid4().hex[:6]}@example.com", f"bo-{uuid.uuid4().hex[:6]}@example.com", _label()
+    _made(api, label, headers=_as(ana), watched=[REPO])
+
+    theirs = _watching(api, label, headers=_as(bo))
+    assert theirs.status_code == 409
+    assert theirs.json()["detail"] == watch.OTHERS.format(label=label, place="GitHub")
+    assert REPO not in theirs.json()["detail"]
+
+    named = _watching(api, label, headers=_as(bo), watched=[REPO])
+    assert named.status_code == 409, "a repo Bo named himself"
+    assert named.json()["detail"] == watch.OTHERS.format(label=label, place=REPO)
+
+
+def _looks_together(monkeypatch) -> None:
+    """Holds each look for another watching goal until two have looked, or two seconds have passed: two requests
+    that can both look before either saves then both do, as a race would have them."""
+    read = store.watching_goals
+    looked: list[bool] = []
+    both = threading.Condition()
+
+    def held(conn):
+        found = read(conn)
+        with both:
+            looked.append(True)
+            both.notify_all()
+            both.wait_for(lambda: len(looked) >= 2, timeout=2)
+        return found
+
+    monkeypatch.setattr(store, "watching_goals", held)
+
+
+def _watches_on(label: str) -> int:
+    with db.connect(autocommit=True) as conn:
+        found = conn.execute(
+            "SELECT count(*) FROM planner.goal WHERE lower(label) = lower(%s) AND watch IS NOT NULL "
+            "AND (watch->>'stopped_at') IS NULL",
+            (label,),
+        ).fetchone()
+    return found[0]
+
+
+def test_two_goals_made_at_once_to_watch_one_label_in_one_place_save_one(api, monkeypatch):
+    label = _label()
+    _looks_together(monkeypatch)
+    before = looks()
+
+    with ThreadPoolExecutor(2) as pool:
+        answers = list(pool.map(lambda _: _watching(api, label), range(2)))
+
+    assert sorted(a.status_code for a in answers) == [201, 409], [a.text for a in answers]
+    look_ended(before)
+    assert _watches_on(label) == 1
+
+
+def test_two_watches_turned_on_at_once_for_one_label_in_one_place_save_one(api, monkeypatch):
+    label = _label()
+    goals = []
+    for _ in range(2):
+        goal = _made(api, label)
+        off = api.post(f"/v1/goals/{goal['id']}/watch", json={"on": False}, headers=OPERATOR)
+        assert off.status_code == 200, off.text
+        goals.append(goal)
+    _looks_together(monkeypatch)
+    before = looks()
+
+    def on(goal: dict):
+        return api.post(f"/v1/goals/{goal['id']}/watch", json={"on": True}, headers=OPERATOR)
+
+    with ThreadPoolExecutor(2) as pool:
+        answers = list(pool.map(on, goals))
+
+    assert sorted(a.status_code for a in answers) == [200, 409], [a.text for a in answers]
+    look_ended(before)
+    assert _watches_on(label) == 1
+
+
+def test_a_goal_reopened_while_its_watch_is_on_is_refused_when_another_goal_watches_its_label(api):
+    """Canceling a goal leaves its watch on, so reopening it turns the watch on again: the same look as Watch."""
+    label = _label()
+    first = _made(api, label)
+    assert api.post(f"/v1/goals/{first['id']}/cancel", headers=OPERATOR).status_code == 200
+    second = _made(api, label)
+
+    reopened = api.post(f"/v1/goals/{first['id']}/reopen", headers=OPERATOR)
+    assert reopened.status_code == 409
+    assert reopened.json()["detail"] == watch.YOURS.format(title=second["title"], label=label, place="GitHub")
+    assert api.get(f"/v1/goals/{first['id']}", headers=OPERATOR).json()["status"] == "canceled"
+
+    api.post(f"/v1/goals/{second['id']}/cancel", headers=OPERATOR)
+    assert api.post(f"/v1/goals/{first['id']}/reopen", headers=OPERATOR).status_code == 200
+
+
+def test_a_watching_goal_given_a_label_another_goal_watches_is_refused(api):
+    label = _label()
+    first = _made(api, label)
+    second = _made(api, _label())
+
+    moved = api.patch(f"/v1/goals/{second['id']}", json={"label": label.upper()}, headers=OPERATOR)
+    assert moved.status_code == 409
+    assert moved.json()["detail"] == watch.YOURS.format(title=first["title"], label=label.upper(), place="GitHub")
+    assert api.get(f"/v1/goals/{second['id']}", headers=OPERATOR).json()["label"] == second["label"]
+
+
 def test_where_two_watches_meet():
     def goal(tracker=None, project=None, repos=()):
         return {"tracker": tracker, "tracker_settings": {"project": project}, "watch": {"repos": list(repos)}}
 
-    assert watch.place(goal("jira", "VL"), goal("jira", "vl")) == "the Jira project VL"
-    assert watch.place(goal("jira", "VL"), goal("jira", "OPS")) is None
-    assert watch.place(goal("jira", "VL"), goal("github")) is None, "another tracker"
-    assert watch.place(goal(repos=["o/a", "o/b"]), goal(repos=["O/B", "o/c"])) == "o/b"
-    assert watch.place(goal(repos=["o/a"]), goal(repos=["o/c"])) is None
-    assert watch.place(goal(repos=["o/a"]), goal()) == "o/a", "a watch with no limit covers every repo"
-    assert watch.place(goal(), goal()) == "GitHub"
+    for yours in (True, False):
+        assert watch.place(goal("jira", "VL"), goal("jira", "vl"), yours=yours) == "the Jira project VL"
+        assert watch.place(goal("jira", "VL"), goal("jira", "OPS"), yours=yours) is None
+        assert watch.place(goal("jira", "VL"), goal("github"), yours=yours) is None, "another tracker"
+        assert watch.place(goal(repos=["o/a", "o/b"]), goal(repos=["O/B", "o/c"]), yours=yours) == "o/b"
+        assert watch.place(goal(repos=["o/a"]), goal(repos=["o/c"]), yours=yours) is None
+        assert watch.place(goal(repos=["o/a"]), goal(), yours=yours) == "o/a", "a watch with no limit covers all"
+        assert watch.place(goal(), goal(), yours=yours) == "GitHub"
+    assert watch.place(goal(), goal(repos=["o/b", "o/a"]), yours=True) == "o/a, o/b", "the owner's own repos"
+    assert watch.place(goal(), goal(repos=["o/b", "o/a"]), yours=False) == "GitHub", "never another person's"
 
 
 def test_a_watching_goal_stays_active_while_it_watches_and_once_stopped_ends_with_its_work(api, parts, monkeypatch):
@@ -331,5 +442,10 @@ def test_the_look_for_another_goal_reads_every_goal(api):
     _made(api, label, headers=_as(ana))
     with db.session(work.Work.for_deployment("a test"), autocommit=True) as conn:
         assert any(g["label"] == label for g in store.watching_goals(conn))
-    with work.Work.as_user("bo@example.com", False).run(), pytest.raises(Exception, match="already watches"):
-        watch.refuse_taken({"label": label, "tracker": None, "watch": {"repos": []}}, "bo@example.com")
+    bo = {"label": label, "tracker": None, "watch": {"repos": []}}
+    with work.Work.as_user("bo@example.com", False).run():
+        # Bo's own connection, which the row rules hold to his goals: the look reads on one of its own.
+        with db.session(autocommit=True) as conn, conn.transaction(), pytest.raises(Exception, match="already"):
+            watch.refuse_taken(conn, bo, "bo@example.com")
+        with db.session(autocommit=True) as conn, pytest.raises(errors.Fault):
+            watch.refuse_taken(conn, bo, "bo@example.com")

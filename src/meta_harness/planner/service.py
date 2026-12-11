@@ -1188,7 +1188,9 @@ def create_app(
         repos let go. Returns (goal, the fields that changed with their old values). event_extra is added to
         the goal_changed payload."""
         dropped: list[str] = []
-        with app.state.pool.connection() as conn:
+        with app.state.pool.connection() as conn, conn.transaction():
+            # A reopen or a new label can turn a watch on where another goal watches the label (watch.py).
+            watch.refuse_change(conn, goal_id, fields, who)
             goal, changed = store.update(conn, goal_id, dropped=dropped, **fields)
         if changed:
             events.emit(
@@ -2231,8 +2233,6 @@ def create_app(
         pairs = checked_refs(body.refs, names, scheme, body.tracker_settings)
         if watched is not None:
             body.title, body.statement = watch.title(str(body.label)), watch.statement(str(body.label))
-            taken = {"label": body.label, "tracker": scheme, "tracker_settings": body.tracker_settings}
-            await asyncio.to_thread(watch.refuse_taken, {**taken, "watch": watched}, who)
         fields = {
             **body.model_dump(exclude={"refs", "autonomy", "spec", "adversarial_review", "follows", "watch"}),
             "watch": watched,
@@ -2246,6 +2246,10 @@ def create_app(
         # One transaction: the goal, its level, its issues and its spec are saved together or not at all, so a
         # save refused for any of them leaves no goal behind (the pool's connections commit each statement).
         with app.state.pool.connection() as conn, conn.transaction():
+            if watched is not None:
+                # First, so the label stays locked until the goal is saved: a second goal for it waits, then sees this.
+                taken = {"label": body.label, "tracker": scheme, "tracker_settings": body.tracker_settings}
+                watch.refuse_taken(conn, {**taken, "watch": watched}, who)
             # An issue an open goal holds is left out, so the rest of the goal is saved; said says so.
             said: list[str] = []
             goal, held = goals.make(

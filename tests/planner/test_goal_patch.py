@@ -24,10 +24,17 @@ class Events:
         self.events.append((event_type, payload or {}))
 
 
+class Conn:
+    """A connection whose transaction does nothing: the store's reads and writes are replaced below."""
+
+    def transaction(self):
+        return contextlib.nullcontext()
+
+
 class Pool:
     @contextlib.contextmanager
     def connection(self):
-        yield None
+        yield Conn()
 
     def close(self):
         pass
@@ -63,6 +70,8 @@ def patched(monkeypatch):
 
     monkeypatch.setattr(planner_service.db, "pool", lambda url=None: Pool())
     monkeypatch.setattr(store, "update", update)
+    # Read by the look for another goal that watches a new label (watch.refuse_change): this goal watches none.
+    monkeypatch.setattr(store, "get", lambda conn, goal_id: dict(goal))
     monkeypatch.setattr(planner_service, "system_max_parallel", lambda: 4)
     events = Events()
     app = create_app(events, None, None, operator_keys={"op-key": "dave"}, service_keys={}, sweep_seconds=0)
