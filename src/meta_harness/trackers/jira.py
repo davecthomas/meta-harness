@@ -1474,8 +1474,9 @@ def unreachable(settings: dict[str, Any], person: str | None, site: dict[str, An
     project = settings.get("project")
     if not isinstance(project, str) or not PROJECT.match(project):
         return []
-    listed = site.get("projects") if isinstance(site.get("projects"), dict) else {}
-    if owners.may_use_project(person, people((listed.get(project) or {}).get(PEOPLE))):
+    listed = site.get("projects")
+    spec = listed.get(project) if isinstance(listed, dict) else None
+    if owners.may_use_project(person, people((spec or {}).get(PEOPLE))):
         return []
     return [not_yours(project)]
 
