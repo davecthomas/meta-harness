@@ -54,6 +54,7 @@ BY_GOAL = (
 )
 # The tables whose rows belong to a task, by their task_id.
 BY_TASK = (
+    "planner.ended_pull_request",
     "planner.pull_request_end",
     "run_service.base_check",
     "run_service.guidance_writer",

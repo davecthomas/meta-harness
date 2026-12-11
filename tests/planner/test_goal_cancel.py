@@ -167,7 +167,7 @@ def test_a_running_task_with_a_pull_request_is_stopped_and_its_issue_stays_open(
 
     # Once the pull request's end is recorded, the issue is closed like the rest.
     with db.connect(autocommit=True) as conn:
-        store.save_pull_request_end(conn, by_ref[published]["id"], "closed")
+        store.save_pull_request_end(conn, by_ref[published]["id"], by_ref[published]["pr_url"], "closed")
     done = api.post(f"/v1/goals/{goal['id']}/close-left-open", headers=OPERATOR)
     assert done.json() == {"closed": [published], "errors": []}
 

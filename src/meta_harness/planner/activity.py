@@ -12,6 +12,7 @@ from typing import Any
 
 from meta_harness.planner.needs import held_by
 from meta_harness.planner.progress import EventReader
+from meta_harness.supervisor import pulls
 
 # Each repo shows at most this many pull requests, its newest, and says how many it leaves out. The limit is
 # each repo's own: one limit for them all let a busy repo push a quiet one's pull requests off the page.
@@ -45,16 +46,17 @@ def _events(reader: EventReader, task_ids: list[str]) -> dict[str, list[dict]]:
 def pr_state(task: dict, events: list[dict]) -> str:
     """What a task's pull request is waiting on now: in_review, waiting, blocked, left_open, merged or closed.
 
-    Merged or closed is what the pull request's end events say, not the task's status alone: an operator can
-    cancel a task and leave its pull request open, to merge or close by hand, and the sweep records that end
-    when it comes (sweep.py).
+    Merged or closed is what the end events of the pull request the task holds now say, not the task's status
+    alone: an operator can cancel a task and leave its pull request open, to merge or close by hand, and the sweep
+    records that end when it comes (sweep.py). A task reopened or started over has an earlier pull request's end
+    recorded too, which is not this one's (pulls.of_pull_request).
 
     Waiting and blocked mean waiting on the operator, so they follow who the Task Manager says has the task
     (the task's `standing`), as the console's Needs you does: the two then count the same pull requests. A
     task the Task Manager or a planner has is in review, whatever its status. One that is over, with nothing left
     to do and its pull request still open, is left open: nobody is asked to act on it. A task the Task Manager
     has not looked at yet is judged by its status."""
-    kinds = {e["event_type"] for e in events}
+    kinds = {e["event_type"] for e in pulls.of_pull_request(events, task.get("pr_url") or "")}
     if "pull_request_merged" in kinds or task["status"] == "closed":
         return "merged"
     if "pull_request_closed" in kinds:
@@ -124,8 +126,10 @@ def activity(tasks: list[dict], reader: EventReader, days: int, now: datetime | 
     for task in recent:
         mine = events.get(task["id"], [])
         attempts = [e for e in mine if e["event_type"] == "attempt_finished"]
-        opened = next((e for e in mine if e["event_type"] == "pull_request_opened"), None)
-        ended = next((e for e in reversed(mine) if e["event_type"] in END_TYPES), None)
+        # The opening and the end of the pull request the task holds now, not of one it had before.
+        own = pulls.of_pull_request(mine, task["pr_url"])
+        opened = next((e for e in own if e["event_type"] == "pull_request_opened"), None)
+        ended = next((e for e in reversed(own) if e["event_type"] in END_TYPES), None)
         opened_at = (opened or {}).get("time_utc") or task["created_at"]
         contributed[task["id"]] = contributed_at(opened_at, mine)
         prs.append(
