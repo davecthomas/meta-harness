@@ -1,16 +1,14 @@
 import { IssueLink } from "../../components/ui";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useState } from "react";
 import { Anchor, Group, Paper, Stack, Text, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronRight } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { api, refLabel, type IssueProgress } from "../../api";
 import { Said } from "../../components/Said";
 import { ReadFailed } from "../../components/ReadFailed";
-import { reloadNeeds } from "../overview/needsYou";
 import type { LeftOut } from "./api";
-import { goalChanged, useGoalChanged } from "./goalSync";
 import { NeedButton } from "./needActions";
-import { readNow, useData } from "../../data";
+import { useData } from "../../data";
 import { SetAsideButton } from "./SetAsideButton";
 
 // A planner's reason as a sentence of its own.
@@ -37,15 +35,7 @@ function Item({ goalId, issue, onChanged }: { goalId: string; issue: IssueProgre
         <SetAsideWhy issue={issue} />
       </div>
       {/* The row says why it was set aside, so the press does the whole job and asks nothing more. */}
-      <SetAsideButton
-        goalId={goalId}
-        issue={issue}
-        onDone={() => {
-          void reloadNeeds();
-          goalChanged(goalId);
-          onChanged();
-        }}
-      />
+      <SetAsideButton goalId={goalId} issue={issue} onDone={onChanged} />
     </Group>
   );
 }
@@ -53,21 +43,13 @@ function Item({ goalId, issue, onChanged }: { goalId: string; issue: IssueProgre
 // On the goal's page: what the goal goes on without, or ended without. Which issues those are is the planner's
 // to decide (planner/aside.py). It sits below the Board, Graph and Table, which matter more, folded
 // under its count, and opens with a click.
-export function SetAsideIssues({ goalId, issues, ended, onChanged }: { goalId: string; issues: IssueProgress[]; ended: boolean; onChanged: () => void }) {
+export function SetAsideIssues({ goalId, issues, onChanged }: { goalId: string; issues: IssueProgress[]; onChanged: () => void }) {
   const aside = issues.filter((i) => i.set_aside);
+  // Read through the store, again whenever the goal, its plan or its issues change.
   const read = useData(api.leftOut(goalId));
   const left: LeftOut | null = read.data;
   const failed = read.error;
   const [open, setOpen] = useState(false);
-  // Read again when the goal changes, and when what its issues say does. The page reads its issues again every
-  // few seconds and hands down a new list each time, so the list itself says nothing: what it holds does.
-  useGoalChanged(goalId, () => void readNow(api.leftOut(goalId)));
-  const said = useMemo(() => JSON.stringify(issues), [issues]);
-  const first = useRef(true);
-  useEffect(() => {
-    if (first.current) first.current = false;
-    else void readNow(api.leftOut(goalId));
-  }, [goalId, said, ended]);
   const plan = left?.plan ?? [];
   const bases = left?.bases ?? [];
   const count = aside.length + plan.length + bases.length;
