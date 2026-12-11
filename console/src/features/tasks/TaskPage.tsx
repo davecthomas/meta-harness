@@ -311,8 +311,6 @@ export function TaskPage() {
             <TaskActions
               task={task}
               merged={events.some((e) => e.event_type === "pull_request_merged")}
-              onChanged={inStore}
-              onError={inStore}
             />
           </>
         }

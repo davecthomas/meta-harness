@@ -558,11 +558,8 @@ const SENDS_NOT_MOVED = [
   "features/tasks/BudgetHold.tsx",
   "features/tasks/Changes.tsx",
   "features/tasks/OperatorReview.tsx",
-  "features/tasks/Remedies.tsx",
   "features/tasks/Reviews.tsx",
   "features/tasks/SteerBox.tsx",
-  "features/tasks/TaskActions.tsx",
-  "features/tasks/TaskManagerPanel.tsx",
   "features/tasks/TasksPage.tsx",
   "features/tasks/WorkflowApproval.tsx",
 ];

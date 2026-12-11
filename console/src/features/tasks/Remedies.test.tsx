@@ -97,3 +97,61 @@ test("Retry all shows nothing for fewer than two tasks: each group's own Retry d
   render(<MantineProvider theme={theme}><RetryAll plan={[{ id: "t-1", limit: 10 }]} /></MantineProvider>);
   expect(screen.queryByRole("button")).toBeNull();
 });
+
+// Answers each retry after the test says so: the first retries, and the second is refused.
+function held() {
+  const answers: (() => void)[] = [];
+  vi.stubGlobal("fetch", (url: string) =>
+    new Promise<Response>((done) => {
+      const n = answers.length;
+      answers.push(() =>
+        done(n === 0
+          ? new Response(JSON.stringify({ id: "t-1", status: "queued" }), { status: 200 })
+          : new Response(JSON.stringify({ detail: "The task is running." }), { status: 409 })),
+      );
+      void url;
+    }),
+  );
+  return answers;
+}
+
+test("Retry is busy from the press, and a failure shows beside it", async () => {
+  const answers = held();
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <Remedies diagnosis={{ ...SPEND_LIMIT, remedies: ["retry"] }} tasks={TASKS} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  const retry = screen.getByRole("button", { name: "Retry all 2" });
+  fireEvent.click(retry);
+  expect(retry.getAttribute("aria-busy")).toBe("true");
+  expect(retry.textContent).toBe("Retrying…");
+  answers[0]();
+  await waitFor(() => expect(answers).toHaveLength(2));
+  answers[1]();
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain("Muxxy retried 1 of 2 tasks, then stopped: The task is running.");
+  expect(retry.parentElement?.contains(failed)).toBe(true);
+  expect(retry.getAttribute("aria-busy")).toBeNull();
+});
+
+test("Retry all is busy from the press, and a failure shows in its dialog", async () => {
+  const answers = held();
+  render(
+    <MantineProvider theme={theme}>
+      <RetryAll plan={[{ id: "t-1", limit: 10 }, { id: "t-2", limit: 20 }]} />
+    </MantineProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Retry all 2 tasks" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  const confirm = dialog.getByRole("button", { name: "Retry all 2 tasks" });
+  fireEvent.click(confirm);
+  expect(confirm.getAttribute("data-loading")).toBe("true");
+  answers[0]();
+  await waitFor(() => expect(answers).toHaveLength(2));
+  answers[1]();
+  const failed = await dialog.findByTestId("confirm-failed");
+  expect(failed.textContent).toContain("Muxxy retried 1 of 2 tasks, then stopped: The task is running.");
+});
