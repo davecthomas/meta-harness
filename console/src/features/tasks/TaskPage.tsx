@@ -43,7 +43,7 @@ import { NoSuchRecord } from "../../components/NoSuchRecord";
 import { errorText, ReadFailed } from "../../components/ReadFailed";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { Refreshing } from "../../components/Refreshing";
-import { fresh, putRow, readNow, useData } from "../../data";
+import { fresh, readNow, useData } from "../../data";
 
 const FIRST = 400;
 
@@ -311,8 +311,6 @@ export function TaskPage() {
             <TaskActions
               task={task}
               merged={events.some((e) => e.event_type === "pull_request_merged")}
-              onChanged={inStore}
-              onError={inStore}
             />
           </>
         }
@@ -347,10 +345,9 @@ export function TaskPage() {
       <ErrorAlert error={error} />
       <ReviewBanner task={{ ...task, status }} events={events} onChanged={inStore} />
       <OperatorReview task={{ ...task, status }} rounds={rounds ?? []} onChanged={inStore} />
-      {/* While its answer is on its way, the hold reads the task again itself: what it reads is shown here too. */}
-      <BudgetHold task={{ ...task, status }} onAnswered={(read) => void putRow("task", read)} />
-      <WorkflowApproval task={{ ...task, status }} onChanged={inStore} />
-      <WaitingToStart task={{ ...task, status }} onChanged={() => void readNow(api.task(taskId))} />
+      <BudgetHold task={{ ...task, status }} />
+      <WorkflowApproval task={{ ...task, status }} />
+      <WaitingToStart task={{ ...task, status }} />
       <TaskManagerPanel task={task} status={status}>
         {TITLES[status] && !system && !ownedByManager(task) && <TaskFailure task={task} status={status} events={events} />}
       </TaskManagerPanel>

@@ -140,6 +140,10 @@ export interface SupervisorState {
   said?: Served | null;
 }
 
+// How often a task is read while an answer to its budget hold waits for its workflow: the scheduler's pass is a
+// few seconds.
+export const BUDGET_ANSWER_MS = 3_000;
+
 // The tasks feature's calls; src/api.ts spreads them into `api`.
 // How often a pull request's checks are read again: while one still runs, and once all have ended.
 export const CHECKS_GOING_MS = 5000;
@@ -185,6 +189,16 @@ export const tasksApi = {
     );
   },
   task: (id: string) => read<Task>(`/v1/tasks/${id}`, { on: ["task"], task: id, row: "task" }),
+  // The same task while an answer to its budget hold waits for its workflow, which takes it at the scheduler's next
+  // pass and writes the task then. Read while the tab is out of view too: the page's line says what was sent.
+  taskAnswered: (id: string) =>
+    read<Task>(`/v1/tasks/${id}`, {
+      on: ["task"],
+      task: id,
+      row: "task",
+      always: true,
+      every: { ms: BUDGET_ANSWER_MS, why: "the workflow takes a budget answer at the scheduler's next pass, and no event says when" },
+    }),
   // One run's events, oldest first: its turns, for the run's step on the task's path.
   runEvents: (runId: string) =>
     read<MhEvent[]>("/v1/events" + query({ run_id: runId, from_position: 0, limit: 5000 }), { on: ["task"] }, (r: unknown) => listed(r, "events")),
