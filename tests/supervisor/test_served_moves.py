@@ -68,7 +68,9 @@ def test_retry_is_offered_only_where_the_task_manager_does_not_retry_itself(auto
 
 @pytest.mark.parametrize("autonomy", LEVELS)
 def test_a_failed_task_a_person_has_offers_retry_and_never_a_cancel_the_task_api_refuses(autonomy):
-    served = _served(Facts("failed", goal="active", failure="permanent", autonomy=autonomy), status_reason="x")
+    # With no drives left, so a person has it at YOLO too: there Muxxy presses Retry itself while it may.
+    stopped = Facts("failed", goal="active", failure="permanent", autonomy=autonomy, drives_left=False)
+    served = _served(stopped, status_reason="x")
     if autonomy in ("full", "yolo"):
         assert served["situation"] == "set_aside"
     # Retry stays a choice, and none is marked: no move offered addresses what stopped the task (VL-15038).
