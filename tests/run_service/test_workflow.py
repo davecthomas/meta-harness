@@ -41,6 +41,8 @@ from meta_harness.run_service.prompt_activities import RunPromptRecord
 from meta_harness.run_service.workflows import HARNESS_GRACE, WORKER_RESTARTS, RunTask
 from meta_harness.supervisor import failures
 
+from . import waits
+
 QUEUE = "test-run-task"
 
 
@@ -411,15 +413,6 @@ async def _start_task(env: WorkflowEnvironment) -> WorkflowHandle:
     )
 
 
-async def _until(handle: WorkflowHandle, event: "EventType.ValueType") -> None:
-    """Waits until the workflow's history holds the event, so a test acts on what the workflow has done."""
-    for _ in range(600):
-        if any(e.event_type == event for e in (await handle.fetch_history()).events):
-            return
-        await asyncio.sleep(0.05)
-    raise AssertionError(f"the workflow never reached {EventType.Name(event)}")
-
-
 def _canceled_once(script: Script) -> None:
     """The run was stopped and counted once, and its task ended canceled."""
     assert len(script.runs) == 1, "canceled before the run was taken up again"
@@ -436,7 +429,7 @@ async def test_a_cancel_while_the_run_waits_to_be_taken_up_again_stops_it(env):
     async with Worker(env.client, task_queue=QUEUE, workflows=[RunTask], activities=activities):
         handle = await _start_task(env)
         # The wait before the run is taken up again.
-        await _until(handle, EventType.EVENT_TYPE_TIMER_STARTED)
+        await waits.reached(handle, EventType.EVENT_TYPE_TIMER_STARTED)
         await handle.cancel()
         with pytest.raises(WorkflowFailureError):
             await handle.result()
@@ -458,7 +451,7 @@ async def test_a_cancel_that_comes_with_the_runs_failure_stops_it(env):
             await asyncio.wait_for(reached.wait(), timeout=30)
         # With no worker for the workflow, the run's failure and the cancel wait for its next workflow task together.
         release.set()
-        await _until(handle, EventType.EVENT_TYPE_ACTIVITY_TASK_FAILED)
+        await waits.reached(handle, EventType.EVENT_TYPE_ACTIVITY_TASK_FAILED)
         await handle.cancel()
         async with Worker(env.client, task_queue=QUEUE, workflows=[RunTask]):
             with pytest.raises(WorkflowFailureError):
@@ -480,7 +473,7 @@ async def test_a_cancel_the_run_took_as_it_ended_on_its_own_stops_it(env, ends):
         handle = await _start_task(env)
         await asyncio.wait_for(reached.wait(), timeout=30)
         await handle.cancel()
-        await _until(handle, EventType.EVENT_TYPE_ACTIVITY_TASK_CANCEL_REQUESTED)
+        await waits.reached(handle, EventType.EVENT_TYPE_ACTIVITY_TASK_CANCEL_REQUESTED)
         release.set()
         with pytest.raises(WorkflowFailureError):
             await handle.result()

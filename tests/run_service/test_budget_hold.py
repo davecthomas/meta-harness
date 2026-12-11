@@ -16,6 +16,7 @@ from meta_harness.run_service.budget_activities import BudgetHold, GoalBudget
 from meta_harness.run_service.shared import HarnessRequest, OperatorMessage, RunTaskInput, TaskSpec
 from meta_harness.run_service.workflows import RunTask
 
+from . import waits
 from .test_replay import _task_activities
 from .test_review_loop import CHANGES, CLEAN, QUEUE, REPO, Script, env  # noqa: F401 - env is a fixture
 
@@ -128,10 +129,7 @@ async def test_a_raise_that_is_not_enough_holds_the_task_again_with_what_is_shor
     worker, handle = await _start(env, world, "raise-short")
     try:
         await _answer(handle, world, "raise:3.50")
-        for _ in range(600):
-            if len(world.holds) > 1:
-                break
-            await asyncio.sleep(0.05)
+        await waits.until(lambda: len(world.holds) > 1, "a second budget hold")
         await handle.signal(RunTask.operator_message, OperatorMessage(message_id=2, text="raise:6.00", when="budget"))
         result = await handle.result()
         history = await handle.fetch_history()

@@ -10,14 +10,14 @@ from datetime import timedelta
 import pytest
 from temporalio import activity
 from temporalio.activity import _Definition
-from temporalio.api.enums.v1 import EventType
-from temporalio.client import WorkflowFailureError, WorkflowHandle
+from temporalio.client import WorkflowFailureError
 from temporalio.worker import Worker
 
 from meta_harness.run_service.shared import AttemptRecord, OperatorMessage, RunTaskInput, TaskStatusRequest
 from meta_harness.run_service.workflows import RunTask
 from meta_harness.supervisor import pulls
 
+from . import waits
 from .test_replay import HISTORIES, _public, _task_activities
 from .test_review_loop import QUEUE, REPO, Script, env  # noqa: F401 - env is a fixture
 
@@ -66,7 +66,9 @@ async def _stopped(env, reason: str | None, paused: bool = False, workflow_id: s
         )
         await asyncio.wait_for((held if paused else script.started).wait(), timeout=30)
         if paused:
-            await _waiting(handle)
+            # The test learns of the pause inside the status write. The cancel waits until that write has ended
+            # and the task waits for its goal (waits.settled says why).
+            await waits.settled(handle)
         if reason is None:
             await handle.cancel()
         else:
@@ -75,28 +77,6 @@ async def _stopped(env, reason: str | None, paused: bool = False, workflow_id: s
             await handle.result()
         history = await handle.fetch_history()
     return statuses, recorded, script.runs, history
-
-
-async def _waiting(handle: WorkflowHandle) -> None:
-    """Waits until the workflow has nothing in flight: every activity it scheduled has completed, and so has its
-    last workflow task. A paused task then waits for its goal to resume, which is where the test cancels it.
-
-    The test learns that the task paused from inside its status write, before the write returns. A cancel sent
-    then can meet the write's end while the cancel's workflow task is in flight. Temporal's server takes that: it
-    records the write's end after the cancel request. The time-skipping test server refuses the workflow task,
-    whose cancel names an activity it no longer holds (ACTIVITY_UNKNOWN), and never gives the workflow another."""
-    for _ in range(600):
-        events = (await handle.fetch_history()).events
-        scheduled = {e.event_id for e in events if e.event_type == EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED}
-        completed = {
-            e.activity_task_completed_event_attributes.scheduled_event_id
-            for e in events
-            if e.event_type == EventType.EVENT_TYPE_ACTIVITY_TASK_COMPLETED
-        }
-        if scheduled <= completed and events[-1].event_type == EventType.EVENT_TYPE_WORKFLOW_TASK_COMPLETED:
-            return
-        await asyncio.sleep(0.05)
-    raise AssertionError("the paused task never came to wait for its goal to resume")
 
 
 async def test_a_run_stopped_for_a_pull_request_merged_outside_is_counted_and_ends_the_task_closed(env):  # noqa: F811
