@@ -162,11 +162,12 @@ def holds(facts: "Facts") -> bool:
 def taken_at_yolo(situation: str, facts: "Facts") -> str | None:
     """The first move offered for this stop that Muxxy may take itself at YOLO: a retry, a run again or a resolve
     and merge. It is named only while the move has tries left and its spend fits the goal's budget, and never while
-    the task's cause holds: a new run would stop the same way."""
+    the task's cause holds: a new run would stop the same way. Each of these moves is one of the task's drives, which
+    the Task API caps, so a stronger model's fix rounds need drives left as well as their own tries."""
     if not facts.fits_budget or holds(facts):
         return None
     tries = {
-        "retry_stronger": facts.fix_again_left,
+        "retry_stronger": facts.fix_again_left and facts.drives_left,
         "retry": facts.drives_left,
         "resolve_and_merge": facts.drives_left,
     }
