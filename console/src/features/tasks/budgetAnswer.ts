@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { useReread } from "../../data";
-import type { Task } from "../../api";
+import { useData } from "../../data";
+import { api, type Task } from "../../api";
+import { BUDGET_ANSWER_MS } from "./api";
 import { offers } from "./TaskManagerPanel";
 
 // An answer to a budget hold is queued for the task's workflow and handed over at the scheduler's next pass, so
@@ -14,8 +15,8 @@ import { offers } from "./TaskManagerPanel";
 // from before that patch writes nothing after an answer that was not enough: its line stays until the page is
 // reloaded.
 
-// How often the task is read again while its answer is on its way: the scheduler's pass is a few seconds.
-export const REREAD_MS = 3_000;
+// How often the task is read again while its answer is on its way (api.ts `taskAnswered`).
+export const REREAD_MS = BUDGET_ANSWER_MS;
 
 export interface Sent {
   // What was sent and what happens next, as the page says it.
@@ -37,9 +38,10 @@ export function compareAt(a: string, b: string): number {
   return a === b ? 0 : a < b ? -1 : 1;
 }
 
-// The answer sent to a task held for budget, while the workflow has yet to take it, and send to record one.
-// reread reads the task again; the page's copy of the task is what ends the wait.
-export function useBudgetAnswer(task: Task, reread: () => void) {
+// The answer sent to a task held for budget, while the workflow has yet to take it, and send to record one. While
+// it waits, the store reads the task on a pace, and every part showing the task shows each read: the task this
+// gets is what ends the wait.
+export function useBudgetAnswer(task: Task) {
   const [sent, setSent] = useState<Sent | null>(null);
   // The workflow has taken the answer: the task waits no more, or it was held again, for what is short now.
   // A read older than the answer says nothing about it, held or not.
@@ -48,7 +50,7 @@ export function useBudgetAnswer(task: Task, reread: () => void) {
   useEffect(() => {
     if (taken) setSent(null);
   }, [taken]);
-  useReread(reread, REREAD_MS, sent !== null && !taken, true);
+  useData(sent !== null && !taken ? api.taskAnswered(task.id) : null);
   return {
     sent: taken ? null : sent,
     // at: the task's updated_at as the answer left it.
