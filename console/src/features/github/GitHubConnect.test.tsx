@@ -240,6 +240,21 @@ test("Disconnect is busy in the same frame as the press until the page shows the
   expect(await screen.findByRole("button", { name: "Connect GitHub" })).toBeTruthy();
 });
 
+test("a disconnect shows as soon as it is answered, though a read of the connection after it fails", async () => {
+  let reads = 0;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (String(url).includes("/v1/repos/reachable")) return json(REACH);
+    if (init?.method === "DELETE") return json(CONNECTION);
+    return reads++ ? json({ detail: "The planner did not answer." }, 400) : json({ ...CONNECTION, state: "connected", connected: true, login: "octo-dave" });
+  });
+  show(<GitHubSection />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Disconnect" }));
+  expect(await screen.findByRole("button", { name: "Connect GitHub" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Disconnect" })).toBeNull();
+  expect(screen.queryByText(/did not answer/)).toBeNull();
+});
+
 test("picking accounts is busy in the same frame as the pick, and a refusal shows beside the field", async () => {
   const answer = held();
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {

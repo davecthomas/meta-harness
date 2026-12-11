@@ -24,17 +24,16 @@ const say = (err: unknown) => errorText(err);
 // from, or the GitHub App. A connection that no longer works says so, with the button that fixes it. Another
 // operator with a connection can take the goal over.
 export function ActsAs({ goal, readOnly }: { goal: Goal; readOnly: boolean }) {
-  const { data: read, error: unread } = useData(api.goalActsAs(goal.id));
-  const [taken, setTaken] = useState<ActsAsShown | null>(null);
+  // A takeover answers whose access the goal now uses, and the store shows it at once (features/github/api.ts).
+  const { data: found, error: unread } = useData(api.goalActsAs(goal.id));
   const [failed, setError] = useState<string | null>(null);
   const { busy, act } = useAction();
-  const found = taken ?? read;
   const error = failed ?? (found || !unread ? null : `${unread}. Reload the page to try again.`);
   const take = () =>
     act(async (run) => {
       setError(null);
       try {
-        setTaken(await run(api.goalActAsMe(goal.id)));
+        await run(api.goalActAsMe(goal.id));
       } catch (err) {
         setError(`${say(err)}.`);
       }

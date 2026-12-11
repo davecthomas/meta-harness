@@ -319,8 +319,10 @@ export interface UserStatsAnswer {
   capacity?: { sandboxes_in_use: number; sandboxes: number | null; waiting_for_sandbox: number };
 }
 
-// The pages' answer with one page as a send answered it.
-const withPage = (page: PublicPage, found: { pages: PublicPage[]; max_chars: number }) => ({ ...found, pages: found.pages.map((p) => (p.name === page.name ? page : p)) });
+// The pages' answer with one page as a send answered it. Before the pages are read, one page makes no answer: they
+// are read whole.
+const withPage = (page: PublicPage, found: { pages: PublicPage[]; max_chars: number } | null) =>
+  found && { ...found, pages: found.pages.map((p) => (p.name === page.name ? page : p)) };
 
 // The admin feature's calls; src/api.ts spreads them into `api`.
 export const adminApi = {
@@ -347,10 +349,16 @@ export const adminApi = {
     ),
   // The console's users: list them, invite one, set a role, end one's access.
   users: () => read<ConsoleUser[]>("/v1/admin/users", { on: ["users"] }, (r: unknown) => listed<ConsoleUser>(r, "users")),
-  // The email domains a user may be invited from: read them, or replace them (at least one).
+  // The email domains a user may be invited from: read them, or replace them (at least one). The send answers them
+  // as they now stand, which the page shows at once.
   inviteDomains: () => read<string[]>("/v1/admin/invite-domains", { on: ["users"] }, (r: unknown) => listed(r, "domains")),
   setInviteDomains: (domains: string[]) =>
-    send("/v1/admin/invite-domains", { method: "PUT", body: JSON.stringify({ domains }) }, { changes: [{ kinds: ["users"] }] }, (r: { domains: string[] }) => r.domains),
+    send(
+      "/v1/admin/invite-domains",
+      { method: "PUT", body: JSON.stringify({ domains }) },
+      { changes: [{ kinds: ["users"] }], shows: shows(adminApi.inviteDomains(), (saved: string[]) => saved) },
+      (r: { domains: string[] }) => r.domains,
+    ),
   inviteUser: (email: string, role: string) => send<ConsoleUser>("/v1/admin/users", { method: "POST", body: JSON.stringify({ email, role }) }, { changes: [{ kinds: ["users"] }] }),
   setUserRole: (email: string, role: string) =>
     send<ConsoleUser>(`/v1/admin/users/${encodeURIComponent(email)}`, { method: "PATCH", body: JSON.stringify({ role }) }, { changes: [{ kinds: ["users"] }] }),

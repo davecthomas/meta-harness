@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
@@ -127,12 +127,31 @@ test("a reading that could not be refreshed says so on the banner", async () => 
   expect(stale.textContent).toContain("it may have changed");
 });
 
-test("an admin can still stop everything when the switch cannot be read at all", async () => {
+test("an admin can still stop everything when the switch cannot be read at all, and the banner then shows the answer", async () => {
   // The read fails when the services are unwell, which is when a stop may be needed most.
-  vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Failed to fetch")));
+  vi.stubGlobal("fetch", (_url: string, init?: RequestInit) =>
+    init?.method === "POST" ? respond({ ...OFF, engaged: true, changed_by: "dave", reason: "incident" }) : Promise.reject(new TypeError("Failed to fetch")),
+  );
   show(true);
-  expect(await screen.findByRole("button", { name: "Stop everything" })).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: "Stop everything" }));
   expect(await screen.findByText("Could not read the kill switch")).toBeTruthy();
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Stop everything" }));
+  expect((await screen.findByTestId("kill-switch-banner")).textContent).toContain("Kill switch is on: nothing runs");
+});
+
+test("the switch shows its new state as soon as the change is answered, before any read", async () => {
+  let reads = 0;
+  vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => {
+    if (init?.method === "POST") return respond({ ...OFF, engaged: true, changed_by: "dave", reason: "runaway spend", running: 2 });
+    // Every read after the first is held: the banner does not wait for one.
+    return reads++ ? new Promise<Response>(() => undefined) : respond({ ...OFF, running: 2 });
+  });
+  show(true);
+  fireEvent.click(await screen.findByRole("button", { name: "Stop everything" }));
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Stop everything" }));
+  expect((await screen.findByTestId("kill-switch-banner")).textContent).toContain("Kill switch is on: nothing runs");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(reads).toBe(1);
 });
 
 test("the dialog's button is busy from the press until the answer, and a refusal shows beside it", async () => {
