@@ -45,8 +45,9 @@ and reports a merge to the task service as `closed` and a close without
 merging as `canceled`. It reads too the pull request of each of the goal's
 `canceled` tasks that left one open, which nothing else watches: an operator
 can cancel a task and merge or close its pull request by hand later. Its end
-is recorded the same way, once, and the task stays canceled, so costs by
-outcome see it (cost_facts.py).
+is recorded the same way, once for each pull request, and the task stays
+canceled, so costs by outcome see it (cost_facts.py). A task reopened or
+started over has a second pull request, whose end is its own.
 
 Last, a sweep checks whether the goal is met: it has held at least one issue,
 every issue it holds is closed, its label has no open issue it could take in,
@@ -1155,8 +1156,9 @@ async def _watch_canceled_pull_requests(
     reads: one merged or closed by hand after its task was canceled or failed. That task stays as it ended.
     A goal that is no longer swept (met, canceled, paused, stalled) has no other watch on its parked tasks
     either, so their pull requests are read here too, and one that ended closes or cancels its task as the
-    sweep of an active goal does. Each is read until its end is recorded, then never again. Without a goal,
-    the ended tasks of no goal are watched."""
+    sweep of an active goal does. Each pull request is read until its end is recorded, then never again; a task
+    reopened or started over is read again for its new one. Without a goal, the ended tasks of no goal are
+    watched."""
     statuses = list(ENDED_WITH_PULL_REQUEST)
     if goal and goal.get("status") in FOLLOWED_UP_STATUSES:
         statuses += AT_PULL_REQUEST
@@ -1172,7 +1174,7 @@ async def _watch_canceled_pull_requests(
     with_pull = [task for task in ended_tasks if task.get("pr_url")]
     if not with_pull:
         return
-    ended = await asyncio.to_thread(_ended, [task["id"] for task in with_pull])
+    ended = await asyncio.to_thread(_ended, {task["id"]: task["pr_url"] for task in with_pull})
     for task in with_pull:
         if task["id"] in ended:
             continue
@@ -1193,8 +1195,7 @@ async def _watch_canceled_pull_requests(
             except TaskApiError as err:
                 result.errors.append(f"{task['id']}: {err}")
             continue
-        _emit_end(goal, task, pull, events)
-        await asyncio.to_thread(_save_end, task["id"], pull.state)
+        await record_pull_request_end(goal, task, pull, events)
         result.ended.append(task["id"])
 
 
@@ -1242,10 +1243,17 @@ async def _record_end(
 ) -> None:
     """A merged pull request closes its task; one closed without merging cancels it (pulls.end_of)."""
     status, reason = pulls.end_of(pull.state)
-    _emit_end(goal, task, pull, events)
-    await asyncio.to_thread(_save_end, task["id"], pull.state)
+    await record_pull_request_end(goal, task, pull, events)
     await asyncio.to_thread(tasks.set_status, task["id"], status, reason)
     (result.merged if status == "closed" else result.canceled).append(task["id"])
+
+
+async def record_pull_request_end(goal: dict | None, task: dict, pull: PullRequest, events: Events) -> None:
+    """Record the end of the pull request the task holds now: its event, as the run workflow records it, and the
+    planner's note of it by the pull request, so no watch reads that pull request again. Every place that finds a
+    pull request ended records it here: the sweep, its watch of ended tasks and the Task Manager."""
+    _emit_end(goal, task, pull, events)
+    await asyncio.to_thread(_save_end, task["id"], task["pr_url"], pull.state)
 
 
 def _emit_end(goal: dict | None, task: dict, pull: PullRequest, events: Events) -> None:
@@ -1398,14 +1406,17 @@ def _set_labels(ref: str, labels: list[str]) -> None:
         store.set_link_labels(conn, ref, labels)
 
 
-def _ended(task_ids: list[str]) -> set[str]:
+def _ended(held: dict[str, str]) -> set[str]:
+    """Which of these tasks, each given with the pull request it holds now, have that pull request's end recorded."""
     with db.session(autocommit=True) as conn:
-        return store.ended_pull_requests(conn, task_ids)
+        return store.ended_pull_requests(conn, held)
 
 
-def _save_end(task_id: str, state: str) -> None:
+def _save_end(task_id: str, pr_url: str, state: str) -> None:
+    """Record the end of the task's pull request at pr_url, by the pull request: a reopened or restarted task's
+    second one has an end of its own."""
     with db.session(autocommit=True) as conn:
-        store.save_pull_request_end(conn, task_id, "merged" if state == "merged" else "closed")
+        store.save_pull_request_end(conn, task_id, pr_url, "merged" if state == "merged" else "closed")
 
 
 def _complete(goal_id: str) -> tuple[dict, dict]:

@@ -19,6 +19,7 @@ from meta_harness import errors
 import json
 import logging
 
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from decimal import Decimal
 from typing import Literal
@@ -202,32 +203,65 @@ def requested(task: dict) -> dict | None:
     return request
 
 
+def _page_read[T](task: dict, unread: str, read: Callable[[], T], otherwise: T) -> T:
+    """What `read` gives for the task's own page, such as whether the Task Manager is about to act on the task.
+    That helps a person decide and is not the task itself, so a read that fails never takes the page down: the
+    page gets `otherwise` and shows the task and its buttons as before (first principle 10). The failure is logged
+    as a warning, with `unread` as its words and the task's id as their one value, for System health."""
+    try:
+        return read()
+    except Exception:  # noqa: BLE001 - the page shows the task without this part
+        log.warning(unread, task.get("id"), exc_info=True, extra={"problem": "defect"})
+        return otherwise
+
+
+def _goal_of(task: dict) -> dict | None:
+    """The task's goal as stored, for what its page says the Task Manager will do; None for a task with no goal.
+
+    Raises:
+        goal_store.NotFound: The task names a goal that is not there.
+    """
+    from meta_harness.planner import store as goal_store
+
+    if not task.get("goal_id"):
+        return None
+    with db.session(autocommit=True) as conn:
+        return goal_store.get(conn, task["goal_id"])
+
+
 def retry_coming(task: dict, now: datetime | None = None) -> dict:
-    """Whether the Task Manager is about to retry the failed task (rules.retry_coming), and the line to show."""
+    """Whether the Task Manager is about to retry the failed task (rules.retry_coming), and the line to show.
+    Nothing is coming when what the rule needs cannot be read: the page then shows Retry."""
+    off = {"coming": False, "says": "", "until": None, "reason": ""}
+    if task.get("status") != "failed":
+        return off
+    return _page_read(
+        task,
+        "task %s: whether the Task Manager retries it could not be read",
+        lambda: _retry_coming(task, now or datetime.now(timezone.utc)),
+        off,
+    )
+
+
+def _retry_coming(task: dict, now: datetime) -> dict:
+    """retry_coming's answer from the reads the rule needs: the ledger, the task's goal and the task policy."""
     from meta_harness.config import store as config_store
     from meta_harness.planner import store as goal_store
     from meta_harness.supervisor import failures, ledger, rules
     from meta_harness.supervisor.remedies.drive import Retry
 
-    off = {"coming": False, "says": "", "until": None, "reason": ""}
-    if task.get("status") != "failed":
-        return off
-    now = now or datetime.now(timezone.utc)
     reason = str(task.get("status_reason") or "")
     # A reason the rules cannot read was read once by a model, which the ledger kept (supervisor.loop._failure).
     found = failures.of(task)
     failure = found.kind if found.known else ledger.finding(task["id"], "diagnose", capped(reason))
-    goal, autonomy = "none", "standard"
-    if task.get("goal_id"):
-        with db.session(autocommit=True) as conn:
-            try:
-                found = goal_store.get(conn, task["goal_id"])
-                goal, autonomy = found["status"], str(found.get("autonomy") or "standard")
-            except goal_store.NotFound:
-                pass
+    try:
+        goal = _goal_of(task)
+    except goal_store.NotFound:
+        goal = None
+    status, autonomy = (goal["status"], str(goal.get("autonomy") or "standard")) if goal else ("none", "standard")
     enabled = Retry().enabled(config_store.current_document("task_policy"))
     return rules.retry_coming(
-        task, now, enabled=enabled, failure=failure or failures.PERMANENT, goal=goal, autonomy=autonomy
+        task, now, enabled=enabled, failure=failure or failures.PERMANENT, goal=status, autonomy=autonomy
     )
 
 
@@ -256,23 +290,14 @@ def _starts(task: dict) -> dict | None:
 def _manager_raise(task: dict) -> dict | None:
     """Whether the Task Manager is about to raise this task's limit, for the budget hold to say so
     (raise_limit.for_page). None when it will not, or the rule cannot be read: the hold then asks as before."""
-    from meta_harness.planner import store as goal_store
     from meta_harness.supervisor.remedies import raise_limit
 
-    try:
-        goal = None
-        if task.get("goal_id"):
-            with db.session(autocommit=True) as conn:
-                goal = goal_store.get(conn, task["goal_id"])
-        return raise_limit.for_page(task, goal)
-    except Exception:  # noqa: BLE001 - the owner keeps the hold's buttons
-        log.warning(
-            "task %s: whether the Task Manager raises its limit could not be read",
-            task.get("id"),
-            exc_info=True,
-            extra={"problem": "defect"},
-        )
-        return None
+    return _page_read(
+        task,
+        "task %s: whether the Task Manager raises its limit could not be read",
+        lambda: raise_limit.for_page(task, _goal_of(task)),
+        None,
+    )
 
 
 def _choosable(task: dict, number: int) -> None:
@@ -899,7 +924,7 @@ def create_app(
     def clear(task_id: str, who: Caller = Depends(caller)) -> dict:
         """Take a ready or review_unresolved task off the list: closed when its pull request merged, as the
         merge's recorded event shows, else canceled. The pull request on GitHub is left as it is. Only a merge of
-        the pull request it holds now counts: a reopened task's earlier one merged too (pulls.merges_of)."""
+        the pull request it holds now counts: a reopened task's earlier one merged too (pulls.of_pull_request)."""
         with app.state.pool.connection() as conn:
             task = visible(store.get(conn, task_id), who)
         if task["status"] not in CLEARABLE:
@@ -909,7 +934,7 @@ def create_app(
         number = (task.get("pr_url") or "").rstrip("/").rsplit("/", 1)[-1] or "?"
         try:
             recorded = events.read(0, 50, task_id=task_id, event_type="pull_request_merged")["events"]
-            merged = bool(pulls.merges_of(recorded, task.get("pr_url") or ""))
+            merged = bool(pulls.of_pull_request(recorded, task.get("pr_url") or ""))
         except Exception:  # noqa: BLE001 - an unreadable record clears as canceled, which the reason says
             merged = False
         if merged:

@@ -1272,7 +1272,7 @@ def test_a_tasks_cost_facts_are_its_issues_labels_as_each_sweep_sees_them_and_it
         assert facts[task["id"]] == {"labels": [label, "area:saves"], "outcome": "open", "title": task.get("title")}, (
             "canceled, its PR open"
         )
-        ended = cost_facts.task_facts(conn, [task], {task["id"]: "closed"})
+        ended = cost_facts.task_facts(conn, [task], {(task["id"], task["pr_url"]): "closed"})
         assert ended[task["id"]]["outcome"] == "closed"
     assert [cost_facts.outcome({"pr_url": "u", "status": s}) for s in ("closed", "ready")] == ["merged", "open"]
     assert cost_facts.outcome({"pr_url": "u", "status": "closed"}, "closed") == "closed", "its events decide"
@@ -1282,10 +1282,15 @@ def test_a_pull_requests_outcome_is_read_from_its_end_events_not_its_tasks_statu
     from meta_harness.planner import cost_facts
 
     events, _, _ = parts
-    events.emit("pull_request_closed", {}, task_id="t-closed")
-    events.emit("pull_request_merged", {}, task_id="t-merged")
-    events.emit("pull_request_opened", {}, task_id="t-open")
-    assert cost_facts.pull_request_ends(events) == {"t-closed": "closed", "t-merged": "merged"}
+    events.emit("pull_request_closed", {"pr_url": "u/1"}, task_id="t-closed")
+    events.emit("pull_request_merged", {"pr_url": "u/2"}, task_id="t-merged")
+    events.emit("pull_request_opened", {"pr_url": "u/3"}, task_id="t-open")
+    ends = cost_facts.pull_request_ends(events)
+    assert ends == {("t-closed", "u/1"): "closed", ("t-merged", "u/2"): "merged"}
+    # Reopened after the merge, the task opened a second pull request, still open: the first one's merge is not its
+    # outcome.
+    reopened = {"id": "t-merged", "pr_url": "u/4", "status": "running"}
+    assert cost_facts.outcome(reopened, cost_facts.ended(ends, reopened)) == "open"
 
 
 def test_every_task_pages_through_the_task_api_past_its_first_page(parts, monkeypatch):

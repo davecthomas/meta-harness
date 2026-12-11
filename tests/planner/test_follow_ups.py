@@ -2,6 +2,8 @@
 filed before goes on its open issue. No tracker, database, code host or event service is called."""
 
 import asyncio
+import dataclasses
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -10,6 +12,10 @@ from meta_harness.planner import follow_ups, themes
 from meta_harness.trackers.base import Issue, TrackerError
 
 PR = "https://github.com/o/r/pull/9"
+# The pull request a task's new work opened after the first one merged, or after it was closed.
+SECOND = "https://github.com/o/r/pull/12"
+AT = datetime(2026, 12, 1, tzinfo=UTC)
+LATER = {"path": "lib.py", "line": 4, "body": "`load` reads the file twice."}
 FINDINGS = [
     {"path": "app.py", "line": 3, "body": "Off by one."},
     {"path": "app.py", "line": 9, "body": "One more case the rule misses."},
@@ -52,6 +58,54 @@ def _rounds(*rounds: tuple[list[dict], list[int]], pr_url: str = PR, also: tuple
         ]
         at += 2
     return [*found, *also, {"position": at + 1, "event_type": "pull_request_merged", "payload": {"pr_url": pr_url}}]
+
+
+def _pull(
+    pr_url: str, start: int, finding: dict, round_no: int, hours: int, end: str | None = "pull_request_merged"
+) -> list[dict]:
+    """One pull request of a task, from position START and HOURS after AT: its opening, a review round that left
+    FINDING as a follow-up, and its end, if it had one recorded (a start over closes it with none)."""
+    at = (AT + timedelta(hours=hours)).isoformat()
+    found = [
+        {"position": start, "event_type": "pull_request_opened", "payload": {"pr_url": pr_url}, "time_utc": at},
+        {"position": start + 1, "event_type": "review_submitted", "payload": {"findings": [finding]}, "time_utc": at},
+        {
+            "position": start + 2,
+            "event_type": "pull_request_reviewed",
+            "payload": {"round": round_no, "follow_ups": [1]},
+            "time_utc": at,
+        },
+    ]
+    if end:
+        found.append({"position": start + 3, "event_type": end, "payload": {"pr_url": pr_url}, "time_utc": at})
+    return found
+
+
+def test_each_merged_pull_request_of_a_task_has_only_its_own_rounds_follow_ups():
+    """A task reopened after its first pull request merged opens a second one, and each one's rounds are its own."""
+    reopened = [*_pull(PR, 1, FINDINGS[0], 1, 0), *_pull(SECOND, 5, LATER, 2, 3)]
+
+    assert follow_ups.merged(reopened) == [PR, SECOND]
+    assert follow_ups.left(reopened, PR) == (PR, [FINDINGS[0]])
+    assert follow_ups.left(reopened, SECOND) == (SECOND, [LATER])
+    assert follow_ups.left(reopened) == (SECOND, [LATER]), "by default, the latest"
+    assert follow_ups.merged(reopened, AT + timedelta(hours=2)) == [SECOND], "only those merged since"
+    # With no record of either opening, a pull request's rounds start after the end of the one before it.
+    unopened = [e for e in reopened if e["event_type"] != "pull_request_opened"]
+    assert (follow_ups.left(unopened, PR), follow_ups.left(unopened, SECOND)) == (
+        (PR, [FINDINGS[0]]),
+        (SECOND, [LATER]),
+    )
+
+
+@pytest.mark.parametrize("first_end", ["pull_request_closed", None])
+def test_a_restarted_tasks_merged_pull_request_leaves_out_the_closed_ones_rounds(first_end):
+    """Started over, the task's first pull request was closed, by a person or by the start over, and its code is
+    gone. Only the second one's rounds are the follow-ups of its merge."""
+    restarted = [*_pull(PR, 1, FINDINGS[0], 1, 0, end=first_end), *_pull(SECOND, 5, LATER, 2, 3)]
+
+    assert follow_ups.merged(restarted) == [SECOND]
+    assert follow_ups.left(restarted) == (SECOND, [LATER])
 
 
 def test_the_follow_ups_are_the_ones_the_reviews_left_on_a_pull_request_that_merged():
@@ -323,6 +377,61 @@ def test_a_finding_whose_issue_closed_since_is_filed_again(world, monkeypatch):
 
     assert asyncio.run(follow_ups.file({"id": "g-1"}, tracker, Events(_events([2])), [])) == ["github:o/r#51"]
     assert tracker.comments == []
+
+
+def _filed_once(monkeypatch) -> dict[str, Issue]:
+    """filings.once in memory: the issue each key filed, which a later try gets back while it is open."""
+    filed: dict[str, Issue] = {}
+
+    async def once(key, writer, repo, text, create, *args, **kwargs):
+        made = filed.get(key)
+        if made is not None and writer.issues[made.ref].state == "open":
+            return made
+        filed[key] = await create()
+        return filed[key]
+
+    monkeypatch.setattr(follow_ups.filings, "once", once)
+    return filed
+
+
+def _reopened(since_hours: int) -> dict:
+    """The closed issue's link, opened again SINCE_HOURS after AT, once its follow-ups were looked at."""
+    since = AT + timedelta(hours=since_hours)
+    return {"ref": "github:o/r#1", "repo": "o/r", "task_id": "t-1", "title": "Fix the bug", "since": since}
+
+
+def test_a_reopened_tasks_second_merged_pull_request_gets_an_issue_of_its_own_for_its_follow_ups(world, monkeypatch):
+    """The issue closed when the first pull request merged, and its follow-ups were filed. Opened again, it went back
+    to work, and the second pull request merged too. Its follow-ups get an issue of their own while the first one's
+    is still open, and the first one's are not looked at again."""
+    keys = _filed_once(monkeypatch)
+    tracker = Tracker()
+    first = _pull(PR, 1, FINDINGS[0], 1, 0)
+    assert asyncio.run(follow_ups.file({"id": "g-1"}, tracker, Events(first), [])) == ["github:o/r#50"]
+    monkeypatch.setattr(follow_ups, "_unfiled", lambda goal_id: [_reopened(2)])
+
+    both = Events([*first, *_pull(SECOND, 5, LATER, 2, 3)])
+    filed = asyncio.run(follow_ups.file({"id": "g-1"}, tracker, both, []))
+
+    assert filed == ["github:o/r#51"] and tracker.comments == []
+    assert list(keys) == ["follow-ups:github:o/r#1", f"follow-ups:github:o/r#1@{SECOND}"]
+    body = tracker.created[1][2]
+    assert SECOND in body and "lib.py" in body and "app.py" not in body, "only the second one's findings"
+    assert world == [("github:o/r#1", "github:o/r#50"), ("github:o/r#1", "github:o/r#51")]
+
+
+def test_an_issue_opened_again_never_files_the_follow_ups_it_filed_before_its_reopen(world, monkeypatch):
+    """Its first follow-up issue was fixed and closed. Opened again, the issue was closed by hand, with nothing new
+    merged: the first pull request's follow-ups were filed already, and are not filed again."""
+    _filed_once(monkeypatch)
+    tracker = Tracker()
+    first = Events(_pull(PR, 1, FINDINGS[0], 1, 0))
+    asyncio.run(follow_ups.file({"id": "g-1"}, tracker, first, []))
+    tracker.issues["github:o/r#50"] = dataclasses.replace(tracker.issues["github:o/r#50"], state="closed")
+    monkeypatch.setattr(follow_ups, "_unfiled", lambda goal_id: [_reopened(2)])
+
+    assert asyncio.run(follow_ups.file({"id": "g-1"}, tracker, first, [])) == []
+    assert len(tracker.created) == 1 and world[-1] == ("github:o/r#1", "")
 
 
 def test_each_finding_comes_through_the_writing_pass_whole_with_its_file_and_line(monkeypatch):
