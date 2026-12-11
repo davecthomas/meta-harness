@@ -1,12 +1,13 @@
 import asyncio
 import uuid
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
 
 from meta_harness import db, migrations
 from meta_harness.scheduler import holds
-from meta_harness.scheduler.admission import Admission, areas_for, conflicts
+from meta_harness.scheduler.admission import LOCK_TTL, Admission, areas_for, conflicts, has_open_pull_request
 
 pytestmark = pytest.mark.db
 
@@ -130,34 +131,174 @@ async def test_a_task_behind_several_holders_names_them_all_in_one_order_every_p
     assert len(set(reasons)) == 1, "the same holders give the same reason, so no new hold is recorded"
 
 
-async def test_a_task_with_its_pull_request_open_blocks_no_one_with_its_areas(repo):
+PULL = "https://github.com/o/r/pull/7"
+
+
+def _held(task_id: str) -> dict | None:
+    with db.connect(autocommit=True) as conn:
+        return holds.get(conn, task_id)
+
+
+async def test_a_task_keeps_its_paths_until_its_pull_request_merges_and_a_task_in_another_goal_waits_for_it(repo):
+    tasks, goals = Tasks(), Goals()
+    goals.goals["g-console"] = {"status": "active", "max_usd": None, "title": "Move the console"}
+    goals.goals["g-bugs"] = {"status": "active", "max_usd": None, "title": "Issues labeled bug"}
+    first = tasks.add(repo, priority=1, paths=["console/src/features/goals"], goal_id="g-console")
+    tasks.tasks[first]["name"] = "Goals sends"
+    later = tasks.add(repo, paths=["console/src/features"], goal_id="g-bugs")
+    admission, started = _admission(tasks, goals)
+    await admission.pass_once()
+    assert started == [first]
+
+    # Its pull request opens. Through its review loop, then while it waits to merge, the files stay its own.
+    tasks.tasks[first]["pr_url"] = PULL
+    in_review = await admission.pass_once()
+    tasks.tasks[first]["status"] = "ready"
+    waiting = await admission.pass_once()
+    tasks.tasks[first]["status"] = "review_unresolved"
+    unresolved = await admission.pass_once()
+
+    assert waiting.released == [first], "a task waiting on its pull request gives its task slot back"
+    for result in (in_review, waiting, unresolved):
+        assert result.started == []
+        assert result.held[later] == (
+            f'"Goals sends" in goal "Move the console" has a pull request open on the same files in {repo} '
+            "(console/src/features). This task starts when that pull request merges or closes"
+        )
+    held = _held(later)
+    assert held["kind"] == "repo_area" and held["detail"] == {
+        "holders": [first],
+        "paths": ["console/src/features"],
+        "held_paths": ["console/src/features/goals"],
+        "goals": {first: "g-console"},
+        "pull_requests": {first: PULL},
+    }
+
+    tasks.tasks[first]["status"] = "closed"
+    assert (await admission.pass_once()).started == [later], "it starts at the pass after the merge"
+
+
+@pytest.mark.parametrize("end", ["closed", "canceled", "failed"])
+async def test_a_task_that_ends_frees_its_paths_even_with_its_pull_request_left_open(repo, end):
     tasks = Tasks()
-    writing = tasks.add(repo, priority=2, paths=["tests"])
-    waiting = tasks.add(repo, paths=["tests/run_service"])
+    done = tasks.add(repo, status="ready", paths=["src"])
+    tasks.tasks[done]["pr_url"] = PULL
+    later = tasks.add(repo, paths=["src/a.py"])
     admission, started = _admission(tasks)
+    assert (await admission.pass_once()).held[later].startswith(done + " has a pull request open")
+
+    tasks.tasks[done]["status"] = end
+    assert (await admission.pass_once()).started == [later]
+
+
+async def test_tasks_back_at_their_own_open_pull_requests_wait_only_for_a_task_writing(repo):
+    tasks = Tasks()
+    writer = tasks.add(repo, priority=3, paths=["src/a"])
+    admission, started = _admission(tasks)
+    await admission.pass_once()
+    reviewed = tasks.add(repo, priority=2, paths=["src"], resume="review")
+    merging = tasks.add(repo, priority=1, paths=["src/b"], resume="merge")
+    for task_id in (reviewed, merging):
+        tasks.tasks[task_id]["pr_url"] = PULL
+    fresh = tasks.add(repo, paths=["src/b"])
+
     result = await admission.pass_once()
-    assert result.started == [writing] and result.held[waiting].startswith(writing + " is changing the same files")
 
-    # Its change is written and its pull request is open: the review loop needs no lock on the files.
-    tasks.tasks[writing]["pr_url"] = "https://github.com/o/r/pull/1"
+    assert started == [writer, merging], "the merge waits for nothing, and the review waits for the task writing"
+    assert result.held[reviewed].startswith(writer + " is changing the same files")
+    assert result.held[fresh] == (
+        f"{', '.join(sorted([reviewed, merging]))} have pull requests open on the same files in {repo} (src/b). "
+        "This task starts when those pull requests merge or close"
+    )
+
+    # The writer's pull request opens: the review starts, though its paths overlap two open pull requests.
+    tasks.tasks[writer]["pr_url"] = PULL
     result = await admission.pass_once()
-    assert waiting in result.started, "the waiting task starts while the first one is reviewed"
-    assert writing not in result.released, "the task in review still counts as running"
+    assert result.started == [reviewed], "two open pull requests never wait for each other"
+    assert fresh in result.held
 
 
-async def test_a_task_back_only_to_merge_waits_on_no_area_and_holds_none(repo):
+async def test_a_task_behind_a_writer_and_an_open_pull_request_names_both(repo):
+    tasks = Tasks()
+    ready = tasks.add(repo, status="ready", paths=["docs/x"])
+    tasks.tasks[ready]["pr_url"] = PULL
+    writer = tasks.add(repo, priority=1, paths=["docs/y"])
+    later = tasks.add(repo, paths=["docs"])
+    admission, started = _admission(tasks)
+
+    result = await admission.pass_once()
+
+    assert started == [writer]
+    assert result.held[later] == (
+        f"{writer} is changing the same files in {repo} (docs), and {ready} has a pull request open on the same "
+        "files. This task starts when it finishes and that pull request merges or closes"
+    )
+    assert _held(later)["detail"]["holders"] == sorted([writer, ready])
+
+
+async def test_a_task_with_no_paths_runs_beside_an_open_pull_request(repo):
+    tasks = Tasks()
+    ready = tasks.add(repo, status="ready", paths=["src"])
+    tasks.tasks[ready]["pr_url"] = PULL
+    anywhere = tasks.add(repo)
+    admission, started = _admission(tasks)
+    assert (await admission.pass_once()).started == [anywhere]
+
+
+async def test_a_review_loop_that_runs_for_hours_keeps_its_lock(repo):
+    tasks = Tasks()
+    reviewed = tasks.add(repo, paths=["src"])
+    admission, _ = _admission(tasks)
+    await admission.pass_once()
+    tasks.tasks[reviewed]["pr_url"] = PULL
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "UPDATE scheduler.repo_area_lock SET expires_at = now() + interval '1 second' WHERE task_id = %s",
+            (reviewed,),
+        )
+    later = tasks.add(repo, paths=["src"])
+
+    result = await admission.pass_once()
+
+    assert later in result.held and reviewed not in result.released
+    with db.connect(autocommit=True) as conn:
+        left = conn.execute(
+            "SELECT min(expires_at - now()) FROM scheduler.repo_area_lock WHERE task_id = %s", (reviewed,)
+        ).fetchone()[0]
+    assert left > LOCK_TTL - timedelta(minutes=1), "each pass renews the lock of a task still running"
+
+
+def test_which_tasks_have_an_open_pull_request():
+    def task(status: str, resume: str | None = None, pr_url: str | None = PULL) -> dict:
+        return {"status": status, "resume": resume, "pr_url": pr_url}
+
+    assert all(has_open_pull_request(task(s)) for s in ("ready", "review_unresolved", "running", "taken_over"))
+    assert has_open_pull_request(task("queued", "merge")) and has_open_pull_request(task("queued", "review"))
+    # Started over, a task writes a new change, and its run closes the old pull request first. Queued with no
+    # resume, a task reopened after its merge starts a new first run.
+    assert not has_open_pull_request(task("queued", "restart"))
+    assert not has_open_pull_request(task("running", "restart"))
+    assert not has_open_pull_request(task("queued"))
+    assert not any(has_open_pull_request(task(s)) for s in ("closed", "canceled", "failed", "blocked"))
+    assert not has_open_pull_request(task("ready", pr_url=None))
+
+
+async def test_a_task_back_only_to_merge_waits_on_no_area(repo):
     tasks = Tasks()
     running = tasks.add(repo, priority=2, paths=["console/src"])
-    merging = tasks.add(repo, priority=1, paths=["console/src/features"], resume="merge")
-    later = tasks.add(repo, paths=["console/src/features/goals"])
     admission, started = _admission(tasks)
+    await admission.pass_once()
+    merging = tasks.add(repo, priority=1, paths=["console/src/features"], resume="merge")
+    tasks.tasks[merging]["pr_url"] = PULL
+    later = tasks.add(repo, paths=["console/src/features/goals"])
 
     result = await admission.pass_once()
 
-    assert result.started == [running, merging], "the merge does not wait for the task running in its area"
+    assert started == [running, merging], "the merge does not wait for the task running in its area"
     assert result.held[later].startswith(running + " is changing the same files"), (
         "the task that writes code keeps its files"
     )
+    assert merging in result.held[later], "and the pull request it merges keeps its own"
     assert areas_for({"paths": ["src"], "resume": "merge"}) == [] and areas_for(
         {"paths": ["src"], "resume": "review"}
     ) == ["src"]

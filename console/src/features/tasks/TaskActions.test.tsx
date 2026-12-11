@@ -14,17 +14,16 @@ const READY = { ...TASK, status: "ready", standing: yours("ready", ["merge"]) } 
 
 function show(task: Task, merged = false) {
   const asked: { url: string; body: any }[] = [];
-  const changed: Task[] = [];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     asked.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null });
     return Promise.resolve(new Response(JSON.stringify({ ...task, status: "queued" }), { status: 202, headers: { "Content-Type": "application/json" } }));
   });
   render(
     <MantineProvider theme={theme}>
-      <TaskActions task={task} merged={merged} onChanged={(t) => changed.push(t)} onError={() => undefined} />
+      <TaskActions task={task} merged={merged} />
     </MantineProvider>,
   );
-  return { asked, changed };
+  return { asked };
 }
 
 test("an unresolved task offers Merge, and leaves Retry and Cancel to the Task Manager's moves", () => {
@@ -119,4 +118,23 @@ test("Merge shows when the Task Manager hands the merge to a person", () => {
   show(READY);
   expect(screen.getByRole("button", { name: "Merge" })).toBeTruthy();
 
+});
+
+test("Merge is busy from the press, and a refusal shows in its dialog", async () => {
+  let refuse!: () => void;
+  vi.stubGlobal("fetch", () => new Promise<Response>((done) => (refuse = () => done(new Response(JSON.stringify({ detail: "The pull request has conflicts." }), { status: 409 })))));
+  render(
+    <MantineProvider theme={theme}>
+      <TaskActions task={READY} merged={false} />
+    </MantineProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Merge" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  const merge = dialog.getByRole("button", { name: "Merge" });
+  fireEvent.click(merge);
+  expect(merge.getAttribute("data-loading")).toBe("true");
+  refuse();
+  const failed = await dialog.findByTestId("confirm-failed");
+  expect(failed.textContent).toContain("The pull request has conflicts.");
+  expect(failed.textContent).toContain("Nothing changed.");
 });

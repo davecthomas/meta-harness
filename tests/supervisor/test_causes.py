@@ -14,6 +14,11 @@ RECORDED = {
         "run_error",
         "WorkerShutdown: Worker is shutting down and this activity did not complete in time",
     ),
+    "TimeoutError": (
+        "run_system_down",
+        "run 1 on harness:pi/claude:opus stopped on Muxxy's side, and Muxxy took it up again 5 times: run_harness "
+        "failed (TimeoutError): activity Heartbeat timeout",
+    ),
     "SandboxUnavailable": ("run_system_down", "SandboxUnavailable: the sandbox did not start"),
     "HarnessUnavailable": ("run_system_down", "HarnessUnavailable: the harness server did not answer"),
     "ServiceLost": ("run_system_down", "ServiceLost: the run's database stopped under it"),
@@ -23,6 +28,11 @@ RECORDED = {
     "BudgetUnavailable": ("run_error", "BudgetUnavailable: the budget could not be read"),
     "NoModelKey": ("run_no_model_key", "NoModelKey: the goal's owner has set no model key"),
     "HarnessConfigError": ("run_config_error", "HarnessConfigError: the profile names no model"),
+    "ImageMissing": (
+        "run_config_error",
+        "ImageMissing: the image harness-pi:old is not on this machine. Build it, or name an image it has in the "
+        "harness profile",
+    ),
     "max_turns": (
         "run_ended_for_good",
         "run 1 on harness:pi/claude:opus ended for good: ended ERROR (max_turns): None",
@@ -130,12 +140,12 @@ def test_a_record_with_no_cause_the_table_knows_is_read_by_its_words():
 
 
 def test_every_error_type_and_end_reason_a_workflow_tells_apart_is_a_cause():
-    """What the workflow itself names: the error types it gives a kind or the next candidate, the end reasons it
-    gives the next candidate, and its worker's restart. A code host's error is left to its words, which say
-    whether the host refused or was down."""
+    """What the workflow records as a cause: the error types it gives a kind, and every error type and end reason
+    failures.of_run tells apart, Muxxy's own and the provider's. A code host's error is left to its words, which
+    say whether the host refused or was down."""
     by_words = {"CodeHostError"}
-    named = {*workflows.ERROR_KINDS, *workflows.NEXT_CANDIDATE_ERROR_TYPES, workflows.WORKER_SHUTDOWN}
-    named |= set(workflows.NEXT_CANDIDATE_END_REASONS)
+    named = {*workflows.ERROR_KINDS, *failures.MUXXY_ERROR_TYPES, *failures.NEW_SANDBOX_ERROR_TYPES}
+    named |= {*failures.MUXXY_END_REASONS, *failures.PROVIDER_END_REASONS, workflows.WORKER_SHUTDOWN}
     assert named - set(failures.CAUSES) == by_words
 
 
