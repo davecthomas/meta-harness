@@ -154,7 +154,7 @@ def test_an_admins_file_issue_files_as_muxxys_own_work(monkeypatch):
 
     async def file(signature, tracker, events, by, **how):
         asked.append(owners.asking())
-        return {"ref": "jira:VL-9", "url": "", "linked": False, "model": "", "usd_cost": "0"}
+        return {"ref": "jira:MUX-9", "url": "", "linked": False, "model": "", "usd_cost": "0"}
 
     monkeypatch.setattr(filing, "file", file)
     for client in _serve(Trackers([FakeGitHub()])):

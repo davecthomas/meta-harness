@@ -17,9 +17,9 @@ from .test_jira import SITE, Jira, issue
 pytestmark = pytest.mark.usefixtures("unchecked_text")
 
 ANA, BOB = "ana@example.com", "bob@example.com"
-# OPS is Bob's, AN is Ana's (named as text, the form's field), and VL names nobody: Muxxy's own.
-PROJECTS = {"OPS": {"people": [BOB], "pickup_status": "Ready"}, "AN": {"people": f"{ANA}, cy@example.com"}, "VL": {}}
-SEEN = {"values": [{"key": key, "name": key.title()} for key in ("AN", "OPS", "VL", "ZZ")], "isLast": True}
+# OPS is Bob's, AN is Ana's (named as text, the form's field), and MUX names nobody: Muxxy's own.
+PROJECTS = {"OPS": {"people": [BOB], "pickup_status": "Ready"}, "AN": {"people": f"{ANA}, cy@example.com"}, "MUX": {}}
+SEEN = {"values": [{"key": key, "name": key.title()} for key in ("AN", "OPS", "MUX", "ZZ")], "isLast": True}
 
 
 def answering() -> Jira:
@@ -30,8 +30,8 @@ def answering() -> Jira:
             ("GET", "/rest/api/2/issue/AN-1"): issue("AN-1"),
             ("POST", "/rest/api/2/search/jql"): {"issues": [issue("OPS-1")], "isLast": True},
             ("GET", "/rest/api/2/project/search"): SEEN,
-            ("POST", "/rest/api/2/issue"): {"key": "VL-9"},
-            ("GET", "/rest/api/2/issue/VL-9"): issue("VL-9"),
+            ("POST", "/rest/api/2/issue"): {"key": "MUX-9"},
+            ("GET", "/rest/api/2/issue/MUX-9"): issue("MUX-9"),
         }
     )
 
@@ -134,24 +134,24 @@ async def test_muxxys_own_work_files_in_a_project_that_names_nobody(monkeypatch)
     which name no person: they keep the access they had."""
     from meta_harness.trackers import registry
 
-    configured = {"site": SITE, "default_project": "VL", "projects": PROJECTS}
+    configured = {"site": SITE, "default_project": "MUX", "projects": PROJECTS}
     monkeypatch.setattr(registry, "document", lambda: {"default": "jira", "trackers": {"jira": configured}})
     jira = answering()
     trackers = Trackers([adapter(jira)], default=registry.default)
 
     with Work.for_deployment("security alerts").run():
         made = await trackers.for_repo("o/r").create_issue("o/r", "Bump a package", "An alert.", [])
-    assert made.ref == "jira:VL-9"
+    assert made.ref == "jira:MUX-9"
     # A signed-in admin's button does Muxxy's own filing as the deployment's work, and reaches it the same way.
     with Work.from_request(ANA, "admin").run():
-        with pytest.raises(NotYours, match="VL"):
+        with pytest.raises(NotYours, match="MUX"):
             await trackers.for_repo("o/r").create_issue("o/r", "Bump a package", "An alert.", [])
         with Work.for_deployment("System health").run():
-            assert (await trackers.for_repo("o/r").read("jira:VL-9")).ref == "jira:VL-9"
+            assert (await trackers.for_repo("o/r").read("jira:MUX-9")).ref == "jira:MUX-9"
     # A sysadmin goal is the system's own work too.
     sysadmins = trackers.for_goal({"id": "g-1", "tracker": "jira", "repos": ["o/r"], "owner": owners.SYSTEM,
-                                   "tracker_settings": {"project": "VL"}})  # fmt: skip
-    assert (await sysadmins.read("jira:VL-9")).ref == "jira:VL-9"
+                                   "tracker_settings": {"project": "MUX"}})  # fmt: skip
+    assert (await sysadmins.read("jira:MUX-9")).ref == "jira:MUX-9"
 
 
 async def test_a_goals_tracker_acts_for_its_owner_whoever_runs_the_sweep():
