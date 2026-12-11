@@ -1877,7 +1877,9 @@ after the old one ends (`run_service/start.py`).
 
 - **Worker restart:** `run_harness` reconnects to the same run after its last event, and never starts pi twice. After
   a planned worker shutdown, the workflow takes the run up again, as for any failure on Muxxy's side ([Running a
-  candidate](#running-a-candidate)).
+  candidate](#running-a-candidate)). The `worker-restart` step of the end-to-end check restarts the worker as a
+  deploy does while three tasks run. It passes when each run re-attaches to its own sandbox and finishes with one run
+  and no heartbeat timeout.
 - **Worker restart in the review loop:** a worker shutdown under any of the loop's other steps, such as its wait for
   checks, ends neither the review nor a try of the task's. The loop waits for the new worker and goes on where the pull
   request stands, up to five times, behind the `review-loop-worker-restart` patch. Its rounds count from the task's
