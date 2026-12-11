@@ -3,7 +3,6 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { changeOf, changesUrl, reopenAfter, SETTLE_MS, useChanges } from "./changes";
 import { read, retries, type Read } from "./client";
 import { DOWN_MS, forget, LATE_AFTER_MS, useData, useLate } from "./data";
-import { GOAL_CHANGED, useWorkChanged } from "./features/goals/goalSync";
 
 class FakeStream {
   static opened: FakeStream[] = [];
@@ -55,9 +54,8 @@ function Shows({ of }: { of: Read<any> }) {
   useData(of);
   return null;
 }
-function Frame({ on = true, heard = () => undefined }: { on?: boolean; heard?: () => void }) {
+function Frame({ on = true }: { on?: boolean }) {
   useChanges(on);
-  useWorkChanged(heard);
   return <p data-testid="late">{useLate() ? "late" : "on time"}</p>;
 }
 async function opened(): Promise<FakeStream> {
@@ -86,10 +84,7 @@ test("a line says the kinds it changes and the task and goal it names", () => {
 });
 
 test("events that arrive together are told together: each read they touch is read once", async () => {
-  const heard: string[] = [];
-  const goal = (event: Event) => heard.push(`goal ${(event as CustomEvent<string>).detail}`);
-  window.addEventListener(GOAL_CHANGED, goal);
-  render(<><Frame heard={() => heard.push("work")} /><Shows of={SETTINGS} /><Shows of={spend("g-1")} /><Shows of={spend("g-2")} /></>);
+  render(<><Frame /><Shows of={SETTINGS} /><Shows of={spend("g-1")} /><Shows of={spend("g-2")} /></>);
   const stream = await opened();
   const before = asked.length;
   act(() => {
@@ -101,20 +96,15 @@ test("events that arrive together are told together: each read they touch is rea
   await act(() => vi.advanceTimersByTimeAsync(SETTLE_MS + 10));
   // The goal's spend once; another goal's spend and the settings not at all.
   expect(asked.slice(before)).toEqual(["/goals/g-1/spend"]);
-  // The parts not yet moved to the store hear it as before: the goal once, and the work once.
-  expect(heard).toEqual(["goal g-1", "work"]);
-  window.removeEventListener(GOAL_CHANGED, goal);
 });
 
-test("a change that is not the work's reads what it touches and sends no signal from before the store", async () => {
-  const heard: string[] = [];
-  render(<><Frame heard={() => heard.push("work")} /><Shows of={SETTINGS} /><Shows of={spend("g-1")} /></>);
+test("a change of another kind reads what it touches and nothing of the work", async () => {
+  render(<><Frame /><Shows of={SETTINGS} /><Shows of={spend("g-1")} /></>);
   const stream = await opened();
   const before = asked.length;
   act(() => stream.send({ event_type: "config_changed", task_id: null, goal_id: null, changes: ["config"] }));
   await act(() => vi.advanceTimersByTimeAsync(SETTLE_MS + 10));
   expect(asked.slice(before)).toEqual(["/settings"]);
-  expect(heard).toEqual([]);
 });
 
 test("a stream that drops is opened again, and everything shown is read once when it opens", async () => {
@@ -151,16 +141,13 @@ test("a stream that keeps failing is opened again less and less often", () => {
   expect([1, 2, 3, 20].map(reopenAfter)).toEqual([0, 2000, 4000, 30_000]);
 });
 
-test("a goal's page hears every change of its goal, its spend included", async () => {
-  const heard: string[] = [];
-  const hear = (event: Event) => heard.push((event as CustomEvent<string>).detail);
-  window.addEventListener(GOAL_CHANGED, hear);
-  render(<Frame />);
+test("a change to a goal's spend alone reads that goal's spend again, and no other goal's", async () => {
+  render(<><Frame /><Shows of={spend("g-1")} /><Shows of={spend("g-2")} /></>);
   const stream = await opened();
+  const before = asked.length;
   act(() => stream.send({ event_type: "writing_checked", task_id: null, goal_id: "g-1", changes: ["spend"] }));
   await act(() => vi.advanceTimersByTimeAsync(SETTLE_MS + 10));
-  window.removeEventListener(GOAL_CHANGED, hear);
-  expect(heard).toEqual(["g-1"]);
+  expect(asked.slice(before)).toEqual(["/goals/g-1/spend"]);
 });
 
 test("an event service that does not say what changed leaves the console reading on its pace, and saying so", async () => {

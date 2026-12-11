@@ -221,17 +221,16 @@ from colliding:
   shows it with `useData(api.member())` (`console/src/data.ts`): every part showing a path shares one copy and
   one read, and a failed read keeps what was shown and gives the reason. The console's one stream of changes
   (`console/src/changes.ts`) tells the store what each event changes, and the store reads again only what that
-  touches. A row that arrives shows in every list that holds it. A page whose read is bound up with what the person is doing on it keeps its
-  own copy and repeats the read with `useReread`, and a line that counts time uses `useNow`
-  (`console/src/clock.ts`). No page calls `setInterval`, and the lists in `console/src/data.test.tsx` of files that
-  run a read outside the store (`notMoved`), hear an old signal or keep a pace of their own only shrink.
+  touches. A row that arrives shows in every list that holds it. A line that counts time uses `useNow`
+  (`console/src/clock.ts`). No page calls `setInterval`, runs a described read outside the store, reads again when the
+  tab comes back into view, or tells other pages of a change with an event on `window`:
+  `console/src/data.test.tsx` fails a file that does.
 - A send is described once, in its feature's `api.ts`, with `send(path, init, about)` (`console/src/client.ts`):
   `about` says whether the answer is a task's or a goal's row, which row it deleted, and what else it changes.
   Only `useAction` (`console/src/action.ts`) runs one, through `ActionButton`, `ConfirmButton`, `ActionMenu` or
   `InlineField`: the control is busy from the press until the page shows the result, the answer's row shows at
   once in every list, and a failure shows beside the control with what to do next. No page keeps a busy flag of
-  its own, and the list in `console/src/data.test.tsx` of files that still send by themselves (`notMovedSend`)
-  only shrinks.
+  its own, and `console/src/data.test.tsx` fails a file that runs a described send outside `useAction`.
 - What needs the operator is decided in one place, `src/meta_harness/planner/needs.py`
   (through `planner/actions.py`), and served as `GET /v1/needs`. Every page that
   lists it, counts it or offers a button for it reads that list through

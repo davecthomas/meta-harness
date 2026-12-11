@@ -462,24 +462,6 @@ export function useDataEach<T>(described: readonly Read<T>[]): Data<T>[] {
   return useSyncExternalStore(watch, snapshot) as Data<T>[];
 }
 
-// Runs `reread` every `every` milliseconds while `going`, and when the tab comes back into view: for a page
-// whose read is bound up with what the person is doing on it (a page of a list, an approval under way), which
-// keeps its own copy. A tab out of view is left alone unless `always`. Everything else reads with useData.
-export function useReread(reread: () => void, every: number, going = true, always = false): void {
-  const latest = useRef(reread);
-  latest.current = reread;
-  useEffect(() => {
-    if (!going || every <= 0) return;
-    const again = () => void ((document.hidden && !always) || latest.current());
-    const timer = setInterval(again, every);
-    document.addEventListener("visibilitychange", again);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", again);
-    };
-  }, [going, every, always]);
-}
-
 // Reads everything on screen again, or notes that for a tab out of view.
 function readShown(): void {
   if (hidden()) noted = "all";

@@ -1,11 +1,14 @@
 import { afterEach, expect, test, vi } from "vitest";
 import type { Goal, Task } from "../../api";
-import { forgetNeeds, needsYouItems, needsYouNote, reloadNeeds, useNeedsYou, type ServerNeed } from "./needsYou";
+import { retries } from "../../client";
+import { changed } from "../../data";
+import { forgetNeeds, needsYouItems, needsYouNote, useNeedsYou, type ServerNeed } from "./needsYou";
 import { forgetRepoHealth } from "../repos/health";
 
 afterEach(() => {
   vi.unstubAllGlobals();
   forgetNeeds();
+  retries.baseMs = 400;
 });
 
 function need(more: Partial<ServerNeed>): ServerNeed {
@@ -53,15 +56,33 @@ test("the count's note says what it is made of", () => {
 test("every page shares one read of the list, and a read that fails keeps the list it had", async () => {
   const asked: string[] = [];
   let fail = false;
+  retries.baseMs = 0;
   vi.stubGlobal("fetch", (url: string) => {
     asked.push(url);
     const body = url.startsWith("/v1/needs") ? { needs: [need({ key: "approve_plan:g-1", action: "approve_plan", asks: "Approve the plan", goal_id: "g-1", goal: "Add exports" })], count: 1 } : { tasks: [], goals: [], total: 0 };
     return Promise.resolve(new Response(JSON.stringify(fail && url.startsWith("/v1/needs") ? { detail: "the planner is restarting" } : body), { status: fail && url.startsWith("/v1/needs") ? 503 : 200, headers: { "Content-Type": "application/json" } }));
   });
 
-  // Two pages asking at once make one read.
-  await Promise.all([reloadNeeds(), reloadNeeds()]);
+  const seen: { page: string; items: string[] | null; error: string | null }[] = [];
+  const Probe = ({ page }: { page: string }) => {
+    const { items, error } = useNeedsYou();
+    seen.push({ page, items: items && items.map((i) => i.title), error });
+    return null;
+  };
+  const { act, render, waitFor } = await import("@testing-library/react");
+  const { createElement, Fragment } = await import("react");
+  render(createElement(Fragment, null, createElement(Probe, { page: "a" }), createElement(Probe, { page: "b" })));
+  const last = (page: string) => seen.filter((s) => s.page === page).at(-1);
+  await waitFor(() => expect([last("a")?.items, last("b")?.items]).toEqual([["Add exports"], ["Add exports"]]));
+  // Two pages showing the list make one read.
   expect(asked.filter((u) => u.startsWith("/v1/needs"))).toHaveLength(1);
+
+  // A change to the needs reads the list again, for both pages. This read fails: both keep the list and say why.
+  fail = true;
+  await act(() => changed({ kinds: ["needs"] }));
+  expect(asked.filter((u) => u.startsWith("/v1/needs")).length).toBeGreaterThan(1);
+  await waitFor(() => expect(last("a")?.error).toBe("the planner is restarting"));
+  expect([last("a")?.items, last("b")?.items, last("b")?.error]).toEqual([["Add exports"], ["Add exports"], "the planner is restarting"]);
 });
 
 test("a need is marked as waiting on an outside system only by the planner's own field", () => {

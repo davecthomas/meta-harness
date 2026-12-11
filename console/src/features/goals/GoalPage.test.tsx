@@ -12,7 +12,6 @@ import { fakeTime, pass } from "../../testClock";
 import { setTrackers } from "../trackers/refs";
 import type { Trackers } from "../trackers/api";
 import { forgetNeeds, needsYouItems, type ServerNeed } from "../overview/needsYou";
-import { goalChanged } from "./goalSync";
 import { NeedButton } from "./needActions";
 
 function respond(body: unknown, status = 200) {
@@ -888,9 +887,9 @@ test("a tab's mark goes away once a live update says the need is settled", async
   renderNeeds("/goals/g-1", needs);
   expect(await screen.findByRole("tab", { name: "Work 1 needs you" })).toBeTruthy();
 
-  // The task was retried elsewhere: the goal's stream says the goal changed, and the page reads the list again.
+  // The task was retried elsewhere: the stream tells the store the goal's needs changed, and it reads the list again.
   needs.now = [];
-  act(() => goalChanged("g-1"));
+  await act(() => changed({ kinds: ["needs"], goal: "g-1" }));
   await waitFor(() => expect(screen.queryAllByTestId("tab-need-mark")).toHaveLength(0));
   expect(screen.getByRole("tab", { name: "Work" })).toBeTruthy();
 });

@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
-import { forgetNeeds, reloadNeeds } from "../features/overview/needsYou";
+import { forgetNeeds } from "../features/overview/needsYou";
 import { changed } from "../data";
 import { Inbox } from "./Inbox";
 import { theme } from "../theme";
@@ -142,12 +142,12 @@ test("an item whose read mark failed is listed again, and is not told of twice",
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Needs you, 0 items" }));
   informs = [filed];
-  await reloadNeeds();
+  await act(() => changed({ kinds: ["needs"] }));
   await waitFor(() => expect(shown).toEqual(["could not write the update"]));
   fireEvent.click(await screen.findByRole("link", { name: "could not write the update" }));
   // The write failed: the item is back after the next read, and no second notification is shown.
   await screen.findByRole("link", { name: "could not write the update" });
-  await reloadNeeds();
+  await act(() => changed({ kinds: ["needs"] }));
   expect(shown).toEqual(["could not write the update"]);
 });
 
@@ -183,7 +183,7 @@ test("a new item that informs shows a browser notification, as a new need does",
   await screen.findByRole("button", { name: "Needs you, 0 items" });
   await waitFor(() => expect(shown).toEqual([]));
   informs = [filed];
-  await reloadNeeds();
+  await act(() => changed({ kinds: ["needs"] }));
   await waitFor(() => expect(shown).toEqual(["could not write the update"]));
   // Still nothing counted.
   expect(screen.getByRole("button", { name: "Needs you, 0 items" })).toBeTruthy();
@@ -295,7 +295,7 @@ test("a click on a Needs you notification opens the item's link", async () => {
   );
   await screen.findByRole("button", { name: "Needs you, 0 items" });
   needs = [live];
-  await reloadNeeds();
+  await act(() => changed({ kinds: ["needs"] }));
   await waitFor(() => expect(Shown.all.length).toBe(1));
   vi.spyOn(window, "focus").mockImplementation(() => {});
   Shown.all[0].onclick!();
