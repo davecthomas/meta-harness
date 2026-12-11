@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Task } from "../../api";
 import { theme } from "../../theme";
+import { changed } from "../../data";
 import { WorkflowApproval } from "./WorkflowApproval";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -24,21 +25,19 @@ function served(change: () => Promise<Response>, approve: () => Promise<Response
 }
 // The task as the Task API serves it: its moves offer the approval while it waits on one (moves.served).
 const asServed = (task: Task): Task => ({ ...task, standing: { owner: "operator", situation: "workflow_change", moves: task.waiting_on === "workflow_change" ? ["approve_workflow_change", "cancel"] : ["cancel"], recommended: null } as Task["standing"] });
-const page = (task: Task, onChanged: (task: Task) => void = () => undefined) => <MantineProvider theme={theme}><WorkflowApproval task={asServed(task)} onChanged={onChanged} /></MantineProvider>;
+const page = (task: Task) => <MantineProvider theme={theme}><WorkflowApproval task={asServed(task)} /></MantineProvider>;
 const shows = (digest: string, diff: string) => () => json({ digest, files: [".github/workflows/ci.yml"], diff });
 
 test("the whole change is shown, and approving it names exactly that change", async () => {
   const posted = served(shows(D1, "-retry 3\n+retry-all-errors"));
-  const changed = vi.fn();
-  render(page(TASK, changed));
+  render(page(TASK));
   expect(screen.queryByRole("button", { name: "Approve and push" })).toBeNull();
 
   expect((await screen.findByTestId("workflow-diff")).textContent).toBe("-retry 3\n+retry-all-errors");
   fireEvent.click(screen.getByRole("button", { name: "Approve and push" }));
 
-  await waitFor(() => expect(changed).toHaveBeenCalled());
-  expect(posted).toEqual([{ url: "/v1/tasks/t-1/workflow-change/approve", body: { digest: D1 } }]);
   expect((await screen.findByTestId("workflow-approved")).textContent).toContain("Muxxy is pushing it");
+  expect(posted).toEqual([{ url: "/v1/tasks/t-1/workflow-change/approve", body: { digest: D1 } }]);
 });
 
 test("a change that cannot be read cannot be approved, and can be read again", async () => {
@@ -80,11 +79,41 @@ test("a second change after an approval is asked about, and a task that does not
   fireEvent.click(screen.getByRole("button", { name: "Approve and push" }));
   await screen.findByTestId("workflow-approved");
 
+  // A fix run changed the file again: the task's change reads the change again.
   digest = D2;
-  rerender(page({ ...TASK, updated_at: "2" }));
+  await act(() => changed({ kinds: ["task"], task: "t-1" }));
   expect(await screen.findByText("+second")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Approve and push" })).toBeTruthy();
 
   rerender(page({ ...TASK, waiting_on: null }));
   expect(screen.queryByTestId("workflow-approval")).toBeNull();
+});
+
+test("Approve and push is busy from the press, and a refusal shows beside it", async () => {
+  let refuse!: () => void;
+  served(shows(D1, "+on: push"), () => new Promise<Response>((done) => (refuse = () => done(new Response(JSON.stringify({ detail: "The task does not wait on a workflow change." }), { status: 409 })))));
+  render(page(TASK));
+  await screen.findByTestId("workflow-diff");
+  const approve = screen.getByRole("button", { name: "Approve and push" });
+  fireEvent.click(approve);
+  expect(approve.getAttribute("aria-busy")).toBe("true");
+  expect(approve.textContent).toBe("Approving…");
+  refuse();
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain("The task does not wait on a workflow change. Nothing changed.");
+  expect(approve.parentElement?.contains(failed)).toBe(true);
+});
+
+test("Cancel task is busy from the press, and a refusal shows in its dialog", async () => {
+  let refuse!: () => void;
+  served(shows(D1, "+on: push"), () => new Promise<Response>((done) => (refuse = () => done(new Response(JSON.stringify({ detail: "The task has ended." }), { status: 409 })))));
+  render(page(TASK));
+  await screen.findByTestId("workflow-diff");
+  fireEvent.click(screen.getByRole("button", { name: "Cancel task" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  const confirm = dialog.getByRole("button", { name: "Cancel task" });
+  fireEvent.click(confirm);
+  expect(confirm.getAttribute("data-loading")).toBe("true");
+  refuse();
+  expect((await dialog.findByTestId("confirm-failed")).textContent).toContain("The task has ended.");
 });
