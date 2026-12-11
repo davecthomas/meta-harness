@@ -136,7 +136,7 @@ def ranked(situation: str, facts: "Facts") -> tuple[str, ...]:
         return ("open_pull_request",)
     if situation == "goal_not_active" or (situation == "failed" and facts.failure == "transient"):
         return ("open_goal",)
-    if situation in ("failed_long_ago", "failed_retries_used", "failed_restarts_used"):
+    if situation in ("failed_long_ago", "failed_retries_used", "failed_retry_off", "failed_restarts_used"):
         # The system let the task down and is back: a new run can pass now.
         return ("retry", "cancel")
     if situation == "waits_for_work_stale":
@@ -168,8 +168,10 @@ def taken_at_yolo(situation: str, facts: "Facts") -> str | None:
     """The first move offered for this stop that Muxxy may take itself at YOLO: a retry, a run again or a resolve
     and merge. It is named only while the move has tries left and its spend fits the goal's budget, and never while
     the task's cause holds: a new run would stop the same way. Each of these moves is one of the task's drives, which
-    the Task API caps, so a stronger model's fix rounds need drives left as well as their own tries."""
-    if not facts.fits_budget or holds(facts):
+    the Task API caps, so a stronger model's fix rounds need drives left as well as their own tries. A failed task's
+    move runs it again through the retry remedy (rules._first_move), so none is taken while the task policy turns
+    that remedy off."""
+    if not facts.fits_budget or holds(facts) or (facts.status == "failed" and not facts.retry_left):
         return None
     tries = {
         "retry_stronger": facts.fix_again_left and facts.drives_left,

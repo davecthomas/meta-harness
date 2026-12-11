@@ -424,9 +424,8 @@ class Supervisor:
         # send-backs stop, and the task's next step is a person's or it is set aside.
         past_turns = (stopped or status == "ready") and await asyncio.to_thread(over_turns, self.events, task)
         # Its run needs a change that is not on the default branch yet (rules._waits_for_work). Its rerun is the retry
-        # remedy's: with that remedy off, a moved base is not read, so the wait goes stale and asks a person.
+        # remedy's, so with that remedy off (retry_left) a person is asked at once.
         unmerged = status == "failed" and failures.of(task).unmerged
-        rerun = unmerged and Retry().enabled(routing.task_policy())
         if missing.get("actions_down") and not waits_on:
             waits_on = "github_actions"
         # What stopped it, as its card says it: a stop said.py has no sentence for is said in the card's words.
@@ -459,7 +458,7 @@ class Supervisor:
                 failure=failure,
                 outside=waits_on,
                 unmerged=unmerged,
-                base_moved=rerun and await self._base_moved(task),
+                base_moved=unmerged and await self._base_moved(task),
                 change=str((task.get("reason_facts") or {}).get("change") or "") if unmerged else "",
                 needs_down=needs,
                 after_outside=after_outside,
@@ -585,7 +584,8 @@ class Supervisor:
         """Whether each remedy for a failed or unresolved task still has tries left: the task policy's tries,
         less those the ledger counts. A task whose last route was already the complex tier has no stronger
         model to try, and one past its size's turns (past_turns) gets neither a stronger model nor more fix
-        rounds: only a split is left to it, as too_large decides."""
+        rounds: only a split is left to it, as too_large decides. The retry remedy's tries are the task's drives,
+        which the Task API counts, so the policy only turns it on or off (retry_left)."""
         policy = routing.task_policy()
         stronger = last_tier(self.events, task["id"]) != "complex" and ledger.tries(
             task["id"], "retry_stronger"
@@ -596,7 +596,12 @@ class Supervisor:
         stronger = stronger and not past_turns
         # A failed task too large for one run is the planner's to split, within its tries (too_large).
         split = too_large.too_large(task, self.events)
-        return {"stronger_left": stronger, "fix_again_left": again, "split_left": split}
+        return {
+            "stronger_left": stronger,
+            "fix_again_left": again,
+            "split_left": split,
+            "retry_left": Retry().enabled(policy),
+        }
 
     async def _pull(self, task: dict) -> tuple[str, Any]:
         """The task's pull request's state on the code host, read at most once every PULL_SECONDS."""
