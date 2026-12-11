@@ -43,6 +43,32 @@ def test_unknown_error_type_is_final() -> None:
     assert failures.of_run("CodeHostError", "", "clone failed").step == "final"
 
 
+@pytest.mark.parametrize("error_type", ["ServiceLost", "ImageMissing"])
+def test_a_run_the_same_sandbox_cannot_carry_starts_on_the_next_candidate_with_its_own(error_type: str) -> None:
+    got = failures.of_run(error_type, "", "its database stopped, or its image is not here")
+    assert (got.whose, got.step) == ("muxxy", "next_candidate")
+
+
+@pytest.mark.parametrize(
+    ("error_type", "end_reason", "step"),
+    [
+        ("TimeoutError", "", "next_candidate"),
+        ("HarnessUnavailable", "", "next_candidate"),
+        ("ServiceLost", "", "next_candidate"),
+        ("ImageMissing", "", "next_candidate"),
+        ("WorkerShutdown", "", "final"),
+        ("CodeHostError", "", "final"),
+        ("", "harness_error", "next_candidate"),
+        ("", "model_error", "next_candidate"),
+        ("", "max_turns", "final"),
+        ("", "", "final"),
+    ],
+)
+def test_the_earlier_step_is_the_one_the_workflow_took_before_it_asked(error_type: str, end_reason: str, step: str):
+    """A workflow from before patch run-failure-owner replays as it ran, so it must take the step it took then."""
+    assert failures.earlier_step(error_type, end_reason) == step
+
+
 def test_module_imports_only_the_standard_library() -> None:
     tree = ast.parse(Path(failures.__file__).read_text())
     names = {
