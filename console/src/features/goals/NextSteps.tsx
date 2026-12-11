@@ -1,64 +1,24 @@
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { Alert, Anchor, Badge, Button, Collapse, Group, Loader, Paper, Stack, Text } from "@mantine/core";
 import { IconArrowRight, IconBulb, IconPlus } from "@tabler/icons-react";
 import { Link, useNavigate } from "react-router-dom";
-import { call } from "../../client";
+import { api } from "../../api";
+import { ActionButton } from "../../components/ActionButton";
 import { VoiceMark } from "../../components/Voice";
 import { Said } from "../../components/Said";
-import { errorText } from "../../components/ReadFailed";
-import { reloadNeeds } from "../overview/needsYou";
+import { useData } from "../../data";
 import { AUTONOMY, approvesItself, type Autonomy } from "./autonomy";
+import type { NextStep } from "./api";
 
-// A goal's next steps as the planner serves them (planner/next_steps.py): what it would do next if it carried
-// the work on, each with the statement of a new goal, and the goal started from it when one was.
-export interface NextStep {
-  id: string;
-  title: string;
-  why: string;
-  statement: string;
-  goal: { id: string; title: string; status: string } | null;
-}
-
-export interface NextStepsRead {
-  steps: NextStep[];
-  written_at: string | null;
-  started: { id: string; title: string; status: string }[];
-  // The goal this one was started from, when it came from a next step.
-  continues: { id: string; title: string } | null;
-  // The budget a goal started here is given.
-  budget_usd: string;
-  enabled: boolean;
-  stale: boolean;
-  why: string;
-  writing: boolean;
-}
+export type { NextStep, NextStepsRead } from "./api";
 
 // New goal at its description, filled in from the goal it follows on from (NewGoal reads `follow`).
 export function followOnAddress(goalId: string): string {
   return `/goals/new?step=3&from=describe&follow=${encodeURIComponent(goalId)}`;
 }
 
-// How often the page asks again while the steps are being written.
-const AGAIN_MS = 3000;
-
 function Step({ step, goalId, onStarted }: { step: NextStep; goalId: string; onStarted: (goalId: string) => void }) {
   const [shown, setShown] = useState(false);
-  const [starting, setStarting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function start() {
-    setStarting(true);
-    setError(null);
-    try {
-      const made = await call<{ goal_id: string }>(`/v1/goals/${goalId}/next-steps/${step.id}/goal`, { method: "POST" });
-      // The new goal's plan waits for approval: every page counting what needs the operator shows it now.
-      void reloadNeeds();
-      onStarted(made.goal_id);
-    } catch (err) {
-      setError(errorText(err));
-      setStarting(false);
-    }
-  }
 
   return (
     <Paper withBorder p="sm" radius="md" data-testid="next-step">
@@ -79,12 +39,18 @@ function Step({ step, goalId, onStarted }: { step: NextStep; goalId: string; onS
             <Anchor component={Link} to={`/goals/${step.goal.id}`} size="sm">Open the goal started from this</Anchor>
           </Group>
         ) : (
-          <Button size="sm" color="teal" loading={starting} rightSection={<IconArrowRight size={16} />} onClick={() => void start()}>
+          // Busy until every page counting what needs the operator shows the new goal's plan, then on to the goal.
+          <ActionButton
+            size="sm"
+            color="teal"
+            doing="Starting…"
+            rightSection={<IconArrowRight size={16} />}
+            run={async (run) => onStarted((await run(api.startNextStep(goalId, step.id))).goal_id)}
+          >
             Start a goal from this
-          </Button>
+          </ActionButton>
         )}
       </Group>
-      {error && <Alert color="red" variant="light" mt="xs" p="xs" role="alert">{error}</Alert>}
     </Paper>
   );
 }
@@ -92,45 +58,18 @@ function Step({ step, goalId, onStarted }: { step: NextStep; goalId: string; onS
 // What the planner would do next, at the head of a goal's page under its update. ended: the goal is met or
 // canceled, so its next steps are asked for, and written, as the page opens. A running goal shows what is
 // stored and writes none until the operator asks: its work is not done, and each writing is a model call.
-// watch: changes when the goal does, so the steps are read again.
 // planning: the goal's plan is not approved yet, so there is nothing to carry on from: only where the goal
 // came from is said.
 // autonomy: this goal's level, which a goal started here takes with its other settings.
-export function NextSteps({ goalId, ended, planning = false, watch = "", autonomy = "standard" }: { goalId: string; ended: boolean; planning?: boolean; watch?: string; autonomy?: Autonomy }) {
-  const [read, setRead] = useState<NextStepsRead | null>(null);
+export function NextSteps({ goalId, ended, planning = false, autonomy = "standard" }: { goalId: string; ended: boolean; planning?: boolean; autonomy?: Autonomy }) {
   const [asked, setAsked] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const navigate = useNavigate();
   const writes = ended || asked;
-
-  const look = useCallback(
-    () => call<NextStepsRead>(`/v1/goals/${goalId}/next-steps${writes ? "" : "?write=false"}`),
-    [goalId, writes],
-  );
-
-  useEffect(() => {
-    let current = true;
-    let again: ReturnType<typeof setTimeout> | undefined;
-    const load = () =>
-      look().then(
-        (found) => {
-          if (!current) return;
-          setRead(found);
-          setError(null);
-          if (found.writing) again = setTimeout(load, AGAIN_MS);
-        },
-        (err) => {
-          if (!current) return;
-          // A running goal's page asked for nothing: a read that fails there is not worth a red box.
-          if (writes) setError(errorText(err));
-        },
-      );
-    void load();
-    return () => {
-      current = false;
-      clearTimeout(again);
-    };
-  }, [look, writes, watch]);
+  // Read through the store, again whenever the goal changes, its steps' writing included.
+  const stored = useData(api.nextSteps(goalId, writes));
+  const read = stored.data;
+  // A running goal's page asked for nothing: a read that fails there is not worth a red box.
+  const error = writes ? stored.error : null;
 
   if (!read && !error) return null;
   // An answer that is not the steps (a page over an API that does not serve them) shows nothing.

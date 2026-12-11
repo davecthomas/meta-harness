@@ -14,7 +14,10 @@ One task's own buttons are its standing's moves, which follow its goal's autonom
 
 import re
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from meta_harness.supervisor.failures import Read
 
 Diagnosis = dict[str, Any]
 
@@ -201,31 +204,80 @@ FAILED = ("failed", "review_unresolved")
 WORDLESS = ("config", "cut_off", "no_change", "limit", "model", "infrastructure", "clean_conflict", "no_verdict")
 
 
-def of_reason(reason: str | None, unresolved: bool = False, diagnosis: str = "") -> Diagnosis:
-    """What a recorded failure says. diagnosis: the kind its recorded cause names (failures.CAUSES), which is
-    then the one written. Without one, the first rule the line matches, else the line said as recorded.
+def of_reason(
+    reason: str | None, unresolved: bool = False, kind: str | None = None, facts: dict[str, Any] | None = None
+) -> Diagnosis:
+    """What a recorded failure says. kind and facts: what was recorded beside the line. When they name a cause
+    (failures.CAUSES), the diagnosis that cause names is the one written. Without one, the first rule the line
+    matches. With no rule, the record's own sentence and the move that lifts its cause (`_unmatched`).
     unresolved: the line ended a review loop, not a run."""
     from meta_harness.supervisor import failures
 
     recorded = reason or ""
     detail = _unwrap(recorded)
     words = failures.from_words(recorded)
+    read = failures.read(recorded, kind, facts)
+    diagnosis = read.diagnosis
     found = _Found(words.found, words.missing)
     writers = dict(RULES)
     if diagnosis in writers and (words.diagnosis == diagnosis or diagnosis in WORDLESS):
         return {"kind": diagnosis, "detail": detail, **writers[diagnosis](found, detail)}
     if words.diagnosis in writers:
         return {"kind": words.diagnosis, "detail": detail, **writers[words.diagnosis](found, detail)}
+    return _unmatched(detail, unresolved, read, kind, facts)
+
+
+# What to do about a failure no rule writes when a new run can pass now (failures.RUN).
+RETRY = "Retry the task."
+# What to do when only a person's step lifts the cause and said.py STOPS has no sentence for its diagnosis.
+PERSONS_STEP = "Fix what stopped it, then retry the task."
+
+
+def _unmatched(
+    detail: str, unresolved: bool, read: "Read", kind: str | None, facts: dict[str, Any] | None
+) -> Diagnosis:
+    """A failure no rule writes. Its cause is the sentence said.py has for the record's kind, else the line as
+    recorded. Its fix is the move that lifts the cause (failures.Read.lift), which a failed task's moves offer first
+    (moves.ranked), so the card and the buttons agree. A review loop's fix is the review's own."""
+    from meta_harness import said
+
+    if kind and kind in said.KINDS:
+        cause = said.happened(kind, facts)
+    else:
+        cause = f"Muxxy recorded: {detail}" if detail else "No reason was recorded."
+    if unresolved:
+        fix = "Read the last review on the task's page, then merge, retry or fix it yourself."
+    else:
+        fix = _lifted(read)
+    issue = not unresolved and read.lift == "edit_issue"
     return {
         "kind": f"other:{detail}",
         "summary": "The review loop ended without a clean review" if unresolved else "The task failed",
-        "cause": f"Muxxy recorded: {detail}" if detail else "No reason was recorded.",
-        "fix": "Read the last review on the task's page, then merge, retry or fix it yourself."
-        if unresolved
-        else "Open the task for its runs and their logs. Retry it once the cause is fixed.",
-        "remedies": ["task", "retry"],
+        "cause": cause,
+        "fix": fix,
+        "remedies": ["issue", "task", "retry"] if issue else ["task", "retry"],
         "detail": detail,
     }
+
+
+def _lifted(read: "Read") -> str:
+    """What to do about a failed task, from what lifts its cause (failures.Read.lift): retry it now; retry it once
+    the outside system it waits for answers; take the person's step the move names, then retry; or, for a step no
+    button does, the step said.py STOPS gives for its diagnosis."""
+    from meta_harness import outside, said
+    from meta_harness.supervisor import failures, moves
+
+    if read.lift == failures.WAIT:
+        system = outside.get(read.outside)
+        if system is None:
+            return RETRY
+        called = re.sub(r"^The ", "the ", system.called)
+        return f"Retry the task once {called} answers again."
+    if read.lift == failures.PERSON:
+        return said.STOPS[read.diagnosis][1] if read.diagnosis and read.diagnosis in said.STOPS else PERSONS_STEP
+    if read.lift != failures.RUN and read.lift in moves.MOVES:
+        return f"{moves.MOVES[read.lift]} Then retry the task."
+    return RETRY
 
 
 def named(reason: str | None) -> str | None:
@@ -284,9 +336,9 @@ def diagnose(task: dict, situation: str = "") -> Diagnosis | None:
         }
     if status not in FAILED:
         return None
-    from meta_harness.supervisor import failures
-
-    found = of_reason(reason, unresolved=status == "review_unresolved", diagnosis=failures.of(task).diagnosis)
+    found = of_reason(
+        reason, unresolved=status == "review_unresolved", kind=task.get("reason_kind"), facts=task.get("reason_facts")
+    )
     if situation == "review_clean_conflict":
         return {**found, "kind": "clean_conflict", **CLEAN_CONFLICT}
     return found

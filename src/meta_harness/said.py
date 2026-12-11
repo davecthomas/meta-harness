@@ -925,6 +925,12 @@ def kind_text(kind: str, facts: dict[str, Any] | None, voice: dict[str, Any] | N
     return _tone(text, chosen["tone"])
 
 
+def happened(kind: str, facts: dict[str, Any] | None = None) -> str:
+    """What a kind says happened, with the record's facts named: a failed task's diagnosis names its recorded
+    cause with it (supervisor/explain.py), so the card and the record say the same thing."""
+    return _sentence(_filled(KINDS[kind].what, facts or {}))
+
+
 def say(
     raw: str | None,
     voice: dict[str, Any] | None = None,
