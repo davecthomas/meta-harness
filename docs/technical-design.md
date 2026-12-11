@@ -1713,6 +1713,14 @@ only planned. `actions.for_goal` gives it the need `resume` when a goal it waits
 `budget_exhausted`: "<goal> waits for <other goal>, which is <state>." Its label is "Start now", and the button runs
 the goal's Start, which ends the wait.
 
+An active goal can stand still. It has open issues, and no task of it runs or waits its turn. It asks a person nothing,
+and nothing in it waits on a system or a cause Muxxy watches (a failed task's cause whose lift is `wait`). Muxxy has
+no next step for those issues, which is its own fault. Once the goal has stood still for `STUCK_AFTER` (15 minutes),
+counted from the planner's first sight of it so and from the last change to the goal, its tasks' statuses and its
+issues, `actions.for_goal` gives it the need `stuck_goal`. The need names each stuck issue and keeps their refs under
+`issues`. Its label is "Decide on stuck issues", and its button shows the goal's issues. The planner logs an error
+marked `defect` for each stuck issue, once while its goal stands still, so System health lists it.
+
 Each status change a workflow writes and each Task Manager decision has a kind and its facts beside its reason:
 `reason_kind` and `reason_facts` on the task, and `kind` and `facts` on the decision. The facts are small: a pull
 request's number, an issue's key, a round, check names. `said.py` `KINDS` holds one sentence for each kind: what
@@ -2873,8 +2881,9 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   (`code_hosts.base.app_place`). A line
   with no place a sysadmin can go is no setup problem. It is marked for what it is: `defect` for a shipped file
   that is missing or a credential that reached text about to be posted, `work` for a goal's own setting. The
-  filing of a security alert is one: it is for no goal, so a tracker that asks for a goal's project is Muxxy's
-  own fault (`planner/security_alerts.py`).
+  filing of a security alert is one. It has no goal. It uses the default tracker's default project, the one a new
+  goal starts with (Jira's `default_project`, bound in `Trackers.for_repo`). If the tracker still finds no project,
+  Muxxy is at fault (`planner/security_alerts.py`).
   Version 4 of `service_problem` carries it, the row keeps it in `health_problem.fix_at`, and the card draws one
   button for it, first and recommended (`health/destination.py`). The GitHub App's button opens the App's own
   permissions page, which is under its organization's settings when an organization owns it
