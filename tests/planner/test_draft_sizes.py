@@ -1,12 +1,13 @@
 """A plan's new tasks are sized before the plan is shown, and the planner resizes the ones too large."""
 
 import asyncio
+import threading
 import time
 
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness.planner import draft_sizes, plan_api, planning
+from meta_harness.planner import draft_sizes, plan_api, planning, plans
 from meta_harness.planner.sizing import Sized
 
 from .test_planner import OPERATOR, Events, FakeTasks, _no_title, migrated, registry  # noqa: F401
@@ -252,6 +253,7 @@ def test_while_muxxy_sizes_an_ended_runs_tasks_the_plan_says_how_many_it_has_siz
         return Sized("small", model="m")
 
     monkeypatch.setattr(type(sizer), "__call__", lambda self, issue: held(issue))
+    task_id = next(t["id"] for t in tasks.tasks.values() if t.get("goal_id") == goal["id"])
 
     shown = _ends(client, events, tasks, goal, [draft("store"), draft("api", ("store",))])
     deadline = time.monotonic() + 10
@@ -259,14 +261,81 @@ def test_while_muxxy_sizes_an_ended_runs_tasks_the_plan_says_how_many_it_has_siz
         assert time.monotonic() < deadline, shown["decision"]["says"]
         time.sleep(0.02)
         shown = client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR).json()
-    assert planning.step(goal["id"]) == {"step": "sizing", "sized": 1, "of": 2, "wrote": True}
+    assert planning.step(goal["id"]) == {"step": "sizing", "sized": 1, "of": 2, "wrote": True, "task_id": task_id}
 
     client.portal.call(release.set)
     while not shown["plan"]:
         assert time.monotonic() < deadline
         time.sleep(0.02)
         shown = client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR).json()
-    assert planning.step(goal["id"]) is None, "the step clears once the plan is saved"
+    # Asked of the read that showed the plan: the step held in memory ends a moment after the save, and this
+    # test once failed on main by reading it in that moment.
+    assert shown["planning_task_id"] is None, "the step clears once the plan is saved"
+    assert shown["decision"]["state"] not in ("drafting", "improving"), shown["decision"]
+
+
+def test_no_read_shows_a_saved_plan_beside_a_step_still_under_way(world, monkeypatch):
+    """A read found the plan saved while the step said Muxxy was still rewriting it, and main went red. Saving
+    the plan and ending the step are separate moves. Held at each point between them, a read shows the plan
+    still being written, or the plan saved with nothing under way: never a mix of the two."""
+    client, events, tasks, sizer = world
+    goal = _feature(client)
+    monkeypatch.setattr(plan_api, "PLAN_WAIT_SECONDS", 0.05)
+    written, saved, go_on, end = threading.Event(), threading.Event(), threading.Event(), threading.Event()
+    save, to_thread = plans.save, asyncio.to_thread
+
+    def held_save(*args, **kwargs):
+        # The plan's row is written, and the save goes on.
+        plan = save(*args, **kwargs)
+        written.set()
+        go_on.wait(10)
+        return plan
+
+    async def held_return(fn, /, *args, **kwargs):
+        # The save is done, and the collecting has not yet gone on past it.
+        result = await to_thread(fn, *args, **kwargs)
+        if getattr(fn, "__qualname__", "") == "_collect.<locals>.save":
+            saved.set()
+            await to_thread(end.wait, 10)
+        return result
+
+    monkeypatch.setattr(plans, "save", held_save)
+    monkeypatch.setattr(asyncio, "to_thread", held_return)
+    try:
+        _ends(client, events, tasks, goal, [draft("store")])
+        assert written.wait(10), "the collecting reached the save"
+        during = client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR).json()
+        go_on.set()
+        assert saved.wait(10), "the save ended"
+        assert planning.step(goal["id"])["step"] == "writing", "held after the save, before the step ends"
+        after = client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR).json()
+    finally:
+        go_on.set()
+        end.set()
+
+    assert during["plan"] is None and during["planning_task_id"], "the plan shows once its save is done"
+    assert during["decision"]["says"] == "The plan is written. Muxxy is rewriting it in plain words."
+    assert after["plan"]["version"] == 1 and after["planning_task_id"] is None
+    assert after["decision"]["state"] not in ("drafting", "improving"), after["decision"]
+
+
+def test_a_read_shows_the_step_only_while_the_plan_it_collects_is_unsaved():
+    """A read takes the step, then reads the goal and its plan. The save can land between any two of those."""
+    taken = {"step": "writing", "wrote": True, "task_id": "t-2"}
+    drafting = {"id": "g", "plan_task_id": "t-2"}
+    older = {"version": 1, "task_id": "t-1"}
+    new = {"version": 2, "task_id": "t-2"}
+
+    assert planning.as_read(drafting, older, taken) == (drafting, taken), "before the save"
+    assert planning.as_read(drafting, None, taken) == (drafting, taken), "before the goal's first plan is saved"
+    # The goal was read before the save, and the plan after it: the run is over.
+    assert planning.as_read(drafting, new, taken) == ({**drafting, "plan_task_id": None}, None)
+    assert planning.as_read(drafting, new, None) == ({**drafting, "plan_task_id": None}, None)
+    done = {"id": "g", "plan_task_id": None}
+    assert planning.as_read(done, new, taken) == (done, None), "both read after the save"
+    # The run started next is not the one the step was about.
+    resizing = {"id": "g", "plan_task_id": "t-3"}
+    assert planning.as_read(resizing, new, taken) == (resizing, None)
 
 
 def test_the_planners_work_after_a_run_names_the_planning_task_so_its_page_shows_it(world):
