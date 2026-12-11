@@ -161,10 +161,10 @@ DECISIONS = ("retry_free", "retry", "wait", "ask", "none")
 # What lifts a cause (Cause.lift, Read.lift), which the moves a person is offered (moves.ranked) and the needs list
 # (planner/actions.py) both read. RUN: a new run can pass now, so Retry is the move. WAIT: Muxxy waits for what it
 # watches, the outside system or the unmerged change the cause names, and asks nobody; once that system is back or
-# that change has merged, a new run can pass. PERSON: only
-# a person's step lifts it, and no button does that step, such as fixing a setting or raising a spend limit: the
-# task's page says it. Any other value is the move whose button does a person's step (moves.MOVES), such as
-# editing the issue or adding a model key, after which a new run can pass.
+# that change has merged, a new run can pass. PERSON: only a person's step lifts it, and no button does that step,
+# such as fixing a setting or raising a spend limit: the task's page says it. Any other value is the move whose
+# button does a person's step (moves.MOVES), such as editing the issue or adding a model key, after which a new run
+# can pass.
 RUN = "retry"
 WAIT = "wait"
 PERSON = "person"
