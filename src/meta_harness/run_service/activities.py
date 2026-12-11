@@ -536,6 +536,7 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
         error=data.get("error"),
         review=data.get("review"),
         blocked=data.get("blocked"),
+        needs_work=data.get("needs_work"),
     )
 
 
@@ -1344,7 +1345,8 @@ async def _kept_cost(tag: str, run_id: str) -> tuple[bool, Decimal | None] | Non
 
 def run_body(request: HarnessRequest, grant_key: str, guidance: str = "") -> dict[str, Any]:
     """The POST /run body: the prompt, the harness profile's run limits and bash allowlist, the thinking level,
-    the skills the profile names, and the repository's guidance for the system prompt."""
+    the skills the profile names, the repository's guidance for the system prompt, and whether the run is offered
+    the needs_work tool: only a coding task's run is, since the workflow reads that end only there."""
     profile = request.candidate.profile
     body: dict[str, Any] = {
         "run_id": request.run_id,
@@ -1368,6 +1370,8 @@ def run_body(request: HarnessRequest, grant_key: str, guidance: str = "") -> dic
         body["skills"] = loaded
     if guidance:
         body["guidance"] = guidance
+    if request.needs_work:
+        body["needs_work"] = True
     return body
 
 

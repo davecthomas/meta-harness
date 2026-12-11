@@ -34,6 +34,10 @@ def test_a_cause_no_rule_writes_names_its_sentence_and_its_move(cause: str):
     assert found["cause"] == said.happened(task["reason_kind"], task["reason_facts"])
     if lift == failures.RUN:
         assert found["fix"] == explain.RETRY
+    elif failures.of(task).unmerged:
+        # Muxxy waits for the change the run needs, as the Task Manager's standing says: no step is a person's.
+        assert found["fix"] == said.KINDS["waits_for_work"].next
+        assert "retry" not in found["fix"].lower()
     else:
         # The move that lifts it, as its button says it, then the retry its buttons offer next.
         assert found["fix"] == f"{moves.MOVES[lift]} Then retry the task."
