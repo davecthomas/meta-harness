@@ -1433,10 +1433,11 @@ cleared, and its first sweep builds the issues as they are in the tracker, with 
   nobody, one older than 15 minutes, and one whose plan has a newer version. So **only one planner may run**.
 - Approving again skips issues already recorded. If the tracker refuses an issue, the goal stays in `planning`.
 - Every issue the planner files goes through `filings.once` (`planner/filings.py`): the plan's tasks and epic, a
-  base fix, follow-ups, a security alert and a split's parts. It records the filing's key before it asks the tracker,
+  base fix, follow-ups, security alerts and a split's parts. It records the filing's key before it asks the tracker,
   and the issue's provenance line holds the key's mark (`filing`). A try cut between the tracker's answer and the
   record looks for the mark among the repo's open issues, and files only when none has it. An issue recorded but
-  closed or deleted since is filed again.
+  closed or deleted since is filed again. An issue Muxxy files on its own, with no goal to take it in, moves to its
+  project's pick-up status through `filings.settle`: System health's issues and the security alerts' alike.
 - Approving a plan never replaces reading an outsider's issue.
 
 **YOLO** (`planner/yolo.py`) takes the Plan page's first button (`actions.plan_decision`) as the owner, with the
@@ -1570,7 +1571,8 @@ Sweeps cover `active` and `budget_exhausted` goals every `MH_PLANNER_SWEEP_SECON
 - **`WithOwn` drops progress comments and statuses for GitHub issues, and Muxxy records them as skipped**
   (`trackers/router.py`). A `done` status still reaches GitHub, so epics and issues whose work already existed close.
 - An hourly follow-up covers other goals, except those in `planning`. It starts no work, but **it can end a `ready` or
-  `review_unresolved` task**. A merged pull request closes the task, and one closed unmerged cancels it.
+  `review_unresolved` task**. A merged pull request closes the task, and one closed unmerged cancels it. The database
+  keeps the hour (`passes.when_due`), so a deploy's restart does not run it again.
 
 ### Ending a goal
 
@@ -1914,7 +1916,10 @@ after the old one ends (`run_service/start.py`).
 - **Gateway restart:** the gateway waits for running calls, and the harness retries a call the restart refused. The run
   continues on the same grant, with no failed turn and no new run.
 - **Control-plane service restart:** the event service, task service, planner and scheduler keep their state in Postgres
-  and Temporal, so a restart does not stop a running task. The `service-restart` step of the end-to-end check
+  and Temporal, so a restart does not stop a running task. Work that runs by the clock keeps when it last started in
+  `planner.pass_due` (`passes.due`), so a restart runs none of it before its time. Of two planners side by side in a
+  deploy, only one takes it. The hourly follow-up and the daily read of security alerts work this way. They were
+  timed in the planner's memory, so every deploy ran both again. The `service-restart` step of the end-to-end check
   (`samples/temporal-run-task/e2e.sh`) restarts the gateway and then each of these, in deploy order
   (`deploy/vm/services.sh`), while a task's agent runs. It passes when the task ends ready with one run, no failed
   turn and no task stuck.
@@ -2318,11 +2323,19 @@ closes the task. Closing it without a merge cancels the task.
 - **Provenance:** posts, except titles, and code-host commits record where they came from. Run records use only
   control-plane data (`run_service/provenance.py`, `run_service/run_provenance.py`).
 - **Security alerts:** once a day the planner reads each registered repo's open code scanning and dependency
-  alerts. It files each new high or critical one once, as an issue in the repo's tracker with no goal's label, at
-  most ten per repo in a pass (`planner/security_alerts.py`, `planner.security_alert`). An operator takes one into a
-  goal. Muxxy starts no fix unasked, since a dependency's fix can break a build. The two kinds are read apart: a kind
-  the GitHub App lacks the grant for is logged with the grant to give, and the other kind is still filed. A refused
-  token request that names no missing grant is an outage, reported and read again the next day.
+  alerts. The database keeps the day (`passes.when_due`), so a deploy's restart reads nothing again. It files the
+  new high or critical ones as issues in the repo's tracker, with no goal's label, one issue for what one change
+  fixes (`security_alerts.fixes`). That is one CVE or GHSA id in a repo, whatever packages it shows up in. It is
+  also every advisory of one package, since one upgrade fixes them, and a code scanning rule in one file. An image
+  scan reports a CVE once for each place it finds it, so an issue for each alert filed one fix many times. A new
+  alert that shares one of these with an open issue goes on that issue as a comment. The planner records each alert
+  once, with what it fixes and the issue it went to (`planner.security_alert`). A pass files or comments on at most
+  ten issues per repo, the critical first (`planner/security_alerts.py`). Each new issue has the label
+  `muxxy-health-security` and moves to its project's pick-up status (`filings.settle`), as System health's do. An
+  operator takes one into a goal. Muxxy starts no fix unasked, since a dependency's fix can break a build. The two
+  kinds are read apart: a kind the GitHub App lacks the grant for is logged with the grant to give, and the other
+  kind is still filed. A refused token request that names no missing grant is an outage, reported and read again
+  the next day.
   A missing setting is raised as a setting error that is also its system's error:
   `code_hosts.CodeHostSettingError` (a `CodeHostError`: the GitHub App lacking a permission, `GrantMissing`, or
   the repo, `RepoNotInstalled`, the App not configured, alerts turned off, a workflow push not allowed) and

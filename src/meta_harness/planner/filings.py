@@ -6,6 +6,9 @@ record of it filed the same issue again on the next try. `once` records the fili
 tracker, and the issue's provenance line carries the key's mark (`Provenance.filing`, from `mark`). A try that
 finds the key recorded with no issue looks for the mark among the repo's open issues, and files only when none
 carries it.
+
+An issue Muxxy files on its own, with no goal to take it in, goes to its project's pick-up status through `settle`,
+so a person or a goal can pick it up: System health's issues and the security alerts' alike.
 """
 
 from __future__ import annotations
@@ -13,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any
 
 from meta_harness import db, errors
@@ -76,7 +79,7 @@ async def once(
     if row is None:
         await asyncio.to_thread(_start, key, repo, goal_id)
     elif row["ref"]:
-        found = await _still_open(writer, row["ref"])
+        found = await still_open(writer, row["ref"])
     else:
         found = await _marked_among(writer, [repo, *look_in], label, key)
         if found is not None:
@@ -88,8 +91,12 @@ async def once(
     return made
 
 
-async def _still_open(writer: Any, ref: str) -> Any:
-    """The issue at REF while it is open; None once it is closed, or gone from the tracker."""
+async def still_open(writer: Any, ref: str) -> Any:
+    """The issue at REF while it is open; None once it is closed, or gone from the tracker.
+
+    Raises:
+        TrackerError: The tracker could not be read.
+    """
     try:
         filed = await writer.read(ref)
     except TrackerError as err:
@@ -97,6 +104,33 @@ async def _still_open(writer: Any, ref: str) -> Any:
             return None
         raise
     return filed if filed.state == "open" else None
+
+
+@dataclass(frozen=True)
+class Settled:
+    """What the tracker refused when a new issue was settled: None for each step it took."""
+
+    moved: Exception | None = None
+    assigned: Exception | None = None
+
+
+async def settle(writer: Any, ref: str, assignee: str = "") -> Settled:
+    """Moves an issue Muxxy filed on its own to its project's pick-up status (the tracker's `make_ready`), and
+    assigns it when an assignee is named. Never raises: the issue is filed, and a person can do the rest in the
+    tracker, so each refusal is returned for the caller to log in its own words."""
+    moved = assigned = None
+    move = getattr(writer, "make_ready", None)
+    if move is not None:
+        try:
+            await move(ref)
+        except (TrackerError, ValueError) as err:
+            moved = err
+    if assignee:
+        try:
+            await writer.assign(ref, assignee)
+        except (TrackerError, ValueError) as err:
+            assigned = err
+    return Settled(moved, assigned)
 
 
 async def _marked_among(writer: Any, repos: list[str], label: str | None, key: str) -> Any:

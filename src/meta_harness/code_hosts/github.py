@@ -122,6 +122,8 @@ ALERT_KINDS = (
     ("code_scanning", READ_CODE_ALERTS, "code-scanning/alerts", "Code scanning alerts: Read-only"),
     ("dependency", READ_DEPENDENCY_ALERTS, "dependabot/alerts", "Dependabot alerts: Read-only"),
 )
+# A code scanning rule named by its advisory, as an image scan names each CVE it finds.
+ADVISORY_ID = re.compile(r"^(CVE-\d{4}-\d+|GHSA(-[0-9a-z]{4}){3})$", re.I)
 # Re-running a pull request's failed GitHub Actions jobs, once, before a fix run is sent for them.
 WRITE_ACTIONS = {"actions": "write"}
 # A check run's GitHub Actions workflow run, from its details link.
@@ -1294,8 +1296,9 @@ class GitHub:
     async def security_alerts(self, repo: str) -> list[dict[str, Any]]:
         """The repo's open security alerts on the code host, code scanning and dependency alike, each as its kind
         (code_scanning or dependency), number, severity (critical, high, medium or low), a one-line summary, where
-        it is, the version that fixes it when one does, and its address. A repo with a kind of alert turned off
-        has none of that kind.
+        it is, the version that fixes it when one does, and its address. Each also has its advisory, a CVE or GHSA
+        id ("" for none), and a code scanning alert its rule: an image scan such as Trivy's names its rule by the
+        CVE. A repo with a kind of alert turned off has none of that kind.
 
         Each kind is read on its own. A kind refused for the setup, a grant the App lacks or alerts turned off, is
         logged with what to do, and the other kind is still read: an installation may hold one grant and not the other.
@@ -1350,6 +1353,8 @@ class GitHub:
                     place = ((alert.get("most_recent_instance") or {}).get("location") or {}).get("path") or ""
                     severity = str(rule.get("security_severity_level") or rule.get("severity") or "")
                     summary, fix = str(rule.get("description") or rule.get("id") or "a code scanning alert"), ""
+                    rule_id = str(rule.get("id") or "")
+                    named = rule_id.upper() if ADVISORY_ID.match(rule_id) else ""
                 else:
                     advisory = alert.get("security_advisory") or {}
                     vulnerable = alert.get("security_vulnerability") or {}
@@ -1357,6 +1362,7 @@ class GitHub:
                     severity = str(advisory.get("severity") or vulnerable.get("severity") or "")
                     summary = str(advisory.get("summary") or "a dependency alert")
                     fix = str((vulnerable.get("first_patched_version") or {}).get("identifier") or "")
+                    rule_id, named = "", str(advisory.get("cve_id") or advisory.get("ghsa_id") or "").upper()
                 found.append(
                     {
                         "kind": kind,
@@ -1366,6 +1372,8 @@ class GitHub:
                         "where": place,
                         "fix": fix,
                         "url": str(alert.get("html_url") or ""),
+                        "advisory": named,
+                        "rule": rule_id,
                     }
                 )
         if failed:

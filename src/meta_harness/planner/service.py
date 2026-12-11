@@ -950,11 +950,15 @@ def create_app(
             found = [u for u in users.list_users(conn) if u["role"] == "admin" and u["status"] != "deprovisioned"]
         return [u["email"] for u in sorted(found, key=lambda u: str(u.get("invited_at") or ""))]
 
-    sweep_state: dict[str, float | None] = {"followed_up_at": None, "alerts_read_at": None}
+    async def follow_up() -> None:
+        """The follow-up of every goal no sweep covers, and of the tasks of no goal: once an hour."""
+        await each(await listed(followed_up_goals, "follow-up"), follow_up_one, "follow-up")
+        # The canceled tasks of no goal, which no goal's sweep lists.
+        # Tasks of no goal: the deployment's own work, which its keys pay for.
+        await passes.part("follow-up of tasks of no goal", lambda: follow_up_goalless(tasks, events, host))
 
     async def sweep_turn() -> None:
         """One turn of the planner's sweep, which `passes.every` repeats."""
-        followed_up_at, alerts_read_at = sweep_state["followed_up_at"], sweep_state["alerts_read_at"]
         # A waiting goal whose wait is over starts first, so its first sweep and plan are this turn's.
         await passes.part("release of waiting goals", release_waiting)
         await each(await listed(swept_goals, "sweep"), sweep_one, "sweep")
@@ -965,20 +969,14 @@ def create_app(
         # Then what System health files on its own, and what each filed issue is told (health/filing.py).
         await health_filing.sweep(tracker, events)
         # A goal no sweep covers, a met one most of all, keeps its issues' labels and its canceled tasks'
-        # pull request ends true for costs by label and by outcome, less often.
-        now = asyncio.get_running_loop().time()
-        if followed_up_at is None or now - followed_up_at >= FOLLOW_UP_SECONDS:
-            followed_up_at = sweep_state["followed_up_at"] = now
-            await each(await listed(followed_up_goals, "follow-up"), follow_up_one, "follow-up")
-            # The canceled tasks of no goal, which no goal's sweep lists.
-            # Tasks of no goal: the deployment's own work, which its keys pay for.
-            await passes.part("follow-up of tasks of no goal", lambda: follow_up_goalless(tasks, events, host))
-
-        # Each registered repo's open security alerts become issues, once a day.
-        if alerts_read_at is None or now - alerts_read_at >= security_alerts.EVERY_SECONDS:
-            alerts_read_at = sweep_state["alerts_read_at"] = now
-            # The deployment's own work: the GitHub App, never a user's token.
-            await passes.part("security alerts", lambda: security_alerts.file_all(tracker, events))
+        # pull request ends true for costs by label and by outcome, less often. When each last ran is kept in
+        # the database, so a deploy's restart runs neither again before its time (passes.when_due).
+        await passes.when_due("follow-up", FOLLOW_UP_SECONDS, follow_up)
+        # Each registered repo's open security alerts become issues, once a day. The deployment's own work: the
+        # GitHub App, never a user's token.
+        await passes.when_due(
+            "security alerts", security_alerts.EVERY_SECONDS, lambda: security_alerts.file_all(tracker, events)
+        )
 
         await plans_turn()
         await update_goals()
