@@ -6,7 +6,7 @@ import uuid
 import pytest
 
 from meta_harness.planner import repos, security_alerts
-from meta_harness import code_hosts, problems
+from meta_harness import code_hosts, db, problems
 from meta_harness.code_hosts import github as github_adapter
 from meta_harness.github_app import GitHubAppError
 
@@ -55,15 +55,17 @@ def test_each_new_high_or_critical_alert_is_filed_once_and_a_lower_one_is_left(r
 
     filed = asyncio.run(security_alerts.file_all(tracker, events))
 
+    # The worst first, so a pass cut at its most files it.
     assert len(filed) == 2 and [i.ref for i in tracker.created] == filed
-    code, dependency = tracker.created
-    assert code.title == "Code scanning alert, high: SQL built from user input" and code.labels == []
+    dependency, code = tracker.created
+    assert code.title == "Code scanning alert, high: SQL built from user input"
+    assert code.labels == dependency.labels == [security_alerts.LABEL]
     assert "- Where: `src/app.py`" in code.body and "/security/code_scanning/3" in code.body
     assert "- Fixed in: 2.15.0" in dependency.body
     stored = [p for kind, p in events.events if kind == "security_alert_filed"]
     assert [(p["kind"], p["number"], p["severity"]) for p in stored] == [
-        ("code_scanning", 3, "high"),
         ("dependency", 7, "critical"),
+        ("code_scanning", 3, "high"),
     ]
 
     # The next day's read files nothing it filed before, and takes a new one.
@@ -132,6 +134,8 @@ async def test_the_code_hosts_alerts_are_read_as_one_list_and_a_kind_turned_off_
             "where": "pyjwt",
             "fix": "2.15.0",
             "url": "https://github.com/o/r/security/dependabot/7",
+            "advisory": "",
+            "rule": "",
         }
     ]
 
@@ -391,3 +395,171 @@ def test_on_jira_an_alert_is_filed_in_the_sites_default_project_and_waits_while_
 
     assert ref.startswith("jira:PROJ-") and [project for project, _ in created] == ["PROJ"]
     assert security_alerts._known(repo) == {("code_scanning", 3)}
+
+
+def _scan(number: int, cve: str, where: str = "library/harness-pi", severity: str = "high") -> dict:
+    """An image scan's alert, as Trivy uploads it: its rule is the CVE it found."""
+    return {
+        "kind": "code_scanning",
+        "number": number,
+        "severity": severity,
+        "summary": f"{cve} lets an archive write outside its folder",
+        "where": where,
+        "fix": "8.0.0",
+        "url": f"https://github.com/o/r/security/code-scanning/{number}",
+        "advisory": cve,
+        "rule": cve,
+    }
+
+
+def _codeql(number: int, rule: str, where: str) -> dict:
+    return {**_alert("code_scanning", number, "high"), "rule": rule, "where": where, "advisory": ""}
+
+
+class ReadyTracker(WritingTracker):
+    """A tracker that moves an issue to its project's pick-up status, as Jira's does, or refuses to."""
+
+    def __init__(self, refuse: bool = False):
+        super().__init__()
+        self.ready: list[str] = []
+        self.refuse = refuse
+
+    async def make_ready(self, ref):
+        if self.refuse:
+            from meta_harness.trackers import TrackerSettingError
+
+            raise TrackerSettingError("its workflow has no move to 'Ready for Development'", fix_at="config:trackers")
+        self.ready.append(ref)
+        return True
+
+
+def test_one_cve_found_in_many_places_is_one_issue_and_a_new_alert_for_it_is_a_comment(repo, monkeypatch):
+    """An image scan reported one CVE 8 times, and the planner filed 8 issues for one fix (production,
+    2026-12-10)."""
+    tracker, events = ReadyTracker(), Events()
+    _serve(monkeypatch, [_scan(n, "CVE-2026-53613") for n in range(198, 230, 4)])
+
+    [ref] = asyncio.run(security_alerts.file_all(tracker, events))
+
+    [issue] = tracker.created
+    assert issue.title.startswith("Code scanning alerts, high: CVE-2026-53613: ")
+    assert issue.labels == [security_alerts.LABEL] and tracker.ready == [ref]
+    assert issue.body.count("- Alert: ") == 8 and "8 open security alerts that one change fixes" in issue.body
+    assert len([p for kind, p in events.events if kind == "security_alert_filed" and p["ref"] == ref]) == 8
+
+    # The next day the scan finds it once more: the open issue is told, and nothing new is filed.
+    _serve(monkeypatch, [*(_scan(n, "CVE-2026-53613") for n in range(198, 230, 4)), _scan(240, "CVE-2026-53613")])
+    assert asyncio.run(security_alerts.file_all(tracker, events)) == [ref]
+    assert len(tracker.created) == 1 and tracker.ready == [ref]
+    [(told, said)] = tracker.comments
+    assert told == ref and "/code-scanning/240" in said and "The same change fixes it." in said
+    assert "/code-scanning/198" not in said
+
+
+def test_every_cve_of_one_package_is_one_issue(repo, monkeypatch):
+    """The 22 CVEs of node-tar in the sandbox image were filed one issue each."""
+    tar = "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    tracker = ReadyTracker()
+    _serve(monkeypatch, [_scan(n, f"CVE-2026-1401{n}", tar) for n in range(10, 15)] + [_scan(99, "CVE-2026-9496")])
+
+    filed = asyncio.run(security_alerts.file_all(tracker, Events()))
+
+    assert len(filed) == 2
+    package, other = tracker.created
+    assert package.title == f"Code scanning alerts, high: 5 advisories in {tar}"
+    assert other.title.startswith("Code scanning alert, high: CVE-2026-9496")
+
+
+def test_a_codeql_rule_is_one_issue_in_each_file(repo, monkeypatch):
+    tracker = ReadyTracker()
+    _serve(
+        monkeypatch,
+        [
+            _codeql(230, "py/path-injection", "src/github.py"),
+            _codeql(231, "py/path-injection", "src/github.py"),
+            _codeql(232, "py/path-injection", "src/skills.py"),
+        ],
+    )
+
+    assert len(asyncio.run(security_alerts.file_all(tracker, Events()))) == 2
+    assert [issue.body.count("/code_scanning/") for issue in tracker.created] == [2, 1]
+
+
+def test_a_dependency_alert_and_an_image_alert_for_one_cve_are_one_issue(repo, monkeypatch):
+    tracker = ReadyTracker()
+    dependency = {**_alert("dependency", 7, "critical", "tar writes outside its folder"), "advisory": "CVE-2026-1"}
+    _serve(monkeypatch, [dependency, _scan(3, "cve-2026-1")])
+
+    assert len(asyncio.run(security_alerts.file_all(tracker, Events()))) == 1
+    assert tracker.created[0].title.startswith("Security alerts, critical: CVE-2026-1: ")
+
+
+def test_an_alert_whose_issue_was_closed_is_filed_again_as_a_new_issue(repo, monkeypatch):
+    tracker = ReadyTracker()
+    _serve(monkeypatch, [_scan(1, "CVE-2026-2")])
+    [first] = asyncio.run(security_alerts.file_all(tracker, Events()))
+    tracker.issues[first].state = "closed"
+
+    _serve(monkeypatch, [_scan(1, "CVE-2026-2"), _scan(2, "CVE-2026-2")])
+    [second] = asyncio.run(security_alerts.file_all(tracker, Events()))
+
+    assert second != first and len(tracker.created) == 2 and not getattr(tracker, "comments", [])
+
+
+def test_an_alert_filed_before_alerts_were_grouped_takes_in_the_new_alerts_for_its_cve(repo, monkeypatch):
+    """The issues filed one per alert stay. A new alert for one's CVE goes on the first that is still open."""
+    tracker = ReadyTracker()
+    old = [tracker.add(repo, 5_000_000 + n, labels=[]) for n in range(2)]
+    tracker.issues[old[0]].state = "closed"
+    for n, ref in enumerate(old):
+        security_alerts._remember(repo, [_scan(n + 1, "CVE-2026-3")], ref)
+    with db.session(autocommit=True) as conn:
+        conn.execute("UPDATE planner.security_alert SET fixes = '{}' WHERE repo = %s", (repo.lower(),))
+
+    _serve(monkeypatch, [_scan(1, "CVE-2026-3"), _scan(2, "CVE-2026-3"), _scan(3, "CVE-2026-3")])
+    assert asyncio.run(security_alerts.file_all(tracker, Events())) == [old[1]]
+
+    assert tracker.created == [] and [ref for ref, _ in tracker.comments] == [old[1]]
+    assert security_alerts._known(repo) == {("code_scanning", 1), ("code_scanning", 2), ("code_scanning", 3)}
+
+
+def test_a_new_issue_the_tracker_will_not_move_is_still_filed_and_says_where_to_fix_it(repo, monkeypatch, caplog):
+    tracker = ReadyTracker(refuse=True)
+    _serve(monkeypatch, [_scan(1, "CVE-2026-4")])
+
+    with caplog.at_level("WARNING"):
+        [ref] = asyncio.run(security_alerts.file_all(tracker, Events()))
+
+    assert security_alerts._known(repo) == {("code_scanning", 1)}
+    [record] = [r for r in caplog.records if "pick-up status" in r.getMessage()]
+    assert ref in record.getMessage()
+    assert (problems.mark(record), problems.fix_at(record)) == ("setup", "config:trackers")
+
+
+def test_the_most_a_pass_files_counts_issues_and_the_rest_wait_for_the_next_read(repo, monkeypatch):
+    tracker = ReadyTracker()
+    _serve(monkeypatch, [_scan(n, f"CVE-2026-{n}", f"pkg-{n}") for n in range(1, security_alerts.MOST + 3)])
+
+    assert len(asyncio.run(security_alerts.file_all(tracker, Events()))) == security_alerts.MOST
+    assert len(asyncio.run(security_alerts.file_all(tracker, Events()))) == 2
+
+
+async def test_the_code_host_names_each_alerts_advisory_and_rule(monkeypatch):
+    trivy = {**CODE_ALERT, "rule": {"id": "CVE-2026-53613", "security_severity_level": "high", "description": "x"}}
+    codeql = {**CODE_ALERT, "number": 4, "rule": {"id": "py/path-injection", "security_severity_level": "high"}}
+    cve = {**DEPENDENCY_ALERT, "security_advisory": {"severity": "high", "cve_id": "CVE-2026-1", "ghsa_id": "GHSA-a"}}
+    ghsa = {
+        **DEPENDENCY_ALERT,
+        "number": 8,
+        "security_advisory": {"severity": "high", "ghsa_id": "ghsa-cm62-gvxx-vmxx"},
+    }
+    _serve_kinds(monkeypatch, [trivy, codeql], [cve, ghsa])
+
+    found = await code_hosts.of().security_alerts("o/r")
+
+    assert [(a["advisory"], a["rule"]) for a in found] == [
+        ("CVE-2026-53613", "CVE-2026-53613"),
+        ("", "py/path-injection"),
+        ("CVE-2026-1", ""),
+        ("GHSA-CM62-GVXX-VMXX", ""),
+    ]

@@ -10,6 +10,10 @@ awaited lost its failure altogether.
 
 A repeating pass is the deployment's own work (`Work.for_deployment`), and its body names the goal it works for,
 turn by turn. Work behind a request keeps the request's `Work`.
+
+Work that runs by the clock, once an hour or once a day, asks `due` or runs in `when_due`. The time it last started
+is kept in the database, so a restart runs nothing before its time: every deploy restarts the services, and work
+timed in memory ran again on each one.
 """
 
 from __future__ import annotations
@@ -21,7 +25,7 @@ from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from typing import Any
 
-from meta_harness import said
+from meta_harness import db, said
 from meta_harness.work import Work
 
 # How long a pass that died is left before it is started again.
@@ -180,6 +184,44 @@ def every(name: str, seconds: float, turn: Callable[[], Awaitable[Any]]) -> asyn
             await asyncio.sleep(seconds)
 
     return _keep(asyncio.create_task(kept(), name=name))
+
+
+def _claim(name: str, seconds: float) -> bool:
+    with db.session(autocommit=True) as conn:
+        row = conn.execute(
+            "INSERT INTO planner.pass_due AS p (name, started_at) VALUES (%s, now()) ON CONFLICT (name) DO UPDATE "
+            "SET started_at = now() WHERE p.started_at <= now() - make_interval(secs => %s) RETURNING p.name",
+            (name, float(seconds)),
+        ).fetchone()
+    return row is not None
+
+
+async def due(name: str, seconds: float) -> bool:
+    """Whether the work by this name is due, and takes it when it is: true once in each SECONDS, counted from when
+    it last started. The start is kept in the database (`planner.pass_due`), so a restart runs nothing before its
+    time, and of two planners side by side in a deploy only one runs it. Work cut short by a stop waits for its
+    next time, as it did before.
+
+    Raises:
+        psycopg.Error: The database could not be read.
+    """
+    return await asyncio.to_thread(_claim, name, seconds)
+
+
+async def when_due(name: str, seconds: float, body: Callable[[], Awaitable[Any]]) -> Any:
+    """Runs one part of a turn as `part` does, once it is due (`due`): at most once in each SECONDS, whatever
+    restarts come between. Returns what the body returns, or None when it is not due or failed. A failed read of
+    when it last ran is recorded and logged under the part's name, and the next turn asks again."""
+    try:
+        taken = await due(name, seconds)
+    except asyncio.CancelledError:
+        raise
+    except Exception as err:  # noqa: BLE001 - recorded and logged under the part's name; the turn goes on
+        _Run(status(name)).ended(err)
+        return None
+    if not taken:
+        return None
+    return await part(name, body)
 
 
 def running(name: str) -> list[asyncio.Task[Any]]:

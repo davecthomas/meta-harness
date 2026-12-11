@@ -52,6 +52,7 @@ from meta_harness.health import rules, spend, store
 from meta_harness.health import settings as health_settings
 from meta_harness.outbound import credentials
 from meta_harness.outbound import rules as writing_rules
+from meta_harness.planner import filings
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness.run_service.provenance import ISSUE, Provenance
 from meta_harness.trackers.base import CLOSED_WONT_DO, TODO, Source, TrackerError, scheme_of
@@ -816,26 +817,21 @@ async def _drafted(
 
 
 async def _settle(writer: Any, ref: str, health: health_settings.Settings) -> None:
-    """Moves the new issue to its project's pick-up status and assigns it. Either one refused is logged: the issue
-    is filed, and a person can do the rest in the tracker."""
-    try:
-        await writer.make_ready(ref)
-    except (TrackerError, ValueError) as err:
+    """Moves the new issue to its project's pick-up status and assigns it (`filings.settle`, the security alerts'
+    way too). Either one refused is logged: the issue is filed, and a person can do the rest in the tracker."""
+    settled = await filings.settle(writer, ref, health.assignee)
+    if settled.moved is not None:
         log.warning(
-            "system health filed %s but could not move it to its project's pick-up status: %s", ref, err,
+            "system health filed %s but could not move it to its project's pick-up status: %s", ref, settled.moved,
             extra={"problem": "setup", "fix_at": "config:system_health"},
         )  # fmt: skip
-    if not health.assignee:
-        return
-    try:
-        await writer.assign(ref, health.assignee)
-    except (TrackerError, ValueError) as err:
+    if settled.assigned is not None:
         log.warning(
             "system health filed %s but could not assign it to %s: %s. Pick another assignee under Configuration, "
             "System health",
             ref,
             health.assignee,
-            err,
+            settled.assigned,
             extra={"problem": "setup", "fix_at": "config:system_health"},
         )
 
