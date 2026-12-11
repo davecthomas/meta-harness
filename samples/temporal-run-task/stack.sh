@@ -607,10 +607,10 @@ cmd_run() {
       wait "$starter_pid"
       ;;
     worker-restart)
-      # Three tasks at once, and the worker restarts under them as a deploy restarts it. Each workflow waits for
-      # the new worker and takes its run up again in its own per-run sandbox. Seven runs taken up at once outlasted
-      # their heartbeat timeout in production (2026-12-10). e2e.sh sets FAKE_TURN_SECONDS so each run outlasts
-      # the worker's stop.
+      # Three tasks at once, and the worker restarts under them as a deploy restarts it. The stopping worker
+      # stops each run_harness attempt, and the next attempt, on the new worker, re-attaches to the run in its own
+      # per-run sandbox. Seven runs taken up at once outlasted their heartbeat timeout in production (2026-12-10).
+      # e2e.sh sets FAKE_TURN_SECONDS so each run outlasts the worker's stop.
       local n dir="$RUNS_DIR/$REF" pids=() failed=0
       mkdir -p "$dir"
       for n in 1 2 3; do
@@ -632,8 +632,8 @@ cmd_run() {
           || { log "expected task $REF-$n to finish on its run taken up again"; failed=1; }
         [ "$(grep -cE '^\[result\] run [0-9]+: ' "$dir/starter-$n.log")" = 1 ] \
           || { log "expected task $REF-$n to finish with one run"; failed=1; }
-        grep -qF "the worker restarted under run run-task-$REF-$n:run-1;" worker.log \
-          || { log "expected the workflow of task $REF-$n to take its run up again after the worker restarted"; failed=1; }
+        grep -qF 'previous attempt: Worker is shutting down' "$dir/starter-$n.log" \
+          || { log "expected task $REF-$n's run to be taken up again after the worker stopped"; failed=1; }
         grep -F "[run-task-$REF-$n:run-1 attempt " worker.log | grep -F 'still running from an earlier attempt' >/dev/null \
           || { log "expected task $REF-$n's run to re-attach to its own per-run sandbox"; failed=1; }
       done

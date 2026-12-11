@@ -87,8 +87,8 @@ else
   fail "restart: expected attempt 2 to re-attach to the running per-run sandbox" restart
 fi
 
-# Each turn takes 75 seconds, so every run outlasts the stopping worker's 60 seconds and the workflow's wait for
-# the new worker (worker.GRACEFUL_STOP, workflows.WORKER_RESTART_WAIT).
+# Each turn takes 75 seconds, so every run outlasts the stopping worker's 60 seconds (worker.GRACEFUL_STOP) and is
+# still going when the new worker takes it up.
 if step worker-restart env REF="e2e-$STAMP-worker-restart" DEMO=worker-restart FAKE_TURN_SECONDS=75 ./stack.sh run; then
   pass "worker-restart: the worker restarted under three running tasks; each run re-attached to its own sandbox and finished with one run, no heartbeat timeout"
 else
