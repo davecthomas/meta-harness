@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { useLocation, useParams, useSearchParams } from "react-router-dom";
 import { Anchor, Badge, Button, Center, Code, Group, Loader, Paper, SegmentedControl, Stack, Text } from "@mantine/core";
 import { IconX } from "@tabler/icons-react";
-import { api, goalTitle, type MhEvent, type PullChecks, type ReviewRound, type Task } from "../../api";
+import { api, goalTitle, type MhEvent, type PullChecks, type Task } from "../../api";
 import { Checks, useChecks } from "./Checks";
 import { Reviews } from "./Reviews";
 import { SpendReport } from "./SpendReport";
@@ -31,7 +31,6 @@ import { taskTimeFacts } from "./TaskTimes";
 import { SpendLine, spendOf } from "./Spend";
 import { PROVENANCE_EVENT, RunProvenance } from "./RunProvenance";
 import { useEventStream } from "../../hooks";
-import { useWorkChanged } from "../goals/goalSync";
 import { describe, fold, type Line, type TileFacts } from "../../terminal";
 import { Terminal } from "../../components/Terminal";
 import { SideScroll } from "../../components/SideScroll";
@@ -40,16 +39,20 @@ import { statusLabel } from "../../components/status";
 import { sayServed } from "../../said";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
 import { statusOf, useNeededTasks } from "./shownStatus";
-import { NoSuchRecord, isNotFound } from "../../components/NoSuchRecord";
+import { NoSuchRecord } from "../../components/NoSuchRecord";
 import { errorText, ReadFailed } from "../../components/ReadFailed";
 import { ConfirmButton } from "../../components/ConfirmButton";
-import { notMoved } from "../../client";
-import { notMovedSend } from "../../action";
+import { Refreshing } from "../../components/Refreshing";
+import { fresh, putRow, readNow, useData } from "../../data";
 
 const FIRST = 400;
 
 // The Task Manager or the planner has the task: its card says what there is to say, with no failure box.
 const ownedByManager = (task: Task) => task.standing?.owner === "supervisor" || task.standing?.owner === "planner";
+
+// A control's send puts the task it answers into the store, which this page shows (action.ts), so a control that
+// hands the answer back needs nothing done with it.
+const inStore = () => undefined;
 
 const TABS = ["timeline", "terminal", "changes", "checks", "reviews", "attempts", "spend"] as const;
 export type Tab = (typeof TABS)[number];
@@ -99,7 +102,10 @@ export const PLAN_REVIEW_TASK = "Plan review task";
 export function TaskPage() {
   const { taskId = "" } = useParams();
   const needed = useNeededTasks();
-  const [task, setTask] = useState<Task | null>(null);
+  // The task's row, read again whenever it changes (data.ts). The run log below is the page's own: its first page,
+  // the older pages it scrolls to and the live stream.
+  const taskRead = useData(api.task(taskId));
+  const task = taskRead.data;
   const [lines, setLines] = useState<Line[]>([]);
   // The raw events, for the timeline; the terminal shows them as lines.
   const [events, setEvents] = useState<MhEvent[]>([]);
@@ -108,8 +114,8 @@ export function TaskPage() {
   const onlyRun = params.get("run");
   const [facts, setFacts] = useState<TileFacts>(EMPTY);
   const [from, setFrom] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [missing, setMissing] = useState(false);
+  // Why the run log's first page could not be read.
+  const [logError, setLogError] = useState<string | null>(null);
   // The task's review rounds, for the Reviews tab, read once the task has a pull request.
   // The tab is in the URL (?tab=), so a link can name it and Back returns to the one before. A link to one run
   // (?run=) with no tab opens the Terminal on that run, which is what "Sent to fix run 3" means to show.
@@ -137,98 +143,78 @@ export function TaskPage() {
     if (onlyRun && (next === "terminal" || next === "timeline")) kept.run = onlyRun;
     setParams(kept);
   };
-  const [rounds, setRounds] = useState<ReviewRound[] | null>(null);
-  const [reviewsFailed, setReviewsFailed] = useState<string | null>(null);
+  // The task's review rounds, for the Reviews tab, read once the task has a pull request. A failed read is not
+  // "no review yet": the tab says it could not be read.
+  const reviews = useData(task?.pr_url ? api.reviews(taskId) : null);
+  const rounds = reviews.data;
+  const reviewsFailed = reviews.error;
   // The task's goal's name, for the link back to it. Null until read, or when the task has no goal.
-  const [goalName, setGoalName] = useState<string | null>(null);
+  const goal = useData(task?.goal_id ? api.goal(task.goal_id) : null).data;
+  const goalName = goal ? goalTitle(goal) : null;
   // What the task's runs have spent, as the Task API's spend report counts it: the one figure the header, the
-  // Spend tab and the path show. Read again whenever a run finishes or the task's status changes.
-  const [spent, setSpent] = useState<number | undefined>(undefined);
-  const runsFinished = events.filter((e) => e.event_type === "attempt_finished").length;
-  const statusNow = facts.status ?? task?.status;
-  useEffect(() => {
-    if (!taskId) return;
-    // A read that fails, or says no total, leaves the live sum of the model calls on show.
-    notMoved(api.taskSpend(taskId)).then(
-      (report) => setSpent(report?.totals?.usd == null ? undefined : Number(report.totals.usd) || 0),
-      () => setSpent(undefined),
-    );
-  }, [taskId, runsFinished, statusNow]);
+  // Spend tab and the path show. A report that says no total leaves the live sum of the model calls on show.
+  const report = useData(api.taskSpend(taskId)).data;
+  const spent = report?.totals?.usd == null ? undefined : Number(report.totals.usd) || 0;
   const oldest = useRef<number | null>(null);
   const newest = useRef(0);
   const loadingOlder = useRef(false);
   const exhausted = useRef(false);
 
+  // The run log's newest page, read when the task is opened. The stream adds what comes after it.
   useEffect(() => {
     let stale = false;
     setLines([]);
     setEvents([]);
     setFacts(EMPTY);
     setFrom(null);
-    setMissing(false);
+    setLogError(null);
     exhausted.current = false;
-    (async () => {
-      try {
-        const [t, page] = await Promise.all([notMoved(api.task(taskId)), notMoved(api.events([taskId], FIRST))]);
+    fresh(api.events([taskId], FIRST)).then(
+      (page) => {
         if (stale) return;
-        setTask(t);
-        if (t.goal_id) notMoved(api.goal(t.goal_id)).then((g) => !stale && setGoalName(goalTitle(g)), () => undefined);
-        setLines(page.events.map(withRun).filter((l): l is Line => l !== null));
-        setEvents(page.events);
+        setLines((current) => merge(current, page.events.map(withRun).filter((l): l is Line => l !== null)));
+        setEvents((current) => merge(current, page.events));
         setFacts(page.events.reduce(fold, EMPTY));
         oldest.current = page.events[0]?.position ?? null;
         exhausted.current = page.events.length < FIRST;
         newest.current = Math.max(page.events.at(-1)?.position ?? 0, page.latest_position);
         setFrom(newest.current);
-        // Every run's prompt, older runs' too: the first page holds only the newest events, and the
-        // timeline (or a ?run= link to an older run) would otherwise show no prompt for those runs.
-        // The terminal gets them too, so an older run's Terminal opens on its prompt.
-        // Every step of the task's path too, however old, so the picture of it is whole.
-        // turn_started too, so the header counts every turn and run, not only those on the loaded pages.
-        // Every run's provenance too, for the details' list of where each run came from.
-        // A planning task's drafted tasks, its summary and the planner's work after its run, with the run's reads.
-        const planning = t.task_type === "plan" ? PLANNING_EVENTS : [];
-        api.taskEvents([taskId], [...new Set(["run_prompt", "turn_started", "task_status_changed", PROVENANCE_EVENT, ...STEP_EVENTS, ...planning])]).then((prompts) => {
-          if (stale) return;
-          setEvents((current) => merge(current, prompts));
-          // The terminal takes only the prompts: older steps reach it in order, as it scrolls up.
-          setLines((current) => merge(current, prompts.filter((e) => e.event_type === "run_prompt").map(withRun).filter((l): l is Line => l !== null)));
-        }, () => undefined);
-      } catch (err) {
-        if (isNotFound(err)) setMissing(true);
-        setError(errorText(err));
-      }
-    })();
+      },
+      (err) => void (!stale && setLogError(errorText(err))),
+    );
     return () => {
       stale = true;
     };
   }, [taskId]);
 
-  // Reviews come from events the workflow records; reread them when the pull request appears or a round ends.
-  const prUrl = task?.pr_url ?? null;
+  // Every run's prompt, older runs' too: the first page holds only the newest events, and the timeline (or a
+  // ?run= link to an older run) would otherwise show no prompt for those runs. The terminal gets them too, so an
+  // older run's Terminal opens on its prompt. Every step of the task's path too, however old, so the picture of it
+  // is whole. turn_started too, so the header counts every turn and run, not only those on the loaded pages. Every
+  // run's provenance too, for the details' list of where each run came from. A planning task's drafted tasks, its
+  // summary and the planner's work after its run, with the run's reads.
+  // Null until the task is read.
+  const plans = task ? task.task_type === "plan" : null;
   useEffect(() => {
-    if (!prUrl) return;
-    notMoved(api.reviews(taskId)).then(
-      (read) => {
-        setRounds(read);
-        setReviewsFailed(null);
-      },
-      // A failed read is not "no review yet": the tab says it could not be read.
-      (err) => setReviewsFailed(errorText(err)),
-    );
-  }, [taskId, prUrl, facts.status]);
+    if (plans === null) return;
+    let stale = false;
+    const planning = plans ? PLANNING_EVENTS : [];
+    api.taskEvents([taskId], [...new Set(["run_prompt", "turn_started", "task_status_changed", PROVENANCE_EVENT, ...STEP_EVENTS, ...planning])]).then((prompts) => {
+      if (stale) return;
+      setEvents((current) => merge(current, prompts));
+      // The terminal takes only the prompts: older steps reach it in order, as it scrolls up.
+      setLines((current) => merge(current, prompts.filter((e) => e.event_type === "run_prompt").map(withRun).filter((l): l is Line => l !== null)));
+    }, () => undefined);
+    return () => {
+      stale = true;
+    };
+  }, [taskId, plans]);
 
+  // What an event changes of the task, its reviews and its spend, the store reads again by itself (changes.ts).
   const onEvent = useCallback((e: MhEvent) => {
     if (e.position <= newest.current) return;
     newest.current = e.position;
     setFacts((f) => fold(f, e));
-    // A hold for budget, or its answer, changes what the task waits on: read the task again.
-    // So does a new reason the scheduler holds it for.
-    if (["workflow_change_held", "workflow_change_approved", "budget_hold", "budget_decision", "review_hold", "review_proceeded", "task_held", "operator_review_claimed", "operator_review_released", "operator_review_submitted"].includes(e.event_type)) void notMoved(api.task(taskId)).then(setTask, () => undefined);
-    // A dismissal, or a reviewer's judgment, shows on its finding: read the rounds again.
-    if (["finding_dismissed", "finding_resolved", "review_hold"].includes(e.event_type)) void notMoved(api.reviews(taskId)).then(setRounds, () => undefined);
-    if (e.event_type === "task_status_changed") setTask((t) => (t ? { ...t, status: e.payload.to, status_reason: e.payload.reason ?? null, shown: undefined } : t));
-    if (e.event_type === "pull_request_opened") setTask((t) => (t ? { ...t, pr_url: e.payload.pr_url, shown: t.shown === "running" ? "in_review" : t.shown } : t));
     // A prompt read with every run's prompts may come again on the stream.
     setEvents((current) => merge(current, [e]));
     const line = withRun(e);
@@ -236,15 +222,12 @@ export function TaskPage() {
   }, []);
 
   const state = useEventStream(from === null ? [] : [taskId], from, onEvent);
-  // What the task's own events do not say (its goal canceled, its budget raised, what it waits on) is read
-  // again the moment anything in the work changes (goals/goalSync.ts).
-  useWorkChanged(() => void notMoved(api.task(taskId)).then(setTask, () => undefined));
 
   const loadOlder = useCallback(async () => {
     if (loadingOlder.current || exhausted.current || oldest.current === null) return;
     loadingOlder.current = true;
     try {
-      const page = await notMoved(api.events([taskId], OLDER, oldest.current));
+      const page = await fresh(api.events([taskId], OLDER, oldest.current));
       exhausted.current = page.events.length < OLDER;
       if (page.events.length) {
         oldest.current = page.events[0].position;
@@ -282,8 +265,10 @@ export function TaskPage() {
   };
 
   usePageTitle(task ? (task.task_type === "plan" ? ((task.external_ref ?? "").startsWith("plan-review") ? PLAN_REVIEW_TASK : PLANNER_TASK) : taskName(task)) : null, "Task");
-  if (!task && missing) return <NoSuchRecord kind="task" id={taskId} />;
-  if (!task) return error ? <><PageHeader title="Task" /><ErrorAlert error={error} /></> : <Center h={240}><Loader /></Center>;
+  if (!task && taskRead.status === 404) return <NoSuchRecord kind="task" id={taskId} />;
+  if (!task) return taskRead.error ? <><PageHeader title="Task" /><ErrorAlert error={taskRead.error} /></> : <Center h={240}><Loader /></Center>;
+  // A read that failed keeps the task shown, and says why.
+  const error = taskRead.error ?? logError;
   const status = facts.status ?? task.status;
   // As every list shows it (shownStatus.ts). The page's event stream can be a moment ahead of the task it last
   // read: until the read catches up, it shows the new status as it is.
@@ -320,14 +305,14 @@ export function TaskPage() {
                 color="red"
                 variant="light"
                 leftSection={<IconX size={16} />}
-                onConfirm={async () => setTask(await notMovedSend(api.cancelTask(task!.id)))}
+                onConfirm={(run) => run(api.cancelTask(task.id))}
               />
             )}
             <TaskActions
               task={task}
               merged={events.some((e) => e.event_type === "pull_request_merged")}
-              onChanged={setTask}
-              onError={setError}
+              onChanged={inStore}
+              onError={inStore}
             />
           </>
         }
@@ -356,16 +341,18 @@ export function TaskPage() {
                 </Group>
               )}
               <CopyId id={task.id} />
+              <Refreshing on={taskRead.refreshing} />
             </Group>
           </Stack>
       <ErrorAlert error={error} />
-      <ReviewBanner task={{ ...task, status }} events={events} onChanged={setTask} />
-      <OperatorReview task={{ ...task, status }} rounds={rounds ?? []} onChanged={setTask} />
-      <BudgetHold task={{ ...task, status }} onAnswered={setTask} />
-      <WorkflowApproval task={{ ...task, status }} onChanged={setTask} />
-      <WaitingToStart task={{ ...task, status }} onChanged={() => void notMoved(api.task(taskId)).then(setTask, () => undefined)} />
-      <TaskManagerPanel task={task} status={status} onChanged={() => void notMoved(api.task(taskId)).then(setTask, () => undefined)}>
-        {TITLES[status] && !system && !ownedByManager(task) && <TaskFailure task={task} status={status} events={events} onChanged={() => void notMoved(api.task(taskId)).then(setTask, () => undefined)} />}
+      <ReviewBanner task={{ ...task, status }} events={events} onChanged={inStore} />
+      <OperatorReview task={{ ...task, status }} rounds={rounds ?? []} onChanged={inStore} />
+      {/* While its answer is on its way, the hold reads the task again itself: what it reads is shown here too. */}
+      <BudgetHold task={{ ...task, status }} onAnswered={(read) => void putRow("task", read)} />
+      <WorkflowApproval task={{ ...task, status }} onChanged={inStore} />
+      <WaitingToStart task={{ ...task, status }} onChanged={() => void readNow(api.task(taskId))} />
+      <TaskManagerPanel task={task} status={status}>
+        {TITLES[status] && !system && !ownedByManager(task) && <TaskFailure task={task} status={status} events={events} />}
       </TaskManagerPanel>
       {/* The task's facts, folded away: the timeline below is what the page is for. The fold's own line keeps
           the way back to the goal. Whoever opens it finds it open on the next task too. */}
@@ -418,7 +405,7 @@ export function TaskPage() {
       {status === "running" && <SteerBox taskId={task.id} events={events} between={!runInProgress(events)} />}
       {/* Several attempts at once is a choice made before a task's first run, not one it can take with a pull request open. */}
       {["queued", "blocked"].includes(status) && !task.pr_url && (
-        <RunAttempts taskId={task.id} attempts={task.attempts ?? 1} onSet={() => void notMoved(api.task(task.id)).then(setTask)} />
+        <RunAttempts taskId={task.id} attempts={task.attempts ?? 1} onSet={inStore} />
       )}
       <Plan events={events} running={status === "running"} />
       {/* What a goal's planning run drafts, sized and reworded by the planner once it ends. */}
@@ -446,10 +433,7 @@ export function TaskPage() {
           <Reviews
             task={{ ...task, status }}
             rounds={rounds}
-            onAnswered={() => {
-              void notMoved(api.task(task.id)).then(setTask, () => undefined);
-              void notMoved(api.reviews(task.id)).then(setRounds, () => undefined);
-            }}
+            onAnswered={() => void readNow(api.reviews(task.id))}
           />
         ) : <Center h={120}><Loader /></Center>
       ) : tab === "checks" && task.pr_url ? (
@@ -476,7 +460,7 @@ export function TaskPage() {
           onOpenRun={(run) => setParams({ tab: "terminal", run })}
           onOpenReviews={(round) => setParams(round !== undefined ? { tab: "reviews", round: String(round) } : { tab: "reviews" })}
           onOpenTab={(tab) => setParams({ tab })}
-          onPickRun={(run) => void notMoved(api.runEvents(run)).then((found) => setEvents((current) => merge(current, found)), () => undefined)}
+          onPickRun={(run) => void fresh(api.runEvents(run)).then((found) => setEvents((current) => merge(current, found)), () => undefined)}
         />
       ) : (
       <>

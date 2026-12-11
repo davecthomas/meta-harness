@@ -1,8 +1,8 @@
 # Deploys main to Google Cloud after every merge that has something to deploy, once the merged files have passed
 # their checks: on the pull request that merged them when it held exactly those files, else on main at that
 # commit. A merge deploys nothing when only documentation changed since the commit production runs
-# (deploy/production_needs.py). A deploy whose commit a newer merge has replaced on main stops before it changes
-# anything, and the newer one deploys both. A deploy started by hand always deploys.
+# (deploy/production_needs.py). A deploy ships its own commit once that commit's checks pass, even when newer
+# merges landed while it waited. A deploy started by hand always deploys.
 #
 # A deploy is both Terraform stacks, in order. First the platform stack (deploy/terraform/platform): the
 # network, the identities and their roles, the secrets' containers. It is applied only when its plan
@@ -28,7 +28,9 @@ on:
         default: ""
         type: string
 
-# One deploy at a time. A newer merge waits for the running deploy, and replaces any that is waiting.
+# One deploy at a time. A newer merge waits for the running deploy, and replaces any that is waiting, so the newest
+# merge deploys next. A running deploy is never canceled: when each one stopped itself as main moved, merges that
+# landed faster than main's checks finished stopped every deploy.
 concurrency:
   group: deploy
   cancel-in-progress: false
@@ -37,9 +39,8 @@ permissions:
   # write: a deploy that passed its smoke task is published as a release of its version (the last step).
   contents: write
   checks: read
-  # read: which pull request a commit merged. write on actions: a deploy a newer merge replaced cancels itself.
+  # read: which pull request a commit merged.
   pull-requests: read
-  actions: write
   id-token: write
   issues: write
 
@@ -235,17 +236,6 @@ jobs:
           CHECKS: "control plane tests|console web app|zero-cost end-to-end check|harness server tests|sandbox runs this repo's checks"
         run: |
           for i in $(seq 1 120); do
-            # A newer merge is on main: its deploy waits behind this one and carries this commit too. So this
-            # one stops here, before it has changed anything, and the newer one starts sooner.
-            if [ "${{ github.event_name }}" = "push" ]; then
-              latest=$(gh api "repos/${{ github.repository }}/commits/main" --jq .sha || true)
-              if [ -n "$latest" ] && [ "$latest" != "${{ github.sha }}" ]; then
-                echo "main is at $latest now: this deploy stops, and that commit's deploy carries this one"
-                # The cancel ends this job within seconds. If it cannot be asked for, the deploy goes on
-                # waiting as before: a stop that fails is never reported as a failed check.
-                gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" && sleep 120 || echo "this deploy could not stop itself, so it goes on"
-              fi
-            fi
             runs=$(gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/check-runs?per_page=100" \
               --jq '.check_runs[] | [.name, .status, (.conclusion // "")] | @tsv')
             failed=$(echo "$runs" | awk -F'\t' -v c="$CHECKS" '$1 ~ "^("c")$" && $2=="completed" && $3!="success"')

@@ -3245,7 +3245,9 @@ Each repo needs branch protection with required checks. Each gateway provider ke
 
 ### Deploys
 
-One deploy runs at a time (`.github/workflows/deploy.yml`). A newer merge can replace it only before it makes changes.
+One deploy runs at a time (`.github/workflows/deploy.yml`). It ships its own commit once that commit's checks pass,
+even when newer merges land while it waits. The newest merge waits behind it and deploys next, and it replaces any
+older merge still waiting to start.
 
 A merge doesn't deploy if only `docs/`, `README.md` and `AGENTS.md` changed since the commit production runs
 (`deploy/production_needs.py`). The VM and edge must both run that commit. Its deploy must have passed, and no later
