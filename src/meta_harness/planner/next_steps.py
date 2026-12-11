@@ -44,7 +44,7 @@ from meta_harness import db, outbound
 from meta_harness.events.client import stable_event_id
 from meta_harness.planner import narratives, overview, specs, updates
 from meta_harness import errors
-from meta_harness import passes, prompts
+from meta_harness import prompts
 from meta_harness import inbound
 
 log = logging.getLogger("meta_harness.planner")
@@ -230,9 +230,8 @@ class NextSteps:
 
     def __init__(self, tasks: Any, events: Any, writer: Writer | None = None) -> None:
         self.tasks, self.events, self.writer = tasks, events, writer or write
-        self._writing: dict[str, asyncio.Task] = {}
-        # The facts the last writing started for each goal was for.
-        self._asked: dict[str, str] = {}
+        # The writing under way for each goal: two readers of one page share the one call.
+        self._writing = narratives.Writing()
         # Why the last writing for a goal failed, with the facts it was for: told to the next read, once.
         self._failed: dict[str, tuple[str, str]] = {}
 
@@ -288,6 +287,7 @@ class NextSteps:
             NextStepsError: None are stored and none can be written now. The message says why and what to do.
         """
         goal_id = goal["id"]
+        seen = self._writing.seen(goal_id)
         begun = await asyncio.to_thread(started, goal_id)
         kept = await asyncio.to_thread(stored, goal_id)
         shown = await asyncio.to_thread(self._shown, kept, begun, goal)
@@ -317,17 +317,8 @@ class NextSteps:
             # Said once: the read after this one tries again.
             why = self._failed.pop(goal_id)[1]
         else:
-            under_way = self._writing.get(goal_id)
-            if under_way is not None and under_way.done() and self._asked.get(goal_id) == digest:
-                # These facts were written while this read gathered them: it looked for stored steps before
-                # the writing ended. Show what was written. Starting again here paid for the same steps twice.
-                kept = await asyncio.to_thread(stored, goal_id)
-                if kept and kept["digest"] == digest:
-                    return await asyncio.to_thread(self._shown, kept, begun, goal)
-            if under_way is None or under_way.done():
-                prompt = prompts.render("goal-facts", facts=json.dumps(found, indent=1, default=str))
-                self._asked[goal_id] = digest
-                self._writing[goal_id] = passes.once("writing of next steps", self._write(goal_id, digest, prompt))
+            prompt = prompts.render("goal-facts", facts=json.dumps(found, indent=1, default=str))
+            self._writing.start(goal_id, seen, "writing of next steps", lambda: self._write(goal_id, digest, prompt))
             return shown | {"stale": bool(kept), "writing": True}
         if kept:
             return shown | {"stale": True, "why": why}
