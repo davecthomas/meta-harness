@@ -140,6 +140,11 @@ KINDS: dict[str, Kind] = {
         "{goes_on}",
         "The rest of the goal goes on without it.",
     ),
+    "yolo_first_move": Kind(
+        "{stopped}",
+        "Muxxy will {does} now.",
+        "Its goal runs at YOLO, so Muxxy presses the task's first button itself.",
+    ),
     "waits_on_outside": Kind("{outside}", ""),
     "needs_github_connection": Kind(
         "GitHub no longer accepts the connection this task works through.",

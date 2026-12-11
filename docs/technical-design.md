@@ -760,8 +760,9 @@ it goes on without a person, and which known problems it must prevent.
    again, or merge what passed the merge test. The same holds for a retry after a system failure or with a stronger
    model.
 5. **A failing step is not repeated without limit.** The Task Manager sends a task back at most three times. Where it
-   can it changes the step: a stronger model first, then a person. At Assertive and YOLO the work is set aside in
-   place of asking a person.
+   can it changes the step: a stronger model first, then a person. At Assertive, Muxxy sets the work aside in place
+   of asking a person. At YOLO, it takes the best move it may take itself while that move has tries left, and sets
+   the task aside once none is left.
 6. **A person is asked only for a decision or a permission that is theirs to give.** The ask says what happened in
    two lines. It offers actions ordered by expected outcome, best first. Each action is a button that does the whole
    job and says what it may spend. Reading something is never the action asked for.
@@ -812,8 +813,9 @@ recommended:
 3. Fix the findings that fail the merge test.
 4. Try again with a stronger model, once.
 5. Close it, when other merged work already covers it.
-6. Ask a person, with the actions that remain as buttons, best first. At Assertive and YOLO, set it aside, finish the
-   rest, and list it in the goal's report with a button to try it again.
+6. Ask a person, with the actions that remain as buttons, best first. At Assertive, set it aside, finish the rest,
+   and list it in the goal's report with a button to try it again. At YOLO, take the best of those actions that
+   Muxxy may take itself, and set the task aside once none is left.
 
 A failed task's moves come from what lifts its cause (`failures.CAUSES` `lift`), never from its status alone:
 
@@ -825,7 +827,12 @@ A failed task's moves come from what lifts its cause (`failures.CAUSES` `lift`),
 
 The list of needs reads the same answer (`actions.after_failure`). It offers Retry only when a new run can pass now,
 and the task's page, labeled for the step, when a person's step comes first. A cause Muxxy waits out gives no need.
-At YOLO, Muxxy never runs a task again while its cause holds (`moves.taken_at_yolo`).
+At YOLO, a stop that Assertive would set aside takes the first move its buttons offer that Muxxy may take itself:
+Retry, a stronger model's fix rounds, or Resolve and merge (`moves.taken_at_yolo`, `rules._first_move`). The
+decision is Muxxy's (`yolo_first_move`), and it does what the button does: a failed task runs again, and a task
+parked at its pull request goes back through its review loop. Each such move is one of the task's drives, so the
+Task API's cap of three bounds it. While the task's cause holds, Muxxy sets it aside instead. While a system a run
+needs is down, the move waits for it.
 
 A task that failed on its own work, asked of a person or set aside, has no recommended move. Its sentence says what
 stopped it, by its diagnosis, and what would let it go on (`said.py` `STOPS`). A task that waits before the next try names the clock time the Task Manager acts, from when it
@@ -838,7 +845,11 @@ At Assertive and YOLO, what would wait for a person's decision is set aside (`pl
 finishes the rest:
 
 - **A task** the supervisor has tried every step on, and any task blocked behind it. Its standing is `set_aside`,
-  under the planner, with the reason and the actions offered (`SETS_ASIDE` in `supervisor/rules.py`).
+  under the planner, with the reason and the actions offered (`SETS_ASIDE` in `supervisor/rules.py`). At YOLO,
+  Muxxy sets a task aside only once no move it may take itself is left on it. Until then it takes the first such move,
+  as a person pressing its button would ([What is tried, in order](#what-is-tried-in-order)). A YOLO goal that
+  resumes needs nothing more: the next pass decides each task again, a task with a move left takes it, and the
+  sweep clears its set-aside reason.
 - **An issue held for a person's decision**, such as a copy, an outsider's issue, or one that joined after the plan
   was approved. An issue missing parts runs as it is. The planner splits a large one first; it runs whole when that
   fails.
@@ -1122,7 +1133,7 @@ Autonomy says how much is done without asking. The console calls the levels Chil
 | `ask` | An operator | The supervisor asks before each merge, send-back, retry or stronger model |
 | `standard` | An operator | The supervisor takes those steps. A clean pull request waits for the operator |
 | `full` | An operator | `standard`, with `auto_merge` on. Some work that would wait for a person is [set aside](#how-muxxy-decides) |
-| `yolo` | The planner takes the plan's recommended step | The same as `full` |
+| `yolo` | The planner takes the plan's recommended step | `full`, except that Muxxy takes a stopped task's best move itself before it sets the task aside |
 
 - Even at `ask`, the supervisor recovers tasks with no workflow, waits, and ends tasks whose pull request ended.
 - A goal can take only a level in the task policy's `autonomy_modes`. YOLO is off until an admin adds it, and stops
