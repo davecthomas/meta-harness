@@ -72,6 +72,7 @@ _PERMANENT = re.compile(
     "|".join(
         [
             r"HarnessConfigError",
+            r"ImageMissing",
             r"spend limit",
             r"\((?:max_turns|turn_limit|max_minutes|time_limit|spend_limit)\)",
             r"pi changed nothing",
@@ -180,6 +181,7 @@ CAUSES: dict[str, Cause] = {
     "BudgetUnavailable": Cause("retry"),
     "NoModelKey": Cause("ask", permission="model_key"),
     "HarnessConfigError": Cause("none", "config"),
+    "ImageMissing": Cause("none", "config"),
     # --- the reason a run ended (the harness server's end_reason) ---
     "max_turns": Cause("none", "limit", out_of_run=True),
     "turn_limit": Cause("none", "limit", out_of_run=True),
@@ -245,7 +247,7 @@ DIAGNOSES: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(r"refused the run grant \(422\).*spend_limit_usd.*'input': '([0-9.]+)'", re.DOTALL),
     ),
     ("grant_refused", re.compile(r"refused the run grant \((\d+)\)")),
-    ("config", re.compile(r"HarnessConfigError")),
+    ("config", re.compile(r"HarnessConfigError|ImageMissing")),
     ("spend_limit", re.compile(r"spent its (\$[0-9.,]+) spend limit|spend_limit")),
     ("cut_off", re.compile(r"\(cut_off\)")),
     ("no_change", re.compile(r"pi changed nothing")),
@@ -454,9 +456,11 @@ MUXXY_ERROR_TYPES = frozenset(
         "GatewayUnavailable",
     }
 )
-# A service the run was given (its database, the egress proxy) stopped under it, and the run was stopped at once
-# (run_service/activities.py _watch_services). Its sandbox cannot be kept, so the next candidate starts with its own.
-FRESH_SANDBOX_ERROR_TYPES = frozenset({"ServiceLost"})
+# Error types on Muxxy's side that the same run cannot get past, so the next candidate starts with a sandbox of its
+# own: a service the run was given (its database, the egress proxy) stopped under it and the run was stopped at once
+# (run_service/activities.py _watch_services), or the candidate's harness profile names an image this machine does
+# not have (run_service/sandbox.py ImageMissing), which another candidate's profile may have.
+NEW_SANDBOX_ERROR_TYPES = frozenset({"ServiceLost", "ImageMissing"})
 # Run end reasons that are Muxxy's: the harness or its server failed, not the model.
 MUXXY_END_REASONS = frozenset({"harness_error", "server_shutdown"})
 # Run end reasons that are the model provider's.
@@ -481,7 +485,7 @@ def of_run(error_type: str, end_reason: str, detail: str) -> RunFailure:
     """Whose a run's failure is and what to do next, from the error type an activity raised, the reason the run
     ended and the detail. Muxxy's own failures take the run up again, whatever the model; the provider's move to
     the next candidate; a failure of the work ends the task, as the workflow does today."""
-    if error_type in FRESH_SANDBOX_ERROR_TYPES:
+    if error_type in NEW_SANDBOX_ERROR_TYPES:
         return RunFailure(MUXXY, NEXT_CANDIDATE, error_type)
     if error_type in MUXXY_ERROR_TYPES:
         return RunFailure(MUXXY, TAKE_UP_AGAIN, error_type)
@@ -494,8 +498,9 @@ def of_run(error_type: str, end_reason: str, detail: str) -> RunFailure:
 
 # The steps the run workflow took before it asked of_run, which its workflows from before that change still take,
 # so they replay as they ran (run_service/workflows.py, patch run-failure-owner). They go with that patch's old branch.
+# ImageMissing was a SandboxUnavailable then, so it moves on there too.
 _EARLIER_NEXT_ERROR_TYPES = frozenset(
-    {"SandboxUnavailable", "HarnessUnavailable", "GatewayUnavailable", "ServiceLost", "TimeoutError"}
+    {"SandboxUnavailable", "HarnessUnavailable", "GatewayUnavailable", "ServiceLost", "TimeoutError", "ImageMissing"}
 )
 _EARLIER_NEXT_END_REASONS = frozenset({"model_error", "harness_error", "server_shutdown"})
 

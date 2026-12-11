@@ -1082,6 +1082,8 @@ async def _lease(
     services its harness profile asks for beside it."""
     try:
         box = await sandbox.ensure(run_id, ref, image, resources, services)
+    except sandbox.ImageMissing as err:
+        raise ApplicationError(str(err), type="ImageMissing", non_retryable=True) from err
     except sandbox.SandboxError as err:
         outside.gave_up("sandbox_host", str(err))
         raise ApplicationError(str(err), type="SandboxUnavailable", non_retryable=True) from err

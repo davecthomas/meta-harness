@@ -425,6 +425,21 @@ async def test_a_failure_on_the_models_side_still_moves_on_and_one_on_its_own_wo
     assert "ended for good" in str(failure.value.cause) and len(ended.runs) == 1
 
 
+async def test_a_candidate_whose_image_is_missing_moves_on_at_once(env):
+    """Images are built on the machine and never pulled: taking the same run up again starts the same missing
+    image, while the next candidate's profile may name one the machine has."""
+    first, second = TIERS["standard"]
+    script = Script(
+        ends={first.label: ("FINISHED", "completed"), second.label: ("FINISHED", "completed")},
+        down={first.label: ["ImageMissing"]},
+    )
+
+    result = await _run(env, script)
+
+    assert [r.candidate.label for r, _ in script.runs] == [first.label, second.label]
+    assert [a.decision for a in result.attempts] == ["next_candidate", "finished"]
+
+
 def test_the_workflow_keeps_no_cause_list_of_its_own():
     """Which failure is whose is failures.py's to say (of_run): a module-level set, tuple or list of error types or
     end reasons in workflows.py is a second answer that drifts from it."""

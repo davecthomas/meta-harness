@@ -2838,6 +2838,7 @@ ERROR_KINDS = {
     "CodeHostError": "run_code_host_error",
     "NoModelKey": "run_no_model_key",
     "HarnessConfigError": "run_config_error",
+    "ImageMissing": "run_config_error",
     "SandboxUnavailable": "run_system_down",
     "HarnessUnavailable": "run_system_down",
     "GatewayUnavailable": "run_system_down",

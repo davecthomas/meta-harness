@@ -391,7 +391,7 @@ could try to mislead it. Neither can be trusted with credentials or the host.
 control listener, which accepts connections only from the host.
 
 **When they fail.** If a sandbox cannot start, Muxxy takes the same run up again ([Running a
-candidate](#running-a-candidate)). By default, the worker checks the proxy and test database every 15 seconds. If one
+candidate](#running-a-candidate)). If its image isn't on the machine, Muxxy tries the next candidate. By default, the worker checks the proxy and test database every 15 seconds. If one
 stops, it ends the run, records why and tries the next candidate, which gets a sandbox of its own. Docker
 restarts a stopped proxy by itself: the container runs with `--restart unless-stopped`, set in `start_egress`. Runs
 fail only until it is back up. `make down` removes the container, so a stopped local stack stays stopped.
@@ -1901,8 +1901,10 @@ Manager reads the same module's table (`CAUSES`), so the two agree.
   task. No other candidate runs. A workflow from before the `run-failure-owner` patch tries the next candidate
   instead, and fails at once on its sixth worker shutdown.
 - **Try the next candidate:** after `model_error`, the model provider's failure. Muxxy also does this when the run
-  loses a service Muxxy gave it (`ServiceLost`): its sandbox can't be kept, so the next candidate gets its own. If no
-  candidate is left, the task fails.
+  loses a service Muxxy gave it (`ServiceLost`). Its sandbox can't be kept, so the next candidate gets its own. It
+  does this too when the candidate's harness profile names an image the machine lacks (`ImageMissing`). The machine
+  builds its own images and never pulls one, so the same run would meet the same gap. The next candidate's profile
+  may name an image the machine has. If no candidate is left, the task fails.
 - **Hold for budget:** after `spend_limit`. The same candidate runs again if more budget is approved. Otherwise, the
   task fails.
 - **Fail:** after `max_turns`, `max_minutes`, a clone or configuration error, or any other failure. After a turn or

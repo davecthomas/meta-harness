@@ -43,8 +43,9 @@ def test_unknown_error_type_is_final() -> None:
     assert failures.of_run("CodeHostError", "", "clone failed").step == "final"
 
 
-def test_a_run_that_lost_a_service_starts_on_the_next_candidate_with_a_sandbox_of_its_own() -> None:
-    got = failures.of_run("ServiceLost", "", "its database stopped")
+@pytest.mark.parametrize("error_type", ["ServiceLost", "ImageMissing"])
+def test_a_run_the_same_sandbox_cannot_carry_starts_on_the_next_candidate_with_its_own(error_type: str) -> None:
+    got = failures.of_run(error_type, "", "its database stopped, or its image is not here")
     assert (got.whose, got.step) == ("muxxy", "next_candidate")
 
 
@@ -54,6 +55,7 @@ def test_a_run_that_lost_a_service_starts_on_the_next_candidate_with_a_sandbox_o
         ("TimeoutError", "", "next_candidate"),
         ("HarnessUnavailable", "", "next_candidate"),
         ("ServiceLost", "", "next_candidate"),
+        ("ImageMissing", "", "next_candidate"),
         ("WorkerShutdown", "", "final"),
         ("CodeHostError", "", "final"),
         ("", "harness_error", "next_candidate"),

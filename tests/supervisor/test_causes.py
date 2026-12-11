@@ -28,6 +28,11 @@ RECORDED = {
     "BudgetUnavailable": ("run_error", "BudgetUnavailable: the budget could not be read"),
     "NoModelKey": ("run_no_model_key", "NoModelKey: the goal's owner has set no model key"),
     "HarnessConfigError": ("run_config_error", "HarnessConfigError: the profile names no model"),
+    "ImageMissing": (
+        "run_config_error",
+        "ImageMissing: the image harness-pi:old is not on this machine. Build it, or name an image it has in the "
+        "harness profile",
+    ),
     "max_turns": (
         "run_ended_for_good",
         "run 1 on harness:pi/claude:opus ended for good: ended ERROR (max_turns): None",
@@ -139,7 +144,7 @@ def test_every_error_type_and_end_reason_a_workflow_tells_apart_is_a_cause():
     failures.of_run tells apart, Muxxy's own and the provider's. A code host's error is left to its words, which
     say whether the host refused or was down."""
     by_words = {"CodeHostError"}
-    named = {*workflows.ERROR_KINDS, *failures.MUXXY_ERROR_TYPES, *failures.FRESH_SANDBOX_ERROR_TYPES}
+    named = {*workflows.ERROR_KINDS, *failures.MUXXY_ERROR_TYPES, *failures.NEW_SANDBOX_ERROR_TYPES}
     named |= {*failures.MUXXY_END_REASONS, *failures.PROVIDER_END_REASONS, workflows.WORKER_SHUTDOWN}
     assert named - set(failures.CAUSES) == by_words
 
