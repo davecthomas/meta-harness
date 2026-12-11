@@ -157,8 +157,9 @@ RULES: list[tuple[str, Callable[["_Found", str], Diagnosis]]] = [
     (
         "infrastructure",
         lambda _m, _d: _said(
-            "The sandbox or harness of the task's run stopped",
-            "The run stopped on a fault in the sandbox, the harness server or a worker restart, not in the task's work.",
+            "A system the task's run needs stopped answering",
+            "The run stopped on a fault on Muxxy's side: its sandbox, its harness server, the HTTP Gateway, a worker "
+            "restart or a lost heartbeat.",
             "Retry the task. If it fails again, its page links the warnings and errors logged for it.",
             ["retry", "task"],
         ),
