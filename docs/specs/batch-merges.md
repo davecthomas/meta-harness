@@ -28,21 +28,24 @@ tree matched the batch's tree exactly.
 
 1. When two or more of a repo's pull requests are ready to merge, the repo's checks run once on all of them
    together.
-2. On green, each pull request merges on its own, in order, as its own squash commit with its task's `Version:`
-   line and provenance trailers. Nothing else Muxxy merges lands between them.
-3. After the last merge, the base holds exactly the tree the checks passed.
+2. On green, the batch lands on the base in one push of the commit its checks passed. Each pull request lands as
+   its own commit, with its task's `Version:` line and provenance trailers, and shows as merged.
+3. The base moves once, from the commit Muxxy built the batch on to the commit its checks passed. It never holds
+   part of a batch, so no part of one runs main's checks or deploys alone.
 4. A pull request that conflicts with the others, or breaks the combination, leaves the batch and goes back to its
    task. The others still merge.
 5. A batch calls no model: no new review and no spend.
-6. Each task learns that its pull request merged the way it does now.
-7. A base that requires up-to-date branches, or uses GitHub's merge queue, still merges correctly.
+6. Each task learns that its pull request merged the way it does now. A merge a person asked for lands whatever
+   the goal's `auto_merge` says, as today.
+7. A base whose rules refuse a direct push, or that uses GitHub's merge queue, still merges correctly.
 8. Batches ship off. An admin turns them on for the deployment, and can turn them off for one repo.
 
 ## Where things are
 
-- **The merge step.** `RunTask._merge` (`run_service/workflows.py`) reads `auto_merge` (`goal_auto_merge`), waits
-  while the base fails its checks (`_wait_for_base`), and runs the security review a held path needs. Then it calls
-  the `merge_pr` activity.
+- **The merge step.** `RunTask._merge` (`run_service/workflows.py`) reads the goal's `auto_merge`
+  (`goal_auto_merge`), unless an operator or the Task Manager asked for the merge (`asked_for`). It waits while the
+  base fails its checks (`_wait_for_base`), and runs the security review a held path needs. Then it calls the
+  `merge_pr` activity.
 - **`merge_pr`** (`run_service/activities.py`) takes `merge_lock(repo)`, a Postgres advisory lock it waits for up to
   `MERGE_LOCK_WAIT_SECONDS` (40). It holds a change to `HELD_PATHS` for an operator, calls `merge_pull_request` with
   the base, and emits `pull_request_merged`.
@@ -65,8 +68,12 @@ tree matched the batch's tree exactly.
 - **A pass in the worker.** `run_service/worker.py` already runs one repeating pass (`run-folders`).
 - **This repo.** Main has no branch protection and no rulesets (read on December 11, 2026). Nothing on GitHub
   requires an up-to-date branch: the one-at-a-time rule is Muxxy's own. The repo belongs to a user account. Its
-  push workflows run each main commit's checks to the end (`control-plane.yml`, `e2e.yml`). The deploy waits for
-  them unless the merged tree equals the merged pull request's head tree (`deploy/tested_already.py`).
+  push workflows run each main commit's checks to the end (`control-plane.yml`, `e2e.yml`).
+- **This repo's deploy** (`.github/workflows/deploy.yml`). Each push to main starts one, and one runs at a time. A
+  newer push replaces a deploy still waiting. A running deploy is never canceled, and it ships its own commit. It
+  waits for that commit's checks, unless the commit's tree equals its merged pull request's head tree and that head
+  passed (`deploy/tested_already.py`). A check that fails there stops the deploy, which opens an issue. A push that
+  changes only documentation deploys nothing (`deploy/production_needs.py`).
 
 ## The design
 
@@ -74,24 +81,30 @@ tree matched the batch's tree exactly.
 
 Muxxy keeps a ready list: the pull requests ready to merge into each repo's base. One **batch** at a time holds the
 base. While a batch is open, no other Muxxy merge lands on that base. A batch has one to `max_members` pull requests.
-The repo's merge lock still covers each merge. The batch holds the base between merges and while its checks run.
+The batch holds the base from the moment it forms until its one push lands it. The repo's merge lock covers that
+push.
 
 ### Joining
 
-By the time `_merge` reaches `merge_pr`, it has decided Muxxy may merge. `auto_merge` was on, or an operator or the
-Task Manager asked. The base was not failing its checks, and any security review passed. At that point the
-workflow calls a new activity, `join_merge`, before `merge_pr`:
+By the time `_merge` reaches `merge_pr`, it has decided Muxxy may merge. A merge an operator or the Task Manager
+asked for (`asked_for`) decides yes whatever the goal's `auto_merge` says. Otherwise `_merge` reads the goal's
+`auto_merge`. The base was not failing its checks, and any security review passed. At that point the workflow calls
+a new activity, `join_merge`, before `merge_pr`:
 
 - When the branch holds the base's newest commit, nothing waits and no batch is open, the answer is `now`. The task
   calls `merge_pr` as today, which merges at once. Its row keeps a second task from taking `now` in the same seconds.
 - Otherwise the task's row goes on the ready list with its head commit, and the task waits its turn.
+
+The member keeps that one decision for the life of the batch. Nothing reads `auto_merge` again while it waits, as
+nothing reads it between `_merge`'s decision and its merge today. A person who wants to stop a waiting member
+cancels its task, which takes it out of the batch.
 
 Every task pull request Muxxy would merge now may join, from any goal. These merge alone, as today:
 
 - A change to a workflow file, or to a file a changed workflow runs: the change `code_hosts.workflow_change` reads
   is not empty. See [Edge cases](#edge-cases).
 - A local repo (`code_hosts.is_local`). It runs no checks to share.
-- A base whose rules require up-to-date branches. See [Edge cases](#edge-cases).
+- A base whose rules refuse a direct push from Muxxy. See [Edge cases](#edge-cases).
 
 ### Forming a batch
 
@@ -115,7 +128,8 @@ GitHub App.
 2. Create the branch `mh-batch/<batch>-<try>` at that commit. Task branches use `mh/`, and code reads that prefix
    (`planner/tracker_progress.py`), so a batch branch stays outside it.
 3. Merge each member's head into the branch, in order, through GitHub's merges endpoint, as `_bring_base_in` does.
-   Each merge commit ends with the deployment's provenance trailers. The commit after each member is its **step**.
+   Each merge commit gets the message `merge_pull_request` writes for that member today: its title, its task's
+   `Version:` line and its provenance trailers. That commit becomes the member's own commit on the base.
 4. A member whose head does not merge in cleanly leaves the batch, and the rest go on. It goes to the front of the
    next batch. If it conflicts there as the first member, the conflict is with the base. Its task then gets
    `conflict`, as today, and a fix run resolves it.
@@ -142,32 +156,32 @@ Each pass reads the head's checks against the base's rules (`head_checks`, `pend
 Each pass also reads each member's pull request (`read_pull_request`). A member whose head moved, or whose pull
 request closed or merged, leaves at once. The pass then rebuilds the batch without it, as its next try.
 
-### Merging the members
+### Landing the batch
 
-On green the batch turns to merging, and members merge in batch order. The member whose turn it is gets `go` from
-its next `merge_turn` call, with the commit the base must be at and its step's tree. Its workflow reads `auto_merge`
-again, since a merge needs it at that moment. Then it calls `merge_pr` with the batch's facts:
+On green, the pass lands the whole batch with one push:
 
-1. Under `merge_lock`, the base's newest commit must be the one expected. For the first member that is the batch's
-   base commit. After that it is the last member's merge commit.
-2. `merge_pull_request` runs with no base, so it brings nothing in. It squash-merges the reviewed head, with the
-   task's `Version:` line and provenance trailers as now. One more trailer, `Merge-Batch:`, names the draft.
-3. The merge commit's parent must be the expected commit, and its tree must equal the step's tree (`tree_of`).
-4. `merge_pr` records the merge on the batch, which passes the turn on. It emits `pull_request_merged` as now.
+1. It runs each member through the gate `merge_pr` runs today: a change to `HELD_PATHS` needs an operator's Merge or
+   a passed security review at that head (`operator_merge_paths`, `_pull_passed`). The gate becomes one function
+   that both call. A member it holds leaves, and the pass rebuilds the batch without it.
+2. It reads each member's head once more. A member whose head moved leaves the same way.
+3. Under `merge_lock`, it moves the base to the draft's head in one fast-forward (`advance_base`). GitHub refuses a
+   ref update that is not a fast-forward. So the push lands only while the base is still at the batch's base commit,
+   and nothing can land in between.
+4. GitHub marks each member's pull request merged, since its head commit is now on the base. The pass records each
+   member as landed, with its own merge commit.
+5. It closes the draft if GitHub left it open, and deletes the batch branch.
 
-A member's head never changes in a batch. So each merge is of the commit its review read, and a security review's
-digest still matches it.
+Each member lands as a merge commit on main's first-parent line, where a single pull request today lands as a
+squash commit. `versioning.py` counts first-parent commits, so each member still bumps the version once, by its own
+`Version:` line. The member branch's own commits come into main's history as second parents. A revert of one
+member is `git revert -m 1` of its merge commit.
 
-The merging stops at the first member that does not merge. Its goal turned `auto_merge` off, someone canceled its
-task, GitHub refused, its head moved, or the base moved under it. That member's result goes to its own loop, as
-today. The batch tested the members after it together with it, so they go back to the ready list ahead of newer
-rows. Their leave count stays the same, since the failure was not theirs.
+A member's head never changes in a batch. So the base receives exactly the commit each review read, and a security
+review's digest still matches it.
 
-When the last member merges, the pass closes the draft with a comment and deletes its branch (`close_pull_request`).
-
-A tree that differs at step 3 means the merges did not match as Muxxy expected. The pass logs an error marked
-`defect`, so System health lists it, and stops the batch. The member that merged stays merged. Its own after-merge
-watch reads the base's checks, as for any merge.
+GitHub refuses the fast-forward when the base moved: a person merged, or a workflow from before the patch did. The
+pass then rebuilds the batch on the new base. That costs one more run of the checks and does not count as a try. A
+push the base's rules refuse ends the batch with a setting error (see [Edge cases](#edge-cases)).
 
 ### When the checks fail
 
@@ -176,23 +190,28 @@ After the rerun, a red batch finds the member that broke it by testing halves:
 - In a batch of one, that member broke it.
 - Otherwise the next try tests the first half, rounded up, on the same base commit, as a new branch and draft. The
   draft before it closes with a comment that names the next.
-  - If that half passes, it merges. The rest go back to the ready list ahead of newer rows, and form the next batch
+  - If that half passes, it lands. The rest go back to the ready list ahead of newer rows, and form the next batch
     on the new base.
   - If it fails, the search goes on inside that half, and the rest go back to the ready list.
 - A batch takes at most `tries` (4) tries after its first. Past them, the members still in it go back to the ready
   list, and each leave counts.
 
 The member found leaves with the names of the failed checks. Its loop brings the base in (`bring_base`), which now
-holds the members that merged. Its own checks then fail on its own pull request, and a fix run gets the job's log,
+holds the members that landed. Its own checks then fail on its own pull request, and a fix run gets the job's log,
 as today. If its own checks pass after all, its review stands when its diff did not move (`same_diff`), and it joins
 again. A member that has left `leaves` (2) batches goes in a batch of one from then on. That caps how often one pull
 request can hold the others up.
 
 ### How each task learns its pull request merged
 
-This does not change. Each member's own workflow calls `merge_pr`, which merges that pull request and emits
-`pull_request_merged`. `_after_merge` then waits for the merge commit's checks and deploy. Tracker progress, the
-shipped version and the task's close read the same records as before.
+A landed member's `merge_turn` answers `landed`, and its workflow calls `merge_pr` as it would have. `merge_pr`
+reads the pull request and finds it merged (`_merged`, the check that already handles a merge whose answer was
+lost). It emits `pull_request_merged` with the member's own merge commit, from the batch's record. Tracker
+progress, the shipped version and the task's close read the same records as before.
+
+Unlike a single merge, main's push checks and its deploy run only on the commit the push landed: the batch's head.
+So `merge_pr` hands `_after_merge` that commit to watch, and each member reads Live once it deploys. The batch's
+head holds each member's own merge commit, which the member's event names.
 
 ### Checks on the base between members
 
@@ -200,38 +219,42 @@ A finding from PR #1416: when its five members merged, each merge commit on main
 The commits between the first and the last held the runners, and the last commit's checks waited behind them.
 Dependabot pull requests that opened at the same time made the wait longer.
 
-The runs on those commits test nothing new. Once member k+1 merges, commit k is no longer the base's newest. A later
-commit holds it, and its tree is a step toward the tree the batch passed. Nothing deploys it alone: this repo's
-deploy replaces a waiting deploy with the newest. The batch tested the whole tree and no single step. Muxxy accepts
-that, since no step stays the base's newest commit.
+Merged one at a time, those in-between commits can also go live alone. This repo starts a deploy for each push to
+main at once, and a running deploy is never canceled and ships its own commit. So the first member's commit can
+deploy while the later members are already on main, though the batch passed only on the full set. That commit's
+checks can fail and open a deploy issue. If merging stops partway, the partial set stays main's newest commit,
+untested as a whole.
 
-To stop paying for them:
+The rule: **a batch reaches the base in one push, at the commit its checks passed.** The base never holds part of a
+batch as its newest commit. GitHub runs push workflows once for a push, on its head. So main's checks run once, on
+the tested commit, and one deploy runs, for that commit. Nothing checks or deploys an in-between commit on its own,
+so none can open a deploy issue. A batch that stops before its push leaves the base where it was. The draft's own
+checks ran on that same commit, so this repo's deploy finds them passed there.
 
-- **Muxxy cancels them.** After member k+1 merges, the pass cancels the push runs on commit k that are still queued
-  or running (`cancel_runs`). It cancels a run only when the same workflow passed on the batch's head. So a workflow
-  that never runs on a pull request, such as a deploy, keeps running. It never cancels a run on the base's newest
-  commit. If the batch stops at commit k, that commit is the newest, and its checks run.
-  - Permission: the GitHub App's Actions: write grant. The App already asks for it to rerun failed jobs
-    (`WRITE_ACTIONS`).
-  - What it breaks: a canceled run reads as a failure to anything that judges commit k alone. Muxxy's own readers
-    already judge a canceled check by the same check on a newer commit that holds it (`_merge_runs`,
-    `planner/merge_checks.py`). A repo's deploy that waits on each commit's checks, as this repo's does, needs a
-    change first. It should stop as superseded when a newer commit on main holds its commit. That change is to a
-    workflow file, so a person approves it, or a security review at Assertive and YOLO.
-- **The repo's checks skip them.** A first job in each push workflow decides whether the rest run. It can skip a
-  commit safely only when the commit's tree equals the head of a batch that passed. That is the last member's
-  commit. The job finds the batch through the commit's `Merge-Batch:` trailer, as `deploy/tested_already.py` lets
-  a deploy skip its wait. It trusts the trailer only as a pointer: it compares the trees and reads the batch's
-  checks itself.
-  - Why only the last commit: when an in-between commit lands, nobody knows yet whether the batch will finish. If
-    it stops there, that commit is the base's newest and needs its checks. A job that waited for the next member
-    would hold a runner while it waited.
-  - Permission: no new App grant. The job reads with the workflow's own token. It changes the repo's workflow
-    files, which a person approves.
+The options weighed:
 
-The two fit different commits. Muxxy cancels the in-between runs on a repo that turns `cancel_between` on.
-Skipping the last commit's checks is the repo's own choice, since its checks say what its owners count as good. Both
-are off by default. On this repo, the deploy change merges before `cancel_between` turns on.
+- **The deploy waits for the batch's last commit.** Members merge one at a time, each with a trailer that names
+  the batch, and the deploy skips a commit the trailer marks as in-between. Every repo's deploy needs that change,
+  and Muxxy cannot make it for them. Each in-between commit still starts main's checks, which Muxxy would have to
+  cancel, with the App's Actions: write grant. A stop partway still leaves an untested partial set as main's newest
+  commit, one the trailer has already marked as in-between.
+- **The deploy ships only a tree a passed check covered,** with `tested_already.py` taught to accept a passed
+  batch's head. Main's own checks on an in-between commit still pass or fail by themselves. So the first member's
+  commit can still deploy alone or open an issue, unless the deploy also reads the trailer. It needs the same change
+  in every repo.
+- **One fast-forward of the tested branch.** Chosen. It changes no repo's checks or deploy, cancels nothing and
+  leaves no partial state. GitHub refuses a ref update that is not a fast-forward, so a person's merge in the
+  meantime cannot slip in.
+
+What the choice changes:
+
+- Members land as merge commits on main's first-parent line in place of squash commits
+  ([Landing the batch](#landing-the-batch)).
+- Muxxy moves the base's ref itself. That needs the GitHub App's Contents: write grant, which it already holds to
+  write task branches (`WRITE_CODE`). The base's rules must allow the push: no rule that requires a pull request or
+  linear history, and no push restriction that leaves the App out. `merge_rules` reads them, and a base that
+  refuses gets no batches ([Edge cases](#edge-cases)).
+- A batch needs no Actions grant, and Muxxy cancels no runs.
 
 ### Settings
 
@@ -247,7 +270,7 @@ The task policy's `merge_batches`:
 | `leaves` | 2 | How often a pull request may leave a batch before it goes alone |
 
 A repo's registry entry (`Repo` in `planner/repos.py`) adds `merge_batches`, `false` to turn batches off for that
-repo, and `cancel_between`, `false` by default. A bad value falls back to its default through `fallback.py`, and the
+repo. A bad value falls back to its default through `fallback.py`, and the
 service logs an error that names it. `on` falls back to `false`, which is today's path.
 
 ## Why not merge the batch's pull request and close the members
@@ -264,57 +287,53 @@ service logs an error that names it. `on` falls back to `false`, which is today'
 
 ## Edge cases
 
-**A base that requires up-to-date branches.** Muxxy reads the base's rules with a new `merge_rules`: branch
-protection's `strict` flag, the rulesets' `strict_required_status_checks_policy`, and a `merge_queue` rule. On such
-a base, member two cannot merge once member one has. GitHub wants its branch brought up to date first, and its
-required checks to pass again on the new head. A batch saves nothing there.
+**A base that refuses a direct push.** Muxxy reads the base's rules with a new `merge_rules`: branch protection
+and rulesets, for a rule that requires a pull request or linear history, a push restriction, and a `merge_queue`
+rule. Muxxy forms batches only on a base that lets the App push to it. A push those rules refuse anyway ends the
+batch, and its members go back to the ready list. Muxxy logs a setting error (`CodeHostSettingError`), which System
+health shows with the fix, and forms no batch there until an admin changes the repo's entry.
 
 - With GitHub's merge queue on for the base, Muxxy adds the pull request to the queue at its reviewed head where it
   would merge (`enqueue`, through the `enqueuePullRequest` mutation). Then it waits for GitHub to merge it. GitHub's
   queue does the batching, with the repo's `merge_group` checks. Muxxy's own batches stand aside on that base. Today
   Muxxy merges directly and never uses the queue.
-- With no merge queue, Muxxy takes today's path on that base: it brings the base in and checks again, one pull
-  request at a time.
+- Otherwise Muxxy takes today's path on that base: it brings the base in and checks again, one pull request at a
+  time.
 
 **A member's head changes while its batch runs.** A person pushed to its branch, for example. The pass sees the new
-head, the member leaves, and the pass rebuilds the batch without it. If the batch is already merging, GitHub
-refuses the merge at the old head (`head_changed`), and the merging stops there. The member's loop takes the new
-head through checks and review, as now.
+head, the member leaves, and the pass rebuilds the batch without it. A push in the seconds between the last read
+and the fast-forward lands the old head. GitHub then leaves that pull request open, since its newest commit is not
+on the base, and its diff shows only the new commits. `merge_pr` finds it open at a new head (`head_changed`), and
+the member's loop takes the new commits through checks and review, as now.
 
 **A member that changes a workflow file.** It never joins a batch. Building the batch would push its workflow change
 to a new branch outside `GitHub.publish`, which pushes only the exact change a person or a security review approved.
-GitHub would also run the changed workflow there, with the repo's secrets, and the App would need Workflows: write
-for the push. So it merges alone on today's path. The same holds for a change to a file a changed workflow runs.
+GitHub would also run the changed workflow there, with the repo's secrets. The App would need Workflows: write for
+that push and for the base's. So it merges alone on today's path. The same holds for a change to a file a changed
+workflow runs.
 
 **Held paths.** A member that changes a held path joins only after an operator's Merge or a passed security review,
-as today. `merge_pr` checks again at its turn.
+as today. The pass runs the same gate again before the push.
 
 **A person merges into the base mid-batch.** While a try runs, the pass sees the base move and rebuilds on the new
-base. That costs one more run of the checks and does not count as a try. While members merge, the next member finds
-the base moved, and the merging stops there. The members before it stay merged. GitHub's merge takes no expected
-base commit, so a person's merge in the same second can still slip in, as it can today. The parent check at step 3
-names it, and the base's own checks after the merge catch what it breaks.
+base. That costs one more run of the checks and does not count as a try. If the base moves after the pass's last
+read, GitHub refuses the fast-forward, and the pass rebuilds the same way. Nothing lands on a base the batch's checks
+did not cover.
 
 **A person closes the draft.** Muxxy takes that to mean the person wants these merged one at a time. The batch ends,
 and its members merge alone. A person who marks the draft ready and merges it puts every member's work on the base in
 one commit with no `Version:` line. Muxxy then closes each member's pull request with a comment that names the
 draft, and each task closes with that reason. The draft's body asks people not to merge it.
 
-**Deploys on every merge.** Each member's merge starts the base's push workflows, deploys included. On this repo one
-deploy runs at a time, and the newest merge replaces any deploy still waiting. So a batch of five starts at most two
-deploys: the first commit's and the last's. A replaced deploy reads as canceled on its commit. A member's
-after-merge watch judges it by the newer commit that holds it (`_merge_runs`), so each member reads Live once the
-last commit deploys.
-
-This repo's deploy compares the merged tree with the merged pull request's head tree. A member's tree never equals
-its own head's, so every deploy waits for main's checks. With the `Merge-Batch:` trailer, `tested_already.py` can
-compare with the batch's head instead. The last member's commit has the batch's tree, so its deploy can skip that
-wait.
+**Deploys.** A batch lands in one push, so the base's push workflows start once, deploys included, for the commit
+the batch passed. No member's commit deploys alone, and none opens a deploy issue of its own
+([Checks on the base between members](#checks-on-the-base-between-members)). This repo's deploy and its checks need
+no change.
 
 **Text on GitHub.** The draft's title and body, and each closing comment, go through `outbound.prepare` with a
 GitHub `Context`, as fixed text from this code, for engineers. The strings pass speak-simply and no-ai-slop2 before
 they merge (`tests/outbound/test_fixed_strings.py`). The body lists each member's pull request. It says the checks
-run there once for all of them, and that Muxxy merges each member on its own and then closes the draft. It asks
+run there once for all of them, and that Muxxy then lands this exact commit on the base. It asks
 people not to merge it. It names no task or goal, since one batch can hold several owners' work.
 
 **Spend.** Nothing in a batch calls a model. A batch makes no `ai.ask` call, holds no spend limit and needs no
@@ -323,19 +342,20 @@ The checks run on the repo owner's GitHub Actions minutes, as every task pull re
 passes runs them once, where today's loop runs them up to N(N+1)/2 times. Each extra try of a red batch costs one
 more run.
 
-**Temporal.** The workflow's new steps go behind `workflow.patched("merge-batches")`: `join_merge`, the wait for
-`merge_turn`, and the second read of `auto_merge`. A workflow from before the patch merges as now. If it merges into
+**Temporal.** The workflow's new steps go behind `workflow.patched("merge-batches")`: `join_merge` and the wait for
+`merge_turn`. A workflow from before the patch merges as now. If it merges into
 a base a batch holds, the batch sees the base move and rebuilds. Record a history of the new path and keep the old
 ones (`tests/run_service/test_replay.py`). The batch itself is no workflow. Its state is in Postgres, and the pass
 moves it on.
 
-A waiting member asks `merge_turn` every 30 seconds, and every 10 once its batch is merging. The answer says when to
+A waiting member asks `merge_turn` every 30 seconds, and every 10 once its batch has passed. The answer says when to
 ask next, so a replay reads that from the history. The deadlines bound the wait, so a member's history stays far
 below Temporal's event limit.
 
 **Restarts and deploys of Muxxy.** A batch's state is in two tables, and each step can run twice without harm. A
-build starts over on a fresh branch. `open_draft` returns the draft already open for its branch. A merge asked again
-finds it already merged (`_merged`). When a deploy restarts the worker mid-step, the next pass goes on from the row.
+build starts over on a fresh branch. `open_draft` returns the draft already open for its branch. A push asked again
+finds the base already at the batch's head. When a deploy restarts the worker mid-step, the next pass goes on from
+the row.
 
 **GitHub Actions down.** A try whose checks wait on Actions waits for it and asks nobody. Its deadline does not run
 (`outside.py`). Members' status says the batch waits for GitHub Actions. When Actions is back, the checks run again,
@@ -351,8 +371,7 @@ batches off for the repo. A repo whose pull requests run no checks at all gets n
 again. The gather time, the batch ahead of it and its own try's deadline bound the wait.
 
 **The kill switch.** `stop` cancels running tasks, members included. A canceled member leaves, and the pass
-rebuilds the batch without it, or stops the merging there. `drain` changes nothing: running tasks still merge
-through batches.
+rebuilds the batch without it. `drain` changes nothing: running tasks still merge through batches.
 
 ## What people see
 
@@ -361,7 +380,7 @@ through batches.
   The status names the others by pull request number only, since the reader may not see their tasks. For example:
   - `merge_waiting`: `The review of {pr} passed.` and `It waits its turn to merge into {base}.`
   - `merge_batch_testing`: `{Pr} is tested with {others} other pull requests in {batch}.` and
-    `Each merges on its own once the checks pass.`
+    `They land together once the checks pass, each as its own commit.`
   - `merge_batch_left`: `{Pr} left its merge batch: {why}.` and what comes next.
 - **The task's path.** A step for the batch, from the `merge_batch` events: which pull requests it ran with,
   in which draft, and how it ended (`console/src/features/tasks/path.ts`).
@@ -373,9 +392,9 @@ through batches.
 - **The Task Manager.** It leaves a member in a batch alone, since the task is running and the batch's deadline
   ends the wait. The new kinds go in `supervisor/rules.py` as waits that end by themselves (`ENDS_ITSELF`), which
   `tests/test_principles.py` reads.
-- **System health.** A tree that differs (a defect), a repo whose batches get no checks (a setting), and a grant the
-  App lacks to create the branch (`GrantMissing`, as today). An Actions outage shows as it does now. Warning and
-  error messages keep their words once merged (`problems.signature`).
+- **System health.** A base whose rules refused the push (a setting), a repo whose batches get no checks (a
+  setting), and a grant the App lacks to create the branch (`GrantMissing`, as today). An Actions outage shows as
+  it does now. Warning and error messages keep their words once merged (`problems.signature`).
 - **Events.** One new type, `merge_batch` v1, emitted for each member at each step. It holds the batch, the repo
   and base, the draft's number, the step, the try, the members' pull requests, and why a member left or the batch
   ended. Each event names the member's task, so the row rules show each owner their own.
@@ -384,17 +403,17 @@ through batches.
 
 - **Principle 1, merged work:** more merges an hour from the same checks.
 - **Principle 2, a pull request merges when main is better with it:** each member passed its own review and checks,
-  and the batch checks the combination before any member merges.
-- **Principle 3, progress is kept:** a member's head never changes, so each merge is of the reviewed commit. No
-  merge sends another pull request around the loop.
+  and the batch checks the combination before any member lands.
+- **Principle 3, progress is kept:** a member's head never changes, so the base receives the commit its review read.
+  No merge sends another pull request around the loop.
 - **Principle 4, the obvious next step:** forming a batch, rerunning a flaky job and finding the member that broke
   it ask nobody.
 - **Principle 5, no step repeats without limit:** `tries` caps a batch, and `leaves` caps a pull request.
 - **Principle 7, every decision shown:** the status kinds and `merge_batch` events.
 - **Principle 9, spend:** a batch spends nothing.
 - **Principle 11, the repo's own checks and deploy:** they judge the batch, and Muxxy runs them once for many pull
-  requests. It keeps a base's up-to-date rule and GitHub's merge queue. Whether to skip the last commit's checks is
-  the repo's choice.
+  requests. Main's checks and the deploy then run once, on the commit the batch passed, with no change to either.
+  Muxxy batches only where the base's rules let it push, and uses GitHub's merge queue where the repo has one.
 - **Principle 12, outside stops wait:** an Actions outage stops a try's clock and asks nobody.
 - **Principle 13, a deploy disrupts no work:** state in Postgres, steps safe to repeat, and the workflow change behind
   a patch.
@@ -409,8 +428,13 @@ through batches.
 - **One failure holds several pull requests.** A red batch delays every member, and finding the cause costs runs. A
   flaky test now hits several pull requests at once. The rerun comes first, and on December 11 a rerun cost about 15
   minutes.
-- **Bursts on the base.** Members merge seconds apart, so the base's push runs start together and compete with the
-  next batch's checks for runners. Canceling the in-between runs frees most of those runners.
+- **Merge commits on main.** Members land as merge commits, and their branches' own commits come into main's
+  history. `git log --first-parent` reads one commit per pull request, as today. A plain `git log` also shows each
+  run's commits.
+- **Fewer bases qualify.** A base that requires pull requests or linear history gets no Muxxy batches. GitHub's
+  merge queue covers those where the repo has one.
+- **GitHub's word that a member merged.** The design relies on GitHub marking a pull request merged once a push
+  puts its head on the base. Piece 4 confirms that before it merges.
 - **More parts.** A pass, two tables, a workflow wait and new code-host calls. The setting ships off, and today's
   path is the fallback in every case above.
 
@@ -419,57 +443,60 @@ through batches.
 - Running several tries side by side.
 - Batches that span repos.
 - Ordering by priority, past putting base fixes first.
-- Holding the base for one pull request on a base that requires up-to-date branches.
+- Holding the base for one pull request on a base that refuses Muxxy's push.
 
 ## Build plan
 
-Each piece is one task with its tests. Pieces 1, 2, 5, 6, 8 and 9 change held paths (`HELD_PATHS`), so each needs an
+Each piece is one task with its tests. Pieces 1, 2, 5, 6 and 8 change held paths (`HELD_PATHS`), so each needs an
 operator's Merge or a passed security review.
 
 1. **Settings.** `merge_batches` in the task policy, read and checked at startup, with the fallbacks above. A repo's
-   registry entry gains `merge_batches` and `cancel_between`. All off by default.
+   registry entry gains `merge_batches`. All off by default.
    Paths: `config/task_policy.json`, `src/meta_harness/config`, `src/meta_harness/planner/repos.py`, `tests/config`,
    `tests/planner`
 2. **Code-host calls.** New methods on `CodeHost` in `code_hosts/base.py`, beside `merge_pull_request` and
    `bring_base_in`, with the GitHub adapter:
-   - `build_batch(repo, branch, base_sha, heads, provenance) -> list[str]`: creates the branch at `base_sha`,
-     deleting one left by an earlier try, and merges each head in order. Returns each head's step, or `""` for a
-     head that conflicts, which it leaves out.
+   - `build_batch(repo, branch, base_sha, members) -> list[str]`: creates the branch at `base_sha`, deleting one
+     left by an earlier try. Then it merges each member's head in order, with that member's merge message. Returns
+     each member's merge commit, or `""` for one that conflicts, which it leaves out.
    - `open_draft(repo, branch, base, title, body) -> int`: opens a draft pull request, or returns the one open for
      the branch. It reuses the lookup `publish` already makes.
-   - `tree_of(repo, sha) -> str`: the tree a commit holds.
-   - `merge_rules(repo, base) -> MergeRules`: required checks, whether a branch must be up to date, and whether
-     merges go through GitHub's merge queue. `required_checks` becomes a reader of it.
-   - `cancel_runs(repo, sha, workflows) -> list[int]`: cancels the named workflows' queued and running runs on a
-     commit.
+   - `merge_rules(repo, base) -> MergeRules`: required checks, whether the App may push to the base directly, and
+     whether merges go through GitHub's merge queue. `required_checks` becomes a reader of it.
+   - `advance_base(repo, base, to_sha) -> bool`: moves the base to `to_sha` only as a fast-forward. False when
+     GitHub refuses because the base moved.
 
-   `_bring_base_in`'s call to the merges endpoint becomes a helper that `build_batch` shares. `merge_pull_request`
-   takes one more trailer line, for `Merge-Batch:`. A local repo answers none of these: it never batches.
+   `_bring_base_in`'s call to the merges endpoint becomes a helper that `build_batch` shares. The message
+   `merge_pull_request` writes becomes a function that `build_batch` calls for each member. A local repo answers none
+   of these: it never batches.
    Paths: `src/meta_harness/code_hosts`, `tests/run_service/test_merge.py`,
    `tests/run_service/test_required_checks.py`, `tests/run_service/test_batch_code_host.py`
 3. **Records and rules.** A migration adds `merge_ready` (one row per task waiting, with its head, base, join time,
-   batch and leave count) and `merge_batch` (its repo, base, base commit, steps, try, state, draft and deadline).
-   `merge_ready` names a task, so it goes in `row_rules.py`. `run_service/merge_batches.py` decides each next step
-   from a batch's facts: which rows form the next batch, whose turn it is, what a red try does next, and when a
-   deadline has passed. These deciding functions make no code-host or database call, and a thin store sits beside
-   them.
+   its decision to merge, batch and leave count) and `merge_batch` (its repo, base, base commit, members' merge
+   commits, try, state, draft and deadline). `merge_ready` names a task, so it goes in `row_rules.py`.
+   `run_service/merge_batches.py` decides each next step from a batch's facts: which rows form the next batch, when
+   it lands, what a red try does next, and when a deadline has passed. These deciding functions make no code-host or
+   database call, and a thin store sits beside them.
    Paths: `src/meta_harness/run_service/merge_batches.py`, `src/meta_harness/run_service/migrations`,
    `src/meta_harness/row_rules.py`, `tests/run_service/test_merge_batches.py`
-4. **The pass.** `run_service/batch_pass.py`, started in `worker.py` with `passes.every`. It runs piece 3's
-   steps with piece 2's calls: build, open the draft, read the checks, rerun once, the tries, outages, deadlines,
-   cancel in-between runs where `cancel_between` is on, and close. It emits `merge_batch` v1.
+4. **The pass.** `run_service/batch_pass.py`, started in `worker.py` with `passes.every`. It runs piece 3's steps
+   with piece 2's calls: build, open the draft, read the checks, rerun once, the tries, outages, deadlines, the gate,
+   the push, the record and the close. It emits `merge_batch` v1. Before it merges, confirm on a scratch repo that
+   GitHub marks a pull request merged once a push puts its head on the base.
    Paths: `src/meta_harness/run_service/batch_pass.py`, `src/meta_harness/run_service/worker.py`,
    `src/meta_harness/events`, `tests/events/registered_schemas.json`, `tests/run_service/test_batch_pass.py`
 5. **The member's activities.** `run_service/batch_activities.py` holds `join_merge` and `merge_turn`.
-   `MergeRequest` gains the batch's facts (`run_service/shared.py`). `merge_pr` gains the batch path: the expected
-   base, no base brought in, the `Merge-Batch:` trailer, the parent and tree checks, and the record that passes the
-   turn on.
+   `MergeRequest` gains the batch's facts (`run_service/shared.py`). `merge_pr` gains the batch path: it reads a
+   landed member's pull request, finds it merged, and emits `pull_request_merged` with the member's own merge
+   commit. It hands `_after_merge` the batch's head to watch. The held-path gate becomes one function that `merge_pr`
+   and the pass both call. The piece adds `merge_batches.py`, `batch_pass.py` and `batch_activities.py` to
+   `HELD_PATHS`, since they decide what lands on the base.
    Paths: `src/meta_harness/run_service/batch_activities.py`, `src/meta_harness/run_service/activities.py`,
    `src/meta_harness/run_service/shared.py`, `src/meta_harness/run_service/worker.py`,
    `tests/run_service/test_merge.py`, `tests/run_service/test_batch_activities.py`
 6. **The workflow waits its turn.** `RunTask._merge` joins and waits behind `workflow.patched("merge-batches")`,
-   with a recorded history. The status kinds and their sentences go in `said.py`, and the waits in
-   `supervisor/rules.py`.
+   with a recorded history. It passes its one decision to merge into `join_merge` and reads no flag again. The
+   status kinds and their sentences go in `said.py`, and the waits in `supervisor/rules.py`.
    Paths: `src/meta_harness/run_service/workflows.py`, `src/meta_harness/said.py`,
    `src/meta_harness/supervisor/rules.py`, `tests/run_service/test_replay.py`, `tests/run_service/histories`,
    `tests/said_cases.json`
@@ -480,20 +507,13 @@ operator's Merge or a passed security review.
    queue, `merge_pr` enqueues and the task waits for the merge. Muxxy's batches stand aside on that base.
    Paths: `src/meta_harness/code_hosts`, `src/meta_harness/run_service/activities.py`,
    `src/meta_harness/run_service/batch_activities.py`, `tests/run_service`
-9. **This repo's checks and deploy read a batch.** The deploy stops as superseded when its commit's checks were
-   canceled and a newer commit on main holds it. `tested_already.py` compares with the batch head that
-   `Merge-Batch:` names. A first job in the push workflows may skip the last commit's checks when its tree equals a
-   passed batch's head. A person approves the workflow change. This repo only.
-   Paths: `.github/workflows/deploy.yml`, `.github/workflows/control-plane.yml`, `.github/workflows/e2e.yml`,
-   `deploy/tested_already.py`, `tests/test_deploy.py`
-10. **The design.** `docs/technical-design.md`: GitHub's "Merges tied to one commit", Merging, Deploys, and the
-    Classes for `run_service` and `code_hosts`.
-    Paths: `docs/technical-design.md`
+9. **The design.** `docs/technical-design.md`: GitHub's "Merges tied to one commit", Merging, Deploys, and the
+   Classes for `run_service` and `code_hosts`.
+   Paths: `docs/technical-design.md`
 
 Pieces 1, 2 and 3 share no paths and can run at once. Pieces 4 and 5 need 2 and 3, and share `worker.py`, so they
-run one after the other. Piece 6 needs 5, and piece 7 needs 4. Pieces 8 and 9 need 6, and piece 9 merges before
-this repo turns `cancel_between` on. Piece 10 comes last. Once pieces 1 to 6 merge, an admin turns
-`merge_batches.on` on, on this repo first.
+run one after the other. Piece 6 needs 5, and piece 7 needs 4. Piece 8 needs 6. Piece 9 comes last. Once pieces 1
+to 6 merge, an admin turns `merge_batches.on` on, on this repo first. This repo's checks and deploy need no change.
 
 ## Checks
 
@@ -503,28 +523,30 @@ this repo turns `cancel_between` on. Piece 10 comes last. Once pieces 1 to 6 mer
   batch once it ends, with no gather wait.
 - A batch takes rows in join order, a base fix first, and rows that left a batch before newer ones. A row that left
   `leaves` batches goes alone.
-- The build starts the branch at the base's newest commit and merges members in order. A member that conflicts
-  leaves, and the rest go on. A build that ran twice opens one draft. The pass deletes a half-built branch and
-  builds it again.
+- The build starts the branch at the base's newest commit and merges members in order, each with its own merge
+  message. A member that conflicts leaves, and the rest go on. A build that ran twice opens one draft. The pass
+  deletes a half-built branch and builds it again.
 - The draft's title, body and closing comments go through `outbound.prepare`, and the fixed-strings test covers
   them.
 - A failure the base has too counts as passed. A failed Actions job reruns once. A head with no checks after five
   minutes ends the batch with a setting error. An Actions outage stops the deadline.
 - A member whose head moved during a try leaves, and the pass rebuilds the batch without it.
-- Each member merges at its reviewed head with no base brought in. Its commit has its own `Version:` line,
-  provenance trailers and `Merge-Batch:`.
-- A base that moved before a member's turn stops the merging, and the members after it go back ahead of newer rows
-  with their leave counts unchanged. A goal that turned `auto_merge` off ends its member `ready`, with the same
-  effect on the rest.
-- A tree that differs from its step logs an error marked `defect` and stops the batch.
-- A red batch of one names its member. A red batch of five tests its first three next. A half that passes merges,
+- On green, one fast-forward moves the base from the batch's base commit to the draft's head, and the base's ref
+  moves once per batch. Each member's commit on the base has its own `Version:` line and provenance trailers, and
+  `versioning.py` bumps the version once for each member.
+- A base that moved before the push makes GitHub refuse it. The pass then rebuilds on the new base without counting
+  a try. A base whose rules refuse the push ends the batch with a setting error.
+- The pass runs the held-path gate before the push, and a member it holds leaves.
+- A member whose merge a person asked for lands whatever its goal's `auto_merge` says. A goal that turns
+  `auto_merge` off while its member waits leaves the member in the batch. Canceling the task takes it out.
+- A landed member's task emits `pull_request_merged` with its own merge commit, and its after-merge watch reads the
+  batch's head.
+- A red batch of one names its member. A red batch of five tests its first three next. A half that passes lands,
   and the rest go back. `tries` and `leaves` cap the search.
 - A member sent back brings the base in and runs its own checks. Its review stands when its diff did not move.
-- The last merge closes the draft and deletes its branch.
-- With `cancel_between` on, once member k+1 merges, the pass cancels the runs on commit k of workflows that passed on
-  the batch. It never cancels a run on the base's newest commit or a deploy's run. With it off, it cancels nothing.
-- A change to a workflow file, a local repo and a base that requires up-to-date branches never batch. A base with a
-  merge queue enqueues (piece 8).
+- After the push, the pass closes the draft if it is open and deletes its branch.
+- A change to a workflow file, a local repo and a base whose rules refuse the push never batch. A base with a merge
+  queue enqueues (piece 8).
 - No batch module imports the model client.
 - The histories from before the patch replay, and so does the new path's.
 - `merge_batch` v1 is in `tests/events/registered_schemas.json`, each new kind has its sentences, and
@@ -543,5 +565,6 @@ this repo turns `cancel_between` on. Piece 10 comes last. Once pieces 1 to 6 mer
 4. Should an operator's Merge skip the ready list and merge alone at once?
 5. Should `gather_seconds` and `max_members` follow each repo's check time? A repo whose checks take two minutes
    gains less from a minute's gathering.
-6. Should `cancel_between` turn on with batches for every repo whose deploy handles a superseded commit?
+6. On a base that requires pull requests, should an admin add the App to the rule's bypass list so the base gets
+   batches, or should that base rely on GitHub's merge queue?
 7. Should tries run side by side, as several drafts at once, to find a failing member sooner for more runner time?
