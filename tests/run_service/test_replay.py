@@ -342,6 +342,14 @@ SCENARIOS = {
         "run_needs_work": {"what": "the tasks client that another task adds, which has not merged"},
         "goal_id": "g-1",
     },
+    # After the cancel-meets-run-end patch: the run took the task's cancel and ended on its own failure on Muxxy's
+    # side all the same. The run is stopped and counted, not taken up again, and the task ends canceled.
+    "patched-cancel-meets-run-end": {
+        "goal_id": "g-1",
+        "cancel_runs": True,
+        "cancel_ends_as": "HarnessUnavailable",
+        "cleanup_cost": "2.50",
+    },
 }
 
 

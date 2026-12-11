@@ -320,6 +320,8 @@ class RunTask:
         self._run_kind = ""
         # The run asked to stop because its goal was paused, so its stop holds instead of publishing.
         self._pause_stopping = ""
+        # The runs whose cancel was counted (_record_canceled), so a run is counted once wherever its cancel came.
+        self._canceled_runs: set[str] = set()
 
     @workflow.signal
     def operator_message(self, message: OperatorMessage) -> None:
@@ -2623,6 +2625,7 @@ class RunTask:
                     # On cancel, wait until the activity has stopped pi before the workflow ends.
                     cancellation_type=workflow.ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
                 )
+                await self._stop_if_canceled(run_id, candidate, left, attempt, attempt_tier)
                 stopped = harness if harness.end_reason == STOPPED_BY_OPERATOR else None
                 if harness.status != "FINISHED" and stopped is None:
                     answer = failures.of_run("", harness.end_reason or "", harness.error or "")
@@ -2631,22 +2634,20 @@ class RunTask:
                         await self._wait_to_take_up(run_id, candidate, left, attempt, attempt_tier)
                         continue
                 break
+            except asyncio.CancelledError:
+                # The cancel came with run_harness's own end, which the SDK raises bare in place of that end, or in
+                # a wait to take the run up again. Either way the run is stopped and counted, once.
+                if self._cancel_came():
+                    await self._record_canceled(run_id, candidate, left, attempt, attempt_tier)
+                raise
             except ActivityError as err:
                 if isinstance(err.cause, CancelledError):
                     workflow.logger.info("%s: canceled, and run_harness has stopped pi", workflow.info().workflow_id)
                     # Behind a patch: a workflow canceled before it ended without counting its run, and replays so.
                     if workflow.patched("canceled-run-cost"):
-                        try:
-                            await self._record_canceled(run_id, candidate, left, attempt, attempt_tier)
-                        except ActivityError as unrecorded:
-                            # The task still ends canceled: a failure here does not make it a failed task.
-                            workflow.logger.error(
-                                "%s: the canceled run's cost was not recorded: %s",
-                                self._where(run_id),
-                                unrecorded.cause or unrecorded,
-                                extra={"problem": "outside"},
-                            )
+                        await self._record_canceled(run_id, candidate, left, attempt, attempt_tier)
                     raise
+                await self._stop_if_canceled(run_id, candidate, left, attempt, attempt_tier)
                 # A timeout keeps its name: the Task Manager reads it as one that passes (supervisor/failures.py).
                 kind = (
                     err.cause.type
@@ -2742,17 +2743,24 @@ class RunTask:
         try:
             await workflow.sleep(WORKER_RESTART_WAIT)
         except asyncio.CancelledError:
-            try:
-                await self._record_canceled(run_id, candidate, limit, attempt, tier)
-            except ActivityError as unrecorded:
-                # The task still ends canceled: a failure here does not make it a failed task.
-                workflow.logger.error(
-                    "%s: the canceled run's cost was not recorded: %s",
-                    self._where(run_id),
-                    unrecorded.cause or unrecorded,
-                    extra={"problem": "outside"},
-                )
+            await self._record_canceled(run_id, candidate, limit, attempt, tier)
             raise
+
+    def _cancel_came(self) -> bool:
+        """Whether the workflow's cancel has come, for a run that ended on its own as it came. Behind a patch,
+        asked for only once a cancel has come, so a workflow never canceled replays as it ran."""
+        return workflow.cancellation_reason() is not None and workflow.patched("cancel-meets-run-end")
+
+    async def _stop_if_canceled(
+        self, run_id: str, candidate: Candidate, limit: Decimal, attempt: int, tier: str | None
+    ) -> None:
+        """Stops the run when the workflow's cancel came as run_harness ended on its own. The SDK hands such a
+        cancel to the activity, which never sees it, so the run would go on: taken up again, moved to the next
+        candidate or published for a canceled task. It is stopped and counted, as one canceled during the run is,
+        and the cancel goes on."""
+        if self._cancel_came():
+            await self._record_canceled(run_id, candidate, limit, attempt, tier)
+            raise asyncio.CancelledError
 
     def _decide(self, answer: failures.RunFailure, earlier: str) -> str:
         """The decision for a run that did not finish, from failures.of_run's answer. One on Muxxy's side gets
@@ -2786,25 +2794,38 @@ class RunTask:
     async def _record_canceled(
         self, run_id: str, candidate: Candidate, limit: Decimal, attempt: int, tier: str | None
     ) -> None:
-        """Counts a run canceled with its workflow: cleanup_run reads what it spent, kept when run_harness
-        revoked its grant, and a Task API task records it as its attempt, which its goal's spend adds up."""
-        cleanup = await self._activity(
-            cleanup_run, run_id, start_to_close_timeout=CLEANUP_TIMEOUT, retry_policy=PREPARE_RETRY
-        )
-        spent = self._run_cost(run_id, cleanup.grant_spent_usd, limit)
-        workflow.logger.info("%s: the canceled run spent $%s", self._where(run_id), spent)
-        if not self._task_id or attempt <= 0:
+        """Counts a run canceled with its workflow, once: cleanup_run stops it and reads what it spent, kept when
+        run_harness revoked its grant, and a Task API task records it as its attempt, which its goal's spend adds
+        up. A failure here is logged, and the task still ends canceled."""
+        if run_id in self._canceled_runs:
             return
-        canceled = Attempt(
-            attempt=attempt,
-            tier=tier,
-            candidate=candidate.label,
-            run_id=run_id,
-            decision="final",
-            detail="canceled with its task",
-            spent_usd=str(spent),
-        )
-        await self._record(record_attempt, AttemptRecord(self._task_id, canceled, candidate, None))
+        self._canceled_runs.add(run_id)
+        try:
+            cleanup = await self._activity(
+                cleanup_run, run_id, start_to_close_timeout=CLEANUP_TIMEOUT, retry_policy=PREPARE_RETRY
+            )
+            spent = self._run_cost(run_id, cleanup.grant_spent_usd, limit)
+            workflow.logger.info("%s: the canceled run spent $%s", self._where(run_id), spent)
+            if not self._task_id or attempt <= 0:
+                return
+            canceled = Attempt(
+                attempt=attempt,
+                tier=tier,
+                candidate=candidate.label,
+                run_id=run_id,
+                decision="final",
+                detail="canceled with its task",
+                spent_usd=str(spent),
+            )
+            await self._record(record_attempt, AttemptRecord(self._task_id, canceled, candidate, None))
+        except ActivityError as unrecorded:
+            # The task still ends canceled: a failure here does not make it a failed task.
+            workflow.logger.error(
+                "%s: the canceled run's cost was not recorded: %s",
+                self._where(run_id),
+                unrecorded.cause or unrecorded,
+                extra={"problem": "outside"},
+            )
 
     @staticmethod
     def _escalation(route_result: RouteResult | None, request: RunTaskInput) -> str | None:

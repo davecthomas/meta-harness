@@ -14,8 +14,10 @@ from pathlib import Path
 
 import pytest
 from temporalio import activity
+from temporalio.activity import _Definition
+from temporalio.api.enums.v1 import EventType
 from temporalio.exceptions import ApplicationError
-from temporalio.client import WorkflowFailureError
+from temporalio.client import WorkflowFailureError, WorkflowHandle
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
@@ -383,6 +385,48 @@ async def test_after_the_waits_the_task_goes_back_to_the_queue_failing_outside_i
     assert len(script.runs) == 1 + WORKER_RESTARTS
 
 
+def _held(script: Script) -> tuple[list, asyncio.Event, asyncio.Event]:
+    """The script's activities, with each run held until release is set: reached is set once a run starts, so a
+    test acts while the run is in progress and then lets it end as the script says."""
+    reached, release = asyncio.Event(), asyncio.Event()
+    activities = [*script.activities(), *script.task_activities()]
+    runs = next(a for a in activities if _Definition.from_callable(a).name == "run_harness")
+
+    @activity.defn(name="run_harness")
+    async def run_harness(request: HarnessRequest) -> HarnessResult:
+        reached.set()
+        await release.wait()
+        return await runs(request)
+
+    others = [a for a in activities if _Definition.from_callable(a).name != "run_harness"]
+    return [*others, run_harness], reached, release
+
+
+async def _start_task(env: WorkflowEnvironment) -> WorkflowHandle:
+    return await env.client.start_workflow(
+        RunTask.run,
+        RunTaskInput(task="", task_id="t-1"),
+        id=f"run-task-test-{uuid.uuid4().hex[:8]}",
+        task_queue=QUEUE,
+    )
+
+
+async def _until(handle: WorkflowHandle, event: "EventType.ValueType") -> None:
+    """Waits until the workflow's history holds the event, so a test acts on what the workflow has done."""
+    for _ in range(600):
+        if any(e.event_type == event for e in (await handle.fetch_history()).events):
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"the workflow never reached {EventType.Name(event)}")
+
+
+def _canceled_once(script: Script) -> None:
+    """The run was stopped and counted once, and its task ended canceled."""
+    assert len(script.runs) == 1, "canceled before the run was taken up again"
+    assert script.cleaned == [script.runs[0][0].run_id]
+    assert script.statuses[-1].status == "canceled"
+
+
 async def test_a_cancel_while_the_run_waits_to_be_taken_up_again_stops_it(env):
     """A run that lost its worker may still be going in its sandbox: a cancel in the wait stops it and counts its
     cost, as a cancel during the run does."""
@@ -390,23 +434,58 @@ async def test_a_cancel_while_the_run_waits_to_be_taken_up_again_stops_it(env):
     script = Script(ends={first.label: ("FINISHED", "completed")}, down={first.label: ["HarnessUnavailable"] * 100})
     activities = [*script.activities(), *script.task_activities()]
     async with Worker(env.client, task_queue=QUEUE, workflows=[RunTask], activities=activities):
-        handle = await env.client.start_workflow(
-            RunTask.run,
-            RunTaskInput(task="", task_id="t-1"),
-            id=f"run-task-test-{uuid.uuid4().hex[:8]}",
-            task_queue=QUEUE,
-        )
-        for _ in range(200):
-            if script.runs:
-                break
-            await asyncio.sleep(0.05)
+        handle = await _start_task(env)
+        # The wait before the run is taken up again.
+        await _until(handle, EventType.EVENT_TYPE_TIMER_STARTED)
         await handle.cancel()
         with pytest.raises(WorkflowFailureError):
             await handle.result()
 
-    assert len(script.runs) == 1, "canceled in the wait, before the run was taken up again"
-    assert script.cleaned == [script.runs[0][0].run_id]
-    assert script.statuses[-1].status == "canceled"
+    _canceled_once(script)
+
+
+async def test_a_cancel_that_comes_with_the_runs_failure_stops_it(env):
+    """The cancel and run_harness's failure reach the workflow in one workflow task, and the SDK raises the cancel
+    bare in place of the failure: the run, which may still be going in its sandbox, is stopped and counted all the
+    same."""
+    first = TIERS["standard"][0]
+    script = Script(ends={first.label: ("FINISHED", "completed")}, down={first.label: ["HarnessUnavailable"] * 100})
+    activities, reached, release = _held(script)
+    async with Worker(env.client, task_queue=QUEUE, activities=activities):
+        # With no cache the worker keeps no sticky queue, so the workflow's next task goes to the worker after it.
+        async with Worker(env.client, task_queue=QUEUE, workflows=[RunTask], max_cached_workflows=0):
+            handle = await _start_task(env)
+            await asyncio.wait_for(reached.wait(), timeout=30)
+        # With no worker for the workflow, the run's failure and the cancel wait for its next workflow task together.
+        release.set()
+        await _until(handle, EventType.EVENT_TYPE_ACTIVITY_TASK_FAILED)
+        await handle.cancel()
+        async with Worker(env.client, task_queue=QUEUE, workflows=[RunTask]):
+            with pytest.raises(WorkflowFailureError):
+                await handle.result()
+
+    _canceled_once(script)
+
+
+@pytest.mark.parametrize("ends", ["failed", "finished"])
+async def test_a_cancel_the_run_took_as_it_ended_on_its_own_stops_it(env, ends):
+    """The cancel comes while run_harness runs, and the SDK hands it to the activity, which ends on its own all the
+    same: with a failure that would take the run up again, or finished, which would publish the work of a canceled
+    task. The run is stopped and counted, and the task ends canceled."""
+    first = TIERS["standard"][0]
+    down = {first.label: ["HarnessUnavailable"] * 100} if ends == "failed" else {}
+    script = Script(ends={first.label: ("FINISHED", "completed")}, down=down)
+    activities, reached, release = _held(script)
+    async with Worker(env.client, task_queue=QUEUE, workflows=[RunTask], activities=activities):
+        handle = await _start_task(env)
+        await asyncio.wait_for(reached.wait(), timeout=30)
+        await handle.cancel()
+        await _until(handle, EventType.EVENT_TYPE_ACTIVITY_TASK_CANCEL_REQUESTED)
+        release.set()
+        with pytest.raises(WorkflowFailureError):
+            await handle.result()
+
+    _canceled_once(script)
 
 
 async def test_a_failure_on_the_models_side_still_moves_on_and_one_on_its_own_work_ends_the_run(env):
