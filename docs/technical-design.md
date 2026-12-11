@@ -2512,11 +2512,13 @@ who must act on each task, and acts when its rules allow. Stopped work always ha
 - **Paths:** a task waits while another task in any goal holds the same path, or one above or below it. A task
   holds its paths from its start until its pull request merges or closes: while it writes its change, and while its
   pull request is open (`admission.has_open_pull_request`), in its review loop, `ready`, `review_unresolved`, or
-  back in the queue to merge or for its review. Two open changes to the same files conflict when the second
-  merges. A task going back to its own open pull request waits only for a task writing, so two open pull
-  requests never wait for each other. A canceled or failed task holds no paths, even with its pull request left
-  open. The hold (`repo_area`) names each holder with its goal, and `detail` lists the holders, their goals and
-  their open pull requests. Tasks with no paths, or only resuming a merge, skip this check.
+  back in the queue to merge or for its review. A task started over holds no pull request until its run records
+  its new one: the run closes the old one first, and the new `pr_url` ends the task's `restart`. Two open changes
+  to the same files conflict when the second merges. A task going back to its own open pull request waits only
+  for a task writing, so two open pull requests never wait for each other. A canceled or failed task holds no
+  paths, even with its pull request left open. The hold (`repo_area`) names each holder with its goal, and
+  `detail` lists the holders, their goals and their open pull requests. Tasks with no paths, or only resuming a
+  merge, skip this check.
 - **Start failure:** the scheduler frees the task's locks and tries again.
 - **Outside system** (hold kind `outside`): while a system a run needs is down, no task starts. `outside.RUN_NEEDS`
   lists them: Temporal, the database, GitHub's API, pull requests and Git, the model gateway and provider, and the
@@ -2622,7 +2624,8 @@ taken-over task in every goal when its pull request merged or closed while the t
   and leaves such a task alone.
 - `stop_at_pull_request` cancels a running or taken-over task's workflow, with a reason that names the end. The run
   ends the task as `end_of` says, and the remedy records the end as the sweep does.
-- The supervisor leaves a task started over alone: its run closes the old pull request itself.
+- The supervisor leaves a task started over alone until its run records its new pull request: its run closes
+  the old one itself. From then on the supervisor reads the new one, as for any running task.
 
 **Required checks that never started** (`checks_missing`), as when a GitHub Actions outage leaves only a
 third-party app's check:

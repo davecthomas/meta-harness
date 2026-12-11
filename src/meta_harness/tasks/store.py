@@ -462,7 +462,11 @@ def set_status(
     conn: psycopg.Connection, task_id: str, status: str, reason: str | None = None, **fields: Any
 ) -> tuple[dict, str]:
     """Move a task to a new status, with any of pr_url, head_sha, owner and waiting_on ("" clears it; a task
-    that leaves running stops waiting). Returns (task, previous status)."""
+    that leaves running stops waiting). Returns (task, previous status).
+
+    A task started over keeps the old pull request's pr_url until its run records the new one. The new pr_url
+    ends its `restart`, so from then on the task holds that pull request as any task does
+    (scheduler/admission.py has_open_pull_request). Only this update sees both URLs."""
     if status not in TRANSITIONS:
         raise TaskError(f"unknown status {status!r}")
     allowed = {"pr_url", "head_sha", "owner", "waiting_on", "reason_kind", "reason_facts", "reason_author"}
@@ -475,7 +479,7 @@ def set_status(
     elif status != "running":
         fields["waiting_on"] = None
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-        cur.execute("SELECT status FROM tasks.task WHERE id = %s FOR UPDATE", (task_id,))
+        cur.execute("SELECT status, pr_url, resume FROM tasks.task WHERE id = %s FOR UPDATE", (task_id,))
         row = cur.fetchone()
         if row is None:
             raise NotFound(task_id)
@@ -483,6 +487,9 @@ def set_status(
         if status != previous and status not in TRANSITIONS[previous]:
             raise TaskError(f"a {previous} task cannot become {status}")
         sets = ["status = %s", "status_reason = %s", "updated_at = now()"]
+        if row["resume"] == "restart" and fields.get("pr_url") and fields["pr_url"] != row["pr_url"]:
+            # The run of a task started over opened its new pull request: the start over is done.
+            sets.append("resume = NULL")
         # A reason with no kind is cleaned when a person reads it: the kind of an earlier change must not stay.
         fields["reason_kind"] = fields.get("reason_kind") or None
         # Likewise the author: a later change with none is Muxxy's own.
