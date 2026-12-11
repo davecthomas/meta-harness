@@ -1,6 +1,8 @@
 """A goal's next steps: written from its records, kept until they change, and each one click from a new goal."""
 
+import asyncio
 import json
+import threading
 import time
 from dataclasses import replace
 from decimal import Decimal
@@ -37,8 +39,12 @@ class Writer:
         self.calls: list[tuple[str, str]] = []
         self.steps = STEPS
         self.fails = False
+        # Set, the model answers only once it is: a test holds a write there.
+        self.held: threading.Event | None = None
 
     async def __call__(self, system: str, prompt: str):
+        if self.held is not None:
+            assert await asyncio.to_thread(self.held.wait, 5), "the write was held too long"
         if self.fails:
             raise next_steps.NextStepsError("the HTTP Gateway is unreachable")
         self.calls.append((system, prompt.text))
@@ -277,3 +283,37 @@ def test_a_follow_on_goal_names_the_goal_it_continues_and_its_planning_reads_tha
         headers=OPERATOR,
     )
     assert missing.status_code == 404
+
+
+def test_a_read_that_looked_at_storage_while_steps_were_written_starts_no_second_writing(world, monkeypatch):
+    """As narratives do (narratives.Writing): steps that were saved while a read went on are not written again."""
+    client, events, _, writer = world
+    goal = _feature(client)
+    looked, ended = threading.Event(), threading.Event()
+    real_stored, real_emit = next_steps.stored, events.emit
+    reads: list[dict | None] = []
+
+    def stored(goal_id: str) -> dict | None:
+        kept = real_stored(goal_id)
+        reads.append(kept)
+        if len(reads) == 2:
+            # The second read has looked at storage: the first read's writing saves and ends before it goes on.
+            looked.set()
+            assert ended.wait(5), "the writing did not end"
+        return kept
+
+    def emit(event_type: str, payload: dict | None = None, **fields) -> str:
+        event_id = real_emit(event_type, payload, **fields)
+        if event_type == "next_steps_written":
+            ended.set()
+        return event_id
+
+    monkeypatch.setattr(next_steps, "stored", stored)
+    monkeypatch.setattr(events, "emit", emit)
+    writer.held = looked
+
+    first = client.get(f"/v1/goals/{goal['id']}/next-steps", headers=OPERATOR)
+    during = client.get(f"/v1/goals/{goal['id']}/next-steps", headers=OPERATOR)
+
+    assert (first.json()["writing"], during.status_code) == (True, 200)
+    assert len(_read(client, goal["id"]).json()["steps"]) == 2 and len(writer.calls) == 1, "written once"
