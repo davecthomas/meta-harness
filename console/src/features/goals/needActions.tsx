@@ -12,7 +12,7 @@ import { retryLimit } from "../tasks/Remedies";
 import { issueUrl } from "../trackers/refs";
 import { reviewLink } from "../tasks/reviewing";
 import { ChooseIssues } from "./NotReady";
-import { HeldActions } from "./sizing";
+import { HeldActions, heldButtons } from "./sizing";
 import { ActionButton } from "../../components/ActionButton";
 import { type Send } from "../../client";
 import type { Run } from "../../action";
@@ -20,7 +20,8 @@ import { useData } from "../../data";
 
 // The buttons for a need about a task or an issue, from the action the need carries (planner/actions.py decides
 // it from the records): a review no fix settled is merged as is or sent back for another fix right here, a
-// failed task is retried, a held issue gets the buttons that lift its hold. No status is read here.
+// failed task is retried, a held issue gets the buttons that lift its hold, and any issue gets the buttons the
+// planner serves for it (sizing.tsx heldButtons) beside its task's. No status is read here.
 
 const findings = (taskId: string) => `/tasks/${taskId}?tab=reviews`;
 
@@ -171,18 +172,29 @@ function StartHealthGoal({ signature, label, onDone }: { signature: string; labe
   );
 }
 
-// The buttons that lift what holds an issue (HeldActions draws the ones its hold allows), or its task's.
-// fallback: shown until the issue is read, and when it cannot be, so the need always has a button.
-export function HeldIssueAction({ goalId, issueRef, action, label, fallback, onDone }: { goalId: string; issueRef: string; action: NeedAction | ""; label: string | null; fallback: ReactNode; onDone: () => void }) {
-  // One with no list of issues, or that cannot be read, shows the fallback.
-  const issue: IssueProgress | null = (useData(api.goalIssuesChecked(goalId)).data?.issues ?? []).find((i) => i.ref === issueRef) ?? null;
+// The buttons for a need about an issue, read from the issue as the planner serves it now: first the ones it serves
+// for the issue's card (HeldActions: what lifts its hold, or Split for a task too large for one run), then its task's.
+// shown: the page draws the served ones itself beside this (the Board's card), so they are not drawn twice.
+// fallback: shown until the issue is read, when it cannot be, and when it offers nothing, so the need always has a
+// button.
+export function HeldIssueAction({ goalId, issueRef, action, label, fallback, shown = false, onDone }: { goalId: string; issueRef: string; action: NeedAction | ""; label: string | null; fallback: ReactNode; shown?: boolean; onDone: () => void }) {
+  // A need of no goal has no issues to read. One with no list of issues, or that cannot be read, shows the fallback.
+  const issue: IssueProgress | null = (useData(goalId ? api.goalIssuesChecked(goalId) : null).data?.issues ?? []).find((i) => i.ref === issueRef) ?? null;
   if (!issue) return <>{fallback}</>;
-  if (issue.task_id) return <TaskNeedAction taskId={issue.task_id} action={action} onDone={onDone} />;
-  // Not held, or held for nothing there is a choice about: what the update offered.
-  if (!issue.held_reason) return <>{fallback}</>;
-  // A hold no button of the card's lifts, such as one for a workflow file: the issue's page, where it is edited.
-  if (issue.held_buttons && !issue.held_buttons.length) return <>{fallback}</>;
-  return <HeldActions goalId={goalId} label={label} issue={issue} onChanged={onDone} />;
+  const served = heldButtons(issue).length > 0;
+  const held = served && !shown ? <HeldActions goalId={goalId} label={label} issue={issue} onChanged={onDone} /> : null;
+  const task = issue.task_id ? <TaskNeedAction taskId={issue.task_id} action={action} onDone={onDone} /> : null;
+  if (held && task) {
+    return (
+      <Group gap="xs" wrap="wrap" align="flex-start">
+        {held}
+        {task}
+      </Group>
+    );
+  }
+  // Nothing served and no task, such as a hold no button lifts: what the need offered. Served buttons the page
+  // draws beside this need nothing more.
+  return held ?? task ?? (served ? null : <>{fallback}</>);
 }
 
 // What resolves a need: the page's own button for it. Every need has one.
@@ -232,7 +244,9 @@ export function AwayNeedButton({ need, onDone }: { need: Need & { goal_id?: stri
 // plan's approval.
 // away: the button is shown somewhere other than its goal's page (the Overview). What the goal's page does in
 // place (its plan's approval, its Plan again, its budget, its issues) is then a link there that opens it.
-export function NeedButton({ need, planning, goalId, label, onDone, away = false }: { need: Need; planning: boolean; goalId: string; label: string | null; onDone: () => void; away?: boolean }) {
+// heldShown: the page draws the buttons the planner serves for the need's issue beside this one (the Board's card),
+// so this draws only the rest.
+export function NeedButton({ need, planning, goalId, label, onDone, away = false, heldShown = false }: { need: Need; planning: boolean; goalId: string; label: string | null; onDone: () => void; away?: boolean; heldShown?: boolean }) {
   const navigate = useNavigate();
   // On the goal's page a press sends its event; away from it, the same press opens the page with that event
   // sent on arrival (GoalPage reads `do`).
@@ -296,13 +310,17 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
         </Group>
       );
     // A need about a task gets the buttons its task's state calls for now (needActions.tsx): merge or try
-    // another fix on a review no fix settled, retry a failed task, and none once it is under way again.
+    // another fix on a review no fix settled, retry a failed task, and none once it is under way again. Its
+    // issue's own served buttons come first, such as Split for a task too large for one run.
     case "merge":
     case "review":
     case "settle_review":
     case "retry":
-    case "open_task":
-      return task ? <TaskNeedAction taskId={task} action={action} onDone={onDone} /> : <Button size="xs" variant="default" onClick={send(SHOW_ISSUES)}>Show the goal's issues</Button>;
+    case "open_task": {
+      const own = task ? <TaskNeedAction taskId={task} action={action} onDone={onDone} /> : <Button size="xs" variant="default" onClick={send(SHOW_ISSUES)}>Show the goal's issues</Button>;
+      // Where the page draws the served buttons itself, the task's are all that is left, with no read of the issue.
+      return need.ref && !heldShown ? <HeldIssueAction goalId={goalId} issueRef={need.ref} action={action} label={label} fallback={own} onDone={onDone} /> : own;
+    }
     // An issue held for something a person lifts: the buttons its hold allows, read from the issue as it is now.
     case "split_or_run":
     case "edit_issue":
@@ -311,7 +329,7 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
     case "plan_or_run":
     case "do_step": {
       const issues = <Button size="xs" variant="default" onClick={send(SHOW_ISSUES)}>Show the goal's issues</Button>;
-      return need.ref ? <HeldIssueAction goalId={goalId} issueRef={need.ref} action={action} label={label} fallback={issues} onDone={onDone} /> : issues;
+      return need.ref ? <HeldIssueAction goalId={goalId} issueRef={need.ref} action={action} label={label} fallback={issues} shown={heldShown} onDone={onDone} /> : issues;
     }
     // Issues that are not in the status their project needs: which of them to include anyway.
     case "choose_issues":
@@ -388,7 +406,7 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
       );
       // A need about an issue reads the issue as it is now, whatever the update said when it was written: a
       // held one is split or run as one right here, one with a task gets its task's buttons.
-      return need.ref ? <HeldIssueAction goalId={goalId} issueRef={need.ref} action={action} label={label} fallback={open} onDone={onDone} /> : open;
+      return need.ref ? <HeldIssueAction goalId={goalId} issueRef={need.ref} action={action} label={label} fallback={open} shown={heldShown} onDone={onDone} /> : open;
     }
   }
 }

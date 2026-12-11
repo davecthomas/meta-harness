@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { expect, test, vi } from "vitest";
@@ -8,6 +8,7 @@ import { NeedButton, needLink, type Need } from "./needActions";
 import { forget, useData } from "../../data";
 import { tasksApi } from "../tasks/api";
 import { useNeedsYou } from "../overview/needsYou";
+import type { IssueProgress } from "../../api";
 
 // The console's frame shows the one list of needs on every page (the Inbox), so the store reads it again
 // whenever a send changes it.
@@ -220,5 +221,54 @@ test("a send that fails gives the button back with the reason beside it", async 
   expect(said.textContent).toBe("The task's run is still going. Wait for it to end, then retry. Nothing changed.");
   expect(screen.getByRole("button", { name: "Retry" }).hasAttribute("disabled")).toBe(false);
   forget();
+  vi.unstubAllGlobals();
+});
+
+// An issue whose task ran out of turns after Muxxy used its own split tries: it has a task and no hold, and the
+// planner serves Split for it (actions.OUTGROWN_BUTTONS). Its need is about the task.
+const OUTGROWN: IssueProgress = {
+  ref: "github:o/r#6", title: "Rework the goal page", repo: "o/r", state: "open", depends_on: [], refused_reason: null,
+  task_id: "t-6", task_status: "failed", task_status_reason: null, pr_url: null, pr_state: null, checks: null,
+  held_reason: null, held_buttons: ["split"], paths: ["console/src/features/goals"], checks_named: ["npm test"],
+};
+const OUTGROWN_NEED: Need = { what: "The task ran out of turns.", ref: OUTGROWN.ref, action: "open_task", task_id: "t-6" };
+
+// The goal's issues, the failed task, the needs and the split drafts, as the services answer them.
+function outgrown(issue: IssueProgress) {
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    asked.push(`${init?.method ?? "GET"} ${url}`);
+    const answer = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
+    if (url.endsWith("/split-drafts")) return answer({ ref: issue.ref, drafts: [{ title: "Rework the board", body: "Paths: console/src\n\n## Acceptance checks\n\n- npm test\n" }] });
+    if (url === "/v1/goals/g-1/issues") return answer({ goal_id: "g-1", goal_status: "active", issues: [issue] });
+    if (url === "/v1/tasks/t-6") return answer({ id: "t-6", status: "failed", max_usd: "5.00" });
+    if (url === "/v1/needs") return answer({ needs: [], informs: [] });
+    return answer(LISTS.test(url) ? EMPTY : {});
+  });
+  return asked;
+}
+
+test("a need about a failed task too large for one run offers Split beside the task's button, and Split opens the split window", async () => {
+  const asked = outgrown(OUTGROWN);
+  // As the Overview's Needs you list shows it, away from the goal's page.
+  show(OUTGROWN_NEED, "g-1", true);
+  const split = await screen.findByRole("button", { name: "Split" });
+  expect(screen.getByRole("link", { name: "Open the task" }).getAttribute("href")).toBe("/tasks/t-6");
+  expect(screen.queryByRole("button", { name: "Run anyway" })).toBeNull();
+  fireEvent.click(split);
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText("Split o/r#6")).toBeTruthy();
+  await waitFor(() => expect((within(dialog).getByLabelText("Issue 1") as HTMLInputElement).value).toBe("Rework the board"));
+  expect(asked).toContain("POST /v1/goals/g-1/issues/split-drafts");
+  vi.unstubAllGlobals();
+});
+
+test("a need about a failed task whose issue the planner serves no buttons for offers only the task's", async () => {
+  const asked = outgrown({ ...OUTGROWN, held_buttons: [] });
+  show(OUTGROWN_NEED, "g-1");
+  expect(await screen.findByRole("link", { name: "Open the task" })).toBeTruthy();
+  await waitFor(() => expect(asked).toContain("GET /v1/goals/g-1/issues"));
+  await new Promise((done) => setTimeout(done, 20));
+  expect(screen.queryByRole("button", { name: "Split" })).toBeNull();
   vi.unstubAllGlobals();
 });
