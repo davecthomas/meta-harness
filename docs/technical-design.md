@@ -1837,12 +1837,22 @@ These control spending and base repair:
   nothing, and each task's limit is `max_task_usd`. If the policy can't be read, Muxxy uses `block` and the default
   ceilings.
 - **`merge_wait_minutes`:** 0 turns off base repair. Any higher value turns it on. Merges never wait for it.
-- **Run folders:** the worker deletes `runs/<task>` (`run_service/run_folders.py`) once the task has ended and nothing
-  in the folder has changed for `closed_run_days` (2, closed or canceled), `failed_run_days` (7) or
+- **Run folders:** the worker deletes `runs/<task>` (`run_service/run_folders.py`) once no task may still use it and
+  nothing in the folder has changed for `closed_run_days` (2, closed or canceled), `failed_run_days` (7) or
   `egress_check_run_days` (2, the egress check's folders). A bad value falls back to its default
-  (`fallback.py`) and is reported. A task that is queued, blocked, running, taken over, ready or review_unresolved
-  keeps its folder. Each pass logs an error problem when the data disk is below 15% free, naming the space left and
-  the largest run folders. A run's own disk limit is unchanged (VL-14411).
+  (`fallback.py`) and is reported. One function reads the task store and decides whether a task may still use its
+  folder (`in_use`). A task that is queued, blocked, running, taken over, ready or review_unresolved keeps it. That
+  covers a retry just sent back, the workflow that goes on from the work its last run kept, and a run held by its
+  paused goal. An ended task keeps it until its days have passed since it last ended (`status_changed_at`), so a
+  task that failed again after a retry counts from that failure. A folder no task owns stays.
+- **The sweep and a retry:** a pass reads the ended tasks once, then walks the folders, so a task retried during the
+  walk is still on its list. Before a folder goes, the pass reads its task again under the task's row lock
+  (`claim`, `FOR SHARE NOWAIT`). Each send-back takes that lock before it moves the task to queued
+  (`tasks/store.py`). The pass moves the folder aside while it holds the lock, and deletes it after. So a retry
+  either comes first and keeps the folder, or waits for the move and starts from the base. A row that another change
+  holds keeps its folder until the next pass. When a deploy stops a pass after a move, the next pass deletes the
+  folder it moved aside. Each pass also logs an error problem when the data disk is below 15% free, naming the space left and the
+  largest run folders. A run's own disk limit is unchanged (VL-14411).
 
 ## Run lifecycle
 
@@ -1933,7 +1943,8 @@ after the old one ends (`run_service/start.py`).
   with no pull request then gets the resume value `go_on` (`tasks/store.py` `retried_from`), from the Task
   Manager's retry, `retry_after_outside`, a person's Retry and a recovery alike. Its new workflow keeps the last
   coding run's work as a commit that is never pushed, as a paused run's is (`keep_paused_work`). That run's sandbox
-  is gone, and its workspace stays in the task's run folder for `failed_run_days` (7). The first run goes on from
+  is gone, and its workspace stays in the task's run folder for `failed_run_days` (7) after the task last failed. The
+  sweep never deletes that folder once a retry sends the task back ([Task policy](#task-policy)). The first run goes on from
   that commit (`from_run`) on the same pair, which goes before the route's candidates, and is told why
   (`workflows.RETRIED`). It starts from the base instead when the run left no work or its folder is gone, its pair
   no longer resolves (`CandidateError`), the task asked for a stronger model or several attempts, or it is a
