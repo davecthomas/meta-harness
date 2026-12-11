@@ -65,3 +65,24 @@ def test_a_link_saves_its_repo_reason(conn, real_plans) -> None:
     assert store.link(conn, ref)["repo_reason"] is None
     store.set_link_repo_reason(conn, ref, "the title names it")
     assert store.link(conn, ref)["repo_reason"] == "the title names it"
+
+
+@pytest.mark.db
+def test_a_reopened_issue_stays_held_for_its_repo_and_loses_any_other_hold(conn, real_plans) -> None:
+    """A hold for the issue's repo (no_repo) keeps the goal's first repo as a stand-in: a reopen gives the issue no
+    repo, so the hold stays, and the stand-in is never taken for the issue's own. Any other hold goes, since a plan
+    decides on the issue again."""
+    goal = store.create(conn, "ana", _new())
+    by_repo, by_size = f"jira:R-{uuid.uuid4().hex[:8]}", f"jira:S-{uuid.uuid4().hex[:8]}"
+    for ref, kind in ((by_repo, store.NO_REPO), (by_size, "size")):
+        store.save_link(conn, ref, goal["id"], "o/r", "closed", [])
+        store.set_link_held(conn, ref, f"held as {kind}", kind)
+
+    assert store.reopen_link(conn, goal["id"], by_repo) and store.reopen_link(conn, goal["id"], by_size)
+
+    kept, cleared = store.link(conn, by_repo), store.link(conn, by_size)
+    assert (kept["state"], kept["held_kind"], kept["held_reason"]) == ("open", store.NO_REPO, "held as no_repo")
+    assert (cleared["state"], cleared["held_kind"], cleared["held_reason"]) == ("open", None, None)
+    assert store.place_link(conn, goal["id"], by_repo, "o/s", None), "a real repo lifts it"
+    placed = store.link(conn, by_repo)
+    assert (placed["repo"], placed["held_kind"], placed["held_reason"]) == ("o/s", None, None)
