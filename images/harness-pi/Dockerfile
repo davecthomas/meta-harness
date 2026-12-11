@@ -6,34 +6,45 @@
 # Gateway at GATEWAY_URL with the run's grant key. The task's repo is mounted
 # at /workspace.
 
-FROM ghcr.io/astral-sh/uv:0.12.5@sha256:e85be844203885286c60ffad8a858d48afb6c5a5c237ca0e67f12e74b8f174b1 AS uv
+FROM ghcr.io/astral-sh/uv:0.12.24@sha256:3af4716e991d6956a41e573eab705d0ee08500cd829ed30293eb8472f372c65a AS uv
 
-FROM node:22.23.3-bookworm-slim@sha256:3ed98443660ff48413b5af19ecefce3b9d50845a901a43420d47cc63a9fddbe9
+FROM node:22.24.0-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
 
 # git: pi's tools run git in the task repo's clone. ripgrep and fd-find: pi's
 # grep and find tools use rg and fd (or fdfind), and the per-run sandbox's
 # egress allowlist does not let pi download them. Debian names fd's program fdfind, so fd is linked to it:
 # the profiles' bash allowlists name fd. jq: the allowlists name it, for reading JSON in a check. make and a C toolchain: a
 # Python package with no wheel for this platform builds from source.
+#
+# The upgrade adds Debian's security fixes released since the base image was built. Dependabot offers a newer
+# base each week (.github/dependabot.yml), and merging it rebuilds this image with the fixes out by then.
 RUN apt-get update \
+ && apt-get upgrade -y \
  && apt-get install -y --no-install-recommends git ca-certificates curl ripgrep fd-find jq make build-essential \
  && ln -s /usr/bin/fdfind /usr/local/bin/fd \
  && rm -rf /var/lib/apt/lists/*
 
+# Node 22 ships npm 10, whose own packages have known flaws. npm 11 fixes most of them. Only npm's major version
+# is pinned, so each build takes the newest npm 11.
+RUN npm install -g npm@11 && npm cache clean --force && npm --version
+
 # Python 3.12, uv and Poetry, so a run can install and test the Python repos it works on
 # (ai-api-unified and ai-api-unified-http use Poetry, meta-harness uses uv). Each is in
 # /opt and on PATH for any user, because the sandbox runs as the host's uid, not node.
+# The pip that comes with this Python lacks its security fixes, so it is upgraded. Poetry's own packages are not
+# pinned: each build takes the newest ones Poetry allows. --no-cache keeps uv's downloads out of the image.
 COPY --from=uv /uv /uvx /usr/local/bin/
 ENV UV_PYTHON_INSTALL_DIR=/opt/python \
     UV_TOOL_DIR=/opt/uv-tools \
     UV_TOOL_BIN_DIR=/usr/local/bin
-RUN uv python install 3.12.11 \
- && ln -s "$(uv python find 3.12.11)" /usr/local/bin/python3.12 \
+RUN uv python install 3.12.15 \
+ && ln -s "$(uv python find 3.12.15)" /usr/local/bin/python3.12 \
  && ln -s python3.12 /usr/local/bin/python3 \
  && ln -s python3 /usr/local/bin/python \
- && uv tool install --python 3.12.11 poetry==2.1.4 \
+ && uv pip install --python 3.12.15 --system --break-system-packages --no-cache --upgrade pip \
+ && uv tool install --no-cache --python 3.12.15 poetry==2.5.3 \
  && chmod -R a+rX /opt/python /opt/uv-tools \
- && python3 --version && poetry --version && uv --version
+ && python3 --version && python3 -m pip --version && poetry --version && uv --version
 
 WORKDIR /app
 COPY package.json package-lock.json ./

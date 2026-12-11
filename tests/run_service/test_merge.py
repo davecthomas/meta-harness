@@ -167,7 +167,12 @@ async def test_any_other_merge_error_is_raised(monkeypatch):
 async def test_a_merge_records_the_merged_event(monkeypatch):
     _github(monkeypatch, None, {})
     emitted = []
-    monkeypatch.setattr(activities.events, "emit", lambda kind, payload, **f: emitted.append((kind, payload)))
+    ids = []
+    monkeypatch.setattr(
+        activities.events,
+        "emit",
+        lambda kind, payload, **f: (emitted.append((kind, payload)), ids.append(f["event_id"])),
+    )
     request = MergeRequest(
         task_id="t-1",
         repo="o/r",
@@ -188,6 +193,9 @@ async def test_a_merge_records_the_merged_event(monkeypatch):
         "merge_sha": "m1",
     }
     assert payload["provenance"] == {"kind": "commit", "version": meta_harness.__version__, "task": "t-1"}
+    # One event per pull request, with the id the goal sweep makes for the same merge: a task reopened after its
+    # pull request merged merges a second one, whose event the first one's must not take the place of.
+    assert ids == [activities.events.stable_id("t-1", "pull_request_merged", "https://github.com/o/r/pull/7")]
 
 
 async def test_auto_merge_is_read_from_the_goal_as_the_planner_has_it(monkeypatch):

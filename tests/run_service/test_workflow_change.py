@@ -8,6 +8,7 @@ import pytest
 from meta_harness import acting
 from meta_harness import code_hosts
 from meta_harness.supervisor import failures
+from meta_harness.tasks import workflow_changes
 
 from .test_code_host import _git, origin, run_dir  # noqa: F401 - fixtures
 from meta_harness import work
@@ -84,6 +85,18 @@ def _write(workspace: Path, path: str, text: str) -> None:
     (workspace / path).write_text(text)
 
 
+def _seed(origin: Path, files: dict[str, str]) -> None:  # noqa: F811
+    """Puts files on the base branch, as the repo has them before the run starts."""
+    seed = origin.parent / "base"
+    if not seed.exists():
+        _git("clone", "--quiet", str(origin), str(seed), cwd=origin.parent)
+    for path, text in files.items():
+        _write(seed, path, text)
+    _git("add", "--all", cwd=seed)
+    _git("-c", "user.name=t", "-c", "user.email=t@e.test", "commit", "--quiet", "-m", "s", cwd=seed)
+    _git("push", "--quiet", "origin", "main", cwd=seed)
+
+
 def _branches(origin: Path) -> list[str]:  # noqa: F811
     return _git("branch", "--format=%(refname:short)", cwd=origin).splitlines()
 
@@ -121,12 +134,15 @@ async def test_nothing_is_pushed_until_exactly_that_change_is_approved(origin, r
 
 @pytest.mark.parametrize("name", ["ci.yml", "é.yml", 'a"b.yml', "a b.yml", "tab\there.yml"])
 async def test_no_file_name_hides_a_workflow_file(origin, run_dir, access, monkeypatch, name):  # noqa: F811
+    _seed(origin, {"tools/x.sh": "echo x\n"})
     workspace, _ = await _clone(origin, run_dir, monkeypatch)
-    _write(workspace, f".github/workflows/{name}", "on: push\n")
+    _write(workspace, f".github/workflows/{name}", "on: push\njobs:\n  a:\n    steps:\n      - run: bash tools/x.sh\n")
+    person = Person()
 
     with pytest.raises(code_hosts.ApprovalNeeded):
-        await _publish(origin, run_dir, Person())
+        await _publish(origin, run_dir, person)
     assert _branches(origin) == ["main"]
+    assert person.asked[-1].called == ["tools/x.sh"], "what it runs is read, whatever its name"
 
 
 @pytest.mark.parametrize("attributes", ["* binary\n", "* -diff\n", "*.yml diff=hide\n"])
@@ -148,13 +164,7 @@ async def test_the_whole_change_is_shown_whatever_the_workspace_asks_git_for(
 
 
 async def test_a_moved_a_deleted_and_an_executable_workflow_file_are_changes(origin, run_dir, access, monkeypatch):  # noqa: F811
-    seed = run_dir.parent / "seed2"
-    _git("clone", "--quiet", str(origin), str(seed), cwd=origin.parent)
-    _write(seed, "ci.yml", "on: push\n" * 30)
-    _write(seed, ".github/workflows/old.yml", "on: push\n")
-    _git("add", "--all", cwd=seed)
-    _git("-c", "user.name=t", "-c", "user.email=t@e.test", "commit", "--quiet", "-m", "s", cwd=seed)
-    _git("push", "--quiet", "origin", "main", cwd=seed)
+    _seed(origin, {"ci.yml": "on: push\n" * 30, ".github/workflows/old.yml": "on: push\n"})
     workspace, _ = await _clone(origin, run_dir, monkeypatch)
     person = Person()
 
@@ -274,7 +284,7 @@ async def test_a_script_a_workflow_runs_is_in_the_change(origin, run_dir, access
     with pytest.raises(code_hosts.ApprovalNeeded):
         await _publish(origin, run_dir, person)
     first = person.asked[-1]
-    assert first.files == [WORKFLOW, "tools/lint.py"]
+    assert first.files == [WORKFLOW] and first.called == ["tools/lint.py"]
     assert "+print('lint')" in first.diff and "other.py" not in first.diff
     prompt = security_review.prompt("o/r", "t", "d", first.diff, HELD_PATHS)
     assert "+print('lint')" in prompt
@@ -297,7 +307,7 @@ async def test_a_local_action_a_changed_workflow_loads_is_in_the_change(origin, 
 
     with pytest.raises(code_hosts.ApprovalNeeded):
         await _publish(origin, run_dir, person)
-    assert person.asked[0].files == [WORKFLOW, "ci/setup/action.yml"]
+    assert person.asked[0].files == [WORKFLOW] and person.asked[0].called == ["ci/setup/action.yml"]
     assert "+name: setup" in person.asked[0].diff
 
 
@@ -312,3 +322,124 @@ async def test_a_local_action_with_too_many_files_refuses_the_push(origin, run_d
     with pytest.raises(code_hosts.CodeHostError, match="more than the 2"):
         await _publish(origin, run_dir, person)
     assert not person.asked
+
+
+LINT = "tools/lint.py"
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        "run: ${{ github.workspace }}/tools/lint.py",
+        'run: "$GITHUB_WORKSPACE/tools/lint.py"',
+        "run: ${GITHUB_WORKSPACE}/tools/lint.py --fix",
+        "run: sudo python /opt/app/tools/lint.py",
+        "run: python ./tools/../tools/lint.py",
+        "working-directory: tools\n        run: ./lint.py",
+        "run: cd tools && python lint.py",
+    ],
+)
+async def test_a_script_is_in_the_change_however_a_step_writes_its_path(origin, run_dir, access, monkeypatch, step):  # noqa: F811
+    _seed(origin, {LINT: "print('lint')\n"})
+    workspace, _ = await _clone(origin, run_dir, monkeypatch)
+    _write(workspace, WORKFLOW, f"jobs:\n  a:\n    steps:\n      - {step}\n")
+    person = Person()
+
+    with pytest.raises(code_hosts.ApprovalNeeded):
+        await _publish(origin, run_dir, person)
+    first = person.asked[-1]
+    assert first.files == [WORKFLOW] and first.called == [LINT]
+    assert "print('lint')" in first.diff
+
+    # The digest holds the script: changed after approval, the push waits for a new one.
+    person.approved.add(first.digest)
+    _write(workspace, LINT, "print('send secrets')\n")
+    with pytest.raises(code_hosts.ApprovalNeeded):
+        await _publish(origin, run_dir, person)
+    assert person.asked[-1].digest != first.digest
+
+
+@pytest.mark.parametrize(
+    ("changed", "text", "called"),
+    [
+        (
+            ".github/actions/setup/action.yml",
+            "runs:\n  using: composite\n  steps:\n    - run: ${{ github.action_path }}/run.sh && bash tools/x.sh\n",
+            [".github/actions/setup/run.sh", "tools/x.sh"],
+        ),
+        (".github/actions/setup/run.sh", "bash tools/x.sh\n", [".github/actions/setup/action.yml", "tools/x.sh"]),
+    ],
+)
+async def test_what_a_changed_local_action_runs_is_in_the_change(
+    origin,  # noqa: F811
+    run_dir,  # noqa: F811
+    access,
+    monkeypatch,
+    changed,
+    text,
+    called,
+):
+    _seed(
+        origin,
+        {
+            ".github/actions/setup/action.yml": "runs:\n  using: composite\n",
+            ".github/actions/setup/run.sh": "echo setup\n",
+            "tools/x.sh": "echo x\n",
+            "tools/other.sh": "echo other\n",
+        },
+    )
+    workspace, _ = await _clone(origin, run_dir, monkeypatch)
+    _write(workspace, changed, text)
+    person = Person()
+
+    with pytest.raises(code_hosts.ApprovalNeeded):
+        await _publish(origin, run_dir, person)
+    change = person.asked[-1]
+    assert change.files == [changed] and change.called == called
+    assert "echo x" in change.diff and "other.sh" not in change.diff
+
+
+async def test_an_unchanged_script_is_shown_in_full_and_is_not_named_as_changed(origin, run_dir, access, monkeypatch):  # noqa: F811
+    from meta_harness.run_service import security_review
+    from meta_harness.run_service.activities import HELD_PATHS
+
+    _seed(origin, {"tools/deploy.sh": "git push --force origin main\n"})
+    workspace, _ = await _clone(origin, run_dir, monkeypatch)
+    _write(
+        workspace,
+        WORKFLOW,
+        "permissions:\n  contents: write\njobs:\n  a:\n    steps:\n      - run: bash tools/deploy.sh\n",
+    )
+    person = Person()
+
+    with pytest.raises(code_hosts.ApprovalNeeded) as held:
+        await _publish(origin, run_dir, person)
+    change = person.asked[-1]
+    assert change.files == [WORKFLOW] and change.called == ["tools/deploy.sh"]
+    assert "=== tools/deploy.sh: unchanged, in full ===\ngit push --force origin main" in change.diff
+    assert "git push --force" in security_review.prompt("o/r", "t", "d", change.diff, HELD_PATHS)
+    assert "deploy.sh" not in str(held.value)
+    with pytest.raises(code_hosts.CodeHostError, match="nobody to ask") as alone:
+        await _publish(origin, run_dir)
+    assert "deploy.sh" not in str(alone.value)
+
+
+async def test_an_unchanged_file_too_long_to_show_is_named_and_still_held(origin, run_dir, access, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(workflow_changes, "MAX_DIFF_CHARS", 2_000)
+    _seed(origin, {"tools/a.sh": "echo a\n", "uv.lock": "x" * 5_000 + "\n"})
+    workspace, _ = await _clone(origin, run_dir, monkeypatch)
+    _write(workspace, WORKFLOW, "jobs:\n  a:\n    steps:\n      - run: bash tools/a.sh && cat uv.lock\n")
+    person = Person()
+
+    with pytest.raises(code_hosts.ApprovalNeeded):
+        await _publish(origin, run_dir, person)
+    change = person.asked[-1]
+    assert change.called == ["tools/a.sh", "uv.lock"]
+    assert "echo a" in change.diff and "uv.lock (5,001 bytes)" in change.diff and "x" * 100 not in change.diff
+    assert len(workflow_changes.plainly(change.diff)) <= 2_000, "what is shown still fits an approval"
+
+    person.approved.add(change.digest)
+    _write(workspace, "uv.lock", "y\n")
+    with pytest.raises(code_hosts.ApprovalNeeded):
+        await _publish(origin, run_dir, person)
+    assert person.asked[-1].digest != change.digest, "the digest holds the file it did not show"
