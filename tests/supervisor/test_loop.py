@@ -875,6 +875,53 @@ async def test_a_close_from_before_the_task_was_sent_back_and_a_fresh_merge_end_
     assert retried["status"] == "queued" and _standing(fresh["id"])["owner"] == "workflow"
 
 
+async def test_a_task_started_over_ends_as_merged_once_a_person_merges_its_new_pull_request(world):
+    """Started over, a task's run closes the old pull request and opens a new one. The Task Manager leaves the task
+    alone until its run records the new one, then reads that one as any running task's: a person's merge ends it.
+    The task's row comes from the task store, whose update for the new pull request ends the start over."""
+    from meta_harness.tasks import store as task_store
+
+    supervisor, tasks, _, workflows, host = world
+    old, new = f"https://github.com/{REPO}/pull/91", f"https://github.com/{REPO}/pull/92"
+    with db.connect(autocommit=True) as conn:
+        made = task_store.NewTask(
+            external_ref=f"test:{uuid.uuid4().hex[:8]}",
+            repo=REPO,
+            task_type="bug",
+            priority=0,
+            title="Fix the parser",
+            description="Fix the parser.",
+            acceptance_checks=["the tests pass"],
+        )
+        task_id = task_store.create(conn, "dave", made)[0]["id"]
+        task_store.set_status(conn, task_id, "running", "Muxxy started the task's run")
+        task_store.set_status(conn, task_id, "ready", "its review passed", pr_url=old)
+        task_store.requeue(conn, task_id, "restart", None, "dave")
+        task_store.set_status(conn, task_id, "running", "Muxxy started the task's run", reason_kind="run_started")
+        tasks.tasks[task_id] = task_store.get(conn, task_id)
+    workflows.states[task_id] = "running"
+    # Its run closed the old pull request itself, before it wrote the new change.
+    host.pulls[91] = "closed"
+
+    await supervisor.pass_once()
+
+    assert workflows.stopped == [] and _standing(task_id)["owner"] == "workflow"
+
+    with db.connect(autocommit=True) as conn:
+        task_store.set_status(conn, task_id, "running", "its pull request is open, waiting for its checks", pr_url=new)
+        tasks.tasks[task_id] = task_store.get(conn, task_id)
+    host.pulls[92] = "merged"
+
+    result = await supervisor.pass_once()
+
+    assert workflows.stopped == [(task_id, "merged", new)] and task_id in result.driven
+    found = _standing(task_id)
+    assert (found["owner"], found["situation"]) == ("supervisor", "pull_request_ended")
+    assert (
+        found["said"]["text"] == "Pull request #92 merged outside Muxxy. Muxxy stops the task's run and ends the task."
+    )
+
+
 async def test_a_task_past_its_sizes_turns_is_sent_back_no_more_and_still_merges(world, monkeypatch):
     """On 2026-12-05 a medium task used 282 turns over 13 runs. Each run kept to its own limit of turns, and
     nothing counted the task's."""

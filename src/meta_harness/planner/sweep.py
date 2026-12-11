@@ -118,6 +118,7 @@ from meta_harness.planner import (
 from meta_harness.planner.tracker import Issue, Tracker, outside_author, task_text
 from meta_harness import code_hosts
 from meta_harness.code_hosts import CodeHostError, PullRequest
+from meta_harness.scheduler.admission import AT_PULL_REQUEST
 from meta_harness.supervisor import pulls
 from meta_harness.tasks.client import TaskApiError, TaskClient
 from meta_harness import work
@@ -126,8 +127,6 @@ from meta_harness.events.client import Events
 TASK_TYPES = {"bug", "feature", "refactor", "dependency", "test", "security", "docs"}
 # A goal's task in one of these still has work to do, or waits for it: the goal is not met.
 UNFINISHED_TASK_STATUSES = ["queued", "blocked", "running", "taken_over", "ready", "review_unresolved"]
-# A task in one of these left its pull request open with no workflow watching it: the sweep watches it.
-PR_WATCHED_STATUSES = ["ready", "review_unresolved"]
 # The goals no sweep covers, which a follow-up looks at instead, and how often.
 # A watching goal in one of these has a timed sweep, which leaves out its ended closed issues.
 SWEPT_WATCHING_STATUSES = ("active", "budget_exhausted")
@@ -318,9 +317,9 @@ GOAL_CANCELED_REASON = "its goal was canceled"
 # A task in one of these has a pull request open that canceling its goal leaves for the operator.
 LEFT_WITH_PULL_REQUEST = ["running", "ready", "review_unresolved"]
 # A task that ended with its pull request possibly still open: its end is recorded when a person merges or
-# closes it. And a task parked with one, which only an active goal's sweep watches.
+# closes it. A task parked with one (admission.AT_PULL_REQUEST) is watched by an active goal's sweep, and by the
+# follow-up of a goal no sweep covers.
 ENDED_WITH_PULL_REQUEST = ["canceled", "failed"]
-PARKED_WITH_PULL_REQUEST = ["ready", "review_unresolved"]
 
 
 async def cancel_goal_tasks(goal: dict, tasks: TaskClient, who: str) -> dict[str, list[str]]:
@@ -1118,7 +1117,7 @@ async def _watch_pull_requests(
 ):
     """Record what became of each open pull request no workflow watches, and report its merge or close."""
     try:
-        waiting = await asyncio.to_thread(tasks.list, PR_WATCHED_STATUSES, goal["id"], None)
+        waiting = await asyncio.to_thread(tasks.list, list(AT_PULL_REQUEST), goal["id"], None)
     except TaskApiError as err:
         result.errors.append(f"{goal['id']}: {err}")
         return
@@ -1160,7 +1159,7 @@ async def _watch_canceled_pull_requests(
     the ended tasks of no goal are watched."""
     statuses = list(ENDED_WITH_PULL_REQUEST)
     if goal and goal.get("status") in FOLLOWED_UP_STATUSES:
-        statuses += PARKED_WITH_PULL_REQUEST
+        statuses += AT_PULL_REQUEST
     try:
         if goal:
             ended_tasks = await asyncio.to_thread(cost_facts.every_task, tasks, goal["id"], statuses)
@@ -1188,7 +1187,7 @@ async def _watch_canceled_pull_requests(
             continue
         if pull.state in ("open", "draft"):
             continue
-        if task["status"] in PARKED_WITH_PULL_REQUEST:
+        if task["status"] in AT_PULL_REQUEST:
             try:
                 await _record_end(goal, task, pull, tasks, events, result)
             except TaskApiError as err:
