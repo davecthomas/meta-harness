@@ -181,7 +181,7 @@ test("Approve says what it will create, creates the issues and tells the page", 
   expect(dialog.textContent).toContain("Each one ends with a line that names this goal and you.");
   fireEvent.click(within(dialog).getByRole("button", { name: "Approve and start" }));
   await waitFor(() => expect(approved).toHaveLength(1));
-  expect(asked.at(-1)).toMatchObject({ url: "/v1/goals/g-1/approve", method: "POST", body: { track: true } });
+  expect(asked.filter((a) => a.method === "POST").at(-1)).toMatchObject({ url: "/v1/goals/g-1/approve", method: "POST", body: { track: true } });
 });
 
 test("asked to approve while the planner is still planning, the page says so and offers nothing to press", async () => {
@@ -338,7 +338,7 @@ test("approving says what the plan does in numbers, and new tasks can be kept ou
   fireEvent.click(within(dialog).getByRole("button", { name: "Approve and start" }));
 
   await waitFor(() => expect(approved).toHaveLength(1));
-  expect(asked.at(-1)).toMatchObject({ url: "/v1/goals/g-1/approve", body: { track: false } });
+  expect(asked.filter((a) => a.method === "POST").at(-1)).toMatchObject({ url: "/v1/goals/g-1/approve", body: { track: false } });
 });
 
 test("a goal with no tracker is told its tasks stay in Muxxy, with no choice to make", async () => {
@@ -350,7 +350,7 @@ test("a goal with no tracker is told its tasks stay in Muxxy, with no choice to 
   expect(dialog.textContent).toContain("This goal has no issue tracker, so its tasks exist only in Muxxy.");
   fireEvent.click(within(dialog).getByRole("button", { name: "Approve and start" }));
   await waitFor(() => expect(approved).toHaveLength(1));
-  expect(asked.at(-1)!.body).toEqual({ track: false });
+  expect(asked.filter((a) => a.method === "POST").at(-1)!.body).toEqual({ track: false });
 });
 
 test("a plan's tasks are the issues it keeps and its new tasks, and its sentence counts each decision", () => {

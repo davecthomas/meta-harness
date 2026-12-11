@@ -554,7 +554,6 @@ const having = (pattern: RegExp, skip: string[] = []) => Object.keys(files).filt
 // its read with `useData(api.member())` and leaves it.
 const NOT_MOVED = [
   "features/goals/GoalPage.tsx",
-  "features/goals/GoalPlan.tsx",
   "features/goals/NewGoal.tsx",
 ];
 
@@ -588,14 +587,10 @@ test("a control that runs a send shows that it is busy", () => {
 const OLD_SIGNALS = [
   "features/goals/ChangeGoal.tsx",
   "features/goals/GoalPage.tsx",
-  "features/goals/GoalPlan.tsx",
   "features/goals/NextSteps.tsx",
   "features/goals/NotReady.tsx",
-  "features/goals/PlannerUpdates.tsx",
   "features/goals/SetAside.tsx",
   "features/goals/UndoSplit.tsx",
-  "features/goals/needActions.tsx",
-  "features/goals/tabs/PlanTab.tsx",
   "features/goals/tabs/WorkTab.tsx",
 ];
 
@@ -608,8 +603,6 @@ test("no new file sends or hears a signal from before the store", () => {
 // The files that read again on a pace of their own, with a copy of their own. The list only shrinks.
 const OWN_PACE = [
   "features/goals/GoalPage.tsx",
-  "features/goals/GoalPlan.tsx",
-  "features/goals/PlannerUpdates.tsx",
 ];
 
 test("no new file reads again on a pace of its own", () => {

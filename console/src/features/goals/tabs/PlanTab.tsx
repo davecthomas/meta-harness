@@ -4,7 +4,6 @@ import { Group, Loader, Text } from "@mantine/core";
 import { api, type GoalPlan as Plan } from "../../../api";
 import { PlanBody } from "../../plan/PlanPage";
 import { ApprovedPlan } from "../GoalPlan";
-import { goalChanged } from "../goalSync";
 import { Empty, ErrorAlert } from "../../../components/ui";
 import type { GoalTabProps } from "./types";
 import { useData } from "../../../data";
@@ -35,8 +34,8 @@ function PlanParts({ goal, load, loadProgress, reload }: GoalTabProps) {
         goal={goal}
         onChanged={() => void load(true)}
         onApproved={() => {
-          // Approved: the goal is running now, and every part of the page says so in the same moment.
-          void load().then(() => goalChanged(goal.id));
+          // Approved: the goal is running now. The store read the plan and the goal again with the approval.
+          void load();
           void loadProgress();
         }}
       />
