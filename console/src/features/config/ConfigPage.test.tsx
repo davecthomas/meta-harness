@@ -127,6 +127,28 @@ test("an edit in place is staged and marked, and Review and save saves every cha
   });
 });
 
+test("a saved version shows as soon as the save answers, though a read of it after the save fails", async () => {
+  stub((body) => respond({ ...VERSION, version: 2, origin: "edit", edited_by: "dave@example.com", note: body.note, document: body.document }));
+  const served = globalThis.fetch;
+  let reads = 0;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+    url === "/v1/config/ai_models" && !init?.method && reads++ ? respond({ detail: "The planner did not answer." }, 400) : served(url, init),
+  );
+  renderPage();
+
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Description of standard" }));
+  const description = screen.getByLabelText("Description of standard");
+  fireEvent.change(description, { target: { value: "One module, clear checks." } });
+  fireEvent.keyDown(description, { key: "Enter", ctrlKey: true });
+  fireEvent.click(await screen.findByRole("button", { name: "Review and save" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Save as version 2" }));
+
+  await waitFor(() => expect(screen.getByTestId("config-version-line").textContent).toContain("Version 2 · saved by dave@example.com"));
+  expect(screen.getByText("One module, clear checks.")).toBeTruthy();
+  expect(screen.queryByText(/not saved yet/)).toBeNull();
+  expect(screen.queryByText(/did not answer/)).toBeNull();
+});
+
 test("a refused save shows each reason beside the value it is about, the rest on top, and the changes stay staged", async () => {
   stub(() => respond({ detail: { reasons: ["tier standard has no candidates", "default_tier is required: the router needs a tier", "the router does not parse: x"] } }, 422));
   renderPage();

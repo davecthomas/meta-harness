@@ -1,8 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Goal } from "../../api";
+import { changed } from "../../data";
 import { theme } from "../../theme";
 import { ActsAs } from "./ActsAs";
 
@@ -30,6 +31,19 @@ test("a goal with no operator says it uses the app, and a connected operator can
   await waitFor(() => expect(screen.getByTestId("acts-as").textContent).toContain("octo-pat (you)"));
   expect(sent).toEqual(["/v1/goals/g-1/act-as-me"]);
   expect(screen.queryByRole("button", { name: "Act as me" })).toBeNull();
+});
+
+test("a takeover shows at once, and a later change to whose access the goal uses shows too", async () => {
+  let now: Record<string, unknown> = { acts_as: null, login: null, state: null, mine: false, can_take: true };
+  vi.stubGlobal("fetch", (_url: string, init?: RequestInit) =>
+    init?.method === "POST" ? json({ acts_as: "pat", login: "octo-pat", state: "connected", mine: true, can_take: false }) : json(now));
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Act as me" }));
+  await waitFor(() => expect(screen.getByTestId("acts-as").textContent).toContain("octo-pat (you)"));
+  // Another operator takes the goal over: the change the stream tells reads it again.
+  now = { acts_as: "sam", login: "octo-sam", state: "connected", mine: false, can_take: true };
+  await act(() => changed({ kinds: ["goal"], goal: GOAL.id }));
+  await waitFor(() => expect(screen.getByTestId("acts-as").textContent).toContain("octo-sam"));
 });
 
 test("a connection that no longer works says the goal stops, with the button that fixes it", async () => {

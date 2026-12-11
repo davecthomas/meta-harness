@@ -226,11 +226,13 @@ from colliding:
   tab comes back into view, or tells other pages of a change with an event on `window`:
   `console/src/data.test.tsx` fails a file that does.
 - A send is described once, in its feature's `api.ts`, with `send(path, init, about)` (`console/src/client.ts`):
-  `about` says whether the answer is a task's or a goal's row, which row it deleted, and what else it changes.
+  `about` says whether the answer is a task's or a goal's row or the new state of what a read shows (`shows`),
+  which row it deleted, and what else it changes.
   Only `useAction` (`console/src/action.ts`) runs one, through `ActionButton`, `ConfirmButton`, `ActionMenu` or
-  `InlineField`: the control is busy from the press until the page shows the result, the answer's row shows at
-  once in every list, and a failure shows beside the control with what to do next. No page keeps a busy flag of
-  its own, and `console/src/data.test.tsx` fails a file that runs a described send outside `useAction`.
+  `InlineField`: the control is busy from the press until the page shows the result, the answer shows at once
+  in every list and read that holds it, with no second read of it, and a failure shows beside the control with
+  what to do next. No page keeps a busy flag or a copy of the answer of its own, and `console/src/data.test.tsx`
+  fails a file that runs a described send outside `useAction` or puts its answer in the store by hand.
 - What needs the operator is decided in one place, `src/meta_harness/planner/needs.py`
   (through `planner/actions.py`), and served as `GET /v1/needs`. Every page that
   lists it, counts it or offers a button for it reads that list through

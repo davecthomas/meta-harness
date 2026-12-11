@@ -2,7 +2,7 @@ import type { Served } from "./said";
 // The console's only way to Muxxy: the /v1 REST API, through the edge (src/meta_harness/edge).
 // In the cloud the edge needs a Google sign-in session (/auth); locally it names the operator itself.
 
-import { ApiError, call, listed, query, read, send, type Kind } from "./client";
+import { ApiError, call, listed, query, read, send, shows, type Kind } from "./client";
 import { adminApi } from "./features/admin/api";
 import { performanceApi } from "./features/performance/api";
 import { trackersApi } from "./features/trackers/api";
@@ -479,11 +479,12 @@ export const api = {
       { on: ["outside"], every: { ms: OUTSIDE_POLL_MS, why: "as before changes were told by kind: whether every outage's start and end sends an event is not yet checked" } },
       (found: Outside) => (Array.isArray(found?.down) ? found.down.filter((d) => typeof d?.id === "string") : []),
     ),
+  // Each answers the switch as it now stands, which every page shows at once.
   setKillSwitch: (engaged: boolean, reason: string) =>
-    send<KillSwitch>("/v1/kill-switch", { method: "POST", body: JSON.stringify({ engaged, reason }) }, { changes: [{ kinds: ["config"] }] }),
+    send<KillSwitch>("/v1/kill-switch", { method: "POST", body: JSON.stringify({ engaged, reason }) }, { changes: [{ kinds: ["config"] }], shows: shows(api.killSwitch(), (now: KillSwitch) => now) }),
   // stop: the kill switch on. drain: no new task starts, running ones finish. off: neither.
   setKillSwitchMode: (mode: "stop" | "drain" | "off", reason: string) =>
-    send<KillSwitch>("/v1/kill-switch", { method: "POST", body: JSON.stringify({ mode, reason }) }, { changes: [{ kinds: ["config"] }] }),
+    send<KillSwitch>("/v1/kill-switch", { method: "POST", body: JSON.stringify({ mode, reason }) }, { changes: [{ kinds: ["config"] }], shows: shows(api.killSwitch(), (now: KillSwitch) => now) }),
   ...adminApi,
   ...performanceApi,
   ...trackersApi,

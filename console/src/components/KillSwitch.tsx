@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Alert, Button, Group, Modal, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { IconAlertTriangle, IconHourglass, IconPlayerPlay, IconPlayerStop } from "@tabler/icons-react";
 import { api } from "../api";
-import { forget as forgetData, put, readNow, useData } from "../data";
+import { forget as forgetData, readNow, useData } from "../data";
 import { Said, SaidDetails } from "./Said";
 import { when } from "./ui";
 import { useAction } from "../action";
@@ -63,11 +63,8 @@ function Confirm(props: { change: Change | null; onClose: () => void }) {
   const change = props.change;
   async function go() {
     const reasonGiven = reason.trim() || ask.fallback;
-    const done = await act(async (run) => {
-      const state = await run(change === "end-drain" ? api.setKillSwitchMode("off", reasonGiven) : api.setKillSwitch(change === "stop", reasonGiven));
-      // The answer is the switch as it now stands: every part showing it shows it, with no second read.
-      put(api.killSwitch(), state);
-    });
+    // The answer is the switch as it now stands, and every part showing it shows it at once (api.ts).
+    const done = await act((run) => run(change === "end-drain" ? api.setKillSwitchMode("off", reasonGiven) : api.setKillSwitch(change === "stop", reasonGiven)));
     if (done) props.onClose();
   }
   return (
