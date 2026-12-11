@@ -2707,6 +2707,12 @@ class RunTask:
         restarts = 0
         failed: ActivityError | None = None
         kind = ""
+        # A pause after the check above found no run in progress to stop: it came while the prompt was recorded, or
+        # as the hold above ended. So the run holds here until its goal runs again. Nothing is awaited from here to
+        # the run's start, so a later pause finds the run in progress and stops it after its turn. Asked for only
+        # when the goal is paused here, so a workflow that never meets that replays as it ran.
+        while run_kind in PAUSES and self._goal_paused and workflow.patched("goal-pause-before-run"):
+            await self._hold_paused()
         self._run_kind = run_kind
         self._outside = ""
         # The run's result when it stopped after its turn on an operator's word, kept where the result is in hand.

@@ -567,13 +567,14 @@ async def test_an_operator_message_reaches_the_run_in_progress(env):  # noqa: F8
 
     script = Script(verdicts=[CLEAN])
     delivered: list[DeliverRequest] = []
-    reached = asyncio.Event()
+    started, reached = asyncio.Event(), asyncio.Event()
     activities = [*script.activities(), *_task_activities(True, "")]
     original = next(a for a in activities if _Definition.from_callable(a).name == "run_harness")
 
     @activity.defn(name="run_harness")
     async def run_harness(request: HarnessRequest):
         # The first run waits for the operator's message, so the message arrives while it is in progress.
+        started.set()
         if not delivered:
             await asyncio.wait_for(reached.wait(), timeout=30)
         return await original(request)
@@ -591,10 +592,8 @@ async def test_an_operator_message_reaches_the_run_in_progress(env):  # noqa: F8
         handle = await env.client.start_workflow(
             RunTask.run, RunTaskInput(task="", repo="", task_id="t-msg"), id="run-task-t-msg", task_queue=QUEUE
         )
-        for _ in range(200):
-            if await handle.query(RunTask.current_run_id):
-                break
-            await asyncio.sleep(0.05)
+        # Sent once the run has started, as its own record says: the workflow names its next run before it starts.
+        await asyncio.wait_for(started.wait(), timeout=30)
         await handle.signal(
             RunTask.operator_message, OperatorMessage(message_id=7, text="Use the existing helper.", when="next_turn")
         )

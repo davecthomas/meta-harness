@@ -12,6 +12,7 @@ from meta_harness.run_service.budget_activities import BudgetHold
 from meta_harness.run_service.shared import OperatorMessage, RunTaskInput, TaskStatusRequest
 from meta_harness.run_service.workflows import RunTask
 
+from . import waits
 from .test_replay import _task_activities
 from .test_review_loop import CHANGES, CLEAN, QUEUE, Script, env  # noqa: F401 - env is a fixture
 
@@ -78,8 +79,10 @@ async def test_a_word_for_another_change_only_asks_again(env):  # noqa: F811
 
     async def words(handle):
         for asked in (1, 2, 3):
-            while len(script.publish_requests) < asked or len(task.holds) < asked:
-                await asyncio.sleep(0.05)
+            await waits.until(
+                lambda asked=asked: len(script.publish_requests) >= asked and len(task.holds) >= asked,
+                f"approval asked for {asked} times",
+            )
             assert script.publishes == 0
             await handle.signal(RunTask.operator_message, _word())
 
