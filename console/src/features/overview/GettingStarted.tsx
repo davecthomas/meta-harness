@@ -1,9 +1,8 @@
-import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Anchor, Button, Group, Paper, Stack, Text, ThemeIcon } from "@mantine/core";
 import { IconCheck } from "@tabler/icons-react";
 import { api } from "../../api";
-import { call, notMoved } from "../../client";
+import { useData } from "../../data";
 import { useAdmin } from "../../components/Role";
 import { SubTitle } from "../../components/ui";
 import { SetupReminder } from "../setup/Reminder";
@@ -29,86 +28,84 @@ export function GettingStarted() {
 }
 
 function DeploymentSteps() {
-  const [steps, setSteps] = useState<Step[] | null>(null);
-  useEffect(() => {
-    // Read once, and only to decide whether to show: a failure leaves the checklist out, since each page it
-    // would link to says for itself what is missing.
-    // The user's own connection and keys: a deployment without either feature has no step for it, and one
-    // that cannot be read leaves its step out.
-    const mine = Promise.all([
-      notMoved(api.githubConnection()).catch(() => null),
-      call<{ enabled?: boolean; deployment_keys?: boolean; keys?: { set: boolean }[] }>("/v1/me/keys").catch(() => null),
-    ]);
-    Promise.all([notMoved(api.repos()), notMoved(api.trackers()), notMoved(api.goals([], 0, 1)), notMoved(api.tasks({}, 0, 1)), mine]).then(
-      ([repos, trackers, goals, tasks, [github, keys]]) => {
-        const own: Step[] = [
-          ...(github?.enabled
-            ? [{
-                key: "github",
-                done: !!github.connected,
-                title: "Connect GitHub",
-                says: "Your goals can then work in every repo you can push to. Muxxy works there as you.",
-                to: "/settings",
-                button: "Open Settings",
-              }]
-            : []),
-          ...(keys?.enabled
-            ? [{
-                key: "key",
-                done: !!keys.deployment_keys || (keys.keys ?? []).some((k) => k.set),
-                title: "Add a model key",
-                says: "Your keys pay for the model calls made for your work. A goal cannot start without one.",
-                to: "/settings",
-                button: "Open Settings",
-              }]
-            : []),
-        ];
-        const tracker = trackers.trackers.find((t) => t.scheme === trackers.default);
-        const signedIn = !!tracker?.configured && tracker.signed_in;
-        const all: Step[] = [
-          {
-            key: "repo",
-            done: repos.length > 0,
-            title: "Add a repository",
-            says: "Add each repository your goals will change. You choose from the repositories the GitHub App is installed on.",
-            to: "/config?kind=repos",
-            button: "Add a repository",
-          },
-          {
-            key: "tracker",
-            done: signedIn,
-            title: `Check the issue tracker${tracker ? `: ${tracker.title}` : ""}`,
-            says: tracker && !signedIn
-              ? `${tracker.title} is the default for new goals and its sign-in is missing. Set it up, or make another tracker the default.`
-              : "Muxxy reads a goal's issues from an issue tracker. GitHub Issues works with no setup. Jira needs its site address and a sign-in.",
-            to: "/config?kind=trackers",
-            button: "Open issue trackers",
-          },
-          ...own,
-          {
-            key: "goal",
-            done: (goals.total ?? 0) > 0,
-            title: "Create a goal",
-            says: "Start from existing issues, which you pick one by one or by label. Or start from a spec or an epic, which the planner breaks into tasks.",
-            to: "/goals/new",
-            button: "New goal",
-          },
-          {
-            key: "issue",
-            done: (tasks.total ?? 0) > 0,
-            title: "Give it an issue",
-            says: "Put the goal's label on an open issue, or pick issues on the goal's page. Each becomes a task: an agent works on it and opens a pull request.",
-            to: "/goals",
-            button: "Open goals",
-          },
-        ];
-        setSteps(all);
-      },
-      () => setSteps(null),
-    );
-  }, []);
+  // Read only to decide whether to show: a failure leaves the checklist out, since each page it would link to
+  // says for itself what is missing.
+  const repos = useData(api.repos());
+  const trackers = useData(api.trackers());
+  const goals = useData(api.goals([], 0, 1));
+  const tasks = useData(api.tasks({}, 0, 1));
+  // The user's own connection and keys: a deployment without either feature has no step for it, and one that
+  // cannot be read leaves its step out.
+  const connection = useData(api.githubConnection());
+  const keyList = useData(api.modelKeys());
+  const settled = [connection, keyList].every((read) => read.data || read.error);
+  if (!repos.data || !trackers.data || !goals.data || !tasks.data || !settled) return null;
+  const github = connection.data;
+  const keys = keyList.data;
+  const own: Step[] = [
+    ...(github?.enabled
+      ? [{
+          key: "github",
+          done: !!github.connected,
+          title: "Connect GitHub",
+          says: "Your goals can then work in every repo you can push to. Muxxy works there as you.",
+          to: "/settings",
+          button: "Open Settings",
+        }]
+      : []),
+    ...(keys?.enabled
+      ? [{
+          key: "key",
+          done: !!keys.deployment_keys || (keys.keys ?? []).some((k) => k.set),
+          title: "Add a model key",
+          says: "Your keys pay for the model calls made for your work. A goal cannot start without one.",
+          to: "/settings",
+          button: "Open Settings",
+        }]
+      : []),
+  ];
+  const listed = trackers.data;
+  const tracker = listed.trackers.find((t) => t.scheme === listed.default);
+  const signedIn = !!tracker?.configured && tracker.signed_in;
+  const steps: Step[] = [
+    {
+      key: "repo",
+      done: repos.data.length > 0,
+      title: "Add a repository",
+      says: "Add each repository your goals will change. You choose from the repositories the GitHub App is installed on.",
+      to: "/config?kind=repos",
+      button: "Add a repository",
+    },
+    {
+      key: "tracker",
+      done: signedIn,
+      title: `Check the issue tracker${tracker ? `: ${tracker.title}` : ""}`,
+      says: tracker && !signedIn
+        ? `${tracker.title} is the default for new goals and its sign-in is missing. Set it up, or make another tracker the default.`
+        : "Muxxy reads a goal's issues from an issue tracker. GitHub Issues works with no setup. Jira needs its site address and a sign-in.",
+      to: "/config?kind=trackers",
+      button: "Open issue trackers",
+    },
+    ...own,
+    {
+      key: "goal",
+      done: (goals.data.total ?? 0) > 0,
+      title: "Create a goal",
+      says: "Start from existing issues, which you pick one by one or by label. Or start from a spec or an epic, which the planner breaks into tasks.",
+      to: "/goals/new",
+      button: "New goal",
+    },
+    {
+      key: "issue",
+      done: (tasks.data.total ?? 0) > 0,
+      title: "Give it an issue",
+      says: "Put the goal's label on an open issue, or pick issues on the goal's page. Each becomes a task: an agent works on it and opens a pull request.",
+      to: "/goals",
+      button: "Open goals",
+    },
+  ];
 
-  if (!steps || steps.every((s) => s.done)) return null;
+  if (steps.every((s) => s.done)) return null;
   const next = steps.find((s) => !s.done)!;
   return (
     <Paper p="lg" mb="lg" data-testid="getting-started" style={{ borderColor: "var(--mantine-primary-color-filled)" }}>
