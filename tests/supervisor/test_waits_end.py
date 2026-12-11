@@ -1,0 +1,263 @@
+"""Every wait of the Task Manager's ends (first principle 1).
+
+A task whose run needs a change that has not merged runs again once the default branch has moved past the commit its
+run started from, whoever merged what, as one of its tries. A wait that no outside system ends goes stale after
+loop.WAIT_LONGEST and asks a person, naming what it waited for: one rule (rules.GOES_STALE) for every such wait. The
+other waits end by themselves (rules.ENDS_ITSELF)."""
+
+import dataclasses
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from meta_harness import db, migrations, said
+from meta_harness.planner import actions
+from meta_harness.supervisor import explain, failures, loop, rules
+from meta_harness.supervisor.loop import WAIT_LONGEST, Supervisor
+from meta_harness.supervisor.rules import Facts, decide
+
+from .test_loop import Events, Host, Tasks, Workflows, _standing
+
+CHANGE = "the pagination API that issue 412 adds"
+WAITS = Facts(
+    "failed",
+    goal="active",
+    failure=failures.TRANSIENT,
+    lift=failures.WAIT,
+    unmerged=True,
+    change=CHANGE,
+    retry_due=True,
+)
+LEVELS = ("standard", "full", "yolo")
+
+
+@pytest.mark.parametrize("level", LEVELS)
+def test_a_task_whose_run_needs_a_change_waits_for_the_base_to_move_and_names_the_change(level: str):
+    decision = decide(dataclasses.replace(WAITS, autonomy=level))
+
+    assert (decision.owner, decision.action, decision.kind) == ("supervisor", "wait", "waits_for_work")
+    assert decision.facts == {"change": CHANGE}
+    text = said.say(decision.reason, {"detail": "low"}, decision.kind, decision.facts).text
+    assert text == (
+        f"The task needs another change merged first: {CHANGE}. Muxxy runs it again once the default branch changes."
+    )
+
+
+@pytest.mark.parametrize("level", LEVELS)
+def test_once_the_base_moved_it_runs_again_as_one_of_its_tries_and_asks_nobody(level: str):
+    moved = dataclasses.replace(WAITS, autonomy=level, base_moved=True)
+
+    decision = decide(moved)
+
+    assert (decision.owner, decision.action, decision.kind) == ("supervisor", "retry", "waits_for_work_rerun")
+    assert not decision.ask and not decision.moves
+    assert rules.RULES[decision.kind].limit == "drives_left", "each rerun is a drive, which the usual limit stops"
+    used = decide(dataclasses.replace(moved, drives_left=False))
+    assert used.action != "retry", "with no tries left it does not run again"
+
+
+def test_a_goal_that_asks_first_is_asked_before_the_rerun():
+    decision = decide(dataclasses.replace(WAITS, autonomy="ask", base_moved=True))
+    assert (decision.owner, decision.kind, decision.moves[0]) == ("operator", "asked_first", "retry")
+
+
+def test_with_the_base_unmoved_for_a_day_a_person_is_asked_and_the_change_named():
+    decision = decide(dataclasses.replace(WAITS, stale=True))
+
+    assert (decision.owner, decision.situation, decision.kind) == ("operator", *(["waits_for_work_stale"] * 2))
+    assert decision.moves == ("retry", "edit_issue", "cancel")
+    assert "has not changed in a day" in decision.reason
+    assert decision.facts == {"change": CHANGE}
+    text = said.say(decision.reason, {"detail": "low"}, decision.kind, decision.facts).text
+    assert text == (
+        f"The task still needs another change merged first: {CHANGE}. Retry it once that change is on the default "
+        "branch, or edit its issue to do without it."
+    )
+    # The base moving still ends it: the change may be there now.
+    assert decide(dataclasses.replace(WAITS, stale=True, base_moved=True)).kind == "waits_for_work_rerun"
+
+
+def test_a_stale_wait_is_set_aside_where_the_goal_asks_nobody_and_its_sentence_names_the_change():
+    for level in ("full", "yolo"):
+        decision = decide(dataclasses.replace(WAITS, stale=True, autonomy=level))
+        assert (decision.owner, decision.situation) == ("planner", rules.SET_ASIDE), level
+        assert decision.facts["cause"] == "waits_for_work_stale"
+        text = said.say(decision.reason, {"detail": "low"}, decision.kind, decision.facts).text
+        assert CHANGE in text, text
+
+
+def test_with_no_tries_left_a_person_is_asked_at_once():
+    decision = decide(dataclasses.replace(WAITS, drives_left=False))
+    assert (decision.owner, decision.kind) == ("operator", "waits_for_work_stale")
+    assert "it has no tries left" in decision.reason
+    assert decide(dataclasses.replace(WAITS, drives_left=False, base_moved=True)).kind == "waits_for_work_stale"
+
+
+def test_a_stale_waits_card_says_the_persons_step():
+    task = {
+        "status": "failed",
+        "status_reason": f"run 1 needs work that is not on the base branch yet: {CHANGE}",
+        "reason_kind": "needs_work",
+        "reason_facts": {"run": 1, "change": CHANGE},
+    }
+    assert explain.diagnose(task)["fix"] == said.KINDS["waits_for_work"].next
+    stale = explain.diagnose(task, "waits_for_work_stale")
+    assert stale["fix"] == said.KINDS["waits_for_work_stale"].next
+    assert CHANGE in stale["cause"], "the card names the change the run needs"
+
+
+def test_a_stale_wait_asks_the_person_in_their_needs_and_a_live_one_does_not():
+    task = {
+        "id": "t-1",
+        "status": "failed",
+        "status_reason": f"run 1 needs work that is not on the base branch yet: {CHANGE}",
+        "reason_kind": "needs_work",
+        "reason_facts": {"run": 1, "change": CHANGE},
+    }
+    waiting = {**task, "standing": {"owner": "supervisor", "situation": "waits_for_work"}}
+    stale = {**task, "standing": {"owner": "operator", "situation": "waits_for_work_stale"}}
+    assert not actions.waits_on_operator(waiting) and actions.after_failure(waiting) == ""
+    assert actions.waits_on_operator(stale) and actions.after_failure(stale) == "retry"
+
+
+def test_every_wait_no_outside_system_ends_goes_stale_by_one_rule():
+    merge = Facts("ready", pull="open", goal="active", auto_merge=True, number=9)
+    waits = {
+        "merge_waiting": dataclasses.replace(merge, mergeable="checks_pending"),
+        "waits_for_work": WAITS,
+    }
+    assert set(waits) == set(rules.GOES_STALE)
+    for situation, facts in waits.items():
+        assert decide(facts).situation == situation
+        stale = decide(dataclasses.replace(facts, stale=True))
+        assert (stale.owner, stale.situation) == ("operator", rules.GOES_STALE[situation])
+        assert stale.ask and stale.moves and stale.facts == decide(facts).facts, "it names what it waited for"
+
+
+def test_a_wait_for_checks_that_never_started_ends_by_itself():
+    """It is not one of the waits that go stale: after loop.CHECKS_MISSING_SECONDS the checks are restarted once,
+    and after another such wait a person is asked."""
+    missing = Facts("ready", pull="open", goal="active", auto_merge=True, mergeable="checks_missing", number=9)
+    assert "checks_missing_waiting" in rules.ENDS_ITSELF
+    assert decide(missing).situation == "checks_missing_waiting"
+    restart = decide(dataclasses.replace(missing, missing_long=True))
+    assert (restart.owner, restart.action) == ("supervisor", "restart_checks")
+    asked = decide(dataclasses.replace(missing, missing_long=True, checks_restarted=True))
+    assert (asked.owner, asked.situation) == ("operator", "checks_missing_restarted")
+
+
+@pytest.fixture
+def database():
+    """Postgres with the tables migrated and no standing left from another test; the test skips without it."""
+    try:
+        with db.connect() as conn:
+            migrations.apply(conn)
+    except Exception as err:  # noqa: BLE001
+        pytest.skip(f"no Postgres at {db.database_url()}: {err}")
+    with db.connect(autocommit=True) as conn:
+        conn.execute("TRUNCATE supervisor.standing, scheduler.repo_area_lock")
+
+
+class BaseHost(Host):
+    """The code host, with the newest commit of the default branch."""
+
+    def __init__(self, head: str) -> None:
+        super().__init__()
+        self.head = head
+
+    async def base_head(self, repo: str) -> str:
+        return self.head
+
+
+def _waiting(tasks: Tasks, events: Events, base: str) -> dict:
+    """A task whose one run ended needs_work, started from `base`."""
+    task = tasks.add(
+        "failed",
+        status_reason=f"run 1 needs work that is not on the base branch yet: {CHANGE}",
+        reason_kind="needs_work",
+        reason_facts={"run": 1, "change": CHANGE},
+        status_changed_at=(datetime.now(UTC) - timedelta(minutes=10)).isoformat(),
+    )
+    events.stored.append({"task_id": task["id"], "event_type": "run_guidance", "payload": {"base": base}})
+    return task
+
+
+@pytest.mark.db
+@pytest.mark.usefixtures("database")
+async def test_a_waiting_task_runs_again_once_its_base_moves_and_asks_nobody():
+    tasks, events, workflows = Tasks(), Events(), Workflows()
+    task = _waiting(tasks, events, "a" * 40)
+    now = datetime.now(UTC)
+
+    await Supervisor(tasks, events, workflows, BaseHost("a" * 40)).pass_once(now)
+
+    found = _standing(task["id"])
+    assert (found["owner"], found["situation"]) == ("supervisor", "waits_for_work")
+    assert CHANGE in found["said"]["text"]
+    assert tasks.driven == []
+
+    # Whoever merged what, the default branch moved: the task runs again from the new base, as one of its tries.
+    result = await Supervisor(tasks, events, workflows, BaseHost("b" * 40)).pass_once(now + timedelta(minutes=5))
+
+    assert result.driven == [task["id"]]
+    [(driven, action, why, _)] = tasks.driven
+    assert (driven, action) == (task["id"], "retry")
+    assert why.startswith("the default branch moved, so the change its run needs may be there now")
+    assert task["drives"] == 1 and task["id"] not in tasks.uncounted
+    assert _standing(task["id"])["owner"] == "supervisor", "nobody was asked"
+
+
+@pytest.mark.db
+@pytest.mark.usefixtures("database")
+async def test_a_wait_for_a_change_that_lasts_a_day_asks_a_person_and_names_the_change():
+    tasks, events, workflows = Tasks(), Events(), Workflows()
+    task = _waiting(tasks, events, "a" * 40)
+    supervisor = Supervisor(tasks, events, workflows, BaseHost("a" * 40))
+    start = datetime.now(UTC)
+    await supervisor.pass_once(start)
+
+    await supervisor.pass_once(start + WAIT_LONGEST + timedelta(minutes=1))
+
+    found = _standing(task["id"])
+    assert (found["owner"], found["situation"]) == ("operator", "waits_for_work_stale")
+    assert CHANGE in found["said"]["text"]
+    assert found["moves"] == ["retry", "edit_issue", "cancel"]
+    await supervisor.pass_once(start + WAIT_LONGEST + timedelta(hours=1))
+    assert _standing(task["id"])["situation"] == "waits_for_work_stale", "it stays asked while nothing changes"
+    assert tasks.driven == []
+
+
+@pytest.mark.db
+@pytest.mark.usefixtures("database")
+async def test_a_wait_with_no_recorded_base_still_ends():
+    """A run that recorded no base commit gives nothing to compare: the wait goes stale and asks a person."""
+    tasks, events, workflows = Tasks(), Events(), Workflows()
+    task = _waiting(tasks, events, "")
+    supervisor = Supervisor(tasks, events, workflows, BaseHost("b" * 40))
+    start = datetime.now(UTC)
+    await supervisor.pass_once(start)
+    assert _standing(task["id"])["situation"] == "waits_for_work"
+
+    await supervisor.pass_once(start + WAIT_LONGEST + timedelta(minutes=1))
+
+    assert _standing(task["id"])["owner"] == "operator" and tasks.driven == []
+
+
+@pytest.mark.db
+@pytest.mark.usefixtures("database")
+async def test_with_the_retry_remedy_off_a_moved_base_starts_nothing_and_the_wait_still_ends(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """The rerun is the retry remedy's. With it off, the Task Manager does not run the task again by itself, and
+    its wait goes stale and asks a person as any other does."""
+    monkeypatch.setattr(loop.routing, "task_policy", lambda: {"remedies": {"retry": 0}})
+    tasks, events, workflows = Tasks(), Events(), Workflows()
+    task = _waiting(tasks, events, "a" * 40)
+    supervisor = Supervisor(tasks, events, workflows, BaseHost("b" * 40))
+    start = datetime.now(UTC)
+    await supervisor.pass_once(start)
+    assert _standing(task["id"])["situation"] == "waits_for_work"
+
+    await supervisor.pass_once(start + WAIT_LONGEST + timedelta(minutes=1))
+
+    assert _standing(task["id"])["situation"] == "waits_for_work_stale" and tasks.driven == []

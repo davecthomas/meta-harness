@@ -816,15 +816,18 @@ STUCK_AFTER = timedelta(minutes=15)
 
 
 def _moving(task: dict) -> bool:
-    """Whether something moves the task on without a person: it runs or waits its turn, Muxxy waits out its cause
-    (failures.Read.lift), the Task Manager has its next step or has yet to look, or it waits on a system outside
-    Muxxy. A finished or set-aside task moves nothing, and one a person is asked about is in the goal's needs."""
+    """Whether something moves the task on without a person: it runs or waits its turn, Muxxy waits out an outside
+    system that caused its stop (failures.Read.lift), the Task Manager has its next step or has yet to look, or it
+    waits on a system outside Muxxy. A wait for a change the run needs moves while the Task Manager still waits:
+    once that wait went stale (rules.GOES_STALE), a person is asked or the task is set aside. A finished or set-aside
+    task moves nothing, and one a person is asked about is in the goal's needs."""
     status = task.get("status")
     if status in FINISHED:
         return False
     if status in ("queued", "running", "taken_over"):
         return True
-    if status == "failed" and failures.of(task).lift == failures.WAIT:
+    read = failures.of(task) if status == "failed" else None
+    if read is not None and read.lift == failures.WAIT and not read.unmerged:
         return True
     standing = task.get("standing")
     if not standing or moves.behind(standing, task):

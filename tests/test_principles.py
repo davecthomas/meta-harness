@@ -72,6 +72,7 @@ FLIPS: dict[str, tuple] = {
             "stale",
             "after_outside",
             "unmerged",
+            "base_moved",
             "retry_due",
             "failed_long_ago",
             "stronger_left",
@@ -203,8 +204,14 @@ def test_every_kind_recorded_has_its_sentence_and_every_sentence_is_recorded():
     from meta_harness.run_service import workflows
 
     run = _kinds_in(WORKFLOWS, "_task_status") | set(workflows.ERROR_KINDS.values()) | {workflows.UNKNOWN_ERROR}
-    # Named by a constant rather than written out: the set-aside, the outside wait and what only a person gives.
-    named = {rules.SET_ASIDE, rules.WAITS_ON_OUTSIDE, *(p[0] for p in rules.PERMISSIONS.values())}
+    # Named by a constant rather than written out: the set-aside, the outside wait, what only a person gives, and
+    # the stop each wait becomes once it goes stale.
+    named = {
+        rules.SET_ASIDE,
+        rules.WAITS_ON_OUTSIDE,
+        *(p[0] for p in rules.PERMISSIONS.values()),
+        *rules.GOES_STALE.values(),
+    }
     decided = _kinds_in(RULES, "Decision") | named
     assert run - set(said.KINDS) == set(), "kinds a workflow records with no sentence"
     assert decided - set(said.KINDS) == set(), "kinds the Task Manager records with no sentence"
@@ -258,6 +265,18 @@ def test_p1_every_situation_has_an_owner_and_a_next_step():
     assert set(rules.RULES) - reached == set(), "kinds in rules.RULES that no facts reach"
 
 
+def test_p1_every_wait_of_the_task_managers_has_an_end():
+    """A wait that nothing ends is a stop with no owner. One no outside system ends goes stale and asks a person
+    (rules.GOES_STALE), and every other one ends by itself (rules.ENDS_ITSELF)."""
+    waits = {d.situation for _, d in _walked("supervisor") if d.action == "wait"}
+    assert waits == set(rules.GOES_STALE) | set(rules.ENDS_ITSELF), "a wait of the Task Manager's with no end"
+    assert not set(rules.GOES_STALE) & set(rules.ENDS_ITSELF)
+    for facts, decision in _walked("supervisor"):
+        if decision.action == "wait" and decision.situation in rules.GOES_STALE:
+            stale = decide(dataclasses.replace(facts, stale=True))
+            assert stale.owner != "supervisor" or stale.action != "wait", f"{decision.kind}: stale and still a wait"
+
+
 def test_p1_every_run_status_says_what_comes_next():
     for kind in said.RUN_KINDS:
         assert said.KINDS[kind].next, f"{kind}: a status change that says nothing of what comes next"
@@ -279,6 +298,9 @@ def _obvious(facts: Facts) -> str:
         if facts.status == "ready" and facts.auto_merge and facts.mergeable == "clean":
             return "" if facts.merge_refused_at_head else "merge"
     failed = facts.status == "failed" and facts.goal in rules.RUNNABLE and not facts.permission
+    if failed and facts.unmerged:
+        # A run that needs a change not merged yet: a new run stops the same way until the default branch moves.
+        return "system_retry" if facts.base_moved and facts.drives_left else ""
     if failed and facts.failure == "transient" and facts.drives_left and not facts.failed_long_ago:
         return "system_retry"
     if failed and facts.after_outside:

@@ -196,7 +196,19 @@ KINDS: dict[str, Kind] = {
         "Muxxy retries it at {at}.",
         "Nothing is needed from you.",
     ),
-    "waits_for_work": Kind("The task needs another change merged first.", "Muxxy waits for that change to merge."),
+    "waits_for_work": Kind(
+        "The task needs another change merged first: {change}",
+        "Muxxy runs it again once the default branch changes.",
+        "You do not need to do anything.",
+    ),
+    "waits_for_work_rerun": Kind(
+        "The default branch changed since the task's run started, so the change it needs may be there now.",
+        "Muxxy runs the task again from the new default branch.",
+    ),
+    "waits_for_work_stale": Kind(
+        "The task still needs another change merged first: {change}",
+        "Retry it once that change is on the default branch, or edit its issue to do without it.",
+    ),
     "retry_due": Kind("The task failed on a problem outside it.", "Muxxy retries it now."),
     "failed_too_large": Kind(
         "The task ran out of turns or time.", "Muxxy splits its issue into smaller ones, which run in its place."
@@ -801,6 +813,10 @@ CAUSES: dict[str, tuple[str, str]] = {
         "The pull request waited too long to merge.",
         "Retry the task, or merge the pull request by hand.",
     ),
+    "waits_for_work_stale": (
+        "The task still needs another change merged first: {change}.",
+        "Retry it once that change is on the default branch, or edit its issue to do without it.",
+    ),
     "merge_tries_used": ("Muxxy used all its tries to merge the pull request.", "Merge it by hand, or retry the task."),
     "checks_missing_restarted": (
         "The pull request's checks did not appear, even after Muxxy restarted them.",
@@ -918,7 +934,9 @@ class _Facts(dict):
             return stop({"kind": stop_name, "cause": self.get("stop_cause"), "fix": self.get("stop_fix")})
         if cause in ("review_unresolved", "review_unresolved_conflict"):
             return _open_findings(cause, str(self.get("findings_open") or ""))
-        return CAUSES.get(cause) or stop(None)
+        found = CAUSES.get(cause)
+        # A stop's own facts, such as the change a wait was for, fill its sentence.
+        return (found[0].format_map(self), found[1].format_map(self)) if found else stop(None)
 
 
 def _filled(template: str, facts: dict[str, Any]) -> str:
