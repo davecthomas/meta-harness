@@ -979,26 +979,14 @@ kind and its code, as `deploy/type_ratchet.py` matches a type error. A case the 
 that removes another. A listed case that is gone fails until the change deletes its line. The test exempts
 `from_words` in `supervisor/failures.py` by name, as the one function that may match a reason's words.
 
-The writing pass ends with a last step chosen by who reads the text (`_last_step` in `run_service/writing.py`). The
-outbound `Context` decides it (`Context.audience`): an operator reads only text for Muxxy's own pages that names an
-operator as its reader. Text for a tracker or a code host is an engineer's, whatever its context says, and so is an
-issue in Muxxy's own tracker. For an operator's text the last step is `said.checked`, whatever came before it: a
-sentence that still breaks the rule is left out, since those pages show no internals. An engineer's text keeps every
-sentence. It names code, paths and errors on purpose, and Muxxy reads its `Paths:`, `Depends on:` and `Repo:` lines
-back: a plan's issue with no `Paths:` line has no paths rule, so its task can run beside another on the same files,
-and a follow-up finding with no file and line cannot be fixed. So the pass may rewrite an engineer's sentence but
-never leaves one out. It drops a rewrite that loses a line Muxxy reads back, a code span, a code block, a name of
-code or a path. The last step checks this again: a text that lost one goes out as written.
-`tests/run_service/test_writing_keeps_meaning.py` fails a text the pass returns without a part its input had. A console text with nothing left serves `said.not_plain`, which says so, with the text as
+The writing pass ends with `said.checked` (`run_service/writing.py`), whatever came before it: a sentence that still
+breaks the rule is left out. A console text with nothing left serves `said.not_plain`, which says so, with the text as
 written under Details. A goal update's text with nothing left keeps the words the model wrote, after redaction (`outbound.Blocked` carries
 the text as it reached the blocking stage in its `text` field), and its other texts
 keep their rewrites (`planner/updates.py`, `_checked`). The update is saved with its digest, so the same state is not
 written again at the next pass. A block by any other stage, such as a failed credential redaction, still stops the
-update: `outbound.Blocked` names the stage that blocked in its `stage` field. The deslop stage stops any other
-operator's text with nothing left (`outbound.Blocked`), and `post_withheld` records the text as written for admins
-(`outbound/stages.py`). The pass never leaves a post to a tracker or a code host with nothing. When another stage
-stops one text of a pull request's post, the post still goes out with a sentence in its place
-(`activities.WITHHELD`). Every service's app installs `said.install_scrubber`: it logs
+update: `outbound.Blocked` names the stage that blocked in its `stage` field. A post to a tracker or a code host with nothing left is withheld, and `post_withheld` records
+the text as written for admins (`outbound/stages.py`). Every service's app installs `said.install_scrubber`: it logs
 an `HTTPException`'s detail as raised and answers with the internals taken out, keeping the last sentence, the remedy,
 whole. In tests, a fixture in `tests/conftest.py` fails a test whose error answer breaks the rule.
 
@@ -2306,17 +2294,14 @@ closes the task. Closing it without a merge cancels the task.
 
 - **Posting:** text for trackers and code hosts goes through `outbound.prepare`. Adapters accept only its `Checked`
   result (`outbound/__init__.py`). If credential redaction fails, nothing is posted. If another stage fails, such as
-  the writing pass, the text continues unchanged (`run_service/writing.py`). A text cut to its destination's limit
-  keeps, after the line that says so, each line Muxxy reads back from the part cut (`Fit`).
+  the writing pass, the text continues unchanged (`run_service/writing.py`).
 - **One skill per text:** the writing pass cleans each text with one locked skill, chosen by who reads it
-  (`run_service/writing.py`, `outbound.Context.audience`). An engineer's text (an issue, a pull request, a review, a comment) runs no-ai-slop2:
+  (`run_service/writing.py`). An engineer's text (an issue, a pull request, a review, a comment) runs no-ai-slop2:
   its scanner decides with no model whether the text needs it, and the model runs the skill on the findings. An
   operator's text, on Muxxy's own pages, runs speak-simply in the operator's tone (`voice.tone`), which the skill's
   own Reader and tone section describes. A title or a name runs no-ai-slop2 whoever reads it. The model gets the
-  skill's own file. The pass drops a rewrite that loses a fact: a heading, link, code span, code block, number,
-  name or line Muxxy reads back (`Paths:`, `Depends on:`, `Repo:`, `Split from`, `Closes` and each acceptance
-  check), and in an engineer's text a name of code or a path. A failed call, or one that leaves findings, gets one
-  more try. Only an operator's text loses a sentence at the end ([What Muxxy says](#what-muxxy-says)). `writing_pass.daily_max_usd` caps a day's rewrites.
+  skill's own file. The pass drops a rewrite that loses a fact; a failed call, or one that leaves findings, gets one
+  more try. `writing_pass.daily_max_usd` caps a day's rewrites.
 - **Model-written text:** every text a model writes for people goes through the writing pass where Muxxy receives
   it, so each page and post shows the same words. That covers titles, which stay on one line. It also covers goal
   drafts and titles, a planning run's tasks, summary and gaps, plan fix suggestions and review summaries, split
@@ -3786,9 +3771,9 @@ name used more than once in the code has its module beside it.
 | Class | Parent | Purpose |
 |---|---|---|
 | `Checked` | `str` | Marks text that came through `prepare`, with its context. |
-| `Context` (`outbound/__init__.py`) | none (dataclass) | Tells stages a text's destination, kind, source, provenance and audience. |
+| `Context` (`outbound/__init__.py`) | none (dataclass) | Tells stages a text's destination, kind, source and provenance. |
 | `Deslop` | `Stage` | Runs the writing pass on model-written text, titles included. |
-| `Fit` | `Stage` | Cuts text to the destination's limit and keeps the lines Muxxy reads back. |
+| `Fit` | `Stage` | Cuts text to the destination's limit. |
 | `Inert` | `Stage` | Stops GitHub mentions and issue-closing references from acting. |
 | `Redact` | `Stage` | Redacts credentials when the task policy turns redaction on, or the text's `Context` asks. |
 | `Result` | none (dataclass) | Returns a stage's text and what it did. |
