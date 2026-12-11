@@ -81,6 +81,20 @@ const SOURCES: { value: Source; label: string; says: string; icon: typeof IconLi
   { value: "watch", label: "Watch a label", says: "Muxxy takes in each open issue with a label, now and later, and plans and fixes it. You set a budget for each month.", icon: IconEye },
 ];
 
+// The choices a start shows besides what the goal is made of. The form shows each one only where its start offers
+// it, and the goal sends it only then: what the person cannot see is never sent. The person's choice stays in the
+// form, so going back to a start that offers it shows it as they left it.
+// more: what More holds (plan review, priority, parallel tasks, allowed overage). A watching goal asks only for a
+// budget per month, and the server decides the rest.
+type Offered = "plan_only" | "start_after" | "more" | "epic";
+const OFFERS: Record<Source, readonly Offered[]> = {
+  issues: ["plan_only", "start_after", "more"],
+  spec: ["plan_only", "start_after", "more", "epic"],
+  describe: ["plan_only", "start_after", "more", "epic"],
+  watch: [],
+};
+const offers = (source: Source | null, choice: Offered): boolean => !!source && OFFERS[source].includes(choice);
+
 // What the goal's label brings in: its open issues in the goal's repos, by title. Issues another goal holds
 // are listed apart, since this goal will not get them.
 export function LabelIssues({ label, issues }: { label: string; issues: LabeledIssue[] | null }) {
@@ -239,7 +253,8 @@ export function NewGoal() {
   // The goals this one waits for (Start after), by id and by name for what the page says of them.
   const [startAfter, setStartAfter] = useState<string[]>([]);
   const [startNames, setStartNames] = useState<Record<string, string>>({});
-  const waits = startAfter.length > 0;
+  // Only a start that shows Start after waits.
+  const waits = offers(source, "start_after") && startAfter.length > 0;
   // The settings most goals leave as they are, folded away until asked for.
   const [more, setMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -339,7 +354,10 @@ export function NewGoal() {
   const [createEpic, setCreateEpic] = useState(true);
   // A goal that only plans: approving its plan creates the issues, and nothing is built until Build this plan.
   const [planOnly, setPlanOnly] = useState(false);
-  const asksEpic = parentAsked && !parent && (source === "spec" || source === "describe");
+  // What the goal is sent and the page says: only what this start shows.
+  const plansOnly = offers(source, "plan_only") && planOnly;
+  const reviewing = offers(source, "more") && reviews;
+  const asksEpic = parentAsked && !parent && offers(source, "epic");
   useEffect(() => {
     if (parentAsked) setSpec((now) => (now && "ref" in now && now.ref !== parent ? null : now));
   }, [parent, parentAsked]);
@@ -381,9 +399,9 @@ export function NewGoal() {
         : statement.trim().slice(0, 90);
   // Every goal is planned before its work starts. The main button names what pressing it sets going: at a level
   // that approves its own plan, the build too.
-  const builds = approvesItself(autonomy) && !planOnly;
+  const builds = approvesItself(autonomy) && !plansOnly;
   const startLabel = watching ? "Start watching" : builds ? "Save, plan, and build" : "Save and plan";
-  const runsAnswer = `${planOnly ? "Plan only · " : ""}${AUTONOMY[autonomy].label}${reviews ? " · adversarial plan review" : ""} · ${budget === "" ? "no budget" : `budget $${budget}${watching ? " per month" : ""}`}`;
+  const runsAnswer = `${plansOnly ? "Plan only · " : ""}${AUTONOMY[autonomy].label}${reviewing ? " · adversarial plan review" : ""} · ${budget === "" ? "no budget" : `budget $${budget}${watching ? " per month" : ""}`}`;
 
   // Issues write the title and description as soon as they are chosen, here in the step that chooses them, and
   // again when the choice changes. What the operator wrote is kept, even when they write it while a draft runs.
@@ -549,15 +567,24 @@ export function NewGoal() {
 
   const similar = useSimilarGoals(statement);
 
-  // The GitHub permission the goal's issues need before it starts, asked of the server from their Paths.
+  // The GitHub permission the goal's issues need before it starts, asked of the server from their Paths, and why
+  // it could not be asked. The person gives the permission in another tab, so the form stays. The store reads the
+  // connection again when it changes, and the need is asked again.
   const [permission, setPermission] = useState<Need[]>([]);
-  const askedFor = source === "issues" && reached >= 4 && (label.trim() || refs.length) ? JSON.stringify([chosen, label.trim(), refs, tracker, trackerSettings]) : "";
+  const [permissionUnread, setPermissionUnread] = useState<string | null>(null);
+  const connection = useData(api.githubConnection()).data;
+  const askedFor = source === "issues" && reached >= 4 && (label.trim() || refs.length) ? JSON.stringify([chosen, label.trim(), refs, tracker, trackerSettings, connection]) : "";
   useEffect(() => {
+    setPermissionUnread(null);
     if (!askedFor) return setPermission([]);
     let stale = false;
     needsAsker.start((run) => run(api.newGoalNeeds({ labels: label.trim() ? [label.trim()] : [], repos: chosen, refs, ...(tracker ? { tracker } : {}), tracker_settings: trackerSettings })).then(
       (found) => !stale && setPermission(found),
-      () => !stale && setPermission([]),
+      (err) => {
+        if (stale) return;
+        setPermission([]);
+        setPermissionUnread(errorText(err));
+      },
     ));
     return () => {
       stale = true;
@@ -590,16 +617,21 @@ export function NewGoal() {
         ...(Object.keys(trackerSettings).length ? { tracker_settings: trackerSettings } : {}),
         refs,
         max_usd: budget === "" ? null : String(budget),
-        ...(budget === "" ? {} : { budget_overage_percent: Number(overage) || 0 }),
-        max_parallel: parallel === "" ? null : Number(parallel),
-        priority: Number(priority) || 0,
+        // What More holds goes only where More shows: a watching goal takes the server's defaults.
+        ...(offers(source, "more")
+          ? {
+              ...(budget === "" ? {} : { budget_overage_percent: Number(overage) || 0 }),
+              max_parallel: parallel === "" ? null : Number(parallel),
+              priority: Number(priority) || 0,
+              adversarial_review: reviews,
+            }
+          : {}),
         autonomy,
-        adversarial_review: reviews,
         start: started,
         ...(follow ? { follows: follow } : {}),
         ...(started && waits ? { start_after: startAfter } : {}),
         ...(asksEpic ? { create_epic: createEpic } : {}),
-        ...(planOnly ? { plan_only: true } : {}),
+        ...(plansOnly ? { plan_only: true } : {}),
         ...(source === "spec" && spec ? { spec } : {}),
         // Where its issues come from: issues that exist, which its plan decides on, or its plan's own.
         modality: (source === "issues" && !untracked) || watching ? "fix" : "feature",
@@ -615,10 +647,12 @@ export function NewGoal() {
       const project = (trackerSettings.project ?? "").trim();
       const mineFor = mine?.planner.tracker_settings ?? {};
       const sameProject = !project || mineFor[tracker]?.project === project;
-      if (mine && (mine.planner.autonomy !== autonomy || (mine.planner.plan_review ?? false) !== reviews || (chosen.length > 0 && !sameRepos) || !sameProject)) {
+      // Plan review is kept only where the person saw it.
+      const review = offers(source, "more");
+      if (mine && (mine.planner.autonomy !== autonomy || (review && (mine.planner.plan_review ?? false) !== reviews) || (chosen.length > 0 && !sameRepos) || !sameProject)) {
         // Applied to the settings as they are now, so nothing else this form did not choose is put back.
         void fresh(api.settings())
-          .then((now) => saver.send(api.saveSettings({ ...now, planner: { ...now.planner, autonomy, plan_review: reviews, auto_merge: mergesItself(autonomy), repos: chosen.length ? chosen : now.planner.repos, tracker_settings: { ...(now.planner.tracker_settings ?? {}), ...(sameProject ? {} : { [tracker]: { ...((now.planner.tracker_settings ?? {})[tracker] ?? {}), project } }) } } })))
+          .then((now) => saver.send(api.saveSettings({ ...now, planner: { ...now.planner, autonomy, plan_review: review ? reviews : now.planner.plan_review, auto_merge: mergesItself(autonomy), repos: chosen.length ? chosen : now.planner.repos, tracker_settings: { ...(now.planner.tracker_settings ?? {}), ...(sameProject ? {} : { [tracker]: { ...((now.planner.tracker_settings ?? {})[tracker] ?? {}), project } }) } } })))
           .then((s) => (saved.current = s), () => undefined);
       }
       return goal.id;
@@ -879,7 +913,7 @@ export function NewGoal() {
                   data-testid="create-epic"
                 />
               )}
-              {!watching && <Checkbox
+              {offers(source, "plan_only") && <Checkbox
                 label="Plan and decompose the work only. Don't build yet."
                 checked={planOnly}
                 onChange={(e) => setPlanOnly(e.currentTarget.checked)}
@@ -898,7 +932,7 @@ export function NewGoal() {
               {asksEpic && createEpic && (
                 <Text size="sm" data-testid="creates-epic">Approving the plan creates an epic in {(trackerSettings.project ?? "").trim() || trackerTitle}, with the plan's tasks under it.</Text>
               )}
-              {planOnly && (
+              {plansOnly && (
                 <Text size="sm" data-testid="plans-only">{approvesItself(autonomy) ? "Muxxy approves the plan and creates the issues, then the goal stops." : "Approving the plan creates the issues, then the goal stops."} Nothing is built until you press Build this plan on the goal's page.</Text>
               )}
               <div>
@@ -919,9 +953,9 @@ export function NewGoal() {
                   data-testid="watch-budget"
                 />
               )}
-              {!watching && <StartAfter repos={chosen} value={startAfter} onChange={setStartAfter} onNames={setStartNames} />}
+              {offers(source, "start_after") && <StartAfter repos={chosen} value={startAfter} onChange={setStartAfter} onNames={setStartNames} />}
               {waits && <Text size="sm" data-testid="starts-when">{startsWhen(startAfter.map((id) => startNames[id] ?? id))}</Text>}
-              {!watching && <div>
+              {offers(source, "more") && <div>
                 <UnstyledButton onClick={() => setMore((now) => !now)} aria-expanded={more} data-testid="more-settings">
                   <Group gap={6}>
                     {more ? <IconChevronDown size={16} /> : <IconChevronRight size={16} />}
@@ -997,7 +1031,7 @@ export function NewGoal() {
                 {watching
                   ? "Start watching makes the goal active at once. Muxxy plans each issue as it comes in. Stop watching on the goal's page lets the goal finish what it holds and end."
                   : approvesItself(autonomy)
-                  ? `${startLabel} starts the planner. At ${AUTONOMY[autonomy].label} Muxxy approves the plan itself${untracked ? "" : `, creates its issues in ${trackerTitle}`}${planOnly ? " and stops there" : " and starts the tasks"}. Choose another level to approve the plan yourself.`
+                  ? `${startLabel} starts the planner. At ${AUTONOMY[autonomy].label} Muxxy approves the plan itself${untracked ? "" : `, creates its issues in ${trackerTitle}`}${plansOnly ? " and stops there" : " and starts the tasks"}. Choose another level to approve the plan yourself.`
                   : `Save and plan starts the planner. The planned tasks then show on the goal's page, where you edit and approve them before any task runs${untracked ? "" : `. Nothing is created in ${trackerTitle} until you approve`}.`}
               </Text>
               {permission.map((need) => (
@@ -1006,6 +1040,11 @@ export function NewGoal() {
                   <NeedButton need={need} planning={false} goalId="" label={null} onDone={() => undefined} />
                 </Alert>
               ))}
+              {permissionUnread && (
+                <Text size="sm" c="orange" ta="right" data-testid="permission-unread">
+                  Muxxy could not check which GitHub permissions these issues need: {permissionUnread}. You can still save. If one is missing, the goal's page shows a button to give it.
+                </Text>
+              )}
               {similar.question}
               {shownError && (
                 <Alert color="red" title="The goal was not saved" data-testid="goal-not-saved">

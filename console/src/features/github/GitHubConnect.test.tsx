@@ -3,6 +3,7 @@ import { MantineProvider } from "@mantine/core";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
+import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { GitHubConnected, GitHubSection } from "./GitHubConnect";
 
 afterEach(() => {
@@ -43,6 +44,60 @@ test("an operator with no connection gets one button, which sends the browser to
 
   await waitFor(() => expect(went).toEqual(["https://github.com/login/oauth/authorize?client_id=cid&state=n"]));
   expect(window.sessionStorage.getItem("mh:github-return-to")).toBe("/goals/new?step=3");
+});
+
+// An editor on the page that holds something unsaved, such as a New goal form.
+function Unsaved() {
+  return useUnsavedChanges({ dirty: true, describe: "the new goal", save: async () => true, discard: () => undefined }).element;
+}
+
+const APPROVAL = "https://github.com/login/oauth/authorize?client_id=cid&state=n";
+
+test("with something unsaved on the page, Connect opens GitHub in a new tab and the page stays", async () => {
+  const assign = vi.fn();
+  vi.stubGlobal("location", { ...window.location, pathname: "/goals/new", search: "?step=4", assign });
+  const tab = { opener: window as Window | null, location: { href: "" }, close: vi.fn() };
+  const open = vi.fn(() => tab);
+  vi.stubGlobal("open", open);
+  vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => (init?.method === "POST" ? json({ url: APPROVAL }) : json(CONNECTION)));
+  window.sessionStorage.setItem("mh:github-return-to", "/setup");
+  show(<><Unsaved /><GitHubSection /></>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Connect GitHub" }));
+
+  // Opened at the press, before GitHub's address is known, so the browser does not block it.
+  expect(open).toHaveBeenCalledWith("", "_blank");
+  await waitFor(() => expect(tab.location.href).toBe(APPROVAL));
+  expect(tab.opener).toBeNull();
+  expect(assign).not.toHaveBeenCalled();
+  // The new tab keeps no place from an earlier try: it lands on Settings, which shows the connection.
+  expect(window.sessionStorage.getItem("mh:github-return-to")).toBeNull();
+});
+
+test("a connect that fails closes the tab it opened, and says why beside the button", async () => {
+  const tab = { opener: window as Window | null, location: { href: "" }, close: vi.fn() };
+  vi.stubGlobal("open", () => tab);
+  vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => (init?.method === "POST" ? json({ detail: "connecting GitHub is not set up on this deployment" }, 409) : json(CONNECTION)));
+  show(<><Unsaved /><GitHubSection /></>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Connect GitHub" }));
+
+  expect((await screen.findByTestId("action-failed")).textContent).toContain("connecting GitHub is not set up on this deployment");
+  expect(tab.close).toHaveBeenCalled();
+  expect(tab.location.href).toBe("");
+});
+
+test("a new tab the browser blocks moves the page to GitHub, where the browser asks before it leaves", async () => {
+  const went: string[] = [];
+  vi.stubGlobal("location", { ...window.location, pathname: "/goals/new", search: "?step=4", assign: (url: string) => went.push(url) });
+  vi.stubGlobal("open", () => null);
+  vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => (init?.method === "POST" ? json({ url: APPROVAL }) : json(CONNECTION)));
+  show(<><Unsaved /><GitHubSection /></>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Connect GitHub" }));
+
+  await waitFor(() => expect(went).toEqual([APPROVAL]));
+  expect(window.sessionStorage.getItem("mh:github-return-to")).toBe("/goals/new?step=4");
 });
 
 test("a connection says who it is as, and a broken one says to reconnect", async () => {

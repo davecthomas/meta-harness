@@ -6,7 +6,7 @@ import { IconCheck, IconGitMerge, IconPlayerPlay, IconRefresh } from "@tabler/ic
 import { api, type IssueProgress, type Task } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { errorText } from "../../components/ReadFailed";
-import { githubApi } from "../github/api";
+import { startConnect } from "../github/GitHubConnect";
 import { tasksApi } from "../tasks/api";
 import { retryLimit } from "../tasks/Remedies";
 import { issueUrl } from "../trackers/refs";
@@ -25,13 +25,10 @@ import { useData } from "../../data";
 
 const findings = (taskId: string) => `/tasks/${taskId}?tab=reviews`;
 
-// A GitHub connection missing a permission Muxxy asks for: the button opens GitHub's approval page.
+// A GitHub connection missing a permission Muxxy asks for: the button opens GitHub's approval page the way Connect
+// GitHub does (startConnect), so the person comes back to where they were, and a form they were filling in stays.
 export function GrantGitHub() {
-  const go = async (run: Run) => {
-    const { url } = await run(githubApi.githubConnect());
-    window.location.assign(url);
-  };
-  return <ActionButton size="xs" color="teal" doing="Opening GitHub…" leftSection={<IconCheck size={14} />} run={go}>Give the permission</ActionButton>;
+  return <ActionButton size="xs" color="teal" doing="Opening GitHub…" leftSection={<IconCheck size={14} />} run={startConnect}>Give the permission</ActionButton>;
 }
 
 export function TaskNeedAction({ taskId, action, onDone }: { taskId: string; action: NeedAction | ""; onDone: () => void }) {
