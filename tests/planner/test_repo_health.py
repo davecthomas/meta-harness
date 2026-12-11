@@ -371,3 +371,91 @@ def test_an_answer_kept_for_an_admin_is_not_served_to_a_user(named, monkeypatch)
         ask("ana@example.com", "user")
         assert len(reads) == 2
     kept.reset()
+
+
+def test_a_repos_checks_and_last_deploy_show_only_to_a_caller_whose_access_reaches_it(named, monkeypatch):
+    """The code host is read once for every caller. A user whose own GitHub access does not reach a registry repo
+    once saw its check names, check times and last deploy all the same."""
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from meta_harness import acting, github_user, kept
+    from meta_harness.planner import reach
+    from meta_harness.planner.service import create_app
+
+    from .test_planner import Events, FakeTasks, _no_title
+    from .test_planning import WritingTracker
+
+    _, green = named
+    # A registry entry that names no deploy job: the one shown is found among the code host's check names.
+    registry = {green.lower(): repos.Repo(green, "github", ["uv run pytest -q"])}
+    monkeypatch.setattr(repos, "registry", lambda: registry)
+    monkeypatch.setattr(repos, "get", lambda name: registry.get(name.lower()) or repos.Repo(name, "github", []))
+    read: list[str] = []
+
+    async def check_details(repo, ref):
+        read.append(repo)
+        if repo != green:
+            return []
+        deploy = {"name": "deploy to Google Cloud", "seconds": 240, "status": "completed", "conclusion": "success",
+                  "started_at": "2026-11-29T16:16:00Z", "completed_at": "2026-11-29T16:20:00Z", "url": "https://run/1"}  # fmt: skip
+        return [{"name": "tests", "seconds": 300, "status": "completed", "conclusion": "success"}, deploy]
+
+    async def head_commit(repo):
+        return {"sha": "8eab9b4c0ffee", "title": "a change"}
+
+    async def offered(who, transport=None):
+        # Bo's and Cy's accounts can read the repo. Ana's reaches only her own.
+        theirs = [{"name": "ana/her-own", "access": "write"}]
+        return {"repos": theirs if who.startswith("ana@") else [*theirs, {"name": green, "access": "read"}]}
+
+    monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(check_details))
+    monkeypatch.setattr(code_hosts.GitHub, "head_commit", staticmethod(head_commit))
+    monkeypatch.setattr(github_user, "settings", lambda: object())
+    # Cy's connection is broken: GitHub refused his token, so his own access reaches nothing now.
+    monkeypatch.setattr(acting, "connected", lambda who: not who.startswith("cy@"))
+    monkeypatch.setattr(reach, "offered", offered)
+    app = create_app(
+        Events(), WritingTracker(), FakeTasks(), operator_keys={}, service_keys={"edge-key": "edge"},
+        sweep_seconds=0, titler=_no_title,
+    )  # fmt: skip
+    kept.reset()
+    kept._heard = time.monotonic()
+
+    def row(who: str, role: str) -> dict:
+        headers = {"Authorization": "Bearer edge-key", "X-MH-Actor": who, "X-MH-Role": role}
+        found = client.get("/v1/repos/health", headers=headers)
+        assert found.status_code == 200
+        return next(r for r in found.json()["repos"] if r["repo"] == green)
+
+    with TestClient(app) as client:
+        ana = row("ana@example.com", "user")
+        assert green not in read, "the code host is not read for a caller it shows nothing to"
+        shown = (ana["usual_seconds"], ana["deploy_check"], ana["deploy_check_found"], ana["deployed"])
+        assert shown == (None, "", False, None)
+        # What Muxxy itself holds of the repo still shows.
+        assert (ana["registered"], ana["default_checks"]) == (True, ["uv run pytest -q"])
+
+        admin = row("root@example.com", "admin")
+        shown = (admin["usual_seconds"], admin["deploy_check"], admin["deploy_check_found"])
+        assert shown == (300, "deploy to Google Cloud", True)
+        assert admin["deployed"]["sha"] == "8eab9b4c0ffee"
+        assert read.count(green) == 1
+
+        bo = row("bo@example.com", "user")
+        assert (bo["usual_seconds"], bo["deploy_check"], bo["deployed"]) == (
+            300,
+            "deploy to Google Cloud",
+            admin["deployed"],
+        )
+        assert read.count(green) == 1, "one read of the code host serves every caller it may show"
+
+        cy = row("cy@example.com", "user")
+        assert (cy["usual_seconds"], cy["deploy_check"], cy["deployed"]) == (None, "", None)
+
+        # With no GitHub sign-in set up, users read the registry through the GitHub App, so they see it all.
+        monkeypatch.setattr(github_user, "settings", lambda: None)
+        kept.drop("repo")
+        assert row("ana@example.com", "user")["usual_seconds"] == 300
+    kept.reset()
