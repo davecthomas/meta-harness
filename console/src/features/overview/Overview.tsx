@@ -46,7 +46,7 @@ export function Overview() {
   // Which those are is the list's to say: a need that asks for a retry, or for a decision on a review.
   const broken = (items ?? []).filter((i) => i.task && FAILED_NEEDS.includes(i.need.action ?? ""));
   const failed = groupFailures(
-    broken.map(({ task }) => ({ key: task!.id, name: task!.title, taskId: task!.id, issueRef: task!.external_ref, diagnosis: task!.standing?.diagnosis, retry: true, max_usd: task!.max_usd, task })),
+    broken.map(({ task }) => ({ key: task!.id, name: task!.title, taskId: task!.id, issueRef: task!.external_ref, diagnosis: task!.standing?.diagnosis, retry: true, task })),
   );
   const rest = (items ?? []).filter((i) => !broken.includes(i));
 

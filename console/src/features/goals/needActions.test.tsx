@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { expect, test, vi } from "vitest";
@@ -203,6 +203,68 @@ test("Retry's answer shows the task's new row in every list at once, and the nee
   await waitFor(() => expect(needsAnswered).toBeDefined());
   needsAnswered!();
   await waitFor(() => expect(button.textContent).toBe("Retry"));
+  forget();
+  vi.unstubAllGlobals();
+});
+
+// The task's read has not landed when the button is pressed: the console sends no limit, so the task keeps the one
+// the server holds, whatever its owner set. It never stands in a default for the read.
+test("Retry and Try another fix pressed before the task is read send no spend limit", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    const answer = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
+    // The task's read never lands.
+    if (url === "/v1/tasks/t-1") return new Promise<Response>(() => undefined);
+    if (url === "/v1/tasks/t-1/retry") {
+      bodies.push(JSON.parse(String(init?.body)));
+      return answer({ id: "t-1", status: "queued", max_usd: "3.00" });
+    }
+    if (url === "/v1/needs") return answer({ needs: [], informs: [] });
+    return answer(LISTS.test(url) ? EMPTY : {});
+  });
+  show({ what: "Export failed.", ref: "", action: "retry", task_id: "t-1" }, "g-1");
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(bodies).toEqual([{}]));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Retry" }).textContent).toBe("Retry"));
+  forget();
+  cleanup();
+
+  show({ what: "The review still asks for changes.", ref: "", action: "settle_review", task_id: "t-1" }, "g-1");
+  fireEvent.click(screen.getByRole("button", { name: "Try another fix" }));
+  await waitFor(() => expect(bodies).toEqual([{}, {}]));
+  forget();
+  vi.unstubAllGlobals();
+});
+
+test("Retry sends the task's own spend limit once its read has landed", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    const answer = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
+    if (url === "/v1/tasks/t-1/retry") {
+      bodies.push(JSON.parse(String(init?.body)));
+      return answer({ id: "t-1", status: "queued", max_usd: "3.00" });
+    }
+    if (url === "/v1/tasks/t-1") return answer({ id: "t-1", status: "failed", max_usd: "3.00" });
+    if (url === "/v1/needs") return answer({ needs: [], informs: [] });
+    return answer(LISTS.test(url) ? EMPTY : {});
+  });
+  function Own() {
+    const { data } = useData(tasksApi.task("t-1"));
+    return <p data-testid="own">{data?.max_usd}</p>;
+  }
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <NeedButton need={{ what: "Export failed.", ref: "", action: "retry", task_id: "t-1" }} planning={false} goalId="g-1" label={null} onDone={() => undefined} />
+        <Own />
+        <Frame />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  // The read answers before the press.
+  await waitFor(() => expect(screen.getByTestId("own").textContent).toBe("3.00"));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(bodies).toEqual([{ max_usd: 3 }]));
   forget();
   vi.unstubAllGlobals();
 });
