@@ -1,6 +1,7 @@
 import { errorText } from "../../components/ReadFailed";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useReread } from "../../data";
+import { readNow, useData, useDataEach } from "../../data";
+import { Refreshing } from "../../components/Refreshing";
 import { useParams, useSearchParams } from "react-router-dom";
 import { ActionIcon, Center, Group, Loader, Menu, Stack, Tabs, Text } from "@mantine/core";
 import { IconArrowBackUp, IconDownload, IconDots, IconListCheck, IconPlayerPause, IconPlayerPlay, IconX } from "@tabler/icons-react";
@@ -17,11 +18,10 @@ import { WatchLine } from "./WatchLine";
 import { planningOf } from "./watch";
 import { CancelGoal } from "./CancelGoal";
 import { ImproveGoal } from "./ImproveGoal";
-import { NoSuchRecord, isNotFound } from "../../components/NoSuchRecord";
+import { NoSuchRecord, readNotFound } from "../../components/NoSuchRecord";
 import { WaitsFor } from "./WaitsFor";
 import { GoalStanding } from "./GoalStanding";
 import { HealthProblem } from "./HealthProblem";
-import { goalChanged, useGoalChanged } from "./goalSync";
 import { useGoalNeeds } from "../overview/needsYou";
 import { goalBadge } from "../../components/Outside";
 import { SideScroll } from "../../components/SideScroll";
@@ -31,13 +31,10 @@ import { OPEN_SETTINGS, SHOW_ISSUES } from "./PlannerUpdates";
 import { BudgetAlert, ResumeBudget } from "./budget";
 import { DescriptionField, TitleField } from "./GoalFields";
 import { ErrorAlert, PageHeader, StatusBadge, usePageTitle, usePhone } from "../../components/ui";
-import { afterFailedChange, notMoved } from "../../client";
+import { afterFailedChange } from "../../client";
 import { sayEach } from "./sayEach";
 import { useAction, type Run } from "../../action";
 import { useSent } from "./useSent";
-
-// How often an open goal's page rereads its issues.
-const REFRESH_MS = 5000;
 
 // How the note of a refresh that failed starts, so the next one that works can take it away.
 const REFRESH_FAILED = "The goal could not be refreshed";
@@ -67,18 +64,49 @@ export function GoalPage() {
   const phone = usePhone();
   const hidden = useRef<Record<string, HTMLDivElement | null>>({});
   const { goalId = "" } = useParams();
-  const [goal, setGoal] = useState<(Goal & { issues: Issue[] }) | null>(null);
-  const [tasks, setTasks] = useState<Record<string, Task>>({});
+  // The goal, its tasks and its issues, read through the store. Whatever changes them (an action here, the planner,
+  // a run, another operator), the store reads again, for every part of the page together: the goal's events and
+  // its tasks' come in the console's one stream of changes.
+  const goalRead = useData(api.goal(goalId));
+  const goal: (Goal & { issues: Issue[] }) | null = goalRead.data;
+  const missing = readNotFound(goalRead);
+  const tasksRead = useData(api.tasks({ goalId }, 0, 1000));
+  const tasks = useMemo<Record<string, Task>>(() => Object.fromEntries((tasksRead.data?.items ?? []).map((t) => [t.id, t])), [tasksRead.data]);
   // For a goal not started yet: its label's open issues, read but not taken in, so the operator sees what Start runs.
-  const [waiting, setWaiting] = useState<(LabelIssue & { repo: string })[] | null>(null);
+  const unstarted = goal && goalStatus(goal) === "not_started" && goal.label ? goal : null;
+  const labelReads = useDataEach(unstarted ? unstarted.repos.map((repo) => api.labelIssues(repo, unstarted.label!, goalSource(unstarted))) : []);
+  const waiting = useMemo<(LabelIssue & { repo: string })[] | null>(
+    () => (unstarted && labelReads.every((read) => read.data) ? labelReads.flatMap((read, i) => read.data!.map((issue) => ({ ...issue, repo: unstarted.repos[i] }))) : null),
+    [unstarted, labelReads],
+  );
   const [error, setError] = useState<string | null>(null);
-  const [missing, setMissing] = useState(false);
-  // Each issue's progress and what each task spent, for the board.
-  const [progress, setProgress] = useState<IssueProgress[] | null>(null);
-  const [spend, setSpend] = useState<Record<string, number>>({});
-  // Each running task's recorded steps, for the board's line that says what it is doing now.
+  // Why the latest read of what the page shows failed, when it did: the page keeps what it shows and says so.
+  const unread = goalRead.error ?? tasksRead.error ?? labelReads.find((read) => read.error)?.error ?? null;
+  // Each issue's progress, for the board.
+  const progressRead = useData(api.goalIssuesChecked(goalId));
+  const progress: IssueProgress[] | null = progressRead.data?.issues ?? null;
+  // What each task's runs spent and the goal's total, from the one place that adds it up: the same read as the
+  // goal's Spend window, so the board, the budget line and that window never disagree.
+  const costRead = useData(progress?.some((i) => i.task_id) ? api.goalSpend(goalId) : null);
+  const spend = useMemo(() => Object.fromEntries((costRead.data?.tasks ?? []).map((task) => [task.task_id, Number(task.usd) || 0])), [costRead.data]);
+  const spentNow = progress === null ? undefined : !progress.some((i) => i.task_id) ? 0 : costRead.data ? Number(costRead.data.usd) || 0 : undefined;
+  // Each running task's recorded steps, for the board's line that says what it is doing now: read again each time
+  // the issues are, beside them, so the board shows without this line if the read is slow or fails.
   const [taskSteps, setTaskSteps] = useState<Record<string, MhEvent[]>>({});
-  const [spentNow, setSpentNow] = useState<number | undefined>(undefined);
+  const running = (progress ?? []).filter((i) => i.task_id && i.at_work).map((i) => i.task_id!).join(",");
+  useEffect(() => {
+    if (!running) return void setTaskSteps({});
+    let current = true;
+    api.taskEvents(running.split(","), STEP_EVENTS).then((found) => {
+      if (!current) return;
+      const by: Record<string, MhEvent[]> = {};
+      for (const e of found) if (e.task_id) (by[e.task_id] ??= []).push(e);
+      setTaskSteps(by);
+    }, () => undefined);
+    return () => {
+      current = false;
+    };
+  }, [running, progressRead.readAt]);
   // The selected tab is the address's ?tab=<id>, so a link, a reload, Back and Forward open it. Without a known
   // one the goal's status says which tab opens, and nothing is written to the address for that.
   const [search, setSearch] = useSearchParams();
@@ -154,95 +182,18 @@ export function GoalPage() {
     return () => window.clearTimeout(timer);
   }, [asked, askedTab, arrived, planning]);
   // When the board last reread its issues, and why its latest reread failed, if it did.
-  const [refreshed, setRefreshed] = useState<number | null>(null);
-  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const refreshed = progressRead.readAt;
+  const refreshError = progressRead.error;
   // For a goal no sweep covers: when its issues' states were read from GitHub, and whether every one was.
-  const [states, setStates] = useState<{ at: string; complete: boolean } | null>(null);
+  const checked = progressRead.data;
+  const states = checked?.states_checked_at ? { at: checked.states_checked_at, complete: checked.states_complete !== false } : null;
   const [picking, setPicking] = useState(false);
 
-  // quiet: a timed refresh, which rereads the goal and its tasks but not its label's issues on the code host.
-  const load = useCallback(async (quiet = false) => {
-    try {
-      const g = await notMoved(api.goal(goalId)).catch((err) => {
-        if (isNotFound(err)) setMissing(true);
-        throw err;
-      });
-      setGoal(g);
-      const page = await notMoved(api.tasks({ goalId }, 0, 1000));
-      setTasks(Object.fromEntries(page.items.map((t) => [t.id, t])));
-      // A refresh that worked ends the note of one that did not: a passing failure leaves no banner behind.
-      setError((now) => (now?.startsWith(REFRESH_FAILED) ? null : now));
-      if (quiet) return;
-      if (goalStatus(g) === "not_started" && g.label) {
-        const found = await Promise.all(
-          g.repos.map(async (repo) => (await notMoved(api.labelIssues(repo, g.label!, goalSource(g)))).map((issue) => ({ ...issue, repo }))),
-        );
-        setWaiting(found.flat());
-      } else {
-        setWaiting(null);
-      }
-    } catch (err) {
-      setError(`${REFRESH_FAILED}: ${errorText(err)}`);
-    }
+  // Reads the goal and its tasks again, or its issues: for a tab that did something no send of its own describes.
+  const load = useCallback(async () => {
+    await Promise.all([readNow(api.goal(goalId)), readNow(api.tasks({ goalId }, 0, 1000))]);
   }, [goalId]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const loadProgress = useCallback(async () => {
-    try {
-      const read = await notMoved(api.goalIssuesChecked(goalId));
-      const issues = read.issues;
-      setStates(read.states_checked_at ? { at: read.states_checked_at, complete: read.states_complete !== false } : null);
-      // What each task's runs spent and the goal's total, from the one place that adds it up: the same read
-      // as the goal's Spend window, so the board, the budget line and that window never disagree.
-      const cost = issues.some((i) => i.task_id) ? await notMoved(api.goalSpend(goalId)) : null;
-      const spent: Record<string, number> = {};
-      for (const task of cost?.tasks ?? []) spent[task.task_id] = Number(task.usd) || 0;
-      setProgress(issues);
-      setSpend(spent);
-      const running = issues.filter((i) => i.task_id && i.at_work).map((i) => i.task_id!);
-      if (running.length) {
-        // Beside the rest, not before it: the board shows without this line if the read is slow or fails.
-        void api.taskEvents(running, STEP_EVENTS).then((found) => {
-          const by: Record<string, MhEvent[]> = {};
-          for (const e of found) if (e.task_id) (by[e.task_id] ??= []).push(e);
-          setTaskSteps(by);
-        }, () => undefined);
-      } else {
-        setTaskSteps({});
-      }
-      setSpentNow(cost ? Number(cost.usd) || 0 : 0);
-      setRefreshed(Date.now());
-      setRefreshError(null);
-    } catch (err) {
-      // The board keeps what it shows; the header says the reload failed and why.
-      setRefreshError(errorText(err));
-    }
-  }, [goalId]);
-
-  const closed = goal ? !!goal.ended : true;
-  // Whatever changes the goal (an action here, the planner, a run, another operator), every part of this page
-  // reads again together (goalSync.ts): the goal's one stream brings the events of the goal and of its tasks,
-  // so the board opens none of its own. The timer under this is the fallback for while the stream is down, and
-  // it keeps a running task's latest step. Not while the tab is hidden.
-  useGoalChanged(goalId, () => {
-    void load(true);
-    void loadProgress();
-  });
-  useReread(
-    () => {
-      void loadProgress();
-      void load(true);
-    },
-    REFRESH_MS,
-    !closed,
-  );
-
-  useEffect(() => {
-    void loadProgress();
-  }, [loadProgress]);
+  const loadProgress = useCallback(() => readNow(api.goalIssuesChecked(goalId)), [goalId]);
 
   usePageTitle(goal ? goalTitle(goal) : null, "Goal");
 
@@ -264,12 +215,10 @@ export function GoalPage() {
   const act = (job: (send: Run) => Promise<unknown>) =>
     actor.act(async (send) => {
     try {
+      // The send says what it changes: the store reads the goal, its issues and the rest again before the
+      // control lets go.
       await job(send);
       setError(null);
-      // The action changed what the goal's issues are doing: the board rereads at once, with the goal, and
-      // so does every other part of the page.
-      await Promise.all([load(), loadProgress()]);
-      goalChanged(goalId);
     } catch (err) {
       // What was pressed did not happen: say so, since reloading would not do it either.
       const after = afterFailedChange(err);
@@ -290,19 +239,14 @@ export function GoalPage() {
     void pending.then(() => {
       if (lastSave.current === pending) lastSave.current = Promise.resolve(undefined);
     });
-    const saved = await saving;
-    setGoal((now) => (now ? { ...now, ...saved, issues: now.issues } : now));
-    goalChanged(goalId);
-    // A new label or repos changes which open issues a goal not started yet would take in.
-    if ("label" in fields || "repos" in fields) void load();
-    // New repos let go of the issues with no task yet in the repos dropped.
-    if ("repos" in fields) void loadProgress();
+    // The store reads the goal again, and with a new label or repos, the open issues it would take in.
+    await saving;
   }
 
   const issues = useMemo(() => goal?.issues ?? [], [goal]);
 
   if (!goal && missing) return <NoSuchRecord kind="goal" id={goalId} />;
-  if (!goal) return error ? <><PageHeader title="Goal" /><ErrorAlert error={error} /></> : <Center h={240}><Loader /></Center>;
+  if (!goal) return goalRead.error ? <><PageHeader title="Goal" /><ErrorAlert error={`${REFRESH_FAILED}: ${goalRead.error}`} /></> : <Center h={240}><Loader /></Center>;
   const open = !goal.ended;
   const status = goalStatus(goal);
   const editable = { goal, readOnly: !open, save: saveField };
@@ -327,7 +271,7 @@ export function GoalPage() {
   const buttons: HeaderButton[] = [];
   for (const move of goal.moves ?? []) {
     const button = MOVE_BUTTONS[move];
-    if (move === "raise_budget") buttons.push({ key: move, label: "Raise budget", icon: <IconPlayerPlay size={16} />, own: true, node: <ResumeBudget key={move} goalId={goal.id} goal={goal} onResumed={() => void act(async () => undefined)} /> });
+    if (move === "raise_budget") buttons.push({ key: move, label: "Raise budget", icon: <IconPlayerPlay size={16} />, own: true, node: <ResumeBudget key={move} goalId={goal.id} goal={goal} onResumed={() => setError(null)} /> });
     else if (button) {
       buttons.push({
         key: move,
@@ -353,10 +297,6 @@ export function GoalPage() {
           key="change"
           goalId={goal.id}
           onAddIssues={() => setPicking(true)}
-          onSaved={(saved) => {
-            setGoal((now) => (now ? { ...now, ...saved, issues: now.issues } : now));
-            goalChanged(goal.id);
-          }}
         />
       ),
     });
@@ -392,6 +332,7 @@ export function GoalPage() {
         title={<TitleField {...editable} />}
         actions={
           <>
+            <Refreshing on={goalRead.refreshing} />
             <RunningTimer goal={goal} />
             {doing && <Group gap={6} aria-live="polite"><Loader size={14} /><Text size="sm">{doing}</Text></Group>}
             {phone ? (
@@ -448,8 +389,7 @@ export function GoalPage() {
                 context={{ goal_id: goal.id }}
                 settle={() => lastSave.current}
                 onAccept={async (statement) => {
-                  const saved = await saver.send(api.acceptEnrichment(goal.id, statement));
-                  setGoal((now) => (now ? { ...now, ...saved, issues: now.issues } : now));
+                  await saver.send(api.acceptEnrichment(goal.id, statement));
                 }}
               />
             )}
@@ -457,8 +397,8 @@ export function GoalPage() {
           </Stack>
       <WatchLine goal={goal} open={open} onChanged={reload} />
       <WaitsFor goal={goal} />
-      <ErrorAlert error={error} />
-      <BudgetAlert goal={goal} onResumed={() => void act(async () => undefined)} />
+      <ErrorAlert error={error ?? (unread && `${REFRESH_FAILED}: ${unread}`)} />
+      <BudgetAlert goal={goal} onResumed={() => setError(null)} />
       <GoalStanding standing={goal.standing} explained={explained} needs={goalNeeds} />
       <HealthProblem goal={goal} />
       <GoalChanges changes={goal.changes ?? []} />
@@ -474,8 +414,6 @@ export function GoalPage() {
           const held = new Set(issues.map((i) => i.ref));
           const added = refs.filter((r) => !held.has(r));
           if (added.length) sayEach((await saver.send(api.addIssues(goal.id, added))).said);
-          await load();
-          await loadProgress();
         }}
       />
       <Tabs
