@@ -19,7 +19,7 @@ from datetime import UTC, datetime, timedelta
 from meta_harness import github_user, outside
 from meta_harness import said as plain_words
 from meta_harness.health import destination
-from meta_harness.planner import aside, goal_moves, intake, person_steps, plan_pass, plans, ready, splits, yolo
+from meta_harness.planner import aside, goal_moves, intake, person_steps, plan_pass, plans, ready, splits, watch, yolo
 from meta_harness import code_hosts
 from meta_harness.supervisor import failures, moves, rules
 from meta_harness.tasks import spend
@@ -29,7 +29,8 @@ log = logging.getLogger("meta_harness.planner")
 
 # What resolves a need, so the page can offer it as a button: each need an update names comes with one.
 ACTIONS = ("approve_plan", "accept_fix", "merge", "review", "open_task", "raise_budget", "open_issue")
-# A watching goal's budget is per month: its owner raises it or stops watching (the month's first check lifts it).
+# A watching goal's budget is per month: its owner raises it, or stops watching so no more issues join. Only a raise
+# or the month's first check lifts the hold, so a goal that stopped watching is asked only to raise it.
 WATCH_BUDGET = "raise_or_stop_watching"
 # The actions a task's or an issue's own state decides, whatever the model wrote: a review no fix settled is
 # settled on the spot (merge as is, try another fix), a failed task gets what lifts its cause (after_failure), an
@@ -254,7 +255,8 @@ def actionable(
             action = of_plan
         else:
             action = "raise_budget" if goal["status"] == "budget_exhausted" else "open_issue"
-        if action == "raise_budget" and goal["status"] == "budget_exhausted" and spend.watching(goal):
+        # Stop watching is offered only while the goal watches: once it stopped, raising is the one step left.
+        if action == "raise_budget" and goal["status"] == "budget_exhausted" and watch.watching(goal):
             action = WATCH_BUDGET
         # Nor while a second model is checking this version: its findings may change the plan. Nor while an
         # approval is creating the plan's tasks: it was asked for already.
@@ -601,17 +603,16 @@ def _decision(
         f for f in (review or {}).get("findings") or [] if f.get("status") == "open" and f.get("severity") == "blocking"
     ]
     if still:
+        n = len(still)
+        # The sentence says what the plan may spend; an amount on the button read as the goal's limit.
+        approve_open = {"action": "approve_plan", "label": f"Approve with {n} open"}
         if yolo_stop and goal.get("autonomy") == "yolo":
-            return {
-                "state": "waiting",
-                "says": yolo_stop,
-                "buttons": [replan],
-                "yolo_stop": yolo_stop,
-            }
+            # YOLO may start no planning run, so it takes no step: Plan again leads, and it is bounded
+            # (yolo.stopped). Approving with the problems open stays the owner's to choose, as at every autonomy.
+            return {"state": "waiting", "says": yolo_stop, "buttons": [replan, approve_open], "yolo_stop": yolo_stop}
         # The review left problems the planner did not settle: the decision is about those, said in full only
         # when there is one. Having the planner fix them is the recommended step, and approving stays open.
         found = (review.get("counts") or {}).get("found") or len(still)
-        n = len(still)
         says = (
             f"The review found {_count(found, 'problem')}. {n} serious {'one is' if n == 1 else 'ones are'} still open."
         )
@@ -623,8 +624,7 @@ def _decision(
             "says": says,
             "buttons": [
                 {"action": "fix_findings", "label": f"{'Fix it' if n == 1 else f'Fix all {n}'}{again}"},
-                # The sentence says what the plan may spend; an amount on the button read as the goal's limit.
-                {"action": "approve_plan", "label": f"Approve with {n} open"},
+                approve_open,
                 *rereview,
             ],
         }
@@ -1585,6 +1585,24 @@ def _held_said(reason: object) -> str:
     return next((plain for start, plain in _HELD if lowered.startswith(start)), "it waits for you to decide")
 
 
+def _budget_said(goal: dict, watching: bool) -> str:
+    """The sentence of a goal's budget need. A goal that has or had a watch keeps a monthly budget (spend.watching),
+    so its work starts again next month. Stop watching takes no more issues and leaves that hold in place, so it
+    is named only while the goal watches (watching: the need is WATCH_BUDGET)."""
+    budget = f"${goal.get('max_usd')}"
+    monthly = spend.watching(goal)
+    month = " for this month" if monthly else ""
+    if goal.get("status") != "budget_exhausted" and goal.get("budget_state") == "over":
+        return f"The goal is past its budget of {budget}{month} and keeps running."
+    if not monthly:
+        return f"The goal has spent its budget of {budget}, so its work has stopped."
+    held = (
+        f"The goal has spent its budget of {budget} for this month. Its work starts again next month, or when you "
+        "raise the budget."
+    )
+    return held + (" Until then, new issues join and wait unless you stop watching." if watching else "")
+
+
 def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dict | None) -> str:
     """One sentence on what an action is about, from the goal's records, to read beside its button. The page
     that lists goals shows it, so "the fix" or "the plan" is never a button with nothing to say which."""
@@ -1637,15 +1655,8 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         more = f" And {_count(len(reasons) - 1, 'more problem')}." if len(reasons) > 1 else ""
         first = f" {reasons[0]}" if reasons else ""
         return f"The plan can't be approved yet.{first}{more} Plan again to fix it."
-    if action == "raise_budget":
-        if goal.get("status") != "budget_exhausted" and goal.get("budget_state") == "over":
-            return f"The goal is past its budget of ${goal.get('max_usd')} and keeps running."
-        return f"The goal has spent its budget of ${goal.get('max_usd')}, so its work has stopped."
-    if action == WATCH_BUDGET:
-        return (
-            f"The goal has spent its budget of ${goal.get('max_usd')} for this month, so its work has stopped. "
-            "Issues still join and wait. Raise the budget or stop watching, or it starts again next month."
-        )
+    if action in ("raise_budget", WATCH_BUDGET):
+        return _budget_said(goal, action == WATCH_BUDGET)
     pr = _pr(task)
     if action == "merge":
         if failures.of(task or {}).unreviewed:
@@ -1703,7 +1714,8 @@ _ANSWERS = {
     "merge": ("merge", "settle_review"),
     "review": ("merge", "settle_review", "review"),
     "open_task": ("retry", "settle_review", "merge", "open_task"),
-    "raise_budget": ("raise_budget",),
+    # A watching goal's budget need offers Stop watching beside the raise (WATCH_BUDGET).
+    "raise_budget": ("raise_budget", WATCH_BUDGET),
     "open_issue": (
         "split_or_run",
         "edit_issue",
