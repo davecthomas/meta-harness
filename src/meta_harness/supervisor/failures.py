@@ -26,6 +26,10 @@ for it at every level of autonomy.
 Each reading also says what lifts the failure (`lift`): a new run, a wait for what Muxxy watches, or a person's step.
 The moves a person is offered and the needs list both take a failed task's action from it, never from its status
 alone, so Retry is offered only when a new run can pass now.
+
+Whose a failure is also says where a retry starts (`goes_on`). After a failure that was not the work's, every retry
+goes on from the work the last run kept: the Task Manager's, after Muxxy's own failure or an outside system that came
+back, and a person's. After the work's own failure, a retry starts from the base.
 """
 
 import re
@@ -417,6 +421,22 @@ def waits_for_base(task: dict[str, Any]) -> bool:
 def of(task: dict[str, Any]) -> Read:
     """What a task's failure comes to, from its recorded reason, kind and facts."""
     return read(task.get("status_reason"), task.get("reason_kind"), task.get("reason_facts"))
+
+
+# The `resume` of a task sent back after a failure that was not its work's (goes_on): its next workflow goes on from
+# the work its last coding run kept, on the same model, rather than from the base (run_service/workflows.py).
+GOES_ON = "go_on"
+
+
+def goes_on(task: dict[str, Any]) -> bool:
+    """Whether a retry of the task goes on from the work its last run kept: yes when it failed and the failure was
+    not the work's. The system let the work down (a transient failure), so what the run did is still good, and a
+    retry that started from the base would throw it away (first principle 3, progress is kept). No for a failure
+    of the work, and for a run that needs a change not merged yet: that work was done on a base without it."""
+    if task.get("status") != "failed":
+        return False
+    found = of(task)
+    return found.kind == TRANSIENT and not found.unmerged
 
 
 def lift_of(task: dict[str, Any], permission: str | None = None) -> str:

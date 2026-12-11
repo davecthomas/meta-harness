@@ -1,4 +1,5 @@
-"""Keeping a paused run's work: a commit in its run folder, never pushed, that the next run goes on from."""
+"""Keeping a run's work: a commit in its run folder, never pushed, that the next run goes on from. A run paused with
+its goal keeps it, and so does the last run of a task retried after a failure that was not the work's."""
 
 import json
 import subprocess
@@ -8,7 +9,7 @@ from temporalio.testing import ActivityEnvironment
 
 from meta_harness.run_service import pause_activities, sandbox
 from meta_harness.tasks.client import TaskClient
-from meta_harness import remote
+from meta_harness import code_hosts, remote
 
 WORKFLOW = "run-task-t-pause"
 RUN = f"{WORKFLOW}:run-1"
@@ -25,6 +26,7 @@ def _repo(tmp_path, monkeypatch):
     (workspace / "a.txt").write_text("first\n")
     subprocess.run([*git, "add", "a.txt"], check=True)
     subprocess.run([*git, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "base"], check=True)
+    (git_dir / code_hosts.CLONE_DONE).write_text("")
     return workspace, git
 
 
@@ -54,6 +56,28 @@ async def test_a_paused_run_that_changed_nothing_keeps_nothing(tmp_path, monkeyp
 async def test_a_run_with_no_clone_keeps_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(sandbox, "RUNS_DIR", tmp_path)
     assert await _keep() is False
+
+
+async def test_a_run_whose_clone_never_finished_keeps_nothing(tmp_path, monkeypatch):
+    # Its workspace may lack the repository's files: kept, the next run would go on from deleting them.
+    workspace, git = _repo(tmp_path, monkeypatch)
+    (sandbox.git_dir_for(WORKFLOW.removeprefix("run-task-"), RUN) / code_hosts.CLONE_DONE).unlink()
+    (workspace / "a.txt").unlink()
+
+    assert await _keep() is False
+    assert subprocess.run([*git, "log", "--format=%s"], capture_output=True, text=True).stdout == "base\n"
+
+
+async def test_a_run_kept_already_is_still_kept(tmp_path, monkeypatch):
+    # A retry of the activity, or a task retried again before its next run started, finds the work it kept.
+    workspace, git = _repo(tmp_path, monkeypatch)
+    (workspace / "a.txt").write_text("first\nsecond\n")
+
+    assert await _keep() is True
+    assert await _keep() is True
+
+    log = subprocess.run([*git, "log", "--format=%s"], capture_output=True, text=True, check=True).stdout
+    assert log.splitlines() == [pause_activities.KEPT_MESSAGE, "base"], "kept once"
 
 
 def test_the_task_client_sends_a_goals_pause_as_a_message():
