@@ -1516,6 +1516,12 @@ A large issue can spend a task's whole limit without finishing. So one model cal
 (`planner/sizing.py`). The planner or an operator can split a large issue into parts that replace it. Once any part is
 recorded, the issue can't be split again, even if the tracker refused the others (`planner/split_issue.py`).
 
+An issue whose task stopped at a turn or time limit, with no pull request, is split the same way when the task is
+larger than one run (`supervisor/too_large.py`, `larger_than_a_run`). Muxxy splits it itself while it has an
+`auto_split` try left on the issue. After that, the issue's card offers Split (`auto_split.offers_split`), and the
+split routes take it (`auto_split.splittable`). Either way, its task closes once the parts exist
+(`split_issue.close_replaced`).
+
 The parts run in the order drafted. The split model names, for each part, the earlier parts that must merge first, or
 says it stands alone (`needs`, `stands_alone`). A part also waits for every earlier part whose paths overlap its own,
 by the rule admission locks by, unless it stands alone (`splits.order`). The draft shows those as `Depends on: part 1`,

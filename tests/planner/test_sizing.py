@@ -709,6 +709,55 @@ def test_a_removed_or_closed_held_issue_is_neither_run_anyway_nor_split(world):
     assert _shown(client, goal)[closed]["state"] == "closed"
 
 
+def test_a_person_splits_an_issue_whose_task_ran_out_of_turns_once_muxxys_split_tries_are_used(world, monkeypatch):
+    from meta_harness.supervisor import ledger
+
+    client, events, tracker, tasks, sizer = world
+    goal = _goal(client)
+    outgrown, with_pr = (
+        tracker.add(REPO, _number(), body=f"{what}\n\nPaths: docs\n\n{CHECKS}", labels=[goal["label"]], title=what)
+        for what in ("Rewrite the docs.", "Rename the guide.")
+    )
+    _sweep(client, goal)
+    stopped = "run 1 on harness:pi/claude:opus ended for good: ended ERROR (max_turns): limit"
+    for ref in (outgrown, with_pr):
+        _task(tasks, ref).update(status="failed", status_reason=stopped, complexity="high", pr_url=None)
+    _task(tasks, with_pr)["pr_url"] = "https://github.com/davecthomas/meta-harness/pull/9"
+    monkeypatch.setattr(ledger, "tries_for_issue", lambda ref, remedy: 1)
+    failed = _task(tasks, outgrown)["id"]
+
+    shown = _shown(client, goal)
+    assert shown[outgrown]["held_buttons"] == ["split"] and shown[with_pr]["held_buttons"] == []
+
+    async def draft(issue, titles):
+        return (
+            [
+                {"title": t, "body": splits.compose(f"Do {t}.", f"{t} show.", ["docs"], ["make test"], issue.ref)}
+                for t in ("Titles", "Labels")
+            ],
+            "claude:test-model",
+            "0.002",
+        )
+
+    monkeypatch.setattr(splits, "draft", draft)
+    drafts_url, split_url = (f"/v1/goals/{goal['id']}/issues/{action}" for action in ("split-drafts", "split"))
+    refused = client.post(drafts_url, json={"ref": with_pr}, headers=OPERATOR)
+    assert refused.status_code == 409 and "without a pull request" in refused.json()["detail"]
+    parts = [{"title": "Titles", "body": "Paths: docs"}]
+    assert client.post(split_url, json={"ref": with_pr, "issues": parts}, headers=OPERATOR).status_code == 409
+
+    drafted = client.post(drafts_url, json={"ref": outgrown}, headers=OPERATOR)
+    assert drafted.status_code == 200, drafted.text
+    split = client.post(split_url, json={"ref": outgrown, "issues": drafted.json()["drafts"]}, headers=OPERATOR)
+
+    assert split.status_code == 201, split.text
+    created = split.json()["created"]
+    assert len(created) == 2 and tasks.tasks[failed]["status"] == "closed"
+    card = _shown(client, goal)[outgrown]
+    assert card["split_into"] == created and card["held_buttons"] == []
+    assert tasks.tasks[_task(tasks, with_pr)["id"]]["status"] == "failed" and len(tracker.created) == 2
+
+
 def test_run_anyway_waits_while_the_issue_is_being_split(world):
     from meta_harness import db
     from meta_harness.planner import store

@@ -2586,7 +2586,9 @@ def create_app(
                     found.append(tasks.get(task_id))
         with inbound.reading("the tasks' events", "Reload the page to try again"):
             recorded = progress.pull_request_events(events, task_ids) if task_ids else []
-        rows = progress.issues_progress(links, found, recorded)
+            # The issues whose failed task outgrew one run and that a person may split now.
+            outgrown = auto_split.offers_split(links, found, events) if task_ids else set()
+        rows = progress.issues_progress(links, found, recorded, outgrown)
         if goal is None:
             return rows
         try:
