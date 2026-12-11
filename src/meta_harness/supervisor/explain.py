@@ -327,7 +327,8 @@ def refused(reason: str) -> Diagnosis:
 def diagnose(task: dict, situation: str = "") -> Diagnosis | None:
     """What went wrong with the task, or None when nothing did: a task that failed or ended its review
     unresolved, or a running task held for budget. situation: the supervisor's, whose finding that the review
-    passed and only a conflict kept it from merging (review_clean_conflict) is said as that."""
+    passed and only a conflict kept it from merging (review_clean_conflict) is said as that, and whose wait for a
+    change that went stale (waits_for_work_stale) gives the person's step."""
     status = str(task.get("status") or "")
     reason = task.get("status_reason")
     if status == "running" and task.get("waiting_on") == "budget":
@@ -348,6 +349,11 @@ def diagnose(task: dict, situation: str = "") -> Diagnosis | None:
     )
     if situation == "review_clean_conflict":
         return {**found, "kind": "clean_conflict", **CLEAN_CONFLICT}
+    if situation == "waits_for_work_stale":
+        from meta_harness import said
+
+        # The Task Manager no longer waits for the change, and asks a person: the card says the same step.
+        return {**found, "fix": said.KINDS[situation].next}
     return found
 
 

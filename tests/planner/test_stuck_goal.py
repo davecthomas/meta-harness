@@ -179,3 +179,33 @@ def test_the_need_and_its_sentence_without_names():
     said = actions.said({"action": actions.STUCK}, GOAL, None, None, None)
     assert said == "This goal is stuck: Muxxy has no next step for its open issues. Muxxy logged this as its own error."
     assert actions.stuck_said(["A", "B", "C"]).startswith("This goal is stuck: Muxxy has no next step for A, B and C.")
+
+
+# A task whose run needs a change that has not merged (failures.Read.unmerged), which the Task Manager waits for.
+NEEDS_WORK = {
+    "reason_kind": "needs_work",
+    "reason_facts": {"run": 1, "change": "the pagination API"},
+    "status_reason": "run 1 needs work that is not on the base branch yet: the pagination API",
+}
+WAITS_FOR_WORK = {"owner": "supervisor", "situation": "waits_for_work", "reason": "it waits for the change"}
+STALE = {"owner": "operator", "situation": "waits_for_work_stale", "reason": "it waited a day", "moves": ["retry"]}
+
+
+def test_a_wait_for_a_change_moves_only_until_it_goes_stale():
+    """The Task Manager's wait for a change moves the goal on. Once that wait went stale (rules.GOES_STALE), it
+    does not: a person is asked, or the task is set aside."""
+    assert actions._moving(_task("t-1", "failed", standing=WAITS_FOR_WORK, **NEEDS_WORK))
+    assert not actions._moving(_task("t-1", "failed", standing=STALE, **NEEDS_WORK))
+    assert not actions._moving(_task("t-1", "failed", standing=SET_ASIDE, **NEEDS_WORK))
+    assert actions._moving(_task("t-1", "failed", **NEEDS_WORK)), "not looked at yet: the next pass decides"
+    assert _stuck(LINKS[:1], [_task("t-1", "failed", standing=WAITS_FOR_WORK, **NEEDS_WORK)]) == []
+
+
+def test_a_goal_held_only_by_a_stale_wait_asks_for_it_or_shows_as_stuck():
+    stale = _task("t-1", "failed", standing=STALE, **NEEDS_WORK)
+    [need] = actions.for_goal(GOAL, LINKS[:1], [stale], now=LATER)
+    assert (need["action"], need["task_id"]) == ("retry", "t-1"), "the person is asked, with Retry as the button"
+
+    aside = _task("t-1", "failed", standing=SET_ASIDE, **NEEDS_WORK)
+    [stuck] = _stuck(LINKS[:1], [aside], {**GOAL, "autonomy": "full"})
+    assert stuck["issues"] == ["jira:VL-1"], "nothing asks for it and nothing moves it"
