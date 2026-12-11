@@ -585,13 +585,7 @@ test("a control that runs a send shows that it is busy", () => {
 // The files that still send or hear a signal from before the store: "this goal changed", "the work changed",
 // "the plan changed", "read the needs again". The store hears every change itself, so the list only shrinks.
 const OLD_SIGNALS = [
-  "features/goals/ChangeGoal.tsx",
   "features/goals/GoalPage.tsx",
-  "features/goals/NextSteps.tsx",
-  "features/goals/NotReady.tsx",
-  "features/goals/SetAside.tsx",
-  "features/goals/UndoSplit.tsx",
-  "features/goals/tabs/WorkTab.tsx",
 ];
 
 test("no new file sends or hears a signal from before the store", () => {

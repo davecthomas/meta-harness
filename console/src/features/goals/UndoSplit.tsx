@@ -4,8 +4,6 @@ import { IconArrowBackUp } from "@tabler/icons-react";
 import { api, refLabel, type IssueProgress } from "../../api";
 import { errorText } from "../../components/ReadFailed";
 import { IssueLink } from "../../components/ui";
-import { reloadNeeds } from "../overview/needsYou";
-import { goalChanged } from "./goalSync";
 import { useAction } from "../../action";
 
 // Undo split on an open split issue's card, row or Graph line: the issue takes back its parts that are not done and
@@ -33,8 +31,6 @@ export function UndoSplit({ goalId, issue, onChanged }: { goalId: string; issue:
       setError(null);
       try {
         const answer = await run(api.undoSplit(goalId, issue.ref));
-        void reloadNeeds();
-        goalChanged(goalId);
         if (answer.errors.length) setLeft(answer.errors);
         else {
           setAsking(false);
