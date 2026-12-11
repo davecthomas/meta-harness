@@ -593,18 +593,32 @@ def set_link_labels(conn: psycopg.Connection, ref: str, labels: list[str]) -> No
         conn.execute("UPDATE planner.issue_link SET labels = %s WHERE ref = %s", (labels, ref))
 
 
-def save_pull_request_end(conn: psycopg.Connection, task_id: str, outcome: str) -> None:
-    """Note that a sweep recorded the end of the task's pull request: merged, or closed without merging."""
+def save_pull_request_end(conn: psycopg.Connection, task_id: str, pr_url: str, outcome: str) -> None:
+    """Note that a sweep recorded the end of the task's pull request at pr_url: merged, or closed without merging.
+    Kept by the pull request: a task reopened or started over has a second one, whose end is its own."""
     with conn.transaction():
         conn.execute(
-            "INSERT INTO planner.pull_request_end (task_id, outcome) VALUES (%s, %s) ON CONFLICT (task_id) DO NOTHING",
-            (task_id, outcome),
+            "INSERT INTO planner.ended_pull_request (pr_url, task_id, outcome) VALUES (%s, %s, %s) "
+            "ON CONFLICT DO NOTHING",
+            (pr_url, task_id, outcome),
         )
 
 
-def ended_pull_requests(conn: psycopg.Connection, task_ids: list[str]) -> set[str]:
-    """Which of these tasks' pull requests a sweep has recorded the end of."""
-    rows = conn.execute("SELECT task_id FROM planner.pull_request_end WHERE task_id = ANY(%s)", (task_ids,)).fetchall()
+def ended_pull_requests(conn: psycopg.Connection, held: dict[str, str]) -> set[str]:
+    """Which of these tasks, each given with the pull request it holds now, have that pull request's end recorded.
+
+    An end recorded before ends were kept by pull request (pull_request_end) names no pull request. It still counts
+    for a task with no end kept by pull request, as it did: planner migration 0104 kept by pull request every such
+    end whose events name it."""
+    task_ids, urls = list(held), list(held.values())
+    rows = conn.execute(
+        "SELECT e.task_id FROM planner.ended_pull_request e "
+        "JOIN unnest(%s::text[], %s::text[]) AS held(task_id, pr_url) "
+        "ON held.task_id = e.task_id AND held.pr_url = e.pr_url "
+        "UNION SELECT o.task_id FROM planner.pull_request_end o WHERE o.task_id = ANY(%s) "
+        "AND NOT EXISTS (SELECT 1 FROM planner.ended_pull_request e WHERE e.task_id = o.task_id)",
+        (task_ids, urls, task_ids),
+    ).fetchall()
     return {row[0] for row in rows}
 
 
@@ -683,11 +697,17 @@ def add_refs(
 def reopen_link(conn: psycopg.Connection, goal_id: str, ref: str) -> bool:
     """The goal's closed issue was opened again: its link goes back to open and loses the plan's decision and
     its task, so a plan decides on it again and the task service makes its closed task over once the plan keeps
-    it (sweep.new_task). Returns False, changing nothing, unless the goal holds the issue as closed."""
+    it (sweep.new_task). Returns False, changing nothing, unless the goal holds the issue as closed.
+
+    Its follow-ups are looked at again when it next closes, for the pull requests merged from now on: those of the
+    pull request that closed it were looked at already (follow_ups.py). A link whose follow-ups were not looked at
+    yet keeps its time, so they still are."""
     with conn.transaction():
         done = conn.execute(
             "UPDATE planner.issue_link SET state = 'open', task_id = NULL, planned_at = NULL, plan_depends_on = '{}', "
             "refused_reason = NULL, held_reason = NULL, held_kind = NULL, held_system = NULL, held_fix_at = NULL, "
+            "follow_ups_since = CASE WHEN follow_ups_ref IS NULL THEN follow_ups_since ELSE now() END, "
+            "follow_ups_ref = NULL, "
             "last_seen_at = now() WHERE ref = %s AND goal_id = %s AND state = 'closed' AND NOT dropped",
             (ref, goal_id),
         )

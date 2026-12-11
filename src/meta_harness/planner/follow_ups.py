@@ -18,7 +18,12 @@ takes the issue into a later goal.
   alerts' do. It ends with acceptance checks and a `Paths:` line, so a goal can size it and take it in.
 
 Each closed issue is looked at once. Its link remembers the first issue filed or added to (`follow_ups_ref`), or ''
-when the pull request left nothing to file.
+when the pull request left nothing to file. An issue opened again goes back to work, and its task opens a new pull
+request: its next close is looked at too, for the pull requests merged since it opened again (store.reopen_link).
+
+Each merged pull request's follow-ups are its own: those its review rounds left, read from when it was opened to its
+merge, so a task reopened or started over never files its earlier pull request's findings again. The key of a later
+pull request's issue and of its findings names that pull request (`_which`), so it gets an issue of its own.
 """
 
 import asyncio
@@ -26,6 +31,7 @@ import functools
 import hashlib
 import logging
 import re
+from datetime import datetime
 from typing import Any
 
 from meta_harness import code_hosts, db, outbound
@@ -36,7 +42,12 @@ from meta_harness.tasks import reviews
 from meta_harness.trackers.base import TrackerError
 
 log = logging.getLogger("meta_harness.planner")
-EVENT_TYPES = "review_submitted,pull_request_reviewed,pull_request_merged,finding_dismissed,finding_resolved"
+EVENT_TYPES = (
+    "review_submitted,pull_request_reviewed,pull_request_opened,pull_request_merged,pull_request_closed,"
+    "finding_dismissed,finding_resolved"
+)
+# A pull request's end, as its events record it.
+END_TYPES = ("pull_request_merged", "pull_request_closed")
 # A finding's code spans: the names it is about.
 SPAN = re.compile(r"`([^`\n]+)`")
 
@@ -44,11 +55,11 @@ SPAN = re.compile(r"`([^`\n]+)`")
 def _unfiled(goal_id: str) -> list[dict]:
     with db.session(autocommit=True) as conn:
         rows = conn.execute(
-            "SELECT ref, repo, task_id, title FROM planner.issue_link "
+            "SELECT ref, repo, task_id, title, follow_ups_since FROM planner.issue_link "
             "WHERE goal_id = %s AND state = 'closed' AND task_id IS NOT NULL AND follow_ups_ref IS NULL",
             (goal_id,),
         ).fetchall()
-    return [{"ref": r[0], "repo": r[1], "task_id": r[2], "title": r[3] or r[0]} for r in rows]
+    return [{"ref": r[0], "repo": r[1], "task_id": r[2], "title": r[3] or r[0], "since": r[4]} for r in rows]
 
 
 def _remember(ref: str, filed: str) -> None:
@@ -79,20 +90,58 @@ def key(repo: str, finding: dict[str, Any]) -> str:
     return f"finding:{repo.lower()}:{same(finding)}"
 
 
-def left(events: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
-    """The merged pull request's address and the follow-up findings its review rounds left, oldest first, from the
-    task's events. ("", []) when the pull request did not merge.
+def _url(event: dict[str, Any]) -> str:
+    return str((event.get("payload") or {}).get("pr_url") or "")
+
+
+def _after(event: dict[str, Any], since: datetime) -> bool:
+    """Whether the event was recorded after SINCE. One whose time is not known counts."""
+    at = event.get("time_utc")
+    return not at or datetime.fromisoformat(str(at)) > since
+
+
+def merged(events: list[dict[str, Any]], since: datetime | None = None) -> list[str]:
+    """The pull requests the task merged, oldest first, each once, from its events. SINCE: only those merged after
+    it, for an issue opened again after its follow-ups were looked at."""
+    found: list[str] = []
+    for event in sorted(events, key=lambda e: e["position"]):
+        if event["event_type"] != "pull_request_merged" or _url(event) in found:
+            continue
+        if since is None or _after(event, since):
+            found.append(_url(event))
+    return found
+
+
+def _rounds(ordered: list[dict[str, Any]], merge: dict[str, Any]) -> list[dict[str, Any]]:
+    """The events of the merged pull request's own review rounds: after it was opened, and before its merge. With
+    no record of its opening, after the end of the task's pull request before it. A task reopened after a merge,
+    or started over, has a second pull request, whose rounds are its own."""
+    url = _url(merge)
+    before = [e for e in ordered if e["position"] < merge["position"]]
+    opened = [e["position"] for e in before if e["event_type"] == "pull_request_opened" and _url(e) == url]
+    ends = [e["position"] for e in before if e["event_type"] in END_TYPES and _url(e) != url]
+    start = opened[0] if opened else max(ends, default=None)
+    return [e for e in before if start is None or e["position"] > start]
+
+
+def left(events: list[dict[str, Any]], pr_url: str | None = None) -> tuple[str, list[dict[str, Any]]]:
+    """The merged pull request's address and the follow-up findings its own review rounds left, oldest first, from
+    the task's events. PR_URL: which of the task's merged pull requests; by default its latest. ("", []) when it did
+    not merge.
 
     A follow-up raised again in a later round is kept once, as first raised. One that a later round raised again
     as blocking is left out: the merge waited for it, so it was fixed or set aside. So is one an operator
     dismissed, or a later reviewer judged fixed."""
     ordered = sorted(events, key=lambda e: e["position"])
-    merged = next((e for e in ordered if e["event_type"] == "pull_request_merged"), None)
-    if merged is None:
+    merges = [e for e in ordered if e["event_type"] == "pull_request_merged"]
+    if pr_url is None and merges:
+        pr_url = _url(merges[-1])
+    merge = next((e for e in merges if _url(e) == pr_url), None)
+    if merge is None:
         return "", []
-    pr_url = str((merged["payload"] or {}).get("pr_url") or "")
-    posted = [e for e in ordered if e["event_type"] == "pull_request_reviewed"]
-    submitted = [e for e in ordered if e["event_type"] == "review_submitted"]
+    window = _rounds(ordered, merge)
+    posted = [e for e in window if e["event_type"] == "pull_request_reviewed"]
+    submitted = [e for e in window if e["event_type"] == "review_submitted"]
     dismissed: dict[tuple[Any, Any], bool] = {}
     judged: dict[tuple[Any, Any], str] = {}
     for event in ordered:
@@ -115,7 +164,7 @@ def left(events: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
                 continue
             elif not any(item[0] == one and item[1] < index for item in kept):
                 kept.append((one, index, finding))
-    return pr_url, [finding for _, _, finding in kept]
+    return _url(merge), [finding for _, _, finding in kept]
 
 
 def _where(finding: dict[str, Any]) -> str:
@@ -216,18 +265,34 @@ async def _add(
     await _by_ref(tracker, writer, ref).comment(ref, text)
 
 
+def _which(link: dict, pr_url: str, first: str) -> str:
+    """What names a merged pull request in the keys of its follow-ups: the issue for the task's first merged pull
+    request (FIRST), as before a task had a second one, and the issue with the pull request for a later one. So a
+    reopened task's new pull request files an issue of its own while the first one's is still open, and a finding
+    the first one raised too goes on that issue as raised again."""
+    return link["ref"] if pr_url == first else f"{link['ref']}@{pr_url}"
+
+
 async def _file_theme(
-    goal: dict, link: dict, label: str, pr_url: str, findings: list[dict], writer: Any, events: Any, several: bool
+    goal: dict,
+    link: dict,
+    which: str,
+    label: str,
+    pr_url: str,
+    findings: list[dict],
+    writer: Any,
+    events: Any,
+    several: bool,
 ) -> Any:
     """Files one issue for the findings of one theme, under its label, and moves it to its project's pick-up
-    status. Returns the issue.
+    status. WHICH names the merged pull request in its key (`_which`). Returns the issue.
 
     Raises:
         TrackerError: The tracker refused the issue.
         ValueError: The tracker has no place for it.
     """
     where = getattr(writer, "scheme", "") or link["ref"]
-    key = f"follow-ups:{link['ref']}" + (f":{label}" if label else "")
+    key = f"follow-ups:{which}" + (f":{label}" if label else "")
     signed = provenance.Provenance(provenance.ISSUE, goal=goal["id"], task=link["task_id"], filing=filings.mark(key))
     checked = await _checked(body(pr_url, findings), where, outbound.BODY, goal, events)
     whole = f"{checked}\n\n{ending(findings)}"
@@ -251,8 +316,9 @@ async def _file_theme(
 
 
 async def _file_link(goal: dict, link: dict, tracker: Any, writer: Any, events: Any) -> tuple[str, list[str]]:
-    """Files the follow-ups of one merged pull request. Returns the first issue filed or added to ("" for none)
-    and the refs of the issues filed.
+    """Files the follow-ups of each pull request the closed issue's task merged since its follow-ups were last
+    looked at (the link's `since`). Returns the first issue filed or added to ("" for none) and the refs of the
+    issues filed.
 
     Raises:
         TrackerError: The tracker refused, or could not be read. The next sweep tries again, and nothing done
@@ -260,13 +326,35 @@ async def _file_link(goal: dict, link: dict, tracker: Any, writer: Any, events: 
         ValueError: The tracker has no place for the issue.
     """
     found = await asyncio.to_thread(events.read, 0, 2000, task_id=link["task_id"], event_type=EVENT_TYPES)
-    pr_url, findings = left(found.get("events") or [])
+    recorded = found.get("events") or []
+    every = merged(recorded)
+    touched: list[str] = []
+    filed: list[str] = []
+    for pr_url in merged(recorded, link.get("since")):
+        which = _which(link, pr_url, every[0])
+        first, made = await _file_pull(goal, link, which, pr_url, recorded, tracker, writer, events)
+        touched += [first] if first else []
+        filed += made
+    return next(iter(touched), ""), filed
+
+
+async def _file_pull(
+    goal: dict, link: dict, which: str, pr_url: str, recorded: list[dict], tracker: Any, writer: Any, events: Any
+) -> tuple[str, list[str]]:
+    """Files the follow-ups of one merged pull request, which WHICH names in their keys (`_which`). Returns the
+    first issue filed or added to ("" for none) and the refs of the issues filed.
+
+    Raises:
+        TrackerError: The tracker refused, or could not be read.
+        ValueError: The tracker has no place for the issue.
+    """
+    _, findings = left(recorded, pr_url)
     if not findings:
         return "", []
     repo = link["repo"]
     keys = [key(repo, f) for f in findings]
     # This pull request's own record of each finding: where an earlier try of this sweep put it.
-    marks = [f"follow-up:{link['ref']}:{k}" for k in keys]
+    marks = [f"follow-up:{which}:{k}" for k in keys]
     reader = tracker if hasattr(tracker, "for_ref") else writer
     held = await filings.holding(reader, keys + marks)
     touched = [held[m] for m in marks if m in held]
@@ -287,7 +375,7 @@ async def _file_link(goal: dict, link: dict, tracker: Any, writer: Any, events: 
     grouped = await by_theme(repo, pr_url, [findings[n] for n in fresh])
     filed: list[str] = []
     for label, group in grouped.items():
-        made = await _file_theme(goal, link, label, pr_url, group, writer, events, len(grouped) > 1)
+        made = await _file_theme(goal, link, which, label, pr_url, group, writer, events, len(grouped) > 1)
         ids = {id(finding) for finding in group}
         picked = [n for n in fresh if id(findings[n]) in ids]
         await filings.hold([keys[n] for n in picked] + [marks[n] for n in picked], repo, made.ref)

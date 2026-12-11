@@ -99,9 +99,10 @@ def ended_outside(reason: str | None) -> tuple[str, str]:
     return state, pr_url
 
 
-def merges_of(recorded: list[dict[str, Any]], pr_url: str) -> list[dict[str, Any]]:
-    """The recorded pull_request_merged events that are this pull request's. A task reopened after its pull request
-    merged has that merge recorded too, and it is not the merge of the pull request its new work opened."""
+def of_pull_request(recorded: list[dict[str, Any]], pr_url: str) -> list[dict[str, Any]]:
+    """The recorded events that are this pull request's, such as its merge or its close. A task reopened after its
+    pull request merged, or started over after a person closed it, has that end recorded too, and it is not the end
+    of the pull request its new work opened."""
     return [event for event in recorded if (event.get("payload") or {}).get("pr_url") == pr_url]
 
 

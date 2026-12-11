@@ -12,7 +12,7 @@ from collections.abc import Collection
 from typing import Any, Protocol
 
 from meta_harness.planner import actions, ready, splits
-from meta_harness.supervisor import explain
+from meta_harness.supervisor import explain, pulls
 
 PR_EVENT_TYPES = (
     "pull_request_opened",
@@ -58,15 +58,18 @@ def pull_request_view(task: dict | None, events: list[dict]) -> dict[str, Any]:
     `run` for the run's own words, `recorded` or `files` for a fallback the meta-harness wrote, null when
     none was recorded (a pull request from before it was). fix_summaries_written counts the fix rounds whose
     summary the meta-harness wrote. events are the task's, in position order.
+
+    The state is the end of the pull request the task holds now, or with none the first one its events name. A task
+    reopened or started over has an earlier pull request's end recorded too, which is not this one's.
     """
-    pr_url = (task or {}).get("pr_url")
+    named = (str((e.get("payload") or {}).get("pr_url") or "") for e in events)
+    pr_url = (task or {}).get("pr_url") or next((url for url in named if url), None)
     state, checks = None, None
     summary_source, fix_summaries_written = None, 0
     for event in events:
         payload = event.get("payload") or {}
         kind = event["event_type"]
         if kind == "pull_request_opened":
-            pr_url = pr_url or payload.get("pr_url")
             state = state or "open"
         elif kind == "pull_request_checks":
             checks = {
@@ -74,16 +77,16 @@ def pull_request_view(task: dict | None, events: list[dict]) -> dict[str, Any]:
                 "state": payload.get("state"),
                 "failed": list(payload.get("failed") or []),
             }
-        elif kind == "pull_request_merged":
-            state = "merged"
-        elif kind == "pull_request_closed" and state != "merged":
-            state = "closed"
         elif kind == "pull_request_summary":
             if not payload.get("fix_round"):
                 summary_source = payload.get("source")
             elif payload.get("source") != "run":
                 fix_summaries_written += 1
-        pr_url = pr_url or payload.get("pr_url")
+    ended = {e["event_type"] for e in pulls.of_pull_request(events, pr_url or "")}
+    if "pull_request_merged" in ended:
+        state = "merged"
+    elif "pull_request_closed" in ended:
+        state = "closed"
     if pr_url and state is None:
         state = "open"
     if state == "open" and checks is None:

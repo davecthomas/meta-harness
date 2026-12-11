@@ -1005,7 +1005,7 @@ def _merged_it(events: Events, task: dict) -> bool:
     goal sweep and the Task Manager record the same event for a merge they found, which is not Muxxy's own. Only
     a merge of the pull request the task holds now counts: a reopened task's earlier one may have been Muxxy's."""
     found = events.read(0, 50, task_id=task["id"], event_type="pull_request_merged").get("events") or []
-    return any(event.get("source") == "run" for event in pulls.merges_of(found, task["pr_url"]))
+    return any(event.get("source") == "run" for event in pulls.of_pull_request(found, task["pr_url"]))
 
 
 def spent_and_last(events: Events, task_id: str) -> tuple[Decimal, Decimal]:

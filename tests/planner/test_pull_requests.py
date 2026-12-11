@@ -44,11 +44,15 @@ class Tasks:
 
 @pytest.fixture(autouse=True)
 def ends(monkeypatch):
-    """The planner's record of the pull request ends a sweep recorded, in memory: {task id: outcome}."""
-    saved: dict[str, str] = {}
-    monkeypatch.setattr(sweep, "_save_end", lambda task_id, state: saved.setdefault(task_id, state))
-    monkeypatch.setattr(sweep, "_ended", lambda task_ids: {t for t in task_ids if t in saved})
+    """The planner's record of the pull request ends a sweep recorded, in memory: {(task id, pull request): outcome}."""
+    saved: dict[tuple[str, str], str] = {}
+    monkeypatch.setattr(sweep, "_save_end", lambda task_id, pr_url, state: saved.setdefault((task_id, pr_url), state))
+    monkeypatch.setattr(sweep, "_ended", lambda pulls: {t for t, url in pulls.items() if (t, url) in saved})
     return saved
+
+
+def _url(number: int) -> str:
+    return f"https://github.com/{REPO}/pull/{number}"
 
 
 class Host:
@@ -164,9 +168,8 @@ async def test_a_canceled_tasks_pull_request_merged_or_closed_later_is_recorded_
     first = await _watch_canceled(tasks, host, events)
     assert first.ended == [] and events.events == [], "still open: nothing ended yet"
     assert sorted(host.reads) == [(REPO, 21), (REPO, 22)], "only the canceled tasks' pull requests"
-    facts = {
-        t["id"]: cost_facts.outcome(t, cost_facts.pull_request_ends(events).get(t["id"])) for t in tasks.tasks.values()
-    }
+    recorded = cost_facts.pull_request_ends(events)
+    facts = {t["id"]: cost_facts.outcome(t, cost_facts.ended(recorded, t)) for t in tasks.tasks.values()}
     assert facts["t-m"] == facts["t-c"] == "open"
 
     # An operator merges one by hand, and closes the other without merging.
@@ -182,14 +185,60 @@ async def test_a_canceled_tasks_pull_request_merged_or_closed_later_is_recorded_
     )
     assert by_task["t-c"]["event_type"] == "pull_request_closed"
     assert tasks.moves == [] and tasks.tasks["t-m"]["status"] == "canceled", "the task stays canceled"
-    assert ends == {"t-m": "merged", "t-c": "closed"}
+    assert ends == {("t-m", _url(21)): "merged", ("t-c", _url(22)): "closed"}
     recorded = cost_facts.pull_request_ends(events)
-    assert cost_facts.outcome(tasks.tasks["t-m"], recorded.get("t-m")) == "merged"
-    assert cost_facts.outcome(tasks.tasks["t-c"], recorded.get("t-c")) == "closed"
+    assert cost_facts.outcome(tasks.tasks["t-m"], cost_facts.ended(recorded, tasks.tasks["t-m"])) == "merged"
+    assert cost_facts.outcome(tasks.tasks["t-c"], cost_facts.ended(recorded, tasks.tasks["t-c"])) == "closed"
 
     reads = len(host.reads)
     again = await _watch_canceled(tasks, host, events)
     assert again.ended == [] and len(host.reads) == reads, "an ended pull request is not read again"
+
+
+async def test_a_reopened_tasks_second_pull_request_has_its_end_recorded_beside_the_first(ends):
+    """A task reopened after its pull request merged opens a second one. When that one merges, its end is recorded
+    too: an end kept by task stood for it, and the second one's was dropped."""
+    tasks = Tasks(_task("t-r", 51))
+    host = Host({51: _pull(51, "merged", merge="m51")})
+    events = Events()
+    await _watch(tasks, host, events)
+
+    # Its issue opened again: the task is made over, and its new run opens a second pull request, which merges too.
+    tasks.tasks["t-r"].update(status="ready", pr_url=_url(52))
+    host.pulls[52] = _pull(52, "merged", merge="m52")
+    result, _ = await _watch(tasks, host, events)
+
+    assert result.merged == ["t-r"] and tasks.tasks["t-r"]["status"] == "closed"
+    assert ends == {("t-r", _url(51)): "merged", ("t-r", _url(52)): "merged"}
+    assert [e["payload"]["pr_url"] for e in events.events] == [_url(51), _url(52)]
+
+
+async def test_a_restarted_tasks_closed_first_and_merged_second_pull_requests_are_both_recorded(ends):
+    """A person closed the task's first pull request, and the sweep recorded that end. Started over, the task opens a
+    second one, is canceled with it still open, and a person merges it later. The watch of ended tasks reads the
+    second one until its end is recorded: the first one's end does not stand for it."""
+    tasks = Tasks(_task("t-s", 61, "review_unresolved"))
+    host = Host({61: _pull(61, "closed")})
+    events = Events()
+    await _watch(tasks, host, events)
+    assert tasks.tasks["t-s"]["status"] == "canceled"
+
+    tasks.tasks["t-s"].update(status="canceled", pr_url=_url(62))
+    host.pulls[62] = _pull(62, "open")
+    first = await _watch_canceled(tasks, host, events)
+    assert first.ended == [] and host.reads[-1] == (REPO, 62), "the second pull request is read"
+
+    host.pulls[62] = _pull(62, "merged", merge="m62")
+    later = await _watch_canceled(tasks, host, events)
+
+    assert later.ended == ["t-s"] and tasks.tasks["t-s"]["status"] == "canceled"
+    assert ends == {("t-s", _url(61)): "closed", ("t-s", _url(62)): "merged"}
+    assert [(e["event_type"], e["payload"]["pr_url"]) for e in events.events] == [
+        ("pull_request_closed", _url(61)),
+        ("pull_request_merged", _url(62)),
+    ]
+    reads = len(host.reads)
+    assert (await _watch_canceled(tasks, host, events)).ended == [] and len(host.reads) == reads, "read once ended"
 
 
 async def test_a_pull_request_the_watch_ended_is_not_read_again_once_its_task_is_canceled(ends):
@@ -197,7 +246,7 @@ async def test_a_pull_request_the_watch_ended_is_not_read_again_once_its_task_is
     host = Host({18: _pull(18, "closed")})
     events = Events()
     await _watch(tasks, host, events)
-    assert tasks.tasks["t-8"]["status"] == "canceled" and ends == {"t-8": "closed"}
+    assert tasks.tasks["t-8"]["status"] == "canceled" and ends == {("t-8", _url(18)): "closed"}
 
     result = await _watch_canceled(tasks, host, events)
     assert result.ended == [] and host.reads == [(REPO, 18)] and len(events.events) == 1
@@ -236,7 +285,7 @@ async def test_a_canceled_task_of_no_goals_pull_request_merged_or_closed_later_i
     )
     assert by_task["t-c"]["event_type"] == "pull_request_closed"
     assert tasks.moves == [] and tasks.tasks["t-m"]["status"] == "canceled", "the task stays canceled"
-    assert ends == {"t-m": "merged", "t-c": "closed"}
+    assert ends == {("t-m", _url(31)): "merged", ("t-c", _url(32)): "closed"}
     assert activity.pr_state(tasks.tasks["t-m"], [by_task["t-m"]]) == "merged"
     assert activity.pr_state(tasks.tasks["t-c"], [by_task["t-c"]]) == "closed"
 
@@ -407,6 +456,22 @@ def test_an_open_pull_request_with_no_recorded_checks_is_pending_and_a_closed_on
     assert closed["pr_state"] == "closed" and closed["checks"] is None
 
 
+@pytest.mark.parametrize("end", ["pull_request_merged", "pull_request_closed"])
+def test_a_reopened_or_restarted_tasks_issue_shows_the_end_of_the_pull_request_it_holds_now(end):
+    """The task's earlier pull request merged, or a person closed it, and the one its new work opened is open."""
+    first, second = "https://github.com/o/r/pull/9", "https://github.com/o/r/pull/12"
+    task = {"id": "t-1", "status": "running", "pr_url": second, "head_sha": "h2"}
+    recorded = [
+        _event(1, "t-1", "pull_request_opened", pr_url=first),
+        _event(2, "t-1", end, pr_url=first),
+        _event(3, "t-1", "pull_request_opened", pr_url=second),
+    ]
+
+    assert progress.pull_request_view(task, recorded)["pr_state"] == "open"
+    merged = [*recorded, _event(4, "t-1", "pull_request_merged", pr_url=second)]
+    assert progress.pull_request_view(task, merged)["pr_state"] == "merged"
+
+
 def test_pull_request_events_are_read_for_the_tasks_page_by_page(monkeypatch):
     monkeypatch.setattr(progress, "EVENTS_PER_READ", 2)
     stored = [_event(n, "t-1", "pull_request_checks", head_sha=f"h{n}", state="passed") for n in range(1, 4)]
@@ -461,7 +526,7 @@ async def test_a_failed_tasks_pull_request_closed_by_hand_is_recorded_and_the_ta
 
     result = await _watch_canceled(tasks, host, events)
 
-    assert result.ended == ["t-f"] and ends == {"t-f": "closed"}
+    assert result.ended == ["t-f"] and ends == {("t-f", _url(41)): "closed"}
     assert [e["event_type"] for e in events.events] == ["pull_request_closed"]
     assert tasks.moves == [] and tasks.tasks["t-f"]["status"] == "failed", "the task stays failed"
     assert host.reads == [(REPO, 41)], "a ready task of a swept goal is the sweep's own watch's to read"
@@ -481,7 +546,7 @@ async def test_an_ended_goals_parked_tasks_end_with_their_pull_requests(ends):
         ("t-u", "canceled", "its pull request was closed without merging"),
     ], "no sweep watches a goal that ended, so the follow-up ends these as a sweep would"
     assert tasks.tasks["t-o"]["status"] == "ready", "still open: left as it is"
-    assert ends == {"t-r": "merged", "t-u": "closed"}
+    assert ends == {("t-r", _url(43)): "merged", ("t-u", _url(44)): "closed"}
 
 
 def test_a_pull_request_waits_on_the_operator_only_when_the_task_manager_says_the_operator_has_its_task():
