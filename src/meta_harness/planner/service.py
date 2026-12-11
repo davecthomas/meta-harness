@@ -1425,13 +1425,16 @@ def create_app(
 
     def bound_tracker(scheme: str | None, names: list[str], settings: dict | None):
         """The tracker by name for a goal, or a goal to be: its repos and what it tells the tracker. 422 when
-        what it tells cannot be used, saying why."""
+        what it tells cannot be used, saying why. 403 when it names a project the person asking may not use
+        (owners.may_use_project), before anything is read there."""
         chosen = tracker_named(scheme)
         if not hasattr(chosen, "bound"):
             return chosen
         spec = tracker_registry.spec(getattr(chosen, "scheme", ""))
         if spec and (reasons := spec.check_goal(dict(settings or {}))):
             raise errors.YoursToFix("; ".join(reasons))
+        if spec and (reasons := spec.unreachable(dict(settings or {}), owners.tracker_user())):
+            raise inbound.NotAllowed("; ".join(reasons))
         return chosen.bound(Source(tuple(names), dict(settings or {})))
 
     async def open_issues(
@@ -1852,9 +1855,11 @@ def create_app(
         # a goal that names no assignee uses its owner's (assignees.person_for).
         asked = {setting.name for setting in spec.goal_settings} - {ASSIGNEE}
         chosen = {name: value for name, value in mine.items() if name in asked and value}
-        if chosen and spec.check_goal({**defaults, **chosen}, site):
+        start = {**defaults, **chosen}
+        # A project they may no longer use is not where a goal of theirs starts either (owners.may_use_project).
+        if chosen and (spec.check_goal(start, site) or spec.unreachable(start, owners.tracker_user(), site)):
             return defaults
-        return {**defaults, **chosen}
+        return start
 
     @app.get("/v1/trackers")
     def list_trackers(who: str = Depends(operator)) -> dict:
@@ -1902,11 +1907,24 @@ def create_app(
         `statuses` take `project`, and list that project's own. Empty for a setting with nothing to list. 422
         when the tracker is not set up, 502 when it cannot be read, each saying why. For `assignee`, `suggested`
         is the one person with the asker's email, for them to confirm, and `mine` who they are in this tracker
-        (assignees.account_of); each is "" when there is none."""
+        (assignees.account_of); each is "" when there is none.
+
+        A list for a goal's setting is read for the person asking, so it holds only what they may use
+        (owners.may_use_project). Any other list is for setting the tracker up, and only an admin reads it. An
+        admin's lists set up the trackers and System health for the deployment, so they are read as Muxxy's own
+        work."""
         adapter = tracker_named(scheme)
         if not hasattr(adapter, "choices"):
             return {"choices": []}
-        found = await adapter.choices(setting, dict(request.query_params))
+        spec = tracker_registry.spec(getattr(adapter, "scheme", "") or scheme)
+        for_goals = {each.name for each in spec.goal_settings} if spec else set()
+        admin = owners.asking_admin()
+        if setting not in for_goals and owners.asking() is not None and not admin:
+            title = spec.title if spec else scheme
+            raise inbound.NotAllowed(f"Only an admin can read this list. It is for setting up {title}.")
+        reading = work.current().seen_by(None) if admin else work.current()
+        with reading.run():
+            found = await adapter.choices(setting, dict(request.query_params))
         if setting != ASSIGNEE:
             return {"choices": found}
         mine = await asyncio.to_thread(assignees.account_of, who, scheme)

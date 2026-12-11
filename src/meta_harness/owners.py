@@ -17,10 +17,13 @@ A sysadmin goal (`audience` sysadmin) is Muxxy's own: made by its code to fix a 
 `system`, a name no console user can have (docs/technical-design.md). Only a sysadmin sees it, its tasks,
 events and costs: an admin is the sysadmin. `may_see`, `goal_clause` and `event_clause` say so, and every list
 follows from them.
+
+Which tracker projects a person may read and write is held here too (`may_use_project`, `tracker_user`): Muxxy
+reaches every Jira project with one shared account, so a person reaches only the projects that name them.
 """
 
 from contextvars import ContextVar
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import Any
 
 _asking: ContextVar[str | None] = ContextVar("mh_asking", default=None)
@@ -212,3 +215,24 @@ def allowed(goal: dict[str, Any]) -> bool:
     own work."""
     user = asking()
     return user is None or may_see(user, goal, _admin.get())
+
+
+def tracker_user(goal_owner: str | None = None) -> str | None:
+    """The person a tracker call is for: the goal's owner when the call is for a goal, else the console user
+    this work is for. None for Muxxy's own work: a service's pass, an operator's key, or work run as
+    `Work.for_deployment`. A sweep runs as Muxxy's own pass, so a goal's tracker names its owner itself
+    (trackers/router.py, `for_goal`)."""
+    return goal_owner.strip().lower() if goal_owner and goal_owner.strip() else asking()
+
+
+def may_use_project(person: str | None, people: Iterable[str]) -> bool:
+    """Whether work for this person may read and write a tracker project that Muxxy reaches with one shared
+    account, a Jira project (docs/technical-design.md, "Issue trackers"). The account reaches every project, so
+    this rule holds each person to the projects whose settings name them among their `people`. Muxxy's own work
+    (person None) and a sysadmin goal, whose owner is the system, reach every project the tracker lists.
+
+    This is the one rule. The adapter applies it to each call (trackers/jira.py), and the planner's routes apply
+    it before they bind a tracker, so a refusal names the project before anything is read."""
+    if person is None or is_system(person):
+        return True
+    return person.strip().lower() in {str(p).strip().lower() for p in people}

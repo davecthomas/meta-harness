@@ -23,7 +23,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, Query
 from pydantic import BaseModel, Field
 
-from meta_harness.work import Work
+from meta_harness.work import Work, current
 from meta_harness import auth, db, outbound, outside
 from meta_harness.health import causes, destination, filing, fixing, moves, rules, store
 from meta_harness.health import settings as health_settings
@@ -191,7 +191,7 @@ def register(
         that already holds its signature, with a comment carrying the new counts."""
         try:
             signature = await asyncio.to_thread(_current, signature)
-            filed = await filing.file(signature, tracker, events, who)
+            filed = await _file(signature, who)
         except store.NotFound:
             raise errors.NotThere(_gone(signature)) from None
         except store.Refused as err:
@@ -251,7 +251,14 @@ def register(
         if "file_issue" in store.buttons(problem):
             if why := await asyncio.to_thread(fixing.slots_refusal):
                 raise store.Refused(why)  # before filing: no issue is left with no goal to fix it
-            await filing.file(signature, tracker, events, who)
+            await _file(signature, who)
+
+    async def _file(signature: str, who: str) -> dict:
+        """Files the problem for the sysadmin who pressed the button. The issue is Muxxy's own, in System
+        health's project, which may name no person: so the tracker is reached as Muxxy's own work, as the
+        automatic filing reaches it (owners.may_use_project). The sysadmin is still who filed it."""
+        with current().seen_by(None).run():
+            return await filing.file(signature, tracker, events, who)
 
     @app.post("/v1/sysadmin/health/{signature}/dismiss", dependencies=[Depends(auth.admin_only)])
     def dismiss(signature: str, body: Dismissal, who: str = Depends(operator)) -> dict:

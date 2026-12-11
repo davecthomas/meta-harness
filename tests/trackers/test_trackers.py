@@ -218,6 +218,7 @@ def test_the_registry_is_each_adapters_own_description_and_checks_a_configuratio
         "statuses",
         "pickup_status",
         "unplanned_status",
+        "people",
     ] and jira.settings[2].of == "projects"
     assert [(s.name, s.kind, s.required) for s in jira.goal_settings] == [
         ("project", "choice", True),

@@ -12,7 +12,7 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
-from meta_harness import errors
+from meta_harness import auth, errors
 
 # Where an issue stands, in the words every tracker's adapter maps to its own: an issue no one has started,
 # one whose task is running, one whose pull request is open for review, and one that is done.
@@ -67,6 +67,18 @@ class TrackerSettingError(errors.SettingError, TrackerError):
         super().__init__(message, retryable=False, status=status)
         if fix_at:
             self.fix_at = fix_at
+
+
+class NotYours(auth.NotAllowed, TrackerError):
+    """Muxxy may not read or write this tracker project for the person the work is for (owners.may_use_project).
+    It answers 403 in a request. A sweep goes on past it as past any failed tracker call, and records it on the
+    goal. Asking again changes nothing until an admin names the person in the project."""
+
+    def __init__(self, message: str) -> None:
+        TrackerError.__init__(self, message, retryable=False, status=403)
+
+    def answers(self) -> int:
+        return self.answers_with
 
 
 @dataclass
@@ -132,6 +144,9 @@ class Source:
 
     repos: tuple[str, ...] = ()
     settings: dict = field(default_factory=dict)
+    # The goal's owner, whom the tracker's calls are for (owners.tracker_user). None for a goal to be, or for no
+    # goal: the calls are then for the console user the work is for, or Muxxy's own.
+    owner: str | None = None
 
 
 class Tracker(Protocol):
@@ -419,6 +434,10 @@ class Supported:
     goal_settings: list[Setting] = field(default_factory=list)
     # site: the tracker's own settings to check against; None reads the active configuration's.
     check_goal: Callable[..., list[str]] = lambda settings, site=None: []
+    # Why work for a person (None: Muxxy's own) may not read or write where a goal with these settings keeps its
+    # issues, by owners.may_use_project; empty when it may. Empty always for a tracker each person reaches with
+    # their own access. site: as check_goal's.
+    unreachable: Callable[..., list[str]] = lambda settings, person, site=None: []
     # What a new goal starts with for its goal settings, from the tracker's settings: Jira's default project.
     goal_defaults: Callable[[dict[str, Any] | None], dict[str, str]] = lambda site: {}
     # Whether a goal with these settings takes the issues assigned to the meta-harness's account in the

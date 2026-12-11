@@ -4,6 +4,7 @@ the repo's issues live in, or the one the ref names."""
 from collections.abc import Callable, Sequence
 from typing import cast
 
+from meta_harness import owners
 from meta_harness.trackers import registry
 from meta_harness.trackers.base import DONE, Issue, MakesEpics, Source, Tracker, TrackerSettingError, scheme_of
 from meta_harness.trackers.own import SCHEME as OWN
@@ -170,9 +171,12 @@ class Trackers:
         return adapter
 
     def for_goal(self, goal: dict) -> Tracker:
-        """The goal's tracker: the one it was created with, GitHub for a goal from before goals named one."""
+        """The goal's tracker: the one it was created with, GitHub for a goal from before goals named one. Its
+        calls are for the goal's owner, whoever runs them: a sweep is Muxxy's own pass, and still reaches only
+        the projects the owner may use (owners.may_use_project)."""
         adapter = self.named(goal.get("tracker") or "github", f"goal {goal.get('id', '')}".strip())
-        source = Source(tuple(goal.get("repos") or ()), dict(goal.get("tracker_settings") or {}))
+        settings = dict(goal.get("tracker_settings") or {})
+        source = Source(tuple(goal.get("repos") or ()), settings, owner=owners.owner_of(goal) or None)
         own = self.adapters.get(OWN)
         if own is None or adapter.scheme == OWN:
             return adapter.bound(source)

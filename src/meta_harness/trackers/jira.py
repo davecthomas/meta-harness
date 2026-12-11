@@ -21,6 +21,12 @@ Which repo an issue's work is done in: the goal's repo when it has one. A goal w
 issue, a `Repo: owner/name` line in its description or a `repo:<name>` label; an issue that names none of
 the goal's repos is held until it does.
 
+Each listed project names its `people`: the console users Muxxy reads and writes it for, by the email each signs
+in with. One account reaches every project for everyone, so every call is held to the project's people
+(owners.may_use_project): the goal's owner, or the console user the work is for, must be among them. Muxxy's own
+work, which names no person, reaches every project. A call that may not is refused with `NotYours` before it is
+made, and so is an answer kept from an earlier call.
+
 Calls sign in as one Jira account: MH_JIRA_EMAIL and MH_JIRA_TOKEN, an API token of that account. They use
 REST API version 2, whose descriptions and comments are text (wiki markup), which is what the planner reads an
 issue's `## Acceptance checks`, `Paths:` and `Depends on:` lines from. Muxxy writes Markdown, so every description
@@ -47,7 +53,7 @@ from typing import Any
 
 import httpx
 
-from meta_harness import goal_repos, passes
+from meta_harness import goal_repos, owners, passes
 from meta_harness import outbound
 from meta_harness import remote
 from meta_harness.issue_text import acceptance_checks, issue_paths
@@ -64,6 +70,7 @@ from meta_harness.trackers.base import (
     Listed,
     Listing,
     Marked,
+    NotYours,
     Setting,
     Source,
     Supported,
@@ -121,6 +128,8 @@ EPIC_TYPE = "Epic"
 PICKUP = "pickup_status"
 # A project's setting: the status an issue moves to when it closes without its work done.
 UNPLANNED = "unplanned_status"
+# A project's setting: the people Muxxy reads and writes it for, by the email each signs in with.
+PEOPLE = "people"
 
 
 @dataclass(frozen=True)
@@ -154,6 +163,26 @@ class Site:
         """The status an issue of the project moves to when it closes without its work done: empty when the
         project names none, and the workflow's usual name for one is looked for (WONT_DO)."""
         return str((self.projects.get(project) or {}).get(UNPLANNED) or "").strip()
+
+    def people_of(self, project: str) -> frozenset[str]:
+        """The people Muxxy reads and writes the project for (owners.may_use_project). Empty for a project that
+        is not listed, or names nobody."""
+        return people(((self.projects.get(project) or {}).get(PEOPLE)))
+
+
+def people(value: Any) -> frozenset[str]:
+    """The emails a project's `people` names: a list, or the form's text with commas between them."""
+    named = re.split(r"[,;\s]+", value) if isinstance(value, str) else value if isinstance(value, list) else []
+    return frozenset(str(one).strip().lower() for one in named if str(one).strip())
+
+
+def not_yours(project: str) -> str:
+    """Why work for this person stops at the project, and what to do."""
+    return (
+        f"The Jira project {project} is not one of yours, so Muxxy reads and writes nothing there for you. Pick a "
+        f"project of your own, or ask an admin to add you to {project}'s people under Configuration, Issue "
+        "trackers, Jira."
+    )
 
 
 class Connections:
@@ -194,6 +223,11 @@ def _only_reads(request: httpx.Request) -> bool:
 
 def ref_for(key: str) -> str:
     return f"jira:{key}"
+
+
+def _project_of(key: str) -> str:
+    """The project an issue key is in: the capitals before its number."""
+    return key.rsplit("-", 1)[0]
 
 
 def parse_ref(ref: str) -> str:
@@ -524,7 +558,10 @@ class JiraTracker:
         label = self.label()
         if (ref, label) in self.marked.refs:
             return
-        await self._call("PUT", f"/issue/{parse_ref(ref)}", json={"update": {"labels": [{"add": label}]}})
+        key = parse_ref(ref)
+        await self._call(
+            "PUT", f"/issue/{key}", project=_project_of(key), json={"update": {"labels": [{"add": label}]}}
+        )
         self.marked.refs.add((ref, label))
 
     @property
@@ -599,8 +636,24 @@ class JiraTracker:
             raise ValueError(f"{key} is not in {project}, the goal's Jira project")
         return goal_repos.item_repo(self.source.repos)
 
-    async def _call(self, method: str, path: str, **kwargs: Any) -> Any:
+    def _reach(self, project: str, site: Site | None = None) -> None:
+        """Refuses work in a project the person it is for may not use (owners.may_use_project): the goal's owner,
+        else the console user the work is for. Muxxy's own work reaches every project. Every call and every
+        kept answer goes through here, since one account reads every project for everyone.
+
+        Raises:
+            NotYours: The project does not name the person.
+        """
+        person = owners.tracker_user(self.source.owner if self.source else None)
+        if not owners.may_use_project(person, (site or self.site()).people_of(project)):
+            raise NotYours(not_yours(project))
+
+    async def _call(self, method: str, path: str, *, project: str | None, **kwargs: Any) -> Any:
+        """One call to Jira's API. project: the project the call reads or writes, which the person the work is for
+        must be allowed to use (`_reach`); None only for a call about the site, which reads no project."""
         site = self._site()
+        if project is not None:
+            self._reach(project, site)
         if not self.email or not self.token:
             raise TrackerSettingError(
                 "Jira is not signed in: add the secrets MH_JIRA_EMAIL (the Jira account) and MH_JIRA_TOKEN (an "
@@ -698,7 +751,10 @@ class JiraTracker:
         shows is asked for, and it is kept for LABELS_SECONDS, for every copy of this adapter and by account,
         since two accounts may see different issues. Once it is older it is still answered at once, and read
         again in the background. A failed read is not kept: what was kept before it answers, with why."""
-        shared, key = self.connections, (self._site().site, self.email, self._project())
+        site, project = self._site(), self._project()
+        # What is kept was read for whoever asked first: the person asking now must be allowed it too.
+        self._reach(project, site)
+        shared, key = self.connections, (site.site, self.email, project)
         at, kept = shared.listed.get(key, (0.0, None))
         if kept is None:
             locks = shared.reading.setdefault(asyncio.get_running_loop(), {})
@@ -739,7 +795,7 @@ class JiraTracker:
         shared.listed[key] = (time.monotonic(), found)
 
     async def _read_listing(self, project: str) -> tuple[Listed, ...]:
-        return await self._list(f'project = "{project}" AND statusCategory != Done ORDER BY created ASC')
+        return await self._list(project, f'project = "{project}" AND statusCategory != Done ORDER BY created ASC')
 
     async def search_text(self, text: str, most: int) -> tuple[Listed, ...]:
         """The newest open issues of the goal's project whose description has every word of the text, the last
@@ -750,17 +806,18 @@ class JiraTracker:
             return ()
         each = [*(_quoted(word) for word in words[:-1]), _quoted(words[-1] + "*")]
         having = " ".join(f"AND description ~ {word}" for word in each)
-        jql = f'project = "{self._project()}" AND statusCategory != Done {having} ORDER BY updated DESC'
-        return await self._list(jql, most)
+        project = self._project()
+        jql = f'project = "{project}" AND statusCategory != Done {having} ORDER BY updated DESC'
+        return await self._list(project, jql, most)
 
-    async def _list(self, jql: str, most: int | None = None) -> tuple[Listed, ...]:
-        """The issues a query finds, as a list shows them: all of them, or the first `most`."""
+    async def _list(self, project: str, jql: str, most: int | None = None) -> tuple[Listed, ...]:
+        """The issues a query in the project finds, as a list shows them: all of them, or the first `most`."""
         found: list[Listed] = []
         token: str | None = None
         while True:
             size = PAGE if most is None else min(PAGE, most - len(found))
             ask = {"jql": jql, "fields": LISTED, "maxResults": size, **({"nextPageToken": token} if token else {})}
-            page = await self._call("POST", "/search/jql", json=ask)
+            page = await self._call("POST", "/search/jql", project=project, json=ask)
             for item in page.get("issues") or []:
                 fields = item.get("fields") or {}
                 found.append(
@@ -794,12 +851,15 @@ class JiraTracker:
 
     async def _search(self, also: str) -> list[Issue]:
         """The goal's project's issues not in a Done status that also match a JQL clause (" AND ...")."""
-        jql = f'project = "{self._project()}" AND statusCategory != Done{also}'
+        project = self._project()
+        jql = f'project = "{project}" AND statusCategory != Done{also}'
         issues: list[Issue] = []
         token: str | None = None
         while True:
             ask = {"jql": f"{jql} ORDER BY created ASC", "fields": FIELDS, "maxResults": PAGE}
-            page = await self._call("POST", "/search/jql", json={**ask, **({"nextPageToken": token} if token else {})})
+            page = await self._call(
+                "POST", "/search/jql", project=project, json={**ask, **({"nextPageToken": token} if token else {})}
+            )
             # Off the event loop: turning a page of descriptions into Markdown there kept the planner from
             # answering anything else.
             issues += await asyncio.to_thread(lambda items: [self._issue(i) for i in items], page.get("issues") or [])
@@ -809,7 +869,8 @@ class JiraTracker:
 
     async def read(self, ref: str) -> Issue:
         key = parse_ref(ref)
-        return self._issue(await self._call("GET", f"/issue/{key}", params={"fields": ",".join(FIELDS)}))
+        found = await self._call("GET", f"/issue/{key}", project=_project_of(key), params={"fields": ",".join(FIELDS)})
+        return self._issue(found)
 
     async def ensure_label(self, repo: str, label: str) -> None:
         """Jira makes a label when an issue first carries it, so there is nothing to create; a label Jira could
@@ -846,7 +907,12 @@ class JiraTracker:
         under = REF.match(parent or "")
         if under:
             try:
-                made = await self._call("POST", "/issue", json={"fields": {**fields, "parent": {"key": under["key"]}}})
+                made = await self._call(
+                    "POST",
+                    "/issue",
+                    project=fields["project"]["key"],
+                    json={"fields": {**fields, "parent": {"key": under["key"]}}},
+                )
                 fields["parent"] = {"key": under["key"]}
             except TrackerError as err:
                 # Only a refusal of the parent itself is worth a second try; anything else would fail again.
@@ -859,9 +925,9 @@ class JiraTracker:
                     f"Jira refused {parent} as the parent of a new issue: {err}",
                     extra={"problem": "work"},
                 )
-                made = await self._call("POST", "/issue", json={"fields": fields})
+                made = await self._call("POST", "/issue", project=fields["project"]["key"], json={"fields": fields})
         else:
-            made = await self._call("POST", "/issue", json={"fields": fields})
+            made = await self._call("POST", "/issue", project=fields["project"]["key"], json={"fields": fields})
         self._open.clear()
         self.marked.refs.add((ref_for(made["key"]), self.label()))
         try:
@@ -890,7 +956,7 @@ class JiraTracker:
             "labels": list(dict.fromkeys([*labels, self.label()])),
         }
         try:
-            made = await self._call("POST", "/issue", json={"fields": fields})
+            made = await self._call("POST", "/issue", project=fields["project"]["key"], json={"fields": fields})
         except TrackerError as err:
             if err.status != 400:
                 raise
@@ -908,7 +974,7 @@ class JiraTracker:
         outbound.require(body, "a comment on an issue", outbound.JIRA)
         key = parse_ref(ref)
         await self.mark(ref)
-        made = await self._call("POST", f"/issue/{key}/comment", json={"body": wiki(body)})
+        made = await self._call("POST", f"/issue/{key}/comment", project=_project_of(key), json={"body": wiki(body)})
         return f"{self._site().site}/browse/{key}?focusedCommentId={made['id']}" if made.get("id") else ""
 
     async def add_section(self, ref: str, heading: str, text: str) -> None:
@@ -920,13 +986,15 @@ class JiraTracker:
         outbound.require(heading, "a section's heading", outbound.JIRA, title=True)
         outbound.require(text, "a section of an issue's description", outbound.JIRA)
         key = parse_ref(ref)
-        now = await self._call("GET", f"/issue/{key}", params={"fields": "description"})
+        now = await self._call("GET", f"/issue/{key}", project=_project_of(key), params={"fields": "description"})
         earlier = (now.get("fields") or {}).get("description") or ""
         # Its headings as the planner reads them (`h2.` as `##`); a heading it has already is refused.
         check_section(ref, markdown(earlier), heading)
         description = with_section(earlier, heading, text if _in_markdown(earlier) else wiki(text), mark="h2.")
         await self.mark(ref)
-        await self._call("PUT", f"/issue/{key}", json={"fields": {"description": description}})
+        await self._call(
+            "PUT", f"/issue/{key}", project=_project_of(key), json={"fields": {"description": description}}
+        )
         # What was read before holds the old description.
         self._open.clear()
 
@@ -942,7 +1010,9 @@ class JiraTracker:
             raise ValueError(f"{status!r} is not one of {', '.join(STATUSES)}")
         key = parse_ref(ref)
         site = self._site()
-        now = (await self._call("GET", f"/issue/{key}", params={"fields": "status"}))["fields"]["status"]
+        now = (await self._call("GET", f"/issue/{key}", project=_project_of(key), params={"fields": "status"}))[
+            "fields"
+        ]["status"]
         project = key.rsplit("-", 1)[0]
         await self._check_name(project, "statuses", site.statuses_of(project).get(status, ""))
         named = site.statuses_of(project).get(status, "").strip().lower()
@@ -950,7 +1020,9 @@ class JiraTracker:
         here = now.get("name", "").lower()
         if named and here == named:
             return False
-        moves = (await self._call("GET", f"/issue/{key}/transitions")).get("transitions") or []
+        moves = (await self._call("GET", f"/issue/{key}/transitions", project=_project_of(key))).get(
+            "transitions"
+        ) or []
 
         def to(move: dict) -> tuple[str, str]:
             target = move.get("to") or {}
@@ -986,7 +1058,9 @@ class JiraTracker:
                 fix_at="config:trackers",
             )
         await self.mark(ref)
-        await self._call("POST", f"/issue/{key}/transitions", json={"transition": {"id": chosen[0]["id"]}})
+        await self._call(
+            "POST", f"/issue/{key}/transitions", project=_project_of(key), json={"transition": {"id": chosen[0]["id"]}}
+        )
         # What was read as open may now be done.
         self._open.clear()
         return True
@@ -1008,10 +1082,14 @@ class JiraTracker:
         if not wanted:
             return False
         await self._check_name(project, PICKUP, wanted)
-        now = (await self._call("GET", f"/issue/{key}", params={"fields": "status"}))["fields"]["status"]
+        now = (await self._call("GET", f"/issue/{key}", project=_project_of(key), params={"fields": "status"}))[
+            "fields"
+        ]["status"]
         if str(now.get("name") or "").strip().lower() == wanted.lower():
             return False
-        moves = (await self._call("GET", f"/issue/{key}/transitions")).get("transitions") or []
+        moves = (await self._call("GET", f"/issue/{key}/transitions", project=_project_of(key))).get(
+            "transitions"
+        ) or []
         chosen = [m for m in moves if str((m.get("to") or {}).get("name") or "").strip().lower() == wanted.lower()]
         if not chosen:
             can = ", ".join(sorted((m.get("to") or {}).get("name", "?") for m in moves)) or "nowhere"
@@ -1022,7 +1100,9 @@ class JiraTracker:
                 fix_at="config:trackers",
             )
         await self.mark(ref)
-        await self._call("POST", f"/issue/{key}/transitions", json={"transition": {"id": chosen[0]["id"]}})
+        await self._call(
+            "POST", f"/issue/{key}/transitions", project=_project_of(key), json={"transition": {"id": chosen[0]["id"]}}
+        )
         # What was read before holds the old status.
         self._open.clear()
         self._assigned = None
@@ -1040,10 +1120,14 @@ class JiraTracker:
         project = key.rsplit("-", 1)[0]
         named = self._site().unplanned_status_of(project)
         await self._check_name(project, UNPLANNED, named)
-        now = (await self._call("GET", f"/issue/{key}", params={"fields": "status"}))["fields"]["status"]
+        now = (await self._call("GET", f"/issue/{key}", project=_project_of(key), params={"fields": "status"}))[
+            "fields"
+        ]["status"]
         if (now.get("statusCategory") or {}).get("key") == "done":
             return False
-        moves = (await self._call("GET", f"/issue/{key}/transitions")).get("transitions") or []
+        moves = (await self._call("GET", f"/issue/{key}/transitions", project=_project_of(key))).get(
+            "transitions"
+        ) or []
         order = {name: i for i, name in enumerate((named.lower(),) if named else WONT_DO)}
         chosen = sorted(
             (m for m in moves if str((m.get("to") or {}).get("name") or "").strip().lower() in order),
@@ -1063,7 +1147,9 @@ class JiraTracker:
                 fix_at="config:trackers",
             )
         await self.mark(ref)
-        await self._call("POST", f"/issue/{key}/transitions", json={"transition": {"id": chosen[0]["id"]}})
+        await self._call(
+            "POST", f"/issue/{key}/transitions", project=_project_of(key), json={"transition": {"id": chosen[0]["id"]}}
+        )
         self._open.clear()
         return True
 
@@ -1073,21 +1159,22 @@ class JiraTracker:
         key = parse_ref(ref)
         link = {"globalId": pr_url, "object": {"url": pr_url, "title": title or pr_url}}
         await self.mark(ref)
-        await self._call("POST", f"/issue/{key}/remotelink", json=link)
+        await self._call("POST", f"/issue/{key}/remotelink", project=_project_of(key), json=link)
 
     async def link_branch(self, ref: str, url: str, branch: str) -> None:
         """Adds the task's branch to the issue's links, named for the branch. Its address is the link's id, so
         adding it again changes the one link."""
         key = parse_ref(ref)
         await self.mark(ref)
-        await self._call(
-            "POST", f"/issue/{key}/remotelink", json={"globalId": url, "object": {"url": url, "title": branch}}
-        )
+        link = {"globalId": url, "object": {"url": url, "title": branch}}
+        await self._call("POST", f"/issue/{key}/remotelink", project=_project_of(key), json=link)
 
     async def assignee(self, ref: str) -> str:
         """The account id of the issue's assignee; "" when it has none."""
         key = parse_ref(ref)
-        fields = (await self._call("GET", f"/issue/{key}", params={"fields": "assignee"})).get("fields") or {}
+        fields = (
+            await self._call("GET", f"/issue/{key}", project=_project_of(key), params={"fields": "assignee"})
+        ).get("fields") or {}
         return str((fields.get("assignee") or {}).get("accountId") or "")
 
     async def assign(self, ref: str, person: str) -> bool:
@@ -1106,7 +1193,7 @@ class JiraTracker:
         if await self.assignee(ref):
             return False
         await self.mark(ref)
-        await self._call("PUT", f"/issue/{key}/assignee", json={"accountId": account})
+        await self._call("PUT", f"/issue/{key}/assignee", project=_project_of(key), json={"accountId": account})
         return True
 
     async def _assignable(self, key: str, **ask: str) -> list[dict[str, Any]]:
@@ -1114,7 +1201,10 @@ class JiraTracker:
         name or an email). Empty when Jira refuses the ask as malformed (400), as it does an unknown id."""
         try:
             found = await self._call(
-                "GET", "/user/assignable/search", params={"issueKey": key, **ask, "maxResults": PAGE}
+                "GET",
+                "/user/assignable/search",
+                project=_project_of(key),
+                params={"issueKey": key, **ask, "maxResults": PAGE},
             )
         except TrackerError as err:
             if err.status == 400:
@@ -1132,7 +1222,10 @@ class JiraTracker:
         """Every active person the project's issues can be assigned to, by account id, named as Jira shows them.
         A project can have hundreds, so they are kept for PEOPLE_SECONDS, for every copy of this adapter. A
         failed read is not kept."""
-        shared, key = self.connections, (self._site().site, self.email, project)
+        site = self._site()
+        # What is kept was read for whoever asked first: the person asking now must be allowed it too.
+        self._reach(project, site)
+        shared, key = self.connections, (site.site, self.email, project)
 
         def kept() -> list[dict[str, str]] | None:
             at, people = shared.people.get(key, (0.0, None))
@@ -1159,7 +1252,7 @@ class JiraTracker:
         ask = {"project": project, "query": email, "maxResults": 5}
         found = [
             p
-            for p in await self._call("GET", "/user/assignable/search", params=ask) or []
+            for p in await self._call("GET", "/user/assignable/search", project=project, params=ask) or []
             if p.get("accountId") and p.get("active", True)
         ]
         shown = [p for p in found if str(p.get("emailAddress") or "").lower() == email.lower()]
@@ -1173,7 +1266,7 @@ class JiraTracker:
 
         async def page(number: int) -> list[dict[str, Any]]:
             ask = {"project": project, "startAt": number * PAGE, "maxResults": PAGE}
-            return await self._call("GET", "/user/assignable/search", params=ask) or []
+            return await self._call("GET", "/user/assignable/search", project=project, params=ask) or []
 
         pages = [await page(0)]
         while len(pages[-1]) == PAGE:
@@ -1191,7 +1284,7 @@ class JiraTracker:
         """The project's open issues of a type that can hold others (an epic, or a type above it), by ref, newest
         first. A type's `hierarchyLevel` says it: above 0 holds children. A site that gives no levels has its
         Epic type taken as the one."""
-        types = (await self._call("GET", f"/project/{project}")).get("issueTypes") or []
+        types = (await self._call("GET", f"/project/{project}", project=project)).get("issueTypes") or []
         named = [t for t in types if not t.get("subtask") and str(t.get("name") or "").strip()]
         if any("hierarchyLevel" in t for t in named):
             holders = [t["name"] for t in named if int(t.get("hierarchyLevel") or 0) > 0]
@@ -1205,7 +1298,7 @@ class JiraTracker:
         token: str | None = None
         while True:
             ask = {"jql": jql, "fields": ["summary"], "maxResults": PAGE, **({"nextPageToken": token} if token else {})}
-            page = await self._call("POST", "/search/jql", json=ask)
+            page = await self._call("POST", "/search/jql", project=project, json=ask)
             for item in page.get("issues") or []:
                 summary = str((item.get("fields") or {}).get("summary") or "").strip()
                 found.append(
@@ -1220,7 +1313,8 @@ class JiraTracker:
 
         - `projects`: every project of the site the Jira account sees, by name, for the list of those the
           meta-harness works in.
-        - `project`: the listed projects, for a goal to name one; every project while none is listed.
+        - `project`: the listed projects the person the work is for may use (owners.may_use_project), for a goal
+          to name one. For Muxxy's own work, every listed one, and every project while none is listed.
         - `issue_type`, `statuses`, `pickup_status` and `unplanned_status`, with scope's `project`: that project's own issue types (but the sub-task
           ones, which need a parent) and the status names of its workflows. A workflow belongs to a project, so
           another project's statuses move none of its issues, and they are not offered. Empty with no project.
@@ -1238,7 +1332,8 @@ class JiraTracker:
             if not PROJECT.match(project):
                 return []
             # Each of the project's issue types, with the statuses of that type's workflow.
-            types = [t for t in await self._call("GET", f"/project/{project}/statuses") or [] if not t.get("subtask")]
+            listed = await self._call("GET", f"/project/{project}/statuses", project=project) or []
+            types = [t for t in listed if not t.get("subtask")]
             found = types if setting == "issue_type" else [status for t in types for status in t.get("statuses") or []]
             # Once each, whatever its capitals: two issue types' workflows share most of their statuses.
             names: dict[str, str] = {}
@@ -1247,14 +1342,18 @@ class JiraTracker:
             return [{"value": name, "label": name} for _, name in sorted(names.items())]
         if setting not in ("project", "projects"):
             return []
-        listed = set(self.site().projects) if setting == "project" else set()
+        listed = self._usable() if setting == "project" else None
+        if listed is not None and not listed:
+            return []
         found: list[dict[str, str]] = []
         start = 0
         while True:
             try:
-                page = await self._call("GET", "/project/search", params={"startAt": start, "maxResults": PAGE})
+                # The site's projects by name, which reads none of them.
+                ask = {"startAt": start, "maxResults": PAGE}
+                page = await self._call("GET", "/project/search", project=None, params=ask)
             except TrackerError:
-                if not listed:
+                if listed is None:
                     raise
                 # Jira gives the projects' names. Their keys are the configuration's, so a goal can still be made.
                 return [{"value": key, "label": key} for key in sorted(listed)]
@@ -1262,8 +1361,16 @@ class JiraTracker:
             found += [{"value": p["key"], "label": f"{p.get('name') or p['key']} ({p['key']})"} for p in values]
             start += len(values)
             if page.get("isLast", True) or not values:
-                found = [choice for choice in found if not listed or choice["value"] in listed]
+                found = [choice for choice in found if listed is None or choice["value"] in listed]
                 return sorted(found, key=lambda choice: choice["label"].lower())
+
+    def _usable(self) -> set[str] | None:
+        """The listed projects the person the work is for may use. None for Muxxy's own work while no project
+        is listed: then every project the account sees may be named."""
+        site = self.site()
+        person = owners.tracker_user(self.source.owner if self.source else None)
+        usable = {key for key in site.projects if owners.may_use_project(person, site.people_of(key))}
+        return None if not site.projects and owners.may_use_project(person, ()) else usable
 
     def issue_url_prefix(self) -> str | None:
         """The start of every issue's address, which its key follows; None until the site is set."""
@@ -1307,6 +1414,12 @@ def _check_names(where: str, spec: dict[str, Any]) -> list[str]:
         reasons.append(f"{where}{PICKUP} is the name of one of the project's statuses, or is left out")
     if UNPLANNED in spec and (not isinstance(spec[UNPLANNED], str) or not spec[UNPLANNED].strip()):
         reasons.append(f"{where}{UNPLANNED} is the name of one of the project's statuses, or is left out")
+    named = spec.get(PEOPLE, [])
+    if not isinstance(named, (str, list)) or any("@" not in one or one.startswith("@") for one in people(named)):
+        reasons.append(
+            f"{where}{PEOPLE} lists who may use the project, each by the email they sign in with, "
+            "such as ana@example.com, with commas between them"
+        )
     return reasons
 
 
@@ -1348,6 +1461,24 @@ def goal_defaults(jira: dict[str, Any] | None) -> dict[str, str]:
 def takes_assigned(settings: dict[str, Any]) -> bool:
     """Whether a goal with these settings takes the issues assigned to the meta-harness's Jira account."""
     return settings.get("assigned") == "yes"
+
+
+def unreachable(settings: dict[str, Any], person: str | None, site: dict[str, Any] | None = None) -> list[str]:
+    """Why work for this person (None: Muxxy's own) may not use the project a goal's settings name, by
+    owners.may_use_project; empty when it may, or when the settings name no project (check_goal says why).
+    site: Jira's own settings, the active configuration's when None."""
+    if site is None:
+        from meta_harness.trackers import registry
+
+        site = registry.settings(SCHEME) or {}
+    project = settings.get("project")
+    if not isinstance(project, str) or not PROJECT.match(project):
+        return []
+    listed = site.get("projects")
+    spec = listed.get(project) if isinstance(listed, dict) else None
+    if owners.may_use_project(person, people((spec or {}).get(PEOPLE))):
+        return []
+    return [not_yours(project)]
 
 
 def check_goal(settings: dict[str, Any], site: dict[str, Any] | None = None) -> list[str]:
@@ -1426,6 +1557,13 @@ SPEC = Supported(
                     help="The status an issue moves to when Muxxy closes it without doing its work, as when you "
                     "remove it from a goal.",
                 ),
+                Setting(
+                    PEOPLE,
+                    "People",
+                    empty="Nobody: only Muxxy's own work uses it",
+                    help="Who may use this project in Muxxy: the email each person signs in with, with commas "
+                    "between them. Muxxy reads and writes the project only for them.",
+                ),
             ],
         ),
         Setting(
@@ -1465,6 +1603,7 @@ SPEC = Supported(
         ),
     ],
     check_goal=check_goal,
+    unreachable=unreachable,
     goal_defaults=goal_defaults,
     takes_assigned=takes_assigned,
 )
