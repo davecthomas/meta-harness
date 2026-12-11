@@ -678,6 +678,29 @@ async def test_the_wait_before_a_restart_retry_grows_with_each_one(world):
     assert _standing(third["id"])["situation"] == "retry_waiting"
 
 
+async def test_with_the_retry_remedy_off_a_failed_task_goes_to_a_person_and_a_restart_is_still_retried(
+    world, monkeypatch
+):
+    """The task policy's `remedies.retry` at 0 turns off the task's own retries. Before, the Task Manager still
+    decided to retry, the remedy did nothing, and the task sat failed with nobody asked."""
+    from meta_harness.supervisor import loop
+
+    monkeypatch.setattr(loop.routing, "task_policy", lambda: {"remedies": {"retry": 0}})
+    supervisor, tasks, _, _, _ = world
+    now = datetime.now(UTC)
+    since = (now - timedelta(minutes=10)).isoformat()
+    outage = tasks.add("failed", status_reason="TaskFailed: every candidate failed (3 runs)", status_changed_at=since)
+    restart = "TaskFailed: run 1 on harness:a/b:c ended for good: run_harness failed (WorkerShutdown): WorkerShutdown: Worker is shutting down"
+    restarted = tasks.add("failed", status_reason=restart, status_changed_at=since)
+
+    result = await supervisor.pass_once(now)
+
+    asked = _standing(outage["id"])
+    assert (asked["owner"], asked["situation"], asked["moves"]) == ("operator", "failed_retry_off", ["retry", "cancel"])
+    assert outage["status"] == "failed" and outage.get("drives", 0) == 0
+    assert result.driven == [restarted["id"]] and tasks.uncounted == [restarted["id"]], "a deploy's restart asks nobody"
+
+
 def test_the_moves_and_the_account_are_saved_with_a_tasks_standing_and_served():
     from meta_harness.supervisor import standing
     from meta_harness.supervisor.rules import Facts, decide
