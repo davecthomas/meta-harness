@@ -486,10 +486,13 @@ def test_a_goal_with_several_repos_holds_a_jira_issue_until_it_names_its_repo(wo
     assert card["held_reason"].startswith(f"it names none of the goal's repos ({REPO}, {other})")
     assert "add a line `Repo: <owner/name>`" in card["held_reason"]
 
-    jira.issues[ref].repo = other
+    # As the adapter reads it: the line names the repo, and so the issue is in it (jira.repo_for).
+    jira.issues[ref].body, jira.issues[ref].repo = f"Repo: {other}\n", other
     client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
     [task] = [t for t in tasks.tasks.values() if t["goal_id"] == goal["id"]]
     assert (task["external_ref"], task["repo"]) == (ref, other)
+    link = client.get(f"/v1/goals/{goal['id']}/issues", headers=OPERATOR).json()["issues"][0]
+    assert (link["repo"], link["held_reason"]) == (other, None), "its link leaves the stand-in for the repo it names"
 
 
 def test_an_issue_a_canceled_goal_still_holds_is_taken_by_a_new_goal_with_its_label(world):

@@ -96,6 +96,7 @@ from typing import Any
 from meta_harness import db, errors, goal_repos, outside
 from meta_harness.config import store as config_store
 from meta_harness.events.client import stable_event_id
+from meta_harness.trackers import jira
 from meta_harness.trackers.base import TODO, TrackerError
 from meta_harness.health import store as health_store
 from meta_harness.planner import (
@@ -458,7 +459,9 @@ async def _take_in_added(
     """Take in the issues an operator added to the goal by ref, or its label watch did, which its label did not
     list. One in a repo the goal no longer names makes no task there. One whose tracker cannot tell its repo
     works in the repo the planner picked for it (label_watch.py), which its link holds with the reason: the
-    watch placed it, and holding it again for its repo would ask the goal's owner what Muxxy already decided."""
+    watch placed it, and holding it again for its repo would ask the goal's owner what Muxxy already decided.
+    One that has closed is left to `_record_closed`, which records the close, so a reopen later finds it closed
+    (store.reopen_link)."""
     names = {name.lower() for name in goal["repos"]}
     for link in await asyncio.to_thread(_links, goal["id"]):
         # A refused issue is read again each sweep: it may have been given its acceptance checks since.
@@ -473,8 +476,8 @@ async def _take_in_added(
             continue
         if not issue.repo and link.get("repo_reason"):
             issue = replace(issue, repo=link["repo"])
-        seen.add(issue.ref)
         if issue.state == "open":
+            seen.add(issue.ref)
             await _take_in(goal, issue, tracker, tasks, events, result, sizer)
 
 
@@ -547,6 +550,16 @@ async def _take_in_one(
         # Split by an operator: it stays held, saying what it was split into, and is neither sized nor split again.
         result.held.append(issue.ref)
         return
+    # An issue held for its repo keeps the goal's first repo on its link as a stand-in. The repo the tracker gives
+    # it now may be a default too: Jira gives every issue of a goal with one repo that repo (jira.repo_for), and a
+    # pick the label watch never used is no repo the issue named. Only its own text lifts the hold here, and its
+    # link moves to the repo it names (store.place_link). Muxxy never guesses where work runs.
+    if issue.repo and (existing or {}).get("held_kind") == store.NO_REPO:
+        named = jira.repo_named(goal["repos"], issue.body, issue.labels)
+        if not named or not await asyncio.to_thread(_place, issue.ref, goal["id"], named):
+            result.held.append(issue.ref)
+            return
+        existing, issue = await asyncio.to_thread(_link, issue.ref), replace(issue, repo=named)
     # A goal with several repos needs each issue to say which one its work is done in, where the tracker does
     # not say by itself (a Jira project is not a repo's).
     if not issue.repo:
@@ -568,7 +581,7 @@ async def _take_in_one(
                 labels,
             )
         if reason != (existing or {}).get("held_reason"):
-            await asyncio.to_thread(_hold, issue.ref, reason, "no_repo")
+            await asyncio.to_thread(_hold, issue.ref, reason, store.NO_REPO)
         result.held.append(issue.ref)
         return
     # An outsider's issue waits for an operator to read it: anyone may open an issue, and its text becomes an
@@ -1319,6 +1332,12 @@ def _strongest(ref: str) -> bool:
 def _link(ref: str) -> dict | None:
     with db.session(autocommit=True) as conn:
         return store.link(conn, ref)
+
+
+def _place(ref: str, goal_id: str, repo: str) -> bool:
+    """Give an issue held for its repo the repo its text names, and lift the hold (store.place_link)."""
+    with db.session(autocommit=True) as conn:
+        return store.place_link(conn, goal_id, ref, repo, None)
 
 
 def _links(goal_id: str) -> list[dict]:
