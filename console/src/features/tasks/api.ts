@@ -237,10 +237,11 @@ export const tasksApi = {
   // Where the task's money went: its runs, with their turns, tokens and cost.
   taskSpend: (id: string) => read<TaskSpend>(`/v1/tasks/${id}/spend`, { on: ["task", "spend"], task: id }),
   clearTask: (id: string) => send<Task>(`/v1/tasks/${id}/clear`, { method: "POST" }, { row: { kind: "task", id }, changes: [{ kinds: ["needs"] }] }),
-  // Sends an ended task back to the queue, with a spend limit for the retry's runs.
+  // Sends an ended task back to the queue. max_usd: the spend limit for the retry's runs. Left out, the task keeps
+  // its own, which the server holds: a page that has not read the task sends none rather than guess it.
   // stronger: its next runs on the complex tier, a stronger model.
-  retryTask: (id: string, max_usd: number, stronger = false) =>
-    send<Task>(`/v1/tasks/${id}/retry`, { method: "POST", body: JSON.stringify(stronger ? { max_usd, complexity: "high" } : { max_usd }) }, { row: { kind: "task", id }, changes: [{ kinds: ["needs"] }] }),
+  retryTask: (id: string, max_usd?: number, stronger = false) =>
+    send<Task>(`/v1/tasks/${id}/retry`, { method: "POST", body: JSON.stringify({ ...(max_usd === undefined ? {} : { max_usd }), ...(stronger ? { complexity: "high" } : {}) }) }, { row: { kind: "task", id }, changes: [{ kinds: ["needs"] }] }),
   // Starts a task with a pull request over: the pull request is closed and the task runs fresh from the base.
   restartTask: (id: string, max_usd: number) =>
     send<Task>(`/v1/tasks/${id}/restart`, { method: "POST", body: JSON.stringify({ max_usd }) }, { row: { kind: "task", id }, changes: [{ kinds: ["needs"] }] }),
