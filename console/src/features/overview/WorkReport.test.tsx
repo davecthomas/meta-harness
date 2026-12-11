@@ -252,7 +252,6 @@ test("an answer that suggests no step has no button", async () => {
 });
 
 test("a report the goals have moved past is not shown as how things stand, and it reads again when the work changes", async () => {
-  const { workChanged } = await import("../goals/goalSync");
   let stale = true;
   const report = { headline: "Review button goal plan is ready for your approval.", moving: [], not_moving: [], needs_you: [], spend: "", finished: "", written_at: "2026-11-26T12:00:00Z" };
   vi.stubGlobal("fetch", (url: string) => {
@@ -263,7 +262,8 @@ test("a report the goals have moved past is not shown as how things stand, and i
   expect((await screen.findByTestId("work-report-stale")).textContent).toBe("The goals have changed since Muxxy wrote this report. Muxxy is writing a new one.");
   expect(screen.queryByText("Review button goal plan is ready for your approval.")).toBeNull();
   stale = false;
-  workChanged();
+  // A task changed: the stream tells the store, which reads the report again.
+  await act(() => changed({ kinds: ["task"], task: "t-1" }));
   expect(await screen.findByText("Two tasks are running.")).toBeTruthy();
   expect(screen.queryByTestId("work-report-stale")).toBeNull();
 });

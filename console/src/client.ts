@@ -230,12 +230,6 @@ export function transmit<T>(described: Send<T>): Promise<T> {
   return call<unknown>(described.path, described.init).then((answer) => (described.shape ? described.shape(answer) : (answer as T)));
 }
 
-// A call site not yet moved onto the store runs its read here, and gets the promise it had before. The files
-// that call this are listed in data.test.tsx, and the list only shrinks.
-export function notMoved<T>(described: Read<T>): Promise<T> {
-  return run(described);
-}
-
 export function query(params: Record<string, string | number | undefined | null>): string {
   const pairs = Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== "");
   return pairs.length ? "?" + new URLSearchParams(pairs.map(([k, v]) => [k, String(v)])).toString() : "";

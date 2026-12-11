@@ -4,7 +4,7 @@ import { KINDS, read, retries, type Read, type Rows } from "./client";
 import { Refreshing, REFRESHING_AFTER_MS } from "./components/Refreshing";
 import { MantineProvider } from "@mantine/core";
 import { theme } from "./theme";
-import { changed, DOWN_MS, forget, fresh, LATE_AFTER_MS, put, putRow, READ_AGAIN_MS, readNow, rowsAre, streamIs, useData, useDataEach, useLate, useReread } from "./data";
+import { changed, DOWN_MS, forget, fresh, LATE_AFTER_MS, put, putRow, READ_AGAIN_MS, readNow, rowsAre, streamIs, useData, useDataEach, useLate } from "./data";
 
 // What the service answers at each path, and every path asked for, in order.
 const answers = new Map<string, () => unknown>();
@@ -500,29 +500,6 @@ test("a stream that opens reads everything shown once, and while it is down ever
   expect(asked).toHaveLength(12);
 });
 
-test("useReread runs a page's own read on a pace while it is going, and leaves a tab out of view alone", async () => {
-  vi.useFakeTimers();
-  const reread = vi.fn();
-  function Keeps({ going, always = false }: { going: boolean; always?: boolean }) {
-    useReread(reread, 1000, going, always);
-    return null;
-  }
-  const page = render(<Keeps going />);
-  await act(() => vi.advanceTimersByTimeAsync(2500));
-  expect(reread).toHaveBeenCalledTimes(2);
-  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
-  await act(() => vi.advanceTimersByTimeAsync(2000));
-  expect(reread).toHaveBeenCalledTimes(2);
-  page.rerender(<Keeps going always />);
-  await act(() => vi.advanceTimersByTimeAsync(1000));
-  expect(reread).toHaveBeenCalledTimes(3);
-  hidden.mockRestore();
-  page.rerender(<Keeps going={false} />);
-  await act(() => vi.advanceTimersByTimeAsync(3000));
-  expect(reread).toHaveBeenCalledTimes(3);
-  page.unmount();
-});
-
 // A timer that only draws a clock is no read: clock.ts is the hook for one, and these two keep a clock of
 // their own. Every read is in data.ts.
 const CLOCKS = new Set(["clock.ts", "features/goals/RunningTimer.tsx", "features/goals/planClock.ts"]);
@@ -536,7 +513,7 @@ test("only data.ts reads on a timer", () => {
       .map(([path]) => path.replace("/src/", ""))
       .filter((path) => path !== "data.ts" && !CLOCKS.has(path)),
   );
-  expect([...found], "read it with useData, or reread it with useReread (data.ts)").toEqual([]);
+  expect([...found], "read it with useData (data.ts), and give the read a pace (client.ts `every`) if no event says it changed").toEqual([]);
 });
 
 // Vitest can let real time move a fake clock. A page's timer then runs when the machine gets to it, and a read the
@@ -562,28 +539,19 @@ test("only TaskList draws a table of tasks", () => {
 const files = Object.fromEntries(Object.entries(sources).filter(([path]) => !/\.test\./.test(path)).map(([path, text]) => [path.replace("/src/", ""), text]));
 const having = (pattern: RegExp, skip: string[] = []) => Object.keys(files).filter((path) => !skip.includes(path) && pattern.test(files[path])).sort();
 
-// The files that still run a read themselves, outside the store. The list only shrinks: a part that moves shows
-// its read with `useData(api.member())` and leaves it.
-const NOT_MOVED: string[] = [];
-
-test("no new file runs a read outside the store", () => {
-  const found = having(/\bnotMoved\(/, ["client.ts"]);
-  expect(found.filter((path) => !NOT_MOVED.includes(path)), "show the read with useData(api.member()) (data.ts)").toEqual([]);
-  expect(NOT_MOVED.filter((path) => !found.includes(path)), "moved to the store: take it off NOT_MOVED").toEqual([]);
+test("a read is described where its path is", () => {
+  const describes = having(/import \{[^}]*\bread\b[^}]*\} from "[./]+client"/);
+  expect(describes.filter((path) => path !== "api.ts" && !/^features\/[a-z]+\/api\.ts$/.test(path) && path !== "features/overview/needsYou.ts"), "describe the read in the feature's api.ts").toEqual([]);
 });
 
-// The files that still run a send themselves, with a busy flag of their own. The list only shrinks: a control
-// that moves runs its send through useAction (action.ts), or is ActionButton, ConfirmButton or InlineField.
-const SENDS_NOT_MOVED: string[] = [];
-
-test("no new file runs a send outside useAction", () => {
-  const found = having(/\bnotMovedSend\(/, ["action.ts"]);
-  expect(found.filter((path) => !SENDS_NOT_MOVED.includes(path)), "run the send through useAction (action.ts), or use ActionButton").toEqual([]);
-  expect(SENDS_NOT_MOVED.filter((path) => !found.includes(path)), "moved to useAction: take it off SENDS_NOT_MOVED").toEqual([]);
+// The store runs every described read, so every part showing a path shares one copy and hears every change.
+test("no file runs a read outside the store", () => {
+  expect(having(/import \{[^}]*\brun\b[^}]*\} from "[./]+client"/), "show the read with useData(api.member()) (data.ts)").toEqual(["data.ts"]);
 });
 
-test("only useAction runs a described send", () => {
-  expect(having(/\btransmit\(/, ["client.ts", "action.ts"]), "run the send through useAction (action.ts)").toEqual([]);
+// useAction runs every described send, so the control is busy until the page shows the result.
+test("no file runs a send outside useAction", () => {
+  expect(having(/\btransmit\(/, ["client.ts", "action.ts"]), "run the send through useAction (action.ts), or use ActionButton").toEqual([]);
 });
 
 test("a control that runs a send shows that it is busy", () => {
@@ -591,29 +559,16 @@ test("a control that runs a send shows that it is busy", () => {
   expect(silent, "show the action's busy on the control, from the press until the page shows the result").toEqual([]);
 });
 
-// The files that still send or hear a signal from before the store: "this goal changed", "the work changed",
-// "the plan changed", "read the needs again". The store hears every change itself, so the list only shrinks.
-const OLD_SIGNALS: string[] = [];
-
-test("no new file sends or hears a signal from before the store", () => {
-  const found = having(/\b(useWorkChanged|useGoalChanged|goalChanged|workChanged|reloadNeeds)\(|PLAN_CHANGED/, ["features/goals/goalSync.ts", "features/overview/needsYou.ts"]);
-  expect(found.filter((path) => !OLD_SIGNALS.includes(path)), "say what changed with changed({ kinds, goal, task }) (data.ts)").toEqual([]);
-  expect(OLD_SIGNALS.filter((path) => !found.includes(path)), "moved to the store: take it off OLD_SIGNALS").toEqual([]);
+// The store hears every change from the stream (changes.ts), and a send says what it changes in its description.
+// No page tells another that something changed with an event on window, such as "mh:goal-changed".
+test("no file sends or hears a window event that says something changed", () => {
+  expect(having(/["'`]mh:[a-z-]*changed["'`]/), "say what a send changes in its description (client.ts `send`), or with changed({ kinds, goal, task }) (data.ts)").toEqual([]);
 });
 
-// The files that read again on a pace of their own, with a copy of their own. The list only shrinks.
-const OWN_PACE: string[] = [];
-
-test("no new file reads again on a pace of its own", () => {
-  const found = having(/\buseReread\(/, ["data.ts"]);
-  expect(found.filter((path) => !OWN_PACE.includes(path)), "describe the read, with its pace and why (client.ts)").toEqual([]);
-  expect(OWN_PACE.filter((path) => !found.includes(path)), "moved to the store: take it off OWN_PACE").toEqual([]);
-});
-
-test("a read is described where its path is, and only the store runs one", () => {
-  const describes = having(/import \{[^}]*\bread\b[^}]*\} from "[./]+client"/);
-  expect(describes.filter((path) => path !== "api.ts" && !/^features\/[a-z]+\/api\.ts$/.test(path) && path !== "features/overview/needsYou.ts"), "describe the read in the feature's api.ts").toEqual([]);
-  expect(having(/import \{[^}]*\brun\b[^}]*\} from "[./]+client"/), "only data.ts runs a described read").toEqual(["data.ts"]);
+// The store reads again what pages show when the tab comes back into view, and on each read's pace (the timer
+// test above). A page that does either itself keeps a copy the store does not.
+test("only the store reads again when the tab comes back into view", () => {
+  expect(having(/\bvisibilitychange\b/, ["data.ts"]), "give the read a pace, with why (client.ts `every`), and show it with useData (data.ts)").toEqual([]);
 });
 
 // The reads an API module still runs with call(): only taskEvents, which reads page after page until it has every

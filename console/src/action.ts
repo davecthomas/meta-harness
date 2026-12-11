@@ -44,8 +44,8 @@ export class NotSent extends Error {
 export const NOTHING_CHANGED = "Nothing changed.";
 export const CHECK_FIRST = "No answer came back, so Muxxy may have made the change anyway. The page now shows where things stand: check it before you try again.";
 
-// The failures after which the page read again all the send would change. A send not yet described is not read
-// again, and its failure says what it said before.
+// The failures after which the page read again all the send would change. A call the handler makes itself, with
+// no description, reads nothing again, and its failure says to reload the page.
 const readAgain = new WeakSet<object>();
 
 function failure(err: unknown): Failure {
@@ -56,15 +56,15 @@ function failure(err: unknown): Failure {
 }
 
 // Runs a send and shows its answer. With no answer, the store reads again all the send would change, so a part
-// that shows a store's read shows which happened. `shown` says whether the page shows only the store's reads.
-async function carry<T>(described: Send<T>, shown: boolean): Promise<T> {
+// that shows a store's read shows which happened.
+async function carry<T>(described: Send<T>): Promise<T> {
   let answer: T;
   try {
     answer = await transmit(described);
   } catch (err) {
     if (!refused(err)) {
       await unanswered(described.about);
-      if (shown && err && typeof err === "object") readAgain.add(err);
+      if (err && typeof err === "object") readAgain.add(err);
     }
     throw err;
   }
@@ -72,15 +72,7 @@ async function carry<T>(described: Send<T>, shown: boolean): Promise<T> {
   return answer;
 }
 
-const run: Run = (described) => carry(described, true);
-
-// A call site not yet moved onto useAction runs its send here. The page shows the answer as it would for a moved
-// one, and the call site keeps its own busy flag and its own words for a failure. Its page keeps a copy of its
-// own that the store does not read again, so its failure never says the page shows where things stand. The
-// files that call this are listed in data.test.tsx, and the list only shrinks.
-export function notMovedSend<T>(described: Send<T>): Promise<T> {
-  return carry(described, false);
-}
+const run: Run = carry;
 
 export function useAction(): Action {
   const [busy, setBusy] = useState(false);

@@ -3306,16 +3306,16 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
   5 seconds down the frame says live updates are down (`components/Late.tsx`). A stream that fails is closed and
   opened again at once with a new ticket, since its ticket lasts minutes and the edge ends a stream after an
   hour; one that keeps failing waits longer each time. A stream that opens reads everything shown once. A list
-  on its first read, and the lists holding a row whose own read failed, are read again whole. The pages that read through `notMoved` have all moved,
-  and `data.test.tsx` fails a page that calls it. The stream still sends the old signals
-  (`goals/goalSync.ts`) for the work's kinds, and `data.test.tsx` fails a page that hears or sends one. A send is described the same way, with `send(path, init, about)`: whether its answer is a
+  on its first read, and the lists holding a row whose own read failed, are read again whole. Only the store runs a
+  described read, and only the store reads again when the tab comes back into view. `data.test.tsx` fails any
+  other file that does either, and any file that tells other pages of a change with an event on `window`. A send
+  is described the same way, with `send(path, init, about)`: whether its answer is a
   task's or a goal's row, which row it deleted, and what else it changes. Only `useAction` (`action.ts`) runs
   one, and `ActionButton`, `ConfirmButton`, `ActionMenu` and `InlineField` are built on it. The control is busy
   from the press until the answer is shown and the reads the send named have landed; the answer's row goes into
   every list at once, with no read. A refusal shows beside the control with the service's reason and that
   nothing changed. A send that got no answer reads again all it would change, then says to check the page
-  before trying again. Pages not yet moved run their sends through `notMovedSend`, which shows the answer the
-  same way, and `data.test.tsx` lists them. Each event type declares in code what it changes of what a page shows, as kinds (`events/types.py` `CHANGES`,
+  before trying again. `data.test.tsx` fails a file that runs a described send any other way. Each event type declares in code what it changes of what a page shows, as kinds (`events/types.py` `CHANGES`,
   the kinds in `CHANGED`): a task, an issue, a goal, the plan, the needs, spend, a report, a repo, an account, the
   configuration, an outside system, the users, System health, or nothing. A type names a kind when a route a page
   reads answers differently once the event is recorded. `GET /v1/events/tail?shown=true` sends only the events

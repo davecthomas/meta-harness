@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import { api, type Goal, type Task } from "../../api";
 import { call, listed, read } from "../../client";
 import { forget, put, readNow, shown, useData } from "../../data";
@@ -139,12 +139,6 @@ const NEEDS = read<NeedsServed>(
 const needTasks = () => api.tasks({ hasIt: "operator" }, 0, MOST);
 const needGoals = () => api.openGoals();
 
-// Reads the list again now, for every page showing it. Called after anything the operator does that can
-// change what needs them, so each place that shows it changes at once and together.
-export function reloadNeeds(): Promise<void> {
-  return Promise.all([readNow(NEEDS), readNow(needTasks()), readNow(needGoals())]).then(() => undefined);
-}
-
 // Marks informing items read, so they leave the Inbox: at once here, and for good once the planner keeps it.
 // A failed write leaves them listed, to be read again.
 // The informing items read in this tab: left out of every read until the planner stops serving them, so a read
@@ -169,7 +163,7 @@ export async function readInforms(keys: string[]): Promise<void> {
     for (const key of keys) readHere.delete(key);
   }
   // A read begun before the write would list them again: the store answers with one that began after it.
-  await reloadNeeds();
+  await readNow(NEEDS);
 }
 
 // Forgets the list: for tests, so one test's list is not the next one's.
@@ -178,15 +172,13 @@ export function forgetNeeds(): void {
   readHere.clear();
 }
 
-// The list as it is now: the one shared copy, read again every NEEDS_YOU_POLL_MS, in view or not, since a new
-// item notifies the person, and whenever `refresh` changes. A read that fails keeps the list it had and says why.
-export function useNeedsYou(refresh = 0): { items: NeedsYouItem[] | null; waiting: NeedsYouItem[]; informs: InformItem[]; error: string | null; reload: () => void } {
+// The list as it is now: the one shared copy. The store reads it again when a change to the needs is told, and
+// every NEEDS_YOU_POLL_MS, in view or not, since a new item notifies the person. A read that fails keeps the
+// list it had and says why. reload reads it again now, for a Try again button.
+export function useNeedsYou(): { items: NeedsYouItem[] | null; waiting: NeedsYouItem[]; informs: InformItem[]; error: string | null; reload: () => void } {
   const now = useData(NEEDS);
   const tasks = useData(needTasks());
   const goals = useData(needGoals());
-  useEffect(() => {
-    if (refresh) void reloadNeeds();
-  }, [refresh]);
   // The rows wait for the tasks and goals they draw from, read or failed, so no row is drawn twice.
   const ready = !tasks.loading && !goals.loading;
   const held = useMemo<Held | null>(() => {
@@ -194,7 +186,7 @@ export function useNeedsYou(refresh = 0): { items: NeedsYouItem[] | null; waitin
     const of = (needs: ServerNeed[]) => needsYouItems(needs, tasks.data?.items ?? [], goals.data?.items ?? []);
     return { items: of(now.data.needs), waiting: of(now.data.waiting ?? []), informs: unread(now.data.informs ?? []) };
   }, [now.data, ready, tasks.data, goals.data]);
-  return { items: held?.items ?? null, waiting: held?.waiting ?? [], informs: held?.informs ?? [], error: now.error, reload: () => void reloadNeeds() };
+  return { items: held?.items ?? null, waiting: held?.waiting ?? [], informs: held?.informs ?? [], error: now.error, reload: () => void readNow(NEEDS) };
 }
 
 // The outside system that holds what a need is about, for a page that got the need another way (a goal's own
