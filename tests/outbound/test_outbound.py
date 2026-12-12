@@ -325,6 +325,60 @@ def test_an_operators_text_with_a_sentence_left_is_shown_without_the_ones_that_b
     assert made == "The export saves the file." and sent == []
 
 
+def _passed_as(monkeypatch, *outcomes: writing.Outcome) -> None:
+    """The writing pass, faked to answer each text with the next outcome."""
+    answers = iter(outcomes)
+
+    async def check_all(texts, transport=None, **how):
+        return [next(answers)]
+
+    monkeypatch.setattr(writing, "check_all", check_all)
+
+
+def _deslop_note(made: outbound.Checked) -> str:
+    [note] = [o.note for o in made.report if o.stage == "deslop"]
+    return note
+
+
+def test_the_deslop_note_names_the_cut_beside_the_rewrite_or_why_it_failed(monkeypatch):
+    failed = "the HTTP Gateway answered 503"
+    _passed_as(
+        monkeypatch,
+        writing.Outcome(text="Kept.", before="x", rewritten=True, kept=True, left_out=1),
+        writing.Outcome(text="Kept.", before="x", rewritten=True, reason=failed, left_out=2),
+        writing.Outcome(text="Kept.", before="x", left_out=1),
+        writing.Outcome(text="Kept.", before="x", rewritten=True, kept=True),
+    )
+    console = {"source": outbound.GENERATED, "destination": outbound.OWN, "reader": outbound.OPERATOR}
+
+    notes = [_deslop_note(_prepare("x", **console)) for _ in range(4)]
+
+    assert notes == [
+        "rewritten by the writing pass; 1 sentence left out",
+        f"{failed}; 2 sentences left out",
+        "1 sentence left out",
+        "rewritten by the writing pass",
+    ]
+
+
+def test_a_title_the_cut_shortens_is_shown_cut_and_one_it_empties_stays_as_the_model_wrote_it(monkeypatch):
+    _passed_as(
+        monkeypatch,
+        writing.Outcome(text="Export the file.", before="x", left_out=1),
+        writing.Outcome(text="", before="x", left_out=1, emptied=True),
+    )
+    title = {"source": outbound.GENERATED, "destination": outbound.OWN, "reader": outbound.OPERATOR}
+    title["kind"] = outbound.TITLE
+
+    shortened = _prepare("Export the file. It ships soon.", **title)
+    assert shortened == "Export the file" and _deslop_note(shortened) == "1 sentence left out"
+
+    emptied = _prepare("It ships soon.", **title)
+    [outcome] = outbound.writing_outcomes([emptied])
+    assert emptied == "It ships soon." and outcome.left_out == 0 and not outcome.kept
+    assert outcome.reason == "the writing pass left nothing of the title, so the title is as the model wrote it"
+
+
 def test_a_cut_text_keeps_each_line_muxxy_reads_back_from_the_part_cut(no_pass):
     lines = "Paths: src/meta_harness/planner/store.py\n\nDepends on: PROJ-12\n\nRepo: acme/exports"
     made = _prepare("word " * 7000 + "\n\n" + lines, destination=outbound.JIRA, kind=outbound.BODY)
