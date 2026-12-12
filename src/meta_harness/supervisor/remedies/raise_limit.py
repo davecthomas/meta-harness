@@ -48,8 +48,9 @@ def over_ceiling(task: dict) -> bool:
 
 
 def for_task(task: dict) -> bool:
-    """Whether the task is held for its own spend limit, not its goal's budget."""
-    return asked(task) is not None
+    """Whether the task is held for its own spend limit, not its goal's budget: the supervisor's `own_limit`, read
+    by budget_request's one rule for which budget a hold names."""
+    return budget_request.held_for(task.get("status_reason")) == "task"
 
 
 def raise_to(task: dict, goal: dict | None) -> Decimal | None:

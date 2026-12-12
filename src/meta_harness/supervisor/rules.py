@@ -335,7 +335,8 @@ class Facts:
     # For a task held at its own spend limit: its next run needs more than one task may spend, so no raise
     # can lift the hold.
     over_ceiling: bool = False
-    # Whether a task held for budget is held for its own spend limit, not its goal's budget.
+    # Whether a task held for budget is held for its own spend limit, not its goal's budget: the one budget its
+    # decision names (budget_request.held_for).
     own_limit: bool = False
     # For a queued, running or taken-over task that holds its pull request (scheduler/admission.py
     # has_open_pull_request): the pull request merged or closed outside Muxxy while the task held it, long enough ago
@@ -955,13 +956,24 @@ def _running(facts: Facts) -> Decision:
             "raise the most one task may spend, in the task policy.",
             kind="budget_hold_ceiling",
         )
-    if facts.waiting_on == "budget":
+    if facts.waiting_on == "budget" and facts.own_limit:
+        # Only the one budget that lifts the hold is named (budget_request.held_for).
         return Decision(
             "operator",
             "budget_hold",
-            "the task is paused: it reached its spend limit, or its goal reached its budget",
-            ask="Raise its spend limit or its goal's budget to carry on, or end the task.",
+            "the task is paused at its spend limit",
+            ask="Raise its spend limit to carry on, or end the task.",
             kind="budget_hold",
+        )
+    if facts.waiting_on == "budget":
+        # A parallel hold is a goal's hold too: there a raise of the task's limit makes each run's share bigger and
+        # asks more of the goal.
+        return Decision(
+            "operator",
+            "budget_hold",
+            "the task is paused: its goal has too little budget left for the next run",
+            ask="Raise the goal's budget to carry on, or end the task.",
+            kind="budget_hold_goal",
         )
     if facts.waiting_on == "review":
         return Decision(
@@ -1549,6 +1561,7 @@ RULES: dict[str, Rule] = {
     "budget_hold_ended": Rule(("budget_hold_ended",), _SUP),
     "budget_hold_ceiling": Rule(("budget_hold_ceiling",), _OP),
     "budget_hold": Rule(("budget_hold",), _OP),
+    "budget_hold_goal": Rule(("budget_hold",), _OP),
     "review_hold": Rule(("review_hold",), _OP),
     "operator_review": Rule(("operator_review",), _OP),
     "workflow_change": Rule(("workflow_change",), _OP),

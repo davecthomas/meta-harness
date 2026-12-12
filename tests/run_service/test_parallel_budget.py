@@ -107,8 +107,29 @@ async def test_a_goal_with_room_for_none_holds_the_task_until_it_has_room(env): 
 
     assert result.outcome == "clean"
     held, resumed = world.holds
-    assert held.waiting and "goal g-1 has spent $2.00 of its $10.00 budget" in held.reason
+    assert held.waiting and "goal g-1 has $8.00 left of its $10.00 budget" in held.reason
     assert not resumed.waiting
+
+
+async def test_a_parallel_hold_among_three_running_tasks_states_the_goals_amount_once(env):  # noqa: F811
+    # $3 left once $5 is held for the goal's other two tasks' runs: what the goal has, never each task's share.
+    short = GoalBudget("10", "2", 3, block_at="10", granted_usd="5", fit=0, run_usd="5.0000", left_usd="3")
+    world = ParallelWorld(Script(verdicts=[CLEAN]), goal_id="g-1", budgets=[short, _fits(1)])
+    worker, handle = await _start(env, world, "par-three")
+    try:
+        await _answer(handle, world, "raise")
+        await handle.result()
+    finally:
+        await worker.__aexit__(None, None, None)
+
+    held = world.holds[0]
+    assert held.reason == (
+        "a parallel run needs about $5.00, and goal g-1 has $3.00 left of its $10.00 budget, after $5.00 held for "
+        "its other tasks' runs. Raise the goal's budget, or end the task. " + budget_request.SHARES_GROW
+    )
+    assert "each of its 3 running tasks" not in held.reason
+    asked = budget_request.parse(held.reason)
+    assert (asked["for"], asked["goal_left_usd"]) == ("goal", "3.00") and "share_usd" not in asked
 
 
 async def test_an_operator_can_end_a_task_held_for_its_parallel_runs(env):  # noqa: F811

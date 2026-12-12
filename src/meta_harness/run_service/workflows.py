@@ -733,9 +733,8 @@ class RunTask:
                         "%s: goal %s has room for %d of %d parallel runs", self._where(), self._goal_id, fit, runs
                     )
                 return picked[:fit], share, limit
-            why = budget_request.goal_why(
-                self._goal_id, goal.spent_usd, goal.max_usd, goal.left_usd, goal.running, goal.granted_usd
-            )
+            # What the whole goal has left, said once: it is no share of each of its running tasks.
+            why = budget_request.goal_left_why(self._goal_id, goal.max_usd, goal.left_usd, goal.granted_usd)
             reason = budget_request.hold_reason("a parallel run", max(share, MIN_RUN_USD), why, parallel=True)
             if not held:
                 held = True

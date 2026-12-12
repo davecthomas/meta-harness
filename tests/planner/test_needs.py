@@ -90,6 +90,17 @@ def test_each_need_says_what_it_asks_and_a_task_of_no_goal_is_listed_too():
     assert set(actions.ASKS) >= {*actions.ACTIONS, *actions.STATE_ACTIONS} - {"open_task"} | {"open_task"}
 
 
+def test_a_budget_hold_need_names_only_the_one_budget_that_lifts_it():
+    held = {"id": "t-1", "title": "Export", "status": "running", "waiting_on": "budget", "external_ref": "mh:i-1"}
+    [task_hold] = actions.for_task({**held, "budget_request": {"for": "task", "add_usd": "2.5"}})
+    [goal_hold] = actions.for_task({**held, "budget_request": {"for": "goal", "goal_id": "g-1"}})
+    assert (task_hold["asks"], task_hold["what"]) == ("Grant $2.50 more", "Export reached its spend limit.")
+    assert (goal_hold["asks"], goal_hold["what"]) == (
+        "Raise the goal's budget",
+        "Export is paused: its goal has too little budget left.",
+    )
+
+
 def test_a_goal_being_planned_is_held_until_its_plan_waits_on_the_operator():
     assert goal_standing("planning", [])["state"] == "held"
     waiting = goal_standing("planning", [], plan_waits=True)
