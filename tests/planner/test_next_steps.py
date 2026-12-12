@@ -173,9 +173,12 @@ def test_steps_that_cannot_be_written_say_why_and_what_to_do(world, monkeypatch)
     assert refused.json()["detail"] == (
         "there are no next steps to show yet: they couldn't be written just now. Open this again in a minute"
     )
+    # The console tries a refused read again at once: that try is told the same, and starts no second write.
+    writer.fails = False
+    again = client.get(f"/v1/goals/{goal['id']}/next-steps", headers=OPERATOR)
+    assert again.status_code == 503 and again.json()["detail"] == refused.json()["detail"]
 
     # Past the day's limit, which narratives and next steps share, the reason names the setting.
-    writer.fails = False
     spend.record(work.Work.for_deployment("a test"), "narratives", "5")
     over = client.get(f"/v1/goals/{goal['id']}/next-steps", headers=OPERATOR)
     assert over.status_code == 503 and "Raise it in Configuration, Planning" in over.json()["detail"]

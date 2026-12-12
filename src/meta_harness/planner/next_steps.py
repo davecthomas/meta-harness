@@ -238,8 +238,8 @@ class NextSteps:
         self.tasks, self.events, self.writer = tasks, events, writer or write
         # The writing under way for each goal: two readers of one page share the one call.
         self._writing = narratives.Writing()
-        # Why the last writing for a goal failed, with the facts it was for: told to the next read, once.
-        self._failed: dict[str, tuple[str, str]] = {}
+        # Why the last writing for a goal failed, with the facts it was for: told to the reads of the next minute.
+        self._failed = narratives.Failed()
 
     async def _write(self, goal_id: str, digest: str, prompt: prompts.Prompt) -> None:
         try:
@@ -255,14 +255,14 @@ class NextSteps:
             )
         except outbound.Blocked as err:
             log.warning("the next steps of goal %s were left out: %s", goal_id, err, extra={"problem": "work"})
-            self._failed[goal_id] = (digest, "what I wrote didn't come out in plain words, so I left it out")
+            self._failed.keep(goal_id, digest, "what I wrote didn't come out in plain words, so I left it out")
         except Exception as err:  # noqa: BLE001 - nobody awaits this task, so whatever fails is said to the next read
             # Most often the model call failed.
             log.warning(
                 "the next steps of goal %s could not be written: %s", goal_id, err, extra={"problem": "outside"}
             )
             # The error is in the log; a person reads what happened and what to do.
-            self._failed[goal_id] = (digest, "they couldn't be written just now. Open this again in a minute")
+            self._failed.keep(goal_id, digest, "they couldn't be written just now. Open this again in a minute")
 
     def _shown(self, kept: dict[str, Any] | None, begun: list[dict[str, Any]], goal: dict) -> dict[str, Any]:
         """What a read answers with: the stored steps, each with the goal started from it, if one was."""
@@ -309,7 +309,7 @@ class NextSteps:
             *sorted(g["id"] for g in begun),
         )
         if kept and kept["digest"] == digest:
-            self._failed.pop(goal_id, None)
+            self._failed.clear(goal_id)
             return shown
         config = narratives.settings()
         if not config["enabled"]:
@@ -319,9 +319,8 @@ class NextSteps:
                 f"narratives and next steps have used today's ${Decimal(str(config['max_usd'])):.2f} limit. "
                 "Raise it in Configuration, Planning, or look again tomorrow"
             )
-        elif (failed := self._failed.get(goal_id)) and failed[0] == digest:
-            # Said once: the read after this one tries again.
-            why = self._failed.pop(goal_id)[1]
+        elif failed := self._failed.why(goal_id, digest):
+            why = failed
         else:
             prompt = prompts.render("goal-facts", facts=json.dumps(found, indent=1, default=str))
             self._writing.start(goal_id, seen, "writing of next steps", lambda: self._write(goal_id, digest, prompt))

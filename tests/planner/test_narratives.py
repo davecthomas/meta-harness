@@ -120,22 +120,71 @@ def test_a_narrative_is_written_again_only_when_the_goal_has_changed(world):
     assert _read(client, goal["id"], "product").json()["text"] == moved["text"] and len(writer.calls) == 2
 
 
-def test_a_narrative_that_cannot_be_written_now_is_served_as_stored_and_says_so(world):
+@pytest.fixture
+def clock(monkeypatch):
+    """The clock a failed write's age is told by, which only the test moves on."""
+    now = [1000.0]
+    monkeypatch.setattr(narratives, "_now", lambda: now[0])
+    return now
+
+
+def test_a_narrative_that_cannot_be_written_now_is_served_as_stored_and_says_so(world, clock):
     client, _, _, writer = world
     goal = _goal(client, _label())
     writer.fails = True
 
     none = _read(client, goal["id"], "product")
     assert none.status_code == 503 and "there is no narrative to show yet" in none.json()["detail"]
-    assert none.json()["detail"].endswith("Open this again in a minute"), "the refusal says what to do, once"
+    assert none.json()["detail"].endswith("Open this again in a minute"), "the refusal says what to do"
 
+    # A minute on, a read writes it again.
     writer.fails = False
+    clock[0] += narratives.FAILED_FOR_S
     kept = _read(client, goal["id"], "product").json()
     with db.connect(autocommit=True) as conn:
         conn.execute("UPDATE planner.goal SET status = 'paused' WHERE id = %s", (goal["id"],))
     writer.fails = True
     older = _read(client, goal["id"], "product").json()
     assert older["text"] == kept["text"] and older["stale"] is True and "couldn't be written just now" in older["why"]
+
+
+def test_a_refused_read_tried_again_at_once_says_why_again_and_starts_no_second_write(world, clock):
+    """The console tries a refused read again at once. A reason told to the first try only went to it unseen, and
+    the try after it started another model call: a page that read on a pace while a write was under way called the
+    model every few seconds. The reason holds for a minute, for every read of the same facts."""
+    client, _, _, writer = world
+    goal = _goal(client, _label())
+    writer.fails = True
+    refused = _read(client, goal["id"], "product")
+    assert refused.status_code == 503
+
+    writer.fails = False
+    again = client.get(f"/v1/goals/{goal['id']}/narrative", params={"persona": "product"}, headers=OPERATOR)
+    assert again.status_code == 503 and again.json()["detail"] == refused.json()["detail"], "no write started"
+
+    clock[0] += narratives.FAILED_FOR_S - 1
+    assert _read(client, goal["id"], "product").status_code == 503, "still within the minute"
+    # The goal changed: its new facts are written at once, whatever failed before them.
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.goal SET status = 'paused' WHERE id = %s", (goal["id"],))
+    assert _read(client, goal["id"], "product").json()["text"] == "A narrative for product, number 1."
+
+
+def test_a_failed_writes_reason_holds_for_a_minute_for_the_facts_it_was_for(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(narratives, "_now", lambda: now[0])
+    failed = narratives.Failed()
+    failed.keep("g-1", "facts-1", "it couldn't be written just now")
+
+    assert failed.why("g-1", "facts-1") == "it couldn't be written just now"
+    assert failed.why("g-1", "facts-1") == "it couldn't be written just now", "told to every read, not once"
+    assert failed.why("g-2", "facts-1") is None and failed.why("g-1", "facts-2") is None
+    now[0] = narratives.FAILED_FOR_S
+    assert failed.why("g-1", "facts-1") is None, "a minute on, the read writes again"
+
+    failed.keep("g-1", "facts-1", "again")
+    failed.clear("g-1")
+    assert failed.why("g-1", "facts-1") is None
 
 
 def test_narratives_stop_at_their_cost_for_the_day_and_an_unknown_reader_is_refused(world, monkeypatch):

@@ -104,11 +104,13 @@ test("with no narrative stored and none written, the reason and what to do are s
 });
 
 // Serves the narrative from a list of answers, one per read, the last one again after that, and counts its reads.
+// An Error is a read the planner refused, with its message as the reason.
 function writing(...answers: unknown[]) {
   let reads = 0;
   vi.stubGlobal("fetch", (url: string) => {
     const body = url === "/v1/overview/personas" ? PERSONAS : answers[Math.min(reads++, answers.length - 1)];
-    return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
+    const failed = body instanceof Error;
+    return Promise.resolve(new Response(JSON.stringify(failed ? { detail: body.message } : body), { status: failed ? 503 : 200, headers: { "Content-Type": "application/json" } }));
   });
   render(
     <MantineProvider theme={theme}>
@@ -143,6 +145,20 @@ test("the store reads a narrative on its pace while it is being written, and sto
   // Written: no more reads on a pace.
   await pass(WRITING_MS * 10);
   expect(reads()).toBe(3);
+});
+
+test("with no narrative stored, a write that failed says why in place of the spinner, and no read starts another write on a pace", async () => {
+  fakeTime();
+  const reads = writing(read("product", "", { writing: true, written_at: null }), new Error("it couldn't be written just now. Open this again in a minute"));
+  await screen.findByTestId("narrative-writing");
+  await pass(WRITING_MS);
+
+  expect((await screen.findByRole("alert")).textContent).toContain("Open this again in a minute");
+  expect(screen.queryByTestId("narrative-writing")).toBeNull();
+  // A read on the pace would ask for a new write, a model call: the store's own read again, later, is the only one.
+  const told = reads();
+  await pass(WRITING_MS * 10);
+  expect(reads()).toBe(told);
 });
 
 test("a narrative written shows as soon as the planner says so", async () => {

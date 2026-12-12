@@ -6,6 +6,8 @@ import { proseOnce } from "./proseOnce";
 import { theme } from "../../theme";
 import { NextSteps, type NextStepsRead } from "./NextSteps";
 import { changed, forget } from "../../data";
+import { fakeTime, pass } from "../../testClock";
+import { WRITING_MS } from "../narratives/api";
 import { useNeedsYou } from "../overview/needsYou";
 
 // The console's frame shows the one list of needs on every page (the Inbox), so the store reads it again
@@ -89,6 +91,43 @@ test("a running goal writes none until asked, then says it is working and shows 
   written = true;
   await act(() => changed({ kinds: ["goal"], goal: "g-1" }));
   await waitFor(() => expect(screen.getByTestId("next-step")).toBeTruthy());
+});
+
+// A write that fails records no event, so no goal change follows it: only the next read says why.
+const FAILED = "they couldn't be written just now. Open this again in a minute";
+const nextStepReads = (asked: { url: string }[]) => asked.filter((a) => a.url.startsWith("/v1/goals/g-1/next-steps")).length;
+
+test("steps whose write failed say why on the next read, with no change to the goal, and are then read no more", async () => {
+  // Only the test moves the clock, so each read takes the next answer.
+  fakeTime();
+  const kept = { steps: [STEP], written_at: "2026-11-23T10:00:00Z", stale: true };
+  const asked = show((_url, n) => (n === 0 ? read({ ...kept, writing: true }) : read({ ...kept, why: FAILED })), { ended: true });
+
+  await screen.findByTestId("next-steps-writing");
+  expect(nextStepReads(asked)).toBe(1);
+  await pass(WRITING_MS);
+
+  expect(nextStepReads(asked)).toBe(2);
+  expect(screen.queryByTestId("next-steps-writing")).toBeNull();
+  expect(screen.getByTestId("next-steps-stale").textContent).toContain("Open this again in a minute");
+  // Said: no more reads on a pace.
+  await pass(WRITING_MS * 10);
+  expect(nextStepReads(asked)).toBe(2);
+});
+
+test("with no steps stored, a write that failed says why in place of the spinner, and no read starts another write on a pace", async () => {
+  fakeTime();
+  const asked = show((_url, n) => (n === 0 ? read({ writing: true }) : new Error(FAILED)), { ended: true });
+
+  await screen.findByTestId("next-steps-writing");
+  await pass(WRITING_MS);
+
+  expect((await screen.findByRole("alert")).textContent).toContain("Open this again in a minute");
+  expect(screen.queryByTestId("next-steps-writing")).toBeNull();
+  // A read on the pace would ask for a new write, a model call: the store's own read again, later, is the only one.
+  const told = nextStepReads(asked);
+  await pass(WRITING_MS * 10);
+  expect(nextStepReads(asked)).toBe(told);
 });
 
 test("an ended goal with nothing left to suggest says so, and one that cannot be read says what to do", async () => {

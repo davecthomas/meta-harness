@@ -7,6 +7,7 @@ import { ActionButton } from "../../components/ActionButton";
 import { VoiceMark } from "../../components/Voice";
 import { Said } from "../../components/Said";
 import { useData } from "../../data";
+import { beingWritten } from "../narratives/api";
 import { AUTONOMY, approvesItself, type Autonomy } from "./autonomy";
 import type { NextStep } from "./api";
 
@@ -67,6 +68,9 @@ export function NextSteps({ goalId, ended, planning = false, autonomy = "standar
   const writes = ended || asked;
   // Read through the store, again whenever the goal changes, its steps' writing included.
   const stored = useData(api.nextSteps(goalId, writes));
+  // A writing that fails sends no change of the goal: steps being written are read on a pace until they are there.
+  const writing = beingWritten(stored);
+  useData(writing ? api.nextSteps(goalId, writes, true) : null);
   const read = stored.data;
   // A running goal's page asked for nothing: a read that fails there is not worth a red box.
   const error = writes ? stored.error : null;
@@ -77,7 +81,6 @@ export function NextSteps({ goalId, ended, planning = false, autonomy = "standar
   // An ended goal always offers a follow-on goal, so its panel shows with no step to recommend.
   if (read && !ended && !read.enabled && !read.continues && !read.steps.length) return null;
   const steps = read?.steps ?? [];
-  const writing = !!read?.writing;
   const written = !!read?.written_at;
   const continues = read?.continues && (
     <Text size="sm" data-testid="next-steps-continues">
