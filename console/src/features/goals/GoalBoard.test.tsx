@@ -308,6 +308,26 @@ test("a card offers the need whose key the planner serves on it, and nothing whe
   expect(servedNeed([stuck, grant])(issue(3, { task_id: null, task_status: null, need_key: "retry:t-3" }))).toBeUndefined();
 });
 
+test("a card and the graph's line for a need carry the need's key, so a link to the need lands on it", () => {
+  const { unmount } = renderIn(<GoalBoard issues={ISSUES} tasks={{}} spend={{}} needs={NEEDS} />);
+  const keyed = () => Array.from(document.querySelectorAll<HTMLElement>("[data-need-key]")).map((el) => el.dataset.needKey);
+  expect(keyed()).toEqual(["need-t-5", "need-github:o/r#8"]);
+  expect(within(screen.getByTestId("column-attention")).getAllByTestId("issue-card").map((card) => card.dataset.needKey)).toEqual(["need-t-5", "need-github:o/r#8"]);
+  // A card no need asks about carries no key.
+  expect(within(screen.getByTestId("column-queued")).getAllByTestId("issue-card").every((card) => card.dataset.needKey === undefined)).toBe(true);
+  unmount();
+
+  renderIn(<GoalGraph issues={ISSUES} tasks={{}} needs={NEEDS} />);
+  expect(keyed()).toEqual(["need-t-5", "need-github:o/r#8"]);
+});
+
+test("a card whose task an outside system holds shows no need, and carries no key", () => {
+  const held = issue(5, { task_status: "failed", column: "attention", says: "Needs you: Retry it", need_key: "need-t-5", held_by_system: "github" });
+  renderIn(<GoalBoard issues={[held]} tasks={{}} spend={{}} needs={NEEDS} />);
+  expect(screen.queryByTestId("card-need")).toBeNull();
+  expect(screen.getByTestId("issue-card").dataset.needKey).toBeUndefined();
+});
+
 test("a GitHub permission need two goals share draws its button on the second goal's held card too", () => {
   // The one need for the connection both goals act as: the planner keeps the first goal's id and names both.
   const grant = {
