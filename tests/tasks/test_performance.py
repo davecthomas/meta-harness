@@ -176,3 +176,18 @@ def test_a_run_id_used_again_after_a_restart_is_timed_from_its_own_start():
         *_run("t-1", "t-1:run-1", "standard", "1.00", 2, 1),
     )
     assert performance.per_task(recorded)["t-1"]["hours"] == 2.0
+
+
+def test_a_run_keeps_the_kind_its_prompt_names():
+    """Steering tells a review from a coding or fix run by it (tasks/steering.py)."""
+    recorded = _events(
+        ("t-1", "r-1", "run_prompt", {"run_id": "r-1", "kind": "task"}, 4),
+        ("t-1", "r-1", "attempt_finished", {"tier": "standard"}, 3),
+        ("t-1", "r-2", "run_prompt", {"run_id": "r-2", "kind": "review"}, 2),
+        ("t-1", "r-3", "attempt_finished", {"tier": "fix"}, 1),
+    )
+    assert [(run.run_id, run.kind) for run in performance.run_spans(recorded)] == [
+        ("r-1", "task"),
+        ("r-3", ""),
+        ("r-2", "review"),
+    ]

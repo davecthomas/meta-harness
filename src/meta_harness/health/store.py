@@ -13,7 +13,7 @@ import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, NamedTuple
 
 import psycopg
 from psycopg import sql
@@ -1160,9 +1160,20 @@ def _row(conn: psycopg.Connection, signature: str) -> dict[str, Any]:
     return found
 
 
+class Moved(NamedTuple):
+    """What a dismissal, its undoing or a kind change did to one problem: the signature it is kept under, the state
+    it left and the one it is in now, and the goal working it, if any. The caller records it (verifying.record) once
+    it is committed, so Needs you and every open page read it again at once."""
+
+    signature: str
+    was: str
+    state: str
+    goal_id: str | None
+
+
 def dismiss(
     conn: psycopg.Connection, signature: str, held_for: str, reason: str, by: str, now: datetime | None = None
-) -> None:
+) -> Moved:
     """Dismisses a problem for a day, a week or for good, with the sysadmin's reason. Only a problem a sysadmin
     may dismiss is (dismissable)."""
     now = now or datetime.now(UTC)
@@ -1185,6 +1196,7 @@ def dismiss(
             "first_dismissed_at, %s), updated_at = now() WHERE signature = %s",
             (held_for, now + span if span else None, reason.strip(), by, now, now, signature),
         )
+    return Moved(signature, problem["state"], rules.DISMISSED, problem.get("goal_id"))
 
 
 def _again(
@@ -1211,7 +1223,7 @@ def undismiss(
     lines: rules.Lines = rules.Lines(),
     suggestions: bool = True,
     now: datetime | None = None,
-) -> None:
+) -> Moved:
     """Undoes a dismissal: the problem is seen again, and suggested at once when it is a defect and suggestions
     are on."""
     now = now or datetime.now(UTC)
@@ -1236,6 +1248,7 @@ def undismiss(
         )
         problem.update(state=rules.SEEN, dismissed_until=None)
         _again(conn, problem, outage, lines, suggestions, now)
+    return Moved(signature, rules.DISMISSED, problem["state"], problem.get("goal_id"))
 
 
 # Who chose a problem's kind when a plan left its issue for a person (planner/person_steps.py).
@@ -1265,7 +1278,7 @@ def choose_kind(
     lines: rules.Lines = rules.Lines(),
     suggestions: bool = True,
     now: datetime | None = None,
-) -> None:
+) -> Moved:
     """Sets the kind a sysadmin chose for a problem, which every sweep keeps for its signature from then on, or,
     with none, gives the choice back to the rules. It works out the priority and state again at once, so the page
     shows what the choice did. A dismissed problem stays dismissed."""
@@ -1275,6 +1288,7 @@ def choose_kind(
     signature = current(conn, signature)
     with conn.transaction():
         problem = _row(conn, signature)
+        was = problem["state"]
         conn.execute(
             "UPDATE planner.health_problem SET kind_chosen = %s, kind_chosen_by = %s, updated_at = now() "
             "WHERE signature = %s",
@@ -1282,3 +1296,4 @@ def choose_kind(
         )
         problem["kind_chosen"] = of_kind
         _again(conn, problem, outage, lines, suggestions, now)
+    return Moved(signature, was, problem["state"], problem.get("goal_id"))

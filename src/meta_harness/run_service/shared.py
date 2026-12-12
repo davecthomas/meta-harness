@@ -26,6 +26,12 @@ DEFAULT_SPEND_LIMIT_USD = "10.00"
 TASK_SPEND_CEILING_USD = "100.00"
 
 
+# The kinds of run whose agent does the task's work: the coding run and a fix run. A message steers only these, and a
+# paused goal stops only these. A review's agent checks the work and does not change it, so a message sent to it
+# would change nothing, and a review goes on through a pause. The console's Steer box keeps a copy (STEERED in
+# console/src/features/tasks/SteerBox.tsx), and tests/tasks/test_steered_kinds.py keeps the two the same.
+WORK_RUNS = ("task", "fix")
+
 WORKFLOW_ID_PREFIX = "run-task-"
 
 

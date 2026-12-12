@@ -444,17 +444,7 @@ async def _refile(
     signature = str(problem["signature"])
     done = await _reopen(filing._by_ref(tracker, str(problem["issue_ref"])), problem, text)
     if done.dismissed:
-
-        def dismiss() -> bool:
-            with db.session(autocommit=True) as conn:
-                try:
-                    health_store.dismiss(conn, signature, "good", filing.CLOSED_REASON, "the tracker", now)
-                except (health_store.NotFound, health_store.Refused):
-                    return False
-            return True
-
-        if await asyncio.to_thread(dismiss):
-            record(events, signature, rules.DISMISSED, state, "a person closed its issue as won't do", goal)
+        await asyncio.to_thread(filing.dismiss_closed, events, signature, now, goal)
         return
     stale = state == rules.FIX_MERGED
     if await asyncio.to_thread(

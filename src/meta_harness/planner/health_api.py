@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness.work import Work
 from meta_harness import auth, db, outbound, outside
-from meta_harness.health import causes, destination, filing, fixing, moves, rules, store
+from meta_harness.health import causes, destination, filing, fixing, moves, rules, store, verifying
 from meta_harness.health import settings as health_settings
 from meta_harness.planner import actions
 from meta_harness import errors
@@ -262,10 +262,13 @@ def register(
             try:
                 # A cause's card is dismissed whole: every line that logged the cause, or none of them.
                 with conn.transaction():
-                    for member in _card(conn, signature):
+                    moved = [
                         store.dismiss(conn, member, body.held_for, body.reason, who)
+                        for member in _card(conn, signature)
+                    ]
             except store.NotFound:
                 raise errors.NotThere(_gone(signature)) from None
+        _recorded(events, moved, "a sysadmin dismissed it")
         return {"signature": signature, "state": rules.DISMISSED}
 
     @app.post("/v1/sysadmin/health/{signature}/undismiss", dependencies=[Depends(auth.admin_only)])
@@ -276,10 +279,13 @@ def register(
         with app.state.pool.connection() as conn:
             try:
                 with conn.transaction():
-                    for member in _card(conn, signature):
+                    moved = [
                         store.undismiss(conn, member, _outage(), lines, suggestions)
+                        for member in _card(conn, signature)
+                    ]
             except store.NotFound:
                 raise errors.NotThere(_gone(signature)) from None
+        _recorded(events, moved, "a sysadmin undid its dismissal")
         return {"signature": signature}
 
     @app.put("/v1/sysadmin/health/{signature}/kind", dependencies=[Depends(auth.admin_only)])
@@ -290,13 +296,24 @@ def register(
         with app.state.pool.connection() as conn:
             try:
                 with conn.transaction():
-                    for member in _card(conn, signature):
+                    moved = [
                         store.choose_kind(conn, member, body.kind, who, _outage(), lines, suggestions)
+                        for member in _card(conn, signature)
+                    ]
             except store.NotFound:
                 raise errors.NotThere(_gone(signature)) from None
             except store.Refused as err:
                 raise errors.YoursToFix(str(err)) from None
+        why = f"a sysadmin set its kind to {body.kind}" if body.kind else "a sysadmin gave its kind back to the rules"
+        _recorded(events, moved, why)
         return {"signature": signature, "kind": body.kind}
+
+
+def _recorded(events: Any, moved: list[store.Moved], reason: str) -> None:
+    """Records each problem a sysadmin's press changed, once the change is committed: Needs you and every open page
+    hear of it from the event and read it again at once, as they do a filing or a fix's move."""
+    for one in moved:
+        verifying.record(events, one.signature, one.state, one.was, reason, one.goal_id)
 
 
 def _card(conn: Any, signature: str) -> list[str]:

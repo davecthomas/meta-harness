@@ -33,12 +33,12 @@ HEALTH = Settings(
 
 
 def _limit_passed() -> None:
-    """What drops System health's kept needs after a change no event says, such as a dismissal or a filing that
-    failed: their time limit (HEALTH_KEPT_SECONDS in planner/needs.py)."""
+    """What drops System health's kept needs after a change no event says, such as a row a test writes itself:
+    their time limit (HEALTH_KEPT_SECONDS in planner/needs.py)."""
     kept.drop("health")
 
 
-def _serve(tracker) -> Iterator[TestClient]:
+def _serve(tracker, events: Events | None = None) -> Iterator[TestClient]:
     now = datetime.now(UTC)
     with db.connect(autocommit=True) as conn:
         conn.execute("TRUNCATE planner.health_problem, planner.health_sighting, planner.health_deploy")
@@ -57,7 +57,7 @@ def _serve(tracker) -> Iterator[TestClient]:
             )
         store.refresh(conn)
     app = create_app(
-        Events(), tracker, FakeTasks(), operator_keys={}, service_keys={"svc": "console"}, sweep_seconds=0,
+        events or Events(), tracker, FakeTasks(), operator_keys={}, service_keys={"svc": "console"}, sweep_seconds=0,
         titler=_no_title,
     )  # fmt: skip
     with TestClient(app) as http:
@@ -70,6 +70,18 @@ def _serve(tracker) -> Iterator[TestClient]:
 @pytest.fixture
 def client() -> Iterator[TestClient]:
     yield from _serve(FakeTracker())
+
+
+@pytest.fixture
+def heard() -> Iterator[tuple[TestClient, Events]]:
+    """The planner with the events it records."""
+    events = Events()
+    for http in _serve(FakeTracker(), events):
+        yield http, events
+
+
+def _moves(events: Events) -> list[dict]:
+    return [payload for kind, payload in events.events if kind == "health_problem_changed"]
 
 
 def test_only_a_sysadmin_reads_or_changes_the_problems(client: TestClient) -> None:
@@ -192,11 +204,41 @@ def test_a_high_problem_and_one_with_muxxys_own_database_are_a_sysadmins_needs_a
     assert not any(
         n["action"] == "check_health" for n in client.get("/v1/needs", headers=_as("ana@example.com")).json()["needs"]
     )
-    # A dismissed one asks nothing.
+    # A dismissed one asks nothing, from the next read on.
     client.post("/v1/sysadmin/health/sig-loud/dismiss", json={"for": "day", "reason": "known"}, headers=ROOT)
-    _limit_passed()
     needs = client.get("/v1/needs", headers=ROOT).json()["needs"]
     assert {n["signature"] for n in needs if n["action"] == "check_health"} == {"health:sig-db"}
+
+
+def test_each_change_a_sysadmin_makes_to_a_problem_is_recorded_and_needs_you_shows_it_at_once(heard) -> None:
+    client, events = heard
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.health_sighting SET count = 30 WHERE signature = 'sig-err'")
+        store.refresh(conn)
+    high = lambda: [  # noqa: E731
+        n["signature"] for n in client.get("/v1/needs", headers=ROOT).json()["needs"] if n["action"] == "check_health"
+    ]
+    assert high() == ["health:high"]
+    client.post("/v1/sysadmin/health/sig-err/dismiss", json={"for": "day", "reason": "known"}, headers=ROOT)
+    assert high() == []
+    client.post("/v1/sysadmin/health/sig-err/undismiss", headers=ROOT)
+    assert high() == ["health:high"]
+    client.put("/v1/sysadmin/health/sig-err/kind", json={"kind": "work"}, headers=ROOT)
+    assert high() == []
+    client.put("/v1/sysadmin/health/sig-err/kind", json={"kind": None}, headers=ROOT)
+    assert high() == ["health:high"]
+    assert _moves(events) == [
+        {"signature": "sig-err", "state": rules.DISMISSED, "from": rules.SUGGESTED, "reason": "a sysadmin dismissed it"},
+        {"signature": "sig-err", "state": rules.SUGGESTED, "from": rules.DISMISSED,
+         "reason": "a sysadmin undid its dismissal"},
+        {"signature": "sig-err", "state": rules.SEEN, "from": rules.SUGGESTED,
+         "reason": "a sysadmin set its kind to work"},
+        {"signature": "sig-err", "state": rules.SUGGESTED, "from": rules.SEEN,
+         "reason": "a sysadmin gave its kind back to the rules"},
+    ]  # fmt: skip
+    # A change that is refused records nothing.
+    assert client.post("/v1/sysadmin/health/sig-err/undismiss", headers=ROOT).status_code == 409
+    assert len(_moves(events)) == 4
 
 
 def test_muxxys_own_system_failing_only_while_a_deploy_restarted_it_asks_nothing(client: TestClient) -> None:

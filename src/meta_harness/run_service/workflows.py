@@ -178,6 +178,7 @@ with workflow.unsafe.imports_passed_through():
         MergeRequest,
         NO_REVIEWER,
         WAITS_FOR_BASE,
+        WORK_RUNS,
         MergeResult,
         PostReviewRequest,
         AttemptRecord,
@@ -248,7 +249,8 @@ MESSAGE_AGAIN = timedelta(seconds=5)
 # clone and the sandbox's start may take (HARNESS_GRACE). A server that has not taken it by then never will.
 MESSAGE_OFFERS = 120
 # The kinds of run a paused goal stops: one that writes code. A review, a check run or a merge goes on (VL-15196).
-PAUSES = ("task", "fix")
+# The same kinds a message steers (shared.WORK_RUNS).
+PAUSES = WORK_RUNS
 # How the harness ends a run stopped after its turn on an operator's word, which a pause sends.
 STOPPED_BY_OPERATOR = "stopped_by_operator"
 # What a run that goes on after its goal resumed is told first, when the paused run left work.

@@ -56,6 +56,9 @@ class RunSpan:
 
     task_id: str | None
     run_id: str
+    # What the run is for, as its run_prompt names it: task (the coding run), review or fix. Empty when no
+    # run_prompt was read for it.
+    kind: str
     # When its run_prompt was recorded, and that time as the event gave it. None when no run_prompt was read.
     started: datetime | None
     started_utc: str | None
@@ -87,6 +90,7 @@ def run_spans(events: list[dict]) -> list[RunSpan]:
         return RunSpan(
             task_id=task_id,
             run_id=run,
+            kind=str((begun.get("payload") or {}).get("kind") or "") if begun else "",
             started=time_of(begun.get("time_utc")) if begun else None,
             started_utc=begun.get("time_utc") if begun else None,
             ended=ended,

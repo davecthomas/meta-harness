@@ -104,6 +104,38 @@ def test_an_event_of_a_kind_an_answer_names_drops_it_and_the_next_request_builds
     assert answers.answer(("k",), "admin", build, kinds=("repo",)) == 2
 
 
+def test_an_event_this_process_records_drops_what_its_kinds_name_before_the_stream_brings_it_back():
+    """A sysadmin dismissed a problem and the page read Needs you at once: the planner served the list from before
+    the dismissal, since its stream pass had not yet read the event the dismissal recorded."""
+    import httpx
+
+    from meta_harness import remote
+    from meta_harness.events.client import EventClient
+
+    stream = Stream()
+    _follow(stream)
+    answers = kept.Answers()
+    builds = []
+
+    def build() -> tuple[int, bool]:
+        builds.append(1)
+        return len(builds), True
+
+    client = EventClient("http://events.test", source="test")
+    client.http = remote.connect_sync(
+        "events", "http://events.test",
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"positions": [1]})),
+    )  # fmt: skip
+    try:
+        assert answers.answer(("k",), "admin", build, kinds=("health",)) == 1
+        client.emit("goal_titled", {"goal_id": "g-1"})  # changes a goal, which this answer does not name
+        assert answers.answer(("k",), "admin", build, kinds=("health",)) == 1
+        client.emit("health_problem_changed", {"signature": "s", "state": "dismissed", "from": "filed", "reason": "x"})
+        assert answers.answer(("k",), "admin", build, kinds=("health",)) == 2, "no stream read came between"
+    finally:
+        client.close()
+
+
 def test_an_answer_that_names_a_kind_is_not_served_while_the_stream_is_unread_nor_once_it_fails():
     stream = Stream()
     answers = kept.Answers()
