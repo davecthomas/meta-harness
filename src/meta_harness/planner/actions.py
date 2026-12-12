@@ -350,14 +350,11 @@ def plan_decision(
         note           while the planner drafts, what happens next at the goal's autonomy, in a sentence
         starts         when the plan's first stage starts, as its list of stages says it
 
-    An approved plan of an active or stalled goal offers Plan again: Muxxy plans again by itself only while a
-    goal is planning (yolo.py), so that step is always the owner's."""
+    An approved plan of a goal at work under it, or of a goal that only planned, offers Plan again
+    (goal_moves.replannable, the rule its route checks): Muxxy plans again by itself only while a goal is planning
+    (yolo.py), so that step is always the owner's."""
     decision = _decision(goal, plan, glance, suggestion, planning_usd, review, review_usd, choosing, yolo_stop, step)
     return {**decision, **_around(goal, plan, review, review_usd, planning_usd, decision)}
-
-
-# The goals whose approved plan may be planned again: work still goes on under it.
-REPLANNABLE = ("active", "stalled")
 
 
 def _drafting_note(goal: dict, plan: dict | None) -> str:
@@ -441,9 +438,9 @@ def _around(
         "note": _drafting_note(goal, plan) if planning and goal.get("plan_task_id") else "",
         "starts": _first_stage_starts(goal),
     }
-    # A goal at work under its approved plan offers Plan again. One with an open intake (intake.py) is at work
-    # too, and its intake's plan asks as any plan in the making does.
-    if goal["status"] in REPLANNABLE and goal.get("plan_approved_at") and plan is not None and not planning:
+    # A goal at work under its approved plan, or one that only planned, offers Plan again. One with an open intake
+    # (intake.py) is at work too, and its intake's plan asks as any plan in the making does.
+    if goal_moves.replannable(goal) and plan is not None and not planning:
         again = f" (up to {_usd(planning_usd)})" if planning_usd is not None else ""
         around["buttons"] = [{"action": "replan", "label": f"Plan again{again}"}]
     return around

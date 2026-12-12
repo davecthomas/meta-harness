@@ -49,6 +49,18 @@ def test_a_goal_that_only_planned_offers_build_this_plan_once_its_plan_is_approv
     assert goal_moves.for_goal(_goal("active", autonomy, plan_only=False)) == ["sweep", "pause", "cancel"]
 
 
+def test_a_goal_at_work_under_its_approved_plan_or_that_only_planned_may_plan_again():
+    approved = "2026-12-04T15:00:00+00:00"
+    assert goal_moves.replannable(_goal("active", plan_approved_at=approved))
+    assert goal_moves.replannable(_goal("stalled", plan_approved_at=approved))
+    assert goal_moves.replannable(_goal("paused", plan_only=True, plan_approved_at=approved))
+    # Paused by its owner, ended, stopped by its budget or still planning: no move takes it back to planning.
+    for status in ("paused", "met", "canceled", "budget_exhausted", "planning"):
+        assert not goal_moves.replannable(_goal(status, plan_approved_at=approved))
+    # Paused while it still plans: it has no approved plan to plan again.
+    assert not goal_moves.replannable(_goal("paused", plan_only=True))
+
+
 @pytest.mark.parametrize("autonomy", AUTONOMY)
 def test_raising_the_budget_is_always_the_owners_and_comes_first_once_the_budget_stops_the_goal(autonomy):
     over = _goal("active", autonomy, max_usd="10", budget_block_at="11", cost_usd="10.50")
