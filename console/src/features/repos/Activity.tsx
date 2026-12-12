@@ -86,7 +86,7 @@ function RepoPullRequests({ repo, prs, held }: { repo: RepoActivity; prs: PullRe
 // Each repo's pull requests of the last 13 weeks, the repos in the planner's order: the most recent
 // contribution first. A cell opens its task's latest run. A failed read keeps what the last one found.
 export function Activity() {
-  const { data: found, error: failed } = useData(api.pullRequests());
+  const { data: found, error: failed, more } = useData(api.pullRequests());
   // While an outside system is down, the tasks it holds: their cells are drawn as waiting on it.
   const down = useOutside().length;
   const outside = useData(down ? api.tasks({ hasIt: "outside" }, 0, 200) : null).data;
@@ -98,7 +98,7 @@ export function Activity() {
   return (
     <>
       <Title order={2} fz="lg" mb="sm">GitHub activity from Muxxy</Title>
-      {failed && <ReadFailed what="the pull requests" error={failed} />}
+      {failed && <ReadFailed what="the pull requests" error={failed} more={more} />}
       {found?.repos.length === 0 && (
         <Paper withBorder p="lg" radius="md" data-testid="no-repo-activity">
           <Text fw={600}>No pull requests in the last {found.days} days</Text>

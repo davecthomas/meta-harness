@@ -3,7 +3,8 @@ import { Alert, Button, Group, Modal, Stack, Text, TextInput, Tooltip } from "@m
 import { IconAlertTriangle, IconHourglass, IconPlayerPlay, IconPlayerStop } from "@tabler/icons-react";
 import { api } from "../api";
 import { forget as forgetData, readNow, useData } from "../data";
-import { Said } from "./Said";
+import { Details, Said } from "./Said";
+import { openText, retriesOf } from "./ReadFailed";
 import { when } from "./ui";
 import { useAction } from "../action";
 import { Failed } from "./Failed";
@@ -19,8 +20,8 @@ export function read() {
 // Forgets the reading: between tests, which each start with their own switch.
 export const forget = forgetData;
 function useKillSwitch() {
-  const { data: state, error, readAt } = useData(api.killSwitch());
-  return { state, error, readAt };
+  const { data: state, error, more, readAt } = useData(api.killSwitch());
+  return { state, error, more, readAt };
 }
 
 type Change = "stop" | "lift" | "end-drain";
@@ -124,12 +125,13 @@ export function KillSwitchButton() {
 
 // The banner over every page while the switch is on or a deploy drains. Nothing while it is off.
 export function KillSwitchBanner({ admin }: { admin: boolean }) {
-  const { state, error, readAt } = useKillSwitch();
+  const { state, error, more, readAt } = useKillSwitch();
   const [change, setChange] = useState<Change | null>(null);
   if (error && !state) {
     return (
       <Alert color="yellow" mb="md" title="Could not read the kill switch">
-        {error.replace(/\.$/, "").replace(/\. Try again$/, "")}. It tries again in 15 seconds; reload to try now.
+        {openText(error)}. {retriesOf(api.killSwitch())}
+        {more && <Details>{more}</Details>}
       </Alert>
     );
   }
@@ -148,9 +150,12 @@ export function KillSwitchBanner({ admin }: { admin: boolean }) {
           <Stack gap={2}>
             <Text size="sm">{by}{state.reason ? <>: <Said raw={state.reason} inline /></> : null}</Text>
             {error && (
-              <Text size="xs" data-testid="kill-switch-stale">
-                Muxxy could not read this again{readAt ? ` (last read ${when(new Date(readAt).toISOString())})` : ""}, so it may have changed: {error.replace(/\.$/, "").replace(/\. Try again$/, "")}. It tries again every 15 seconds.
-              </Text>
+              <div data-testid="kill-switch-stale">
+                <Text size="xs">
+                  Muxxy could not read this again{readAt ? ` (last read ${when(new Date(readAt).toISOString())})` : ""}, so it may have changed: {openText(error)}. {retriesOf(api.killSwitch())}
+                </Text>
+                {more && <Details>{more}</Details>}
+              </div>
             )}
           </Stack>
           {admin ? (

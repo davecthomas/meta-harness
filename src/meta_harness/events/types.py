@@ -945,7 +945,8 @@ REGISTRY: list[EventType] = [
             ["pr_url", "base", "head_sha", "review_stands"],
         ),
     ),
-    # A task's pull request closed without merging, as the planner's sweep found it.
+    # A task's pull request closed without merging: as the planner's sweep found it, or as the run workflow closed it
+    # when an operator started the task over (run_service/restart_activities.py).
     EventType(
         "pull_request_closed",
         1,

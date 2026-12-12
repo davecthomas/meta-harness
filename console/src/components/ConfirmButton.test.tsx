@@ -4,7 +4,7 @@ import { expect, test, vi } from "vitest";
 import { ConfirmButton } from "./ConfirmButton";
 import { theme } from "../theme";
 import { ApiError } from "../client";
-import { SHOWS_IF_MADE } from "../action";
+import { PartlyDone, SHOWS_IF_MADE } from "../action";
 
 // An action that cannot be taken back asks first, and says what happened when it fails.
 
@@ -62,4 +62,19 @@ test("a change whose answer never came back is not said to have changed nothing"
     expect(failed.textContent).toContain(SHOWS_IF_MADE);
     shown.unmount();
   }
+});
+
+// Some of the press's sends went through: the dialog says so, and never that nothing changed (PartlyDone).
+test("a press that did part of its work says how much, and neither that nothing changed nor that no answer came", async () => {
+  const act = vi.fn().mockRejectedValueOnce(new PartlyDone(new ApiError(409, "The task is running."), "Muxxy retried 1 of 2 tasks, then stopped."));
+  render(
+    <MantineProvider theme={theme}>
+      <ConfirmButton label="Retry all" title="Retry all?" says="Each task runs again." onConfirm={act} />
+    </MantineProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Retry all" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.click(dialog.getByRole("button", { name: "Retry all" }));
+  const failed = await screen.findByTestId("confirm-failed");
+  expect(failed.textContent).toBe("Only part of it happenedThe task is running.Muxxy retried 1 of 2 tasks, then stopped.");
 });

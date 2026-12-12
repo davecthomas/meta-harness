@@ -232,7 +232,40 @@ test("a change to a task reads the list again, and the list shows it in place", 
   expect((await screen.findAllByText("Write the parser, then test it")).length).toBeGreaterThan(0);
 });
 
-test("Clear is busy in its dialog from the press, and a task it could not clear is named there with why", async () => {
+// Clears that went through changed things, so a refusal after them never says that nothing changed (PartlyDone,
+// action.ts): it says how many went through and which task stays checked to clear again.
+test("Clear that cleared one task and was refused for another says one went through, and never that nothing changed", async () => {
+  const DOCS = { ...READY, id: "t-6", title: "Bump the docs", pr_url: "https://github.com/o/r/pull/107" };
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url.endsWith("/reviews")) return respond({ rounds: [] });
+    if (init?.method === "POST") {
+      return url === "/v1/tasks/t-4/clear"
+        ? respond({ ...READY, status: "done", stage: "done", clearable: false })
+        : Promise.resolve(new Response(JSON.stringify({ detail: "The task is running." }), { status: 409 }));
+    }
+    return respond({ tasks: url.includes("stage=review") ? [IN_REVIEW, READY, DOCS] : [], total: 3 });
+  });
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={["/tasks?show=review&view=list"]}>
+        <TasksPage />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  fireEvent.click((await screen.findAllByRole("checkbox", { name: "Clear Ship the fix" }))[0]);
+  fireEvent.click(screen.getAllByRole("checkbox", { name: "Clear Bump the docs" })[0]);
+  fireEvent.click(screen.getByRole("button", { name: "Clear selected (2)" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Clear 2" }));
+  const failed = await within(dialog).findByTestId("confirm-failed");
+  expect(failed.textContent).toContain("Only part of it happened");
+  expect(failed.textContent).toContain("The task is running.");
+  expect(failed.textContent).toContain("Muxxy cleared 1 of 2 tasks. It could not clear Bump the docs, so it stays checked.");
+  expect(failed.textContent).not.toContain("Nothing changed");
+  expect((screen.getAllByRole("checkbox", { name: "Clear Bump the docs" })[0] as HTMLInputElement).checked).toBe(true);
+});
+
+test("Clear is busy in its dialog from the press, and a task it could not clear stays checked, with why in the dialog", async () => {
   let refuse!: () => void;
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     if (url.endsWith("/reviews")) return respond({ rounds: [] });
@@ -257,7 +290,9 @@ test("Clear is busy in its dialog from the press, and a task it could not clear 
   expect((within(dialog).getByRole("button", { name: "Keep them" }) as HTMLButtonElement).disabled).toBe(true);
   refuse();
   const failed = await within(dialog).findByTestId("confirm-failed");
-  expect(failed.textContent).toContain("Muxxy could not clear 1 of 1 task. Ship the fix: The task is running.");
+  // Nothing was cleared, so the refusal says that nothing changed.
+  expect(failed.textContent).toContain("That did not happen");
+  expect(failed.textContent).toContain("The task is running.");
   expect(failed.textContent).toContain("Nothing changed.");
   // The task stays checked, to clear again.
   expect((screen.getAllByRole("checkbox", { name: "Clear Ship the fix" })[0] as HTMLInputElement).checked).toBe(true);

@@ -9,8 +9,11 @@ import os
 import pytest
 from temporalio import activity
 from temporalio.activity import _Definition
+from temporalio.testing import ActivityEnvironment
 from temporalio.worker import Worker
 
+from meta_harness import code_hosts
+from meta_harness.events.client import stable_event_id
 from meta_harness.run_service.resume_activities import ResumeState, author_of
 from meta_harness.run_service.shared import (
     WAITS_FOR_BASE,
@@ -173,6 +176,56 @@ async def test_a_task_started_over_closes_its_pull_request_and_runs_fresh_from_t
     assert result.outcome == "clean"
     assert script.runs[0].prompt != "review" and script.runs[0].run_id.endswith(":run-4"), "a new first run"
     assert [r.prompt for r in script.runs][1:] == ["review"]
+
+
+def _github_pull(monkeypatch, pull: dict) -> list[tuple[str, dict, dict]]:
+    """GitHub's answers for one pull request, whose state the test sets, and the events the run service emits."""
+    from meta_harness.run_service import events
+
+    async def github(repo, permissions, method, path, **kwargs):
+        if method == "GET":
+            return dict(pull)
+        if method == "DELETE" and pull.get("gone"):
+            raise code_hosts.CodeHostError("Reference does not exist", status=422)
+        return {"html_url": f"{PR}#c"}
+
+    emitted: list[tuple[str, dict, dict]] = []
+    monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(github))
+    monkeypatch.setattr(events, "emit", lambda kind, payload, **fields: emitted.append((kind, payload, fields)))
+    return emitted
+
+
+async def test_a_task_started_over_records_the_close_of_its_old_pull_request_once(monkeypatch):
+    """The planner's sweep never reads the old pull request again: the task is running, then holds a new one. So
+    the close is recorded where Muxxy closes it, with the id the sweep makes for the same close."""
+    from meta_harness.run_service.restart_activities import RestartRequest, close_for_restart
+
+    pull = {"state": "open"}
+    emitted = _github_pull(monkeypatch, pull)
+    request = RestartRequest(task_id="t-1", repo=REPO, pr_url=PR, branch="mh/t-1")
+
+    await ActivityEnvironment().run(close_for_restart, request)
+    # A retried activity finds it closed and its branch gone, and records the same event again.
+    pull.update(state="closed", gone=True)
+    await ActivityEnvironment().run(close_for_restart, request)
+
+    assert [(kind, payload) for kind, payload, _ in emitted] == [("pull_request_closed", {"pr_url": PR})] * 2
+    assert {fields["task_id"] for _, _, fields in emitted} == {"t-1"}
+    # One id for both, the sweep's own: the event service keeps one event, whoever records it.
+    assert {fields["event_id"] for _, _, fields in emitted} == {stable_event_id("t-1", "pull_request_closed", PR)}
+
+
+async def test_a_task_started_over_whose_pull_request_had_merged_records_no_close(monkeypatch):
+    from meta_harness.run_service.restart_activities import RestartRequest, close_for_restart
+
+    emitted = _github_pull(monkeypatch, {"state": "closed", "merged": True})
+
+    did = await ActivityEnvironment().run(
+        close_for_restart, RestartRequest(task_id="t-1", repo=REPO, pr_url=PR, branch="mh/t-1")
+    )
+
+    assert did.startswith(code_hosts.LEFT_MERGED)
+    assert emitted == [], "a merged pull request did not close: the merge is its end"
 
 
 async def test_a_merge_an_operator_asked_for_merges_whatever_the_goal_says_then_waits_on_its_checks(env):  # noqa: F811

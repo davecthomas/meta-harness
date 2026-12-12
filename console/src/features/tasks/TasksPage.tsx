@@ -1,12 +1,11 @@
-import { errorText } from "../../components/ReadFailed";
 import { type ReactNode, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useMediaQuery } from "@mantine/hooks";
 import { Anchor, Badge, Button, Checkbox, Group, SegmentedControl, Text } from "@mantine/core";
 import { api, type TaskStage } from "../../api";
-import { ApiError, refused } from "../../client";
+import { refused } from "../../client";
 import { useData } from "../../data";
-import type { Run } from "../../action";
+import { PartlyDone, type Run } from "../../action";
 import { Refreshing } from "../../components/Refreshing";
 import { useTaskPages } from "./taskPages";
 import { TileGrid, type TileSize } from "../../components/TileGrid";
@@ -94,8 +93,9 @@ export function TasksPage() {
   const showVerdicts = !tiles && (filter[0] === "review" || filter[0] === "ended");
 
   // Clears each checked task in turn, through the dialog's `run`: its button is busy until the list shows them all.
-  // One that cannot be cleared stays checked and the rest go on. The failure says which could not, and why, in the
-  // dialog: the error of a send with no answer when there is one, since its next step is to check the page first.
+  // One that cannot be cleared stays checked and the rest go on. The dialog says why with the error of a send with
+  // no answer when there is one, since its next step is to check the page first. Once some were cleared, it says
+  // how many and which stay checked, and never that nothing changed (PartlyDone, action.ts).
   async function clearPicked(run: Run) {
     const ids = [...picked];
     const failed: { id: string; err: unknown }[] = [];
@@ -108,10 +108,12 @@ export function TasksPage() {
     }
     setPicked(new Set(failed.map((f) => f.id)));
     if (!failed.length) return;
-    const title = (id: string) => tasks.items.find((t) => t.id === id)?.title ?? id;
     const carrier = (failed.find((f) => !refused(f.err)) ?? failed[0]).err;
-    if (carrier instanceof ApiError) carrier.detail = `Muxxy could not clear ${failed.length} of ${ids.length} ${ids.length === 1 ? "task" : "tasks"}. ${failed.map((f) => `${title(f.id)}: ${errorText(f.err)}`).join(" ")}`;
-    throw carrier;
+    const cleared = ids.length - failed.length;
+    if (!cleared) throw carrier;
+    const left = failed.map((f) => tasks.items.find((t) => t.id === f.id)?.title ?? f.id);
+    const names = left.length > 1 ? `${left.slice(0, -1).join(", ")} and ${left[left.length - 1]}` : left[0];
+    throw new PartlyDone(carrier, `Muxxy cleared ${cleared} of ${ids.length} tasks. It could not clear ${names}, so ${left.length > 1 ? "they stay" : "it stays"} checked.`);
   }
 
   function set(next: { show?: string; view?: string }) {

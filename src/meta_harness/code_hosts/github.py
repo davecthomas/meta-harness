@@ -563,6 +563,8 @@ COMPARE_FILES = 300
 
 # How a head_changed detail starts when the base was merged into the branch, and not a commit pushed to it.
 BROUGHT = "merged the latest"
+# How close_pull_request's answer starts when the pull request had merged, so nothing was closed: its end is the merge.
+LEFT_MERGED = "the pull request had already merged"
 # A hunk's header: where its lines sit in the old and the new file.
 _HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@", re.MULTILINE)
 
@@ -1669,7 +1671,7 @@ class GitHub:
         outbound.require(body, "a comment on a pull request", outbound.GITHUB)
         pull = await self._github(repo, READ_PULL_REQUEST, "GET", f"/repos/{repo}/pulls/{number}") or {}
         if pull.get("merged") or pull.get("merged_at"):
-            return "the pull request had already merged, so Muxxy left it as it is"
+            return f"{LEFT_MERGED}, so Muxxy left it as it is"
         did = []
         if pull.get("state") == "open":
             await self.comment(repo, number, body, provenance=provenance)
