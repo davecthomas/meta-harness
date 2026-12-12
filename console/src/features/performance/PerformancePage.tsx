@@ -13,6 +13,7 @@ import { DataTable, Empty, ErrorAlert, FoldSection, PageHeader, when, usePageTit
 import { GoalCosts } from "./GoalCosts";
 import { useOutside } from "../../components/Outside";
 import { SideScroll } from "../../components/SideScroll";
+import { Refreshing } from "../../components/Refreshing";
 import { Said } from "../../components/Said";
 import { KeyNumbers } from "./KeyNumbers";
 import { RecordsStart } from "./RecordsStart";
@@ -197,7 +198,9 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
   const phone = useMediaQuery("(max-width: 47.99em)") ?? false;
   const [filtersOpen, setFiltersOpen] = useState(false);
   const source = SOURCE_OF[category];
-  const { data: costs, error } = useData(api.costs({ ...span, bucket, group_by: breakdown.group_by, ...filters, ...(source ? { source } : {}), ...(user ? { operator: user } : {}) }));
+  // A new range or filter keeps the last answer on screen until its own lands, so the page does not drop to a
+  // loader, and `own` stays what the last answer said: the admin's parts below do not mount and read for a moment.
+  const { data: costs, error, refreshing } = useData(api.costs({ ...span, bucket, group_by: breakdown.group_by, ...filters, ...(source ? { source } : {}), ...(user ? { operator: user } : {}) }), { keep: true });
   const own = costs?.scope === "own";
   // An outside system that is down now: the page says so, since its numbers take in the time it was down.
   const down = useOutside();
@@ -271,6 +274,7 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
               </>
             )}
             <SegmentedControl size="xs" aria-label="Show costs per hour, day, week or month" value={bucket} onChange={(v) => set({ bucket: v })} data={BUCKETS.map((b) => ({ ...b, disabled: b.value === "hour" && !hoursOffered }))} />
+            <Refreshing on={refreshing} />
           </Group>
           {/* Each filter says its name inside its field until a value is picked, so no row of labels takes room. */}
           <Group gap="xs" align="center" wrap="wrap">

@@ -43,6 +43,34 @@ test("the Logs page reads entries with its filters and opens the whole entry", a
   expect(await screen.findByText(/"insertId": "x1"/)).toBeTruthy();
 });
 
+test("a new search keeps the entries shown until its page lands, and reads no older page for them", async () => {
+  const asked: string[] = [];
+  let release!: () => void;
+  const out = new Promise<void>((done) => (release = done));
+  vi.stubGlobal("fetch", async (url: string) => {
+    asked.push(url);
+    if (url.includes("q=timeout")) {
+      await out;
+      return page([line("Timed out.", "2026-11-09T10:01:00Z")]);
+    }
+    if (url.includes("page=t1")) return page([line("Older line.", "2026-11-09T09:30:00Z")]);
+    return page([line("Kept line.", "2026-11-09T10:00:00Z")], "t1");
+  });
+  show();
+
+  expect(await screen.findByText("Older line.")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Search"), { target: { value: "timeout" } });
+  await waitFor(() => expect(asked.some((u) => u.includes("q=timeout"))).toBe(true));
+  expect(screen.getByText("Kept line.")).toBeTruthy();
+  expect(screen.getByText("Older line.")).toBeTruthy();
+  release();
+  expect(await screen.findByText("Timed out.")).toBeTruthy();
+  expect(screen.queryByText("Kept line.")).toBeNull();
+  expect(screen.queryByText("Older line.")).toBeNull();
+  // The older page was read for the first search only: none with the new search and the old start.
+  expect(asked.filter((u) => u.includes("page=t1"))).toHaveLength(1);
+});
+
 test("a row opens its entry from the keyboard: it takes focus, and Enter or Space opens it", async () => {
   vi.stubGlobal("fetch", () => page([line("Run failed.", "2026-11-09T10:00:00Z", "x1"), line("Run passed.", "2026-11-09T09:59:00Z", "x2")]));
   show();

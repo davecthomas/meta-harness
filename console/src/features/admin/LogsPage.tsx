@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useDebouncedValue } from "@mantine/hooks";
-import { readNow, useData } from "../../data";
+import { readNow, shown, useData } from "../../data";
 import { useSearchParams } from "react-router-dom";
 import { Badge, Box, Button, Code, Group, Modal, ScrollArea, Select, Switch, Table, Text, TextInput } from "@mantine/core";
 import { api, type LogEntry, type LogPage } from "../../api";
@@ -82,14 +82,19 @@ export function LogsPage() {
   // A read waits until the filters stop changing for a moment, so typing a search reads once.
   const [settled] = useDebouncedValue(filters, 300);
 
-  // The newest page for the filters. While a new filter's page is read, the entries of the last one stay.
-  const firstRead = useData(settled ? api.logs(settled) : null);
-  const path = settled ? api.logs(settled).path : "";
-  const [view, setView] = useState<{ path: string; page: LogPage } | null>(null);
-  if (firstRead.data && (view?.path !== path || view.page !== firstRead.data)) setView({ path, page: firstRead.data });
-  const viewPath = view?.path ?? "";
+  // The newest page for the filters. While a new filter's page is read, the store keeps the last one on screen.
+  const described = settled ? api.logs(settled) : null;
+  const firstRead = useData(described, { keep: true });
+  const view = firstRead.data;
+  // Whether the page shown is these filters' own, as the store holds it, and not the last filters' kept one.
+  const own = described !== null && shown(described) !== null;
+  // The filters whose entries are shown: these once their page lands, and the last ones until then.
+  const path = described?.path ?? "";
+  const [lastPath, setLastPath] = useState("");
+  const viewPath = own ? path : lastPath;
+  if (viewPath !== lastPath) setLastPath(viewPath);
   // Later reads use the start the first page answered, and the same filters.
-  const from_ = view && settled && view.path === path ? { ...settled, minutes: undefined, start: view.page.start, end: view.page.end ?? undefined } : null;
+  const from_ = view && settled && own ? { ...settled, minutes: undefined, start: view.start, end: view.end ?? undefined } : null;
 
   // The older pages read for the page shown: each answer, the page being read, and how many in a row were empty.
   const [older, setOlder] = useState<Older>(() => fresh(""));
@@ -114,12 +119,12 @@ export function LogsPage() {
   }
 
   const error = firstRead.error ?? olderRead.error ?? followRead.error;
-  const next = (mine.pages.at(-1) ?? view?.page)?.next ?? null;
+  const next = (mine.pages.at(-1) ?? view)?.next ?? null;
   const entries = useMemo(
-    () => (view ? merged(followed.entries, mine.pages.reduce((all, page) => merged(all, page.entries), view.page.entries)) : []),
+    () => (view ? merged(followed.entries, mine.pages.reduce((all, page) => merged(all, page.entries), view.entries)) : []),
     [view, followed.entries, mine.pages],
   );
-  const units = view?.page.units ?? [];
+  const units = view?.units ?? [];
   const height = list.current?.clientHeight || VIEW;
 
   // A new filter's entries start at the top of the list.

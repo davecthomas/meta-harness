@@ -60,7 +60,7 @@ export function decisionOf(e: MhEvent): Decision {
 export function Decisions() {
   const [kind, setKind] = useState("all");
   const types = kind === "all" ? Object.keys(DECISIONS) : [kind];
-  const { data: found, error, refreshing } = useData(api.recentEvents(types, 200));
+  const { data: found, error, refreshing } = useData(api.recentEvents(types, 200), { keep: true });
   // Newest first.
   const events = found && [...found].reverse();
   return (

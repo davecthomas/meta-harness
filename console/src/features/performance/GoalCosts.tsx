@@ -46,7 +46,7 @@ export function composition(goals: Goal[]): { stage: string; share: number; usd:
 }
 
 export function GoalCosts({ from, to }: { from: string; to: string }) {
-  const { data: found, error } = useData(api.goalCosts({ from, to }));
+  const { data: found, error } = useData(api.goalCosts({ from, to }), { keep: true });
   const [listed, setListed] = useState(false);
   if (error) return <ErrorAlert error={error} />;
   if (!found || !found.goals.length) return null;
