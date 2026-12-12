@@ -278,10 +278,10 @@ def _served(standing: dict | None, task: dict, autonomy: str | None = None) -> d
     from meta_harness.supervisor import explain
 
     status = str(task.get("status") or "")
-    if standing is None:
-        # A closed task has no record: its standing is its last step, in the past tense, with no owner.
-        if status != "closed":
-            return None
+    if status == "closed":
+        # A closed task's standing is its last step, in the past tense, with no owner, whatever record it still
+        # has: the Task Manager keeps one until its next pass forgets it, and an unreadable table gives every task
+        # one. Decided here, so no caller has to leave closed tasks out of the records it reads.
         return {
             "owner": "",
             "situation": "closed",
@@ -291,6 +291,8 @@ def _served(standing: dict | None, task: dict, autonomy: str | None = None) -> d
             "recommended": None,
             "diagnosis": explain.diagnose(task, "closed"),
         }
+    if standing is None:
+        return None
     owner = str(standing.get("owner") or "")
     situation = str(standing.get("situation") or "")
     diagnosis = explain.diagnose(task, situation)
