@@ -1,6 +1,7 @@
 """What Muxxy says to a person (said.py): plain words at the owner's voice, and nothing written for the log."""
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -156,6 +157,40 @@ def test_an_error_that_is_all_internals_answers_the_plain_fallback_not_the_raw_t
     assert said.scrub_detail("GET /repos/o/r/pulls/1") == errors.NO_TEXT
 
 
+def test_a_request_line_goes_with_the_status_it_answered_whatever_the_system() -> None:
+    """A scrub takes a request line and its "answered 405" together, so no status is left behind for a fragment."""
+    assert said.scrub_detail("the tracker refused: PUT /rest/api/2/issue/X-1 answered 405") == "the tracker refused"
+    assert said.scrub_detail('the tracker refused: PUT /rest/api/2/issue/X-1 answered 405: {"errors": {}}. Retry.') == (
+        "the tracker refused. Retry."
+    )
+    assert "answered" not in said.say("the tracker refused: GET /rest/api/2/issue/X-1 answered 404").text
+
+
+# One piece of each kind `leaks` finds, in a reason, by the LEAKS pattern that finds it.
+LEAKED = {
+    r"[{}]": 'the store answered {"detail": "boom"}',
+    r"\b(?:GET|PUT|POST|PATCH|DELETE) /": "the tracker refused PUT /rest/api/2/issue/X-1 answered 405",
+    r"\b[\w.-]+:[\w.-]+/[\w.-]+:": "run 3 on harness:pi/claude:claude-sonnet-5-5 ended",
+    r"\b[0-9a-f]{12,40}\b": "its checks passed at 0123456789abcdef",
+    r"/repos/": "the supervisor read /repos/o/r/pulls/1",
+    r"Error\b|Exception\b|Traceback": "Traceback (most recent call last): RuntimeError: the run stopped",
+    r"\b[a-z]+_[a-z_]+\b": "the supervisor read mergeable_state",
+}
+
+
+def test_every_kind_leaks_finds_is_one_a_scrub_takes_out() -> None:
+    """One list of internals: LEAKS is read from it, so what a person may never be shown is what a scrub takes."""
+    assert said.LEAKS == [internal.shows for internal in said.INTERNALS if internal.shows]
+    assert sorted(LEAKED) == sorted(pattern.pattern for pattern in said.LEAKS)
+    for pattern, raw in LEAKED.items():
+        assert re.search(pattern, raw), pattern
+        assert said.leaks(said.say(raw, {"detail": "high"}).text) == [], raw
+    # An error's text keeps a field name, since a 422 names the request's own fields.
+    for pattern, raw in LEAKED.items():
+        kept = said.leaks(said.scrub_detail(raw))
+        assert kept == (["mergeable_state"] if "_" in pattern else []), raw
+
+
 def test_detail_with_exception_class_answers_without_it_and_keeps_remedy():
     from fastapi import FastAPI, HTTPException
     from fastapi.testclient import TestClient
@@ -254,6 +289,14 @@ def test_capped_reason_over_cap_is_cut_at_a_sentence_end():
 
 def test_capped_reason_with_no_sentence_end_is_cut_at_the_cap():
     assert said.capped("a" * (said.REASON_CAP + 5)) == "a" * said.REASON_CAP
+
+
+def test_an_abbreviation_s_stop_ends_no_sentence_a_cut_or_a_brief_reads() -> None:
+    """capped and brief find a sentence's end where said.sentences does."""
+    assert said.capped("First one. Use e.g. a cache for more.", 30) == "First one."
+    assert said.brief("The run used e.g. a cache. It stopped there.", {"detail": "high"}) == (
+        "The run used e.g. a cache."
+    )
 
 
 def test_every_kind_that_names_a_pull_request_an_issue_or_a_task_serves_it_in_refs() -> None:

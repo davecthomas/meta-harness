@@ -19,7 +19,7 @@ import logging
 import re
 from typing import Any
 
-from meta_harness import remote
+from meta_harness import remote, said
 from meta_harness.run_service.pr_summary import FALLBACK_PREFIX
 
 log = logging.getLogger(__name__)
@@ -131,7 +131,6 @@ _COMMAND = re.compile(
     r"|bash|sh|tox|nox|just|eslint|prettier|jest|vitest|black)\b[^`]*`",
     re.IGNORECASE,
 )
-_SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
 
 
 async def fetch(client: remote.Remote, run_id: str) -> dict[str, Any] | None:
@@ -157,9 +156,11 @@ async def fetch(client: remote.Remote, run_id: str) -> dict[str, Any] | None:
 
 def usable(text: str | None, checks: list[str] | None = None) -> bool:
     """True when the text can stand as the run's summary: it says something about the change in at least
-    MIN_WORDS words, not counting its sentences of narration. `checks` are the run's acceptance check commands."""
-    said = [s for s in _SENTENCE.split(text or "") if s.strip() and not narration(s, checks)]
-    return len(re.findall(r"\w+", " ".join(said))) >= MIN_WORDS
+    MIN_WORDS words, not counting its sentences of narration (said.sentences splits them). `checks` are the run's
+    acceptance check commands."""
+    sentences = (s for line in (text or "").splitlines() for s in said.sentences(line))
+    kept = [s for s in sentences if not narration(s, checks)]
+    return len(re.findall(r"\w+", " ".join(kept))) >= MIN_WORDS
 
 
 def narration(sentence: str, checks: list[str] | None = None) -> bool:

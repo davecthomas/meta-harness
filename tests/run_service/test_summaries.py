@@ -132,6 +132,20 @@ def test_a_text_that_says_what_changed_beside_narration_is_usable(text):
     assert summaries.usable(text)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "All checks pass, e.g. the lint and the unit tests.",
+        "I changed only the required files, i.e. the parser and its tests.",
+        "Both checks pass:\n1. The lint and the unit tests, etc. all run clean.",
+    ],
+)
+def test_a_sentence_with_an_abbreviation_is_judged_whole(text):
+    """said.sentences splits the summary, so "e.g." cuts no sentence in two and its second half is no sentence of
+    its own that passes as saying what changed."""
+    assert not summaries.usable(text)
+
+
 def test_a_marked_summary_of_only_narration_gives_way_to_the_record():
     """PR #341's section: the marked part says the checks pass and nothing about what changed."""
     narration = "Both checks pass and the changeset stays within the required paths."
