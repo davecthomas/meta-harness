@@ -725,7 +725,7 @@ async def _collect(
         base=await asyncio.to_thread(revises),
         newest=before,
         # A plan holds a few new tasks, and names the rest as later work (later_work.py).
-        limit=later_work.most(settings()) if later_work.applies(goal) else None,
+        most=later_work.most(settings()) if later_work.applies(goal) else None,
     )
     drafts, items, summary, gaps, invalid = (found[k] for k in ("drafts", "items", "summary", "gaps", "invalid"))
     invalid_facts = dict(found.get("invalid_facts") or {})
@@ -880,7 +880,7 @@ async def gather(
     issues: list[dict[str, Any]],
     base: dict | None = None,
     newest: dict | None = None,
-    limit: int | None = None,
+    most: int | None = None,
 ) -> dict[str, Any]:
     """What an ended planning task recorded, as a plan: its drafts, its decisions on the issues it was given,
     its summary and gaps, the work it leaves for later, and why the plan cannot be approved, if it cannot. base:
@@ -888,7 +888,7 @@ async def gather(
     (plans.merge), and what the run did not record again (a decision, the summary, the gaps) is the base's.
 
     newest: the goal's newest plan, whose later work stands when the run says nothing of it (later_work.kept).
-    limit: the most new tasks the plan holds. The first stay, and the others are named as later work
+    most: the most new tasks the plan holds. The first stay, and the others are named as later work
     (later_work.cut). None holds the plan to no limit, as a fix to a plan's gaps is held to none."""
 
     def read() -> list[dict[str, Any]]:
@@ -922,8 +922,8 @@ async def gather(
             choices = dict(base.get("gap_choices") or {})
     items = plans.complete(decided, issues)
     later = later_work.kept(wrote, list((newest or {}).get("later") or []), finished)
-    if limit is not None:
-        drafts, left = later_work.cut(drafts, items, limit)
+    if most is not None:
+        drafts, left = later_work.cut(drafts, items, most)
         later = list(dict.fromkeys([*later, *left]))
     if finished and not drafts and not any(i["decision"] == plans.KEEP for i in items):
         # A later run that planned nothing ends the chain: what it still named is said, and is planned by no run.
