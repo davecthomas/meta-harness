@@ -63,10 +63,11 @@ its work ends, with no look at its label.
 
 A goal with a budget then has its spend looked at (budget_api.check): the
 spend is saved on the goal, `goal_budget_reached` is recorded the first time
-it reaches the budget, and a `block` goal moves to `budget_exhausted` at its
-blocking line. A `budget_exhausted` goal is swept like an active one, so its
-pull requests are still watched and it returns to `active` once its line is
-above what it has spent.
+it reaches the budget (each month, for a goal that watches a label), and a
+`block` goal moves to `budget_exhausted` at its blocking line. A
+`budget_exhausted` goal is swept like an active one, so its pull requests are
+still watched and it returns to `active` once its line is above what it has
+spent.
 
 The planner runs a sweep on every active goal every MH_PLANNER_SWEEP_SECONDS,
 and right after a goal first starts: when it is created, or on its first

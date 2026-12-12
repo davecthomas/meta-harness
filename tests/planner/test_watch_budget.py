@@ -9,7 +9,10 @@ active again at the first check of the next month.
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
+import pytest
+
 from meta_harness import db
+from meta_harness.events.client import stable_event_id
 from meta_harness.planner import store
 from meta_harness.tasks import spend
 
@@ -29,6 +32,19 @@ def _run(events, tasks, goal: dict, usd: str, at: datetime) -> None:
 
 def _last_month() -> datetime:
     return spend.month_start() - timedelta(days=1)
+
+
+def _reached(events) -> dict[str, dict]:
+    """The goal_budget_reached events the event service kept, by event id: a resent copy is kept once."""
+    return {i: e for i, e in events.stored.items() if e["event_type"] == "goal_budget_reached"}
+
+
+def _sweep_last_month(client, goal: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A sweep run during last month: the month a watching goal's spend counts from is last month's."""
+    start = spend.month_start(_last_month())
+    with monkeypatch.context() as patched:
+        patched.setattr(spend, "month_start", lambda now=None: start)
+        _sweep(client, goal)
 
 
 def test_a_goal_stopped_by_its_budget_is_active_after_the_first_check_of_the_next_month(world):  # noqa: F811
@@ -149,3 +165,36 @@ def test_a_suggestion_to_raise_the_budget_finds_the_watch_budget_need():
 
     [button] = actions.suggested("raise_budget", goal, needs)
     assert button["action"] == actions.WATCH_BUDGET
+
+
+def test_a_watching_goal_that_reaches_the_same_budget_in_a_later_month_records_it_again(world, monkeypatch):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client, tracker)
+    _watch(goal)
+    _run(events, tasks, goal, "12", _last_month())
+    _sweep_last_month(client, goal, monkeypatch)
+    _sweep_last_month(client, goal, monkeypatch)
+    assert len(_reached(events)) == 1, "once a month, however many sweeps see it"
+
+    # The next month the goal spends its same $10 budget again: the month's stop is recorded too.
+    _run(events, tasks, goal, "12", datetime.now(UTC))
+    _sweep(client, goal)
+    _sweep(client, goal)
+
+    reached = _reached(events)
+    assert len(reached) == 2
+    this_month = spend.month_start().date().isoformat()
+    assert stable_event_id("goal_budget_reached", goal["id"], "10.0000", this_month) in reached
+    assert [e["payload"]["max_usd"] for e in reached.values()] == ["10.0000", "10.0000"]
+
+
+def test_a_goal_that_does_not_watch_records_its_budget_reached_once_across_months(world, monkeypatch):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client, tracker)
+    _run(events, tasks, goal, "12", _last_month())
+    _sweep_last_month(client, goal, monkeypatch)
+    _sweep(client, goal)
+
+    # One event, under the id it has always had, so the events recorded before stay valid.
+    assert list(_reached(events)) == [stable_event_id("goal_budget_reached", goal["id"], "10.0000")]
+    assert [t for t, _ in events.events].count("goal_budget_reached") == 1
