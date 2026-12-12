@@ -377,6 +377,49 @@ test("an approval shows its tasks being created, and an answer that never comes 
   await waitFor(() => expect(screen.queryByTestId("approve-progress")).toBeNull());
 });
 
+test("an approval refused because one is running follows that one, whatever the refusal says", async () => {
+  // The planner's code says another approval holds the plan (planner/plan_api.py ApprovalRunning).
+  const approved: number[] = [];
+  let pressed = false;
+  let status = "planning";
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.endsWith("/approve")) {
+      pressed = true;
+      return answer({ detail: "Another approval is under way.", kind: "yours", error: "ApprovalRunning" }, 409);
+    }
+    return answer(served(planned({ created: { store: "o/a#1" } }, { status, approving: pressed && status === "planning" })));
+  });
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <GoalPlan goal={GOAL} onApproved={() => approved.push(1)} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Approve the plan" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Approve and start" }));
+
+  expect((await screen.findByTestId("approve-progress")).textContent).toContain("1 of 3 so far");
+  expect(screen.queryByRole("dialog", { name: "The plan was not approved" })).toBeNull();
+  expect(screen.queryByTestId("action-failed")).toBeNull();
+
+  status = "active";
+  await waitFor(() => expect(approved).toEqual([1]), { timeout: 5000 });
+});
+
+test("a 409 from the approval with another code says why in the dialog, even in a running approval's words", async () => {
+  const words = { detail: "this plan is being approved already: its tasks are being created now", kind: "yours", error: "NotNow" };
+  const { approved } = show(planned(), GOAL, undefined, (url) => (url.endsWith("/approve") ? answer(words, 409) : null));
+  fireEvent.click(await screen.findByRole("button", { name: "Approve the plan" }));
+  fireEvent.click(within(await screen.findByRole("dialog", { name: "Approve the plan" })).getByRole("button", { name: "Approve and start" }));
+
+  const dialog = await screen.findByRole("dialog", { name: "The plan was not approved" });
+  expect((await within(dialog).findByTestId("action-failed")).textContent).toContain(NOTHING_CHANGED);
+  expect(within(dialog).getByRole("button", { name: "Approve and start" })).toBeTruthy();
+  expect(screen.queryByTestId("approve-progress")).toBeNull();
+  expect(approved).toEqual([]);
+});
+
 test("an approval that stops says why in the dialog, with what approving again does", async () => {
   let failed = false;
   vi.stubGlobal("fetch", (url: string) => {

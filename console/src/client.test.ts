@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { ApiError, call, retries } from "./client";
+import { ApiError, ERROR_CODES, call, refusedAs, retries } from "./client";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -86,4 +86,23 @@ test("a refusal that lists what was wrong with each field is said in words, neve
   const said = await call("/v1/goals", { method: "POST", body: "{}" }).then(() => "", (err: ApiError) => err.message);
   expect(said).toBe("max usd: Input should be greater than 0");
   expect(said).not.toMatch(/[{}[\]]/);
+});
+
+test("an error's code lands on ApiError.code, and an answer that names none leaves it empty", async () => {
+  vi.stubGlobal("fetch", async () => reply(409, { detail: "The task is running.", kind: "yours", error: "IssueInRun" }));
+  await expect(call("/v1/goals/g-1/issues/fix-draft", { method: "POST", body: "{}" })).rejects.toMatchObject({ status: 409, detail: "The task is running.", code: "IssueInRun" });
+
+  vi.stubGlobal("fetch", async () => reply(422, { detail: { reasons: ["No such model."] }, kind: "yours", error: "Refused" }));
+  await expect(call("/v1/config/models", { method: "PUT", body: "{}" })).rejects.toMatchObject({ status: 422, reasons: ["No such model."], code: "Refused" });
+
+  vi.stubGlobal("fetch", async () => new Response("<html>Bad gateway</html>", { status: 404 }));
+  await expect(call("/v1/goals")).rejects.toMatchObject({ status: 404, code: "" });
+});
+
+test("a page tells one refusal from another by its code alone, never by its words", () => {
+  expect(ERROR_CODES).toContain("IssueInRun");
+  expect(refusedAs(new ApiError(409, "Anything at all.", [], "IssueInRun"), "IssueInRun")).toBe(true);
+  expect(refusedAs(new ApiError(409, "its run has the issue's text already", [], "NotNow"), "IssueInRun")).toBe(false);
+  expect(refusedAs(new ApiError(409, "its run has the issue's text already"), "IssueInRun")).toBe(false);
+  expect(refusedAs(new Error("IssueInRun"), "IssueInRun")).toBe(false);
 });
