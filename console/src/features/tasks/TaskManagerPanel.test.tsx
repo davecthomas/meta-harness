@@ -156,14 +156,13 @@ test("a set-aside task's Task Manager badge agrees with its opening when a perso
   expect(screen.getByTestId("task-manager-panel").textContent).toContain("The goal goes on without it.");
 });
 
-test("the Task Manager says nothing written for the log: no API path, JSON, commit or model id, and no raw error", () => {
+test("the Task Manager says nothing written for the log: no API path, JSON, commit or model id, and no raw error", async () => {
   const raw = 'GitHub would not merge it: GitHub PUT /repos/o/r/pulls/437/merge answered 405: {"message":"5 of 5 required status checks are expected."} (mergeable_state blocked)';
   show({ owner: "supervisor", situation: "merge_waiting", reason: raw, ask: "", saw: "", moves: [], said: { raw_by: "outside" } as Served, attempts: 1, last_error: "RuntimeError: Task API 500: {\"detail\": \"boom\"} at 0123456789ab" });
-  // What the panel says, outside the fold that keeps the text as written.
-  const shown = screen.getByTestId("task-manager-panel").cloneNode(true) as HTMLElement;
-  shown.querySelectorAll("[data-testid=said-details]").forEach((fold) => fold.remove());
-  const panel = shown.textContent ?? "";
-  expect(screen.getByTestId("said-details").textContent).toContain("/repos/o/r/pulls/437/merge");
+  // What the panel says. The text as written opens from the button after the sentence, outside the panel.
+  const panel = screen.getByTestId("task-manager-panel").textContent ?? "";
+  fireEvent.click(within(screen.getByTestId("task-manager-panel")).getByRole("button", { name: "See the text as written" }));
+  expect((await screen.findByTestId("said-details")).textContent).toContain("/repos/o/r/pulls/437/merge");
   expect(panel).toContain("GitHub hasn't run this pull request's required checks yet");
   expect(panel).not.toContain("My last try failed");
   expect(leaks(panel)).toEqual([]);
@@ -226,7 +225,7 @@ test("each owner's panel says each fact once", () => {
   }
 });
 
-test("an outside system's error stays under Details, beside the sentence made from it", () => {
+test("an outside system's error opens from the button after the sentence made from it", async () => {
   const s = standing({ owner: "supervisor", situation: "failure_unread", reason: "x", ask: null, moves: [], saw: "" });
   const said = { raw: "GitHub answered 502 Bad Gateway", raw_by: "outside", text: "GitHub could not be reached.", kind: null, wordings: { "casual.low": "GitHub could not be reached." } } as Served;
   s.panel = { opening: "I have this one.", said };
@@ -239,8 +238,9 @@ test("an outside system's error stays under Details, beside the sentence made fr
     </MantineProvider>,
   );
   const panel = screen.getByTestId("task-manager-panel");
-  expect(screen.getByTestId("said-details").textContent).toContain("GitHub answered 502 Bad Gateway");
   saysOnce(panel);
+  fireEvent.click(within(panel).getByRole("button", { name: "See the text as written" }));
+  expect((await screen.findByTestId("said-details")).textContent).toContain("GitHub answered 502 Bad Gateway");
 });
 
 test("a move that asks nothing is busy from the press, and a failure shows beside it", async () => {

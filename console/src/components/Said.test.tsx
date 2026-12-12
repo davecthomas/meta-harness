@@ -1,12 +1,12 @@
 // Created by the meta-harness in run t-e4f514cdb9db:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { expect, test } from "vitest";
 import { theme } from "../theme";
 import { saysOnce } from "../saysOnce";
-import { Said, SaidDetails } from "./Said";
+import { Said } from "./Said";
 
 const show = (node: React.ReactNode) => render(<MantineProvider theme={theme}><MemoryRouter>{node}</MemoryRouter></MantineProvider>);
 
@@ -59,10 +59,75 @@ test("a fuller details sentence that holds the shown one is drawn once, with its
   saysOnce(container);
 });
 
-test("Said inline and SaidDetails agree on the sentence", () => {
-  show(<div data-testid="line"><Said inline served={full({})} /><SaidDetails served={full({})} /></div>);
-  const container = screen.getByTestId("line");
-  expect(container.textContent).toBe("Pull request #1213 is open. Muxxy waits for its checks.");
+test("a sentence inside a line and one on its own line agree on the words", () => {
+  const { unmount } = show(<p data-testid="line"><Said inline served={full({})} /></p>);
+  const inline = screen.getByTestId("line").textContent;
+  unmount();
+  show(<div data-testid="line"><Said served={full({})} /></div>);
+  expect(inline).toBe("Pull request #1213 is open. Muxxy waits for its checks.");
+  expect(screen.getByTestId("line").textContent).toBe(inline);
+});
+
+const SEE = { name: "See the text as written" };
+const MERGE = 'GitHub PUT /repos/o/r/pulls/4/merge answered 405: {"message":"Pull Request is not mergeable"}';
+
+test("a sentence inside a line that say() rewrote opens the text as written from a button after its words", async () => {
+  show(<p data-testid="line">The merge failed: <Said raw={MERGE} inline /></p>);
+  const line = screen.getByTestId("line");
+  expect(line.textContent).toBe("The merge failed: GitHub refused it.");
+  expect(screen.queryByTestId("said-details")).toBeNull();
+  fireEvent.click(within(line).getByRole("button", SEE));
+  expect((await screen.findByTestId("said-details")).textContent).toBe(MERGE);
+});
+
+test("a sentence inside a line that say() left nothing of says where its words are, with the same button", async () => {
+  const raw = '{"message": "Bad credentials"}';
+  show(<p data-testid="line">The last read failed: <Said raw={raw} inline /></p>);
+  const line = screen.getByTestId("line");
+  expect(line.textContent).toBe("The last read failed: See the text as written.");
+  fireEvent.click(within(line).getByRole("button", SEE));
+  expect((await screen.findByTestId("said-details")).textContent).toBe(raw);
+});
+
+test("a sentence on its own line that say() left nothing of keeps the text as written under Details", () => {
+  show(<div data-testid="line"><Said raw='{"message": "Bad credentials"}' /></div>);
+  expect(screen.getByTestId("line").textContent).toContain("See the text as written.");
+  expect(screen.getByTestId("said-details").textContent).toContain("Bad credentials");
+});
+
+test("text as written that differs from the sentence only in case, stops or tone has no fold", () => {
+  const { unmount } = show(<p data-testid="line">Waiting: <Said raw="the owner does not want it yet" inline /></p>);
+  expect(screen.getByTestId("line").textContent).toBe("Waiting: The owner doesn't want it yet.");
+  expect(screen.queryByRole("button")).toBeNull();
+  unmount();
+  show(<Said raw="the owner does not want it yet" />);
+  expect(screen.queryByTestId("said-details")).toBeNull();
+});
+
+test("a fuller sentence for a sentence inside a line opens from the same button", async () => {
+  show(<p data-testid="line"><Said inline served={{
+    raw: "", wordings: { "casual.low": "Muxxy merges it once its checks pass." },
+    details: { text: "", wordings: { "casual.low": "The review found nothing to fix." } },
+  } as never} /></p>);
+  expect(screen.getByTestId("line").textContent).toBe("Muxxy merges it once its checks pass.");
+  fireEvent.click(screen.getByRole("button", SEE));
+  expect((await screen.findByTestId("said-full")).textContent).toBe("The review found nothing to fix.");
+});
+
+test("a served text with no sentence of its own shows its full sentence", () => {
+  show(<div data-testid="line"><Said served={{ raw: "", wordings: { "casual.low": "" }, details: { text: "", wordings: { "casual.low": "The review found nothing to fix." } } } as never} /></div>);
+  expect(screen.getByTestId("line").textContent).toBe("The review found nothing to fix.");
+  expect(screen.queryByTestId("said-details")).toBeNull();
+});
+
+test("a sentence inside a control draws no button of its own, since a button cannot hold another", () => {
+  const { container } = show(<>
+    <button type="button" data-testid="in-button">Try 1: <Said raw={MERGE} inline /></button>
+    <table><tbody><tr role="button" tabIndex={0} data-testid="in-row"><td><Said raw={MERGE} inline /></td></tr></tbody></table>
+  </>);
+  expect(screen.getByTestId("in-button").textContent).toBe("Try 1: GitHub refused it.");
+  expect(screen.getByTestId("in-row").textContent).toBe("GitHub refused it.");
+  expect(container.querySelectorAll("button button, [role=button] button")).toHaveLength(0);
 });
 
 test("a raw Muxxy wrote is not shown, and one an outside system wrote is", () => {

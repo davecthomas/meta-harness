@@ -203,7 +203,9 @@ test("a base branch that fails its checks is offered as Fix it, which starts its
   const calls = renderPanel((url) => (url.endsWith("/base-fix") ? json({ goal_id: "g-2", started: ["mh:1"] }) : json({ report: needing, written: true })));
 
   const [step] = await screen.findAllByTestId("report-action");
-  expect(step.textContent).toContain(said);
+  // The sentence starts with a capital; the words are the need's own, so no fold repeats them.
+  expect(step.textContent).toContain(`M${said.slice(1)}`);
+  expect(within(step).queryByTestId("said-details")).toBeNull();
   fireEvent.click(within(step).getByRole("button", { name: "Fix it" }));
   await waitFor(() => expect(calls.some((c) => c.url === "/v1/goals/g-2/base-fix" && c.init?.method === "POST")).toBe(true));
 });
