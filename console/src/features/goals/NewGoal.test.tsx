@@ -4,6 +4,7 @@ import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { NewGoal } from "./NewGoal";
 import { changed } from "../../data";
+import { holdSends, isBusy } from "../../pressTest";
 import { theme } from "../../theme";
 
 // The New goal page, one decision at a time (docs/technical-design.md).
@@ -654,6 +655,26 @@ test("a refused save says why until the form changes, and the next press saves",
   expect(screen.queryByTestId("goal-not-saved")).toBeNull();
   await next(3);
   fireEvent.click(screen.getByRole("button", { name: "Save and plan" }));
+  expect(await screen.findByText("Goal page")).toBeTruthy();
+  expect(created).toHaveLength(1);
+});
+
+test("Save and plan is busy from the press until the goal's page opens, and Save waits", async () => {
+  const created: Record<string, unknown>[] = [];
+  stub(created);
+  show();
+  await pick("describe");
+  await screen.findByRole("checkbox", { name: "o/a", checked: true });
+  await next(2);
+  fireEvent.change(screen.getByTestId("description"), { target: { value: "Add CSV export" } });
+  await next(3);
+  const start = await screen.findByRole("button", { name: "Save and plan" });
+  const held = holdSends();
+  fireEvent.click(start);
+  await waitFor(() => expect(held.sent).toContain("POST /v1/goals"));
+  expect(isBusy(start)).toBe(true);
+  expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+  held.pass();
   expect(await screen.findByText("Goal page")).toBeTruthy();
   expect(created).toHaveLength(1);
 });
