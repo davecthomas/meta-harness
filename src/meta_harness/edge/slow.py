@@ -4,6 +4,9 @@
 
 A read that is slow once is noise; a path that is often slow is a problem System health should list. The edge
 times each read and keeps the count here, so one warning a path an hour says how many ran over and the slowest.
+
+The count lives in the edge's memory and needs no store. A restart warns again at a path's next slow read, and
+problems.py holds that warning like any other repeat within the hour, so a deploy adds no sighting to System health.
 """
 
 import logging

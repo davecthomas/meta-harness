@@ -16,8 +16,10 @@ What is sent:
 The same problem is sent once an hour at most, with how many times it happened since it was last sent, so a
 problem that repeats every few seconds is one item and not a flood. A problem is the same when the same line
 of code logged it: its logger, its message before the values were filled in, and the file the call is in. Two
-files that log the same words under the same logger are two problems. The hold lives in the service's memory, so
-a restart, a deploy included, sends each problem again at its next record.
+files that log the same words under the same logger are two problems. The hour outlives a restart, a deploy's
+included: a starting Reporter reads back what its service sent in the last hour, and a stopping one sends what
+it held. So restarts add no sightings of a problem and lose none of its count, and System health's priority,
+which reads a day's count, moves only when the problem does.
 
 Version 2 of the event also says where the problem was logged (its logger, file and line), the kind its log
 call marked it with, if any (`extra={"problem": "setup"}`), and the task and goal ids its message named. System
@@ -39,13 +41,22 @@ import threading
 import time
 import traceback
 from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 from meta_harness import errors
 
+log = logging.getLogger("meta_harness.problems")
+
 EVENT = "service_problem"
 # How long the same problem is held back after it is sent.
 HOLD_SECONDS = 3600.0
+# How many of the last hour's problem events a starting Reporter reads back. Each service sends a problem once an
+# hour at most, so this is far more than all services' problems in an hour.
+RESUME_READ = 2000
+# How long a stopping Reporter waits for the event client to send what it held.
+CLOSE_FLUSH_SECONDS = 5.0
 # How much of a message is sent: enough to read what happened and what to do.
 MESSAGE_CHARS = 600
 # A warning that is one try of several: the retry rule logs these, and a later try usually works.
@@ -258,8 +269,27 @@ def reportable(record: logging.LogRecord) -> bool:
     return not RETRY.search(text)
 
 
+@dataclass
+class _Hour:
+    """One problem's hour: when it was last sent, on the Reporter's clock, and what has happened since. A held
+    record's ids and time are kept, so the next send says what the hour held and when, not only what its own
+    record said."""
+
+    sent: float
+    # How many records were held since the send, when the first of them happened (wall clock), and the task and
+    # goal ids they named.
+    held: int = 0
+    since: float | None = None
+    named: frozenset[str] = frozenset()
+    # What the first held record says, without its count: sent when the Reporter stops with records still held.
+    about: dict[str, Any] | None = None
+
+
 class Reporter(logging.Handler):
-    """Sends each reportable record on as a `service_problem` event, the same one once an hour at most."""
+    """Sends each reportable record on as a `service_problem` event, the same one once an hour at most.
+
+    read: the event client's read. Given, a starting Reporter starts each problem's hour from when its service last
+    sent it. flush: the event client's flush. Given, a stopping Reporter waits for what it held to be sent."""
 
     def __init__(
         self,
@@ -267,18 +297,43 @@ class Reporter(logging.Handler):
         emit: Callable[..., Any],
         clock: Callable[[], float] = time.monotonic,
         wall: Callable[[], float] = time.time,
+        read: Callable[..., dict[str, Any]] | None = None,
+        flush: Callable[[float], Any] | None = None,
     ) -> None:
         super().__init__(level=logging.WARNING)
         self.service = service
         self._emit = emit
+        self._flush = flush
         self._clock = clock
         self._wall = wall
         self._lock = threading.Lock()
-        # For each problem: when it was last sent, how many times it has happened since, when the first of those
-        # happened (wall clock), and the task and goal ids they named. A held record's ids and time are kept, so
-        # the next send says what the hour held and when, not only what its own record said.
-        self._seen: dict[str, tuple[float, int, float | None, frozenset[str]]] = {}
+        self._seen: dict[str, _Hour] = {}
         self._sending = threading.local()
+        if read is not None:
+            self._resume(read)
+
+    def _resume(self, read: Callable[..., dict[str, Any]]) -> None:
+        """Starts each problem's hour from when this service last sent it, read back from the event log in one
+        read. The hour lived in memory, so every restart sent each problem again at its next record. A log that
+        does not answer starts every hour afresh, as a new service's."""
+        try:
+            wall, now = self._wall(), self._clock()
+            page = read(0, RESUME_READ, before_position=2**62, event_type=EVENT, since=_iso(wall - HOLD_SECONDS))
+            for event in page.get("events") or []:
+                payload = event.get("payload") or {}
+                name = payload.get("signature")
+                sent = _sent_at(event)
+                if payload.get("service") != self.service or not isinstance(name, str) or sent is None:
+                    continue
+                if wall - sent >= HOLD_SECONDS:
+                    continue
+                # The send on this process's clock, which started again with the process.
+                at = now - max(0.0, wall - sent)
+                found = self._seen.get(name)
+                if found is None or found.sent < at:
+                    self._seen[name] = _Hour(at)
+        except Exception as err:  # noqa: BLE001 - a log that cannot be read leaves every hour to start afresh
+            log.info("the problems this service sent in the last hour could not be read back: %s", err)
 
     def emit(self, record: logging.LogRecord) -> None:
         # Sending an event may itself log: never report from inside a report.
@@ -292,58 +347,108 @@ class Reporter(logging.Handler):
             message = record.getMessage()
             named = frozenset(NAMED.findall(message))
             with self._lock:
-                last, waiting, held_since, held_named = self._seen.get(name, (None, 0, None, frozenset()))
-                if last is not None and now - last < HOLD_SECONDS:
-                    since = held_since if held_since is not None else self._wall()
-                    self._seen[name] = (last, waiting + 1, since, held_named | named)
+                hour = self._seen.get(name)
+                if hour is not None and now - hour.sent < HOLD_SECONDS:
+                    if not hour.held:
+                        hour.since, hour.about = self._wall(), self._about(record, name, message)
+                    hour.held += 1
+                    hour.named |= named
                     return
-                self._seen[name] = (now, 0, None, frozenset())
-            self._sending.now = True
-            try:
-                marked = mark(record)
-                fixed_at = fix_at(record)
-                raised = frames(record)
-                self._emit(
-                    EVENT,
-                    {
-                        "service": self.service,
-                        "level": record.levelname,
-                        "signature": name,
-                        "template_signature": template_signature(record),
-                        "message": message[:MESSAGE_CHARS],
-                        "count": waiting + 1,
-                        "logger": record.name,
-                        "path": where(record),
-                        "line": record.lineno,
-                        **({"mark": marked} if marked else {}),
-                        **({"fix_at": fixed_at} if fixed_at else {}),
-                        **({"frames": raised} if raised else {}),
-                        "named": sorted(named | held_named),
-                        # When the first held record happened: the held part of `count` is counted then.
-                        **({"held_since": _iso(held_since)} if waiting and held_since is not None else {}),
-                    },
-                    actor=self.service,
-                    schema_version=VERSION,
-                )
-            finally:
-                self._sending.now = False
+                self._seen[name] = _Hour(now)
+            # The hour that ended, now this send's alone: what it held goes with this record.
+            ended = hour if hour is not None and hour.held else _Hour(now)
+            self._send(self._about(record, name, message), ended.held + 1, ended.named | named, ended.since)
         except Exception:  # noqa: BLE001 - reporting a problem never becomes one
             return
 
+    def close(self) -> None:
+        """Sends what each problem held since its last send, and waits for the event client to send it. On a clean
+        stop, a deploy's included, logging.shutdown closes every handler, so a stop loses no problem's count."""
+        try:
+            now, held = self._clock(), []
+            with self._lock:
+                for name, hour in list(self._seen.items()):
+                    if hour.held:
+                        held.append(hour)
+                        self._seen[name] = _Hour(now)
+            for hour in held:
+                if hour.about is not None:
+                    self._send(hour.about, hour.held, hour.named, hour.since)
+            if held and self._flush is not None:
+                self._flush(CLOSE_FLUSH_SECONDS)
+        except Exception:  # noqa: BLE001 - reporting a problem never becomes one
+            pass
+        finally:
+            super().close()
+
+    def _about(self, record: logging.LogRecord, name: str, message: str) -> dict[str, Any]:
+        """What an event says of the record it is sent for, without the count of records it covers. A record logged
+        while this reads the record is never reported: a held record is read under the lock."""
+        self._sending.now = True
+        try:
+            marked, fixed_at, raised = mark(record), fix_at(record), frames(record)
+        finally:
+            self._sending.now = False
+        return {
+            "service": self.service,
+            "level": record.levelname,
+            "signature": name,
+            "template_signature": template_signature(record),
+            "message": message[:MESSAGE_CHARS],
+            "logger": record.name,
+            "path": where(record),
+            "line": record.lineno,
+            **({"mark": marked} if marked else {}),
+            **({"fix_at": fixed_at} if fixed_at else {}),
+            **({"frames": raised} if raised else {}),
+        }
+
+    def _send(self, about: dict[str, Any], count: int, named: frozenset[str], since: float | None) -> None:
+        """Sends one `service_problem` event covering `count` records, never reporting what sending it logs."""
+        self._sending.now = True
+        try:
+            self._emit(
+                EVENT,
+                {
+                    **about,
+                    "count": count,
+                    "named": sorted(named),
+                    **({"held_since": _iso(since)} if since is not None else {}),
+                },
+                actor=self.service,
+                schema_version=VERSION,
+            )
+        finally:
+            self._sending.now = False
+
 
 def _iso(at: float) -> str:
-    from datetime import UTC, datetime
-
     return datetime.fromtimestamp(at, UTC).isoformat()
 
 
-def install(service: str, emit: Callable[..., Any]) -> Reporter:
-    """Starts sending this service's problems on. emit: the event client's emit. Installing twice replaces the
-    first, so a service that starts its logging again reports each problem once."""
+def _sent_at(event: dict[str, Any]) -> float | None:
+    """When an event was recorded, as a timestamp; None when it says no time that can be read."""
+    at = str(event.get("time_utc") or event.get("created_at") or "")
+    try:
+        return datetime.fromisoformat(at.replace("Z", "+00:00")).astimezone(UTC).timestamp() if at else None
+    except ValueError:
+        return None
+
+
+def install(
+    service: str,
+    emit: Callable[..., Any],
+    read: Callable[..., dict[str, Any]] | None = None,
+    flush: Callable[[float], Any] | None = None,
+) -> Reporter:
+    """Starts sending this service's problems on. emit, read and flush: the event client's (Reporter says what read
+    and flush are for). Installing twice replaces the first, which sends what it held, so a service that starts
+    its logging again reports each problem once and loses none of its count."""
     root = logging.getLogger()
     for handler in [h for h in root.handlers if isinstance(h, Reporter)]:
         root.removeHandler(handler)
-    reporter = Reporter(service, emit)
+        handler.close()
+    reporter = Reporter(service, emit, read=read, flush=flush)
     root.addHandler(reporter)
     return reporter
 
@@ -357,18 +462,13 @@ READ = 300
 def recent(events: Any, now: float | None = None) -> list[dict[str, Any]]:
     """Each problem a service reported in the last day, newest first: its service, level and message, how many
     times it happened in all, and when it last did. One entry for a problem, however often it was sent."""
-    from datetime import UTC, datetime
-
     page = events.read(0, READ, before_position=2**62, event_type=EVENT)["events"]
     cutoff = (now if now is not None else time.time()) - RECENT_SECONDS
     found: dict[str, dict[str, Any]] = {}
     for event in sorted(page, key=lambda e: e["position"]):
         payload = event.get("payload") or {}
         at = str(event.get("time_utc") or event.get("created_at") or "")
-        try:
-            when = datetime.fromisoformat(at.replace("Z", "+00:00")).astimezone(UTC).timestamp() if at else 0.0
-        except ValueError:
-            when = 0.0
+        when = _sent_at(event)
         if when and when < cutoff:
             continue
         name = str(payload.get("signature") or "")

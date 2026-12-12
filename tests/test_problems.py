@@ -2,8 +2,12 @@
 
 import logging
 import time
+from datetime import UTC, datetime
 
-from meta_harness import problems
+import jsonschema
+
+from meta_harness import problems, remote
+from meta_harness.events import types
 
 
 def _reporter(clock=None):
@@ -78,6 +82,132 @@ def test_installing_twice_leaves_one_reporter():
         problems.install("planner", lambda *a, **k: None)
         second = problems.install("planner", lambda *a, **k: None)
         assert [h for h in root.handlers if isinstance(h, problems.Reporter)] == [second]
+    finally:
+        for handler in [h for h in root.handlers if isinstance(h, problems.Reporter)]:
+            root.removeHandler(handler)
+        for handler in before:
+            root.addHandler(handler)
+
+
+class Log:
+    """The event service in memory: what a Reporter sends, stamped with when it was sent, read back as the service
+    reads it (`event_type` and `since` filters)."""
+
+    def __init__(self, wall: list[float]) -> None:
+        self.wall = wall
+        self.events: list[dict] = []
+        self.flushed = 0
+
+    def emit(self, kind: str, payload: dict, **fields: object) -> None:
+        at = datetime.fromtimestamp(self.wall[0], UTC).isoformat()
+        self.events.append({"position": len(self.events) + 1, "event_type": kind, "payload": payload, "time_utc": at})
+
+    def read(self, from_position: int = 0, limit: int = 500, before_position: int | None = None, **filters: str):
+        since = datetime.fromisoformat(filters["since"]) if "since" in filters else None
+        found = [
+            e
+            for e in self.events
+            if e["event_type"] == filters.get("event_type")
+            and (since is None or datetime.fromisoformat(e["time_utc"]) >= since)
+        ]
+        return {"events": found[-limit:]}
+
+    def flush(self, timeout: float = 10.0) -> bool:
+        self.flushed += 1
+        return True
+
+    def sent(self) -> list[dict]:
+        return [e["payload"] for e in self.events]
+
+
+def _restarted(log: Log, clock: list[float], wall: list[float], service: str = "planner") -> problems.Reporter:
+    return problems.Reporter(
+        service, log.emit, clock=lambda: clock[0], wall=lambda: wall[0], read=log.read, flush=log.flush
+    )
+
+
+def test_a_restarted_reporter_holds_a_problem_its_service_sent_within_the_hour():
+    """The hold lived in the process's memory, so the first repeat after each deploy's restart was sent at once:
+    restarts added sightings of a problem that happened no more often."""
+    clock, wall = [0.0], [1_000_000.0]
+    log = Log(wall)
+    _restarted(log, clock, wall).emit(_record(logging.ERROR, "could not read %s", "g-1"))
+    assert len(log.events) == 1
+
+    # Ten minutes on, a deploy restarts the service: a new process, whose clock starts again.
+    clock[0], wall[0] = 0.0, 1_000_600.0
+    after = _restarted(log, clock, wall)
+    after.emit(_record(logging.ERROR, "could not read %s", "g-2"))
+    assert len(log.events) == 1, "held: the service sent this problem ten minutes ago"
+
+    # The hour counts from the send before the restart.
+    clock[0], wall[0] = 3000.0, 1_003_600.0
+    after.emit(_record(logging.ERROR, "could not read %s", "g-3"))
+    assert len(log.events) == 2 and log.sent()[1]["count"] == 2, "the one held across the restart, and this one"
+
+
+def test_another_service_s_send_of_the_same_problem_holds_nothing_here():
+    clock, wall = [0.0], [1_000_000.0]
+    log = Log(wall)
+    _restarted(log, clock, wall, service="tasks").emit(_record(logging.ERROR, "could not read %s", "g-1"))
+
+    wall[0] = 1_000_060.0
+    _restarted(log, clock, wall).emit(_record(logging.ERROR, "could not read %s", "g-1"))
+
+    assert [p["service"] for p in log.sent()] == ["tasks", "planner"]
+
+
+def test_closing_a_reporter_sends_what_it_held_so_a_deploy_loses_no_count():
+    """Every service stops on a deploy. The records held since the last send were never sent, so System health
+    undercounted them."""
+    clock, wall = [0.0], [1_000_000.0]
+    log = Log(wall)
+    reporter = _restarted(log, clock, wall)
+    reporter.emit(_record(logging.WARNING, "task %s could not be read", "t-000000000000"))
+    for n in (1, 2):
+        clock[0], wall[0] = 60.0 * n, 1_000_000.0 + 60 * n
+        reporter.emit(_record(logging.WARNING, "task %s could not be read", f"t-00000000000{n}"))
+    assert len(log.events) == 1
+
+    reporter.close()
+
+    assert len(log.events) == 2, "one event for what the problem held"
+    held = log.sent()[1]
+    assert held["count"] == 2 and held["named"] == ["t-000000000001", "t-000000000002"]
+    assert held["held_since"].startswith("1970-01-12T13:47:40")
+    assert held["signature"] == log.sent()[0]["signature"] and held["level"] == "WARNING"
+    jsonschema.validate(held, types.by_key()[(problems.EVENT, problems.VERSION)].json_schema)
+    assert log.flushed == 1, "it is sent before the process ends"
+
+    reporter.close()
+    assert len(log.events) == 2, "closing again sends nothing more"
+
+
+def test_a_reporter_whose_event_read_fails_starts_empty_and_still_sends():
+    sent: list[dict] = []
+
+    def read(*args: object, **filters: str) -> dict:
+        raise remote.Unreachable("events", "GET /v1/events")
+
+    reporter = problems.Reporter("planner", lambda kind, payload, **fields: sent.append(payload), read=read)
+    reporter.emit(_record(logging.ERROR, "could not read %s", "g-1"))
+
+    assert len(sent) == 1
+
+
+def test_installing_again_sends_what_the_first_reporter_held():
+    root = logging.getLogger()
+    before = [h for h in root.handlers if isinstance(h, problems.Reporter)]
+    log = Log([time.time()])
+    try:
+        first = problems.install("planner", log.emit, log.read, log.flush)
+        for goal in ("g-1", "g-2"):
+            first.emit(_record(logging.ERROR, "could not read %s", goal))
+        assert len(log.events) == 1
+
+        problems.install("planner", log.emit, log.read, log.flush)
+
+        assert [p["count"] for p in log.sent()] == [1, 1], "the held record is sent, not lost"
     finally:
         for handler in [h for h in root.handlers if isinstance(h, problems.Reporter)]:
             root.removeHandler(handler)
