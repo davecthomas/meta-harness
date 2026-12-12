@@ -18,10 +18,11 @@ Each text is cleaned by one skill, chosen by who reads it (`skill_for`):
        for the writing skill, has fewer findings than before. With findings left, or after a failed call, the
        pass tries once more.
     4. The last step, by who reads the text (`_last_step`). An operator's text has each sentence that still
-       breaks the rule for Muxxy's own pages left out (`said.checked`): those pages show no internals. An
-       engineer's text keeps every sentence. It names code, paths and errors on purpose, and Muxxy reads its
-       Paths:, Depends on: and Repo: lines back. So the pass may rewrite such a sentence but never drops it,
-       and a text that lost any part above goes out as it was written.
+       breaks the rule for Muxxy's own pages left out (`said.checked`): those pages show no internals. The
+       outcome counts them apart from a rewrite (`Outcome.left_out`). An engineer's text keeps every sentence.
+       It names code, paths and errors on purpose, and Muxxy reads its Paths:, Depends on: and Repo: lines
+       back. So the pass may rewrite such a sentence but never drops it, and a text that lost any part above
+       goes out as it was written.
 
 The pass never stops a post: a scanner that cannot run, a HTTP Gateway that does not answer, or a rewrite
 that fails its checks all leave the original text, with the reason in the outcome. The task policy's
@@ -93,6 +94,7 @@ class Outcome:
     findings_after: int | None = None
     categories: dict[str, int] = field(default_factory=dict)
     rewritten: bool = False
+    # The skill's rewrite is what is posted. A sentence the last step left out is no rewrite: it is `left_out`.
     kept: bool = False
     # Why the text was left as it was, or what a kept rewrite still has: empty for a text that needed nothing
     # and for one its skill left clean.
@@ -105,13 +107,23 @@ class Outcome:
     # Every sentence of an operator's text broke the rule, so `said.checked` left nothing: `before` holds the text
     # as written. An engineer's text is never emptied.
     emptied: bool = False
+    # How many sentences of an operator's text `said.checked` left out, after the rewrite or in place of one.
+    left_out: int = 0
+
+
+def left_out_note(count: int) -> str:
+    """How a count of sentences the last step left out reads in a note or a record: empty for none."""
+    if not count:
+        return ""
+    return f"{count} sentence{'' if count == 1 else 's'} left out"
 
 
 def record(kind: str, outcomes: list[Outcome | None], **extra: Any) -> dict[str, Any] | None:
     """The `writing_checked` event's payload for the texts of one post: a pull request description, a review
     with its findings, a comment, an issue. None when the pass looked at none of them (it is off, or they
     were empty). The original and the rewrite are carried only for a text that changed, so a clean post
-    records a line and not its body."""
+    records a line and not its body. `kept` counts the skill's rewrites alone: sentences the last step left out
+    are counted among the reasons, so an admin tells a cut from a rewrite and still sees why a rewrite failed."""
     looked = [outcome for outcome in outcomes if outcome is not None]
     if not looked:
         return None
@@ -119,6 +131,8 @@ def record(kind: str, outcomes: list[Outcome | None], **extra: Any) -> dict[str,
     for outcome in looked:
         categories.update(outcome.categories)
     cost = sum((Decimal(outcome.usd_cost or "0") for outcome in looked), Decimal(0))
+    reasons = [outcome.reason for outcome in looked if outcome.reason]
+    reasons.append(left_out_note(sum(outcome.left_out for outcome in looked)))
     return {
         "kind": kind,
         "texts": len(looked),
@@ -126,10 +140,12 @@ def record(kind: str, outcomes: list[Outcome | None], **extra: Any) -> dict[str,
         "categories": dict(categories),
         "rewritten": sum(1 for outcome in looked if outcome.rewritten),
         "kept": sum(1 for outcome in looked if outcome.kept),
-        "reasons": list(dict.fromkeys(outcome.reason for outcome in looked if outcome.reason)),
+        "reasons": list(dict.fromkeys(reason for reason in reasons if reason)),
         "model": next((outcome.model for outcome in looked if outcome.model), ""),
         "usd_cost": str(cost),
-        "changes": [{"before": outcome.before, "after": outcome.text} for outcome in looked if outcome.kept],
+        "changes": [
+            {"before": outcome.before, "after": outcome.text} for outcome in looked if outcome.kept or outcome.left_out
+        ],
         "skills": sorted({outcome.skill for outcome in looked if outcome.skill}),
         **extra,
     }
@@ -535,12 +551,13 @@ def _last_step(outcome: Outcome, original: str, reader: str) -> Outcome:
     pages, has each sentence that still breaks the rule for those pages left out (`said.checked`). An engineer's
     text keeps every sentence: it names code, paths and errors on purpose, and Muxxy reads its structured lines
     back. Its rewrite was held to `lost` already; held to it again here, so a text that lost any part goes out
-    as it was written, whatever step comes before this one."""
+    as it was written, whatever step comes before this one. A sentence left out is counted in `left_out`, never
+    as a rewrite: `kept` and the reason stay as the skill's step left them."""
     if reader == OPERATOR:
-        text = said.checked(outcome.text)
+        text, outcome.left_out = said.checked_counted(outcome.text)
         if text != outcome.text:
             outcome.before = outcome.before or outcome.text
-            outcome.text, outcome.kept = text, True
+            outcome.text = text
             outcome.emptied = not text.strip()
         return outcome
     if outcome.text != original and (reason := lost(original, outcome.text, reader)):

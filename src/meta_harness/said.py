@@ -1136,7 +1136,14 @@ def checked(text: str) -> str:
     """The text with each sentence that still breaks the rule (`breaks`) left out whole (`sentences`). Code is not
     read, fenced or indented, and neither are table rows, code spans, links and issue refs. A line left with no
     sentence is dropped, with its list marker; a line that loses nothing stays as written."""
+    return checked_counted(text)[0]
+
+
+def checked_counted(text: str) -> tuple[str, int]:
+    """The text as `checked` leaves it, and how many sentences it left out. The writing pass records a sentence
+    left out apart from a rewrite its skill made (run_service/writing.py)."""
     lines: list[str] = []
+    left_out = 0
     fenced = ""
     # Whether the line before was blank, indented code or a fence, or there was none: where indented code may start.
     after_gap = True
@@ -1160,11 +1167,12 @@ def checked(text: str) -> str:
         marker = _marker(line)
         parts = sentences(line[len(marker) :])
         kept = [part for part in parts if not breaks(_REF.sub("", _URL.sub("", _CODE_SPAN.sub("", part))))]
+        left_out += len(parts) - len(kept)
         if len(kept) == len(parts):
             lines.append(line)
         elif kept:
             lines.append(marker + " ".join(kept))
-    return "\n".join(lines)
+    return "\n".join(lines), left_out
 
 
 def refs(kind: str | None, facts: dict[str, Any] | None, text: str) -> list[dict[str, str]]:
