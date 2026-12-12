@@ -302,3 +302,25 @@ async def test_a_users_own_checks_are_kept_apart_from_the_checks_every_task_shar
     base_checks.record(kept_as, "b0b0b0", "uv run pytest -q", 0, "ok")
     assert base_checks.kept(shared_as, "b0b0b0", his).missing, "his task still has the shared checks to run"
     assert not base_checks.kept(kept_as, "b0b0b0", ["uv run pytest -q"]).missing
+
+
+async def test_the_repos_result_and_a_users_own_result_at_one_commit_each_record_an_event(base, monkeypatch):
+    """Their ids named the repo, not who the result is kept for: once one was in, the event service dropped the
+    other's as a copy, and what reads the base's checks saw only one of them."""
+    repo, ran, emitted, _ = base
+    ana = f"{repo}#ana@example.com"
+
+    async def checks_for(request):
+        return CHECKS, ana if request.task_id == "t-ana" else repo
+
+    monkeypatch.setattr(base_checks, "_checks_for", checks_for)
+
+    await ActivityEnvironment().run(base_checks.run_base_checks, _asked(repo, "t-bo", "b0b0b0"))
+    await ActivityEnvironment().run(base_checks.run_base_checks, _asked(repo, "t-ana", "b0b0b0"))
+
+    assert ran == CHECKS + CHECKS, "each holder runs its own"
+    ids = [fields["event_id"] for _, _, fields in emitted]
+    assert len(set(ids)) == 4, "one event for each holder's result for each check"
+    assert ids[:2] == [events.stable_id("base-check", repo.lower(), "b0b0b0", c) for c in CHECKS], (
+        "the repo's own checks keep the ids they had"
+    )

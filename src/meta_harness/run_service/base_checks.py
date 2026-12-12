@@ -279,22 +279,31 @@ def _keep_as_passed(request: BaseChecksRequest, commit: str, commands: list[str]
     """Keeps each standing check with no result as passing, on the code host's word, and says so."""
     for command in claim(held_as, commit, commands, request.task_id):
         record(held_as, commit, command, 0, HOST_SAID)
-        events.emit(
-            "base_check_ran",
-            {
-                "repo": request.repo,
-                "commit": commit,
-                "command": command,
-                "passed": True,
-                "exit_code": 0,
-                "output": HOST_SAID,
-                "source": "code_host",
-                **({"goal_id": request.goal_id} if request.goal_id else {}),
-            },
-            event_id=events.stable_id("base-check", request.repo.lower(), commit, command),
-            **({"task_id": request.task_id} if request.task_id else {}),
-            **({"tags": {"goal_id": request.goal_id}} if request.goal_id else {}),
-        )
+        _ran(request, held_as, commit, command, 0, HOST_SAID, source="code_host")
+
+
+def _ran(
+    request: BaseChecksRequest, held_as: str, commit: str, command: str, code: int, output: str, **more: str
+) -> None:
+    """Records how a check ended on a commit as a base_check_ran event. Its id names who the result is kept for:
+    the repo, or a user's own checks (_checks_for). Named by the repo, a user's result and the repo's at one commit
+    had one id, and the event service kept whichever came first. For the repo's own checks the id is as it was."""
+    events.emit(
+        "base_check_ran",
+        {
+            "repo": request.repo,
+            "commit": commit,
+            "command": command,
+            "passed": code == 0,
+            "exit_code": code,
+            "output": output,
+            **more,
+            **({"goal_id": request.goal_id} if request.goal_id else {}),
+        },
+        event_id=events.stable_id("base-check", held_as.lower(), commit, command),
+        **({"task_id": request.task_id} if request.task_id else {}),
+        **({"tags": {"goal_id": request.goal_id}} if request.goal_id else {}),
+    )
 
 
 @activity.defn
@@ -335,21 +344,7 @@ async def run_base_checks(request: BaseChecksRequest) -> BaseChecksResult:
             await asyncio.to_thread(record, held_as, request.commit, command, code, shown)
             progress["base_checks"] += 1
             print(f"{tag} base check `{command}` at {request.commit[:12]}: exit {code}", flush=True)
-            events.emit(
-                "base_check_ran",
-                {
-                    "repo": request.repo,
-                    "commit": request.commit,
-                    "command": command,
-                    "passed": code == 0,
-                    "exit_code": code,
-                    "output": shown,
-                    **({"goal_id": request.goal_id} if request.goal_id else {}),
-                },
-                event_id=events.stable_id("base-check", request.repo.lower(), request.commit, command),
-                **({"task_id": request.task_id} if request.task_id else {}),
-                **({"tags": {"goal_id": request.goal_id}} if request.goal_id else {}),
-            )
+            _ran(request, held_as, request.commit, command, code, shown)
     finally:
         # Whatever stopped it, the checks not finished are another task's to run, and the sandbox goes.
         await asyncio.shield(asyncio.to_thread(let_go, held_as, request.commit, mine))

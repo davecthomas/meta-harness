@@ -39,7 +39,8 @@ A sweep also watches the pull request of each of the goal's tasks that ended
 `ready` or `review_unresolved`, which no RunTask workflow watches any more. It
 reads the pull request and its head commit's checks from GitHub, records each
 change as an event (`pull_request_checks` once a new head commit's checks
-settle, `pull_request_merged`, `pull_request_closed`) with the event id the
+settle, and again when a re-run there ends another way, `pull_request_merged`,
+`pull_request_closed`) with the event id the
 workflow uses for the same fact, so the fact is recorded once whoever sees it,
 and reports a merge to the task service as `closed` and a close without
 merging as `canceled`. It reads too the pull request of each of the goal's
@@ -123,6 +124,7 @@ from meta_harness.planner.tracker import Issue, Tracker, outside_author, task_te
 from meta_harness import code_hosts
 from meta_harness.code_hosts import CodeHostError, PullRequest
 from meta_harness.run_service import base_failures
+from meta_harness.run_service.events import checks_id
 from meta_harness.scheduler.admission import AT_PULL_REQUEST
 from meta_harness.supervisor import pulls
 from meta_harness.tasks.client import TaskApiError, TaskClient
@@ -1227,19 +1229,21 @@ async def _record_checks(goal: dict, task: dict, pull: PullRequest, host: code_h
         # A pull request whose base the code host did not name leaves every failure the change's.
         whose = await base_failures.of_head(pull.repo, pull.base, pull.head_sha, failed, host=host)
         failed, inherited = whose.caused, whose.inherited
+    state = "failed" if failed else "passed"
     events.emit(
         "pull_request_checks",
         {
             "head_sha": pull.head_sha,
-            "state": "failed" if failed else "passed",
+            "state": state,
             "failed": failed,
             **({"inherited": inherited} if inherited else {}),
         },
         task_id=task["id"],
         actor="planner",
         tags={"goal_id": goal["id"]},
-        # The workflow's event id for the same fact, so the event service keeps one, whoever saw it first.
-        event_id=stable_event_id(task["id"], "pull_request_checks", pull.head_sha),
+        # The workflow's event id for the same outcome, so the event service keeps one, whoever saw it first. A
+        # re-run at the same head that ends another way is a new outcome, and its event is kept.
+        event_id=checks_id(task["id"], pull.head_sha, state, failed),
     )
 
 
