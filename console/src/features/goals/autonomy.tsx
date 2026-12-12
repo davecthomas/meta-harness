@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
 import { SegmentedControl, Text, Tooltip } from "@mantine/core";
-import { call } from "../../client";
+import { api } from "../../api";
+import { useData } from "../../data";
 
 // How much Muxxy does for a goal without asking: four levels, named as a car's driving profiles are, since
 // that is what they are. One place for their names, their one-line description and their hover help, so
@@ -42,27 +42,12 @@ export const AUTONOMY: Record<Autonomy, { label: string; says: string; help: str
 const ORDER: Autonomy[] = ["ask", "standard", "full", "yolo"];
 // What the picker offers until the sysadmin's list is read, and when it cannot be: every level but YOLO.
 const USUAL: Autonomy[] = ["ask", "standard", "full"];
-let offered: Promise<Autonomy[]> | null = null;
 
-// The levels the sysadmin offers, read once for the page. Tests and a sysadmin's save start it again.
-export function forgetOfferedModes() {
-  offered = null;
-}
-
+// The levels the sysadmin offers, from the defaults the store holds: a sysadmin's save reaches every page showing
+// the picker, in every tab, with no reload.
 function useOffered(): Autonomy[] {
-  const [modes, setModes] = useState<Autonomy[]>(USUAL);
-  useEffect(() => {
-    offered ??= call<{ autonomy_modes?: Autonomy[] }>("/v1/me/defaults").then(
-      (d) => (d.autonomy_modes?.length ? ORDER.filter((m) => d.autonomy_modes!.includes(m)) : USUAL),
-      () => USUAL,
-    );
-    let live = true;
-    void offered.then((found) => live && setModes(found));
-    return () => {
-      live = false;
-    };
-  }, []);
-  return modes;
+  const modes = useData(api.settingDefaults()).data?.autonomy_modes;
+  return modes?.length ? ORDER.filter((m) => modes.includes(m)) : USUAL;
 }
 
 export const autonomyOf = (goal: { autonomy?: Autonomy | null; auto_merge?: boolean }): Autonomy =>

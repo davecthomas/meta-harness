@@ -1,5 +1,5 @@
 import { Alert, Stack, Text } from "@mantine/core";
-import { AUTONOMY, forgetOfferedModes, type Autonomy } from "../goals/autonomy";
+import { AUTONOMY, type Autonomy } from "../goals/autonomy";
 import { InlineField } from "../../components/InlineField";
 import { Facts } from "../../components/ui";
 import { isChanged, type Path } from "./staging";
@@ -118,7 +118,6 @@ export function TaskPolicyView({ policy, maxSandboxes, staging }: { policy: Reco
             readOnly={s.readOnly}
             onCommit={(v) => {
               if (!v.length) return "Offer at least one mode";
-              forgetOfferedModes();
               s.stage(["autonomy_modes"], (Object.keys(AUTONOMY) as Autonomy[]).filter((m) => v.includes(m)));
             }}
           />,

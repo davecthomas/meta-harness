@@ -3,7 +3,6 @@ import { MemoryRouter } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
-import { forgetOfferedModes } from "../goals/autonomy";
 import { REMOVED, SHIPPED_LABEL, SystemHealthView } from "./SystemHealthView";
 import { reasonTarget } from "./staging";
 
@@ -11,7 +10,6 @@ import { reasonTarget } from "./staging";
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  forgetOfferedModes();
 });
 
 const DOC = {

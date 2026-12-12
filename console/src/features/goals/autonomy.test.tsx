@@ -1,13 +1,13 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
-import { AutonomyPicker, forgetOfferedModes, approvesItself, mergesItself, type Autonomy } from "./autonomy";
+import { changed } from "../../data";
+import { AutonomyPicker, approvesItself, mergesItself, type Autonomy } from "./autonomy";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
-  forgetOfferedModes();
 });
 
 function show(offered: Autonomy[] | null, value: Autonomy = "standard") {
@@ -44,6 +44,23 @@ test("a goal at a level no longer offered still shows it chosen", async () => {
   show(["ask", "standard", "full"], "yolo");
   expect(await screen.findByTestId("autonomy-yolo")).toBeTruthy();
   expect(screen.getByTestId("autonomy-says").textContent).toContain("approves its own plan");
+});
+
+test("an account or config change reads the autonomy levels again", async () => {
+  let offered: Autonomy[] = ["ask", "standard", "full"];
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ autonomy_modes: offered }), { status: 200, headers: { "Content-Type": "application/json" } })));
+  render(<MantineProvider theme={theme}><AutonomyPicker label="How much Muxxy does without asking" value="standard" onChange={() => undefined} /></MantineProvider>);
+  expect(await screen.findByTestId("autonomy-ask")).toBeTruthy();
+  expect(screen.queryByTestId("autonomy-yolo")).toBeNull();
+  // A sysadmin offers YOLO: every page showing the picker offers it, with no reload.
+  offered = ["standard", "full", "yolo"];
+  await act(() => changed({ kinds: ["config"] }));
+  expect(await screen.findByTestId("autonomy-yolo")).toBeTruthy();
+  expect(screen.queryByTestId("autonomy-ask")).toBeNull();
+  offered = ["ask", "standard"];
+  await act(() => changed({ kinds: ["account"] }));
+  expect(await screen.findByTestId("autonomy-ask")).toBeTruthy();
+  expect(screen.queryByTestId("autonomy-full")).toBeNull();
 });
 
 test("YOLO merges its own pull requests, as Assertive does", () => {

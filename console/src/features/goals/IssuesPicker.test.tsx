@@ -3,7 +3,7 @@ import { MantineProvider } from "@mantine/core";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
 import { IssuesPicker } from "./IssuesPicker";
-import { forgetIssueLists, PAUSE_MS } from "./issueFinder";
+import { PAUSE_MS } from "./issueFinder";
 import { retries } from "../../client";
 import { fakeTime, pass } from "../../testClock";
 import { setTrackers } from "../trackers/refs";
@@ -14,7 +14,6 @@ import { NOTHING_CHANGED } from "../../action";
 import { READS_AGAIN } from "../../data";
 
 beforeEach(() => {
-  forgetIssueLists();
   retries.baseMs = 0;
 });
 afterEach(() => vi.unstubAllGlobals());
