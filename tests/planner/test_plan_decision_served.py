@@ -114,6 +114,18 @@ def test_an_approved_plan_of_a_goal_with_work_going_on_offers_plan_again_at_ever
     assert shown["review_button"] is None and shown["review_again"] is None
 
 
+@pytest.mark.parametrize("autonomy", AUTONOMY)
+def test_an_approved_plan_of_a_goal_that_only_planned_offers_plan_again_at_every_autonomy(
+    autonomy: str, yolo_on: None
+) -> None:
+    # Its route takes it back to planning (goal_moves.replannable), so its owner need not send a change or build a
+    # plan they no longer want to get a new one.
+    goal = _goal(autonomy, "paused", plan_only=True, plan_approved_at="2026-12-01T10:00:00Z")
+    shown = yolo.for_page(goal, PLAN, actions.plan_decision(goal, PLAN, planning_usd="4.00"))
+    assert shown["state"] == "approved" and shown["planning"] is False
+    assert shown["buttons"] == [{"action": "replan", "label": "Plan again (up to $4)"}]
+
+
 @pytest.mark.parametrize("status", ["met", "canceled", "paused", "budget_exhausted"])
 def test_an_approved_plan_of_any_other_goal_offers_nothing(status: str) -> None:
     goal = _goal("standard", status, plan_approved_at="2026-12-01T10:00:00Z")

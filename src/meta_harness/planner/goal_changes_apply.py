@@ -10,8 +10,9 @@ A change revises the plan the way Plan again with a note does, by the goal's sta
     paused with its plan only   the goal goes back to planning, then a revising run starts; approving the revised
                                 plan pauses the goal again, and Build this plan builds that plan
 
-Any other goal (paused before it started, over budget) only keeps the change. The run spends from the goal's
-planning budget, as Plan again does.
+The last two are the goals `goal_moves.replannable` takes back to planning, the rule Plan again uses too. Any
+other goal (paused before it started, paused by its owner, over budget) only keeps the change. The run spends from
+the goal's planning budget, as Plan again does.
 
 A goal that only planned once stayed paused while its revising run drafted. The plan that run saved could not be
 approved, since only a planning goal's plan can be, and Build this plan then built the plan from before the
@@ -45,12 +46,6 @@ def unstarted(why: str) -> str:
     )
 
 
-def under_way(goal: dict) -> bool:
-    """Whether a revising run sends the goal back to planning first: it works under its approved plan, or it only
-    planned and waits for Build this plan (goal_moves.planned_only)."""
-    return goal["status"] in ("active", "stalled") or goal_moves.planned_only(goal)
-
-
 def newer_plan(conn: psycopg.Connection, goal: dict) -> bool:
     """Whether a goal that only planned has a plan newer than the one it approved: a run drafting one, or a
     version saved after the approval. Nobody can approve that plan while the goal is paused, so it goes back to
@@ -77,18 +72,19 @@ async def revise(
     issues_of: Callable[[dict], Awaitable[list]],
     before_start: Callable[[], Awaitable[None]] | None = None,
 ) -> list[str]:
-    """The steps Plan again and a saved change share: a goal under way goes back to planning, before_start runs
-    (it may refuse), and the revising run starts, held to what planning may spend without asking when Muxxy
-    asks. If the run does not start, the goal goes back to the state it left: to work under the plan it has, or
-    to waiting for Build this plan. A goal in planning whose old plan stands gets no run of its own (plan_pass).
+    """The steps Plan again and a saved change share: a goal whose approved plan may be planned again
+    (goal_moves.replannable) goes back to planning, before_start runs (it may refuse), and the revising run
+    starts, held to what planning may spend without asking when Muxxy asks. If the run does not start, the goal
+    goes back to the state it left: to work under the plan it has, or to waiting for Build this plan. A goal in
+    planning whose old plan stands gets no run of its own (plan_pass).
 
     note: the change the run is for, saved on the goal (goal_changes.add) before the run starts; None for Plan
     again with no note. A start refused once before_start is done raises nothing when a change was saved: the
     change stays, and the answer is why no run started, for the route to say. A resend of that change saves
     nothing twice. Returns no lines when the run started, or when no change was saved and nothing failed."""
     goal_id = goal["id"]
-    moved = under_way(goal) and bool(goal.get("plan_approved_at"))
-    if under_way(goal):
+    moved = goal_moves.replannable(goal)
+    if moved:
         goal = await plan_again(goal_id, who)
     ready = False
     try:
@@ -120,7 +116,7 @@ def applier(
 
     async def apply(goal_id: str, who: str, text: str) -> list[str]:
         goal = await asyncio.to_thread(load, goal_id)
-        if not (goal["status"] == "planning" or under_way(goal)):
+        if not (goal["status"] == "planning" or goal_moves.replannable(goal)):
             return []
         if goal.get("plan_task_id"):
             return []

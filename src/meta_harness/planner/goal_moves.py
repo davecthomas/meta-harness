@@ -133,6 +133,17 @@ def planned_only(goal: dict) -> bool:
     return bool(goal.get("plan_only")) and goal.get("status") == "paused" and bool(goal.get("plan_approved_at"))
 
 
+def replannable(goal: dict) -> bool:
+    """Whether the goal's approved plan may be planned again, which sends the goal back to planning: it works
+    under that plan, active or stalled, or it only planned and waits for Build this plan (planned_only). The one
+    rule for Plan again's button (actions.plan_decision), its route (plan_api.replan), a saved change
+    (goal_changes_apply) and the planner's move back to planning (service.plan_again), so the page offers Plan
+    again exactly where the route takes it. A goal paused by its owner starts no planning run, since no task of a
+    paused goal starts."""
+    at_work = goal.get("status") in ("active", "stalled")
+    return (at_work and bool(goal.get("plan_approved_at"))) or planned_only(goal)
+
+
 def for_goal(goal: dict) -> list[str]:
     """The moves a person is offered for the goal now, best first: what moves it on, then the rest."""
     status = goal.get("status") or ""
