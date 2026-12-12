@@ -7,16 +7,14 @@ import { when } from "./ui";
 
 // A system outside Muxxy that is down (GitHub Actions, a model provider): one notice over every page, and one
 // calm state for whatever waits on it. The scheduler's kill switch has the same shape (KillSwitch.tsx): one
-// reading, shared, read again on a timer, and kept when a read fails.
+// reading, shared, and kept when a read fails.
 //
 // What waits on an outside system is decided by the services and served: a task's standing names the owner
 // "outside" and the system, a goal's standing names the system, a repo's health names what held its base. Every
 // page asks heldBy for that and draws WaitsOnOutside. No page works it out from a status or a reason's text.
 
-export { OUTSIDE_POLL_MS } from "../api";
-
-// One reading shared by the notice and every page that names a system (data.ts): read again on a timer, and
-// kept when a read fails. With none yet, nothing is down.
+// One reading shared by the notice and every page that names a system (data.ts): read again when the stream says
+// an outside system changed, and kept when a read fails. With none yet, nothing is down.
 const NONE: OutsideSystem[] = [];
 
 // Reads which systems are down now, for every page showing them.

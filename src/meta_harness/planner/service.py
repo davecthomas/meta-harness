@@ -1110,6 +1110,12 @@ def create_app(
             stream = clients.events("planner")
             started.append(passes.every("kept answers", kept.EVERY_SECONDS, lambda: kept.follow(stream)))
             started.append(passes.every("repo health", repo_health.RENEW_SECONDS, app.state.renew_repo_health))
+            # Which outside systems are down, and what needs the operator, read on a pace: each change no other
+            # event says is told to every page (outside.watch, needs.watch).
+            started.append(passes.every("outside watch", outside.WATCH_SECONDS, outside.watch))
+            started.append(
+                passes.every("needs watch", needs.WATCH_SECONDS, lambda: asyncio.to_thread(needs.watch, tasks, events))
+            )
             started.append(passes.once("the VM's size", asyncio.to_thread(costs_api.record_size, events)))
             if supervise_seconds > 0:
                 started.append(passes.every("supervisor", supervise_seconds, supervise_turn))

@@ -16,10 +16,16 @@ What decides: `actions.for_goal` for a goal (its plan, the planner's fix, its bu
 issues) and `actions.for_task` for a task of no goal. For a task, the Task Manager's record of who has it
 is the word (`actions.waits_on_operator`). Each item has what it asks (`asks`), what it is about (`title`),
 one sentence on why (`what`), the action a page offers for it, and the goal and task it concerns.
+
+A page reads the list again when the stream of changes names the needs (`CHANGES` in events/types.py), so it
+reads nothing on a pace. Some changes have no event of their own, such as a goal that stood still long enough to
+be stuck. The planner's `watch` pass reads the whole list on a pace and tells each change with a
+`needs_changed` event.
 """
 
 from meta_harness import inbound
 import asyncio
+import json
 import logging
 import threading
 from collections.abc import Callable
@@ -184,9 +190,11 @@ def waiting_of_goal(goal: dict, tasks: list[dict], links: list[dict] | None = No
     return found
 
 
-# System health's needs, kept for admins alone and dropped by a health event. The settings they read change
-# without an event, so a kept answer also stands for this long at most.
+# System health's needs, kept for admins alone. They read its rows, which a health event changes, and its settings
+# and the task policy, which a save changes (config_changed). A problem with one of Muxxy's own systems leaves
+# them a day after it last happened, which no event says, so a kept answer also stands for this long at most.
 _health_answers = kept.Answers()
+HEALTH_KINDS = ("health", "config")
 HEALTH_KEPT_SECONDS = 60.0
 
 
@@ -219,6 +227,28 @@ def _health_needs() -> list[dict]:
 
         most = f"up to ${health_starting.ceiling():,.0f}"
     return actions.for_health(rows, how, slots, auto, most)
+
+
+def health_part() -> list[dict]:
+    """System health's high problems and problems with Muxxy's own systems: the deployment's, so a sysadmin's
+    alone. Kept until a change of a kind in HEALTH_KINDS. One need says when they cannot be read, so an empty
+    list is not taken for a clean one."""
+    try:
+        return [
+            {**need, "goal": ""}
+            for need in _health_answers.answer(
+                ("health",),
+                kept.audience(True, ""),
+                lambda: (_health_needs(), True),
+                kinds=HEALTH_KINDS,
+                seconds=HEALTH_KEPT_SECONDS,
+            )
+        ]
+    except Exception as err:  # noqa: BLE001 - the goals' and tasks' needs are still the answer
+        log.warning("could not read System health's problems: %s", err, extra={"problem": "defect"})
+        # An empty list must not read as a clean one: the Health page itself says what it cannot read.
+        what = "The planner could not read System health's problems. The Muxxy Health page says why."
+        return [{**actions.health_need(what, "Cannot read System health", "health:unread"), "goal": ""}]
 
 
 def gather(tasks: Any, events: Any = None) -> list[dict]:
@@ -285,24 +315,7 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
             log.warning("could not read the services' settings reports: %s", err, extra={"problem": "outside"})
             found += [{**n, "goal": ""} for n in _unreadable("settings reports", err)]
     if owners.asking_admin():
-        try:
-            # System health's high problems and problems with Muxxy's own systems: the deployment's, so a
-            # sysadmin's alone. Kept for admins until a health event drops it (health/store.py's rows).
-            found += [
-                {**need, "goal": ""}
-                for need in _health_answers.answer(
-                    ("health",),
-                    kept.audience(True, ""),
-                    lambda: (_health_needs(), True),
-                    kinds=("health",),
-                    seconds=HEALTH_KEPT_SECONDS,
-                )
-            ]
-        except Exception as err:  # noqa: BLE001 - the goals' and tasks' needs are still the answer
-            log.warning("could not read System health's problems: %s", err, extra={"problem": "defect"})
-            # An empty list must not read as a clean one: the Health page itself says what it cannot read.
-            what = "The planner could not read System health's problems. The Muxxy Health page says why."
-            found.append({**actions.health_need(what, "Cannot read System health", "health:unread"), "goal": ""})
+        found += health_part()
     # Held work is in no need, whatever listed it: the served list is the last word.
     waits = {item["task_id"] for item in held if item["task_id"]} | {item["ref"] for item in held if item["ref"]}
     found = [
@@ -365,6 +378,54 @@ def _key(need: dict) -> str:
         or ""
     )
     return f"{need['action']}:{about}"
+
+
+# How often the planner reads the whole list, so a change that no event says is told (watch).
+WATCH_SECONDS = 60.0
+# The event that tells every page showing a goal's needs, or the deployment's own, that they changed.
+CHANGED = "needs_changed"
+# Each goal's needs and held work at the watch's last reading, by goal id ("" for those of no goal). None before
+# its first reading.
+_watched: dict[str, str] | None = None
+_watch_lock = threading.Lock()
+
+
+def watch(tasks: Any, events: Any) -> list[str]:
+    """One turn of the planner's needs watch (`passes.every`): reads the whole list as the deployment, and tells
+    each goal whose needs or held work changed since the last reading with a `needs_changed` event, and the
+    deployment's own needs with one that names no goal. Returns the goal ids told, "" for the deployment's own.
+
+    Most changes have an event of their own, and a page reads the list again at once. The rest change with
+    time, or with a write that records no event: a goal that stood still long enough to be stuck, a split Muxxy
+    promised that is now late, a failing base the sweep noted. This tells those, so no page reads the list on a
+    pace of its own."""
+    global _watched
+    found, held = gather_both(tasks, events)
+    by_goal: dict[str, list[dict]] = {}
+    for item in [*found, *health_part(), *held]:
+        by_goal.setdefault(str(item.get("goal_id") or ""), []).append(item)
+    now = {
+        goal_id: json.dumps(sorted(items, key=lambda i: str(i.get("key") or "")), sort_keys=True, default=str)
+        for goal_id, items in by_goal.items()
+    }
+    with _watch_lock:
+        before, _watched = _watched, now
+    if before is None:
+        return []
+    told = sorted(goal_id for goal_id in set(before) | set(now) if before.get(goal_id) != now.get(goal_id))
+    for goal_id in told:
+        if goal_id:
+            events.emit(CHANGED, {"goal_id": goal_id}, actor="planner", tags={"goal_id": goal_id})
+        else:
+            events.emit(CHANGED, {}, actor="planner")
+    return told
+
+
+def forget_watch() -> None:
+    """Forget the watch's last reading: a test starts from none."""
+    global _watched
+    with _watch_lock:
+        _watched = None
 
 
 # Whether the last read of what informs a sysadmin failed, so an outage is logged once and not at every poll.

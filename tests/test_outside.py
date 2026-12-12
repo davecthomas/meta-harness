@@ -2,6 +2,7 @@
 (meta_harness/outside.py). These run without Postgres and reach no network."""
 
 import logging
+import time
 from datetime import UTC, datetime
 
 import httpx
@@ -352,6 +353,85 @@ async def test_services_share_what_they_observe_so_they_agree_and_a_recovery_out
     outside.forget()
     outside.install(emit, broken)
     assert await outside.down() == [], "an unreadable record reads as all up"
+
+
+class _Record:
+    """The shared record of outside systems, as the event client keeps it: what each service emitted."""
+
+    def __init__(self) -> None:
+        self.sent: list[dict] = []
+
+    def emit(self, event_type: str, payload: dict | None = None, **fields: object) -> str:
+        assert event_type == "outside_observed"
+        self.sent.append(dict(payload or {}))
+        return "e"
+
+    def read(self, from_position: int = 0, limit: int = 500, **filters: object) -> dict:
+        return {"events": []}
+
+    def told(self, source: str) -> list[tuple[str, bool]]:
+        return [(p["system"], p["ok"]) for p in self.sent if p["source"] == source]
+
+
+async def test_a_system_that_comes_up_when_its_window_ends_is_told_once_by_the_watch():
+    """Nothing records the moment a quiet system reads as up again, so every page once read the systems every 30
+    seconds to see it. The planner's watch tells it, and every other change of its reading."""
+    record = _Record()
+    outside.install(record.emit, record.read)
+    _put_down("model_provider")
+    record.sent.clear()
+    start = time.time()
+
+    assert (await outside.watch(start + 1)).is_down("model_provider")
+    assert record.told("reading") == [("model_provider", False)], "a give-up the share interval kept back is told"
+    record.sent.clear()
+    await outside.watch(start + 2)
+    assert record.sent == [], "nothing changed, so nothing is told"
+
+    quiet = await outside.watch(start + outside.WINDOW_SECONDS + 60)
+    assert quiet.of("model_provider").unsettled and not quiet.is_down("model_provider")
+    [told] = record.sent
+    assert (told["system"], told["ok"], told["source"]) == ("model_provider", True, "reading")
+    assert "whole window" in told["why"]
+    record.sent.clear()
+    await outside.watch(start + outside.WINDOW_SECONDS + 90)
+    assert record.sent == [], "told once"
+
+
+def test_a_reading_event_observes_nothing():
+    """It tells the pages to read again. Folded, it leaves every system as it was: a quiet system is still tried by
+    one piece of work, and no recovery is made up."""
+    seen = [outside.Seen("model_provider", at, False) for at in (0.0, 10.0, 20.0)]
+    told = outside.Seen("model_provider", 400.0, True, outside.READING)
+    assert outside.fold([*seen, told], now=410.0) == outside.fold(seen, now=410.0)
+    state = outside.fold([*seen, told, outside.Seen("model_provider", 420.0, False)], now=430.0).of("model_provider")
+    assert state.down and state.recovered_at is None, "one failure after the quiet still puts it back down"
+
+
+async def test_the_watch_records_each_part_of_github_its_status_page_starts_or_stops_listing(monkeypatch):
+    page: dict[str, dict[str, str]] = {"now": {}}
+
+    async def status_page() -> dict[str, str]:
+        return page["now"]
+
+    monkeypatch.setattr(outside, "_status_page", status_page)
+    record = _Record()
+    outside.install(record.emit, record.read)
+    await outside.watch()
+    assert record.sent == []
+
+    page["now"] = {"Actions": "major_outage"}
+    await outside.watch()
+    await outside.watch()
+    assert record.told("status_page") == [("github_actions", False)]
+    assert record.told("reading") == [("github_actions", False)]
+
+    record.sent.clear()
+    page["now"] = {}
+    await outside.watch()
+    await outside.watch()
+    assert record.told("status_page") == [("github_actions", True)]
+    assert record.told("reading") == [("github_actions", True)]
 
 
 def test_the_thresholds_are_settings_checked_at_startup_and_a_bad_one_falls_back(monkeypatch, caplog):

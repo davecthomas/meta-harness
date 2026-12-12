@@ -72,8 +72,7 @@ export interface NeedsYouItem {
   system?: string;
 }
 
-// The goals read beside the list, to draw more about an item, and how often the list is read again.
-export const NEEDS_YOU_POLL_MS = 30_000;
+// The most tasks read beside the list, to draw more about an item.
 const MOST = 200;
 
 // One need as a row: named by what it asks, with where to go for it. tasks and goals only add to what is
@@ -125,14 +124,11 @@ type Held = { items: NeedsYouItem[]; waiting: NeedsYouItem[]; informs: InformIte
 type NeedsServed = { needs: ServerNeed[]; waiting?: ServerNeed[]; informs?: InformItem[] };
 
 // The planner serves what needs the operator and, apart, what an outside system holds (needs.py): the console
-// sorts nothing itself. Read in view or not, since a new item notifies the person.
+// sorts nothing itself. Read in view or not, since a new item notifies the person. Every change to the list is an
+// event that names the needs, or a change of configuration, which System health's needs read. So it has no pace.
 const NEEDS = read<NeedsServed>(
   "/v1/needs",
-  {
-    on: ["needs"],
-    always: true,
-    every: { ms: NEEDS_YOU_POLL_MS, why: "as before changes were told by kind: whether every need has an event that names it is not yet checked" },
-  },
+  { on: ["needs", "config"], always: true },
   (r: NeedsServed) => ({ needs: listed<ServerNeed>(r, "needs"), waiting: r.waiting ?? [], informs: r.informs ?? [] }),
 );
 // Only for what a row draws: a failed read of either leaves the rows plainer, not missing.
@@ -172,8 +168,8 @@ export function forgetNeeds(): void {
   readHere.clear();
 }
 
-// The list as it is now: the one shared copy. The store reads it again when a change to the needs is told, and
-// every NEEDS_YOU_POLL_MS, in view or not, since a new item notifies the person. A read that fails keeps the
+// The list as it is now: the one shared copy. The store reads it again when a change to the needs or to the
+// configuration is told, in view or not, since a new item notifies the person. A read that fails keeps the
 // list it had and says why. reload reads it again now, for a Try again button.
 export function useNeedsYou(): { items: NeedsYouItem[] | null; waiting: NeedsYouItem[]; informs: InformItem[]; error: string | null; reload: () => void } {
   const now = useData(NEEDS);
