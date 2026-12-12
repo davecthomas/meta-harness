@@ -507,7 +507,7 @@ def test_an_approval_refused_leaves_the_running_review_alone(world):  # noqa: F8
     with db.connect(autocommit=True) as conn:
         assert plans.claim_approval(conn, goal["id"]), "another approval holds the plan"
     second = client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR)
-    assert second.status_code == 409 and "being approved already" in second.json()["detail"]
+    assert second.status_code == 409 and second.json()["error"] == "ApprovalRunning"
     assert tasks.tasks[task["id"]]["status"] != "canceled"
     assert plan_review.rows(goal["id"])[-1]["state"] == "running"
 

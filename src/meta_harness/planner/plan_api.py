@@ -54,6 +54,12 @@ log = logging.getLogger("meta_harness.planner")
 PLAN_WAIT_SECONDS = 2.0
 
 
+class ApprovalRunning(errors.NotNow):
+    """Another approval of the plan holds it, and ends on its own. YOLO waits on this class, and a caller of the
+    route reads its code (errors.code), to tell it from a plan that cannot be approved, so the class keeps its
+    name."""
+
+
 class DraftIn(BaseModel):
     draft_id: str = Field(min_length=1, max_length=40)
     repo: str
@@ -541,7 +547,7 @@ def register(
         # One approval at a time. It writes each new task to the tracker, which outlasts a browser's wait, and
         # an operator who saw no answer pressed again: each press created every issue once more.
         if not await asyncio.to_thread(claim):
-            raise errors.NotNow(
+            raise ApprovalRunning(
                 "this plan is being approved already: its tasks are being created now, and the goal's page "
                 "shows each as it appears. Nothing more is needed"
             )
@@ -639,7 +645,7 @@ def register(
                 actor=who,
                 tags={"goal_id": goal_id},
             )
-            kind = errors.OutsideError if str(err).startswith(planning.REFUSED) else errors.NotNow
+            kind = errors.OutsideError if isinstance(err, planning.TrackerRefused) else errors.NotNow
             raise kind(str(err)) from err
         except asyncio.CancelledError:
             # The planner is stopping (a deploy): the claim stays, and the planner that starts next carries the

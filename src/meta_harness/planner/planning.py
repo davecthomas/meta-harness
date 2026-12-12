@@ -111,12 +111,17 @@ def withheld() -> str:
     return prompts.render("plan-withheld").text
 
 
-# How a PlanError for a tracker's refusal starts: the API answers those 502, since asking again may work.
+# How a TrackerRefused's text starts.
 REFUSED = "the issue tracker refused"
 
 
 class PlanError(errors.OutsideError, RuntimeError):
     """The plan cannot be used as asked. The message says why, for the operator."""
+
+
+class TrackerRefused(PlanError):
+    """The tracker refused while the plan's issues were created. The API answers it 502, since asking again may
+    work, where it answers any other PlanError 409. Told by its class, never by its words."""
 
 
 class IssueWriter(Protocol):
@@ -1147,7 +1152,7 @@ async def approve(
             await ready.make_ready(goal, writer, ref, events)
     except TrackerError as err:
         made = f" after creating {len(created)} of {len(plan['drafts'])} issues" if created else ""
-        raise PlanError(f"{REFUSED}{made}: {err}. Approve again to carry on") from err
+        raise TrackerRefused(f"{REFUSED}{made}: {err}. Approve again to carry on") from err
     repo_of = {issue["ref"]: issue["repo"] for issue in plan.get("issues") or []}
 
     def settle() -> None:
