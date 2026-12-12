@@ -12,7 +12,8 @@ import { ChooseIssues } from "../goals/NotReady";
 import { OWN, trackerTitle } from "../trackers/refs";
 import { ActionButton } from "../../components/ActionButton";
 import { Failed } from "../../components/Failed";
-import { useAction } from "../../action";
+import { PartlyDone, useAction, type Action, type Run } from "../../action";
+import type { Send } from "../../client";
 import { useData } from "../../data";
 
 // The plan's page. A plan is what the operator decides on before any work starts, so it has a page of its own,
@@ -49,6 +50,32 @@ const REVIEW_STATES: Record<string, { label: string; color: string }> = {
 // The most of a list shown before it is counted: a person deciding reads a few, never a page.
 export const SHOWN_BEFORE_COUNTING = 5;
 
+// What each of the decision's buttons says while it runs. Approving, planning again and raising the budget open a
+// dialog or a page, so they are busy only for the press.
+const DOING: Record<PlanAsk["buttons"][number]["action"], string> = {
+  approve_plan: "Opening…",
+  replan: "Opening…",
+  raise_budget: "Opening…",
+  accept_fix: "Saving…",
+  dismiss_fix: "Saving…",
+  fix_findings: "Starting the fix…",
+  review_plan: "Asking for the review…",
+};
+
+// Sends each in turn, so one press settles every open one: a plan with seven of them asked for seven presses.
+// When one fails after others went through, the failure says how many did and what to press for the rest.
+async function each(run: Run, sends: Send<unknown>[], again: string): Promise<void> {
+  let done = 0;
+  try {
+    for (const one of sends) {
+      await run(one);
+      done += 1;
+    }
+  } catch (err) {
+    throw done ? new PartlyDone(err, `${done} of ${sends.length} went through. Press ${again} again for the rest.`) : err;
+  }
+}
+
 const dollars = (amount: string | null | undefined): string => {
   const n = Number(amount ?? 0);
   return `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
@@ -56,8 +83,9 @@ const dollars = (amount: string | null | undefined): string => {
 
 // The one thing the plan asks now, in a sentence or two, beside the buttons that answer it: the first is the
 // recommended one. The service decides what it says and offers; this draws it. It stays in view as the page
-// scrolls, so the decision is never more than a glance away.
-export function DecisionBar({ decision, onAct, busy, gaps = [], extra, onSend, onDismissGap, onDismissAllGaps, planningUsd, choices, choose }: { decision: PlanAsk; choose?: ReactNode; onAct: (action: PlanAsk["buttons"][number]["action"]) => void; busy: boolean; gaps?: string[]; extra?: ReactNode; onSend?: (gap: string, answer: string) => void; onDismissGap?: (gap: string) => void; onDismissAllGaps?: (gaps: string[]) => void; planningUsd?: string | null; choices?: Record<string, string[]> }) {
+// scrolls, so the decision is never more than a glance away. action: the plan's one press at a time, shared by
+// every control in the box, so the one pressed shows it is busy and why it failed, and the others wait.
+export function DecisionBar({ decision, onAct, action, gaps = [], extra, onSend, onDismissGap, onDismissAllGaps, planningUsd, choices, choose }: { decision: PlanAsk; choose?: ReactNode; onAct: (chosen: PlanAsk["buttons"][number]["action"], run: Run) => Promise<unknown> | unknown; action?: Action; gaps?: string[]; extra?: ReactNode; onSend?: (gap: string, answer: string, run: Run) => Promise<unknown>; onDismissGap?: (gap: string, run: Run) => Promise<unknown>; onDismissAllGaps?: (gaps: string[], run: Run) => Promise<unknown>; planningUsd?: string | null; choices?: Record<string, string[]> }) {
   const working = decision.state === "drafting" || decision.state === "improving" || !!decision.acts;
   // A plan that waits on a question shows it, with its answers, though it offers no button of its own.
   const weigh = decision.buttons.length > 0 || decision.state === "asks" ? gaps : [];
@@ -67,12 +95,12 @@ export function DecisionBar({ decision, onAct, busy, gaps = [], extra, onSend, o
   const buttons = (
     <Group gap="xs">
       {decision.buttons.map((button, i) => (
-        <Button key={button.action + button.label} color={i === 0 ? "teal" : undefined} variant={i === 0 ? "filled" : "default"} disabled={busy} loading={busy} onClick={() => onAct(button.action)}>
+        <ActionButton key={button.action + button.label} color={i === 0 ? "teal" : undefined} variant={i === 0 ? "filled" : "default"} action={action} doing={DOING[button.action]} run={(run) => onAct(button.action, run)}>
           {button.label}
-        </Button>
+        </ActionButton>
       ))}
       {/* A way through that is not the recommended course: a button like the others, never the filled one. */}
-      {decision.link && <Button variant="default" disabled={busy} loading={busy} onClick={() => onAct(decision.link!.action)}>{decision.link.label}</Button>}
+      {decision.link && <ActionButton variant="default" action={action} doing={DOING[decision.link.action]} run={(run) => onAct(decision.link!.action, run)}>{decision.link.label}</ActionButton>}
       {decision.state === "choosing" && choose}
     </Group>
   );
@@ -102,7 +130,7 @@ export function DecisionBar({ decision, onAct, busy, gaps = [], extra, onSend, o
       ) : (
         <Stack gap="sm">
           {says}
-          {weigh.length > 0 && <OpenQuestions gaps={weigh} busy={busy} onSend={onSend} onDismiss={onDismissGap} onDismissAll={onDismissAllGaps} planningUsd={planningUsd} choices={choices} />}
+          {weigh.length > 0 && <OpenQuestions gaps={weigh} action={action} onSend={onSend} onDismiss={onDismissGap} onDismissAll={onDismissAllGaps} planningUsd={planningUsd} choices={choices} />}
           {extra}
           <Group justify="flex-end">{buttons}</Group>
         </Stack>
@@ -203,11 +231,14 @@ function UndoFix({ goalId }: { goalId: string }) {
   return <ActionButton size="xs" variant="default" doing="Undoing…" run={(run) => run(planApi.undoFix(goalId))}>Undo the fix</ActionButton>;
 }
 
+// The name the review switch's press goes by, so its failure shows under it and not beside a button.
+const REVIEW_SETTING = "review-setting";
+
 const KIND_NAMES: Record<string, string> = { missing_step: "Missing work", order: "Order", size: "Size", repo: "Repo", check: "Checks", risk: "Risk", scope: "Scope" };
 
 // One problem the review left open, as a card: what is wrong, the change that would settle it, the tasks it
 // names, and the two ways to settle it here. Fixing all of them at once is the decision bar's first button.
-function FindingCard({ finding, busy, onDismiss }: { finding: PlanFinding; busy: boolean; onDismiss: () => void }) {
+function FindingCard({ finding, action, onDismiss }: { finding: PlanFinding; action: Action; onDismiss: (run: Run) => Promise<unknown> }) {
   return (
     <Paper withBorder p="sm" radius="md" data-testid="plan-finding">
       <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
@@ -219,7 +250,7 @@ function FindingCard({ finding, busy, onDismiss }: { finding: PlanFinding; busy:
           <Text size="sm">{finding.says}</Text>
           {finding.change && <Text size="sm">To fix it: {finding.change}</Text>}
         </Stack>
-        <Button size="xs" variant="default" disabled={busy} loading={busy} onClick={onDismiss}>Not a problem</Button>
+        <ActionButton size="xs" variant="default" action={action} doing="Dismissing…" run={onDismiss}>Not a problem</ActionButton>
       </Group>
     </Paper>
   );
@@ -235,11 +266,13 @@ export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { 
   // Which findings are which, and what the section offers, are the plan's decision's (planner/actions.py).
   const decision = plan.decision;
   const planning = !!decision?.planning;
-  const run = (actionToTake: (run: (described: import("../../client").Send<unknown>) => Promise<unknown>) => Promise<unknown>) =>
-    action.act(async (send) => {
-      await actionToTake(send);
-      onChanged();
-    });
+  // Each send changes the goal or its plan, and the page showing this part is told (onChanged).
+  const change = async (run: Run, described: Send<unknown>) => {
+    await run(described);
+    onChanged();
+  };
+  // The switch is no button, so it shows its own press as busy, and its failure under it.
+  const setting = action.by === REVIEW_SETTING;
   if (!planning && !review) return null;
   const findings = review?.findings ?? [];
   const groups = decision?.findings ?? { blocking: [], advice: [], fixed: [] };
@@ -272,16 +305,22 @@ export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { 
         right={
           planning && (
             <Group gap="md">
-              <Switch
-                size="xs"
-                label="Review this goal's plans"
-                checked={!!goal.adversarial_review}
-                disabled={action.busy}
-                aria-busy={action.busy || undefined}
-                onChange={(event) => void run((send) => send(planApi.setPlanReview(goal.id, event.currentTarget.checked)))}
-              />
+              <Stack gap={2} data-testid="plan-review-setting">
+                <Switch
+                  size="xs"
+                  label="Review this goal's plans"
+                  checked={!!goal.adversarial_review}
+                  disabled={action.busy}
+                  aria-busy={(action.busy && setting) || undefined}
+                  onChange={(event) => {
+                    const on = event.currentTarget.checked;
+                    void action.act((run) => change(run, planApi.setPlanReview(goal.id, on)), REVIEW_SETTING);
+                  }}
+                />
+                {setting && action.failed && <Failed failure={action.failed} />}
+              </Stack>
               {reviewButton && (
-                <ActionButton size="xs" variant="default" disabled={action.busy} doing="Asking for the review…" run={() => run((send) => send(planApi.reviewPlan(goal.id)))}>{reviewButton.label}</ActionButton>
+                <ActionButton size="xs" variant="default" action={action} doing="Asking for the review…" run={(run) => change(run, planApi.reviewPlan(goal.id))}>{reviewButton.label}</ActionButton>
               )}
             </Group>
           )
@@ -295,9 +334,8 @@ export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { 
       </SectionTitle>
       <Stack gap="sm">
         <Text size="sm" data-testid="plan-review-says">{said}</Text>
-        {action.failed && <Failed failure={action.failed} />}
         {/* Open findings are in the decision's box when the decision is about them: not said twice. */}
-        {!openInDecision && !grouped && still.map((f) => <FindingCard key={f.id} finding={f} busy={action.busy} onDismiss={() => void run((send) => send(planApi.dismissPlanFinding(goal.id, f.id)))} />)}
+        {!openInDecision && !grouped && still.map((f) => <FindingCard key={f.id} finding={f} action={action} onDismiss={(run) => change(run, planApi.dismissPlanFinding(goal.id, f.id))} />)}
         {!openInDecision && grouped && (
           <Group gap={6} data-testid="plan-finding-kinds">
             {kinds.map((kind) => (
@@ -309,7 +347,7 @@ export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { 
             ))}
           </Group>
         )}
-        {!openInDecision && grouped && open && kinds.includes(open) && still.filter((f) => (f.kind || "other") === open).map((f) => <FindingCard key={f.id} finding={f} busy={action.busy} onDismiss={() => void run((send) => send(planApi.dismissPlanFinding(goal.id, f.id)))} />)}
+        {!openInDecision && grouped && open && kinds.includes(open) && still.filter((f) => (f.kind || "other") === open).map((f) => <FindingCard key={f.id} finding={f} action={action} onDismiss={(run) => change(run, planApi.dismissPlanFinding(goal.id, f.id))} />)}
         {(fixed.length > 0 || advice.length > 0) && (
           <Group gap={6}>
             {lists.filter(([, , items]) => items.length > 0).map(([key, label]) => (
@@ -334,7 +372,7 @@ export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { 
 
 // What only the operator can settle, a few at most in view.
 // With onSend and onDismiss, each item has "Fine as planned" and "Change it", which opens an answer field.
-export function OpenQuestions({ gaps, busy = false, onSend, onDismiss, onDismissAll, planningUsd, choices }: { gaps: string[]; busy?: boolean; onSend?: (gap: string, answer: string) => void; onDismiss?: (gap: string) => void; onDismissAll?: (gaps: string[]) => void; planningUsd?: string | null; choices?: Record<string, string[]> }) {
+export function OpenQuestions({ gaps, action, onSend, onDismiss, onDismissAll, planningUsd, choices }: { gaps: string[]; action?: Action; onSend?: (gap: string, answer: string, run: Run) => Promise<unknown>; onDismiss?: (gap: string, run: Run) => Promise<unknown>; onDismissAll?: (gaps: string[], run: Run) => Promise<unknown>; planningUsd?: string | null; choices?: Record<string, string[]> }) {
   const [all, setAll] = useState(false);
   if (!gaps.length) return null;
   const shown = all ? gaps : gaps.slice(0, SHOWN_BEFORE_COUNTING);
@@ -347,14 +385,14 @@ export function OpenQuestions({ gaps, busy = false, onSend, onDismiss, onDismiss
         {shown.map((gap) => (
           <List.Item key={gap}>
             {gap}
-            {onSend && onDismiss && <QuestionActions gap={gap} busy={busy} onSend={onSend} onDismiss={onDismiss} planningUsd={planningUsd} options={choices?.[gap]} />}
+            {onSend && onDismiss && <QuestionActions gap={gap} action={action} onSend={onSend} onDismiss={onDismiss} planningUsd={planningUsd} options={choices?.[gap]} />}
           </List.Item>
         ))}
       </List>
       {gaps.length > shown.length && <Anchor component="button" size="sm" mt={4} onClick={() => setAll(true)}>Show the other {gaps.length - shown.length}</Anchor>}
       {onDismissAll && gaps.length > 1 && (
         <Group justify="flex-end" mt={6}>
-          <Button size="xs" color="teal" variant="light" disabled={busy} loading={busy} onClick={() => onDismissAll(gaps)}>All fine as planned</Button>
+          <ActionButton size="xs" color="teal" variant="light" action={action} doing="Saving…" run={(run) => onDismissAll(gaps, run)}>All fine as planned</ActionButton>
         </Group>
       )}
     </Alert>
@@ -367,7 +405,9 @@ export function OpenQuestions({ gaps, busy = false, onSend, onDismiss, onDismiss
 //   pressing it settles the question as planned. Any other plans again with that answer.
 // - With none offered, "Fine as planned" settles it.
 // "Something else" (or "Change it") opens the answer field for an operator who wants what no button says.
-function QuestionActions({ gap, busy, onSend, onDismiss, planningUsd, options }: { gap: string; busy: boolean; onSend: (gap: string, answer: string) => void; onDismiss: (gap: string) => void; planningUsd?: string | null; options?: string[] }) {
+function QuestionActions({ gap, action, onSend, onDismiss, planningUsd, options }: { gap: string; action?: Action; onSend: (gap: string, answer: string, run: Run) => Promise<unknown>; onDismiss: (gap: string, run: Run) => Promise<unknown>; planningUsd?: string | null; options?: string[] }) {
+  // While another of the plan's controls runs, the buttons that only open or close the answer field wait too.
+  const busy = !!action?.busy;
   const [changing, setChanging] = useState(false);
   const [answer, setAnswer] = useState("");
   const text = answer.trim();
@@ -379,15 +419,15 @@ function QuestionActions({ gap, busy, onSend, onDismiss, planningUsd, options }:
         <Group gap="xs" wrap="wrap" data-testid="question-answers">
           {offered ? (
             <>
-              <Button size="xs" color="teal" variant="light" disabled={busy} loading={busy} onClick={() => onDismiss(gap)}>{offered[0]}, as planned</Button>
+              <ActionButton size="xs" color="teal" variant="light" action={action} doing="Saving…" run={(run) => onDismiss(gap, run)}>{offered[0]}, as planned</ActionButton>
               {offered.slice(1).map((option) => (
-                <Button key={option} size="xs" variant="default" disabled={busy} loading={busy} onClick={() => onSend(gap, option)}>{option}</Button>
+                <ActionButton key={option} size="xs" variant="default" action={action} doing="Sending…" run={(run) => onSend(gap, option, run)}>{option}</ActionButton>
               ))}
             </>
           ) : (
-            <Button size="xs" color="teal" variant="light" disabled={busy} loading={busy} onClick={() => onDismiss(gap)}>Fine as planned</Button>
+            <ActionButton size="xs" color="teal" variant="light" action={action} doing="Saving…" run={(run) => onDismiss(gap, run)}>Fine as planned</ActionButton>
           )}
-          <Button size="xs" variant="default" disabled={busy} loading={busy} onClick={() => setChanging(true)}>{offered ? "Something else" : "Change it"}</Button>
+          <Button size="xs" variant="default" disabled={busy} onClick={() => setChanging(true)}>{offered ? "Something else" : "Change it"}</Button>
         </Group>
         {offered && <Text size="xs" c="dimmed">If you pick any answer but the first, the planner writes the plan again{again}.</Text>}
       </Stack>
@@ -396,10 +436,10 @@ function QuestionActions({ gap, busy, onSend, onDismiss, planningUsd, options }:
   return (
     <Group gap="xs" mt={4} wrap="wrap" align="flex-end">
       <TextInput size="xs" style={{ flex: "1 1 220px" }} aria-label={`What to change: ${gap}`} placeholder="What you want instead" autoFocus value={answer} onChange={(event) => setAnswer(event.currentTarget.value)} />
-      <Button size="xs" variant="default" disabled={busy || !text} loading={busy} onClick={() => onSend(gap, text)}>
+      <ActionButton size="xs" variant="default" action={action} disabled={!text} doing="Sending…" run={(run) => onSend(gap, text, run)}>
         {`Send to the planner${again}`}
-      </Button>
-      <Button size="xs" variant="subtle" color="gray" disabled={busy} loading={busy} onClick={() => { setChanging(false); setAnswer(""); }}>Cancel</Button>
+      </ActionButton>
+      <Button size="xs" variant="subtle" color="gray" disabled={busy} onClick={() => { setChanging(false); setAnswer(""); }}>Cancel</Button>
     </Group>
   );
 }
@@ -458,22 +498,20 @@ export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApprov
     return () => window.clearTimeout(timer);
   }, [asked, ready, setSearch]);
 
-  const dismissFinding = (id: string) => action.act((run) => run(planApi.dismissPlanFinding(goalId, id)));
-  const sendAnswer = (gap: string, answer: string) => action.act((run) => replanSaying(run, goalId, `About ${gap}: ${answer}`));
-  const dismissGap = (gap: string) => {
-    const version = plan?.plan?.version;
-    return version === undefined ? Promise.resolve(false) : action.act((run) => run(planApi.dismissPlanGap(goalId, version, gap)));
+  // Each control runs its sends through the plan's one action (`action`): one press at a time, since each changes
+  // the plan, with the one pressed busy and its failure beside it.
+  const dismissFinding = (id: string) => (run: Run) => run(planApi.dismissPlanFinding(goalId, id));
+  const sendAnswer = (gap: string, answer: string, run: Run) => replanSaying(run, goalId, `About ${gap}: ${answer}`);
+  // The questions are the plan's, so they show only once it is read, with its version.
+  const version = plan?.plan?.version;
+  const dismissGap = async (gap: string, run: Run) => {
+    if (version !== undefined) await run(planApi.dismissPlanGap(goalId, version, gap));
+  };
+  const dismissAllGaps = async (gaps: string[], run: Run) => {
+    if (version !== undefined) await each(run, gaps.map((g) => planApi.dismissPlanGap(goalId, version, g)), "All fine as planned");
   };
 
-  // One press for every open one: a plan with seven of them asked for seven presses.
-  const dismissEvery = (each: import("../../client").Send<unknown>[], _again: string) =>
-    action.act(async (run) => {
-      for (const one of each) await run(one);
-    });
-
-  const reviewAgainNow = () => action.act((run) => run(planApi.reviewPlan(goalId)));
-
-  const act = async (chosen: PlanAsk["buttons"][number]["action"]) => {
+  const act = async (chosen: PlanAsk["buttons"][number]["action"], run: Run) => {
     // Approving and planning again open the plan section's own dialogs, which say what each will do first.
     if (chosen === "approve_plan") return void window.dispatchEvent(new CustomEvent(APPROVE_PLAN, { detail: { track } }));
     if (chosen === "replan") return void window.dispatchEvent(new CustomEvent(REPLAN));
@@ -485,7 +523,7 @@ export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApprov
         : chosen === "accept_fix"
           ? planApi.acceptFix(goalId)
           : planApi.dismissFix(goalId);
-    await action.act((run) => run(described));
+    await run(described);
   };
 
   const decision = plan?.decision;
@@ -523,9 +561,9 @@ export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApprov
       <Group justify="space-between" wrap="wrap" gap="sm">
         {/* Left out when the decision's own sentence already says it. */}
         {decision && covered(again.says, [decision.says]) ? <span /> : <Text size="sm">{again.says}</Text>}
-        <Button size="xs" variant="default" disabled={action.busy} loading={action.busy} onClick={() => void reviewAgainNow()}>
+        <ActionButton size="xs" variant="default" action={action} doing="Asking for the review…" run={(run) => run(planApi.reviewPlan(goalId))}>
           {again.label}
-        </Button>
+        </ActionButton>
       </Group>
     </Alert>
   ) : null;
@@ -533,7 +571,7 @@ export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApprov
     <Stack gap="xs" data-testid="decision-findings">
       {openFindings.length > 1 && (
         <Group justify="flex-end">
-          <ActionButton size="xs" variant="default" disabled={action.busy} doing="Dismissing…" run={() => dismissEvery(openFindings.map((f) => planApi.dismissPlanFinding(goalId, f.id)), "None of these is a problem")}>
+          <ActionButton size="xs" variant="default" action={action} doing="Dismissing…" run={(run) => each(run, openFindings.map((f) => planApi.dismissPlanFinding(goalId, f.id)), "None of these is a problem")}>
             None of these is a problem
           </ActionButton>
         </Group>
@@ -542,8 +580,8 @@ export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApprov
         <FindingCard
           key={f.id}
           finding={f}
-          busy={action.busy}
-          onDismiss={() => void dismissFinding(f.id)}
+          action={action}
+          onDismiss={dismissFinding(f.id)}
         />
       ))}
     </Stack>
@@ -552,9 +590,8 @@ export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApprov
   return (
     <Stack gap="xs" mb="md" data-testid="plan-body">
       <ErrorAlert error={error} />
-      {action.failed && <Failed failure={action.failed} />}
       {/* A yolo goal's plan that holds nothing for its owner draws no decision: Muxxy takes each step itself. */}
-      {decision && !decision.quiet && <DecisionBar decision={decision} choose={<ChooseIssues goalId={goalId} onDone={onChanged} />} onAct={(chosen) => void act(chosen)} busy={action.busy} gaps={planning ? plan?.plan?.gaps ?? [] : []} extra={inBox} onSend={(g, a) => void sendAnswer(g, a)} onDismissGap={(g) => void dismissGap(g)} onDismissAllGaps={(all) => { const version = plan?.plan?.version; if (version !== undefined) void dismissEvery(all.map((g) => planApi.dismissPlanGap(goalId, version, g)), "All fine as planned"); }} planningUsd={plan?.planning_usd} choices={plan?.plan?.gap_choices} />}
+      {decision && !decision.quiet && <DecisionBar decision={decision} choose={<ChooseIssues goalId={goalId} onDone={onChanged} />} onAct={act} action={action} gaps={planning ? plan?.plan?.gaps ?? [] : []} extra={inBox} onSend={sendAnswer} onDismissGap={dismissGap} onDismissAllGaps={dismissAllGaps} planningUsd={plan?.planning_usd} choices={plan?.plan?.gap_choices} />}
       {/* The figures once: not under a decision whose sentence already says what the plan may spend. */}
       {plan?.glance && !(decision && plan.glance.may_spend_usd !== null && decision.says.includes(dollars(plan.glance.may_spend_usd))) && <Glance glance={plan.glance} />}
       {/* A review that still asks something (it is running, or left a problem open) comes before the tasks.

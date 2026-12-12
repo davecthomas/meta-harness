@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { expect, test } from "vitest";
 import { theme } from "../theme";
+import { NotSent, useAction, type Action } from "../action";
 import { ActionButton } from "./ActionButton";
 
 test("from the click until the answer, the button says what it is doing and takes no second click", async () => {
@@ -37,4 +38,54 @@ test("a failure shows under the button, and the button is the same one it was, s
   fireEvent.click(button);
   await screen.findByTestId("action-failed");
   expect(screen.getByRole("button", { name: "Save" })).toBe(button);
+});
+
+// A page that holds its other controls back shares one action among them. The one pressed says what it is doing
+// and shows why it failed; the others only wait.
+function Both({ run, press }: { run: () => Promise<unknown>; press?: (action: Action) => void }) {
+  const action = useAction();
+  return (
+    <MantineProvider theme={theme}>
+      <ActionButton action={action} doing="Pausing…" run={run}>Pause</ActionButton>
+      <ActionButton action={action} doing="Stopping…" run={run}>Stop</ActionButton>
+      {press && <button onClick={() => press(action)}>Elsewhere</button>}
+    </MantineProvider>
+  );
+}
+
+// Refused only when the test says so, with a reason of its own.
+function refusing(): { run: () => Promise<unknown>; refuse: () => void } {
+  let refuse: () => void = () => undefined;
+  const run = () => new Promise((_, reject) => (refuse = () => reject(new NotSent("It is paused already.", "Reload the page."))));
+  return { run, refuse: () => refuse() };
+}
+
+test("of the buttons that share one action, only the one pressed says it is busy and shows its failure", async () => {
+  const { run, refuse } = refusing();
+  render(<Both run={run} />);
+  const pause = screen.getByRole("button", { name: "Pause" });
+  const stop = screen.getByRole("button", { name: "Stop" });
+
+  fireEvent.click(pause);
+  expect(pause.textContent).toBe("Pausing…");
+  expect(pause.getAttribute("aria-busy")).toBe("true");
+  expect(stop.textContent).toBe("Stop");
+  expect(stop.hasAttribute("aria-busy")).toBe(false);
+  expect(stop.hasAttribute("disabled")).toBe(true);
+
+  refuse();
+  const failed = await screen.findByTestId("action-failed");
+  expect(screen.getAllByTestId("action-failed")).toHaveLength(1);
+  expect(pause.parentElement?.contains(failed)).toBe(true);
+  expect(stop.hasAttribute("disabled")).toBe(false);
+});
+
+test("a press the page makes itself, naming no button, shows on every button that shares the action", async () => {
+  const { run, refuse } = refusing();
+  render(<Both run={run} press={(action) => void action.act(run)} />);
+  fireEvent.click(screen.getByRole("button", { name: "Elsewhere" }));
+  expect(screen.getByRole("button", { name: "Pausing…" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Stopping…" })).toBeTruthy();
+  refuse();
+  await waitFor(() => expect(screen.getAllByTestId("action-failed")).toHaveLength(2));
 });

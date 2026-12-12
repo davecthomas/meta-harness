@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { CHECK_FIRST, NOTHING_CHANGED, useAction, type Run } from "./action";
+import { CHECK_FIRST, NOTHING_CHANGED, PartlyDone, useAction, type Run } from "./action";
 import { afterFailedChange, call, read, retries, send, type Read, type Rows, type Send } from "./client";
 import { forget, rowsAre, useData } from "./data";
 
@@ -147,6 +147,15 @@ test("a refusal says the service's reason and that nothing changed, and reads no
   press();
   await waitFor(() => expect(screen.getByTestId("failed").textContent).toBe(`Another person is changing these settings. Wait a minute, then try again. | ${NOTHING_CHANGED}`));
   expect(times("GET /settings")).toBe(1);
+});
+
+// A handler that stops part way says what went through and what to press for the rest, and never that nothing
+// changed: some of its sends did.
+test("a handler that stopped part way says the refusal's reason and what to press for the rest", async () => {
+  answers.set("PUT /settings", () => status(409, "Another person is changing these settings."));
+  render(<Press handler={async (run) => { await run(save).catch((err) => { throw new PartlyDone(err, "1 of 2 went through. Press Save again for the rest."); }); }} />);
+  press();
+  await waitFor(() => expect(screen.getByTestId("failed").textContent).toBe("Another person is changing these settings. | 1 of 2 went through. Press Save again for the rest."));
 });
 
 // A test can end before its send is answered. The answer's changes then read the next test's page, which took
