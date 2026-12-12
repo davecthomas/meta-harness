@@ -347,6 +347,31 @@ async def test_a_failure_that_cannot_be_read_is_left_to_an_operator_as_before():
     assert tasks.driven == [] and not [r for r in ledger.read(task_id=task["id"]) if r["remedy"] == "diagnose"]
 
 
+async def test_a_failure_unread_for_a_providers_failure_counts_against_the_provider_not_the_gateway(monkeypatch):
+    from meta_harness import outside
+    from meta_harness.supervisor import diagnose
+    from meta_harness.supervisor.loop import Supervisor
+
+    with db.connect(autocommit=True) as conn:
+        conn.execute("TRUNCATE supervisor.standing, supervisor.remedy")
+    tasks, events = Tasks(), Events()
+    task = tasks.add(
+        "failed", status_reason="TaskFailed: something nobody has seen", status_changed_at=datetime.now(UTC).isoformat()
+    )
+    events.stored = [{"task_id": task["id"], "event_type": "task_routed", "payload": {"tier": "complex"}}]
+    seen: list[str] = []
+
+    async def provider_failed(reason):
+        raise diagnose.DiagnoseError("The HTTP Gateway answered 502 (provider_error): every provider failed.")
+
+    def gave_up(system, why):
+        seen.append(outside.get(system).id)
+
+    monkeypatch.setattr(outside, "gave_up", gave_up)
+    await Supervisor(tasks, events, Workflows(), Host(), diagnoser=provider_failed).pass_once(datetime.now(UTC))
+    assert seen == ["model_provider"]
+
+
 def _hold(**fields):
     from meta_harness import budget_request
 

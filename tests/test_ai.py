@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from meta_harness import ai, db, errors, migrations, prompts, spend
+from meta_harness import ai, db, errors, migrations, outside, prompts, spend
 from meta_harness.work import Work
 
 pytestmark = pytest.mark.db
@@ -136,6 +136,33 @@ async def test_a_refusal_and_an_unfinished_answer_are_one_error_and_a_paid_call_
     assert spend.spent((), spend.last_day(__import__("datetime").datetime.now(__import__("datetime").UTC))) == Decimal(
         "0.02"
     )
+
+
+async def test_a_refusal_names_the_gateways_code_so_a_providers_failure_counts_against_the_provider():
+    provider = {"error": "provider_error", "detail": "every provider failed."}
+    with pytest.raises(ai.AiError) as asked:
+        await _ask(_answers(provider, status=502))
+    assert asked.value.what == "The HTTP Gateway answered 502 (provider_error): every provider failed."
+    assert (asked.value.status, asked.value.detail) == (502, "every provider failed.")
+    assert outside.classify(asked.value) == outside.BY_ID["model_provider"]
+
+    store = {"error": "run_grant_store_unavailable"}
+    with pytest.raises(ai.AiError) as embedded:
+        await ai.embed(MINE, "similar", "openai:e", ["a"], transport=_answers(store, status=503))
+    # A code with no reason of its own is said once.
+    assert embedded.value.what == "The HTTP Gateway answered 503 (run_grant_store_unavailable)."
+    assert outside.classify(embedded.value) == outside.BY_ID["model_gateway"]
+
+    with pytest.raises(ai.AiError) as heard:
+        await ai.hear(MINE, b"x", "audio/webm", transport=_answers(provider, status=502))
+    # What was said is the caller's to word (planner/speech_api.py), from the detail.
+    assert heard.value.what == "The HTTP Gateway answered 502 (provider_error)."
+    assert (heard.value.status, heard.value.detail) == (502, "every provider failed.")
+    assert outside.classify(heard.value) == outside.BY_ID["model_provider"]
+
+    with pytest.raises(ai.AiError) as plain:
+        await _ask(_answers({"detail": "bad gateway"}, status=502))
+    assert plain.value.what == "The HTTP Gateway answered 502: bad gateway."
 
 
 def test_only_ai_calls_the_gateways_structured_route():

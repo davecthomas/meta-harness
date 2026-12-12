@@ -175,11 +175,12 @@ test("calls that stay refused stop within the bound and fail the turn", async ()
 
 for (const [status, error] of [
 	[503, "provider_not_configured"],
-	[503, "run_grant_store_unavailable"],
+	[503, "secret_store_not_configured"],
 	[502, "provider_unavailable"],
+	[502, "provider_auth_failed"],
 	[502, "provider_error"],
 ] as const) {
-	test(`a ${status} the gateway answered with ${error} returns at once`, async () => {
+	test(`a ${status} the gateway answered with ${error} returns at once and names the code`, async () => {
 		const s = await stub(() => ({ status, body: { error, detail: "the gateway said why" } }));
 		const { result, logs, calls } = await runTurn(s.url, { retryBudgetMs: 300 });
 		s.server.close();
@@ -187,9 +188,45 @@ for (const [status, error] of [
 		assert.equal(s.bodies.length, 1, "the turn is sent once");
 		assert.equal(logs.length, 0);
 		assert.equal(calls[0].errorCode, error);
-		assert.match(String(result.errorMessage), new RegExp(`HTTP Gateway answered ${status}: "the gateway said why"`));
+		// The code tells a provider's failure from the gateway's own (src/meta_harness/outside.py).
+		assert.equal(String(result.errorMessage), `HTTP Gateway answered ${status} (${error}): "the gateway said why"`);
 	});
 }
+
+for (const error of ["run_grant_store_unavailable", "secret_store_unavailable"]) {
+	test(`a 503 ${error}, then a success, finishes the turn with the same body`, async () => {
+		// The gateway turned the turn away before it called a provider, so sending it again is harmless.
+		const s = await stub((n) => (n === 1 ? { status: 503, body: { error, detail: "store down" } } : { status: 200, body: OK }));
+		const { result, logs, calls } = await runTurn(s.url);
+		s.server.close();
+		assert.equal(result.stopReason, "stop");
+		assert.equal(s.bodies.length, 2);
+		assert.equal(s.bodies[0], s.bodies[1]);
+		assert.equal(logs.length, 1);
+		assert.match(logs[0], new RegExp(`HTTP 503 ${error}`));
+		assert.equal(calls.length, 1, "one call recorded, the one that answered");
+		assert.equal(calls[0].errorCode, undefined);
+	});
+}
+
+test("a store that stays down fails the turn within the bound and names the gateway", async () => {
+	const s = await stub(() => ({ status: 503, body: { error: "run_grant_store_unavailable", detail: "store down" } }));
+	const { result, logs } = await runTurn(s.url, { retryBudgetMs: 300 });
+	s.server.close();
+	assert.equal(result.stopReason, "error");
+	assert.ok(logs.length >= 2);
+	assert.ok(s.bodies.length >= 2);
+	assert.match(String(result.errorMessage), /^HTTP Gateway unavailable after \d+ attempts \(HTTP 503 run_grant_store_unavailable\)$/);
+});
+
+test("a 502 with a code is the gateway's answer, not a store outage, and is not retried", async () => {
+	const s = await stub(() => ({ status: 502, body: { error: "run_grant_store_unavailable", detail: "odd" } }));
+	const { result, logs } = await runTurn(s.url, { retryBudgetMs: 300 });
+	s.server.close();
+	assert.equal(result.stopReason, "error");
+	assert.equal(s.bodies.length, 1);
+	assert.equal(logs.length, 0);
+});
 
 test("a 503 with no body is retried", async () => {
 	const s = await stub((n) => (n === 1 ? { status: 503, body: "" } : { status: 200, body: OK }));

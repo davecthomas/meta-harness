@@ -258,8 +258,13 @@ _WORDS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
 )
 # Statuses with which a service says no for good: asking again gets the same answer, so nothing is down.
 _REFUSED = frozenset({400, 401, 403, 404, 405, 409, 410, 422})
-# A model call's answer as a run records it (images/harness-pi/extension/model-client.ts).
-_MODEL_CALL = re.compile(r"HTTP Gateway answered (\d{3})\b")
+# A model call's answer as a run records it (images/harness-pi/extension/model-client.ts) and as ai.py raises it:
+# its status, then the gateway's own error code when its answer held one.
+_MODEL_CALL = re.compile(r"HTTP Gateway answered (\d{3})\b(?: \(([a-z_]+)\))?")
+# The start of the gateway's code for a provider's failure after its fallback chain ran. `provider_not_configured`
+# is the gateway's own setting, so it is the gateway's.
+_PROVIDER_CODE = "provider_"
+_GATEWAY_SETTING = "provider_not_configured"
 _CODE_HOST = frozenset({"CodeHostError", "GitHubAppError", "GitHubUserError", "ActingError", "RepairError"})
 _BY_TYPE = {
     "GatewayUnavailable": "model_gateway",
@@ -279,7 +284,8 @@ def classify(failure: "str | BaseException | None") -> System | None:
     An exception is read by its type and its facts first: a code-host or tracker error that says repeating it
     would fail the same way (`retryable` False, or a status that refuses for good) names no system, a gateway,
     sandbox, Temporal or database error names its own. Only then are its words read, as a recorded reason's
-    are: the mark `mark` left first, then each system's known words."""
+    are: the mark `mark` left first, then the gateway's own code in a model call's answer, then each system's
+    known words."""
     if failure is None:
         return None
     if isinstance(failure, BaseException):
@@ -292,18 +298,39 @@ def classify(failure: "str | BaseException | None") -> System | None:
         return BY_ID.get(marked.group(1))
     if _model_call_refused(text):
         return None
+    coded = _model_call_code(text)
+    if coded is not None:
+        return coded
     for system, pattern in _WORDS:
         if pattern.search(text):
             return BY_ID[system]
     return None
 
 
+def _for_good(status: str) -> bool:
+    """Whether the gateway's status refuses a model call for good: a 4xx other than a timeout or a rate limit."""
+    return 400 <= int(status) < 500 and int(status) not in (408, 429)
+
+
 def _model_call_refused(text: str) -> bool:
-    """Whether every model call the record names was refused for good: the gateway answered a 4xx other than a
-    timeout or a rate limit. The request was the task's own, such as a prompt too long for the model, so asking
-    again fails the same way and no system is down, though the run ended `model_error`."""
-    statuses = [int(status) for status in _MODEL_CALL.findall(text)]
-    return bool(statuses) and all(400 <= status < 500 and status not in (408, 429) for status in statuses)
+    """Whether every model call the record names was refused for good. The request was the task's own, such as a
+    prompt too long for the model, so asking again fails the same way and no system is down, though the run ended
+    `model_error`."""
+    statuses = [status for status, _ in _MODEL_CALL.findall(text)]
+    return bool(statuses) and all(_for_good(status) for status in statuses)
+
+
+def _model_call_code(text: str) -> System | None:
+    """The system the gateway's own error code names in the model calls the text records; None when no call that
+    may pass on a later try carries one. Read before the words, which name the gateway for every answer it gave,
+    a provider's failure included. A provider's code names the provider. Any other code names the gateway, such
+    as a store of its own that is down, and wins over a provider's, as the gateway's words do."""
+    codes = [code for status, code in _MODEL_CALL.findall(text) if code and not _for_good(status)]
+    if not codes:
+        return None
+    if all(code.startswith(_PROVIDER_CODE) and code != _GATEWAY_SETTING for code in codes):
+        return BY_ID["model_provider"]
+    return BY_ID["model_gateway"]
 
 
 def _of_exception(err: BaseException) -> System | None:
@@ -341,6 +368,9 @@ def _of_exception(err: BaseException) -> System | None:
             found = None
         if found is not None:
             return found
+    # A failed model call's own text carries the gateway's code (ai.py), which its cause, the gateway's answer, lacks.
+    if (coded := _model_call_code(text)) is not None:
+        return coded
     cause = err.__cause__
     if cause is not None and cause is not err:
         found = _of_exception(cause)
