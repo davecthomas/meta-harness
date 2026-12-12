@@ -393,9 +393,10 @@ def one_provider(router: dict[str, Any], jobs: dict[str, Any]) -> list[str]:
                     r for r in reviewers if provider(r) == each and r.partition(":")[2] != model.partition(":")[2]
                 ]
                 if not others:
+                    # Starts with the job's name, as every reason about a job does: the console shows it on that job.
                     reasons.append(
-                        f"no other {name} model reviews {model}, so a user with only {name}'s key gets no review "
-                        f"of tier {tier.get('name')}'s work. Add a second {name} model to Review a pull request"
+                        f"{BY_KEY['pr_review'].name} has no other {name} model to review {model}. A user with only "
+                        f"{name}'s key gets no review of tier {tier.get('name')}'s work. Add a second {name} model to it"
                     )
     return reasons
 

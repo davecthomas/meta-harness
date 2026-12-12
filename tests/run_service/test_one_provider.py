@@ -67,10 +67,14 @@ def test_a_review_list_with_one_model_of_a_provider_is_refused_with_what_to_add(
     reasons = ai_models.one_provider(document["router"], document["jobs"])
 
     assert any(
-        "no other Anthropic model reviews claude:claude-opus-5-5" in r and "Add a second Anthropic model" in r
+        r.startswith("Review a pull request has no other Anthropic model to review claude:claude-opus-5-5.")
+        and "Add a second Anthropic model" in r
         for r in reasons
     )
-    assert any("no other OpenAI model reviews openai-responses:gpt-6-sol" in r for r in reasons)
+    assert any(
+        r.startswith("Review a pull request has no other OpenAI model to review openai-responses:gpt-6-sol.")
+        for r in reasons
+    )
 
 
 def test_a_tier_with_no_model_of_a_provider_another_tier_uses_is_refused():
