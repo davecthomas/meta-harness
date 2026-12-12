@@ -5,7 +5,21 @@ import { Anchor, Code, List, Text, Title } from "@mantine/core";
 
 // Markdown as React elements. Text goes in as text nodes, never as raw HTML, so model-written input cannot inject markup.
 
-const INLINE = /(`+)([^`]+?)\1|\*\*([^*]+?)\*\*|__([^_]+?)__|\*([^*\s][^*]*?)\*|_([^_\s][^_]*?)_|\[([^\]]+)\]\(([^)\s]+)\)/g;
+// An underscore marks bold or italics only at the edges of a word, so snake_case names, __init__.py and
+// self.__dict__ show as written. A word runs from one space to the next. Before the opening mark may stand only
+// opening brackets and quotes; after the closing mark, only closing brackets, quotes and punctuation. An asterisk
+// marks italics inside a word too.
+const WORD_START = /(?<=(?:^|\s)[([{"']*)/.source;
+const WORD_END = /(?=[)\]}"'.,;:!?]*(?:\s|$))/.source;
+
+const INLINE = new RegExp([
+  /(`+)([^`]+?)\1/.source,
+  /\*\*([^*]+?)\*\*/.source,
+  `${WORD_START}__([^_]+?)__${WORD_END}`,
+  /\*([^*\s][^*]*?)\*/.source,
+  `${WORD_START}_([^_\s][^_]*?)_${WORD_END}`,
+  /\[([^\]]+)\]\(([^)\s]+)\)/.source,
+].join("|"), "g");
 
 function safeHref(href: string): string | null {
   return /^(https?:|mailto:)/i.test(href) ? href : null;
