@@ -326,8 +326,6 @@ async def _closed(link: dict, events: Events) -> bool:
 PULL_REQUEST_CLOSED_REASON = pulls.CLOSED_REASON
 # Why a task ended when its goal was canceled: each task's task_status_changed carries it.
 GOAL_CANCELED_REASON = "its goal was canceled"
-# A task in one of these has a pull request open that canceling its goal leaves for the operator.
-LEFT_WITH_PULL_REQUEST = ["running", "ready", "review_unresolved"]
 # A task that ended with its pull request possibly still open: its end is recorded when a person merges or
 # closes it. A task parked with one (admission.AT_PULL_REQUEST) is watched by an active goal's sweep, and by the
 # follow-up of a goal no sweep covers.
@@ -335,27 +333,25 @@ ENDED_WITH_PULL_REQUEST = ["canceled", "failed"]
 
 
 async def cancel_goal_tasks(goal: dict, tasks: TaskClient, who: str) -> dict[str, list[str]]:
-    """End a canceled goal's work: cancel each of its queued and blocked tasks, and ask each running one to
-    stop, as a task cancel does, whether it has a pull request or not. A parked task with a pull request open
-    is left as it is: the pull request stays open on the code host. Returns the task ids by what was done:
-    canceled, stopping, left (a pull request open), and errors for those the task service refused."""
+    """End a canceled goal's work by the rule its cancel dialog counts (goal_moves.on_cancel): cancel each task
+    that has not started, and ask each running one to stop, as a task cancel does, whether it has a pull request
+    or not. A task that holds a pull request and does not run is left as it is: the pull request stays open on
+    the code host. Returns the task ids by what was done: canceled, stopping, left (a pull request open), and
+    errors for those the task service refused."""
     done: dict[str, list[str]] = {"canceled": [], "stopping": [], "left": [], "errors": []}
     try:
         # Read whatever their status, and picked from after: a task that changed status between two pages of
         # a list by status would move the rest, and one could be missed.
         every = await asyncio.to_thread(tasks.list, None, goal["id"], None)
-        found = [task for task in every if task["status"] in ("queued", "blocked", *LEFT_WITH_PULL_REQUEST)]
     except TaskApiError as err:
         done["errors"].append(f"{goal['id']}: {err}")
         return done
-    for task in found:
-        # A parked task's pull request is left as it is. A running task is stopped whether it has one or not:
-        # a canceled goal spends nothing more, and its pull request stays open.
-        if task.get("pr_url") and task["status"] != "running":
-            done["left"].append(task["id"])
+    for task in every:
+        fate = goal_moves.on_cancel(task)
+        if fate is None:
             continue
-        if task["status"] not in UNSTARTED_OR_RUNNING:
-            # Finished work with no pull request on a code host (a local repo's): nothing to stop.
+        if fate == "left":
+            done["left"].append(task["id"])
             continue
         if task.get("cancel_requested"):
             done["stopping"].append(task["id"])

@@ -2395,6 +2395,8 @@ def create_app(
         goal_costs.give(goals, *app.state.goal_costs.get())
         # What a person may do to each goal, and how it stands against its budget (goal_moves.py).
         goal_moves.give(goals)
+        # Whether the page shows the goal's plan (plan_pass.planning).
+        plan_pass.give(goals)
         return goals
 
     def standings(goals: list[dict]) -> None:
