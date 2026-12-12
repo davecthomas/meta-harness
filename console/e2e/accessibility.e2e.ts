@@ -16,6 +16,9 @@ const ROUTES = [
   "/sysadmin", "/sysadmin/users", "/sysadmin/pages", "/sysadmin/deploys", "/sysadmin/health", "/sysadmin/logs",
   "/sysadmin/audit", "/sysadmin/cloud", "/sysadmin/costs", "/sysadmin/reviewers", "/github/connected",
 ];
+// Views a route shows only once a control on it is picked: the route, and the label of the control to pick.
+// The goal's Graph draws each issue with a task as a link, so its tab walk and contrast cover the nodes.
+const PICKED = [{ route: "/goals/g-1?tab=work", pick: "Graph" }];
 const THEMES = ["light", "dark"] as const;
 const MAX_TABS = 400;
 // A small phone held upright. A page as wide as this screen shows at full size, with no sideways scroll.
@@ -54,12 +57,24 @@ async function serve(page: Page, long = false): Promise<void> {
   });
 }
 
-async function open(page: Page, route: string, theme: (typeof THEMES)[number], long = false): Promise<void> {
+// pick: the label of a control to pick once the page is drawn, for a view no address names.
+async function open(page: Page, route: string, theme: (typeof THEMES)[number], long = false, pick?: string): Promise<void> {
   await page.emulateMedia({ colorScheme: theme });
   await serve(page, long);
   await page.goto(route);
   await page.locator("main").first().waitFor();
   await page.waitForLoadState("networkidle");
+  if (pick) {
+    await page.locator("label").filter({ hasText: new RegExp(`^${pick}$`) }).click();
+    await expect(page.getByRole("radio", { name: pick })).toBeChecked();
+    await page.waitForLoadState("networkidle");
+    // The pick leaves the keyboard on its control. The next Tab starts from the top again, as on arrival.
+    await page.evaluate(() => {
+      document.body.tabIndex = -1;
+      document.body.focus();
+      document.body.removeAttribute("tabindex");
+    });
+  }
 }
 
 // What the focused element is under, or "" when nothing covers it. The header, an open menu, a listbox and a
@@ -155,10 +170,10 @@ async function tabThrough(page: Page): Promise<string[]> {
   return hidden;
 }
 
-for (const route of ROUTES) {
-  test.describe(`the route ${route}`, () => {
+for (const { route, pick } of [...ROUTES.map((route) => ({ route, pick: undefined })), ...PICKED]) {
+  test.describe(`the route ${route}${pick ? ` with ${pick} picked` : ""}`, () => {
     test("has the skip link first in the tab order, and no focused element under the header, a menu or a dialog", async ({ page }) => {
-      await open(page, route, "light");
+      await open(page, route, "light", false, pick);
       await page.keyboard.press("Tab");
       const first = await page.evaluate(() => (document.activeElement as HTMLAnchorElement | null)?.getAttribute("href") ?? "");
       expect(first, `the first Tab on ${route} must reach the skip link`).toBe("#main-content");
@@ -166,7 +181,7 @@ for (const route of ROUTES) {
     });
 
     test("keeps focus in view with the account menu open", async ({ page }) => {
-      await open(page, route, "light");
+      await open(page, route, "light", false, pick);
       await page.getByRole("button", { name: "Your account" }).click();
       await page.getByRole("menu").first().waitFor();
       expect(await tabThrough(page), `focus is hidden under the open menu on ${route}`).toEqual([]);
@@ -174,14 +189,14 @@ for (const route of ROUTES) {
 
     test("is no wider than a 360 px phone screen, with long titles, names and links", async ({ page }) => {
       await page.setViewportSize(PHONE);
-      await open(page, route, "light", true);
+      await open(page, route, "light", true, pick);
       const { width, screen } = await page.evaluate(() => ({ width: document.documentElement.scrollWidth, screen: document.documentElement.clientWidth }));
       expect(width <= screen ? [] : await widest(page), `${route} is ${width} px wide on a ${screen} px screen`).toEqual([]);
     });
 
     for (const theme of THEMES) {
       test(`passes color contrast and target size in the ${theme} theme`, async ({ page }) => {
-        await open(page, route, theme);
+        await open(page, route, theme, false, pick);
         const result = await new AxeBuilder({ page }).withRules(["color-contrast", "target-size"]).analyze();
         const found = result.violations.flatMap((v) => v.nodes.map((node) => `${v.id}: ${node.target.join(" ")}`));
         expect(found, `${route} in the ${theme} theme`).toEqual([]);
@@ -189,6 +204,18 @@ for (const route of ROUTES) {
     }
   });
 }
+
+test("a node on the goal's Graph takes the keyboard, shows its focus ring, and Enter opens its task", async ({ page }) => {
+  await open(page, "/goals/g-1?tab=work", "light", false, "Graph");
+  const node = page.getByTestId("node-github:o/r#1").getByRole("link");
+  const ring = node.locator(".mh-graph-ring");
+  await expect(ring).toBeHidden();
+  for (let n = 0; n < MAX_TABS && !(await node.evaluate((el) => el === document.activeElement)); n++) await page.keyboard.press("Tab");
+  await expect(node).toBeFocused();
+  await expect(ring).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/tasks\/t-1$/);
+});
 
 test("keeps focus in view inside the command palette dialog", async ({ page }) => {
   await open(page, "/", "light");

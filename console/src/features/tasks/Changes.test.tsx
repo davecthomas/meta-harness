@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
 import { afterEach, expect, test, vi } from "vitest";
@@ -45,6 +45,41 @@ test("picking lines with a click and shift-click comments on that range", async 
   fireEvent.change(screen.getByLabelText("Comment"), { target: { value: "Name it better." } });
   fireEvent.click(screen.getByRole("button", { name: "Post comment" }));
 
+  await waitFor(() => expect(posted).toEqual([{ path: "a.py", line: 3, start_line: 2, body: "Name it better." }]));
+});
+
+test("a line is picked from the keyboard: Enter picks it, and Shift+Space on a later line grows the range", async () => {
+  const posted: unknown[] = [];
+  vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      posted.push(JSON.parse(String(init.body)));
+      return Promise.resolve(new Response(JSON.stringify({ url: "u" }), { status: 201, headers: { "Content-Type": "application/json" } }));
+    }
+    return Promise.resolve(new Response(JSON.stringify({ repo: "o/r", number: 7, head_sha: "abc", state: "open", files: [{ path: "a.py", status: "modified", additions: 2, deletions: 1, patch: PATCH }] }), { status: 200 }));
+  });
+  render(
+    <MantineProvider theme={theme}>
+      <Notifications />
+      <Changes taskId="t-1" />
+    </MantineProvider>,
+  );
+
+  const first = await screen.findByTestId("line-2");
+  expect(first.getAttribute("role")).toBe("button");
+  first.focus();
+  expect(document.activeElement).toBe(first);
+  fireEvent.keyDown(first, { key: "Enter" });
+  expect(screen.getByText("Comment on a.py, line 2. It posts to the pull request with your name.")).toBeTruthy();
+
+  const later = screen.getByTestId("line-3");
+  const space = createEvent.keyDown(later, { key: " ", shiftKey: true });
+  fireEvent(later, space);
+  // Space picks and does not scroll the diff.
+  expect(space.defaultPrevented).toBe(true);
+  expect(screen.getByText("Comment on a.py, lines 2-3. It posts to the pull request with your name.")).toBeTruthy();
+
+  fireEvent.change(screen.getByLabelText("Comment"), { target: { value: "Name it better." } });
+  fireEvent.click(screen.getByRole("button", { name: "Post comment" }));
   await waitFor(() => expect(posted).toEqual([{ path: "a.py", line: 3, start_line: 2, body: "Name it better." }]));
 });
 
