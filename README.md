@@ -85,8 +85,8 @@ Muxxy follows these rules:
    results before it runs anything itself. A change is done when the repo's
    own deploy reports it live.
 
-Two parts of Muxxy apply these rules. The **Goal Planner** decides what
-work a goal needs. The **Task Manager** gets each task merged, and acts when a
+The **Goal Planner** applies these rules to decide what work a goal needs.
+The **Task Manager** applies them to get each task merged, and acts when a
 task stops. When it needs a decision from you, it lists the actions you can
 take, the recommended one first.
 
@@ -99,10 +99,11 @@ The rules in full are in the design's
    and the planner fixes them.** A wrong plan is expensive, because every task
    built on it is paid for. A model that checks its own plan tends to miss its
    own mistakes. So a planning agent drafts the work as sized,
-   dependency-ordered tasks, a second model looks for the plan's errors, and
-   the planner fixes what it finds. Both are paid model runs, within the
-   planning spend limits set in configuration. You approve one plan, with its
-   open questions and its spend limit beside the button.
+   dependency-ordered tasks. When you turn on adversarial plan review in New
+   goal, a second model looks for the plan's errors, and the planner fixes
+   what it finds. New goal starts with your last choice. Both are paid model
+   runs, within the planning spend limits set in configuration. You approve
+   one plan, with its open questions and its spend limit beside the button.
 2. **A review sorts findings by whether they make main worse.** A review that
    requires a perfect change can repeat for many rounds. So a reviewer on a
    different model from the author sorts each finding by one test, whether it
@@ -120,9 +121,11 @@ The rules in full are in the design's
    security alerts already report whether a change is good. Running a second
    copy pays for the same checks twice. So Muxxy reads the repo's CI results before it runs
    anything itself. A base branch that passed the repo's checks is not checked
-   again, and a failing one gets one task that fixes it. A fix run starts from
-   the failed job's own log. A task ends when the repo's deploy reports the
-   change live, and a repo's security alerts become issues.
+   again, and a failing one gets one task that fixes it. A pull request whose
+   only failed checks also fail on the base goes on to review with no fix run.
+   A fix run starts from the failed job's own log. A task ends when the repo's
+   deploy reports the change live. A repo's security alerts become issues, one
+   for each change that fixes them.
 5. **Muxxy measures dollar-hours per successful task.** A price per token does
    not show what a finished change cost in money and time. So Muxxy multiplies
    every attempt's dollars by its hours, failures included, and divides by the
@@ -148,15 +151,18 @@ missed. Muxxy does each of those steps itself.
 - **The planner checks its own plan.** It lists the gaps that need your decision, and
   drafts a revised plan for the gaps it can settle itself, for you to accept in one
   click.
-- **Replan a running goal.** Plans can change without stopping the tasks
-  already running.
+- **Change a running goal.** The goal page's **Change goal** button adds issues
+  or describes a change. A described change revises the plan, and the tasks
+  already running go on.
 
 ### Model routing
 
 - **Each task gets a difficulty tier.** A classifier model reads the task and picks
-  a tier. The shipped tiers are `standard`, for a change inside one module, and
-  `complex`, for cross-module changes, migrations, concurrency and security work.
-  An issue's size sets the lowest tier it can get.
+  a tier. The shipped classifiers are OpenAI Decisions, Gemini Decisions and Claude
+  Haiku, each from a different provider, and when one fails the next tries. The
+  shipped tiers are `standard`, for a change inside one module, and `complex`, for
+  cross-module changes, migrations, concurrency and security work. An issue's size
+  sets the lowest tier it can get.
 - **Each tier is an ordered list of candidates.** A candidate is a harness profile
   and a model, run at the tier's thinking level. For example, `standard` runs the
   lean pi profile on Claude Sonnet or GPT-5.6, and `complex` runs the careful
@@ -174,12 +180,14 @@ missed. Muxxy does each of those steps itself.
 ### Trust and limits
 
 - **Review until clean.** Findings that would make main worse go to fix runs until
-  a review finds none. Other findings go on the pull request as follow-ups. Checks must
-  pass again on the merge commit before a task closes.
+  a review finds none. Other findings go on the pull request as follow-ups. After the
+  merge Muxxy files them as issues, one for each area of the code, ready for a later goal.
+  Checks must pass again on the merge commit before a task closes.
 - **Hard spend limits.** A goal stops at its budget plus its overage, and a task at its spend limit.
   A kill switch stops everything at once.
 - **Isolation.** Each run is a sandbox with no code-host credentials. Only the
-  control plane can push or merge.
+  control plane can push or merge. Muxxy stops a run that writes more than its disk
+  limit, 10 GB by default.
 - **A full record.** Every decision is an event you can trace, whoever made it.
 
 ### What it asks of you
@@ -192,23 +200,46 @@ the plan or raising the budget.
 
 - **Trackers:** issues come from GitHub Issues or Jira, and the planner writes progress and
   pull request links back to them.
+- **Goals that watch a label:** a goal started with **Watch a label** takes in each open issue
+  with that label, now and as new ones appear. Muxxy plans and fixes each one, and looks for
+  new issues every 5 minutes. The goal's budget is per month, and the goal ends once you press
+  **Stop watching** and its work is done.
+- **Goals in order:** a goal saved with **Start after** waits for the goals it names. It starts
+  by itself once each one is met or canceled, so its plan starts from main as they left it. An
+  ended goal's Next steps panel offers **Add follow-on goal**. It fills in New goal from the
+  earlier goal, and the new goal's planner gets that goal's outcome and merged pull requests.
 - **Parallel work:** tasks that touch the same files run one at a time, and a task waits for the issues it
-  depends on.
+  depends on. A task holds its files until its pull request merges or closes. A run that needs a change
+  that has not merged yet ends early, and its task runs again once the default branch moves.
 - **The Task Manager:** checks every open task about once a minute and acts on the
   ones that have stopped.
 - **Merging:** goals that allow it merge on a clean review, and the rest wait for your approval.
 - **Muxxy Health:** Muxxy keeps each problem its own services logged in the last week, sorts
-  it as a defect, setup, outage or work problem, and sums it up in plain words. A sysadmin
-  files a defect as an issue and starts the goal that fixes it with one button each, or lets
-  Muxxy do both for high defects. A fix is verified 24 hours after its deploy, and a problem
-  that comes back reopens its issue.
+  it as a defect, setup, outage or work problem, and sums it up in plain words. Problems with
+  one cause, such as a missing GitHub App permission or a system that stopped answering, share
+  one card that says what to do. Each sweep checks whether a problem still applies, and one
+  that no longer does offers no buttons. A sysadmin files a defect as an issue and starts the
+  goal that fixes it with one button each, or lets Muxxy do both for high defects. Muxxy checks
+  a fix 24 hours after its deploy, and a problem that comes back reopens its issue.
 - **Speak instead of typing:** a microphone on a goal's description, a note for the planner
   and a message to a running agent writes what you say. Your own model key pays for it.
-- **Costs:** model costs are totaled by model, run type, goal, repository, user, label and
-  pull request outcome on the Performance page. The sysadmin's Costs page shows every user's
-  model cost with the Google Cloud bill, which it totals by cloud service.
+- **Questions about a task:** between runs, the task's page takes a question, and Muxxy
+  answers from the task's issue, pull request and recent runs.
+- **Costs:** the Performance page totals model costs by model, run type, goal, repository, user,
+  label and pull request outcome. Each person sees their own goals' figures
+  there, and an admin sees everyone's. The sysadmin's Costs page shows every user's model
+  cost by the hour or the day, and narrows to the users picked. It opens on AI costs, and
+  **All** adds the Google Cloud bill, totaled by cloud service. A folded section at the
+  bottom compares Muxxy's cost with other coding harnesses.
+- **Scale and cost:** the sysadmin's Scale and cost page lists each machine type the VM can run
+  on. For each one it shows how many runs fit at once and its cost per day, month and task. It
+  also says how many tasks would have waited at the busiest moment of the last 7 days.
+  **Restart with new settings** moves the VM to the size picked, and the cost charts mark each
+  change of the VM's size.
 - **Operator console:** live goal boards, task timelines, a streaming terminal, diffs with line comments,
   checks, reviews, versioned configuration with rollback, a command palette and keyboard shortcuts.
+  Every page updates from one stream of changes. A button stays busy until the page shows its
+  result, and a failure shows beside it with what to do next.
 
 ## How a goal becomes merged code
 
@@ -290,7 +321,7 @@ flowchart TB
     Planner & Supervisor & Tasks & Scheduler & Config & Events --- DB
 ```
 
-Only the run service writes to a code host, and nothing in a sandbox holds a
+Only the control plane writes to a code host, and nothing in a sandbox holds a
 credential for one. A sandbox can connect only to the HTTP Gateway, through
 the egress proxy.
 
@@ -298,7 +329,7 @@ the egress proxy.
 |---|---|---|
 | Event service | The ordered audit record of every decision and step | `src/meta_harness/events/` |
 | Task service | Accepts and tracks tasks; serves the Task API | `src/meta_harness/tasks/` |
-| Planner | Plans goals, turns issues into tasks, writes updates, follows pull requests to their end, and runs Muxxy Health | `src/meta_harness/planner/`, `src/meta_harness/health/` |
+| Planner | Plans goals, watches labels for new issues, turns issues into tasks, writes updates, follows pull requests to their end, and runs Muxxy Health | `src/meta_harness/planner/`, `src/meta_harness/health/` |
 | Supervisor (the Task Manager) | Finds stuck tasks and moves them | `src/meta_harness/supervisor/` |
 | Scheduler | Admits tasks by priority, concurrency, file overlap, dependencies and budget; owns the kill switch | `src/meta_harness/scheduler/` |
 | Run service | Runs each task as a Temporal workflow: route, run, publish, review, fix, merge | `src/meta_harness/run_service/` |
@@ -445,14 +476,18 @@ the console's **Configuration** page, which checks them when saved. At startup, 
 |---|---|
 | `models.json` | Model providers and models, for the router and the gateway |
 | `harness_profiles.json` | Agent harnesses: image, tools, loop limits |
-| `task_policy.json` | Routing tiers and their candidates, spend limits, review rounds and reviewers |
+| `task_policy.json` | Routing tiers and their candidates, spend limits, review rounds and reviewers, and the Task Manager's remedies |
 | `planner.json` | Planning, sizing, update tone and detail, suggested fixes |
 | `repos.json` | The repositories tasks may run on |
 | `trackers.json` | Issue trackers and their sites |
-| `system_health.json` | Muxxy Health: filing and fixing Muxxy's own defects, when a defect is high, the monthly budget, off hours and the fix goals' level |
+| `system_health.json` | Muxxy Health: filing and fixing Muxxy's own defects, when a defect is high, the monthly budget and the fix goals' level |
 | `other_harnesses.json` | The coding harnesses the Costs page compares Muxxy with: each one's model and seat price |
+| `machine_prices.json` | The machine types the Scale and cost page models: each one's CPUs, memory and hourly price |
+| `output_limits.json` | The most output tokens a run asks each model for in one reply |
+| `theme_labels.json` | The labels on issues Muxxy files with no goal, such as review follow-ups and security alerts, by the paths each label covers |
 
-Code never names a model or a harness profile: both come from configuration.
+The last two change by pull request; the Configuration page doesn't edit them. Code never names
+a model or a harness profile: both come from configuration.
 
 ## Command line
 
@@ -498,14 +533,19 @@ there can't affect them.
 
 Every merge to `main` deploys itself to Google Cloud through
 [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml), once `main`'s checks pass at that commit.
+One deploy runs at a time: it ships its own commit, and the newest merge waits behind it and deploys next.
 A merge deploys nothing when only documentation changed since the commit production runs. A deploy:
 
 1. The **platform** Terraform stack (network, identities, secrets) applies when its plan changes, and a
    guard refuses any plan that would destroy what the deployment must keep.
-2. The **release** stack updates the running VM to the commit in place. Services restart one at a time
-   and running tasks drain first.
+2. The **release** stack updates the running VM to the commit in place. Services restart one at a time.
+   Running sandboxes stay up, and each run reconnects once the worker is back.
 3. A smoke task runs through the deployed system. A failed boot rolls the VM back, and a failed deploy
    opens an issue to fix it.
+
+A deploy keeps the VM's machine type unless an admin picks another on the Scale and cost page or a
+manual deploy names one. A new size stops and starts the VM, after running tasks get time to finish.
+At boot, the VM's memory sets how many runs it holds at once.
 
 The deployment's own settings are in a git-ignored file and a repository secret, outside the
 repository. [`deploy/README.md`](deploy/README.md) covers setting up a new project, `make platform`,
@@ -518,6 +558,15 @@ repository. [`deploy/README.md`](deploy/README.md) covers setting up a new proje
   injection inside a run cannot reach GitHub.
 - **Sandboxes hold no secrets.** Model calls go through the gateway on a per-run grant. Provider keys stay
   in the gateway, and outbound traffic passes through an egress proxy.
+- **Images take current security fixes.** The sandbox, edge and egress proxy images upgrade their OS
+  packages at build, and Dependabot opens a pull request for newer base images each week.
+- **Repo details follow GitHub access.** The Repos page shows a regular user a repo's checks and last
+  deploy only when their own GitHub access reaches that repo.
+- **Workflow changes get a second check.** Muxxy pushes a change to a repo's workflow files only after
+  a person approves that exact change, or, at the Assertive and YOLO levels, after a model other than
+  the one that wrote it passes it in a security review.
+- **Each person sees their own work.** The database itself lets a regular user read only their own
+  goals and what belongs to them, whatever a query asks for. An admin sees everyone's.
 - **Every decision is an audit record**, whoever made it.
 - **Sign-in** is Google identity. A sysadmin invites each person on the Users page, as a regular
   user or an admin.
