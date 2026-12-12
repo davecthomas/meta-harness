@@ -44,17 +44,18 @@ const OUTSIDE = /^[^{}/]+ (?:is having an outage|is not answering), so [^{}/]+ M
 const ABBREVIATIONS = ["e.g.", "i.e.", "etc.", "vs."];
 // Where one sentence ends and the next starts: the space after a stop, unless the stop is an abbreviation's.
 const SENTENCE_BREAK = new RegExp(
-  `(?<=[.?!…])${ABBREVIATIONS.map((word) => `(?<!\\b${word.replace(/\./g, "\\.")})`).join("")}\\s+`,
+  "(?<=[.?!…])" + ABBREVIATIONS.map((word) => "(?<!\\b" + word.replace(/\./g, "\\.") + ")").join("") + "\\s+",
   "gi",
 );
 // What leads a line and is no sentence of its own: its indent, a quote's marks and a list item's marker.
 const LINE_MARKER = /^\s*(?:>\s?)*(?:(?:\d{1,9}[.)]|[-*+])(?:\s+|$))?/;
-const CODE_SPAN = /`[^`\n]+`/g;
+// A code span, written with \x60 for its backtick.
+const CODE_SPAN = /\x60[^\x60\n]+\x60/g;
 
-// The sentences of a line, each with its stop, by said.py `sentences`' rules (tests/sentences_cases.json holds
-// both to the same cases): the one place the console splits text into sentences, so a sentence compared, kept or
-// counted is a whole one. A stop ends none after a list item's number, in an abbreviation or in a code span. A
-// marker stays with the sentence after it, and a line with only its marker has none.
+// The sentences of a line, each with its stop, by the rules of said.py `sentences`. It is the one place the console
+// splits text into sentences, so a sentence compared, kept or counted is a whole one. A stop ends none after a list
+// item's number, in an abbreviation or in a code span. A marker stays with the sentence after it. A line with only
+// its marker has none. tests/sentences_cases.json holds both languages to the same cases.
 export function sentences(line: string): string[] {
   const text = line.trim();
   const marker = text.match(LINE_MARKER)?.[0] ?? "";
@@ -79,8 +80,8 @@ export function unmarked(sentence: string): string {
 }
 
 // Pieces of a log reason a person never needs, in the order `scrub` takes them out, each with what takes its place.
-// `leak` is the mark `leaks` finds when such a piece is left in words shown to a person: the one list both read, so
-// what the cleaner takes out and what a page may never show cannot come apart.
+// `leak` is the mark `leaks` finds when such a piece is left in words shown to a person. Both read this one list.
+// So what the cleaner takes out and what a page may never show cannot come apart.
 const INTERNALS: { find: RegExp; put: string | ((piece: string) => string); leak?: RegExp }[] = [
   // A code host's answer: "GitHub PUT /repos/o/r/pulls/9/merge answered 405: {...}".
   { find: /GitHub (?:GET|PUT|POST|PATCH|DELETE) \/\S+ answered \d{3}:?\s*(?:\{[\s\S]*\})?/g, put: "GitHub refused it" },
