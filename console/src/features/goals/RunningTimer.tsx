@@ -1,9 +1,11 @@
 // Created by the meta-harness in run t-470050facff9:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Text } from "@mantine/core";
-import type { Goal } from "../../api";
-import { planningElapsed, useClock, usePlanningStart } from "./planClock";
+import { api, type Goal } from "../../api";
+import { useNow } from "../../clock";
+import { useData } from "../../data";
+import { draftingSince, planningElapsed } from "./planClock";
 
 type Running = Pick<Goal, "id" | "status" | "running_seconds" | "running_since" | "running_as_of">;
 
@@ -22,25 +24,20 @@ export function formatRunning(seconds: number, ended = false): string {
 // How long the goal has been running, from the planner's figure. The count adds only the time that has passed
 // on this page since it read the goal, measured with the page's own clock against itself, so a clock that is
 // hours off changes nothing. Nothing shows when the planner gave no figure.
+// While the planner drafts the goal's plan, the timer counts from when it was asked instead, as the plan's
+// "Planning for" line does. The plan is the store's copy, the one the Plan tab shows, so the header reads nothing
+// of its own and shows the same start on every tab.
 export function RunningTimer({ goal }: { goal: Running }) {
   const { running_seconds: base, running_since: since, running_as_of: asOf, status } = goal;
   const ended = status === "met" || status === "canceled";
   const counting = base != null && !!since && !ended;
+  const asked = draftingSince(useData(status === "planning" ? api.goalPlan(goal.id) : null).data);
   // The moment this page took each new figure in.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const readAt = useMemo(() => Date.now(), [base, since, asOf]);
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!counting) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [counting, readAt]);
-  // A goal being planned counts from the start and the tick that the "Planning for" line reads.
-  const asked = usePlanningStart(goal.id);
-  const tick = useClock();
-  if (status === "planning" && asked) {
-    return <TimerText label="Time the goal has been planning" text={formatRunning(planningElapsed(asked, tick) / 1000)} />;
+  const now = useNow(counting || !!asked);
+  if (asked) {
+    return <TimerText label="Time the goal has been planning" text={formatRunning(planningElapsed(asked, now) / 1000)} />;
   }
   if (base == null) return null;
   const seconds = counting ? base + Math.max(0, now - readAt) / 1000 : base;

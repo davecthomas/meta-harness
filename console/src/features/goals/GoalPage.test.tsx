@@ -1024,3 +1024,44 @@ test("while planning, the header timer and the Planning for line show the same t
   expect(screen.getByTestId("running-timer").textContent).toBe("2m 05s");
   expect(screen.getByTestId("plan-drafting").textContent).toContain("Planning for 2 minutes.");
 });
+
+// A goal being planned, with the plan the planner serves for it, drawn on the tab the path names.
+function showPlanning(path: string, plan: { planning_task_id: string | null; planning_asked_at: string; plan?: unknown; decision: unknown }) {
+  fakeTime("2026-11-22T10:01:05Z");
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    if (url.startsWith("/v1/goals/g-1/plan")) return respond({ goal_id: "g-1", status: "planning", plan: null, glance: null, changes: null, review: null, ...plan });
+    return respond({ ...goal("planning"), planned: true, issues: [], running_seconds: 500, running_since: "2026-11-22T09:00:00Z", running_as_of: "2026-11-22T10:01:00Z" });
+  });
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/goals/:goalId" element={<GoalPage />} />
+        </Routes>
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+}
+
+test("on the Work tab, before the Plan tab opens, the header and the Planning for line agree", async () => {
+  showPlanning("/goals/g-1?tab=work", { planning_task_id: "t-plan", planning_asked_at: "2026-11-22T10:00:00Z", decision: { state: "drafting", says: "Drafting.", buttons: [], planning: true } });
+  expect(await screen.findByText("Muxxy is planning this goal.")).toBeTruthy();
+  await waitFor(() => expect(screen.getByRole("group", { name: "Time the goal has been planning" }).textContent).toBe("1m 05s"));
+  fireEvent.click(screen.getByRole("tab", { name: "Plan" }));
+  expect((await screen.findByTestId("plan-drafting")).textContent).toContain("Planning for 1 minute.");
+  expect(screen.getByTestId("running-timer").textContent).toBe("1m 05s");
+});
+
+test("with a drafted plan that waits for approval, the header shows no planning count", async () => {
+  showPlanning("/goals/g-1", {
+    planning_task_id: null,
+    planning_asked_at: "2026-11-22T10:00:00Z",
+    plan: { version: 1, source: "planned", created_by: "planner", created_at: "2026-11-22T10:01:00Z", drafts: [{ draft_id: "d1", title: "Return the review's limit", body: "Add review_usd.", repo: "o/r", depends_on: [], labels: [] }], gaps: [], invalid: [], issues: [], items: [] },
+    decision: { state: "ready", says: "1 task in 1 repo.", planning: true, buttons: [{ action: "approve_plan", label: "Approve and start" }] },
+  });
+  expect(await screen.findByText("Return the review's limit")).toBeTruthy();
+  await pass(100);
+  expect(screen.queryByRole("group", { name: "Time the goal has been planning" })).toBeNull();
+  expect(screen.getByRole("group", { name: "Time the goal has been running" })).toBeTruthy();
+});
