@@ -221,6 +221,7 @@ def test_a_goal_whose_plan_names_later_work_is_planned_again_when_its_tasks_end_
     )
     assert second["plan"]["later"] == [] and second["plan"]["invalid"] == []
     assert second["plan"]["drafts"][0]["depends_on"] == [], "it waits on no task of the plan before it"
+    assert second["changes"] is None, "the built plan's tasks are not shown as removed by this one"
 
     _build(client, tasks, goal)
 

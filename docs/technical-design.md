@@ -1229,7 +1229,8 @@ The goal goes back to `planning`. That run is told the lines and how each of the
 repository as it then is. Its plan is sized, reviewed and approved like any plan. A later run that writes no task ends
 the chain: the planner sends the goal back to work without asking, and the next sweep ends it. Lines such a run still
 named become gaps that start `Not planned:`. A goal that only plans and a watching goal are planned whole
-(`planner/later_work.py`).
+(`planner/later_work.py`). The Plan page compares a plan with no version from before the last one whose tasks became
+issues (`plan_view.baseline`), so a later plan never shows the built plan's tasks as removed.
 
 Each later run counts against the goal's budget and the 20 runs an hour one goal may start. For a goal with a budget,
 a later run also starts the count of what planning spends unasked again (`planning_spend.refusal`). A goal with no
