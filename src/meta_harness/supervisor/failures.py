@@ -200,6 +200,10 @@ class Cause:
     clean_blocked: bool = False
     # What lifts it: RUN, WAIT, PERSON or a person's move (moves.MOVES).
     lift: str = RUN
+    # The stop counted a run's whole spend limit, since no one learned what the run spent. Every send-back of the
+    # Task Manager's carries what the task spent (remedies/drive.py), the guess with it, so its next run would stop
+    # for budget: the Task Manager sends it back on no model. A person's Retry gives the task its limit again.
+    guessed: bool = False
 
 
 CAUSES: dict[str, Cause] = {
@@ -234,6 +238,9 @@ CAUSES: dict[str, Cause] = {
     # --- the kind of stop the workflow decided (said.py KINDS) ---
     "every_candidate_failed": Cause("wait", "model", system="model_provider", lift=WAIT),
     "no_attempt_finished": Cause("wait", "model", system="model_provider", lift=WAIT),
+    # A run failed and its cleanup failed too, so it counts its whole spend limit (run_service/workflows.py
+    # _unclosed_end). A person retries it, and Muxxy does not: its retry would start into a limit the guess used up.
+    "run_cleanup_failed": Cause("none", "infrastructure", lift=PERSON, guessed=True),
     # A person says in the issue what to change, and a new run can make the change.
     "nothing_changed": Cause("none", "no_change", lift="edit_issue"),
     # The model's replies hit the output limit before it made the change. Another try may do the same, so Muxxy
@@ -372,6 +379,8 @@ class Read:
     no_checks: bool = False
     # What lifts the failure: RUN, WAIT, PERSON or a person's move (Cause.lift).
     lift: str = RUN
+    # The stop counted a run's whole spend limit, so the Task Manager sends it back on no model (Cause.guessed).
+    guessed: bool = False
 
 
 def cause_of(reason_kind: str | None, facts: dict[str, Any] | None) -> str:
@@ -408,6 +417,7 @@ def read(reason: str | None, reason_kind: str | None = None, facts: dict[str, An
         diagnosis=cause.diagnosis,
         cause=name,
         lift=cause.lift,
+        guessed=cause.guessed,
     )
 
 

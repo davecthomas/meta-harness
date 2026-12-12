@@ -932,13 +932,13 @@ async def cleanup_run(run_id: str) -> CleanupResult:
     Returns what the HTTP Gateway counted against the grant, so the workflow
     counts a failed or canceled run's spend too. run_harness has often revoked
     the grant already, so this reads the cost that revoke kept (_revoke_grant).
-    None: no one learned it.
+    None: no one learned it. A sandbox that cannot be removed keeps that cost:
+    the result says why it was left (_release).
     """
     ref = ref_for(activity.info().workflow_id)
     tag = f"[{run_id} cleanup]"
     spent = await _revoke_grant(tag, run_id)
-    await _release(tag, run_id, ref)
-    return CleanupResult(grant_spent_usd=spent)
+    return CleanupResult(grant_spent_usd=spent, sandbox_left=await _release(tag, run_id, ref))
 
 
 async def _guidance(tag: str, request: HarnessRequest, ref: str) -> str:
@@ -1107,15 +1107,41 @@ async def _lease(
     return box
 
 
-async def _release(tag: str, run_id: str, ref: str) -> None:
-    """Saves the harness server's log and removes the run's per-run sandbox."""
-    if not await sandbox.destroy(run_id, ref):
-        return
-    print(
-        f"{tag} per-run sandbox {sandbox.container_name(run_id)} and its network removed, "
-        f"harness server log: {sandbox.log_path_for(ref, run_id)}",
-        flush=True,
-    )
+# How long removing a run's sandbox may take before it is left for an operator: well inside cleanup_run's own limit
+# (workflows.CLEANUP_TIMEOUT), so a Docker that hangs does not lose the cost cleanup_run read before it.
+RELEASE_SECONDS = 30.0
+
+
+async def _release(tag: str, run_id: str, ref: str) -> str:
+    """Saves the harness server's log and removes the run's per-run sandbox. Returns "" once it is gone, else why
+    it was left.
+
+    A sandbox that cannot be removed is logged for an operator and never raised. Every caller has revoked the run's
+    grant first, or gave it none, so the sandbox spends nothing more on models. Raising would throw away what the
+    caller already holds: a finished run's result, the error a run ended on, or what the run spent."""
+    try:
+        existed = await asyncio.wait_for(sandbox.destroy(run_id, ref), timeout=RELEASE_SECONDS)
+    except Exception as err:  # noqa: BLE001 - logged, and the caller goes on with what it holds
+        why = (
+            f"removing it did not finish within {RELEASE_SECONDS:g} seconds"
+            if isinstance(err, TimeoutError)
+            else str(err) or type(err).__name__
+        )
+        activity.logger.error(
+            "%s could not remove run %s's per-run sandbox, so it is left running: %s",
+            tag,
+            run_id,
+            why,
+            extra={"problem": "outside"},
+        )
+        return why
+    if existed:
+        print(
+            f"{tag} per-run sandbox {sandbox.container_name(run_id)} and its network removed, "
+            f"harness server log: {sandbox.log_path_for(ref, run_id)}",
+            flush=True,
+        )
+    return ""
 
 
 async def _payer(task_id: str) -> str | None:

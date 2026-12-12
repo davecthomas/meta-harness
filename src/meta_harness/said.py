@@ -498,6 +498,11 @@ KINDS: dict[str, Kind] = {
     "run_system_down": Kind(
         "A system the task's run needs stopped answering.", "The Task Manager retries it once that system is back."
     ),
+    "run_cleanup_failed": Kind(
+        "Run {run} failed, and its cleanup failed too, so Muxxy counts the run's whole {usd} spend limit as spent.",
+        "Retry the task to run it again with its full spend limit.",
+        "Muxxy could not learn what the run spent, so the task and its goal count the most it could spend.",
+    ),
     "run_disk_limit": Kind(
         "Muxxy stopped the task's run because it wrote more to disk than one run may.",
         "Edit the issue so the task writes less, or ask a sysadmin to raise RUN_DISK_LIMIT_GB, then retry the task.",

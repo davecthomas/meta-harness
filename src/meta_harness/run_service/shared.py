@@ -266,6 +266,9 @@ class CleanupResult:
     """What the cleanup activity found when it closed a run that run_harness could not finish."""
 
     grant_spent_usd: str | None
+    # Why the run's per-run sandbox was left in place; "" once it is removed. The grant is revoked first, so a
+    # sandbox left behind spends nothing more on models, and the cost read stands.
+    sandbox_left: str = ""
 
 
 @dataclass
