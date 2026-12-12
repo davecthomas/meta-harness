@@ -43,7 +43,6 @@ import asyncio
 import json
 import contextlib
 import hashlib
-import re
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
@@ -258,8 +257,10 @@ async def _prepare_repo_task(request: RunTaskInput, pinned: Any) -> PreparedRun:
 
 
 def _title_from(text: str, limit: int = 72) -> str:
-    """A pull request title from task text: its first sentence, cut at a word under the limit."""
-    first = re.split(r"(?<=[.!?])\s|\n", text.strip(), maxsplit=1)[0].strip().rstrip(".")
+    """A pull request title from task text: the first sentence of its first line (said.sentences, so "e.g." ends
+    none), cut at a word under the limit."""
+    line = text.strip().splitlines()[0]
+    first = next(iter(said.sentences(line)), line).strip().rstrip(".")
     if len(first) <= limit:
         return first
     return first[:limit].rsplit(" ", 1)[0].rstrip(",;:") + "..."
