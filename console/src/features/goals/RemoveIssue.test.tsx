@@ -55,7 +55,7 @@ test("Remove from goal asks first, then removes the issue, forcing it only when 
   fireEvent.click(screen.getByRole("button", { name: "Remove from goal" }));
 
   await waitFor(() => expect(onRemoved).toHaveBeenCalled());
-  expect(asked).toEqual([["/v1/goals/g-1/issues/github:o/r%237?force=true", "DELETE"]]);
+  expect(asked).toEqual([["/v1/goals/g-1/issues/github%3Ao/r%237?force=true", "DELETE"]]);
 });
 
 test("Close it as won't do removes the issue, then closes it, and a failed close is tried again without removing twice", async () => {
@@ -90,8 +90,8 @@ test("Close it as won't do removes the issue, then closes it, and a failed close
   fireEvent.click(screen.getByRole("button", { name: "Close it" }));
   await waitFor(() => expect(onRemoved).toHaveBeenCalled());
   expect(asked.map(([url, method]) => `${method} ${url}`)).toEqual([
-    "DELETE /v1/goals/g-1/issues/jira:VL-7",
-    "POST /v1/goals/g-1/issues/jira:VL-7/close",
-    "POST /v1/goals/g-1/issues/jira:VL-7/close",
+    "DELETE /v1/goals/g-1/issues/jira%3AVL-7",
+    "POST /v1/goals/g-1/issues/jira%3AVL-7/close",
+    "POST /v1/goals/g-1/issues/jira%3AVL-7/close",
   ]);
 });

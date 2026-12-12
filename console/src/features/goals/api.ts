@@ -4,6 +4,7 @@ import { rowsAre } from "../../data";
 import { pageWith } from "../tasks/api";
 import { OPEN_STATUSES, PAGE } from "./goalsToWaitFor";
 import { sourceQuery, type IssueSource } from "../trackers/api";
+import { refInPath } from "../trackers/refs";
 import { WRITING } from "../narratives/api";
 import type { Diagnosis, Goal, IssueLink, MhEvent, Page } from "../../api";
 import type { Served } from "../../said";
@@ -503,10 +504,10 @@ export const goalsApi = {
     read<{ repos: string[]; labels: LabelCount[] }>("/v1/labels" + query({ repo, ...sourceQuery(source) }), { on: ["issue", "repo"] }),
   // Remove an issue from its goal. force: also when its task has a pull request open, which is left open.
   removeIssue: (goalId: string, ref: string, force = false) =>
-    send<{ dropped: string; task_canceled: string | null }>(`/v1/goals/${goalId}/issues/${ref.replace("#", "%23")}${force ? "?force=true" : ""}`, { method: "DELETE" }, { changes: [{ kinds: ["issue", "task", "goal", "plan", "needs"], goal: goalId }] }),
+    send<{ dropped: string; task_canceled: string | null }>(`/v1/goals/${goalId}/issues/${refInPath(ref)}${force ? "?force=true" : ""}`, { method: "DELETE" }, { changes: [{ kinds: ["issue", "task", "goal", "plan", "needs"], goal: goalId }] }),
   // Close an issue the goal removed, as won't do, the way its tracker closes one (planner/close_removed.py).
   closeRemovedIssue: (goalId: string, ref: string) =>
-    send<{ ref: string; closed: boolean }>(`/v1/goals/${goalId}/issues/${ref.replace("#", "%23")}/close`, { method: "POST" }, { changes: [{ kinds: ["issue"], goal: goalId }] }),
+    send<{ ref: string; closed: boolean }>(`/v1/goals/${goalId}/issues/${refInPath(ref)}/close`, { method: "POST" }, { changes: [{ kinds: ["issue"], goal: goalId }] }),
   // Deletes the canceled goals picked, and brings them back for Undo (planner/goal_cleanup.py). left: the reason for each id kept.
   deleteCanceledGoals: (goalIds: string[]) =>
     send<{ deleted: string[]; left: Record<string, string> }>("/v1/goals", { method: "DELETE", body: JSON.stringify({ goal_ids: goalIds }) }, { changes: [{ kinds: ["goal"] }] }),
