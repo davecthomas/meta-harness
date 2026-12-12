@@ -51,7 +51,7 @@ test("a change that cannot be read cannot be approved, and can be read again", a
   fireEvent.click(again);
   expect((await screen.findByTestId("workflow-diff")).textContent).toBe("+on: push");
   expect(screen.getByRole("button", { name: "Approve and push" })).toBeTruthy();
-}, 20_000);
+});
 
 test("when the change is another one by now, the new one is shown to be read", async () => {
   let digest = D1;
