@@ -5,6 +5,7 @@ import { PlanTab } from "./PlanTab";
 import { SettingsTab } from "./SettingsTab";
 import { SpendTab } from "./SpendTab";
 import { WorkTab } from "./WorkTab";
+import { GOAL_BUDGET_NEEDS } from "../needActions";
 import type { GoalTab } from "./types";
 
 export type { GoalTab, GoalTabProps } from "./types";
@@ -19,10 +20,10 @@ export const GOAL_TABS: GoalTab[] = [
     id: "work",
     label: "Work",
     component: WorkTab,
-    needs: ["build_plan", "merge", "review", "settle_review", "retry", "open_task", "split_or_run", "edit_issue", "read_then_run", "remove_or_run", "plan_or_run", "do_step", "open_issue", "choose_issues", "fix_base"],
+    needs: ["build_plan", "merge", "review", "settle_review", "retry", "open_task", "split_or_run", "edit_issue", "read_then_run", "remove_or_run", "plan_or_run", "do_step", "open_issue", "choose_issues", "fix_base", "stuck_goal"],
     needAt: "goal-issues",
   },
-  { id: "spend", label: "Spend", component: SpendTab, needs: ["raise_budget"], needAt: "goal-budget" },
+  { id: "spend", label: "Spend", component: SpendTab, needs: GOAL_BUDGET_NEEDS, needAt: "goal-budget" },
   { id: "settings", label: "Settings", component: SettingsTab, needs: ["no_repo_found"], needAt: "goal-repos" },
 ];
 

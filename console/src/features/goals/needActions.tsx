@@ -2,7 +2,7 @@ import { OpenHealthButton } from "../admin/OpenHealthButton";
 import { useState, type ReactNode } from "react";
 import { Button, Group, List, Stack, Text } from "@mantine/core";
 import { Link, useNavigate } from "react-router-dom";
-import { IconCheck, IconGitMerge, IconPlayerPlay, IconRefresh } from "@tabler/icons-react";
+import { IconCheck, IconEyeOff, IconGitMerge, IconPlayerPlay, IconRefresh } from "@tabler/icons-react";
 import { api, type IssueProgress, type Task } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { errorText } from "../../components/ReadFailed";
@@ -106,6 +106,26 @@ function BuildPlan({ goalId, onDone, label = "Build this plan" }: { goalId: stri
   );
 }
 
+// Stops a watching goal's watch: it takes in no new issue, and ends once the issues it holds are done. A refusal
+// says why beside the button. The send names what it changes (the goal, the needs), so the button stays busy until
+// every page showing them has read them again.
+export function StopWatching({ goalId, onDone }: { goalId: string; onDone: () => void }) {
+  return (
+    <ActionButton
+      size="xs"
+      variant="default"
+      doing="Stopping…"
+      leftSection={<IconEyeOff size={14} />}
+      run={async (run) => {
+        await run(api.setWatch(goalId, false));
+        onDone();
+      }}
+    >
+      Stop watching
+    </ActionButton>
+  );
+}
+
 // Files a System health problem as an issue. A refusal says why beside the button, and the Health page is a link
 // away for the rest of the problem.
 function FileHealthIssue({ signature, onDone }: { signature: string; onDone: () => void }) {
@@ -199,8 +219,18 @@ export function HeldIssueAction({ goalId, issueRef, action, label, fallback, sho
 export type NeedAction =
   | "approve_plan" | "accept_fix" | "build_plan" | "merge" | "review" | "open_task" | "raise_budget" | "open_issue" | "fix_setting" | "fix_problem" | "check_events" | "check_health" | "file_health_issue" | "start_health_goal" | "fix_task_policy"
   | "settle_review" | "retry" | "split_or_run" | "fix_plan" | "answer_plan" | "fix_base" | "choose_issues" | "grant_github" | "no_repo_found" | "resume"
+  // A watching goal its month's budget stopped (planner/actions.py WATCH_BUDGET), and a goal whose open issues
+  // nothing moves (STUCK), whose button shows the goal's issues.
+  | "raise_or_stop_watching" | "stuck_goal"
   // What lifts each other kind of hold on an issue (planner/actions.py LIFTS).
   | "edit_issue" | "read_then_run" | "remove_or_run" | "plan_or_run" | "do_step";
+// The needs that ask to raise a goal's budget: a goal its budget stopped, and a watching goal its month's budget
+// stopped, which may stop watching instead. They belong to the goal's Spend tab, a row about one is keyed by its
+// goal, and the Overview offers the raise on the row itself.
+export const GOAL_BUDGET_NEEDS: NeedAction[] = ["raise_budget", "raise_or_stop_watching"];
+export function raisesGoalBudget(action: string | null | undefined): boolean {
+  return (GOAL_BUDGET_NEEDS as string[]).includes(action ?? "");
+}
 // changes: for accept_fix, what the planner's fix changes in the plan, a line each.
 // changes: a fix's changes as a count for each kind. fixes: why the fix was drafted, each gap with what settles it.
 // rerun, link: for fix_base, whether its failed checks can be run again, and the page of the first one.
@@ -339,6 +369,15 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
       return <Button size="xs" variant="default" onClick={openNeed("no_repo_found")}>Choose the repos</Button>;
     case "raise_budget":
       return <Button size="xs" variant="default" onClick={openNeed("raise_budget")}>Raise the budget</Button>;
+    // A watching goal its month's budget stopped: raise the budget, or stop watching so it ends once its issues
+    // are done. Otherwise it starts again next month.
+    case "raise_or_stop_watching":
+      return (
+        <Group gap="xs" wrap="wrap">
+          <Button size="xs" variant="default" onClick={openNeed("raise_budget")}>Raise the budget</Button>
+          <StopWatching goalId={goalId} onDone={onDone} />
+        </Group>
+      );
     // A base branch that fails its checks: run them again when they are the code host's, or start the task
     // that fixes it.
     case "fix_base":

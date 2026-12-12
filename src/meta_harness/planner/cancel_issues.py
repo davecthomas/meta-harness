@@ -32,7 +32,7 @@ from meta_harness import db, outbound
 from meta_harness.planner import plans, store
 from meta_harness.run_service.provenance import COMMENT, ISSUE, Provenance
 from meta_harness.run_service.provenance import parse as parse_provenance
-from meta_harness.trackers.base import Tracker, TrackerError
+from meta_harness.trackers.base import Tracker, TrackerError, post_decision
 
 
 def reason(who: str, status: str = "canceled", duplicate_of: str | None = None) -> str:
@@ -154,16 +154,6 @@ async def open_created(goal: dict, tracker: Tracker) -> list[dict]:
     return found
 
 
-async def _say(tracker: Tracker, ref: str, body: str) -> bool:
-    """Posts the comment that explains the cancel, which is not progress, so a tracker that shows progress by
-    itself (GitHub, under `WithOwn`) still gets it. False when the tracker skipped it."""
-    post = getattr(tracker, "post", None)
-    if post is None:
-        await tracker.comment(ref, body)
-        return True
-    return await post(ref, body, progress=False)
-
-
 def _closed(ref: str) -> None:
     with db.session(autocommit=True) as conn:
         store.set_link_state(conn, ref, "closed")
@@ -185,7 +175,7 @@ async def close_created(goal: dict, tracker: Tracker, who: str, left: list[str])
             continue
         try:
             signed = Provenance(COMMENT, goal=goal["id"])
-            posted = await _say(
+            posted = await post_decision(
                 tracker,
                 ref,
                 await outbound.for_tracker(

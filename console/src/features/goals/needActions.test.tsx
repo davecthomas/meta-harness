@@ -61,6 +61,33 @@ test("Raise the budget away from the goal's page goes to the goal's page at the 
   expect(screen.getByTestId("where").textContent).toBe("/goals/g-1?need=raise_budget");
 });
 
+test("a watching goal its month's budget stopped offers Raise the budget and Stop watching", () => {
+  show({ what: "", ref: "", action: "raise_or_stop_watching" }, "g-1", true);
+  expect(screen.getByRole("button", { name: "Stop watching" })).toBeTruthy();
+  // Raise the budget opens the same place as a plain budget need's.
+  fireEvent.click(screen.getByRole("button", { name: "Raise the budget" }));
+  expect(screen.getByTestId("where").textContent).toBe("/goals/g-1?need=raise_budget");
+  expect(screen.queryByRole("button", { name: "Show the goal's issues" })).toBeNull();
+});
+
+test("Stop watching turns the goal's watch off, then reads the needs again", async () => {
+  const asked: { call: string; body: unknown }[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    asked.push({ call: `${init?.method ?? "GET"} ${url}`, body: init?.body ? JSON.parse(String(init.body)) : null });
+    const body = url === "/v1/needs" ? { needs: [], informs: [] } : LISTS.test(url) ? EMPTY : { id: "g-1", status: "budget_exhausted" };
+    return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
+  });
+  show({ what: "", ref: "", action: "raise_or_stop_watching" }, "g-1");
+  const button = screen.getByRole("button", { name: "Stop watching" });
+  fireEvent.click(button);
+  // Busy from the press, in the same frame, until the needs have been read again.
+  expect(button.textContent).toBe("Stopping…");
+  await waitFor(() => expect(asked.find((a) => a.call === "POST /v1/goals/g-1/watch")?.body).toEqual({ on: false }));
+  const calls = asked.map((a) => a.call);
+  await waitFor(() => expect(calls.lastIndexOf("GET /v1/needs")).toBeGreaterThan(calls.indexOf("POST /v1/goals/g-1/watch")));
+  vi.unstubAllGlobals();
+});
+
 test("Build this plan starts a goal that only planned, wherever its need shows", async () => {
   const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {

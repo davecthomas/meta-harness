@@ -64,6 +64,15 @@ def test_a_goal_being_planned_is_held_until_its_plan_waits_on_the_operator():
     assert goal_standing("active", [], plan_waits=True)["state"] != "needs_you", "only a goal being planned"
 
 
+def test_every_action_the_planner_serves_is_one_the_console_knows():
+    """A watching goal's budget need once fell to the console's default button, Show the goal's issues, under the
+    label Raise the budget or stop watching: the console's list of actions lacked it."""
+    page = (ROOT / "console" / "src" / "features" / "goals" / "needActions.tsx").read_text()
+    named = set(re.findall(r'"(\w+)"', page.split("export type NeedAction =", 1)[1].split(";", 1)[0]))
+    missing = sorted(set(actions.ASKS) - named)
+    assert not missing, f"the planner serves {missing}, which NeedAction in needActions.tsx does not name"
+
+
 # A decision made in the browser from a record's raw fields: a status compared, a wait compared, a standing's
 # owner or state compared, a status looked up in a list. Each is how a page came to say something the services
 # never said: "N issues need you" beside a list that asked for nothing, Retry on a task GitHub's outage held.

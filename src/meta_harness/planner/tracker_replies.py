@@ -18,7 +18,7 @@ from meta_harness import outbound
 from meta_harness import db
 from meta_harness.planner import person_steps, store
 from meta_harness.run_service.provenance import COMMENT, Provenance
-from meta_harness.trackers.base import Tracker, TrackerError
+from meta_harness.trackers.base import Tracker, TrackerError, post_decision
 
 log = logging.getLogger(__name__)
 
@@ -38,15 +38,6 @@ def _done(tracker: Tracker, link: dict, reason: str) -> bool:
     if replied == reason + POSTED:
         return True
     return replied == reason and not _skips_progress(tracker, link["ref"])
-
-
-async def _send(tracker: Tracker, ref: str, body: str) -> bool:
-    """Sends the comment; False when the tracker's router skipped it."""
-    post = getattr(tracker, "post", None)
-    if post is None:
-        await tracker.comment(ref, body)
-        return True
-    return await post(ref, body, progress=False)
 
 
 def reply_for(reason: str) -> str:
@@ -82,7 +73,7 @@ async def write(goal: dict, tracker: Tracker, errors: list[str]) -> list[str]:
                 (person_steps.told(reason), outbound.GENERATED) if stepped else (reply_for(reason), outbound.FIXED)
             )
             body = await outbound.for_tracker(text, link["ref"], outbound.COMMENT, source, provenance=signed)
-            sent = await _send(tracker, link["ref"], body)
+            sent = await post_decision(tracker, link["ref"], body)
         except TrackerError as err:
             errors.append(f"{link['ref']}: could not tell its tracker why it is not started: {err}")
             continue
