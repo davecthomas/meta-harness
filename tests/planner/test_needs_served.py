@@ -182,6 +182,56 @@ def test_a_sysadmin_does_not_see_another_users_goals(edge):
     assert all(n["goal_id"] != made.json()["id"] for n in edge.get("/v1/needs", headers=root).json()["needs"])
 
 
+def _grants(client, who: str, role: str, acts_as: str) -> list[dict]:
+    """The GitHub permission needs served to this person for the connection of `acts_as`."""
+    served = client.get("/v1/needs", headers=_as(who, role)).json()["needs"]
+    return [n for n in served if n["action"] == "grant_github" and n["signature"] == f"github_scope:{acts_as}:workflow"]
+
+
+def test_the_github_permission_need_is_served_only_to_the_person_whose_connection_lacks_it(edge, monkeypatch):
+    """Anyone who could read the goal was offered Give the permission, which connects the GitHub account of the
+    person who presses it. For anyone but the person the goal acts as, it changed nothing and the need stayed."""
+    from meta_harness import acting, db, github_user
+
+    from .test_github_connection import KEY
+    from .test_planning import REPO
+
+    tag = uuid.uuid4().hex[:8]
+    ana, bob, root, sam = (f"{name}-{tag}@example.com" for name in ("ana", "bob", "root", "sam"))
+    body = {"statement": "Change the CI workflow", "repos": [REPO], "modality": "feature"}
+    made = edge.post("/v1/goals", json=body, headers=_as(ana, "user"))
+    assert made.status_code == 201, made.text
+    goal_id = made.json()["id"]
+    # Each connection lacks the workflow permission.
+    for name, value in zip(github_user.ENV, ("cid", "shh", KEY), strict=True):
+        monkeypatch.setenv(name, value)
+    with db.connect(autocommit=True) as conn:
+        for who in (ana, bob, root, sam):
+            conn.execute(
+                "INSERT INTO planner.github_connection (identity, scopes, state, token) "
+                "VALUES (%s, 'repo', 'connected', 'x')",
+                (who,),
+            )
+
+    acting.set_for(goal_id, ana)
+    [need] = _grants(edge, ana, "user", ana)
+    assert (need["goal_id"], need["asks"]) == (goal_id, "Give a GitHub permission")
+
+    # The goal now acts as bob's connection: its owner cannot give bob's permission, and is not asked to.
+    acting.set_for(goal_id, bob)
+    assert _grants(edge, ana, "user", bob) == []
+
+    # A sysadmin goal every admin reads, acting as one admin's connection: only that admin is asked.
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "UPDATE planner.goal SET owner = 'system', created_by = 'system', audience = 'sysadmin' WHERE id = %s",
+            (goal_id,),
+        )
+    acting.set_for(goal_id, root)
+    assert [n["goal_id"] for n in _grants(edge, root, "admin", root)] == [goal_id]
+    assert _grants(edge, sam, "admin", root) == []
+
+
 def test_an_admins_needs_read_system_health_once_between_two_health_events_and_a_user_is_not_served_them(
     edge, monkeypatch
 ):

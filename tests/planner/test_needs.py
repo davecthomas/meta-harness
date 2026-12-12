@@ -375,3 +375,52 @@ def test_the_watch_tells_each_goal_whose_needs_changed_and_nothing_else(monkeypa
         assert needs.watch(None, events) == ["g-1"], "a need that leaves is told too"
     finally:
         needs.forget_watch()
+
+
+@pytest.mark.parametrize(
+    ("row", "missing"),
+    [
+        ({"state": "connected", "scopes": "repo"}, ["workflow"]),
+        ({"state": "connected", "scopes": "repo,workflow"}, []),
+        # A broken connection is another need (Reconnect GitHub), not this one.
+        ({"state": "broken", "scopes": "repo"}, []),
+        (None, []),
+    ],
+)
+def test_the_scopes_a_goals_connection_lacks_are_read_from_its_row(monkeypatch, row, missing):
+    from meta_harness import github_user
+    from meta_harness.planner import github_api
+
+    asked: list[str] = []
+
+    def row_of(identity: str) -> dict | None:
+        asked.append(identity)
+        return row
+
+    monkeypatch.setattr(github_user, "settings", lambda: github_user.Settings("cid", "shh", "key"))
+    monkeypatch.setattr(github_api, "row_of", row_of)
+
+    assert needs.missing_scopes({"acts_as": "dave"}) == missing
+    assert asked == ["dave"]
+    # A goal that acts as the GitHub App has no connection to lack a scope, and no row is read for it.
+    assert needs.missing_scopes({"acts_as": None}) == [] and asked == ["dave"]
+    monkeypatch.setattr(github_user, "settings", lambda: None)
+    assert needs.missing_scopes({"acts_as": "dave"}) == [], "a deployment with no GitHub connections"
+
+
+def test_a_github_permission_need_is_served_only_to_the_person_whose_connection_lacks_it():
+    """Anyone who could read the goal was offered Give the permission. Its button connects the GitHub account of
+    the person who presses it, so for anyone else it changed nothing and the need stayed."""
+    from meta_harness import work
+
+    goal = {"id": "g-1", "acts_as": "Dave@example.com"}
+    grant = {"action": "grant_github", "ref": "", "task_id": "", "signature": "github_scope:dave@example.com:workflow"}
+    budget = {"action": "raise_budget", "ref": "", "task_id": ""}
+
+    with work.Work.as_user("dave@example.com").run():
+        assert needs.for_reader(goal, [grant, budget]) == [grant, budget]
+    for other in (work.Work.as_user("ana@example.com"), work.Work.as_user("root@example.com", admin=True)):
+        with other.run():
+            assert needs.for_reader(goal, [grant, budget]) == [budget]
+    # Work that names nobody, such as the planner's watch, reads every need.
+    assert needs.for_reader(goal, [grant, budget]) == [grant, budget]
