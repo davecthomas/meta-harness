@@ -128,12 +128,10 @@ from meta_harness.run_service.events import checks_id
 from meta_harness.scheduler.admission import AT_PULL_REQUEST
 from meta_harness.supervisor import pulls
 from meta_harness.tasks.client import TaskApiError, TaskClient
-from meta_harness import work
+from meta_harness import shown, work
 from meta_harness.events.client import Events
 
 TASK_TYPES = {"bug", "feature", "refactor", "dependency", "test", "security", "docs"}
-# A goal's task in one of these still has work to do, or waits for it: the goal is not met.
-UNFINISHED_TASK_STATUSES = ["queued", "blocked", "running", "taken_over", "ready", "review_unresolved"]
 # The goals no sweep covers, which a follow-up looks at instead, and how often.
 # A watching goal in one of these has a timed sweep, which leaves out its ended closed issues.
 SWEPT_WATCHING_STATUSES = ("active", "budget_exhausted")
@@ -402,7 +400,7 @@ async def _complete_if_met(goal: dict, tracker: Tracker, tasks: TaskClient, even
         return
     left = {link["task_id"] for link in links if link.get("set_aside") and link.get("task_id")}
     try:
-        unfinished = await asyncio.to_thread(tasks.list, UNFINISHED_TASK_STATUSES, goal["id"], None if left else 1)
+        unfinished = await asyncio.to_thread(tasks.list, list(shown.NOT_OVER), goal["id"], None if left else 1)
     except TaskApiError as err:
         result.errors.append(f"{goal['id']}: {err}")
         return
@@ -1003,7 +1001,7 @@ async def _size(
 async def _unended_task_ids(goal: dict, tasks: TaskClient, result: SweepResult) -> set[str] | None:
     """The ids of the goal's tasks that have not ended, or None when they could not be read."""
     try:
-        found = await asyncio.to_thread(tasks.list, UNFINISHED_TASK_STATUSES, goal["id"], None)
+        found = await asyncio.to_thread(tasks.list, list(shown.NOT_OVER), goal["id"], None)
     except TaskApiError as err:
         result.errors.append(f"{goal['id']}: {err}")
         return None

@@ -14,6 +14,7 @@ then what only a person decides.
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
+from meta_harness import shown
 from meta_harness.supervisor import failures
 
 if TYPE_CHECKING:
@@ -74,7 +75,7 @@ ON_THE_PAGE_WAIT = {
     "approve_workflow_change": "workflow_change",
 }
 # The task statuses a person may cancel from: work that has not ended. A failed task has ended already.
-CANCELABLE = ("queued", "blocked", "running", "taken_over", "ready", "review_unresolved")
+CANCELABLE = shown.NOT_OVER
 # The levels of autonomy whose owner asked not to be asked: Assertive and YOLO (rules.ASKS_NOBODY).
 ASKS_NOBODY = ("full", "yolo")
 # The moves a person is offered whoever has the task that are a step Muxxy takes itself at those levels: a running

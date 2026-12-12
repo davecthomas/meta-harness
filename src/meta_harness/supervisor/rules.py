@@ -25,7 +25,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from meta_harness import outside
+from meta_harness import outside, shown
 from meta_harness.supervisor import failures, moves
 
 OWNERS = ("workflow", "scheduler", "planner", "supervisor", "operator", "outside")
@@ -162,7 +162,7 @@ def over(owner: str, situation: str) -> bool:
 
 
 # The task statuses the supervisor looks at: every one but closed, which is the only end with nothing left.
-OPEN_STATUSES = ("queued", "blocked", "running", "taken_over", "ready", "review_unresolved", "failed", "canceled")
+OPEN_STATUSES = tuple(status for status in (*shown.NOT_OVER, *shown.OVER) if status != "closed")
 # What a workflow is, as the supervisor reads it from Temporal. unknown: Temporal could not be asked.
 WORKFLOWS = ("running", "ended", "none", "unknown")
 # What a pull request is on the code host. none: the task has none. unknown: the code host could not be asked.
