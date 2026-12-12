@@ -1098,6 +1098,10 @@ def test_an_uncounted_drive_is_none_of_the_tasks_tries_and_tasks_are_listed_by_w
     assert kept["text"] == said.kind_text("goal_not_active", {"goal": "paused"})
     assert api.get("/v1/tasks?has_it=scheduler", headers=_as(CALLER_KEY)).json()["total"] == 1
     assert api.get("/v1/tasks?has_it=nobody", headers=_as(CALLER_KEY)).status_code == 422
+    # A task closed since the Task Manager's last pass still has its record until the next one: it is nobody's.
+    closed = api.post(f"/v1/tasks/{task['id']}/status", json={"status": "closed"}, headers=_as(SERVICE_KEY))
+    assert closed.json()["status"] == "closed"
+    assert api.get("/v1/tasks?has_it=operator", headers=_as(CALLER_KEY)).json()["total"] == 0
 
 
 def test_an_ended_task_with_no_pull_request_is_made_over_from_what_its_issue_says_now(api) -> None:
