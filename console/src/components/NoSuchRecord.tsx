@@ -1,28 +1,30 @@
 import { Link } from "react-router-dom";
-import { Alert, Anchor, Group, Text, Title } from "@mantine/core";
-import { ApiError } from "../client";
-import { usePageTitle } from "./ui";
+import { Alert, Anchor, Group, Text } from "@mantine/core";
+import { PageHeader, usePageTitle } from "./ui";
 
-// A task or goal read that the service answered with "no such": nothing failed, the id is not one. It reads
-// like the page an unknown address gets, with the ways on.
-export const isNotFound = (err: unknown): boolean => err instanceof ApiError && err.status === 404;
-// The same, for a read through the store (data.ts), which keeps the status its last failed read was answered with.
+// A read through the store (data.ts) that the service answered with "no such": nothing failed, the id is not
+// one. The store keeps the status its last failed read was answered with.
 export const readNotFound = (read: { status?: number }): boolean => read.status === 404;
 
-export function NoSuchRecord({ kind, id }: { kind: "task" | "goal"; id: string }) {
+// The one page for something that is not there: an address that is no page's (kind "page", with the address),
+// or a goal or task id the service does not know (with the id). It draws the page's h1 and sets its tab title,
+// "No such page · Muxxy", and offers the ways on. A mistyped or old link says so, where it once showed nothing.
+export function NoSuchRecord({ kind, id }: { kind: "page" | "goal" | "task"; id: string }) {
   usePageTitle(`No such ${kind}`);
+  const at = <Text span ff="monospace">{id}</Text>;
   return (
     <>
-    <Title order={1} size="h2" mb="md">No such {kind}</Title>
-    <Alert color="yellow" title="No such page" maw={640} data-testid="no-such-page">
-      <Text size="sm" mb="xs">
-        No {kind} has the id <Text span ff="monospace">{id}</Text>. The link may be old, or the address mistyped.
-      </Text>
-      <Group gap="md">
-        <Anchor component={Link} to="/tasks" size="sm">Tasks</Anchor>
-        <Anchor component={Link} to="/goals" size="sm">Goals</Anchor>
-      </Group>
-    </Alert>
+      <PageHeader title={`No such ${kind}`} />
+      <Alert color="yellow" maw={640} data-testid="no-such-page">
+        <Text size="sm" mb="xs">
+          {kind === "page" ? <>Nothing is at {at}.</> : <>No {kind} has the id {at}.</>} The link may be old, or the address mistyped.
+        </Text>
+        <Group gap="md">
+          <Anchor component={Link} to="/" size="sm">Overview</Anchor>
+          <Anchor component={Link} to="/goals" size="sm">Goals</Anchor>
+          <Anchor component={Link} to="/tasks" size="sm">Tasks</Anchor>
+        </Group>
+      </Alert>
     </>
   );
 }

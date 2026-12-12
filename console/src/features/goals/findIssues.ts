@@ -16,6 +16,16 @@ const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? 
 // What people call an issue: VL-12, o/r#12.
 export const keyOf = (ref: string) => ref.replace(/^[a-z]+:/, "");
 
+// Text as a name to compare with keys: in any case, and with no tracker before it, so jira:VL-12 is vl-12.
+const nameIn = (text: string): string => text.trim().toLowerCase().replace(/^(?:jira|github):/, "");
+// Whether a name, as nameIn gives it, is this key or this number, with or without #.
+const isName = (name: string, key: string, number: string): boolean => key === name || number === name.replace(/^#/, "");
+
+// Whether the text names the issue: its key in any case, with its tracker or without, or its number, with # or
+// without. The one test of a typed key against an issue, so the list, a pick and the field agree on it.
+export const namesIssue = (text: string, issue: { ref: string; number: number }): boolean =>
+  isName(nameIn(text), keyOf(issue.ref).toLowerCase(), String(issue.number));
+
 export function index(issues: FoundIssue[]): Indexed[] {
   return issues.map((issue) => ({
     issue,
@@ -141,11 +151,11 @@ const newest = (a: Indexed, b: Indexed) => b.issue.updated_at.localeCompare(a.is
 // The issues the text finds: an exact key, then keys that start with it, then titles with every word, the last
 // of which may be unfinished. All of them, newest first, when nothing is typed.
 export function match(all: Indexed[], text: string): FoundIssue[] {
-  const typed = text.trim().toLowerCase().replace(/^(?:jira|github):/, "");
+  const typed = nameIn(text);
   if (!typed) return [...all].sort(newest).map((x) => x.issue);
   const bare = typed.replace(/^#/, "");
   const rank = (x: Indexed): number => {
-    if (x.key === typed || x.number === bare) return 0;
+    if (isName(typed, x.key, x.number)) return 0;
     if (x.key.startsWith(typed) || (/^\d+$/.test(bare) && x.number.startsWith(bare))) return 1;
     if (!asked.length) return -1;
     return asked.every((w, i) => (i < asked.length - 1 ? x.words.includes(w) : x.words.some((y) => y.startsWith(w)))) ? 2 : -1;
