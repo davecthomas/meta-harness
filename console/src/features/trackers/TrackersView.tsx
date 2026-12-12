@@ -6,6 +6,7 @@ import { api, type Tracker, type TrackerSetting } from "../../api";
 import { InlineField } from "../../components/InlineField";
 import { PickedName, Unreadable } from "../../components/PickedName";
 import { ErrorAlert, LabelTip } from "../../components/ui";
+import { openText } from "../../components/ReadFailed";
 import { useData } from "../../data";
 import { changed, Reasons, stageOptional, type Staging } from "../config/ConfigViews";
 import { OWN } from "./refs";
@@ -26,7 +27,7 @@ export function TrackersView({ staging: s }: { staging: Staging }) {
   const { data, error } = useData(api.trackers());
   const supported = data?.trackers ?? null;
 
-  if (error && !supported) return <ErrorAlert error={`The issue trackers could not be loaded: ${error}. Reload the page to try again.`} />;
+  if (error && !supported) return <ErrorAlert error={`The issue trackers could not be loaded: ${openText(error)}.`} />;
   if (!supported) return null;
   const setUp: Record<string, any> = s.document.trackers ?? {};
   // With no tracker set up, new goals use none.

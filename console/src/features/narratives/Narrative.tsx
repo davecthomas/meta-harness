@@ -4,8 +4,9 @@ import { Button, Group, Loader, Paper, SegmentedControl, Stack, Text, Title, Uns
 import { IconCheck, IconChevronDown, IconChevronRight, IconCopy } from "@tabler/icons-react";
 import { call } from "../../client";
 import { ErrorAlert, when } from "../../components/ui";
-import { errorText } from "../../components/ReadFailed";
+import { errorOpen, errorText } from "../../components/ReadFailed";
 import { Said, SaidDetails } from "../../components/Said";
+import { copyText } from "../../components/copyText";
 
 // A narrative as the planner serves it (planner/narratives.py): stored, and written again only when what it
 // is about has changed.
@@ -48,7 +49,8 @@ export function Narrative({ title, path, watch }: {
   const [personas, setPersonas] = useState<Persona[] | null>(null);
   const [persona, setPersona] = useState("");
   const [read, setRead] = useState<NarrativeRead | null>(null);
-  const [error, setError] = useState<string | Error | null>(null);
+  // What failed, and the section's own next step when it has one: ErrorAlert draws it above its Reload.
+  const [failure, setFailure] = useState<{ error: string | Error; next?: string } | null>(null);
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState<"yes" | "no" | null>(null);
 
@@ -60,7 +62,8 @@ export function Narrative({ title, path, watch }: {
         const kept = remembered();
         setPersona(found.personas.some((p) => p.id === kept) ? kept : found.personas[0]?.id ?? "");
       },
-      (err) => setError(`The readers could not be listed: ${errorText(err)}. Close this and open it again.`),
+      // Closing and opening the section lists them again.
+      (err) => setFailure({ error: `The readers could not be listed: ${errorOpen(err)}.`, next: "Close this and open it again." }),
     );
   }, [opened, personas]);
 
@@ -69,7 +72,7 @@ export function Narrative({ title, path, watch }: {
     let current = true;
     let again: ReturnType<typeof setTimeout> | undefined;
     setLoading(true);
-    setError(null);
+    setFailure(null);
     setCopied(null);
     setRead(null);
     // A narrative is written in the background, which can take a minute: the read answers at once, and the
@@ -85,7 +88,7 @@ export function Narrative({ title, path, watch }: {
         (err) => {
           if (!current) return;
           setRead(null);
-          setError(err instanceof Error ? err : errorText(err));
+          setFailure({ error: err instanceof Error ? err : errorText(err) });
           setLoading(false);
         },
       );
@@ -107,14 +110,8 @@ export function Narrative({ title, path, watch }: {
 
   async function copy() {
     if (!read?.text) return;
-    try {
-      if (!navigator.clipboard) throw new Error("no clipboard");
-      await navigator.clipboard.writeText(read.text);
-      setCopied("yes");
-    } catch {
-      // A browser may refuse the clipboard: the text is on the page to select by hand.
-      setCopied("no");
-    }
+    // A browser may refuse the clipboard: the text is on the page to select by hand.
+    setCopied((await copyText(read.text)) ? "yes" : "no");
   }
 
   return (
@@ -150,7 +147,7 @@ export function Narrative({ title, path, watch }: {
               </Text>
             </Group>
           )}
-          {error && <ErrorAlert error={error} />}
+          {failure && <ErrorAlert error={failure.error} next={failure.next} />}
           {!loading && read && read.text && (
             <>
               <Text size="sm" style={{ whiteSpace: "pre-wrap" }} data-testid="narrative-text">{read.text}</Text>

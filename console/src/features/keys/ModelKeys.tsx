@@ -78,7 +78,7 @@ export function ModelKeysSection({ embedded = false, onChanged }: { embedded?: b
           </Text>
         </>
       )}
-      <ErrorAlert error={error} remedy={again ? <Text size="xs">Press {again} to try again.</Text> : undefined} />
+      <ErrorAlert error={error} next={again ? `Press ${again} to try again.` : undefined} />
       <Stack gap="sm">
         {(found?.keys ?? []).map((key) => {
           const value = typed[key.provider] ?? "";
