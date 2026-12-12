@@ -1015,6 +1015,53 @@ def test_a_slow_path_is_said_again_after_the_hour_with_its_count():
     assert reads.paths["/v1/needs"].over == 0
 
 
+def test_a_restarted_edge_s_slow_read_warning_is_held_and_sent_with_the_next_send():
+    """The slow-read tally lives in the edge's memory, so each restart warns again at a path's next slow read.
+    The Reporter (problems.py) holds that warning like any repeat, so a deploy adds no sighting."""
+    import logging
+    from datetime import UTC, datetime
+
+    from meta_harness import problems
+    from meta_harness.edge.slow import SlowReads
+
+    clock, wall = [0.0], [1_000_000.0]
+    events: list[dict] = []
+
+    def emit(kind: str, payload: dict, **fields: object) -> None:
+        events.append(
+            {"event_type": kind, "payload": payload, "time_utc": datetime.fromtimestamp(wall[0], UTC).isoformat()}
+        )
+
+    def read(from_position: int = 0, limit: int = 500, before_position: int | None = None, **filters: str) -> dict:
+        return {"events": list(events)}
+
+    edge = logging.getLogger("meta_harness.edge")
+
+    def start() -> tuple[problems.Reporter, SlowReads]:
+        reporter = problems.Reporter("console", emit, clock=lambda: clock[0], wall=lambda: wall[0], read=read)
+        edge.addHandler(reporter)
+        return reporter, SlowReads(0.5, clock=lambda: clock[0])
+
+    reporter, reads = start()
+    try:
+        reads.saw("/v1/needs", 1.0)
+        assert len(events) == 1
+        edge.removeHandler(reporter)
+        reporter.close()
+
+        # A deploy restarts the edge ten minutes on: a new process, whose clocks start again.
+        clock[0], wall[0] = 0.0, wall[0] + 600
+        reporter, reads = start()
+        reads.saw("/v1/needs", 2.0)
+        assert len(events) == 1, "held: the edge sent this warning ten minutes ago"
+
+        clock[0], wall[0] = 3600.0, wall[0] + 3600
+        reads.saw("/v1/needs", 3.0)
+        assert len(events) == 2 and events[1]["payload"]["count"] == 2, "the held re-warn, and this one"
+    finally:
+        edge.removeHandler(reporter)
+
+
 def test_a_json_answer_is_compressed_for_a_browser_that_takes_it(tmp_path):
     from meta_harness.edge.app import create_app
 

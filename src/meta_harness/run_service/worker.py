@@ -89,7 +89,7 @@ def _configure_logging() -> None:
     from meta_harness import problems
 
     client = clients.events("worker")
-    problems.install("run service", client.emit)
+    problems.install("run service", client.emit, client.read, client.flush)
     # What the worker sees of the systems outside Muxxy is shared with the other services (outside.py).
     from meta_harness import outside
 
