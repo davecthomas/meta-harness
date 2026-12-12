@@ -83,7 +83,7 @@ def test_pause_resume_and_choose_reach_a_task_while_the_event_service_is_down(ap
 
 def test_every_events_read_waits_till_the_database_block_has_given_its_connection_back(api, events, held):  # noqa: F811
     task = _running(api)
-    events.emit("run_prompt", {"run_id": "r-1"}, task_id=task["id"], run_id="r-1")
+    events.emit("run_prompt", {"run_id": "r-1", "kind": "task"}, task_id=task["id"], run_id="r-1")
     seen: list[tuple[str, int]] = []
     original = events.read
 
