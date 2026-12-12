@@ -8,6 +8,10 @@ import { retries } from "../../client";
 import { fakeTime, pass } from "../../testClock";
 import { setTrackers } from "../trackers/refs";
 import type { Trackers } from "../trackers/api";
+import { MemoryRouter } from "react-router-dom";
+import { api } from "../../api";
+import { NOTHING_CHANGED } from "../../action";
+import { READS_AGAIN } from "../../data";
 
 beforeEach(() => {
   forgetIssueLists();
@@ -478,4 +482,73 @@ test("a title word and a bare number pick nothing", async () => {
   type(field, "12");
   await pass(2 * PAUSE_MS);
   expect(screen.getByText("0 selected")).toBeTruthy();
+});
+
+// The picker over a goal: its issues list at once, and Add to goal sends the picked issues through `run`.
+function addingTo(post: () => Promise<Response>, closed: () => void = () => undefined) {
+  const posted: string[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (init?.method !== "POST") return respond({ issues: ISSUES, age_seconds: 0, error: "" });
+    posted.push(String(url));
+    return post();
+  });
+  render(
+    <MantineProvider theme={theme}>
+      <IssuesPicker opened onClose={closed} repos={["o/a"]} goalId="g-1" action="Add to goal" onPick={(refs, run) => run(api.addIssues("g-1", refs))} />
+    </MantineProvider>,
+  );
+  return posted;
+}
+
+async function pickCrash() {
+  type(screen.getByRole("combobox", { name: "Find issues by key, link or text" }), "crash");
+  fireEvent.click(await screen.findByLabelText("Pick github:o/a#1"));
+  fireEvent.click(screen.getByRole("button", { name: "Add to goal" }));
+}
+
+test("Add to goal is busy from the press until the goal shows the issues, and a refusal shows under it with the picker open", async () => {
+  let reply: (response: Response) => void = () => undefined;
+  const closed = vi.fn();
+  const posted = addingTo(() => new Promise<Response>((done) => (reply = done)), closed);
+  await pickCrash();
+  // Busy from the press: the button says so, and a second press sends nothing more.
+  const busy = await screen.findByRole("button", { name: "Adding…" });
+  expect(busy.getAttribute("aria-busy")).toBe("true");
+  fireEvent.click(busy);
+  expect(posted).toEqual(["/v1/goals/g-1/issues"]);
+
+  reply(new Response(JSON.stringify({ detail: "The goal is canceled. Reopen it first." }), { status: 409, headers: { "Content-Type": "application/json" } }));
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain("The goal is canceled. Reopen it first.");
+  expect(failed.textContent).toContain(NOTHING_CHANGED);
+  const add = await screen.findByRole("button", { name: "Add to goal" });
+  expect(failed.parentElement?.contains(add)).toBe(true);
+  // What was picked stays picked, for another try.
+  expect(closed).not.toHaveBeenCalled();
+  expect(screen.getByText("1 selected")).toBeTruthy();
+});
+
+test("Add to goal closes the picker once the goal took the issues", async () => {
+  const closed = vi.fn();
+  addingTo(() => respond({ added: ["github:o/a#1"] }), closed);
+  await pickCrash();
+  await waitFor(() => expect(closed).toHaveBeenCalledTimes(1));
+  expect(screen.queryByTestId("action-failed")).toBeNull();
+});
+
+test("the registered repos that cannot be read say the page tries again", async () => {
+  vi.stubGlobal("fetch", (url: string) =>
+    url === "/v1/repos"
+      ? Promise.resolve(new Response(JSON.stringify({ detail: "The planner is restarting." }), { status: 503, headers: { "Content-Type": "application/json" } }))
+      : respond({ issues: [], age_seconds: 0, error: "" }));
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <IssuesPicker opened onClose={() => undefined} repos={[]} action="Use these issues" onPick={() => undefined} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  const alert = await screen.findByTestId("error-alert");
+  expect(alert.textContent).toContain("The repos could not be read: The planner is restarting.");
+  expect(alert.textContent).toContain(READS_AGAIN);
 });

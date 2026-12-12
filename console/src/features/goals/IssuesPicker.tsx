@@ -3,13 +3,15 @@ import { Alert, Anchor, Badge, Button, Checkbox, Group, Loader, Modal, MultiSele
 import { IconPlus } from "@tabler/icons-react";
 import { api, issueUrl, type IssueProgress, type IssueSource } from "../../api";
 import { ErrorAlert } from "../../components/ui";
-import { errorText } from "../../components/ReadFailed";
+import { errorText, openText } from "../../components/ReadFailed";
+import { ActionButton } from "../../components/ActionButton";
+import type { Run } from "../../action";
 import { FixIssue, fixable } from "./FixIssue";
 import { SizingDoubts, gapText } from "./sizing";
 import { close, index, keyOf, keysIn, linksIn, match } from "./findIssues";
 import { PAUSE_MS, finder, readKeys, useDescriptions, useOpenIssues, type FoundIssue, type FoundKey } from "./issueFinder";
 import { holderLabel, holderName, isSystemHolder } from "./holder";
-import { useData } from "../../data";
+import { READS_AGAIN, useData } from "../../data";
 
 const PAGE = 50;
 // How many issues the field suggests at once. The table has the rest.
@@ -50,7 +52,9 @@ export function IssuesPicker(props: {
   // Refs the goal's label already takes: shown checked and locked, since unchecking could not leave them out.
   viaLabel?: string[];
   action: string;
-  onPick: (refs: string[]) => Promise<void> | void;
+  // Takes the picked issues, each send through `run`: the button is busy until the page shows them, and a failure
+  // shows under it with the picker still open.
+  onPick: (refs: string[], run: Run) => Promise<unknown> | unknown;
   // Which issues to browse: the goal's tracker and what it told it. The default tracker's when left out.
   source?: IssueSource;
 }) {
@@ -68,9 +72,7 @@ export function IssuesPicker(props: {
   const [adding, setAdding] = useState(false);
   const [page, setPage] = useState(0);
   const [picked, setPicked] = useState<Set<string>>(new Set(props.chosen ?? []));
-  const [busy, setBusy] = useState(false);
-  const [failedAction, setError] = useState<string | null>(null);
-  const error = failedAction ?? registered.error;
+  const error = registered.error;
   // The goal's own issues as the planner sized them, by ref: a row it marks offers Fix with AI.
   // The marks only add to the list: when they cannot be read, the picker works as before without them. An accepted
   // fix shows from the store's own read of them, which the accept makes before its button lets go.
@@ -262,22 +264,15 @@ export function IssuesPicker(props: {
   const loading = !list && !failed && available.length > 0;
   const busyFinding = loading || adding || described.searching || lookUp;
 
-  async function pick() {
-    setBusy(true);
-    try {
-      await props.onPick([...picked]);
-      props.onClose();
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
+  async function pick(run: Run) {
+    await props.onPick([...picked], run);
+    props.onClose();
   }
 
   return (
     <Modal opened={props.opened} onClose={props.onClose} title="Pick issues" size="xl">
       <Stack gap="sm">
-        <ErrorAlert error={error} />
+        <ErrorAlert error={error && `The repos could not be read: ${openText(error)}.`} next={READS_AGAIN} />
         <MultiSelect
           label="Find issues by key, link or text"
           data={[...choices.values()]}
@@ -416,7 +411,7 @@ export function IssuesPicker(props: {
           ) : <span />}
           <Group gap="xs">
             <Text size="sm" c="dimmed">{picked.size} selected</Text>
-            <Button leftSection={<IconPlus size={16} />} disabled={!picked.size} loading={busy} onClick={pick}>{props.action}</Button>
+            <ActionButton leftSection={<IconPlus size={16} />} disabled={!picked.size} doing="Adding…" run={pick}>{props.action}</ActionButton>
           </Group>
         </Group>
       </Stack>
