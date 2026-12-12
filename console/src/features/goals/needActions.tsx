@@ -222,6 +222,9 @@ export type NeedAction =
   // A watching goal its month's budget stopped (planner/actions.py WATCH_BUDGET), and a goal whose open issues
   // nothing moves (STUCK), whose button shows the goal's issues.
   | "raise_or_stop_watching" | "stuck_goal"
+  // A waiting goal whose start would find nothing to plan, while a goal it waits for has stopped (AWAITED): its
+  // button opens that goal.
+  | "awaited_stopped"
   // What lifts each other kind of hold on an issue (planner/actions.py LIFTS).
   | "edit_issue" | "read_then_run" | "remove_or_run" | "plan_or_run" | "do_step";
 // The needs that ask to raise a goal's budget: a goal its budget stopped, and a watching goal its month's budget
@@ -237,7 +240,8 @@ export function raisesGoalBudget(action: string | null | undefined): boolean {
 // search: for fix_problem and check_events, the words the Logs page looks for to show the problem.
 // scope, issues: for grant_github, the GitHub permission asked for and the refs of the issues held until it is given.
 // signature: for file_health_issue and start_health_goal, the problem its button files or starts a goal for.
-export type Need = { what: string; ref: string; action?: NeedAction | ""; task_id?: string; pr_url?: string; changes?: string[]; fixes?: { gap: string; change: string }[]; search?: string; rerun?: boolean; link?: string; scope?: string; issues?: string[]; signature?: string; label?: string };
+// awaited_id: for awaited_stopped, the goal that stopped, which its button opens.
+export type Need = { what: string; ref: string; action?: NeedAction | ""; task_id?: string; pr_url?: string; changes?: string[]; fixes?: { gap: string; change: string }[]; search?: string; rerun?: boolean; link?: string; scope?: string; issues?: string[]; signature?: string; label?: string; awaited_id?: string };
 
 // Events the goal page listens for, so a need is resolved where it is shown: the plan's approval, and the
 // goal's settings (its budget).
@@ -299,6 +303,9 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
     // A goal that waits for a goal that stopped: its Start ends the wait.
     case "resume":
       return <BuildPlan goalId={goalId} onDone={onDone} label="Start now" />;
+    // The same goal, when its start would find nothing to plan: the step is the stopped goal's, on its own page.
+    case "awaited_stopped":
+      return <Button size="xs" variant="default" component={Link} to={`/goals/${need.awaited_id || goalId}`}>Open the goal it waits for</Button>;
     case "answer_plan":
       // The question and its answers are on the Plan tab: a planned task would loosen a check, a limit or a review.
       return <Button size="xs" color="orange" component={Link} to={`/goals/${goalId}/plan`}>Answer the plan's question</Button>;

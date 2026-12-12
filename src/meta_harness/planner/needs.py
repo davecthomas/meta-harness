@@ -86,7 +86,10 @@ def of_goal(goal: dict, tasks: list[dict], most: int = ALL) -> list[dict]:
 
     with db.session(autocommit=True) as conn:
         links, plan = store.links(conn, goal["id"]), plans.latest(conn, goal["id"])
-        awaited = start_after.standing(conn, goal) if goal.get("start_after") else []
+        waits = bool(goal.get("start_after"))
+        awaited = start_after.standing(conn, goal) if waits else []
+        # Whether its Start would find something to plan, which decides whether Start now is its need.
+        startable = start_after.startable(conn, goal) if waits else True
     goal, _ = planning.as_read(goal, plan, None)
     suggestion = suggestions.current(goal["id"]) if plan_pass.planning(goal) else None
     if plan_pass.planning(goal):
@@ -102,7 +105,16 @@ def of_goal(goal: dict, tasks: list[dict], most: int = ALL) -> list[dict]:
         without_steps_muxxy_takes(
             goal,
             actions.for_goal(
-                goal, links, tasks, plan, suggestion, most, base_fix.needs_asking(goal), missing_scopes(goal), awaited
+                goal,
+                links,
+                tasks,
+                plan,
+                suggestion,
+                most,
+                base_fix.needs_asking(goal),
+                missing_scopes(goal),
+                awaited,
+                startable,
             ),
         ),
     )
