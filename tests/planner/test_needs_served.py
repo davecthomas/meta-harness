@@ -9,10 +9,13 @@ from contextlib import contextmanager
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import remote
+from meta_harness import db, remote
+from meta_harness.planner import store
+from meta_harness.supervisor import moves, rules
+from meta_harness.supervisor.remedies import raise_limit
 
 from .test_planner import OPERATOR, Events, FakeTasks, _no_title, migrated, registry  # noqa: F401
-from .test_planning import WritingTracker, _feature, _planned, draft
+from .test_planning import REPO, WritingTracker, _feature, _planned, draft
 
 
 @pytest.fixture
@@ -54,6 +57,42 @@ def test_a_plan_waiting_for_approval_needs_the_operator_everywhere_at_once(world
 
     assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
     assert not [n for n in _mine(client, goal["id"]) if n["action"] == "approve_plan"], "approved: asked no more"
+
+
+def _late(tasks: FakeTasks, task: dict, situation: str) -> dict:
+    """The task as the Task API serves it once the step the Task Manager claimed is 3 minutes late, its record still
+    naming the Task Manager (moves.served)."""
+    record = {"owner": "supervisor", "situation": situation, "reason": situation, "ask": None, "moves": []}
+    record |= {"since": "2026-11-23T10:00:00+00:00", "checked_at": "2026-11-23T10:05:00+00:00"}
+    task = {"id": f"t-{uuid.uuid4().hex[:12]}", "external_ref": f"mh:i-{uuid.uuid4().hex[:6]}", **task}
+    tasks.tasks[task["id"]] = task = {**task, "standing": moves.served(record, task)}
+    return task
+
+
+def test_a_task_whose_raise_or_retry_ran_out_needs_the_operator_in_a_goal_and_with_none(world):
+    """Each task's page says it is up to the person now. Needs you lists both, and the goal says it needs them."""
+    client, events, tasks = world
+    goal = _feature(client, statement="Add exports")
+    _planned(client, events, tasks, goal, [draft("store")])
+    assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
+    with db.connect(autocommit=True) as conn:
+        [ref] = [link["ref"] for link in store.links(conn, goal["id"])]
+    manager = {"raising": False, "says": raise_limit.NOT_RAISED}
+    held = {"title": "Export", "goal_id": goal["id"], "status": "running", "waiting_on": "budget", "external_ref": ref}
+    held = _late(tasks, {**held, "budget_request": {"for": "task", "manager": manager}}, "budget_hold_raise")
+    with db.connect(autocommit=True) as conn:
+        store.save_link(conn, ref, goal["id"], REPO, "open", [], task_id=held["id"])
+    retry = {"coming": False, "says": "", "until": None, "reason": rules.NOT_RETRIED}
+    failed = {"title": "Import", "goal_id": None, "status": "failed", "pr_url": None, "retry": retry}
+    failed = _late(tasks, {**failed, "status_reason": "TaskFailed: every candidate failed (3 runs)"}, "retry_due")
+
+    needs = client.get("/v1/needs", headers=OPERATOR).json()["needs"]
+
+    found = {(need["action"], need["task_id"], need["goal_id"]) for need in needs}
+    assert ("open_task", held["id"], goal["id"]) in found
+    assert ("retry", failed["id"], "") in found
+    standing = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["standing"]
+    assert standing["state"] == "needs_you" and [y["task_id"] for y in standing["yours"]] == [held["id"]]
 
 
 @contextmanager

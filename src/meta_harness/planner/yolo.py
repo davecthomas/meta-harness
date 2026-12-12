@@ -26,13 +26,14 @@ A step is taken once for a version of the plan (planner.yolo_step), and each is 
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 
 from meta_harness import db, outside
 from meta_harness.config import kinds
 from meta_harness.planner import plan_pass
 from meta_harness.config import store as config_store
+from meta_harness.supervisor import moves
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -56,8 +57,9 @@ STOPS = {
 }
 
 
-# How long a step Muxxy says it is taking may go untaken before its buttons come back, with why.
-STARTS_WITHIN = timedelta(minutes=2)
+# How long a step Muxxy says it is taking may go untaken before its buttons come back, with why: the window of every
+# step Muxxy says it is taking (moves.CLAIMED_FOR).
+STARTS_WITHIN = moves.CLAIMED_FOR
 # What the plan page says while Muxxy takes each step, in place of its buttons.
 DOING = {
     "approve_plan": "Muxxy is approving the plan.",
@@ -161,7 +163,7 @@ def _for_page(goal: dict, plan: dict | None, decision: dict, has_sound: bool) ->
         if claimed is not None and failed(goal["id"], action, int(plan["version"])):
             # Muxxy pressed and was refused: the button is its owner's now, who is told why when they press.
             return {**decision, "says": f"{COULD_NOT} {decision['says']}"}
-        if claimed is None or datetime.now(UTC) - claimed < STARTS_WITHIN:
+        if moves.claim_holds(claimed, datetime.now(UTC)):
             # Nothing of the step Muxxy takes is offered: no button, no link, no review to run in its place.
             kept = {key: value for key, value in decision.items() if key != "link"}
             return {
