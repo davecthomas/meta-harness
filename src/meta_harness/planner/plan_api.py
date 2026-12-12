@@ -318,7 +318,8 @@ def register(
         """Start a new planning task for the goal, with a note. For a goal in planning, its plan is made again.
         For a planned goal that is under way, the goal goes back to planning first: the tasks already running
         go on, the issues no task has started on are planned again, and nothing new starts until the new plan
-        is approved."""
+        is approved. A note is saved as a change: a start refused after that answers with `said`, why no run
+        started, and the note stays saved (goal_changes_apply.revise)."""
         goal = load(goal_id)
         if goal["status"] not in ("active", "stalled", "planning"):
             raise errors.NotNow(
@@ -348,7 +349,7 @@ def register(
                 await asyncio.to_thread(goal_changes.add, goal_id, note, who, events)
             await asyncio.to_thread(answered)
 
-        await goal_changes_apply.revise(
+        said = await goal_changes_apply.revise(
             goal,
             who,
             note,
@@ -359,7 +360,8 @@ def register(
             issues_of=issues_of,
             before_start=before_start,
         )
-        return await asyncio.to_thread(shown, load(goal_id))
+        answer = await asyncio.to_thread(shown, load(goal_id))
+        return {**answer, "said": said} if said else answer
 
     @app.post("/v1/goals/{goal_id}/suggestion/accept")
     def accept_suggestion(goal_id: str, who: str = Depends(operator)) -> dict:
