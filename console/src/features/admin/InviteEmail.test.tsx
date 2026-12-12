@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { retries } from "../../client";
 import { theme } from "../../theme";
-import { InviteDialog, InviteEmailEditor, aroundButton, copyInvite, fill, firstName, gmailDraft, inviteDraft, inviteHtml, inviteText, markdownToEmail, type Invite, type InviteWords } from "./InviteEmail";
+import { InviteDialog, InviteEmailEditor, aroundButton, fill, firstName, gmailDraft, inviteDraft, inviteHtml, inviteText, markdownToEmail, type Invite, type InviteWords } from "./InviteEmail";
 
 retries.baseMs = 0;
 afterEach(() => {
@@ -90,32 +90,31 @@ test("the draft is addressed and titled with the saved subject, and carries no b
   expect(inviteDraft("pat+x@example.com", "Hi there")).toBe("mailto:pat%2Bx%40example.com?subject=Hi%20there");
 });
 
-test("the email is copied as formatted text with plain text beside it", async () => {
-  const wrote: Record<string, string>[] = [];
-  class Item {
-    constructor(public parts: Record<string, Blob>) {}
-  }
-  vi.stubGlobal("ClipboardItem", Item);
-  vi.stubGlobal("navigator", {
-    clipboard: {
-      write: async (items: Item[]) => {
-        wrote.push(Object.fromEntries(Object.entries(items[0].parts).map(([type, blob]) => [type, `${blob.type}, ${blob.size} bytes`])));
-      },
-    },
-  });
-  await copyInvite("<b>hi</b>", "hi");
-  // The test browser's Blob cannot be read back: its type and size say what was put there.
-  expect(wrote).toEqual([{ "text/html": "text/html, 9 bytes", "text/plain": "text/plain, 2 bytes" }]);
-});
-
-test("the dialog shows the saved email, and a browser that refuses the clipboard says what to do", async () => {
+test("the dialog shows the saved email, and a browser with no clipboard says what to do", async () => {
   vi.stubGlobal("fetch", () => Promise.resolve(json(WORDS)));
   vi.stubGlobal("navigator", {});
   render(<MantineProvider theme={theme}><InviteDialog email="pat@example.com" by="dave@example.com" onClose={() => undefined} /></MantineProvider>);
   const frame = await screen.findByTitle("The invite email");
   expect(frame.getAttribute("srcdoc")).toContain("dave@example.com invited you to Muxxy");
   fireEvent.click(screen.getByRole("button", { name: "Copy and open my mail app" }));
-  await waitFor(() => expect(screen.getByTestId("invite-error").textContent).toContain("Select the email below, copy it, and paste it into a new message to pat@example.com."));
+  await waitFor(() => expect(screen.getByTestId("invite-error").textContent).toContain("Select the email above, copy it, and paste it into a new message to pat@example.com."));
+});
+
+test("a browser that refuses the clipboard is named as the cause, not Muxxy, and no draft opens", async () => {
+  vi.stubGlobal("fetch", () => Promise.resolve(json(WORDS)));
+  vi.stubGlobal("navigator", { clipboard: { writeText: () => Promise.reject(new DOMException("Write permission denied.", "NotAllowedError")) } });
+  const opened: unknown[][] = [];
+  vi.stubGlobal("open", (...args: unknown[]) => { opened.push(args); return null; });
+  render(<MantineProvider theme={theme}><InviteDialog email="pat@example.com" by="dave@example.com" onClose={() => undefined} /></MantineProvider>);
+  await screen.findByTitle("The invite email");
+
+  fireEvent.click(screen.getByRole("button", { name: "Copy and open Gmail" }));
+
+  const said = (await screen.findByTestId("invite-error")).textContent ?? "";
+  expect(said).toBe("This browser would not copy the email. Select the email above, copy it, and paste it into a new message to pat@example.com.");
+  expect(said).not.toContain("could not be reached");
+  expect(opened).toEqual([]);
+  expect(screen.queryByTestId("invite-copied")).toBeNull();
 });
 
 test("Copy and open Gmail copies the email and opens a Gmail draft in a new tab", async () => {

@@ -28,7 +28,7 @@ export function ActsAs({ goal, readOnly }: { goal: Goal; readOnly: boolean }) {
   const { data: found, error: unread } = useData(api.goalActsAs(goal.id));
   const [failed, setError] = useState<string | null>(null);
   const { busy, act } = useAction();
-  const error = failed ?? (found || !unread ? null : `${unread}. Reload the page to try again.`);
+  const error = failed ?? (found || !unread ? null : unread);
   const take = () =>
     act(async (run) => {
       setError(null);

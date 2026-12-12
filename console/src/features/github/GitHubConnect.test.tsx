@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
@@ -310,5 +310,25 @@ test("a finish the service refuses says why and what to do next", async () => {
   const alert = await screen.findByTestId("error-alert");
   expect(alert.textContent).toContain("this sign-in has expired");
   expect(alert.textContent).toContain("Nothing changed.");
-  expect(alert.textContent).toContain("Press Connect GitHub to try again.");
+  // The page's own Connect GitHub button is how to try again, so the alert neither repeats it nor offers Reload.
+  expect(screen.getByRole("button", { name: "Connect GitHub" })).toBeTruthy();
+  expect(alert.textContent).not.toContain("Connect GitHub");
+  expect(alert.textContent).not.toContain("Reload to try again");
+});
+
+test("a link that holds no connection to finish says Connect GitHub once", async () => {
+  show(<GitHubConnected />, "/github/connected");
+  const alert = await screen.findByTestId("error-alert");
+  expect(alert.textContent).toContain("This link holds no GitHub connection to finish.");
+  expect(alert.textContent?.match(/Connect GitHub/g)).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "Connect GitHub" })).toBeTruthy();
+});
+
+test("a connection that cannot be read keeps the alert's Reload button", async () => {
+  vi.stubGlobal("fetch", () => json({ detail: "The planner is restarting. Try again in a minute." }, 503));
+  show(<GitHubSection />);
+  const alert = await screen.findByTestId("error-alert");
+  expect(alert.textContent).toContain("The planner is restarting.");
+  expect(within(alert).getByRole("button", { name: "Reload to try again" })).toBeTruthy();
+  expect(alert.textContent).not.toContain("Reload the page to try again.");
 });

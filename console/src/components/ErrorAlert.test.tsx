@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
@@ -38,20 +38,49 @@ test("someone who is not an admin is told who can read the logs, not sent to a p
   expect(screen.queryByRole("link")).toBeNull();
 });
 
-test("a page that knows the remedy gives its own", () => {
-  show(<ErrorAlert error="the goal is canceled" remedy={<span>Start a new goal.</span>} />);
+test("a page's own next step shows above the alert's buttons, which stay", () => {
+  show(<ErrorAlert error="the goal is canceled" next="Start a new goal." />);
   expect(screen.getByText("Start a new goal.")).toBeTruthy();
+  expect(screen.getByText("Reload to try again")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Sysadmin, Logs" })).toBeTruthy();
+});
+
+test("a page with its own button to try again turns off Reload, and the admin keeps the Logs link", () => {
+  show(<ErrorAlert error="GitHub did not connect." next="Nothing changed." retry={false} />);
+  expect(screen.getByText("Nothing changed.")).toBeTruthy();
   expect(screen.queryByText("Reload to try again")).toBeNull();
+  expect(screen.getByRole("link", { name: "Sysadmin, Logs" })).toBeTruthy();
 });
 
 test("a lost session is said plainly and offers to sign in again", () => {
   const heard = vi.fn();
   window.addEventListener(SIGNED_OUT, heard);
-  show(<ErrorAlert error="not signed in" />);
+  show(<ErrorAlert error={new ApiError(401, "not signed in")} />);
   expect(screen.getByText("Your session ended")).toBeTruthy();
   fireEvent.click(screen.getByText("Sign in again"));
   expect(heard).toHaveBeenCalled();
   window.removeEventListener(SIGNED_OUT, heard);
+});
+
+test("a lost session offers Sign in again in place of the page's next step and Reload, which cannot work until then", () => {
+  show(<ErrorAlert error={new ApiError(401, "not signed in")} next="Press Save to try again." retry={false} />);
+  expect(screen.getByText("Sign in again")).toBeTruthy();
+  expect(screen.queryByText("Press Save to try again.")).toBeNull();
+  expect(screen.queryByText("Reload to try again")).toBeNull();
+});
+
+test("a lost session is known by its status, never by its words", () => {
+  const JIRA = "Jira is not signed in: add the secrets MH_JIRA_EMAIL and MH_JIRA_API_TOKEN.";
+  show(<ErrorAlert error={JIRA} />);
+  expect(screen.getByText(JIRA)).toBeTruthy();
+  expect(screen.queryByText("Your session ended")).toBeNull();
+  expect(screen.queryByText("Sign in again")).toBeNull();
+  expect(screen.getByText("Reload to try again")).toBeTruthy();
+  cleanup();
+
+  show(<ErrorAlert error={new ApiError(503, JIRA)} />);
+  expect(screen.getByText(JIRA)).toBeTruthy();
+  expect(screen.queryByText("Sign in again")).toBeNull();
 });
 
 test("any request the edge answers 401 tells the app the session ended; a failed sign-in does not", async () => {

@@ -4,7 +4,7 @@ import { useMediaQuery } from "@mantine/hooks";
 import { Tooltip, ActionIcon, Alert, Anchor, Badge, Button, Code, Collapse, Group, Stack, Table, Text, Title, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronRight, IconInfoCircle } from "@tabler/icons-react";
 import { issueUrl, refLabel } from "../api";
-import { ApiError, SIGNED_OUT } from "../client";
+import { ApiError, SIGNED_OUT, sessionEnded } from "../client";
 import { statusWords } from "./status";
 import { useAdmin } from "./Role";
 import { errorText } from "./ReadFailed";
@@ -119,30 +119,35 @@ export function StatusBadge({ status }: { status: string }) {
   return words.meaning ? <Tooltip label={words.meaning} multiline maw={300} withArrow>{badge}</Tooltip> : badge;
 }
 
-// A failure, with what to do about it. A page that knows the remedy passes it; otherwise the banner gives
-// the general one: try again, and where to read why when it fails again. A lost session sends the operator
-// to sign in again.
-export function ErrorAlert({ error: given, remedy }: { error: string | Error | null; remedy?: ReactNode }) {
+// A failure, with what to do about it: the error, the page's own next step when it knows one, then the alert's own
+// remedies, which every page keeps: Reload to try again, and where to read why if it fails again.
+// next: the page's next step, a sentence drawn above the alert's remedies. retry={false}: the page draws its own
+// button that tries again (such as Connect GitHub), so the alert draws no Reload; the line on where to read why stays.
+// A lost session is known only by an ApiError with status 401, never by an error's words: a setting error can say
+// "not signed in" too. It offers Sign in again alone, since neither the page's next step nor Reload can work until
+// then.
+export function ErrorAlert({ error: given, next, retry = true }: { error: string | Error | null; next?: ReactNode; retry?: boolean }) {
   const admin = useAdmin();
   if (!given) return null;
   // An error object is said by errorText; another type than ApiError keeps its message under Details.
   const error = typeof given === "string" ? given : errorText(given);
   const message = typeof given !== "string" && !(given instanceof ApiError) ? given.message : "";
-  const signedOut = /not signed in|nobody is signed in/i.test(error);
+  const signedOut = sessionEnded(given);
   return (
     <Alert color="red" mb="md" title={signedOut ? "Your session ended" : "Something failed"} data-testid="error-alert">
       <Stack gap="xs">
         <Text size="sm">{signedOut ? "The console could not read this page because you are no longer signed in." : error}</Text>
         {message && message !== error ? <Details>{message}</Details> : null}
-        {remedy ?? (
-          signedOut ? (
+        {signedOut ? (
+          <Group gap="xs">
+            <Button size="compact-sm" variant="white" color="red" onClick={() => window.dispatchEvent(new Event(SIGNED_OUT))}>Sign in again</Button>
+            <Text size="xs">After you sign in, you return to this page.</Text>
+          </Group>
+        ) : (
+          <>
+            {typeof next === "string" ? <Text size="xs">{next}</Text> : next}
             <Group gap="xs">
-              <Button size="compact-sm" variant="white" color="red" onClick={() => window.dispatchEvent(new Event(SIGNED_OUT))}>Sign in again</Button>
-              <Text size="xs">After you sign in, you return to this page.</Text>
-            </Group>
-          ) : (
-            <Group gap="xs">
-              <Button size="compact-sm" variant="white" color="red" onClick={() => window.location.reload()}>Reload to try again</Button>
+              {retry && <Button size="compact-sm" variant="white" color="red" onClick={() => window.location.reload()}>Reload to try again</Button>}
               {admin ? (
                 <Text size="xs">
                   If it fails again, <Anchor component={Link} to={`/sysadmin/logs?q=${encodeURIComponent(error.slice(0, 60))}&minutes=60`} size="xs">Sysadmin, Logs</Anchor>{" "}
@@ -152,7 +157,7 @@ export function ErrorAlert({ error: given, remedy }: { error: string | Error | n
                 <Text size="xs">If it fails again, ask an admin to find its warning on the Logs page.</Text>
               )}
             </Group>
-          )
+          </>
         )}
       </Stack>
     </Alert>

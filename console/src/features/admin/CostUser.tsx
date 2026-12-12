@@ -1,4 +1,4 @@
-import { MultiSelect, Stack, Text, TextInput } from "@mantine/core";
+import { MultiSelect, Stack, TextInput } from "@mantine/core";
 import { ErrorAlert } from "../../components/ui";
 import { useData } from "../../data";
 import { adminApi, type ConsoleUser } from "./api";
@@ -47,7 +47,7 @@ export function CostUser({ value, onChange, width }: { value: string[]; onChange
       <Stack gap={4} w={width}>
         <ErrorAlert
           error={`Could not read the users: ${users.error}`}
-          remedy={<Text size="xs">Type the users&apos; emails below, separated by commas, to see their costs. The list comes back when the page reloads.</Text>}
+          next="Type the users' emails below, separated by commas, to see their costs."
         />
         <TextInput
           size="xs"

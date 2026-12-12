@@ -46,6 +46,16 @@ test("a takeover shows at once, and a later change to whose access the goal uses
   await waitFor(() => expect(screen.getByTestId("acts-as").textContent).toContain("octo-sam"));
 });
 
+test("whose access the goal uses that cannot be read says why once, and the alert's own button reloads", async () => {
+  vi.stubGlobal("fetch", () => json({ detail: "The planner is restarting. Try again." }, 503));
+  show();
+  const alert = await screen.findByTestId("error-alert");
+  expect(alert.textContent).toContain("The planner is restarting. Try again.");
+  expect(alert.textContent).not.toContain("Reload the page");
+  expect(alert.textContent).not.toContain("..");
+  expect(screen.getByRole("button", { name: "Reload to try again" })).toBeTruthy();
+});
+
 test("a connection that no longer works says the goal stops, with the button that fixes it", async () => {
   vi.stubGlobal("fetch", () => json({ acts_as: "dave", login: "octo-dave", state: "broken", mine: true, can_take: false }));
   show();

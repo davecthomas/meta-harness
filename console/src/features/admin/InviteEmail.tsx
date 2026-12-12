@@ -3,7 +3,7 @@ import { Button, Group, Modal, Paper, SimpleGrid, Stack, Text, TextInput, Textar
 import { api, type InviteWords } from "../../api";
 import { useData } from "../../data";
 import { ErrorAlert } from "../../components/ui";
-import { errorText } from "../../components/ReadFailed";
+import { copyText } from "../../components/copyText";
 import { TAGLINE } from "../../brand/Splash";
 import { ActionButton } from "../../components/ActionButton";
 import { useAction } from "../../action";
@@ -176,17 +176,6 @@ export const inviteDraft = (email: string, subject: string): string => `mailto:$
 // The same draft in Gmail, in the browser, for an admin whose mail is there and not in a mail program.
 export const gmailDraft = (email: string, subject: string): string => `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(email)}&su=${encodeURIComponent(subject)}`;
 
-// Puts the email on the clipboard as formatted text, with the plain text beside it for a program that takes
-// only that.
-export async function copyInvite(html: string, text: string): Promise<void> {
-  if (!navigator.clipboard) throw new Error("this browser does not let pages use the clipboard");
-  if (typeof ClipboardItem === "undefined" || !navigator.clipboard.write) {
-    await navigator.clipboard.writeText(text);
-    return;
-  }
-  await navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([html], { type: "text/html" }), "text/plain": new Blob([text], { type: "text/plain" }) })]);
-}
-
 
 // The email as it will arrive, in a frame of its own: its styles stay its own, in light and dark alike.
 function Preview({ html, height = 470 }: { html: string; height?: number }) {
@@ -203,15 +192,16 @@ export function InviteDialog({ email, by, byName, onClose }: { email: string; by
   const send = async (where: "gmail" | "mail") => {
     if (!words) return;
     setError(null);
-    try {
-      await copyInvite(html, inviteText(words, invite));
-      setState(where);
-      const subject = fill(words.subject, invite);
-      if (where === "gmail") window.open(gmailDraft(email, subject), "_blank", "noopener");
-      else window.location.href = inviteDraft(email, subject);
-    } catch (err) {
-      setError(`The email could not be copied (${errorText(err)}). Select the email below, copy it, and paste it into a new message to ${email}.`);
+    // The formatted email, with the plain text beside it for a program that takes only that. A draft opens only
+    // once it is on the clipboard, since there is nothing to paste into it otherwise.
+    if (!(await copyText(inviteText(words, invite), html))) {
+      setError(`This browser would not copy the email. Select the email above, copy it, and paste it into a new message to ${email}.`);
+      return;
     }
+    setState(where);
+    const subject = fill(words.subject, invite);
+    if (where === "gmail") window.open(gmailDraft(email, subject), "_blank", "noopener");
+    else window.location.href = inviteDraft(email, subject);
   };
   return (
     <Modal opened onClose={onClose} title={`Invite ${email}`} size={640} data-testid="invite-dialog">
