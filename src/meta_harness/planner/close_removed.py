@@ -3,7 +3,7 @@
 Remove from goal let the issue go and left it open in its tracker, so the person closed it there by hand. The
 Remove dialog now offers to close it too. Each tracker closes it its own way (`close_unplanned`): not planned on
 GitHub, and in Jira the project's "When closing without doing it" status. The issue first gets a comment saying
-who removed it from which goal.
+who removed it from which goal (closing.py), and a close the tracker refused is tried again without it.
 
     POST /v1/goals/{id}/issues/{ref}/close    close an issue the goal held and let go; 409 for one it still holds
 
@@ -15,12 +15,13 @@ the goal goes on to met once nothing else is left.
 from meta_harness import errors
 import asyncio
 import logging
+from functools import partial
 from typing import Any, Callable
 
 from fastapi import Depends, FastAPI
 
 from meta_harness import db, outbound
-from meta_harness.planner import person_steps, store
+from meta_harness.planner import closing, person_steps, store
 from meta_harness.trackers.base import DONE, TrackerError, post_decision
 from meta_harness.run_service.provenance import COMMENT, Provenance
 
@@ -68,6 +69,31 @@ async def _step_done(found: Any, ref: str, goal_id: str, who: str) -> dict:
     return {"ref": ref, "closed": True}
 
 
+async def _wont_do(found: Any, link: dict, goal: dict, who: str) -> bool:
+    """Close a removed issue as won't do, after the comment that says who removed it (closing.py), so a close
+    the tracker refused is tried again without a second comment. Returns whether the issue changed: False when
+    it was closed already. Raises OutsideError, the issue still open, when the tracker skipped the comment or
+    refused the comment or the close."""
+    ref = link["ref"]
+    said = reason(who, goal)
+    signed = Provenance(COMMENT, goal=goal["id"])
+    body = partial(outbound.for_tracker, said, ref, outbound.COMMENT, outbound.FIXED, provenance=signed)
+    changed: list[bool] = []
+
+    async def close() -> None:
+        changed.append(await found.close_unplanned(ref))
+
+    try:
+        took = await closing.close_with_reason(found, link, said, body, close)
+    except (TrackerError, ValueError) as err:
+        raise errors.OutsideError(f"{ref} was removed from the goal but is still open: {err}") from err
+    if not took:
+        raise errors.OutsideError(
+            f"{ref} left the goal but is still open: its tracker skipped the comment that says why"
+        )
+    return changed[0]
+
+
 def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], dict], tracker: Any) -> None:
     """Adds the route that closes an issue removed from a goal."""
     from meta_harness.planner.sweep import goal_tracker
@@ -91,17 +117,6 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
             return {"ref": ref, "closed": False}
         if stepped:
             return await _step_done(found, ref, goal_id, who)
-        try:
-            text = await outbound.for_tracker(
-                reason(who, goal),
-                ref,
-                outbound.COMMENT,
-                outbound.FIXED,
-                provenance=Provenance(COMMENT, goal=goal_id),
-            )
-            await post_decision(found, ref, text)
-            changed = await found.close_unplanned(ref)
-        except (TrackerError, ValueError) as err:
-            raise errors.OutsideError(f"{ref} was removed from the goal but is still open: {err}") from err
+        changed = await _wont_do(found, link, goal, who)
         await asyncio.to_thread(_closed, ref)
         return {"ref": ref, "closed": changed}
