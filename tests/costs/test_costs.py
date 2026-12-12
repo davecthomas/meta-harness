@@ -4,6 +4,7 @@ The series math runs alone. The harvests and the API run against Postgres with f
 the Task API and BigQuery: no model, no Google Cloud.
 """
 
+import asyncio
 import json
 import logging
 import uuid
@@ -12,6 +13,7 @@ from decimal import Decimal
 
 import httpx
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from meta_harness import said as plain_words
@@ -450,48 +452,95 @@ def test_harvest_now_reads_the_cloud_source_within_the_hour(api, monkeypatch):
     assert len(reads) == 1
 
 
+def _warned_at(hours_ago: float, source: str = "cloud") -> None:
+    """Make a source's last warned failure that long ago."""
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "UPDATE costs.harvest SET warned_at = now() - %s * interval '1 hour' WHERE source = %s",
+            (hours_ago, source),
+        )
+
+
+def test_a_failure_with_no_pace_is_warned_of_every_time_and_one_recorded_before_any_warning_once(clean):
+    with db.connect(autocommit=True) as conn:
+        assert [store.failed(conn, "model", "event service answered 503") for _ in range(3)] == [True] * 3
+        # A failure recorded before the store kept warnings, as the code before this deploy records one.
+        conn.execute("INSERT INTO costs.harvest (source, error) VALUES ('cloud', 'BigQuery answered 403')")
+        assert store.failed(conn, "cloud", "BigQuery answered 403", 3600.0) is True
+        assert store.failed(conn, "cloud", "BigQuery answered 403", 3600.0) is False
+
+
 def test_the_same_cloud_failure_is_warned_of_once_an_hour_and_recorded_every_time(clean, monkeypatch, caplog):
-    now = [0.0]
     error = ["billing_export has no billing export table"]
     recorded: list[str] = []
     store_failed = store.failed
 
     def failing(conn, today):
         if error[0] is None:
+            store.add(conn, "cloud", [], 0)  # what a successful read records
             return 0
         raise cloud_source.CloudCostError(error[0])
 
-    def failed(conn, source, why):
+    def failed(conn, source, why, repeat_seconds=0.0):
         recorded.append(why)
-        store_failed(conn, source, why)
+        return store_failed(conn, source, why, repeat_seconds)
 
-    monkeypatch.setattr(costs_api, "_warned", {})
-    monkeypatch.setattr(costs_api, "_clock", lambda: now[0])
     monkeypatch.setattr(costs_api.cloud_source, "harvest", failing)
     monkeypatch.setattr(costs_api.store, "failed", failed)
 
-    def harvest_at(seconds: float) -> list[str]:
-        now[0] = seconds
+    def harvest() -> list[str]:
         caplog.clear()
         with caplog.at_level(logging.WARNING, logger="meta_harness.costs"):
             costs_api.harvest_all(Events(), Tasks(TASKS), GOALS.get)
         return [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
 
-    warned = [w for t in (0, 300, 600, 3000) for w in harvest_at(t)]
+    warned = [w for _ in range(4) for w in harvest()]
     assert warned == ["could not harvest cloud costs: billing_export has no billing export table"]
     assert len(recorded) == 4, "Cost sources sees every failed read"
     with db.connect(autocommit=True) as conn:
         assert store.harvests(conn)["cloud"]["error"] == error[0]
 
-    assert len(harvest_at(3700)) == 1, "an hour on, it is warned of again"
+    _warned_at(hours_ago=0.9)
+    assert harvest() == [], "within the hour, it is not warned of again"
+    _warned_at(hours_ago=1.1)
+    assert len(harvest()) == 1, "an hour on, it is warned of again"
     error[0] = "BigQuery answered 403"
-    assert len(harvest_at(3800)) == 1, "a different error is warned of at once"
+    assert len(harvest()) == 1, "a different error is warned of at once"
     error[0] = None
-    assert harvest_at(3900) == []
+    assert harvest() == []
     _cloud_read_at(hours_ago=2)
     error[0] = "BigQuery answered 403"
-    assert len(harvest_at(4000)) == 1, "after a read that succeeded, the first failure is warned of"
-    assert len(recorded) == 7
+    assert len(harvest()) == 1, "after a read that succeeded, the first failure is warned of"
+    assert len(recorded) == 8
+
+
+def test_a_restart_keeps_the_pace_of_the_cloud_warning(clean, monkeypatch, caplog):
+    """Every deploy restarts the planner. The planner that starts after it does not say again what the one before
+    it said: the time of the last warning is kept with the error in the cost store."""
+    error: list[Exception] = [cloud_source.NoExportTable("billing_export has no billing export table yet")]
+
+    def failing(conn, today):
+        raise error[0]
+
+    monkeypatch.setattr(costs_api.cloud_source, "harvest", failing)
+
+    def planner_turn() -> list[str]:
+        """One harvest by a planner just started: a new app, with nothing kept from the one before."""
+        turn = costs_api.register(
+            FastAPI(), lambda: "dave@example.com", lambda: True, Events(), Tasks(TASKS), GOALS.get
+        )
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="meta_harness.costs"):
+            asyncio.run(turn())
+        return [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+
+    assert planner_turn() == [
+        "cloud costs wait for their billing export: billing_export has no billing export table yet"
+    ]
+    assert planner_turn() == [], "the planner after a deploy keeps the day's pace"
+    error[0] = cloud_source.CloudCostError("BigQuery answered 403")
+    assert planner_turn() == ["could not harvest cloud costs: BigQuery answered 403"], "a new error is said at once"
+    assert planner_turn() == []
 
 
 def _bigquery_with(tables: list[str], asked: list[str]):
@@ -605,11 +654,9 @@ def test_a_missing_export_table_is_warned_of_once_a_day_and_again_at_once_after_
     monkeypatch.setattr(cloud_source, "harvest", lambda conn, today: real(conn, today, _bigquery_with(tables, asked)))
     monkeypatch.setenv(cloud_source.SETTING, "meta-harness-prod.billing_export")
     monkeypatch.setenv(cloud_source.PROJECT_SETTING, OWN_PROJECT)
-    clock = [1000.0]
-    warned: dict[str, tuple[str, float]] = {}
 
     def harvest() -> dict:
-        return costs_api.harvest_all(Events(), Tasks(TASKS), GOALS.get, warned, lambda: clock[0])
+        return costs_api.harvest_all(Events(), Tasks(TASKS), GOALS.get)
 
     def warnings() -> int:
         return sum(
@@ -619,26 +666,24 @@ def test_a_missing_export_table_is_warned_of_once_a_day_and_again_at_once_after_
         )
 
     caplog.set_level("DEBUG", logger="meta_harness.costs")
-    for minutes in (0, 5, 10, 59):
-        clock[0] = 1000.0 + minutes * 60
+    for _ in range(4):
         assert harvest()["cloud"].startswith("failed: ")
     assert warnings() == 1, "one warning within the day"
     with db.connect(autocommit=True) as conn:
         cloud = costs_api.sources(conn)["cloud"]
     assert "has no billing export table yet" in cloud["error"], "the panel still shows the last failed read and why"
 
-    clock[0] = 1000.0 + 60 * 60
+    _warned_at(hours_ago=1.1)
     harvest()
     assert warnings() == 1, "an hour on, a setup step is still not repeated"
 
-    clock[0] = 1000.0 + costs_api.SETUP_WARNING_SECONDS
+    _warned_at(hours_ago=costs_api.SETUP_WARNING_SECONDS / 3600 + 0.1)
     harvest()
     assert warnings() == 2, "a day on, it is said again"
 
     tables[:] = ["gcp_billing_export_v1_ABC"]
     assert harvest()["cloud"] == 1
     tables[:] = []
-    clock[0] += 60
     _cloud_read_at(hours_ago=2)
     harvest()
     assert warnings() == 3, "after a read succeeds, a missing table warns again at once"
