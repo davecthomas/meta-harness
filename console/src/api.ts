@@ -17,7 +17,9 @@ import { keysApi } from "./features/keys/api";
 import { speechApi } from "./features/speech/api";
 import { narrativesApi } from "./features/narratives/api";
 
-export { ApiError, call, query };
+// No page calls the service itself: it shows a described read with useData and runs a described send with
+// useAction (data.test.tsx), so `call` stays here.
+export { ApiError, query };
 // Each feature's own types, so `import { ... } from "../api"` finds them too.
 export * from "./features/admin/api";
 export * from "./features/config/api";

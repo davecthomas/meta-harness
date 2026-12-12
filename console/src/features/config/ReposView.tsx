@@ -8,7 +8,7 @@ import { RowCards } from "../../components/RowCards";
 import { DataTable } from "../../components/ui";
 import { changed, Reasons, type Staging } from "./ConfigViews";
 import { RemovedRows, removedEntries } from "./RemovedRows";
-import { useData } from "../../data";
+import { READS_AGAIN, useData } from "../../data";
 
 // The repositories goals may change: the one place they are added, removed and edited. A repository is added
 // from those the deployment's GitHub App is installed on. Every change stages, like the other kinds, and is
@@ -105,7 +105,7 @@ export function ReposView({ staging: s }: { staging: Staging }) {
     <Stack gap="sm">
       {unlisted && (
         <Text size="sm" c="orange">
-          Muxxy could not list the GitHub App's repositories, so you cannot add one now: {unlisted}. Reload to try again. If it
+          Muxxy could not list the GitHub App's repositories, so you cannot add one now: {unlisted}. {READS_AGAIN} If it
           keeps failing, <Anchor component={Link} to="/sysadmin/logs?q=GitHub%20App&minutes=60" size="sm">Sysadmin, Logs</Anchor> has
           the warning that says why.
         </Text>

@@ -1,6 +1,8 @@
 """What a person may do to a goal, its budget alert and what canceling it does, decided by the planner."""
 
 import asyncio
+import json
+from decimal import Decimal
 
 import pytest
 
@@ -135,3 +137,39 @@ def test_the_cancel_dialog_counts_what_the_cancel_does_to_every_task():
 
     assert done["errors"] == []
     assert said == {"canceled": done["canceled"], "stopped": done["stopping"], "left": done["left"]}
+
+
+class _Events:
+    def __init__(self) -> None:
+        self.emitted: list[tuple[str, dict, dict]] = []
+
+    def emit(self, event_type: str, payload: dict, **fields) -> None:
+        self.emitted.append((event_type, payload, fields))
+
+
+def test_a_change_records_a_dict_or_a_list_as_json_a_reader_parses():
+    events = _Events()
+    reasons = {"o/a": "It holds the exports.", "o/b": "Its 'tests' run them."}
+    goal = {"id": "g-1", "repo_reasons": None, "repos": ["o/c"], "start_after_refs": [("o/c#1", "o/c")]}
+    changed = {"repo_reasons": reasons, "repos": ["o/a", "o/b"], "start_after_refs": []}
+    goal_moves.record_change(events, goal, changed, "ana")
+    [(kind, payload, fields)] = events.emitted
+    assert kind == "goal_changed" and fields["tags"] == {"goal_id": "g-1"}
+    changes = payload["changes"]
+    assert json.loads(changes["repo_reasons"]["from"]) == reasons and changes["repo_reasons"]["to"] is None
+    assert json.loads(changes["repos"]["from"]) == ["o/a", "o/b"] and json.loads(changes["repos"]["to"]) == ["o/c"]
+    assert json.loads(changes["start_after_refs"]["to"]) == [["o/c#1", "o/c"]]
+
+
+def test_a_change_records_any_other_value_as_its_text_and_an_empty_one_as_null():
+    events = _Events()
+    goal = {"id": "g-1", "status": "active", "max_usd": Decimal("12.50"), "auto_merge": True, "label": None}
+    goal_moves.record_change(events, goal, {"status": "paused", "max_usd": None, "auto_merge": False}, "ana")
+    [(_, payload, _)] = events.emitted
+    assert payload["changes"] == {
+        "status": {"from": "paused", "to": "active"},
+        "max_usd": {"from": None, "to": "12.50"},
+        "auto_merge": {"from": "False", "to": "True"},
+    }
+    goal_moves.record_change(events, goal, {}, "ana")
+    assert len(events.emitted) == 1

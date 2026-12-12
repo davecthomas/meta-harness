@@ -4,6 +4,7 @@ import { notifications } from "@mantine/notifications";
 import { api, type PullDiff } from "../../api";
 import { ErrorAlert } from "../../components/ui";
 import { ActionButton } from "../../components/ActionButton";
+import { pressKeys } from "../../components/press";
 import type { Run } from "../../action";
 import { useData } from "../../data";
 
@@ -93,35 +94,31 @@ export function Changes({ taskId }: { taskId: string }) {
 
   const row = (l: PatchLine, i: number, side: "old" | "new" | "both") => {
     const n = side === "old" ? l.old : l.new;
-    const commentable = side !== "old" && l.new !== null;
-    return (
-      <div
-        key={`${side}-${i}`}
-        {...(commentable
-          ? {
-              role: "button",
-              tabIndex: 0,
-              onClick: (e: React.MouseEvent) => pick(l.new, e.shiftKey),
-              onKeyDown: (e: React.KeyboardEvent) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  pick(l.new, e.shiftKey);
-                }
-              },
-            }
-          : {})}
-        data-testid={l.new !== null && side !== "old" ? `line-${l.new}` : undefined}
-        style={{
-          background: inRange(l.new) && side !== "old" ? "var(--mantine-color-yellow-light)" : COLORS[l.kind],
-          whiteSpace: "pre",
-          cursor: commentable ? "pointer" : "default",
-        }}
-      >
+    const body = (
+      <>
         {side === "both" ? <><Num n={l.old} /><Num n={l.new} /></> : <Num n={n} />}
         {l.kind === "add" ? "+" : l.kind === "del" ? "-" : " "}
         {l.text}
-      </div>
+      </>
     );
+    // A line on the new side takes a comment: a click, Enter or Space picks it, and with Shift grows the pick to it.
+    if (side !== "old" && l.new !== null) {
+      const line = l.new;
+      return (
+        <div
+          key={`${side}-${i}`}
+          role="button"
+          tabIndex={0}
+          onClick={(e) => pick(line, e.shiftKey)}
+          onKeyDown={pressKeys((e) => pick(line, e.shiftKey))}
+          data-testid={`line-${line}`}
+          style={{ background: inRange(line) ? "var(--mantine-color-yellow-light)" : COLORS[l.kind], whiteSpace: "pre", cursor: "pointer" }}
+        >
+          {body}
+        </div>
+      );
+    }
+    return <div key={`${side}-${i}`} style={{ background: COLORS[l.kind], whiteSpace: "pre", cursor: "default" }}>{body}</div>;
   };
 
   return (

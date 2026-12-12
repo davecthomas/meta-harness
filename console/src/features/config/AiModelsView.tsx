@@ -9,7 +9,7 @@ import type { ClassifierList } from "./ClassifierFields";
 import { changed, Reasons, type Staging } from "./ConfigViews";
 import { jobReasonTargets, move } from "./staging";
 import { TiersView } from "./TiersView";
-import { useData } from "../../data";
+import { READS_AGAIN, useData } from "../../data";
 
 // With the value itself first when the list does not name it, so a select can show what the document holds.
 function withValue(options: string[], value: string): string[] {
@@ -152,7 +152,7 @@ export function AiModelsView({ staging: s, profileTools, models, classifiers }: 
 
   return (
     <Stack gap="lg">
-      {failed && <Text size="sm" c="dimmed">The jobs could not be listed ({failed}). Reload the page to try again.</Text>}
+      {failed && <Text size="sm" c="dimmed">The jobs could not be listed ({failed}). {READS_AGAIN}</Text>}
       {/* With no job rows, a refused save's reasons about jobs would show nowhere: they show here instead. */}
       {!page && <Reasons reasons={jobReasonTargets().flatMap((target) => s.reasons(target))} />}
       <div>

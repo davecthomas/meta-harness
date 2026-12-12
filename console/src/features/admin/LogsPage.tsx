@@ -7,6 +7,7 @@ import { api, type LogEntry, type LogPage } from "../../api";
 import { Empty, ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
 import { Said } from "../../components/Said";
 import { Refreshing } from "../../components/Refreshing";
+import { pressKeys } from "../../components/press";
 
 const CUSTOM = "custom";
 const RANGES = [
@@ -188,7 +189,16 @@ export function LogsPage() {
             <Table.Tbody>
               {firstRow > 0 && <Table.Tr><Table.Td colSpan={4} p={0} style={{ height: firstRow * ROW, border: 0 }} /></Table.Tr>}
               {entries.slice(firstRow, lastRow).map((line) => (
-                <Table.Tr key={keyOf(line)} onClick={() => setOpen(line)} style={{ cursor: "pointer", height: ROW }}>
+                // Each row opens its entry: with a click, or from the keyboard with Enter or Space. Its cells are its name.
+                <Table.Tr
+                  key={keyOf(line)}
+                  role="button"
+                  tabIndex={0}
+                  aria-haspopup="dialog"
+                  onClick={() => setOpen(line)}
+                  onKeyDown={pressKeys(() => setOpen(line))}
+                  style={{ cursor: "pointer", height: ROW }}
+                >
                   <Table.Td><Text size="xs" ff="monospace" truncate="end">{line.time?.replace("T", " ").slice(0, 19)}</Text></Table.Td>
                   <Table.Td><Text size="xs" ff="monospace" truncate="end">{line.service}</Text></Table.Td>
                   <Table.Td><Badge size="xs" variant="light" color={COLORS[line.severity] ?? "gray"}>{line.severity}</Badge></Table.Td>

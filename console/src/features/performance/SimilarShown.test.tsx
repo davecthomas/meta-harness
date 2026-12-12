@@ -39,7 +39,7 @@ test("each goal shown is listed with its score and what was said, under the cut-
 test("a list that cannot be read says why, and never passes for an empty one", async () => {
   vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ detail: "the event service is restarting" }), { status: 400, headers: { "Content-Type": "application/json" } })));
   show();
-  expect((await screen.findByTestId("read-failed")).textContent).toBe("Could not read the similar goals shown: the event service is restarting. Reload the page to try again.");
+  expect((await screen.findByTestId("read-failed")).textContent).toBe("Could not read the similar goals shown: the event service is restarting. The page tries again in 30 seconds.");
 });
 
 test("with nothing recorded the page shows no table", async () => {

@@ -16,7 +16,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 test.each([
   ["the Task Manager's state", <SupervisorHealth key="s" />, /Could not read how the Task Manager is doing, so the list below may be missing something: the planner did not answer/],
-  ["the pull requests", <Activity key="p" />, /Could not read the pull requests: the planner did not answer\. Reload the page to try again\./],
+  ["the pull requests", <Activity key="p" />, /Could not read the pull requests: the planner did not answer\. The page tries again in 30 seconds\./],
   ["today's spend", <TodaySpend key="t" />, /Could not read today's spend: the planner did not answer/],
 ])("a failed read of %s is said, with what to do", async (_, section, said) => {
   vi.stubGlobal("fetch", () =>

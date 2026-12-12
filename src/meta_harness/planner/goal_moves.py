@@ -15,10 +15,11 @@ canceling a goal are its owner's, and so is its budget, which is a hard cap that
 stops at it). So the moves do not change with autonomy. An outside system that holds the goal's work holds no
 goal control: the owner can still pause or cancel it.
 
-Every change to a goal that store.update makes is recorded the same way, by `record_change`, whoever makes it:
-a person, the sweep, the budget or a deprovisioned owner's pause.
+Every change to a goal is recorded the same way, by `record_change`, whoever makes it: a person, the sweep, the
+budget, a deprovisioned owner's pause or the plan review setting.
 """
 
+import json
 from decimal import Decimal
 from typing import Any
 
@@ -42,18 +43,24 @@ NOT_STARTED = ("queued", "blocked")
 
 
 def _text(value: Any) -> str | None:
-    """A changed field's value as goal_changed records it: text, or null for a field left empty, so a budget
-    cleared reads as no budget and not the text "None"."""
-    return None if value is None else str(value)
+    """A changed field's value as goal_changed records it: a dict or a list as JSON, so a reader of the event
+    gets it back with json.loads, anything else as its text, and null for a field left empty, so a budget
+    cleared reads as no budget and not the text "None". Events recorded before a dict or a list was JSON hold
+    its Python text instead."""
+    if value is None:
+        return None
+    if isinstance(value, (dict, list, tuple)):
+        return json.dumps(value, default=str)
+    return str(value)
 
 
 def record_change(events: Events, goal: dict, changed: dict, who: str, **extra: Any) -> None:
-    """Records goal_changed for a change store.update made: each changed field with its old and new value, and
-    extra in the payload, such as why. goal: the goal as store.update returned it. changed: the fields that
-    changed with their old values. Nothing is recorded when nothing changed.
+    """Records goal_changed for a change to a goal: each changed field with its old and new value, and extra in
+    the payload, such as why. goal: the goal with its new values, as store.update returned it. changed: the
+    fields that changed with their old values. Nothing is recorded when nothing changed.
 
     A status change left off the record breaks the goal's history and its running time (running_time.py), so
-    every caller of store.update records through here."""
+    every caller of store.update, and every other change to a goal, records through here."""
     if not changed:
         return
     changes = {k: {"from": _text(v), "to": _text(goal[k])} for k, v in changed.items()}

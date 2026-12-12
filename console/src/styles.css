@@ -162,6 +162,13 @@ button:focus-visible > .mh-choice { outline: 2px solid var(--mantine-primary-col
 .mh-card-link .mh-card-link-target:focus-visible { outline: none; }
 .mh-card-link:has(.mh-card-link-target:focus-visible) { outline: 2px solid var(--mantine-primary-color-filled); outline-offset: 2px; }
 
+/* A Graph node that opens its task (GoalBoard's GoalGraph) is an SVG link. While the keyboard is on it, the ring
+   inside its border shows in place of the browser's outline, which a browser may not draw around SVG. */
+.mh-graph-node { cursor: pointer; }
+.mh-graph-node .mh-graph-ring { visibility: hidden; }
+.mh-graph-node:focus-visible { outline: none; }
+.mh-graph-node:focus-visible .mh-graph-ring { visibility: visible; }
+
 /* Help on a phone (below Mantine's sm, 48em): the logo takes at most a third of the screen's height, and its
    wordmark stays within the screen's width. */
 @media (max-width: 47.99em) {

@@ -20,7 +20,8 @@ export function WaitLine({ task }: { task: Pick<Task, "status" | "held" | "depen
   if (task.status !== "queued" || !task.held) return null;
   const holders = task.held.kind === "repo_area" ? ((task.held.detail?.holders as string[] | undefined) ?? []) : [];
   return (
-    <Group gap={4} wrap="wrap" data-testid="wait-line" onClick={(e) => e.stopPropagation()}>
+    // It only keeps a click on its words from opening the row around it, so it is no control: its links are.
+    <Group gap={4} wrap="wrap" data-testid="wait-line" role="presentation" onClick={(e) => e.stopPropagation()}>
       <IconHourglass size={12} color="var(--mantine-color-gray-6)" style={{ flex: "none" }} />
       {holders.length ? (
         <Text size="xs" c="dimmed" component="div">

@@ -419,8 +419,10 @@ def update(
                 raise GoalError(f"a {row['status']} goal cannot become {fields['status']}")
             if fields["status"] == "active" and not row["plan_approved_at"]:
                 raise NoPlan(f"goal {goal_id} has no approved plan, so it cannot start work. Start it to plan it first")
-        # A null column reads as [], so clearing an empty one changes nothing.
-        changed = {k: row[k] for k, v in fields.items() if row[k] != (v if v is not None or k not in LISTS else [])}
+        # A list column is compared as a read of the goal holds it (_lists), so clearing an empty one, or
+        # sending the pairs it holds, changes nothing.
+        was = {**row, **_lists(row)}
+        changed = {k: was[k] for k, v in fields.items() if was[k] != (list(v or []) if k in LISTS else v)}
         if "repos" in changed and "repo_reasons" not in fields:
             # New repos make the old reasons wrong; a pick that sets both sends both.
             fields["repo_reasons"] = None
@@ -1252,9 +1254,18 @@ def _stored(column: str, value: Any) -> Any:
     return value
 
 
+def _lists(row: dict) -> dict:
+    """The goal's list columns as a goal holds them, from its row: a null column reads as [], and each
+    start-after pair as (ref, repo). update compares a new value with this reading, so what it reports as
+    changed is what a read of the goal would show changed."""
+    return {
+        "start_after": list(row["start_after"] or []),
+        "start_after_refs": [(p["ref"], p["repo"]) for p in row["start_after_refs"] or []],
+    }
+
+
 def _goal(row: dict) -> dict:
-    row["start_after"] = list(row["start_after"] or [])
-    row["start_after_refs"] = [(p["ref"], p["repo"]) for p in row["start_after_refs"] or []]
+    row.update(_lists(row))
     row["autonomy"] = autonomy_of(row)
     row["intake_at"] = row["intake_at"].isoformat() if row["intake_at"] else None
     row["budget_reached_month"] = row["budget_reached_month"].isoformat() if row["budget_reached_month"] else None

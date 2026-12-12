@@ -22,9 +22,6 @@ export class ApiError extends Error {
   }
 }
 
-// What to say after a change that failed: whether it can have happened all the same. A refusal (a 4xx other than
-// a timeout) means the service turned it down, so nothing changed. Anything else, such as a lost connection or a
-// gateway's 502, can come after the service did the work, and "nothing changed" would invite a second press.
 // Whether a request was refused with 409: the record is busy or in a state the route will not change now, and
 // the answer's detail says why.
 export function conflicted(err: unknown): err is ApiError {
@@ -37,16 +34,11 @@ export function sessionEnded(err: unknown): err is ApiError {
   return err instanceof ApiError && err.status === 401;
 }
 
-// A refusal: the service answered no, so nothing changed. A timeout and a server's failure may come after the
-// work was done.
+// A refusal (a 4xx other than a timeout): the service answered no, so nothing changed. Anything else, such as a
+// lost connection or a gateway's 502, can come after the service did the work, and "nothing changed" would invite
+// a second press. What a failed press says next is action.ts's (`failure`).
 export function refused(err: unknown): boolean {
   return err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408;
-}
-
-export function afterFailedChange(err: unknown): string {
-  return refused(err)
-    ? "Nothing changed."
-    : "No answer came back, so Muxxy may have made the change anyway. Reload the page to check before you try again.";
 }
 
 // Sent on window when the edge answers that nobody is signed in: a session that expired while a page was open.
@@ -113,8 +105,10 @@ export async function call<T>(path: string, init?: RequestInit, ends?: AbortSign
   try {
     body = text ? JSON.parse(text) : null;
   } catch {
-    // A host's own error page is not JSON: the status below says what happened.
-    if (response.ok) throw new ApiError(response.status, "The console could not read Muxxy's answer. Reload the page to try again.");
+    // A host's own error page is not JSON: the status below says what happened. An answer that says it worked and
+    // is not JSON says nothing of what to do next: a read shows it beside what the store reads again (data.ts), and
+    // a press beside what to check (action.ts).
+    if (response.ok) throw new ApiError(response.status, "The console could not read Muxxy's answer.");
   }
   if (!response.ok) {
     const reasons: string[] = Array.isArray(body?.detail?.reasons) ? body.detail.reasons : [];
