@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useData } from "../data";
+import { READS_AGAIN, useData } from "../data";
 import { Link, useNavigate } from "react-router-dom";
 import { ActionIcon, Anchor, Button, Divider, Group, Indicator, Loader, Popover, Stack, Text, Tooltip } from "@mantine/core";
 import { IconInbox } from "@tabler/icons-react";
@@ -10,6 +10,7 @@ import { mayNotify, newlyMet, showNotice } from "./browserNotice";
 import { useNeedsYou, type InformItem, type NeedsYouItem } from "../features/overview/needsYou";
 import { ActionButton } from "./ActionButton";
 import { Failed } from "./Failed";
+import { ReadFailed } from "./ReadFailed";
 import { AwayNeedButton } from "../features/goals/needActions";
 import { Said } from "./Said";
 import { reviewLink, useReviewsInProgress, type ReviewRun } from "../features/tasks/reviewing";
@@ -34,7 +35,7 @@ export function reviewNotes(reviews: { review: ReviewRun; task: Task }[]): Revie
 }
 
 export function Inbox() {
-  const { items, waiting, informs, error } = useNeedsYou();
+  const { items, waiting, informs, error, more } = useNeedsYou();
   const reviews = reviewNotes(useReviewsInProgress());
   // Whether the person turned notifications on. Until their settings are read, and when they cannot be, none.
   const notify = useRef(false);
@@ -99,11 +100,7 @@ export function Inbox() {
       </Popover.Target>
       <Popover.Dropdown maw="calc(100vw - 32px)">
         <Stack gap="sm" mah="70vh" style={{ overflowY: "auto" }}>
-          {error && (
-            <Text size="sm" c="red" data-testid="inbox-error">
-              Could not read what needs you: {error}. It tries again in 30 seconds; the list below is as it was last read.
-            </Text>
-          )}
+          {error && <ReadFailed what="what needs you" error={error} more={more} retries={`${READS_AGAIN} The list below is as it was last read.`} />}
           {items === null && !error && <Text size="sm" c="dimmed">Loading…</Text>}
           {items !== null && count === 0 && <Text size="sm" c="dimmed">Nothing needs you.</Text>}
           {(items ?? []).slice(0, SHOWN).map((item) => <Item key={item.key} item={item} />)}

@@ -151,7 +151,7 @@ export function CommandPalette({ admin }: { admin: boolean }) {
               </Group>
             </UnstyledButton>
           ))}
-          {searchFailed && <ReadFailed what="the goals and tasks that match" error={searchFailed} retries="Type again to retry; the pages and actions above still work." />}
+          {searchFailed && <ReadFailed what="the goals and tasks that match" error={searchFailed} more={search.more} retries="Type again to retry; the pages and actions above still work." />}
           {shown.length === 0 && !searchFailed && <Text size="sm" c="dimmed">Nothing matches.</Text>}
         </Stack>
       </Modal>
