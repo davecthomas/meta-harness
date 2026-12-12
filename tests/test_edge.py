@@ -1,5 +1,6 @@
 import re
 from pathlib import Path
+from urllib.parse import unquote
 
 import httpx
 import pytest
@@ -107,6 +108,30 @@ def test_a_browser_cannot_submit_a_task_or_make_a_service_only_task_call(tmp_pat
     assert seen == []
     assert client.get("/v1/tasks").status_code == 200, "listing tasks stays open"
     assert client.post("/v1/tasks/t-1/cancel", json={}).status_code == 200
+
+
+def test_the_service_reads_the_path_the_edge_checked(tmp_path):
+    """uvicorn decodes a path once, and the service decodes what the edge sends once more. So the edge sends the
+    path it checked, encoded once: a `%`, `#`, `?` or encoded slash reaches the service as the console sent it. The
+    TestClient decodes a path twice, so this runs the edge the way uvicorn hands it a request."""
+    client, seen = _edge(tmp_path)
+    edge = client.app
+
+    async def as_uvicorn(scope, receive, send):
+        if scope["type"] == "http":
+            scope = {**scope, "path": unquote(scope["raw_path"].decode("ascii"))}
+        await edge(scope, receive, send)
+
+    sent = {
+        "/v1/goals/g-1/issues/github%3Ao/r%237": "/v1/goals/g-1/issues/github:o/r#7",
+        "/v1/goals/g-1/issues/jira%3AA%2541": "/v1/goals/g-1/issues/jira:A%41",
+        "/v1/goals/g-1/issues/jira%3AA%3Fb%23c": "/v1/goals/g-1/issues/jira:A?b#c",
+        "/v1/tasks/t-1%252Fstatus": "/v1/tasks/t-1%2Fstatus",
+    }
+    for path in sent:
+        TestClient(as_uvicorn).post(path, json={})
+
+    assert [r.url.path for r in seen] == list(sent.values())
 
 
 def test_an_admin_changes_configuration_and_reads_what_is_deployed(tmp_path, monkeypatch):

@@ -55,6 +55,7 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 import jwt
@@ -191,6 +192,17 @@ def canonical(path: str) -> bool:
     as a goals path and arrive as an admin one."""
     segments = path.split("/")[1:]
     return "\\" not in path and all(s not in ("", ".", "..") for s in segments)
+
+
+# What a forwarded path keeps as it is: the characters a path part may hold unencoded. `%` is not one of them.
+PATH_SAFE = "/:@!$&'()*+,;="
+
+
+def forwarded_path(request: Request) -> str:
+    """The path the edge checked, encoded once for the service. uvicorn has decoded the path once already, and the
+    service decodes what the edge sends once more, so the service routes on the path the checks read. The path as
+    Starlette shows it leaves a `%` as it is, and the service would decode that a second time."""
+    return quote(request.scope["path"], safe=PATH_SAFE)
 
 
 def service_only(method: str, path: str) -> bool:
@@ -767,7 +779,7 @@ def create_app(
         waited, pause = 0.0, 0.25
         while True:
             upstream = client.build_request(
-                request.method, f"{base}{request.url.path}", params=params, headers=headers, content=content
+                request.method, f"{base}{forwarded_path(request)}", params=params, headers=headers, content=content
             )
             try:
                 response = await client.send(upstream, stream=True)
