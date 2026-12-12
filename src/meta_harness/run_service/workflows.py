@@ -1654,7 +1654,8 @@ class RunTask:
                 outcome_reason=reason,
             )
 
-        if state.pr_state == "merged":
+        # resume_state names the pull request whenever it says how it stands.
+        if state.pr_state == "merged" and state.published is not None:
             merged = f"its pull request {state.published.pr_url} had merged"
             self._because("merged_before")
             return result("merged", merged, state.published, Decimal(0)), attempts
