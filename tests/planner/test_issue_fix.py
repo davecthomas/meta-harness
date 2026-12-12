@@ -11,7 +11,7 @@ from meta_harness.planner import issue_fix
 
 from .test_fix_issue import gateway, world  # noqa: F401
 from .test_planner import OPERATOR, _number, migrated, registry  # noqa: F401
-from .test_sizing import REPO, _goal, _payloads, _sweep, _task
+from .test_sizing import REPO, _goal, _payloads, _sized, _sweep, _task
 
 
 def _url(goal: dict, route: str) -> str:
@@ -63,6 +63,36 @@ def test_accept_adds_the_section_labels_the_issue_and_sizes_it_again(world):  # 
     assert tracker.issues[ref].checks == ["uv run pytest -q tests"]
     assert sizer.calls.count(ref) == 2 and len(_payloads(events, "issue_sized")) == sized_before + 1
     assert accepted.json()["sizing"]["missing"] == []
+
+
+def test_a_fix_whose_issue_left_the_goal_while_it_was_sized_records_the_sizing_and_its_cost(world):  # noqa: F811
+    """The sizing after a fix was paid for, but an issue that had left the goal returned before its issue_sized
+    was recorded, so the Costs page never counted it."""
+    from meta_harness import db
+    from meta_harness.planner import store
+
+    client, events, tracker, tasks, sizer = world
+    goal = _goal(client, strict_issues=True)
+    ref = tracker.add(REPO, _number(), body="Fix the sizing card.\n\nPaths: console/src", labels=[goal["label"]])
+    _sweep(client, goal)
+    sized_before = _sized(events, ref)
+
+    def removed(issue) -> None:
+        # An operator removes the issue while the model sizes it again.
+        sizer.meanwhile = None
+        with db.connect(autocommit=True) as conn:
+            store.drop_ref(conn, goal["id"], issue.ref)
+
+    sizer.meanwhile = removed
+    accepted = client.post(
+        _url(goal, "fix-accept"),
+        json={"ref": ref, "parts": [{"part": "acceptance_checks", "text": "uv run pytest -q tests"}]},
+        headers=OPERATOR,
+    )
+
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["sizing"] is None and "no longer in the goal" in accepted.json()["sizing_error"]
+    assert _sized(events, ref) == [*sized_before, (goal["id"], "0.0002")], "the paid sizing is recorded"
 
 
 def test_a_running_tasks_issue_is_left_as_it_is_and_its_draft_is_kept_for_the_next_run(world, gateway):  # noqa: F811

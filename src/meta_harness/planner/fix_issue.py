@@ -441,7 +441,8 @@ def register(
 
     async def size_again(goal: dict, link: dict, ref: str) -> tuple[dict | None, str | None]:
         """Size the changed issue and record it on its link, with `issue_sized`. Returns the new sizing, or
-        None with why; a sizing that fails leaves the one the link had."""
+        None with why; a sizing that fails leaves the one the link had. A sizing of an issue that left the goal
+        meanwhile is not saved, and its `issue_sized` is recorded all the same, since it was paid for."""
         if sizer is None:
             return None, None
         try:
@@ -473,24 +474,15 @@ def register(
                     list(dict.fromkeys(issue.labels)),
                 )
 
-        if not await asyncio.to_thread(save):
+        try:
+            saved = await asyncio.to_thread(save)
+        finally:
+            # The goal paid for the sizing whether or not it still holds the issue, or the save failed, so its
+            # cost is recorded either way. After the save, so a page the event sends to read again finds the size.
+            sizing.emit_sized(events, ref, goal["id"], sized)
+        if not saved:
             return (
                 None,
                 "the sections were added, but the issue is no longer in the goal, so its earlier size check stays",
             )
-        events.emit(
-            "issue_sized",
-            {
-                "ref": ref,
-                "goal_id": goal["id"],
-                "size": sized.size,
-                "reasons": sized.reasons,
-                "missing": sized.missing,
-                "split": sized.split,
-                "model": sized.model,
-                "usd_cost": sized.usd_cost,
-            },
-            actor="planner",
-            tags={"goal_id": goal["id"]},
-        )
         return record, None
