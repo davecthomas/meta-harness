@@ -649,6 +649,23 @@ def test_the_facts_say_when_the_planner_is_writing_a_new_plan_version_itself():
     assert "ask the operator nothing about the plan" in prompts.source("goal-update")
 
 
+def test_an_update_read_across_the_plans_save_never_says_the_planner_is_still_writing_it(world, at_once):
+    """An update reads the goal, then its plan. The save clears the goal's planning task in the same commit as the
+    plan, and it can land between the two reads: the update then said the planner was still writing a plan that
+    was saved and waiting for approval, and left out the approval it waited for."""
+    client, events, tasks, writer = world
+    read_before = _feature(client)
+    assert read_before["plan_task_id"], "read while its planning task runs"
+    _planned(client, events, tasks, read_before, [draft("store")])
+
+    written = _write(read_before, tasks, events, writer)
+
+    found, _ = writer.calls[-1]
+    assert (found["plan"]["version"], found["plan"]["replanning"], found["plan"]["planning_task"]) == (1, False, None)
+    assert [need["action"] for need in written["needs_you"]] == ["approve_plan"]
+    assert updates.plan_standing(read_before) == {"version": 1, "replanning": False}, "the page holds it the same way"
+
+
 def test_a_new_plan_version_brings_a_new_update_and_the_page_is_told_where_the_plan_stands(world, at_once):
     """The panel described version 1 after version 2 had replaced it."""
     client, events, tasks, writer = world

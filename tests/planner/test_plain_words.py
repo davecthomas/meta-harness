@@ -298,7 +298,7 @@ async def test_at_yolo_an_update_keeps_no_need_for_a_step_muxxy_takes(monkeypatc
     monkeypatch.setattr(updates, "settings", lambda: {"enabled": True, "max_per_goal": 60, "min_seconds": 0})
 
     async def now(*_):
-        return [], plan, None, [], None, {"goal": {"open_issues": 0}, "issues": []}, "digest"
+        return goal, [], plan, None, [], None, {"goal": {"open_issues": 0}, "issues": []}, "digest"
 
     async def checked(written):
         return None
