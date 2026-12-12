@@ -312,6 +312,22 @@ test("a row with a task opens the task, and its links open GitHub instead", asyn
   expect(await screen.findByText("task page")).toBeTruthy();
 });
 
+// A planning task belongs to no issue, and the goal's Spend read counts it: a goal that only planned, or was
+// canceled while it planned, showed $0.00 after its paid planning runs.
+test.each(["planning", "canceled"])("a %s goal whose only task planned shows what that task spent", async (status) => {
+  const planner = { id: "t-plan", external_ref: "goal:g-1:plan", repo: "o/r", task_type: "plan", title: "Plan the goal", status: status === "planning" ? "running" : "canceled",
+    status_reason: null, cancel_requested: false, goal_id: "g-1", pr_url: null, acceptance_checks: [], created_at: "2026-11-08T20:41:00Z", updated_at: "2026-11-08T20:42:00Z" };
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [planner], total: 1 });
+    if (url.endsWith("/spend")) return respond({ goal_id: "g-1", max_usd: null, usd: "2.50", by_kind: {}, tasks: [{ task_id: "t-plan", title: "Plan the goal", status: planner.status, usd: "2.50", by_kind: {}, runs: 1, turns: 9 }] });
+    if (url.endsWith("/issues")) return respond({ issues: [] });
+    if (url.endsWith("/plan")) return respond({ goal_id: "g-1", plan: null, approved_at: null, decision: { state: "none", says: "", buttons: [], planning: status === "planning" } });
+    return respond(goal(status));
+  });
+  renderAt("/goals/g-1?tab=spend", <GoalPage />);
+  await waitFor(() => expect(screen.getByTestId("goal-budget-line").textContent).toBe("$2.50 spent, no budget"));
+});
+
 test("the table says what a split issue became and what a new issue came from, and titles an issue with no task", async () => {
   const row = (n: number, more = {}) => ({
     ref: `github:o/r#${n}`, title: `Issue ${n}`, repo: "o/r", task_id: null, task_status: null, task_status_reason: null, state: "closed",

@@ -465,6 +465,33 @@ test("a yolo plan that holds nothing for its owner draws no decision box, and on
   expect((await screen.findByTestId("plan-decision-says")).textContent).toContain("only you can raise it");
 });
 
+// A goal canceled while it planned: its plan was never approved. The plan showed nothing under its decision, and
+// the goal's Plan tab said the goal had no plan.
+test("a plan nobody approved shows its tasks under the decision's sentence, with nothing to press", async () => {
+  const { forgetNeeds } = await import("../overview/needsYou");
+  const { PlanBody } = await import("./PlanPage");
+  const says = "This plan was not approved: the goal was canceled.";
+  const drafts = [
+    { draft_id: "store", repo: "o/r", title: "Build the store", body: "", labels: [], depends_on: [] },
+    { draft_id: "api", repo: "o/r", title: "Build the api", body: "", labels: [], depends_on: ["store"] },
+  ];
+  serve([], {}, { state: "not_approved", says, buttons: [], planning: false }, {
+    status: "canceled",
+    plan: { version: 8, drafts, gaps: [], gap_choices: {}, invalid: [], source: "planned", task_id: "t-plan", note: null, created: {}, created_by: "x", created_at: "2025-01-01T00:00:00Z" },
+  });
+  forgetNeeds();
+  shown(<PlanBody goal={{ id: "g-1", status: "canceled", tracker: "github" } as unknown as Goal} onApproved={() => undefined} onChanged={() => undefined} />);
+  const plan = await screen.findByTestId("approved-plan");
+  expect(screen.getByTestId("plan-decision-says").textContent).toBe(says);
+  expect(within(plan).getByTestId("draft-store").textContent).toContain("Build the store");
+  expect(within(plan).getByTestId("draft-api").textContent).toContain("Build the api");
+  // It names its version once and claims nothing approving would have done: nothing was approved.
+  expect(within(plan).getByText(/^Plan version 8\./).textContent).not.toMatch(/approved|adds|issues in GitHub/);
+  expect(screen.getByTestId("plan-body").textContent!.match(/not approved/gi)).toHaveLength(1);
+  expect(within(screen.getByTestId("plan-decision")).queryAllByRole("button")).toHaveLength(0);
+  expect(screen.queryByRole("button", { name: /Approve|Plan again/ })).toBeNull();
+});
+
 test("a decision box whose ask already says nothing needs you does not say it again", () => {
   const decision: PlanAsk = { state: "improving", says: "Nothing needs you while a second model checks the plan.", buttons: [], link: { action: "approve_plan", label: "Approve now" } };
   shown(<DecisionBar decision={decision} onAct={() => undefined} />);

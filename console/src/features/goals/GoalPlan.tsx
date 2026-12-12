@@ -702,6 +702,8 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
 
 // An approved plan, kept readable on the goal's page: what the planner said of it, and, when asked for, what it
 // decided for each issue and the new tasks it added. It is read only: the goal is running it.
+// A plan nobody approved (the decision's not_approved: its goal was canceled or paused while it planned) shows
+// the same way, read only, with no word of what approving did: the decision's sentence above it says why.
 // Plan again is offered when the plan's decision offers it (planner/actions.py: an active or stalled goal's
 // approved plan), and a Plan again pressed elsewhere on the page (REPLAN) opens the same dialog.
 // onPlanAgain: called once the goal went back to planning; given where this section draws its own button.
@@ -724,7 +726,8 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
     return () => window.removeEventListener(REPLAN, open);
   }, [replan]);
   const plan = shown?.plan;
-  if (!plan || !shown?.approved_at) return null;
+  const approved = shown?.approved_at ?? null;
+  if (!plan || (!approved && shown?.decision?.state !== "not_approved")) return null;
   const drafts = inOrder(plan.drafts);
   const items = plan.items ?? [];
   const issues = plan.issues ?? [];
@@ -733,8 +736,8 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
     <Stack gap="sm" mb="md" data-testid="approved-plan">
       <Group gap="sm">
         <Text size="sm" c="dimmed">
-          Plan version {plan.version}, approved {when(shown.approved_at)}. {planSentence(drafts, items).replace("Approving this plan", "It")}
-          {drafts.length > 0 && (kept ? " The new tasks exist only in Muxxy." : ` The new tasks are issues in ${trackerTitle(goal.tracker ?? "github")}.`)}
+          {approved ? `Plan version ${plan.version}, approved ${when(approved)}. ${planSentence(drafts, items).replace("Approving this plan", "It")}` : `Plan version ${plan.version}.`}
+          {approved && drafts.length > 0 && (kept ? " The new tasks exist only in Muxxy." : ` The new tasks are issues in ${trackerTitle(goal.tracker ?? "github")}.`)}
         </Text>
         {(issues.length > 0 || drafts.length > 0) && (
           <Button size="compact-sm" variant="subtle" onClick={() => setOpen(!open)} aria-expanded={open}>{open ? "Hide the plan" : "Show the plan"}</Button>
