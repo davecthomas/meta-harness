@@ -501,6 +501,21 @@ async def _take_in(
             await asyncio.to_thread(_set_content, issue.ref, goal["id"], content)
 
 
+def _no_repo_reason(repos: list[str], issue: Issue) -> str:
+    """Why an issue with none of the goal's repos waits, and what its owner can do. One that names a repo says
+    which, so its owner knows to add that repo to the goal or fix the name."""
+    listed = ", ".join(repos)
+    named = jira.repos_named(issue.body, issue.labels)
+    if not named:
+        return (
+            f"it names none of the goal's repos ({listed}): add a line `Repo: <owner/name>` to its description, or "
+            "the label `repo:<name>`"
+        )
+    if len(jira.repos_matching(named[0], repos)) > 1:
+        return f"it names the repo {named[0]}, which fits more than one of the goal's repos ({listed}): write it as owner/name"
+    return f"it names the repo {named[0]}, which is not one of the goal's repos ({listed}): add it to the goal, or fix the name"
+
+
 async def _take_in_one(
     goal: dict,
     issue: Issue,
@@ -553,22 +568,24 @@ async def _take_in_one(
         result.held.append(issue.ref)
         return
     # An issue held for its repo keeps the goal's first repo on its link as a stand-in. The repo the tracker gives
-    # it now may be a default too: Jira gives every issue of a goal with one repo that repo (jira.repo_for), and a
-    # pick the label watch never used is no repo the issue named. Only its own text lifts the hold here, and its
-    # link moves to the repo it names (store.place_link). Muxxy never guesses where work runs.
+    # it now may be a default too: Jira gives an issue that names no repo, in a goal with one, that repo
+    # (jira.repo_for), and a pick the label watch never used is no repo the issue named. Only its own text lifts
+    # the hold here, and its link moves to the repo it names (store.place_link). Muxxy never guesses where work
+    # runs.
     if issue.repo and (existing or {}).get("held_kind") == store.NO_REPO:
         named = jira.repo_named(goal["repos"], issue.body, issue.labels)
         if not named or not await asyncio.to_thread(_place, issue.ref, goal["id"], named):
             result.held.append(issue.ref)
             return
         existing, issue = await asyncio.to_thread(_link, issue.ref), replace(issue, repo=named)
-    # A goal with several repos needs each issue to say which one its work is done in, where the tracker does
-    # not say by itself (a Jira project is not a repo's).
+    # Each issue needs a repo its work is done in, where the tracker does not say by itself (a Jira project is not
+    # a repo's): one its text names among the goal's, or the goal's one repo when its text names none.
     if not issue.repo:
-        reason = (
-            f"it names none of the goal's repos ({', '.join(goal['repos'])}): add a line `Repo: <owner/name>` to "
-            "its description, or the label `repo:<name>`"
-        )
+        reason = _no_repo_reason(goal["repos"], issue)
+        # A watching goal's label watch holds an issue for its repo with a reason of its own, which says what the
+        # owner can push to (label_watch._place). That reason stays: the sweep's, written over it each turn,
+        # would change what the goal's page and the tracker say back and forth.
+        kept = watch.watching(goal) and (existing or {}).get("held_kind") == store.NO_REPO
         if not existing:
             await asyncio.to_thread(
                 _save,
@@ -582,7 +599,7 @@ async def _take_in_one(
                 title,
                 labels,
             )
-        if reason != (existing or {}).get("held_reason"):
+        if not kept and reason != (existing or {}).get("held_reason"):
             await asyncio.to_thread(_hold, issue.ref, reason, store.NO_REPO)
         result.held.append(issue.ref)
         return
