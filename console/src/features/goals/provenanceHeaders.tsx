@@ -1,6 +1,6 @@
 import type { Goal } from "../../api";
 import { InlineField } from "../../components/InlineField";
-import { refusal } from "./InlineEdit";
+import { errorText } from "../../components/ReadFailed";
 
 // A goal's provenance setting: whether the files its runs create start with a comment naming the run that made
 // them. null leaves it to the deployment's configuration (config/provenance.json), which may differ by repo.
@@ -39,7 +39,7 @@ export function ProvenanceEdit(props: { goal: ProvenanceGoal; readOnly: boolean;
           await props.save({ provenance: provenanceValue(choice) });
           return undefined;
         } catch (err) {
-          return refusal(err);
+          return errorText(err);
         }
       }}
     />

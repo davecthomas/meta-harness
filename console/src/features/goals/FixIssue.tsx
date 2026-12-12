@@ -4,7 +4,7 @@
 // (POST /v1/goals/{id}/issues/fix-draft), the operator edits the draft beside what the issue has now, and Accept
 // writes the edited parts to the issue (fix-accept), which is then sized again. Discard sends nothing.
 // While the issue's task has not ended, its run has read the issue already: the card says so (the planner's
-// fix_note), both routes answer 409, and an accept refused so is kept by the planner. Once the task ends, fix-draft offers that kept
+// fix_note), both routes answer 409 with the code IssueInRun, and an accept refused so is kept by the planner. Once the task ends, fix-draft offers that kept
 // draft for the next run, and Draft again asks the model anew (fresh).
 // The routes are src/meta_harness/planner/fix_issue.py.
 
@@ -17,7 +17,7 @@ import { Alert, Button, Group, Modal, SimpleGrid, Stack, Text, Textarea } from "
 import { IconSparkles } from "@tabler/icons-react";
 import { api, ApiError, type FixAccepted, type FixDraft, type IssueGap, type IssueProgress } from "../../api";
 import { doubtText } from "./sizing";
-import { conflicted } from "../../client";
+import { refusedAs } from "../../client";
 import { useAction, type Run } from "../../action";
 
 const PART_WORDS: Record<IssueGap, string> = {
@@ -42,11 +42,11 @@ function currentText(issue: FixableIssue, part: IssueGap): string | null {
   return null;
 }
 
-// A refusal from the fix routes because the issue's task has read it and is running: the draft waits.
-// Other 409s (goal not open, issue closed, nothing marked) are errors, so only the running-task wording counts.
-// The text matches the service's wording in planner/fix_issue.py (running).
+// A refusal from the fix routes because the issue's task has read it and is running: the draft waits. Its code
+// says so (IssueInRun in planner/fix_issue.py). The routes' other 409s (goal not open, issue closed, nothing marked)
+// are errors.
 function busyNow(err: unknown): err is ApiError {
-  return conflicted(err) && err.detail.includes("its run has the issue's text already");
+  return refusedAs(err, "IssueInRun");
 }
 
 // The Fix with AI button and its draft. An accept records the issue's new sizing, and the store reads the goal's

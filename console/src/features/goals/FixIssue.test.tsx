@@ -169,12 +169,11 @@ test("discard sends nothing and leaves the card as it was", async () => {
 });
 
 test("a 409 for a running task shows its message and keeps the draft, which accepts once the task ends", async () => {
-  const running =
-    "github:o/r#4's task t-9 is running, and its run has the issue's text already, so the issue is left as it is. " +
-    "The draft is kept: Fix with AI offers it again once the task ends, and it can be accepted once the task ends";
+  // The planner's code says the task is running (planner/fix_issue.py IssueInRun), whatever its words are.
+  const running = "Task t-9 read this issue and is still going. The draft is kept: accept it once the task ends";
   const asked = stub({
     [DRAFT_URL]: [{ status: 200, body: DRAFTS }],
-    [ACCEPT_URL]: [{ status: 409, body: { detail: running } }, { status: 200, body: ACCEPTED }],
+    [ACCEPT_URL]: [{ status: 409, body: { detail: running, kind: "yours", error: "IssueInRun" } }, { status: 200, body: ACCEPTED }],
   });
   board();
 
@@ -197,8 +196,8 @@ test("a 409 for a running task shows its message and keeps the draft, which acce
 });
 
 test("a running task's card says so, and a draft refused while it runs shows the planner's message", async () => {
-  const later = "github:o/r#4's task t-9 is running, and its run has the issue's text already, so the issue is left as it is. Fix with AI once the task ends";
-  const asked = stub({ [DRAFT_URL]: [{ status: 409, body: { detail: later } }] });
+  const later = "Task t-9 read this issue and is still going. Fix with AI once the task ends";
+  const asked = stub({ [DRAFT_URL]: [{ status: 409, body: { detail: later, kind: "yours", error: "IssueInRun" } }] });
   board(() => {}, { ...MARKED, task_id: "t-9", task_status: "running", column: "running", fix_note: RUNNING_NOTE });
 
   const card = screen.getByTestId("column-running");
@@ -272,6 +271,24 @@ test("a refused draft says why on the card and that nothing changed", async () =
   fireEvent.click(screen.getByRole("button", { name: "Fix with AI" }));
   const failed = await within(screen.getByTestId("column-queued")).findByTestId("action-failed");
   expect(failed.textContent).toContain(`The goal is not open. ${NOTHING_CHANGED}`);
+});
+
+test("a 409 in the running task's words with another code is an error, for a draft and for an accept", async () => {
+  // Only the code says the task is running: words are for people, and the planner may change them.
+  const words = { detail: "github:o/r#4's task t-9 is running, and its run has the issue's text already", kind: "yours", error: "NotNow" };
+  const asked = stub({ [DRAFT_URL]: [{ status: 409, body: words }, { status: 200, body: DRAFTS }], [ACCEPT_URL]: [{ status: 409, body: words }] });
+  board();
+
+  fireEvent.click(screen.getByRole("button", { name: "Fix with AI" }));
+  const card = screen.getByTestId("column-queued");
+  expect((await within(card).findByTestId("action-failed")).textContent).toContain(NOTHING_CHANGED);
+  expect(within(card).queryByTestId("fix-later")).toBeNull();
+
+  const draft = await openDraft();
+  fireEvent.click(within(draft).getByRole("button", { name: "Accept" }));
+  expect((await within(draft).findByTestId("action-failed")).textContent).toContain(NOTHING_CHANGED);
+  expect(within(draft).queryByTestId("fix-waiting")).toBeNull();
+  expect(accepts(asked)).toHaveLength(1);
 });
 
 test("a refused Draft again says why beside it, and the draft shown stays", async () => {
