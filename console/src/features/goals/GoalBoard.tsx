@@ -35,14 +35,18 @@ export const COLUMNS = [
 ] as const;
 export type Column = (typeof COLUMNS)[number]["key"];
 
-// What the goal's needs (GET /v1/needs, through needsYou.ts) ask about an issue: by its ref, or its task's id.
+// What the goal's needs (GET /v1/needs, through needsYou.ts) ask about an issue: by its ref, or its task's id, or
+// the one need for the GitHub permission that names it among the issues it holds (planner/board.py need_of).
 // The Board decides nothing about who is needed; it draws what the list says.
 export type NeedOf = (issue: IssueProgress) => ServerNeed | undefined;
 export const NO_NEEDS: NeedOf = () => undefined;
 export function needOf(needs: readonly ServerNeed[]): NeedOf {
   // A split issue offers its part's need (need_ref, from the planner): it has no work of its own to ask about.
   return (issue) =>
-    needs.find((n) => n.ref === (issue.need_ref ?? issue.ref) || (!issue.need_ref && !!issue.task_id && n.task_id === issue.task_id));
+    needs.find((n) =>
+      n.ref === (issue.need_ref ?? issue.ref)
+      || (!issue.need_ref && !!issue.task_id && n.task_id === issue.task_id)
+      || (n.action === "grant_github" && (n.issues ?? []).includes(issue.need_ref ?? issue.ref)));
 }
 
 // The outside system an issue waits on, when the planner or its task's standing names one (components/Outside.tsx).

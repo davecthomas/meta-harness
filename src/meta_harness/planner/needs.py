@@ -64,8 +64,21 @@ def missing_scopes(goal: dict) -> list[str]:
     return github_user.missing_scopes(row["scopes"] or "")
 
 
+def for_reader(goal: dict, found: list[dict]) -> list[dict]:
+    """The goal's needs that the person reading them can answer. A need for a GitHub permission is theirs only
+    when the goal acts as their connection (`acts_as`). Its button connects the GitHub account of whoever presses
+    it. For anyone else that changes nothing, and the need stays (First principles 6). Work that names nobody,
+    such as the planner's watch, reads every need."""
+    reader = owners.asking()
+    if reader is None or str(goal.get("acts_as") or "").strip().lower() == reader.strip().lower():
+        return found
+    return [need for need in found if need["action"] != "grant_github"]
+
+
 def of_goal(goal: dict, tasks: list[dict], most: int = ALL) -> list[dict]:
-    """What the goal needs from the operator now, from its records and these tasks of its (actions.for_goal)."""
+    """What the goal needs now from the person reading it, from its records and these tasks of its
+    (actions.for_goal). Every page that shows a goal's needs reads them here: its list, its Board and the
+    Overview."""
     from meta_harness.planner import suggestions
 
     with db.session(autocommit=True) as conn:
@@ -80,10 +93,13 @@ def of_goal(goal: dict, tasks: list[dict], most: int = ALL) -> list[dict]:
         goal = budget.view(dict(goal), goal.get("budget_policy") or "block")
     from meta_harness.planner import base_fix
 
-    found = without_steps_muxxy_takes(
+    found = for_reader(
         goal,
-        actions.for_goal(
-            goal, links, tasks, plan, suggestion, most, base_fix.needs_asking(goal), missing_scopes(goal), awaited
+        without_steps_muxxy_takes(
+            goal,
+            actions.for_goal(
+                goal, links, tasks, plan, suggestion, most, base_fix.needs_asking(goal), missing_scopes(goal), awaited
+            ),
         ),
     )
     # Muxxy splits a held issue itself while it has tries left (auto_split.py).
@@ -329,7 +345,7 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
 
 def one_each(found: list[dict]) -> list[dict]:
     """The needs with each missing GitHub permission once, however many goals act as that connection: its first
-    need stays, naming the issues of every goal held for it."""
+    need stays, naming and counting the issues of every goal held for it."""
     first: dict[str, dict] = {}
     out = []
     for need in found:
@@ -339,7 +355,9 @@ def one_each(found: list[dict]) -> list[dict]:
             first[need["signature"]] = need = {**need, "issues": list(need.get("issues") or [])}
             out.append(need)
         else:
-            first[need["signature"]]["issues"] += need.get("issues") or []
+            merged = first[need["signature"]]
+            merged["issues"] += need.get("issues") or []
+            merged["what"] = actions.scope_said(merged["scope"], len(merged["issues"]))
     return out
 
 

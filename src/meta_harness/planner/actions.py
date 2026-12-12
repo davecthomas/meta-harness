@@ -953,19 +953,22 @@ def for_scopes(missing: list[str], held: list[str], goal: dict) -> list[dict]:
     of the goal's issues held for the permission. Its button opens GitHub's approval page. `signature` names
     the connection and the scope, so the same need of a person's several goals is one (needs.gather_both)."""
     who = goal.get("acts_as") or ""
-    return [
-        {
-            "what": scope_said(scope),
-            "ref": "",
-            "action": "grant_github",
-            "task_id": "",
-            "pr_url": "",
-            "scope": scope,
-            "issues": list(held) if scope == github_user.WORKFLOW_SCOPE else [],
-            "signature": f"github_scope:{who}:{scope}",
-        }
-        for scope in missing
-    ]
+    found = []
+    for scope in missing:
+        issues = list(held) if scope == github_user.WORKFLOW_SCOPE else []
+        found.append(
+            {
+                "what": scope_said(scope, len(issues)),
+                "ref": "",
+                "action": "grant_github",
+                "task_id": "",
+                "pr_url": "",
+                "scope": scope,
+                "issues": issues,
+                "signature": f"github_scope:{who}:{scope}",
+            }
+        )
+    return found
 
 
 def for_new_goal(paths: dict[str, list[str]], missing: list[str], who: str) -> list[dict]:
@@ -981,7 +984,6 @@ def for_new_goal(paths: dict[str, list[str]], missing: list[str], who: str) -> l
     return [
         {
             **need,
-            "what": f"{need['what']}. {_count(len(held), 'issue')} here change{'s' if len(held) == 1 else ''} a workflow file",
             "asks": ASKS["grant_github"],
             "title": "GitHub permission",
             "since": "",
@@ -991,8 +993,14 @@ def for_new_goal(paths: dict[str, list[str]], missing: list[str], who: str) -> l
     ]
 
 
-def scope_said(scope: str) -> str:
-    return f"Muxxy needs one more GitHub permission: {github_user.SCOPE_SAYS.get(scope, scope)}"
+def scope_said(scope: str, held: int = 0) -> str:
+    """The sentence of the need for a GitHub permission, counting the issues held until it is given (held). A
+    saved goal, a goal not yet saved and a person's several goals merged into one need say it the same way."""
+    said = f"Muxxy needs one more GitHub permission: {github_user.SCOPE_SAYS.get(scope, scope)}"
+    if not held:
+        return said
+    one = held == 1
+    return f"{said}. {_count(held, 'issue')} change{'s' if one else ''} a workflow file and wait{'s' if one else ''} for it"
 
 
 def statuses_said(links: list[dict], goal: dict, plan: dict | None) -> str:
