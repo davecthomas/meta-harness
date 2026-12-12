@@ -1,7 +1,9 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
-import type { MhEvent, PullCheck, PullChecks } from "../../api";
+import { api, type MhEvent, type PullCheck, type PullChecks } from "../../api";
+import { retriesOf } from "../../components/ReadFailed";
+import { READS_AGAIN } from "../../data";
 import { describe as terminalLine } from "../../terminal";
 import { theme } from "../../theme";
 import { Checks, checksLine, useChecks } from "./Checks";
@@ -45,7 +47,7 @@ test("a check that fails on the default branch too is named apart from the chang
   const running = { ...CHECKS, inherited: ["lint"] };
   expect(checksLine(running, NOW)).toBe("2 of 4 passed, sandbox running 2m 10s and 1 more, usually about 4m in all. lint fails on the default branch too");
 
-  render(<MantineProvider theme={theme}><Checks checks={onBase} error={null} /></MantineProvider>);
+  render(<MantineProvider theme={theme}><Checks checks={onBase} error={null} retries={READS_AGAIN} /></MantineProvider>);
   expect(screen.getByTestId("check-e2e").textContent).toContain("Fails on the default branch too");
   expect(screen.getByTestId("check-e2e").textContent).not.toContain("Failed");
   expect(screen.getByText(/fails on the default branch too doesn't hold up the review\. Fixing it is separate work\./)).toBeTruthy();
@@ -54,7 +56,7 @@ test("a check that fails on the default branch too is named apart from the chang
 test("the Checks tab lists each check with its state, its time counted by the second, its usual time and its log", () => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
-  render(<MantineProvider theme={theme}><Checks checks={CHECKS} error={null} /></MantineProvider>);
+  render(<MantineProvider theme={theme}><Checks checks={CHECKS} error={null} retries={READS_AGAIN} /></MantineProvider>);
 
   expect(screen.getByTestId("checks-summary").textContent).toContain("2 of 4 passed, sandbox running 2m 10s");
   expect(screen.getByTestId("checks-summary").textContent).toContain("pull request #9's newest commit, d778a19");
@@ -71,9 +73,10 @@ test("the Checks tab lists each check with its state, its time counted by the se
 });
 
 test("checks that cannot be read say why, and a later failure keeps the last ones on show", () => {
-  const { rerender } = render(<MantineProvider theme={theme}><Checks checks={null} error="GitHub did not answer" /></MantineProvider>);
-  expect(screen.getByTestId("read-failed").textContent).toBe("Could not read this task's checks: GitHub did not answer. It tries again every few seconds.");
-  rerender(<MantineProvider theme={theme}><Checks checks={CHECKS} error="GitHub did not answer" /></MantineProvider>);
+  const again = retriesOf(api.pullChecks("t-1", true));
+  const { rerender } = render(<MantineProvider theme={theme}><Checks checks={null} error="GitHub did not answer" retries={again} /></MantineProvider>);
+  expect(screen.getByTestId("read-failed").textContent).toBe("Could not read this task's checks: GitHub did not answer. The page tries again in 5 seconds.");
+  rerender(<MantineProvider theme={theme}><Checks checks={CHECKS} error="GitHub did not answer" retries={again} /></MantineProvider>);
   expect(screen.getByText(/The last read failed, so this may be out of date/)).toBeTruthy();
   expect(screen.getByTestId("check-tests")).toBeTruthy();
 });
@@ -156,7 +159,7 @@ test("a merged task's run that a newer merge canceled shows the newer run, and s
       check("deploy", { status: "in_progress", conclusion: null, completed_at: null, seconds: null, replaced: { sha: "22d286d", conclusion: "failure" } }),
     ],
   };
-  render(<MantineProvider theme={theme}><Checks checks={replaced} error={null} /></MantineProvider>);
+  render(<MantineProvider theme={theme}><Checks checks={replaced} error={null} retries={READS_AGAIN} /></MantineProvider>);
   const notes = screen.getAllByTestId("check-replaced").map((n) => n.textContent);
   expect(notes).toEqual(["Canceled by a newer merge. The newer commit's run counts instead.", "Failed here. The newer commit's run counts instead."]);
   expect(screen.getByText(/The task closes when all of these checks pass/)).toBeTruthy();

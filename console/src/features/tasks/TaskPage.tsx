@@ -40,7 +40,7 @@ import { sayServed } from "../../said";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
 import { statusOf, useNeededTasks } from "./shownStatus";
 import { NoSuchRecord } from "../../components/NoSuchRecord";
-import { errorText, ReadFailed } from "../../components/ReadFailed";
+import { errorMore, errorText, ReadFailed } from "../../components/ReadFailed";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { Refreshing } from "../../components/Refreshing";
 import { fresh, useData } from "../../data";
@@ -111,7 +111,7 @@ export function TaskPage() {
   const [facts, setFacts] = useState<TileFacts>(EMPTY);
   const [from, setFrom] = useState<number | null>(null);
   // Why the run log's first page could not be read.
-  const [logError, setLogError] = useState<string | null>(null);
+  const [logError, setLogError] = useState<{ error: string; more: string } | null>(null);
   // The task's review rounds, for the Reviews tab, read once the task has a pull request.
   // The tab is in the URL (?tab=), so a link can name it and Back returns to the one before. A link to one run
   // (?run=) with no tab opens the Terminal on that run, which is what "Sent to fix run 3" means to show.
@@ -176,7 +176,7 @@ export function TaskPage() {
         newest.current = Math.max(page.events.at(-1)?.position ?? 0, page.latest_position);
         setFrom(newest.current);
       },
-      (err) => void (!stale && setLogError(errorText(err))),
+      (err) => void (!stale && setLogError({ error: errorText(err), more: errorMore(err) })),
     );
     return () => {
       stale = true;
@@ -239,7 +239,8 @@ export function TaskPage() {
   // The code host's checks, read while someone can see them: on the Checks tab, and while the task waits for
   // them, when the timeline's step and the line above the terminal say how they stand. Read again at each step.
   const newestStep = useMemo(() => steps(events).at(-1), [events]);
-  const { checks, error: checksError } = useChecks(taskId, !!task?.pr_url && (tab === "checks" || waitsForChecks(newestStep)), events.length);
+  const checksRead = useChecks(taskId, !!task?.pr_url && (tab === "checks" || waitsForChecks(newestStep)), events.length);
+  const checks = checksRead.checks;
 
   // Whether the task's facts are unfolded: closed unless this browser last left them open.
   const [detailsOpen, setDetailsOpen] = useState(() => {
@@ -262,9 +263,9 @@ export function TaskPage() {
 
   usePageTitle(task ? (task.task_type === "plan" ? ((task.external_ref ?? "").startsWith("plan-review") ? PLAN_REVIEW_TASK : PLANNER_TASK) : taskName(task)) : null, "Task");
   if (!task && taskRead.status === 404) return <NoSuchRecord kind="task" id={taskId} />;
-  if (!task) return taskRead.error ? <><PageHeader title="Task" /><ErrorAlert error={taskRead.error} /></> : <Center h={240}><Loader /></Center>;
+  if (!task) return taskRead.error ? <><PageHeader title="Task" /><ErrorAlert error={taskRead.error} more={taskRead.more} /></> : <Center h={240}><Loader /></Center>;
   // A read that failed keeps the task shown, and says why.
-  const error = taskRead.error ?? logError;
+  const failed = taskRead.error ? { error: taskRead.error, more: taskRead.more } : logError;
   const status = facts.status ?? task.status;
   // As every list shows it (shownStatus.ts). The page's event stream can be a moment ahead of the task it last
   // read: until the read catches up, it shows the new status as it is.
@@ -339,7 +340,7 @@ export function TaskPage() {
               <Refreshing on={taskRead.refreshing} />
             </Group>
           </Stack>
-      <ErrorAlert error={error} />
+      <ErrorAlert error={failed?.error ?? null} more={failed?.more} />
       <ReviewBanner task={{ ...task, status }} events={events} />
       <OperatorReview task={{ ...task, status }} rounds={rounds ?? []} />
       <BudgetHold task={{ ...task, status }} />
@@ -422,7 +423,7 @@ export function TaskPage() {
       </div>
       {tab === "reviews" && task.pr_url ? (
         reviewsFailed && !rounds ? (
-          <ReadFailed what="this task's reviews" error={reviewsFailed} />
+          <ReadFailed what="this task's reviews" error={reviewsFailed} more={reviews.more} />
         ) : rounds ? (
           <Reviews
             task={{ ...task, status }}
@@ -430,7 +431,7 @@ export function TaskPage() {
           />
         ) : <Center h={120}><Loader /></Center>
       ) : tab === "checks" && task.pr_url ? (
-        <Checks checks={checks} error={checksError} system={system} />
+        <Checks {...checksRead} system={system} />
       ) : tab === "spend" ? (
         <SpendReport taskId={task.id} />
       ) : tab === "attempts" ? (

@@ -81,7 +81,7 @@ test("a list that could not be read says why and what to do", async () => {
   vi.stubGlobal("fetch", () => respond({ detail: "the planner did not answer" }, 503));
   show(<GoalHistory />);
 
-  expect(await screen.findByText(/Could not read the goals: .*reload to try now/)).toBeTruthy();
+  expect(await screen.findByText("Could not read the goals: the planner did not answer. The page tries again in 30 seconds.")).toBeTruthy();
 });
 
 test("the admin pages are one entry that opens a menu on a click, highlighted while one of them shows", async () => {

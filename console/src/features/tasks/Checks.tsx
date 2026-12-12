@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Anchor, Badge, Group, Stack, Table, Text } from "@mantine/core";
 import { api, type PullCheck, type PullChecks } from "../../api";
-import { ReadFailed } from "../../components/ReadFailed";
+import { ReadFailed, retriesOf } from "../../components/ReadFailed";
 import { readNow, useData } from "../../data";
 import { useNow } from "../../clock";
 import { DataTable, Empty } from "../../components/ui";
@@ -46,13 +46,23 @@ function counted(checks: PullChecks, now: number): string {
   return parts.join(", ");
 }
 
+// The checks as useChecks reads them: what was last read, why the last read failed with what its error said of
+// itself (more), and when the page reads them again after a failure, from the read's own pace (retries).
+export interface ChecksRead {
+  checks: PullChecks | null;
+  error: string | null;
+  more?: string;
+  retries: string;
+}
+
 // The checks on the commit a task waits on, read again every few seconds while any is going. active false:
 // nothing is read (the task has no pull request, or nobody is looking). again: read once more when it changes,
 // such as when the task records a step.
-export function useChecks(taskId: string, active: boolean, again?: unknown): { checks: PullChecks | null; error: string | null } {
+export function useChecks(taskId: string, active: boolean, again?: unknown): ChecksRead {
   // Read often while a check runs, and seldom once all have ended: the read's description holds both paces.
   const [going, setGoing] = useState(true);
-  const { data: checks, error } = useData(active ? api.pullChecks(taskId, going) : null);
+  const described = api.pullChecks(taskId, going);
+  const { data: checks, error, more } = useData(active ? described : null);
   const runs = !checks || checks.state === "pending" || checks.state === "none";
   useEffect(() => setGoing(runs), [runs]);
   // Read again when `again` changes. The first read is the store's own, when the part shows.
@@ -62,7 +72,7 @@ export function useChecks(taskId: string, active: boolean, again?: unknown): { c
     was.current = again;
     if (active) void readNow(api.pullChecks(taskId));
   }, [active, taskId, again]);
-  return { checks, error };
+  return { checks, error, more, retries: retriesOf(described) };
 }
 
 // held: an outside system holds the task. A check that did not pass then is shown plainly, with no alarm: it
@@ -76,12 +86,12 @@ function StateBadge({ check, held, onBase }: { check: PullCheck; held: boolean; 
   return <Badge variant="light" color={passed ? "teal" : "red"} tt="none">{check.conclusion === "skipped" ? "Skipped" : passed ? "Passed" : `Failed${check.conclusion && check.conclusion !== "failure" ? ` (${check.conclusion})` : ""}`}</Badge>;
 }
 
-// A task's Checks tab: each of the code host's checks on the commit the task waits on, as it runs.
-// system: the outside system that holds the task, when one does.
-export function Checks({ checks, error, system = null }: { checks: PullChecks | null; error: string | null; system?: string | null }) {
+// A task's Checks tab: each of the code host's checks on the commit the task waits on, as it runs, from what
+// useChecks read. system: the outside system that holds the task, when one does.
+export function Checks({ checks, error, more, retries, system = null }: ChecksRead & { system?: string | null }) {
   const going = !!checks && checks.checks.some((c) => !ended(c));
   const now = useNow(going);
-  if (!checks) return error ? <ReadFailed what="this task's checks" error={error} retries="It tries again every few seconds." /> : <Empty>Reading the checks…</Empty>;
+  if (!checks) return error ? <ReadFailed what="this task's checks" error={error} more={more} retries={retries} /> : <Empty>Reading the checks…</Empty>;
   const where = checks.of === "merge" ? "the merge commit" : `pull request #${checks.number}'s newest commit`;
   const onBase = new Set(checks.inherited ?? []);
   return (

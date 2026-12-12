@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Page } from "../api";
 import type { Read } from "../client";
-import { READ_AGAIN_MS, readNow, useData } from "../data";
+import { READS_AGAIN, readNow, useData } from "../data";
+import { openText } from "./ReadFailed";
 import { StatusIcon } from "./StatusIcon";
 import { Link, NavLink as RouterLink, useLocation } from "react-router-dom";
 import { ActionIcon, Anchor, Box, Collapse, Group, NavLink, Text } from "@mantine/core";
@@ -165,5 +166,5 @@ export function useRows<T>(described: Read<Page<T>>): { rows: T[] | null; total:
 
 // What to tell the operator when a history list could not be read.
 export function readFailed(what: string, error: string): string {
-  return `Could not read ${what}: ${error}. It tries again in ${READ_AGAIN_MS / 1000} seconds; reload to try now.`;
+  return `Could not read ${what}: ${openText(error)}. ${READS_AGAIN}`;
 }
