@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { api, type Task } from "../../api";
 import { useData } from "../../data";
@@ -7,6 +8,8 @@ import { theme } from "../../theme";
 import { fakeTime, pass } from "../../testClock";
 import { MANAGER_CLAIM_MS } from "./api";
 import { describe, TaskActions } from "./TaskActions";
+import { TaskManagerPanel } from "./TaskManagerPanel";
+import PANEL from "../../../../tests/panel_cases.json";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -77,25 +80,38 @@ test("while the Task Manager retries, its line shows", () => {
   expect(screen.getByText(SAYS)).toBeTruthy();
 });
 
-test("after a retry that never happens, the reason shows", () => {
+test("after a retry that never happens, the line goes: the Task Manager's panel says why, beside Retry", () => {
   failed({ coming: false, says: "", until: null, reason: NOT });
-  expect(screen.getByText(NOT)).toBeTruthy();
+  expect(screen.queryByText(NOT)).toBeNull();
   expect(screen.queryByText(SAYS)).toBeNull();
 });
 
-// The task's page as far as its retry line goes: it shows the task as the store holds it.
+// The task's page as far as its retry goes: its line, and the Task Manager's panel with Retry. It shows the task as
+// the store holds it.
 function Page({ first }: { first: Task }) {
   const task = useData(api.task(first.id)).data ?? first;
-  return <TaskActions task={task} merged={false} />;
+  return (
+    <MemoryRouter>
+      <TaskActions task={task} merged={false} />
+      <TaskManagerPanel task={task} status={task.status} />
+    </MemoryRouter>
+  );
 }
+
+// The served sentence for a claim that ran out: the same words at every level (moves.served, said.fixed).
+const fixed = (text: string) => ({ text, raw: "", raw_by: "muxxy", kind: null, wordings: { "casual.low": text }, until: null, refs: [] });
 
 test("while the Task Manager retries, the store reads the task on a pace, and the reason comes once its 2 minutes end", async () => {
   // On a fake clock: a real one made this pass or fail by how busy the machine was (main, 2026-12-02).
   fakeTime("2026-12-11T10:00:00Z");
   const until = "2026-12-11T10:01:00Z";
-  const coming = { ...FAILED, retry: { coming: true, says: SAYS, until, reason: "" } } as unknown as Task;
-  // Once the 2 minutes end with no retry, the Task API serves the reason and Retry together (moves.claim_passed).
-  const late = { ...FAILED, standing: { owner: "supervisor", situation: "retry_due", moves: ["retry"], recommended: "retry" }, retry: { coming: false, says: "", until: null, reason: NOT } } as unknown as Task;
+  const record = { situation: "retry_due", since: "2026-12-11T09:55:00Z", checked_at: "2026-12-11T09:59:00Z", attempts: 0 };
+  const mine = { ...record, owner: "supervisor", reason: "it failed outside", moves: [], recommended: null, panel: { opening: PANEL.opens.supervisor, said: fixed("Muxxy retries it now.") } };
+  const coming = { ...FAILED, standing: mine, retry: { coming: true, says: SAYS, until, reason: "" } } as unknown as Task;
+  // Once the 2 minutes end with no retry, the Task API serves the task as the person's, with Retry and the reason
+  // as the panel's sentence (moves.has_it), and the reason once.
+  const yours = { ...record, owner: "operator", reason: NOT, claim_passed: "retry", moves: ["retry"], recommended: "retry", panel: { opening: PANEL.opens.operator, said: fixed(NOT) } };
+  const late = { ...FAILED, standing: yours, retry: { coming: false, says: "", until: null, reason: NOT } } as unknown as Task;
   const urls: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
     urls.push(url);
@@ -110,9 +126,14 @@ test("while the Task Manager retries, the store reads the task on a pace, and th
   expect(screen.getByText(SAYS)).toBeTruthy();
   await pass(59_000);
   expect(screen.getByText(SAYS)).toBeTruthy();
+  expect(screen.getByTestId("task-manager-panel").textContent).toContain(PANEL.opens.supervisor);
   await pass(MANAGER_CLAIM_MS);
   expect(screen.queryByText(SAYS)).toBeNull();
-  expect(screen.getByText(NOT)).toBeTruthy();
+  const panel = screen.getByTestId("task-manager-panel");
+  expect(panel.textContent).toContain(PANEL.opens.operator);
+  expect(panel.textContent).toContain(NOT);
+  expect(document.body.textContent?.split(NOT).length).toBe(2);
+  expect(within(panel).getByRole("button", { name: /Retry/ })).toBeTruthy();
   // Nothing is coming now, so the pace ends.
   const read = urls.length;
   await pass(5 * MANAGER_CLAIM_MS);

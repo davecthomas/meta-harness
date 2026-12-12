@@ -25,6 +25,7 @@ from decimal import Decimal
 from typing import Literal
 from datetime import date, datetime, timedelta, timezone
 
+import psycopg
 from fastapi import Depends, FastAPI, Query, Response
 from pydantic import BaseModel, Field
 
@@ -242,6 +243,29 @@ def retry_coming(task: dict, standing: dict | None, now: datetime | None = None)
         lambda: _retry_coming(task, now or datetime.now(timezone.utc)),
         off,
     )
+
+
+def with_claims(task: dict, record: dict | None) -> dict:
+    """The task with what the Task Manager says it is about to do for it: raise its limit (`budget_request`) or
+    retry it (`retry`). Once such a step is 2 minutes late, the task's standing reads these and gives the step to a
+    person (moves.claim_passed). record: the Task Manager's record of the task, as stored."""
+    task["budget_request"] = requested(task)
+    task["retry"] = retry_coming(task, record)
+    return task
+
+
+def claims_passed(conn: psycopg.Connection) -> list[str]:
+    """The tasks a person has though the Task Manager's record names another owner: a raise or a retry it claimed
+    ran out untaken (moves.has_it). The lists by who has a task filter on the record, so they read these too, and a
+    list says who has a task as the task's own page does."""
+    found = store.claimable(conn)
+    records = standing.for_tasks(conn, [task["id"] for task in found])
+    return [
+        task["id"]
+        for task in found
+        if (record := records.get(task["id"])) is not None
+        and moves.has_it(record, with_claims(task, record)) != record.get("owner")
+    ]
 
 
 def _retry_coming(task: dict, now: datetime) -> dict:
@@ -515,8 +539,7 @@ def create_app(
                 _at_level(task, level[task["id"]])
                 # What the Task Manager says it is about to do comes first. Once such a step is 2 minutes late, the
                 # moves read these same answers and give the step back to the person (moves.claim_passed).
-                task["budget_request"] = requested(task)
-                task["retry"] = retry_coming(task, standings.get(task["id"]))
+                with_claims(task, standings.get(task["id"]))
                 task["standing"] = moves.served(standings.get(task["id"]), task, level[task["id"]])
                 # Its run ended at its pull request, so Clear takes it off the lists (the route's own rule).
                 task["clearable"] = task["status"] in CLEARABLE
@@ -558,6 +581,8 @@ def create_app(
                 shown.mark(conn, [found])
                 return found
             statuses = status.split(",") if status else None
+            # Who has a task is who its page says (moves.has_it), not only who its record names.
+            claimed = claims_passed(conn) if has_it else None
             tasks, total = store.list_tasks(
                 conn,
                 owner,
@@ -571,6 +596,7 @@ def create_app(
                 smoke,
                 has_it,
                 stages=stage.split(",") if stage else None,
+                claimed=claimed,
             )
         return {"tasks": rows(tasks), "total": total, "offset": offset, "limit": limit}
 
