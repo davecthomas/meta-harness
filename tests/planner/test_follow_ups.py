@@ -7,9 +7,9 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from meta_harness import code_hosts, issue_text, outbound
+from meta_harness import code_hosts, fallback, issue_text, outbound
 from meta_harness.planner import follow_ups, themes
-from meta_harness.trackers.base import Issue, TrackerError
+from meta_harness.trackers.base import MOVED, UNSET, Issue, Ready, TrackerError
 
 PR = "https://github.com/o/r/pull/9"
 # The pull request a task's new work opened after the first one merged, or after it was closed.
@@ -181,8 +181,8 @@ def test_the_issue_ends_with_a_check_for_each_finding_and_its_paths_so_a_goal_ca
 class Tracker:
     scheme = "github"
 
-    def __init__(self, refuses: bool = False, stuck: bool = False) -> None:
-        self.created, self.refuses, self.stuck = [], refuses, stuck
+    def __init__(self, refuses: bool = False, stuck: bool = False, unset: bool = False) -> None:
+        self.created, self.refuses, self.stuck, self.unset = [], refuses, stuck, unset
         self.ready: list[str] = []
         self.comments: list[tuple[str, str]] = []
         self.issues: dict[str, Issue] = {}
@@ -202,8 +202,10 @@ class Tracker:
     async def make_ready(self, ref):
         if self.stuck:
             raise TrackerError("the workflow has no move to Ready for Development", retryable=False, status=400)
+        if self.unset:
+            return Ready(UNSET, "trackers.jira.projects.VL.pickup_status", "The Jira project VL has no pick-up status")
         self.ready.append(ref)
-        return True
+        return Ready(MOVED, "trackers.jira.projects.VL.pickup_status")
 
     async def comment(self, ref, body):
         self.comments.append((ref, str(body)))
@@ -299,6 +301,22 @@ def test_an_issue_that_cannot_be_moved_is_kept_and_logged_as_setup(world, caplog
     assert filed == ["github:o/r#50"] and world == [("github:o/r#1", "github:o/r#50")]
     (record,) = [r for r in caplog.records if "pick-up status" in r.getMessage()]
     assert record.problem == "setup" and record.fix_at == "config:trackers"
+
+
+def test_an_issue_filed_where_the_project_has_no_pickup_status_is_kept_and_logged_as_setup_once(
+    world, monkeypatch, caplog
+):
+    monkeypatch.setattr(fallback, "DEFAULTED", {})
+    tracker = Tracker(unset=True)
+
+    with caplog.at_level("WARNING"):
+        filed = asyncio.run(follow_ups.file({"id": "g-1"}, tracker, Events(_events([2])), []))
+
+    assert filed == ["github:o/r#50"] and tracker.ready == []
+    (record,) = [r for r in caplog.records if "pick-up status" in r.getMessage()]
+    assert "The Jira project VL has no pick-up status" in record.getMessage()
+    assert record.problem == "setup" and record.fix_at == "config:trackers"
+    assert list(fallback.DEFAULTED) == ["trackers.jira.projects.VL.pickup_status"]
 
 
 def test_a_pull_request_spanning_themes_files_one_issue_for_each_with_its_own_findings(world, monkeypatch):

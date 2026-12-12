@@ -75,3 +75,19 @@ def test_a_setting_that_turns_system_health_off_says_so_plainly():
     empty = {**report["defaulted"][0], "default": "3.0", "fix": "Set it"}
     [plain] = actions.for_settings([{"service": "planner", "defaulted": [empty]}])
     assert plain["what"].startswith("system_health.assignee is empty, which the planner cannot use")
+
+
+def test_an_empty_setting_with_nothing_to_stand_in_says_what_it_leaves_undone_and_where_to_set_it(monkeypatch):
+    """A Jira project with no pick-up status: no value to quote and no default to name, only what to set."""
+    said = "The Jira project VL has no pick-up status. Choose one under Configuration, Issue trackers, Jira"
+    sent: list[int] = []
+    monkeypatch.setattr(fallback, "_resend", lambda: sent.append(1))
+
+    assert fallback.unset("trackers.jira.projects.VL.pickup_status", said) is True
+    assert fallback.unset("trackers.jira.projects.VL.pickup_status", said) is False, "told once"
+    assert sent == [1]
+
+    [need] = actions.for_settings([fallback.checked("planner")])
+
+    assert need["what"] == f"{said}." and need["title"] == "trackers.jira.projects.VL.pickup_status"
+    assert need["action"] == "fix_setting"

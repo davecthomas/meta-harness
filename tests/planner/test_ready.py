@@ -8,6 +8,7 @@ import pytest
 
 from meta_harness.planner import ready
 from meta_harness.trackers import TrackerError
+from meta_harness.trackers.base import MOVED, Ready
 from meta_harness.planner.sweep import issues_done
 
 from .test_planner import OPERATOR, Events, migrated, registry  # noqa: F401
@@ -177,11 +178,11 @@ def _asks_for(tracker, moves: list[str], refuses: bool = False) -> None:
     async def ready_status() -> str:
         return READY
 
-    async def make_ready(ref: str) -> bool:
+    async def make_ready(ref: str) -> Ready:
         if refuses:
             raise TrackerError("its workflow has no move to Ready. Move the issue in Jira", retryable=False)
         moves.append(ref)
-        return True
+        return Ready(MOVED, "trackers.jira.projects.VL.pickup_status")
 
     tracker.ready_status, tracker.make_ready = ready_status, make_ready
 

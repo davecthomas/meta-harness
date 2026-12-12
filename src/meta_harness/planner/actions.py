@@ -16,7 +16,7 @@ import threading
 from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 
-from meta_harness import github_user, outside
+from meta_harness import fallback, github_user, outside
 from meta_harness import said as plain_words
 from meta_harness.health import destination
 from meta_harness.planner import aside, goal_moves, intake, person_steps, plan_pass, plans, ready, splits, watch, yolo
@@ -1106,6 +1106,9 @@ def for_settings(reports: list[dict]) -> list[dict]:
             if item.get("default") == OFF_DEFAULT:
                 # A setting that turns a feature off says that, then its fix: its value and a default read as noise.
                 what = f"System health is off: {fix}."
+            elif item.get("default") == fallback.NOT_SET:
+                # An empty setting with nothing to stand in for it says what that leaves undone and where to set it.
+                what = f"{fix}."
             else:
                 shown = "empty" if value in ("", '""', "null") else f"set to {value!r}"
                 what = (

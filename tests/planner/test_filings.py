@@ -6,10 +6,11 @@ from dataclasses import replace
 
 import pytest
 
-from meta_harness import outbound
+from meta_harness import fallback, outbound
 from meta_harness.planner import filings
 from meta_harness.run_service import provenance
 from meta_harness.trackers import TrackerError
+from meta_harness.trackers.base import MOVED, NO_STATUS, THERE, UNSET, Ready
 
 from .test_planner import migrated  # noqa: F401
 from .test_planning import WritingTracker
@@ -139,3 +140,76 @@ def test_a_key_held_by_an_open_issue_is_found_and_one_whose_issue_closed_is_not(
     tracker.issues[first.ref].state = "closed"
     assert asyncio.run(filings.holding(tracker, [one, two])) == {two: other.ref}, "held where it was put last"
     assert asyncio.run(filings.holding(tracker, [])) == {}
+
+
+class Settling:
+    """A tracker that answers make_ready with what it is given for each project, and records assignments."""
+
+    def __init__(self, answers: dict[str, Ready]):
+        self.answers = answers
+        self.assigned: list[tuple[str, str]] = []
+
+    async def make_ready(self, ref: str) -> Ready:
+        return self.answers[ref.split(":")[1].split("-")[0]]
+
+    async def assign(self, ref: str, person: str) -> bool:
+        self.assigned.append((ref, person))
+        return True
+
+
+UNSET_VL = Ready(UNSET, "trackers.jira.projects.VL.pickup_status", "The Jira project VL has no pick-up status")
+
+
+@pytest.fixture
+def listed(monkeypatch):
+    """What needs the operator lists from this planner, fresh for each test, and each time it was sent again."""
+    sent: list[int] = []
+    monkeypatch.setattr(fallback, "DEFAULTED", {})
+    monkeypatch.setattr(fallback, "_resend", lambda: sent.append(len(fallback.DEFAULTED)))
+    return sent
+
+
+def test_a_project_with_no_pickup_status_is_listed_once_and_told_to_the_first_filer_only(listed):
+    """About 225 issues Muxxy filed on its own sat in Draft with nothing said (2026-12-11): their project named no
+    pick-up status, and settle took that as done."""
+    tracker = Settling({"VL": UNSET_VL})
+
+    first = asyncio.run(filings.settle(tracker, "jira:VL-1", "acct-1"))
+    second = asyncio.run(filings.settle(tracker, "jira:VL-2"))
+
+    assert first.unset == UNSET_VL.said and first.moved is None, "the first filer logs it"
+    assert second.unset == "", "one problem for the project, not one for each issue"
+    assert fallback.DEFAULTED == {
+        UNSET_VL.setting: {"setting": UNSET_VL.setting, "value": "", "default": fallback.NOT_SET, "fix": UNSET_VL.said}
+    }
+    assert listed == [1], "what needs the operator is told once"
+    assert tracker.assigned == [("jira:VL-1", "acct-1")], "the issue is still assigned"
+
+
+def test_each_project_with_no_pickup_status_is_its_own_problem(listed):
+    other = Ready(UNSET, "trackers.jira.projects.OPS.pickup_status", "The Jira project OPS has no pick-up status")
+    tracker = Settling({"VL": UNSET_VL, "OPS": other})
+
+    said = [asyncio.run(filings.settle(tracker, ref)).unset for ref in ("jira:VL-1", "jira:OPS-1", "jira:OPS-2")]
+
+    assert said == [UNSET_VL.said, other.said, ""]
+    assert set(fallback.DEFAULTED) == {UNSET_VL.setting, other.setting}
+
+
+@pytest.mark.parametrize("outcome", [MOVED, THERE])
+def test_a_project_that_moves_an_issue_again_leaves_what_needs_the_operator(listed, outcome):
+    tracker = Settling({"VL": UNSET_VL})
+    asyncio.run(filings.settle(tracker, "jira:VL-1"))
+
+    tracker.answers["VL"] = Ready(outcome, UNSET_VL.setting)
+    settled = asyncio.run(filings.settle(tracker, "jira:VL-2"))
+
+    assert settled == filings.Settled() and fallback.DEFAULTED == {} and listed == [1, 0]
+    tracker.answers["VL"] = UNSET_VL
+    assert asyncio.run(filings.settle(tracker, "jira:VL-3")).unset == UNSET_VL.said, "and comes back if it empties"
+
+
+def test_a_tracker_with_no_statuses_is_no_problem(listed):
+    settled = asyncio.run(filings.settle(Settling({"o/r#1": Ready(NO_STATUS)}), "github:o/r#1"))
+
+    assert settled == filings.Settled() and fallback.DEFAULTED == {} and listed == []

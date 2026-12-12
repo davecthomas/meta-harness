@@ -9,6 +9,7 @@ import pytest
 from meta_harness import problems
 from meta_harness.issue_text import acceptance_checks
 from meta_harness.trackers import DONE, IN_PROGRESS, IN_REVIEW, TODO, Source, TrackerError, TrackerSettingError
+from meta_harness.trackers.base import MOVED, THERE, UNSET
 from meta_harness.trackers.jira import JiraTracker, Site, check_goal, markdown, repo_for, wiki
 
 pytestmark = pytest.mark.usefixtures("unchecked_text")
@@ -860,19 +861,32 @@ async def test_an_open_issue_outside_its_projects_pickup_status_says_which_statu
 
 
 @pytest.mark.parametrize(
-    ("state", "pickup", "moves"),
+    ("state", "pickup", "moves", "outcome"),
     [
-        (("Draft", "new"), "Ready for Development", ["51"]),
-        (("Ready for Development", "indeterminate"), "Ready for Development", []),
-        (("Draft", "new"), "", []),
+        (("Draft", "new"), "Ready for Development", ["51"], MOVED),
+        (("Ready for Development", "indeterminate"), "Ready for Development", [], THERE),
+        (("Draft", "new"), "", [], UNSET),
     ],
 )
-async def test_an_issue_is_made_ready_once_and_only_where_its_project_asks_for_a_status(state, pickup, moves):
+async def test_an_issue_is_made_ready_once_and_only_where_its_project_asks_for_a_status(state, pickup, moves, outcome):
     jira = workflow(state, {"transitions": [*MOVES["transitions"], READY]})
 
-    changed = await ready_tracker(jira, pickup).make_ready("jira:VL-7")
+    ready = await ready_tracker(jira, pickup).make_ready("jira:VL-7")
 
-    assert moved(jira) == moves and changed is bool(moves)
+    assert moved(jira) == moves and ready.outcome == outcome
+    assert ready.setting == "trackers.jira.projects.VL.pickup_status", "the same name each time, for the needs list"
+
+
+async def test_a_project_with_no_pickup_status_is_told_apart_and_says_where_to_set_one():
+    """An issue filed into such a project stayed in Draft with nothing said (2026-12-11): make_ready answered
+    False, as it did for an issue already in its status."""
+    jira = workflow(("Draft", "new"))
+
+    ready = await ready_tracker(jira, "").make_ready("jira:VL-7")
+
+    assert ready.outcome == UNSET and jira.asked == [], "nothing is read: there is no status to move to"
+    assert "The Jira project VL has no pick-up status" in ready.said
+    assert "Configuration, Issue trackers, Jira, in the project VL" in ready.said
 
 
 async def test_an_issue_that_cannot_be_made_ready_says_where_it_can_go_and_what_to_do():
@@ -947,6 +961,68 @@ def test_a_stored_site_that_is_not_allowed_raises_before_any_request(monkeypatch
     with pytest.raises(TrackerError, match="sends the Jira sign-in only to"):
         adapter._site()
     assert calls == []
+
+
+def _stored(monkeypatch, site: str) -> None:
+    """The trackers configuration holds this Jira site."""
+    from meta_harness.trackers import registry
+
+    monkeypatch.setattr(registry, "settings", lambda scheme: {"site": site} if scheme == "jira" else None)
+
+
+@pytest.mark.parametrize("entry", ["https://jira.corp.example", "*.corp.example", "jira.corp.example:8443", "a b"])
+def test_an_allowed_hosts_entry_that_is_not_a_host_name_stops_the_planner_naming_the_setting(monkeypatch, entry):
+    from meta_harness.trackers.jira import check_allowed_hosts
+
+    monkeypatch.setenv("MH_JIRA_ALLOWED_HOSTS", f"jira.ok.example, {entry}")
+    _stored(monkeypatch, SITE)
+
+    with pytest.raises(RuntimeError) as stopped:
+        check_allowed_hosts()
+
+    said = str(stopped.value)
+    assert said.startswith("MH_JIRA_ALLOWED_HOSTS holds entries that are not host names") and repr(entry) in said
+    assert "jira.ok.example" not in said, "only the bad entry is named"
+
+
+def test_the_planner_does_not_start_with_a_bad_allowed_hosts_entry(monkeypatch):
+    from meta_harness.planner.service import create_app
+
+    monkeypatch.setenv("MH_JIRA_ALLOWED_HOSTS", "https://jira.corp.example")
+
+    with pytest.raises(RuntimeError, match="MH_JIRA_ALLOWED_HOSTS"):
+        create_app(None, None, None, operator_keys={"op-key": "dave"}, service_keys={}, sweep_seconds=0)
+
+
+def test_a_stored_site_the_allowed_hosts_refuse_is_a_setup_problem_and_the_planner_still_starts(monkeypatch, caplog):
+    from meta_harness.trackers.jira import check_allowed_hosts
+
+    monkeypatch.setenv("MH_JIRA_ALLOWED_HOSTS", "jira.new.example")
+    _stored(monkeypatch, "https://jira.old.example")
+
+    with caplog.at_level("ERROR"):
+        check_allowed_hosts()
+
+    [record] = [r for r in caplog.records if r.levelname == "ERROR"]
+    said = record.getMessage()
+    assert "https://jira.old.example" in said and "MH_JIRA_ALLOWED_HOSTS" in said
+    assert (problems.mark(record), problems.fix_at(record)) == ("setup", "config:trackers")
+
+
+@pytest.mark.parametrize(
+    ("allowed", "site"),
+    [("", SITE), ("jira.corp.example", "https://jira.corp.example"), ("", ""), ("JIRA.Corp.Example", SITE)],
+)
+def test_allowed_hosts_and_a_site_they_allow_or_no_jira_at_all_start_quietly(monkeypatch, caplog, allowed, site):
+    from meta_harness.trackers.jira import check_allowed_hosts
+
+    monkeypatch.setenv("MH_JIRA_ALLOWED_HOSTS", allowed)
+    _stored(monkeypatch, site)
+
+    with caplog.at_level("WARNING"):
+        check_allowed_hosts()
+
+    assert caplog.records == []
 
 
 # A project's labels for the console's Label field (open_labels).

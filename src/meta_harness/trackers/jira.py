@@ -58,12 +58,16 @@ from meta_harness.trackers.base import (
     DONE,
     IN_PROGRESS,
     IN_REVIEW,
+    MOVED,
     STATUSES,
+    THERE,
     TODO,
+    UNSET,
     Issue,
     Listed,
     Listing,
     Marked,
+    Ready,
     Setting,
     Source,
     Supported,
@@ -204,15 +208,53 @@ def parse_ref(ref: str) -> str:
     return match["key"]
 
 
+# A host name, as a site's address holds it and as MH_JIRA_ALLOWED_HOSTS lists it.
+HOST = r"[a-z0-9-]+(?:\.[a-z0-9-]+)*"
+
+
+def allowed_hosts() -> list[str]:
+    """The hosts beyond *.atlassian.net that the Jira token may be sent to: MH_JIRA_ALLOWED_HOSTS, comma-separated,
+    read from the environment at each call."""
+    return [h.strip().lower() for h in environment.MH_JIRA_ALLOWED_HOSTS().split(",") if h.strip()]
+
+
 def site_allowed(site: str) -> bool:
-    """Whether the Jira token may be sent to the site: an https *.atlassian.net host, or a host in the
-    comma-separated MH_JIRA_ALLOWED_HOSTS, read from the environment at each check."""
-    match = re.fullmatch(r"https://([a-z0-9-]+(?:\.[a-z0-9-]+)*)(?::443)?/?", site or "")
+    """Whether the Jira token may be sent to the site: an https *.atlassian.net host, or one of `allowed_hosts`."""
+    match = re.fullmatch(rf"https://({HOST})(?::443)?/?", site or "")
     if not match:
         return False
     host = match[1]
-    extra = {h.strip().lower() for h in environment.MH_JIRA_ALLOWED_HOSTS().split(",") if h.strip()}
-    return (host.endswith(".atlassian.net") and len(host) > len(".atlassian.net")) or host in extra
+    return (host.endswith(".atlassian.net") and len(host) > len(".atlassian.net")) or host in allowed_hosts()
+
+
+def check_allowed_hosts() -> None:
+    """At planner startup: checks MH_JIRA_ALLOWED_HOSTS, and the stored site against it, so a change to either
+    shows before the first Jira call fails.
+
+    A stored site the list does not allow is logged as a setup problem, and the planner starts: the token is
+    refused already, which is the safe side, and goals on other trackers still run.
+
+    Raises:
+        RuntimeError: An entry is not a host name. It decides where the token goes, and nobody can tell which
+            host it meant, so the planner stops, naming the setting (AGENTS.md: when unsure, stop).
+    """
+    if bad := [host for host in allowed_hosts() if not re.fullmatch(HOST, host)]:
+        listed = ", ".join(repr(host) for host in bad)
+        raise RuntimeError(
+            f"MH_JIRA_ALLOWED_HOSTS holds entries that are not host names: {listed}. List host names only, such as "
+            "jira.example.com, separated by commas, then restart the planner"
+        )
+    try:
+        site = configured_site().site
+    except Exception:  # noqa: BLE001 - every reader of the configuration reports it; each Jira call checks the site
+        return
+    if site and not site_allowed(site):
+        log.error(
+            "the Jira site %s is not an https *.atlassian.net host or one in MH_JIRA_ALLOWED_HOSTS, so every Jira call "
+            "fails. Add its host to MH_JIRA_ALLOWED_HOSTS, or set the site under Configuration, Issue trackers, Jira",
+            site,
+            extra={"problem": "setup", "fix_at": "config:trackers"},
+        )
 
 
 def configured_site() -> Site:
@@ -1004,22 +1046,28 @@ class JiraTracker:
         """The goal's project's pick-up status; "" when it asks for none."""
         return self._site().pickup_status_of(self._project())
 
-    async def make_ready(self, ref: str) -> bool:
-        """Moves an issue to its project's pick-up status, so a goal can take it in. Returns whether it moved:
-        False when the project asks for no status, or the issue is in it already.
+    async def make_ready(self, ref: str) -> Ready:
+        """Moves an issue to its project's pick-up status, so a goal can take it in. Returns what it did, with
+        the setting it read: UNSET when the project names no pick-up status, THERE when the issue is in it
+        already.
 
         Raises:
             TrackerError: The issue's workflow has no move to that status from where it is.
         """
         key = parse_ref(ref)
         project = key.rsplit("-", 1)[0]
+        setting = f"trackers.{SCHEME}.projects.{project}.{PICKUP}"
         wanted = self._site().pickup_status_of(project)
         if not wanted:
-            return False
+            said = (
+                f"The Jira project {project} has no pick-up status, so issues Muxxy files there on its own stay where "
+                f"Jira first puts them. Choose one under Configuration, Issue trackers, Jira, in the project {project}"
+            )
+            return Ready(UNSET, setting, said)
         await self._check_name(project, PICKUP, wanted)
         now = (await self._call("GET", f"/issue/{key}", params={"fields": "status"}))["fields"]["status"]
         if str(now.get("name") or "").strip().lower() == wanted.lower():
-            return False
+            return Ready(THERE, setting)
         moves = (await self._call("GET", f"/issue/{key}/transitions")).get("transitions") or []
         chosen = [m for m in moves if str((m.get("to") or {}).get("name") or "").strip().lower() == wanted.lower()]
         if not chosen:
@@ -1035,7 +1083,7 @@ class JiraTracker:
         # What was read before holds the old status.
         self._open.clear()
         self._assigned = None
-        return True
+        return Ready(MOVED, setting)
 
     async def close_unplanned(self, ref: str) -> bool:
         """Moves the issue to its project's status for work that will not be done: the one the project names
