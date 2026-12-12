@@ -183,7 +183,7 @@ from meta_harness.health import filing as health_filing
 from meta_harness.health import goals as health_goals
 from meta_harness.health import rules as health_rules
 from meta_harness.health import summary as health_summary
-from meta_harness import work
+from meta_harness import shown, work
 from meta_harness.health import store as health_store
 from meta_harness.health import settings as health_settings
 from meta_harness.tasks.client import TaskApiError, TaskClient
@@ -1585,7 +1585,7 @@ def create_app(
         task = await asyncio.to_thread(tasks.get, task_id)
         with inbound.reading("the task's attempts", "Reload the page to try again"):
             page = await asyncio.to_thread(events.read, 0, 500, task_id=task_id, event_type="attempt_finished")
-        shown = []
+        found = []
         for event in page["events"]:
             p = event["payload"]
             entry = {
@@ -1605,19 +1605,19 @@ def create_app(
                     entry |= await code_hosts.workspace_diff(task_id, event["run_id"])
                 except Exception as err:  # noqa: BLE001 - one unreadable workspace says why and shows the rest
                     entry["patch"] = f"could not read the workspace: {err}"
-            shown.append(entry)
+            found.append(entry)
         waiting = (
             task["status"] == "running" and not task.get("pr_url") and task.get("reason_kind") == "attempts_to_pick"
         )
         # The attempts the task waits on, when it names them: a sent-back task also lists its earlier ones.
         named = (task.get("reason_facts") or {}).get("attempts")
-        for entry in shown:
+        for entry in found:
             entry["pickable"] = (
                 waiting
                 and entry["decision"] == "finished"
                 and (not isinstance(named, list) or not named or entry["attempt"] in named)
             )
-        return {"task_id": task_id, "waiting": waiting, "attempts": shown}
+        return {"task_id": task_id, "waiting": waiting, "attempts": found}
 
     @app.get("/v1/pulls/{task_id}/diff")
     async def pull_diff(task_id: str, who: str = Depends(operator)) -> dict:
@@ -2788,7 +2788,7 @@ def create_app(
         if link["task_id"]:
             with inbound.reading("the issue's task", "Try again"):
                 task = tasks.get(link["task_id"])
-            live = task["status"] in ("queued", "blocked", "running", "taken_over", "ready", "review_unresolved")
+            live = task["status"] in shown.NOT_OVER
             if live and task.get("pr_url") and not force:
                 raise errors.NotNow(
                     f"its task {task['id']} has pull request {task['pr_url']} open and waiting to merge. Removing the "

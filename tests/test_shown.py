@@ -1,5 +1,6 @@
 """One status for a task on every page (shown.py)."""
 
+import ast
 import re
 from pathlib import Path
 
@@ -124,6 +125,31 @@ def test_every_task_status_has_a_stage_in_the_table():
 
     staged = {status for _, statuses, _ in shown._STAGE_RULES for status in statuses}
     assert set(store.TRANSITIONS) == staged
+
+
+def test_the_statuses_not_over_are_every_task_status_but_the_ones_over():
+    # shown.py cannot import the Task API's store, which imports it, so this test keeps the two lists in step.
+    from meta_harness.tasks import store
+
+    assert set(shown.OVER) <= set(store.TRANSITIONS)
+    assert set(shown.NOT_OVER) == set(store.TRANSITIONS) - set(shown.OVER)
+
+
+def test_no_module_types_out_the_statuses_not_over_by_hand():
+    # Six lists in the planner and the supervisor once typed out the statuses not over by hand. A new task status
+    # had to reach each one, or a goal could be met with work left and Cancel could go missing. A list that holds
+    # every one of them is built from shown.NOT_OVER instead.
+    root = Path(__file__).parents[1] / "src/meta_harness"
+    found = []
+    for path in sorted(root.rglob("*.py")):
+        if path.name == "shown.py" and path.parent == root:
+            continue
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Tuple | ast.List | ast.Set) and node.elts:
+                words = {elt.value for elt in node.elts if isinstance(elt, ast.Constant)}
+                if len(words) == len(node.elts) and set(shown.NOT_OVER) <= words:
+                    found.append(f"{path.relative_to(root)}:{node.lineno}")
+    assert found == []
 
 
 def test_a_model_works_on_a_task_while_it_runs_and_holds_for_nothing():
