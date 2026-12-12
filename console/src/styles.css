@@ -199,11 +199,23 @@ button:focus-visible > .mh-choice { outline: 2px solid var(--mantine-primary-col
   .mh-autonomy .mantine-SegmentedControl-label[data-active] { background: var(--mantine-primary-color-filled); color: var(--mantine-color-white); }
 }
 
+/* A size's row on the Scale and cost page (ScalePage.tsx): its slots, its bar of costs and its prices side by side.
+   Below sm (48em) the slots and the prices share the first line and the bar takes the second, so the row fits a
+   360 px screen. */
+.mh-scale-size { display: grid; grid-template-columns: minmax(9rem, 12rem) minmax(0, 1fr) minmax(9rem, 11rem); }
+@media (max-width: 47.99em) {
+  .mh-scale-size { grid-template-columns: minmax(0, 1fr) auto; }
+  .mh-scale-size > :nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
+}
+
 /* On a phone (below sm, 48em) no page is wider than the screen. A long word, such as a path, a link, an email or
    a repo name, breaks where it meets the screen edge, in a table cell or a row as anywhere else. Text set to stay
    on one line keeps it, and a wide row scrolls inside its own box, as .mh-tab-scroll does. Nothing hides what is
    too wide: the browser test (e2e/accessibility.e2e.ts) fails a page wider than 360 px. Wider screens are as
-   before. */
+   before. A field's label, description and error set their own wrapping in Mantine, so they are named too. */
 @media (max-width: 47.99em) {
-  body { overflow-wrap: anywhere; }
+  body,
+  .mantine-InputWrapper-label,
+  .mantine-InputWrapper-description,
+  .mantine-InputWrapper-error { overflow-wrap: anywhere; }
 }

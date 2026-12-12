@@ -78,7 +78,7 @@ export function SizeMarks({
       {labeled.map(({ mark, at, text, flip, row }) => {
         const said = `${when(mark.at)}: ${mark.change}`;
         return (
-          <g key={mark.at} data-mark={mark.machine_type} tabIndex={0} aria-label={said} style={{ outline: "none" }}>
+          <g key={mark.at} data-mark={mark.machine_type} role="img" tabIndex={0} aria-label={said} style={{ outline: "none" }}>
             <title>{said}</title>
             <line x1={at} x2={at} y1={lineTop} y2={bottom} stroke="var(--mantine-color-text)" strokeWidth={2} />
             <text

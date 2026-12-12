@@ -121,7 +121,7 @@ function NeedsYouRow({ item }: { item: NeedsYouItem }) {
       <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
         <Stack gap={2} style={{ flex: "1 1 420px", minWidth: 0 }}>
           <Group gap="xs" wrap="wrap">
-            <Badge color="red" variant="light" tt="none" miw="max-content">{item.action}</Badge>
+            <Badge color="red" variant="light" tt="none">{item.action}</Badge>
             <TitleLink to={item.to} title={item.title} id={(task ?? goal)?.id ?? ""} />
           </Group>
           <div><Said served={item.need.said ?? item.said} raw={item.need.said ? undefined : item.detail} /></div>

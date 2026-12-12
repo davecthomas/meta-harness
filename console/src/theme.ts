@@ -76,9 +76,17 @@ export const theme = createTheme({
     // A table's header row names its columns, so it reads as a header: heavier, on its own shade.
     Table: { defaultProps: { verticalSpacing: "sm", highlightOnHover: true, withTableBorder: true }, styles: { th: { fontWeight: 650, background: "var(--mantine-color-default-hover)" } } },
     Paper: { defaultProps: { withBorder: true, p: "lg" } },
-    // A badge shows its whole label. Mantine lets one shrink and end in "…", which a narrow table column or a
-    // full row does to it: "a…" for active, "WARNI…". A table too wide for its frame scrolls there instead.
-    Badge: { styles: { root: { minWidth: "max-content" } } },
+    // A badge shows its whole label. Mantine clips one and ends it in "…" when a narrow table column or a full row
+    // squeezes it: "a…" for active, "WARNI…". Here nothing in a badge clips, so it is never narrower than its
+    // longest word. With no room for its label on one line, such as a sentence from the service, it wraps between
+    // words and grows taller. On a phone a word breaks where it meets the screen's edge, as all text there does
+    // (styles.css), so nothing runs past the screen. e2e/accessibility.e2e.ts checks both.
+    Badge: {
+      styles: {
+        root: { maxWidth: "100%", height: "auto", overflow: "visible" },
+        label: { whiteSpace: "normal", overflow: "visible" },
+      },
+    },
     // A window's title reads as a title: larger and heavier than its body, over a rule that sets the header off.
     // Set here once, so every dialog and drawer in the console has it.
     Modal: { styles: WINDOW_TITLE },

@@ -4,6 +4,7 @@ import { useSearchParams } from "react-router-dom";
 import { api, type PublicPage } from "../../api";
 import { useData } from "../../data";
 import { Refreshing } from "../../components/Refreshing";
+import { SideScroll } from "../../components/SideScroll";
 import { ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
 import { errorOpen } from "../../components/ReadFailed";
 import { ActionButton } from "../../components/ActionButton";
@@ -33,9 +34,12 @@ export function PublicPagesPage() {
       {pages && shown && (
         <>
           <Tabs value={shown.name} onChange={(name) => setParams(name ? { page: name } : {})} mb="md">
-            <Tabs.List>
-              {pages.map((p) => <Tabs.Tab key={p.name} value={p.name}>{p.title}</Tabs.Tab>)}
-            </Tabs.List>
+            {/* Each tab is named by the service, so on a phone the bar scrolls sideways, as every tab bar does. */}
+            <SideScroll chosen={shown.name}>
+              <Tabs.List>
+                {pages.map((p) => <Tabs.Tab key={p.name} value={p.name}>{p.title}</Tabs.Tab>)}
+              </Tabs.List>
+            </SideScroll>
           </Tabs>
           <PageEditor key={shown.name} page={shown} limit={found?.max_chars ?? 20000} />
         </>
