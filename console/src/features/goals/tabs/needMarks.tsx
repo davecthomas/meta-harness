@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Badge } from "@mantine/core";
-import { useNeedsYou } from "../../overview/needsYou";
+import { needsOfGoal, useNeedsYou } from "../../overview/needsYou";
 import { NEED_PARAM, OPEN_NEED, type Need } from "../needActions";
 import { GOAL_TABS } from ".";
 import type { GoalTab } from "./types";
@@ -57,7 +57,7 @@ function scrollSoon(tab: GoalTab | undefined): ReturnType<typeof setTimeout> | u
 // the tab is open, as `?do=` is. goTab: shows a tab. arrived: the goal is shown.
 export function useTabNeeds(goalId: string, goTab: (id: string) => void, arrived: boolean): Record<string, number> {
   const { items } = useNeedsYou();
-  const counts = useMemo(() => tabNeedCounts((items ?? []).filter((i) => i.need.goal_id === goalId).map((i) => i.need)), [items, goalId]);
+  const counts = useMemo(() => tabNeedCounts(needsOfGoal(items, goalId)), [items, goalId]);
 
   useEffect(() => {
     let scrolling: ReturnType<typeof setTimeout> | undefined;

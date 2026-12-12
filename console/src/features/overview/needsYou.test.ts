@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { Goal, Task } from "../../api";
 import { retries } from "../../client";
 import { changed, streamIs } from "../../data";
-import { forgetNeeds, needsYouItems, needsYouNote, useNeedsYou, type ServerNeed } from "./needsYou";
+import { aboutGoal, forgetNeeds, needsOfGoal, needsYouItems, needsYouNote, useNeedsYou, type ServerNeed } from "./needsYou";
 import { forgetRepoHealth } from "../repos/health";
 import { raisesGoalBudget } from "../goals/needActions";
 
@@ -53,6 +53,15 @@ test("the console decides nothing: a task or goal read beside the list only adds
   // A need whose task could not be read is still a row.
   const [bare] = needsYouItems([need({ key: "retry:t-3", action: "retry", asks: "Retry or fix", task_id: "t-3", title: "Export", what: "Export failed." })]);
   expect([bare.title, bare.detail, bare.task]).toEqual(["Export", "Export failed.", undefined]);
+});
+
+test("a need several goals share is about each of them, and any other need is about its own goal", () => {
+  // The one GitHub permission need of goals that act as one connection keeps the first goal's id (planner/needs.py).
+  const shared = need({ key: "grant_github:s", action: "grant_github", goal_id: "g-1", goal_ids: ["g-1", "g-2"] });
+  const own = need({ key: "retry:t-1", action: "retry", task_id: "t-1", goal_id: "g-1" });
+  expect([aboutGoal(shared, "g-2"), aboutGoal(own, "g-2"), aboutGoal(own, "g-1")]).toEqual([true, false, true]);
+  expect(needsOfGoal(needsYouItems([shared, own]), "g-2").map((n) => n.key)).toEqual(["grant_github:s"]);
+  expect(needsOfGoal(null, "g-1")).toEqual([]);
 });
 
 test("the count's note says what it is made of", () => {

@@ -25,6 +25,9 @@ export interface ServerNeed extends Need {
   title: string;
   since: string;
   goal_id: string;
+  // Every goal the need is about, when several goals share it: the one need for a GitHub permission that each
+  // goal acting as that connection waits on (planner/needs.py one_each). goal_id names only the first.
+  goal_ids?: string[];
   goal: string;
   label: string;
   // The need's sentence as the planner serves it, with who wrote its raw: what a row draws in place of `what`.
@@ -149,22 +152,34 @@ export function useNeedsYou(): { items: NeedsYouItem[] | null; waiting: NeedsYou
   return { items: held?.items ?? null, waiting: held?.waiting ?? [], informs: held?.informs ?? [], error: now.error, more: now.more, reload: () => void readNow(api.needs()) };
 }
 
+// Whether a need is about this goal: one of the goals the planner names for it (goal_ids), else its one goal.
+// Every page that picks a goal's needs from the shared list asks this, so a need several goals share shows on
+// each goal's page.
+export function aboutGoal(need: Pick<ServerNeed, "goal_id" | "goal_ids">, goalId: string): boolean {
+  return (need.goal_ids ?? [need.goal_id]).includes(goalId);
+}
+
+// What one goal needs now, from these rows of the shared list.
+export function needsOfGoal(items: readonly NeedsYouItem[] | null, goalId: string): ServerNeed[] {
+  return (items ?? []).filter((i) => aboutGoal(i.need, goalId)).map((i) => i.need);
+}
+
 // The outside system that holds what a need is about, for a page that got the need another way (a goal's own
 // panel): the same need in the shared list's waiting part. Undefined when nothing holds it.
 export function useWaitingNeeds(): (need: Need, goalId: string) => string | undefined {
   const { waiting } = useNeedsYou();
   return (need, goalId) =>
-    waiting.find((w) => w.need.goal_id === goalId && (need.task_id ? w.need.task_id === need.task_id : !w.need.task_id && w.need.action === need.action && w.need.ref === need.ref))?.system;
+    waiting.find((w) => aboutGoal(w.need, goalId) && (need.task_id ? w.need.task_id === need.task_id : !w.need.task_id && w.need.action === need.action && w.need.ref === need.ref))?.system;
 }
 
 // The outside system a goal waits on, when all the list holds about it is waiting. Undefined otherwise.
 export function useWaitingGoals(): (goalId: string) => string | undefined {
   const { items, waiting } = useNeedsYou();
-  return (goalId) => ((items ?? []).some((i) => i.need.goal_id === goalId) ? undefined : waiting.find((w) => w.need.goal_id === goalId)?.system);
+  return (goalId) => (needsOfGoal(items, goalId).length ? undefined : waiting.find((w) => aboutGoal(w.need, goalId))?.system);
 }
 
 // What one goal needs now, from the shared list: the buttons for a row about it, wherever the row is.
 export function useGoalNeeds(): (goalId: string) => ServerNeed[] {
   const { items } = useNeedsYou();
-  return (goalId) => (items ?? []).filter((i) => i.need.goal_id === goalId).map((i) => i.need);
+  return (goalId) => needsOfGoal(items, goalId);
 }

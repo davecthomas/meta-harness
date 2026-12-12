@@ -12,7 +12,8 @@ is. Its Classes section lists the main classes.
 - Test: `uv run pytest -q`. Tests marked `db` need Postgres at
   `MH_DATABASE_URL` and skip without it. No test calls a model provider.
   `uv run pytest -q -n auto` runs them across cores, as CI does: each worker
-  has a database of its own, so a test may read a whole table.
+  of each checkout has a database of its own (`tests/conftest.py`), so a
+  test may empty or read a whole table.
 - While you work, run the tests of what you changed, such as
   `uv run pytest -q tests/planner/test_plans.py`. Run the whole suite once,
   at the end, with `-n auto`. In a task's sandbox the whole suite takes

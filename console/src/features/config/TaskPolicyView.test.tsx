@@ -87,7 +87,7 @@ test("every name on the task policy tab has an info tip", () => {
   }
 });
 
-test("the system health slots edit in place within what the parallel tasks leave, and a policy naming none shows what it gets", async () => {
+test("the system health slots edit in place within what the parallel tasks leave", async () => {
   render(
     <MantineProvider theme={theme}>
       <Staged />
@@ -100,7 +100,28 @@ test("the system health slots edit in place within what the parallel tasks leave
   fireEvent.change(screen.getByLabelText("System health tasks"), { target: { value: "0" } });
   fireEvent.keyDown(screen.getByLabelText("System health tasks"), { key: "Enter" });
   expect(await screen.findByText("None: system health starts no tasks")).toBeTruthy();
-  expect(systemSlots({ max_parallel: 12 }, 12)).toBe(0);
-  expect(systemSlots({ max_parallel: 12 }, 14)).toBe(2);
-  expect(systemSlots({ max_parallel: 12 }, null)).toBe(2);
+});
+
+test("a policy naming no system health slots shows what the server keeps, even when the VM has room for fewer", () => {
+  const unnamed = { max_parallel: 7, review: POLICY.review };
+  render(
+    <MantineProvider theme={theme}>
+      <TaskPolicyView policy={unnamed} maxSandboxes={8} systemDefault={2} />
+    </MantineProvider>,
+  );
+  expect(screen.getByText("2 at a time")).toBeTruthy();
+  expect(screen.getByText(/At most 6: the 8 sandboxes this deployment's VM can run, less the 2 kept for system health/)).toBeTruthy();
+  // A policy that names its slots keeps them; the console has no default of its own.
+  expect(systemSlots({ max_parallel: 12, system_parallel: 0 }, 2)).toBe(0);
+  expect(systemSlots({ max_parallel: 12 }, 3)).toBe(3);
+  expect(systemSlots({ max_parallel: 12 }, null)).toBeNull();
+});
+
+test("when the server does not say what a policy naming none keeps, the view says it is not known", () => {
+  render(
+    <MantineProvider theme={theme}>
+      <TaskPolicyView policy={{ max_parallel: 7, review: POLICY.review }} maxSandboxes={8} systemDefault={null} />
+    </MantineProvider>,
+  );
+  expect(screen.getByText("Not known. Reload the page.")).toBeTruthy();
 });

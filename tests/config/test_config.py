@@ -578,6 +578,9 @@ def test_the_task_policy_is_a_kind_whose_parallel_limit_the_vm_caps(client, monk
     policy = client.get("/v1/config/task_policy").json()["document"]
     assert policy["max_parallel"] == 10
     assert client.get("/v1/config").json()["max_sandboxes"] == 12
+    # What a policy that names no system_parallel keeps, by the scheduler's rule: the console shows it, so it
+    # keeps no default of its own.
+    assert client.get("/v1/config").json()["default_system_parallel"] == kinds.system_parallel({}) == 2
 
     too_many = {**policy, "max_parallel": 13}
     refused = client.put("/v1/config/task_policy", json={"document": too_many})

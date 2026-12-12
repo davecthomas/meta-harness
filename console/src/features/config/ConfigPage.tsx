@@ -38,6 +38,7 @@ export function ConfigPage() {
   const kinds = config?.kinds ?? null;
   const source = config?.source ?? "db";
   const maxSandboxes = config?.max_sandboxes ?? null;
+  const systemDefault = config?.default_system_parallel ?? null;
   // The page opens on AI models. The router's tiers are part of it now: an old link to them goes there.
   const asked = (params.get("kind") as ConfigKind) || "ai_models";
   const kind: ConfigKind = asked === "tiers" ? "ai_models" : asked;
@@ -70,7 +71,7 @@ export function ConfigPage() {
         </SideScroll>
         {kinds.filter(tabbed).map((k) => (
           <Tabs.Panel key={k.kind} value={k.kind}>
-            <KindPanel summary={k} maxSandboxes={maxSandboxes} />
+            <KindPanel summary={k} maxSandboxes={maxSandboxes} systemDefault={systemDefault} />
           </Tabs.Panel>
         ))}
       </Tabs>
@@ -78,7 +79,7 @@ export function ConfigPage() {
   );
 }
 
-export function KindPanel({ summary, maxSandboxes }: { summary: ConfigSummary; maxSandboxes: number | null }) {
+export function KindPanel({ summary, maxSandboxes, systemDefault = null }: { summary: ConfigSummary; maxSandboxes: number | null; systemDefault?: number | null }) {
   const { data: current, error: currentError } = useData(api.config(summary.kind));
   const { data: versions, error: versionsError } = useData(api.configVersions(summary.kind));
   // The document with the staged changes, or null while nothing is staged.
@@ -234,7 +235,7 @@ export function KindPanel({ summary, maxSandboxes }: { summary: ConfigSummary; m
       {summary.kind === "repos" && <ReposView staging={staging} />}
       {summary.kind === "trackers" && <TrackersView staging={staging} />}
       {summary.kind === "planning" && <PlanningView staging={staging} />}
-      {summary.kind === "task_policy" && <TaskPolicyView policy={document} maxSandboxes={maxSandboxes} staging={staging} />}
+      {summary.kind === "task_policy" && <TaskPolicyView policy={document} maxSandboxes={maxSandboxes} systemDefault={systemDefault} staging={staging} />}
       {summary.kind === "system_health" && <SystemHealthView staging={staging} />}
       {summary.kind === "other_harnesses" && <OtherHarnessesView staging={staging} />}
       {summary.kind === "machine_prices" && <MachinePricesView staging={staging} />}
