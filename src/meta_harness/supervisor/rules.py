@@ -376,9 +376,28 @@ RETRYING = "The Task Manager is retrying this task."
 NOT_RETRIED = "The Task Manager did not retry this task within 2 minutes, so it is up to you now."
 
 
-def retry_wait(drives: int, restart_retries: int, restarted: bool) -> timedelta:
-    """How long after its failure the Task Manager retries a task."""
-    return RETRY_WAITS[min(restart_retries if restarted else drives, len(RETRY_WAITS) - 1)]
+def after_restart(task: dict) -> bool:
+    """Whether the task failed because Muxxy's own worker restarted under it, which a deploy does. A retry after
+    that is none of the task's tries, so it has a count and a cap of its own (retries)."""
+    return task.get("status") == "failed" and failures.of(task).restart
+
+
+def retries(task: dict) -> tuple[int, int]:
+    """How often the Task Manager has retried the task by itself, and the most times it may. After the worker's own
+    restart (after_restart) that is its restart retries, up to MAX_RESTART_RETRIES; otherwise its drives, up to
+    MAX_DRIVES. The one rule for which count a retry is held to: the tries decide has left (Facts.drives_left), the
+    wait before the next retry and the try and of in its ledger row all read it, so none of them shows a count the
+    others do not use."""
+    from meta_harness.tasks.store import MAX_DRIVES, MAX_RESTART_RETRIES
+
+    if after_restart(task):
+        return int(task.get("restart_retries") or 0), MAX_RESTART_RETRIES
+    return int(task.get("drives") or 0), MAX_DRIVES
+
+
+def retry_wait(tried: int) -> timedelta:
+    """How long after its failure the Task Manager retries a task it has already retried `tried` times (retries)."""
+    return RETRY_WAITS[min(tried, len(RETRY_WAITS) - 1)]
 
 
 def retry_coming(
@@ -398,19 +417,15 @@ def retry_coming(
     the sentence for a retry that did not happen within STARTS_WITHIN. Before the wait has passed, and for any other
     task, nothing is coming and the page shows its buttons as it did.
     """
-    from meta_harness.tasks.store import MAX_DRIVES, MAX_RESTART_RETRIES
-
     none: dict[str, Any] = {"coming": False, "says": "", "until": None, "reason": ""}
     changed = task.get("status_changed_at")
     if task.get("status") != "failed":
         return none
     since = now - datetime.fromisoformat(str(changed)) if changed else timedelta.max
-    drives = int(task.get("drives") or 0)
-    restart_retries = int(task.get("restart_retries") or 0)
-    restarted = failures.of(task).restart
+    tried, most = retries(task)
     if drives_left is None:
-        drives_left = restart_retries < MAX_RESTART_RETRIES if restarted else drives < MAX_DRIVES
-    wait = retry_wait(drives, restart_retries, restarted)
+        drives_left = tried < most
+    wait = retry_wait(tried)
     facts = Facts(
         status="failed",
         goal=goal,
@@ -418,8 +433,8 @@ def retry_coming(
         failure=failure,
         unmerged=failures.of(task).unmerged,
         drives_left=drives_left,
-        restarted=restarted,
-        restart_retries=restart_retries,
+        restarted=after_restart(task),
+        restart_retries=int(task.get("restart_retries") or 0),
         retry_due=since >= wait,
         failed_long_ago=since > RETRY_WINDOW,
         retry_left=enabled,

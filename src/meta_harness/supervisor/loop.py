@@ -56,15 +56,16 @@ from meta_harness.scheduler.admission import has_open_pull_request
 from meta_harness.supervisor.rules import (
     GOES_STALE,
     OPEN_STATUSES,
-    RETRY_WAITS,
     RETRY_WINDOW,
     SET_ASIDE,
     SWEPT,
     Decision,
     Facts,
+    after_restart,
     decide,
+    retries,
+    retry_wait,
 )
-from meta_harness.tasks.store import MAX_DRIVES, MAX_RESTART_RETRIES
 from meta_harness.tasks.client import TaskApiError, TaskClient
 from meta_harness import work
 from meta_harness.events.client import Events
@@ -399,10 +400,10 @@ class Supervisor:
         seen = Reviews()
         if pull_state == "open":
             seen = await asyncio.to_thread(reviews_seen, self.events, task["id"])
+        # A retry after the worker's own restart is not one of the task's tries: it has a count of its own.
+        tried, most = retries(task)
+        wait = retry_wait(tried)
         # The last review passed the commit the pull request is at, whatever the workflow's reason says.
-        drives = int(task.get("drives") or 0)
-        restart_retries = int(task.get("restart_retries") or 0)
-        restarted = status == "failed" and failures.of(task).restart
         passed_head = bool(seen.clean_head) and pull is not None and seen.clean_head == pull.head_sha
         stopped = status in ("failed", "review_unresolved")
         failure = await self._failure(task) if stopped else "permanent"
@@ -451,10 +452,9 @@ class Supervisor:
                 merge_asked=merge_asked,
                 autonomy=str((goal or {}).get("autonomy") or "standard"),
                 mergeable=how,
-                # A retry after the worker's own restart is not one of the task's tries: it has a count of its own.
-                drives_left=restart_retries < MAX_RESTART_RETRIES if restarted else drives < MAX_DRIVES,
-                restarted=restarted,
-                restart_retries=restart_retries,
+                drives_left=tried < most,
+                restarted=after_restart(task),
+                restart_retries=int(task.get("restart_retries") or 0),
                 failure=failure,
                 outside=waits_on,
                 unmerged=unmerged,
@@ -467,11 +467,8 @@ class Supervisor:
                 blocked_needs=str((task.get("reason_facts") or {}).get("needs") or "")
                 if permission == "sandbox"
                 else "",
-                retry_due=_since_status(task, now)
-                >= RETRY_WAITS[min(restart_retries if restarted else drives, len(RETRY_WAITS) - 1)],
-                retry_at=_retry_at(
-                    task, RETRY_WAITS[min(restart_retries if restarted else drives, len(RETRY_WAITS) - 1)]
-                ),
+                retry_due=_since_status(task, now) >= wait,
+                retry_at=_retry_at(task, wait),
                 diagnosis=str(diagnosed.get("kind") or "").split(":")[0],
                 diagnosis_cause=str(diagnosed.get("cause") or ""),
                 diagnosis_fix=str(diagnosed.get("fix") or ""),
@@ -584,8 +581,9 @@ class Supervisor:
         """Whether each remedy for a failed or unresolved task still has tries left: the task policy's tries,
         less those the ledger counts. A task whose last route was already the complex tier has no stronger
         model to try, and one past its size's turns (past_turns) gets neither a stronger model nor more fix
-        rounds: only a split is left to it, as too_large decides. The retry remedy's tries are the task's drives,
-        which the Task API counts, so the policy only turns it on or off (retry_left)."""
+        rounds: only a split is left to it, as too_large decides. The retry remedy's tries are the task's drives, or
+        its restart retries after the worker's own restart (rules.retries), which the Task API counts, so the policy
+        only turns it on or off (retry_left)."""
         policy = routing.task_policy()
         stronger = last_tier(self.events, task["id"]) != "complex" and ledger.tries(
             task["id"], "retry_stronger"
