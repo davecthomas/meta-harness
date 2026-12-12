@@ -3,7 +3,12 @@
 The goal's page once chose its own buttons from the goal's status in the browser (Pause for an active goal,
 Resume for a paused one, Raise budget by its own sum of spend), and the budget alert added up what was spent
 and decided whether the budget stops the goal. Those are the services' decisions, made once here and served
-with the goal: `moves` (best first), `budget_alert`, and the cancel dialog's counts (`cancel_effect`).
+with the goal: `moves` (best first), `budget_alert`, and the cancel dialog's counts (`cancel_effect`). What
+canceling does to each task is one rule, `on_cancel`, which the cancel itself applies (sweep.cancel_goal_tasks),
+so the dialog counts what the cancel does.
+
+This module imports no other planner module. Most of the planner records goal changes through it, so a planner
+module it imported would import it back.
 
 No step here is one Muxxy takes by itself at any level of autonomy: pausing, starting, resuming, reopening and
 canceling a goal are its owner's, and so is its budget, which is a hard cap that only the owner raises (yolo.py
@@ -19,6 +24,7 @@ from decimal import Decimal
 from typing import Any
 
 from meta_harness.events.client import Events
+from meta_harness.scheduler.admission import AT_PULL_REQUEST
 
 # Every move a goal can offer, with what its button does. The console holds each one's label.
 MOVES = {
@@ -32,6 +38,8 @@ MOVES = {
     "cancel": "Cancel the goal and end the work it has not finished.",
 }
 ENDED = ("met", "canceled")
+# A task in one of these has not started: canceling its goal cancels it, unless it holds a pull request.
+NOT_STARTED = ("queued", "blocked")
 
 
 def _text(value: Any) -> str | None:
@@ -144,35 +152,36 @@ def for_goal(goal: dict) -> list[str]:
 
 
 def give(goals: list[dict]) -> None:
-    """Put on each goal what the console draws of it without deciding: `moves`, `budget_alert`, and `ended`
-    and `planning`, which say which phase the page shows. Called after the goal's cost is on it (goal_costs).
-    `planning` is plan_pass.planning, so a watching goal's open intake shows its plan while the goal works."""
-    # Imported here: plan_pass imports planning, which imports this module.
-    from meta_harness.planner import plan_pass
-
+    """Put on each goal what the console draws of it without deciding: `moves`, `budget_alert`, and `ended`,
+    which says the page shows an ended goal. Called after the goal's cost is on it (goal_costs). The planning
+    phase is plan_pass.give's."""
     for goal in goals:
         goal["moves"] = for_goal(goal)
         goal["budget_alert"] = budget_alert(goal)
         goal["ended"] = goal.get("status") in ENDED
-        goal["planning"] = plan_pass.planning(goal)
+
+
+def on_cancel(task: dict) -> str | None:
+    """What canceling its goal does to the task. canceled: it has not started. stopped: it runs, with a pull
+    request or not, since a canceled goal spends nothing more. left: it holds a pull request and does not run, so
+    the pull request stays open on the code host. None: it has ended, or it stopped with no pull request on a code
+    host (a local repo's), so there is nothing to end. The one rule the cancel applies (sweep.cancel_goal_tasks)
+    and its dialog counts (cancel_effect)."""
+    status = task.get("status")
+    if status == "running":
+        return "stopped"
+    if status not in (*NOT_STARTED, *AT_PULL_REQUEST):
+        return None
+    if task.get("pr_url"):
+        return "left"
+    return "canceled" if status in NOT_STARTED else None
 
 
 def cancel_effect(tasks: list[dict]) -> dict[str, list[str]]:
-    """What canceling the goal does to each of its tasks, by the rule the cancel applies (sweep.cancel_goal_tasks):
-    canceled (not started), stopped (running, pull request or not), left (finished with a pull request open, left
-    as it is on the code host). Task ids, by what happens to them."""
-    # Imported here: the sweep records its goal changes through this module.
-    from meta_harness.planner.sweep import LEFT_WITH_PULL_REQUEST, UNSTARTED_OR_RUNNING
-
+    """What canceling the goal does to its tasks (on_cancel), for the cancel dialog: task ids, by what happens to
+    them."""
     effect: dict[str, list[str]] = {"canceled": [], "stopped": [], "left": []}
     for task in tasks:
-        status = task.get("status")
-        if status in ("queued", "blocked"):
-            effect["canceled"].append(task["id"])
-        elif status not in LEFT_WITH_PULL_REQUEST:
-            continue
-        elif status in UNSTARTED_OR_RUNNING:
-            effect["stopped"].append(task["id"])
-        elif task.get("pr_url"):
-            effect["left"].append(task["id"])
+        if fate := on_cancel(task):
+            effect[fate].append(task["id"])
     return effect
