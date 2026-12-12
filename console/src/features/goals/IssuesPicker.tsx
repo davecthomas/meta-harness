@@ -8,7 +8,7 @@ import { ActionButton } from "../../components/ActionButton";
 import type { Run } from "../../action";
 import { FixIssue, fixable } from "./FixIssue";
 import { SizingDoubts, gapText } from "./sizing";
-import { close, index, keyOf, keysIn, linksIn, match } from "./findIssues";
+import { close, index, keyOf, keysIn, linksIn, match, namesIssue } from "./findIssues";
 import { PAUSE_MS, finder, useDescriptions, useOpenIssues, useReadKeys, type FoundIssue, type FoundKey } from "./issueFinder";
 import { holderLabel, holderName, isSystemHolder } from "./holder";
 import { READS_AGAIN, useData } from "../../data";
@@ -78,13 +78,29 @@ export function IssuesPicker(props: {
   const sizedRead = useData(props.opened && props.goalId ? api.goalIssuesChecked(props.goalId) : null).data;
   const sized = useMemo<Record<string, IssueProgress>>(() => Object.fromEntries((sizedRead?.issues ?? []).map((i) => [i.ref, i])), [sizedRead]);
 
+  // Set while a single pasted key or link is in the field: it is picked without the pause.
+  const pasted = useRef(false);
+  // Set when a pick clears the text: a late search change that repeats the cleared text is dropped.
+  const cleared = useRef<string | null>(null);
+  // Issues the person unchecked by hand: the picker does not pick these again by itself.
+  const byHand = useRef(new Set<string>());
+  // The last issue the picker picked by itself, the text that named it and when, so typing on can take it back.
+  const auto = useRef<{ ref: string; text: string; at: number } | null>(null);
+
   // The picker starts again each time it opens, and only then. A goal's page rebuilds its lists on each refresh,
-  // and starting again on those would wipe what the person typed and picked every few seconds.
+  // and starting again on those would wipe what the person typed and picked every few seconds. What the person
+  // did in an earlier opening goes too: an issue unchecked then is picked by itself again, and a key typed again
+  // is read again.
   useEffect(() => {
     if (!props.opened) return;
     setPicked(new Set(props.chosen ?? []));
     setText("");
     setRefused([]);
+    setLooked(null);
+    pasted.current = false;
+    cleared.current = null;
+    byHand.current.clear();
+    auto.current = null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.opened]);
 
@@ -119,9 +135,7 @@ export function IssuesPicker(props: {
     return link.pull ? [] : found.filter((i) => confirmed.includes(i.ref) || site(i.ref));
   }, [indexed, asked, link, looked, sent]);
   const full = keys.length === 1 && (!/^\d+$/.test(asked) || !matched.length);
-  const listed = full && matched.some((i) => keyOf(i.ref).toLowerCase() === asked.toLowerCase() || String(i.number) === asked.replace(/^#/, ""));
-  // Set while a single pasted key or link is in the field: it is picked without the pause.
-  const pasted = useRef(false);
+  const listed = full && matched.some((i) => namesIssue(asked, i));
   const lookUp = props.opened && available.length > 0 && (list !== null || failed !== "") && full && !listed && looked?.text !== sent;
   useEffect(() => {
     if (!lookUp) return;
@@ -167,23 +181,17 @@ export function IssuesPicker(props: {
   const pickable = shown.filter((row) => free(row) && !labeled.has(row.ref));
   const allOnPage = pickable.length > 0 && pickable.every((r) => picked.has(r.ref));
 
-  // Set when a pick clears the text: a late search change that repeats the cleared text is dropped.
-  const cleared = useRef<string | null>(null);
   // Picks issues, and clears the text when it named them: every key in it is one of them. Text that named
   // something else, such as a title word, stays.
   function take(issues: { ref: string; number: number }[]) {
     issues.forEach((i) => toggle(i.ref, true));
     setText((now) => {
       const named = keysIn(now.trim());
-      const all = named.length > 0 && named.every((k) => issues.some((i) => keyOf(i.ref).toLowerCase() === k.toLowerCase() || String(i.number) === k.replace(/^#/, "")));
+      const all = named.length > 0 && named.every((k) => issues.some((i) => namesIssue(k, i)));
       if (all) cleared.current = now;
       return all ? "" : now;
     });
   }
-  // Issues the person unchecked by hand: the picker does not pick these again by itself.
-  const byHand = useRef(new Set<string>());
-  // The last issue the picker picked by itself, the text that named it and when, so typing on can take it back.
-  const auto = useRef<{ ref: string; text: string; at: number } | null>(null);
   function release(ref: string) {
     byHand.current.add(ref);
     toggle(ref, false);
@@ -195,9 +203,8 @@ export function IssuesPicker(props: {
 
   // The one open issue a full key or link names. A bare number, part of a key and a title word name none.
   const exact = useMemo(() => {
-    const name = asked.replace(/^(?:jira|github):/i, "").toLowerCase();
-    if (keys.length !== 1 || /^#?\d+$/.test(name)) return undefined;
-    const hits = matched.filter((i) => keyOf(i.ref).toLowerCase() === name);
+    if (keys.length !== 1 || /^#?\d+$/.test(asked)) return undefined;
+    const hits = matched.filter((i) => namesIssue(asked, i));
     return hits.length === 1 ? hits[0] : undefined;
   }, [keys, asked, matched]);
   const exactRef = exact?.ref;

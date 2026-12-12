@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { close, index, keysAmong, keysIn, keysInText, match, withoutKeys } from "./findIssues";
+import { close, index, keysAmong, keysIn, keysInText, match, namesIssue, withoutKeys } from "./findIssues";
 import type { FoundIssue } from "./issueFinder";
 
 const issue = (ref: string, title: string, updated_at = "2026-11-01"): FoundIssue => ({
@@ -22,6 +22,17 @@ test.each([
   ["853", "github:o/r#853"],
   ["o/r#853", "github:o/r#853"],
 ])("%s finds its issue first", (typed, ref) => expect(refs(match(ALL, typed))[0]).toBe(ref));
+
+test("a key in any case, with its tracker or without, or a number with or without # names its issue", () => {
+  const vl = issue("jira:VL-4321", "Goal page tabs");
+  const gh = issue("github:o/r#853", "Docs deploy nothing");
+  for (const text of ["VL-4321", "vl-4321", "Vl-4321", " VL-4321 ", "jira:VL-4321", "JIRA:vl-4321", "4321", "#4321"]) {
+    expect(namesIssue(text, vl), text).toBe(true);
+  }
+  for (const text of ["o/r#853", "O/R#853", "github:o/r#853", "853", "#853"]) expect(namesIssue(text, gh), text).toBe(true);
+  for (const text of ["VL-432", "VL-43210", "432", "##4321", "tabs", ""]) expect(namesIssue(text, vl), text).toBe(false);
+  for (const text of ["o/r#85", "x/r#853", "VL-853"]) expect(namesIssue(text, gh), text).toBe(false);
+});
 
 test("an exact key comes before keys that start with it, and those before titles", () => {
   expect(refs(match(ALL, "vl-432"))).toEqual(["jira:VL-432", "jira:VL-4321"]);

@@ -10,6 +10,7 @@ import { setTrackers } from "../trackers/refs";
 import type { Trackers } from "../trackers/api";
 import { MemoryRouter } from "react-router-dom";
 import { api } from "../../api";
+import { readNow } from "../../data";
 import { NOTHING_CHANGED } from "../../action";
 import { READS_AGAIN } from "../../data";
 
@@ -347,17 +348,51 @@ test("a link to another Jira site and a pull request link each say why", async (
 const LIST = { list: { issues: [VL(4321, "Goal tabs"), VL(853, "Docs"), VL(7, "Tabs again")], age_seconds: 0, error: "" } };
 const paste = (field: HTMLElement, text: string) => fireEvent.paste(field, { clipboardData: { getData: () => text } });
 
-test("a pasted key, then its suggestion chosen with a click, leaves one chip and an empty field", async () => {
-  serve(LIST);
-  const field = open();
+const JIRA = { tracker: "jira", settings: { project: "VL" } };
+
+// The picker on a goal's page: a refresh rebuilds its lists and reads the open issues again, and the picker can
+// be closed and opened again.
+function onPage() {
+  const shown = (opened: boolean) => (
+    <MantineProvider theme={theme}>
+      <IssuesPicker opened={opened} onClose={() => undefined} repos={["o/a"]} chosen={[]} source={{ ...JIRA }} action="Add to goal" onPick={() => undefined} />
+    </MantineProvider>
+  );
+  const { rerender } = render(shown(true));
+  return {
+    field: () => screen.getByRole("combobox", { name: "Find issues by key, link or text" }) as HTMLInputElement,
+    refresh: async () => {
+      rerender(shown(true));
+      await act(() => readNow(api.openIssues(["o/a"], JIRA)));
+    },
+    reopen: async () => {
+      rerender(shown(false));
+      await pass(1000);
+      rerender(shown(true));
+      await pass(20);
+    },
+  };
+}
+
+test("a pasted key, then its suggestion chosen with a click, leaves one chip and an empty field, after a refresh too", async () => {
+  fakeTime();
+  const asked = serve(LIST);
+  const page = onPage();
+  await pass(20);
+  const field = page.field();
+  paste(field, "VL-4321");
   type(field, "VL-4321");
-  const option = await screen.findByRole("option", { name: /VL-4321/, hidden: true });
+  // The click comes before the pick the paste makes at once.
+  const option = screen.getByRole("option", { name: /VL-4321/, hidden: true });
   act(() => field.blur());
   fireEvent.click(option);
   expect(await screen.findByText("1 selected")).toBeTruthy();
   expect(field.value).toBe("");
-  await new Promise((done) => setTimeout(done, 20));
+  await page.refresh();
+  await pass(2 * PAUSE_MS);
+  expect(asked.filter((u) => u.includes("/issues/list"))).toHaveLength(2);
   expect(field.value).toBe("");
+  expect(screen.getByText("1 selected")).toBeTruthy();
   expect(within(screen.getByRole("table")).getByLabelText("Pick jira:VL-4321")).toHaveProperty("checked", true);
 });
 
@@ -426,6 +461,17 @@ test("a full key typed is picked after the pause, and the field clears", async (
   await waitFor(() => expect(picked).toEqual([["jira:VL-12"]]));
 });
 
+test("a key typed with its tracker is picked from the list, with no read, and the field clears", async () => {
+  fakeTime();
+  const asked = serve({ list: { issues: [VL(12, "Twelve")], age_seconds: 0, error: "" } });
+  const field = open();
+  await pass(20);
+  type(field, "jira:VL-12");
+  expect(await screen.findByText("1 selected")).toBeTruthy();
+  expect(field.value).toBe("");
+  expect(sentToFind(asked)).toEqual([]);
+});
+
 test("typing on within the pause takes an automatic pick back", async () => {
   fakeTime();
   serve({ list: { issues: [VL(1, "One"), VL(12, "Twelve")], age_seconds: 0, error: "" } });
@@ -490,9 +536,43 @@ test("unchecking an automatic pick is not undone", async () => {
   expect(await screen.findByText("1 selected")).toBeTruthy();
   fireEvent.click(box("jira:VL-12"));
   expect(screen.getByText("0 selected")).toBeTruthy();
+  // Typed again later, on the keyboard: a key goes down before the field changes.
+  await pass(PAUSE_MS);
+  fireEvent.keyDown(field, { key: "2" });
   type(field, "VL-12");
+  expect(field.value).toBe("VL-12");
   await pass(2 * PAUSE_MS);
   expect(screen.getByText("0 selected")).toBeTruthy();
+});
+
+test("an issue unchecked by hand is picked by itself again once the picker is closed and opened", async () => {
+  fakeTime();
+  serve({ list: { issues: [VL(12, "Twelve")], age_seconds: 0, error: "" } });
+  const page = onPage();
+  await pass(20);
+  type(page.field(), "VL-12");
+  expect(await screen.findByText("1 selected")).toBeTruthy();
+  fireEvent.click(box("jira:VL-12"));
+  expect(screen.getByText("0 selected")).toBeTruthy();
+  await page.reopen();
+  type(page.field(), "VL-12");
+  expect(page.field().value).toBe("VL-12");
+  expect(await screen.findByText("1 selected")).toBeTruthy();
+  expect(page.field().value).toBe("");
+});
+
+test("a key that gave no issue is read again once the picker is closed and opened", async () => {
+  fakeTime();
+  const asked = serve({ list: { issues: [], age_seconds: 0, error: "" }, find: () => [{ key: "VL-6", issue: null, why: "VL-6 is closed" }] });
+  const page = onPage();
+  await pass(20);
+  type(page.field(), "VL-6");
+  expect(await screen.findByText("VL-6 is closed")).toBeTruthy();
+  await page.reopen();
+  type(page.field(), "VL-6");
+  await pass(2 * PAUSE_MS);
+  expect(screen.getByText("VL-6 is closed")).toBeTruthy();
+  expect(sentToFind(asked)).toEqual(["VL-6", "VL-6"]);
 });
 
 test("a title word and a bare number pick nothing", async () => {
