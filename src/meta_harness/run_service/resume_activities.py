@@ -8,7 +8,8 @@ wrote it, and the task's earlier runs, so the new workflow's runs are numbered a
 
 A task with no pull request that was sent back after a failure that was not the work's (failures.goes_on) goes on
 from its last coding run's work, the way a run paused with its goal does (pause_activities.py). So this activity
-also names that run and its pair, which the new workflow goes on from on the same model.
+also names that run and its pair, which the new workflow goes on from on the same model. The run is one of the task's
+current work: a run before its last fresh start (work_began_at) belongs to work that send-back set aside.
 """
 
 import asyncio
@@ -45,32 +46,41 @@ class ResumeState:
     clean_head: str = ""
     clean: str = ""
     # The task's last coding run, which a retry after a failure that was not the work's goes on from, and its pair.
-    # "" and None when the task has a pull request or no coding run. None for the pair when it can no longer be
-    # resolved: the retry then starts from the base.
+    # "" and None when the task has a pull request or its current work has no coding run. None for the pair when it
+    # can no longer be resolved: the retry then starts from the base.
     last_run: str = ""
     last_by: Candidate | None = None
 
 
-def _earlier_runs(task_id: str) -> list[Attempt]:
+def _earlier_runs(task_id: str, began: str | None = None) -> tuple[list[Attempt], list[Attempt]]:
+    """The task's runs, oldest first, and those of its current work: the runs that ended after that work began
+    (began, the task's work_began_at), or all of them when it has no such time. Every run numbers the next ones. Only
+    a run of the current work is one a retry may go on from: a run before a reopen made the pull request that merged,
+    and a run before a retry that started afresh made the work that retry set aside (tasks/store.py _next_work)."""
     with db.session(autocommit=True) as conn:
         rows = conn.execute(
-            "SELECT attempt_no, route_tier, candidate, id, decision, detail, spent_usd, pr_review FROM run_service.run "
+            "SELECT attempt_no, route_tier, candidate, id, decision, detail, spent_usd, pr_review, "
+            "ended_at > coalesce(%s::timestamptz, '-infinity') FROM run_service.run "
             "WHERE task_id = %s ORDER BY attempt_no",
-            (task_id,),
+            (began, task_id),
         ).fetchall()
-    return [
-        Attempt(
-            attempt=row[0],
-            tier=row[1],
-            candidate=row[2],
-            run_id=row[3],
-            decision=row[4],
-            detail=row[5] or "",
-            spent_usd=str(row[6] if row[6] is not None else Decimal(0)),
-            pr_review=bool(row[7]),
+    runs = [
+        (
+            Attempt(
+                attempt=row[0],
+                tier=row[1],
+                candidate=row[2],
+                run_id=row[3],
+                decision=row[4],
+                detail=row[5] or "",
+                spent_usd=str(row[6] if row[6] is not None else Decimal(0)),
+                pr_review=bool(row[7]),
+            ),
+            bool(row[8]),
         )
         for row in rows
     ]
+    return [attempt for attempt, _ in runs], [attempt for attempt, current in runs if current]
 
 
 def last_clean_review(task_id: str) -> tuple[str, str]:
@@ -109,8 +119,9 @@ def author_of(attempts: list[Attempt]) -> Candidate | None:
 
 
 def last_coding_run(attempts: list[Attempt]) -> tuple[str, Candidate | None]:
-    """The task's last run that was not a review or a fix, and its pair: the run whose work a retry after a failure
-    that was not the work's goes on from. ("", None) when it has none."""
+    """The last run of attempts that was not a review or a fix, and its pair: given the runs of the task's current
+    work, the run whose work a retry after a failure that was not the work's goes on from. ("", None) when it has
+    none."""
     for attempt in reversed(attempts):
         if attempt.tier not in LOOP_TIERS:
             return attempt.run_id, _pair(attempt.candidate)
@@ -123,12 +134,12 @@ async def resume_state(task_id: str) -> ResumeState:
         task = await asyncio.to_thread(lambda: _tasks().get(task_id))
     except TaskApiError as err:
         raise _task_api_error(err) from err
-    attempts = await asyncio.to_thread(_earlier_runs, task_id)
+    attempts, current = await asyncio.to_thread(_earlier_runs, task_id, task.get("work_began_at"))
     pr_url = task.get("pr_url") or ""
     if not pr_url or code_hosts.is_local(task["repo"]):
         if task.get("resume") != failures.GOES_ON:
             return ResumeState(attempts=attempts)
-        last_run, last_by = last_coding_run(attempts)
+        last_run, last_by = last_coding_run(current)
         return ResumeState(attempts=attempts, last_run=last_run, last_by=last_by)
     try:
         repo, number = code_hosts.pr_number(pr_url)
