@@ -2,10 +2,10 @@
 // (planner/issue_finder.py). Each is described in the goals feature's api.ts, and the store holds one copy of each
 // (data.ts), so every part showing the same repos' issues shares it and hears what changes it.
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../api";
-import { errorText } from "../../components/ReadFailed";
-import { fresh, readNow, useData } from "../../data";
+import { openText } from "../../components/ReadFailed";
+import { fresh, readNow, useAsked, useData } from "../../data";
 import type { IssueSource } from "../trackers/api";
 import { holderName } from "./holder";
 
@@ -44,8 +44,8 @@ export interface FoundKey {
   why: string;
 }
 
-// Issues by key, read now through the store: for a key the person typed whole or pasted. links: the links the
-// keys were read from, by key. The service is sent the link, which tells it the site.
+// Issues by key, read now through the store: for a key the person typed whole. links: the links the keys were
+// read from, by key. The service is sent the link, which tells it the site.
 export const finder = {
   find: (keys: string[], repos: string[], source?: IssueSource, links: Record<string, { link: string }> = {}) =>
     fresh(api.issuesByKey(keys.map((key) => links[key]?.link ?? key), repos, source)),
@@ -60,20 +60,60 @@ export interface ReadKeys {
   why: string[];
 }
 
-export async function readKeys(keys: string[], repos: string[], source?: IssueSource, goalId?: string, links: Record<string, { link: string }> = {}): Promise<ReadKeys> {
-  try {
-    const { found } = await finder.find(keys, repos, source, links);
-    const taken: ReadKeys["taken"] = [];
-    const why: string[] = [];
-    for (const { key, issue, why: reason } of found) {
-      if (!issue || reason) why.push(reason || `${key} was not found`);
-      else if (issue.held_by && issue.held_by !== goalId) why.push(`${key} is already in ${holderName(issue.held_by)}`);
-      else taken.push({ key, issue });
-    }
-    return { found, taken, why };
-  } catch (err) {
-    return { found: [], taken: [], why: [`${keys.join(", ")} could not be read: ${errorText(err)}. Paste them again.`] };
+// What the service found for each key, checked: an issue another goal holds is no issue to take.
+function checkKeys(found: FoundKey[], goalId?: string): ReadKeys {
+  const taken: ReadKeys["taken"] = [];
+  const why: string[] = [];
+  for (const { key, issue, why: reason } of found) {
+    if (!issue || reason) why.push(reason || `${key} was not found`);
+    else if (issue.held_by && issue.held_by !== goalId) why.push(`${key} is already in ${holderName(issue.held_by)}`);
+    else taken.push({ key, issue });
   }
+  return { found, taken, why };
+}
+
+// The keys a paste or a field asked for, and when (useAsked): an answer the store held from before is not this one's.
+interface KeysAsked {
+  keys: string[];
+  repos: string[];
+  source?: IssueSource;
+  goalId?: string;
+  links: Record<string, { link: string }>;
+  at: number;
+}
+
+const keysRead = (asked: KeysAsked) => api.issuesByKey(asked.keys.map((key) => asked.links[key]?.link ?? key), asked.repos, asked.source);
+
+// Keys a person pasted, read through the store and checked as the picker checks them (ReadKeys). `take` gets the
+// answer read since the ask, once, and `reading` lasts until it has: a field that shows the issues taken never
+// empties between the answer and their move into it. While the read fails, `failed` says so, and the store reads
+// it again by itself. An ask while one is out reads the keys of both.
+export function useReadKeys(take: (read: ReadKeys) => void): {
+  ask: (keys: string[], repos: string[], source?: IssueSource, goalId?: string, links?: Record<string, { link: string }>) => void;
+  reading: boolean;
+  failed: string | null;
+} {
+  const [asked, setAsked] = useState<KeysAsked | null>(null);
+  const out = useRef<KeysAsked | null>(null);
+  // Each ask reads the keys now, even ones read before. The store's error is already the text a person reads
+  // (errorText).
+  const { data, error } = useAsked(asked ? keysRead(asked) : null, asked?.at ?? 0);
+  const latest = useRef(take);
+  latest.current = take;
+  useEffect(() => {
+    if (!asked || !data) return;
+    out.current = null;
+    setAsked(null);
+    latest.current(checkKeys(data.found, asked.goalId));
+  }, [asked, data]);
+  const ask = useCallback((keys: string[], repos: string[], source?: IssueSource, goalId?: string, links: Record<string, { link: string }> = {}) => {
+    const before = out.current;
+    const next = { keys: [...new Set([...(before?.keys ?? []), ...keys])], repos, source, goalId, links: { ...before?.links, ...links }, at: Date.now() };
+    out.current = next;
+    setAsked(next);
+  }, []);
+  // Reading until the keys are taken, which is a render after the answer lands.
+  return { ask, reading: asked !== null && !error, failed: asked && error ? `${asked.keys.join(", ")} could not be read: ${openText(error)}. Paste them again.` : null };
 }
 
 // The open issues to pick from, read when the picker opens. Opening it again shows the store's copy at once and

@@ -1,18 +1,13 @@
 // Created by the meta-harness in run t-46c9a7c1ad78:run-1 on harness:pi-careful/claude:claude-opus-5-5.
 
-import type { Run } from "../../action";
-import { errorText } from "../../components/ReadFailed";
-import { useEffect, useState } from "react";
+import { useAction, type Action, type Run } from "../../action";
+import { Failed } from "../../components/Failed";
+import { useState } from "react";
 import { Alert, Anchor, Button, Group, List, Stack, Text } from "@mantine/core";
 import { IconSparkles } from "@tabler/icons-react";
 import { api } from "../../api";
 import type { EnrichRequest, GoalProposal } from "./api";
 import { SubTitle } from "../../components/ui";
-import { useAction } from "../../action";
-
-function message(err: unknown): string {
-  return errorText(err);
-}
 
 // "Improve with AI" beside a goal's description. A model writes a more detailed statement and it replaces the
 // description at once: the operator asked for it, so there is no proposal to compare and accept. What was
@@ -22,7 +17,7 @@ export function ImproveGoal({
   statement,
   context,
   onAccept,
-  onWriting,
+  action,
   settle,
 }: {
   // The description as it is now: what the new one is written from.
@@ -31,56 +26,39 @@ export function ImproveGoal({
   context: Omit<EnrichRequest, "statement">;
   // Takes the new text: fills the form's field, or saves it on the goal. A refusal throws, for this to show.
   onAccept: (statement: string) => Promise<void> | void;
-  // Told when the model starts and stops writing, so the field it fills can say so inside it.
-  onWriting?: (writing: boolean) => void;
+  // The page's own action for Improve with AI, when the field it fills says inside it that the model is writing:
+  // the page reads the action's busy.
+  action?: Action;
   // Waits for an edit still being saved and gives the description as saved, or nothing if there was none.
   settle?: () => Promise<string | undefined>;
 }) {
-  const [asking, setAsking] = useState(false);
-  useEffect(() => onWriting?.(asking), [asking, onWriting]);
-  const [error, setError] = useState<string | null>(null);
+  const own = useAction();
+  const improving = action ?? own;
+  const undoing = useAction();
   // What the model wrote and the description it replaced, until the operator moves on.
   const [done, setDone] = useState<(GoalProposal & { original: string }) | null>(null);
-  const [undoing, setUndoing] = useState(false);
-  const { busy, act } = useAction();
 
-  const ask = () => act(improve);
+  const ask = () => {
+    undoing.clear();
+    return improving.act(improve);
+  };
 
   async function improve(run: Run) {
-    setAsking(true);
-    setError(null);
     setDone(null);
     const original = (await settle?.()) ?? statement;
-    let made: GoalProposal;
-    try {
-      made = await run(api.enrichGoal({ ...context, statement: original.trim() }));
-    } catch (err) {
-      setError(`${message(err)} The description is kept as you typed it, and the goal can still be saved. Try again later.`);
-      setAsking(false);
-      return;
-    }
-    try {
-      await onAccept(made.statement);
-      setDone({ ...made, original });
-    } catch (err) {
-      setError(`The new description was not saved: ${message(err)}. The description is as it was. Fix what it names, then try again.`);
-    } finally {
-      setAsking(false);
-    }
+    const made = await run(api.enrichGoal({ ...context, statement: original.trim() }));
+    await onAccept(made.statement);
+    setDone({ ...made, original });
   }
 
-  async function undo() {
-    if (!done) return;
-    setUndoing(true);
-    try {
-      await onAccept(done.original);
+  const undo = (original: string) => {
+    improving.clear();
+    return undoing.act(async () => {
+      await onAccept(original);
       setDone(null);
-    } catch (err) {
-      setError(`The earlier description was not put back: ${message(err)}. Try Undo again.`);
-    } finally {
-      setUndoing(false);
-    }
-  }
+    });
+  };
+  const failed = improving.failed ?? undoing.failed;
 
   return (
     <Stack gap="xs" data-testid="improve-goal">
@@ -89,7 +67,7 @@ export function ImproveGoal({
           size="compact-sm"
           variant="light"
           leftSection={<IconSparkles size={14} />}
-          loading={asking || busy}
+          loading={improving.busy}
           disabled={!statement.trim()}
           onClick={() => void ask()}
         >
@@ -99,13 +77,22 @@ export function ImproveGoal({
         {done && (
           <Text size="sm" c="dimmed" data-testid="improve-done">
             Rewritten with more detail.{" "}
-            <Anchor component="button" type="button" size="sm" disabled={undoing} onClick={() => void undo()}>Undo</Anchor>
+            <Anchor component="button" type="button" size="sm" disabled={undoing.busy} onClick={() => void undo(done.original)}>Undo</Anchor>
           </Text>
         )}
       </Group>
-      {error && (
-        <Alert color="orange" title="The description was not improved" data-testid="improve-failed" withCloseButton onClose={() => setError(null)}>
-          <Text size="sm">{error}</Text>
+      {failed && (
+        <Alert
+          color="orange"
+          title={improving.failed ? "The description was not improved" : "Undo did not put the earlier description back"}
+          data-testid="improve-failed"
+          withCloseButton
+          onClose={() => {
+            improving.clear();
+            undoing.clear();
+          }}
+        >
+          <Failed failure={failed} />
         </Alert>
       )}
       {done && done.questions.length > 0 && (

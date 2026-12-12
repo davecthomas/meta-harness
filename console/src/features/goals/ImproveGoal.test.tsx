@@ -9,6 +9,7 @@ import { NewGoal } from "./NewGoal";
 import { ImproveGoal } from "./ImproveGoal";
 import { api } from "../../api";
 import { useSent } from "./useSent";
+import { CHECK_FIRST, NOTHING_CHANGED } from "../../action";
 
 function respond(body: unknown, status = 200) {
   return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
@@ -110,7 +111,8 @@ test("a failed call says so, keeps the text, and the goal can still be saved", a
 
   const failed = await screen.findByTestId("improve-failed");
   expect(failed.textContent).toContain("could not propose a statement: the model did not answer");
-  expect(failed.textContent).toContain("kept as you typed it");
+  // A gateway's 502 may come after the work was done: the next step is to check, not to press again.
+  expect(failed.textContent).toContain(CHECK_FIRST);
   expect(description().value).toBe("Fix the save bugs");
   expect(screen.queryByTestId("improve-proposal")).toBeNull();
 
@@ -139,7 +141,8 @@ test("on a goal's page the new description is saved at once, and a refusal says 
   );
   fireEvent.click(screen.getByRole("button", { name: "Improve with AI" }));
   const failed = await screen.findByTestId("improve-failed");
-  expect(failed.textContent).toContain("was not saved: the goal is met");
+  expect(failed.textContent).toContain("the goal is met: reopen it to change it");
+  expect(failed.textContent).toContain(NOTHING_CHANGED);
   expect(screen.queryByTestId("improve-done")).toBeNull();
 
   refuse = false;
@@ -147,4 +150,39 @@ test("on a goal's page the new description is saved at once, and a refusal says 
   await screen.findByTestId("improve-done");
   expect(accepted).toEqual([{ statement: PROPOSAL.statement }, { statement: PROPOSAL.statement }]);
   expect(saved).toEqual([PROPOSAL.statement]);
+});
+
+test("on a goal's page, a save of the new description that gets no answer says Muxxy may have saved it: check first", async () => {
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url === "/v1/goals/enrich") return respond({ ...PROPOSAL, goal_id: "g-1" });
+    if (url === "/v1/goals/g-1/enrich/accept") return Promise.reject(new TypeError("Failed to fetch"));
+    return respond({ detail: "not stubbed" }, 404);
+  });
+  render(
+    <MantineProvider theme={theme}>
+      <SavingImprove saved={[]} />
+    </MantineProvider>,
+  );
+  const button = screen.getByRole("button", { name: "Improve with AI" });
+  fireEvent.click(button);
+  // Busy from the press, in the same frame, until the failure shows.
+  expect(button.hasAttribute("data-loading")).toBe(true);
+
+  const failed = await screen.findByTestId("improve-failed");
+  expect(failed.textContent).toContain(CHECK_FIRST);
+  expect(failed.textContent).not.toContain(NOTHING_CHANGED);
+  expect(within(failed).getByTestId("said-details").textContent).toContain("Failed to fetch");
+  expect(screen.queryByTestId("improve-done")).toBeNull();
+  await waitFor(() => expect(button.hasAttribute("data-loading")).toBe(false));
+});
+
+test("New goal's description says the model is writing for as long as Improve with AI is busy", async () => {
+  let answer: (response: Response) => void = () => undefined;
+  newGoal(() => new Promise<Response>((done) => (answer = done)));
+  await typeAndImprove("Fix the save bugs");
+
+  expect((await screen.findByTestId("ai-writing-field")).textContent).toBe("AI is improving it");
+  answer(new Response(JSON.stringify(PROPOSAL), { status: 200, headers: { "Content-Type": "application/json" } }));
+  await screen.findByTestId("improve-done");
+  expect(screen.queryByTestId("ai-writing-field")).toBeNull();
 });

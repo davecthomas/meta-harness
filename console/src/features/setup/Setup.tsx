@@ -66,9 +66,9 @@ function WorkspaceStep({ found, place }: { found: Found; place: Place | null }) 
   const reachable = useData(api.goalRepos());
   const offered = reachable.data?.map((repo) => repo.name) ?? (reachable.error ? [] : null);
   const failed = reachable.data ? null : reachable.error;
+  // The repositories as saved: a save's answer shows here at once (settings `shows`), and the field waits while
+  // the save is out.
   const planner = found.settings.planner;
-  // The repositories just picked, shown while their save is out.
-  const [picking, setPicking] = useState<string[] | null>(null);
   const picks = useAction();
 
   // From the settings as they are now, so nothing saved elsewhere meanwhile is put back.
@@ -81,10 +81,7 @@ function WorkspaceStep({ found, place }: { found: Found; place: Place | null }) 
     }
     await run(api.saveSettings({ ...now, planner: change(now.planner) }));
   }
-  const saveRepos = (next: string[]) => {
-    setPicking(next);
-    void picks.act((run) => save((now) => ({ ...now, repos: next }), run)).finally(() => setPicking(null));
-  };
+  const saveRepos = (next: string[]) => void picks.act((run) => save((now) => ({ ...now, repos: next }), run));
   const saveTracker = (name: string) => (value: string | null, run: Run) =>
     save((now) => {
       const all = now.tracker_settings ?? {};
@@ -102,7 +99,13 @@ function WorkspaceStep({ found, place }: { found: Found; place: Place | null }) 
           <ReadFailed what="your repositories" error={failed} more={reachable.more} />
         ) : (
           <Stack gap={4}>
-            <RepoPick offered={offered} value={picking ?? planner.repos} onChange={saveRepos} label="Repositories" disabled={picks.busy} />
+            <RepoPick offered={offered} value={planner.repos} onChange={saveRepos} label="Repositories" disabled={picks.busy} />
+            {picks.busy && (
+              <Group gap="xs" role="status" data-testid="repos-saving">
+                <Loader size="xs" />
+                <Text size="sm" c="dimmed">Saving your repositories.</Text>
+              </Group>
+            )}
             {picks.failed && <Failed failure={picks.failed} />}
           </Stack>
         )}

@@ -1,5 +1,5 @@
 import { Details, Said } from "../../components/Said";
-import { errorText } from "../../components/ReadFailed";
+import { Failed } from "../../components/Failed";
 import { useState } from "react";
 import { useNow } from "../../clock";
 import { Link } from "react-router-dom";
@@ -118,39 +118,29 @@ function NeedsYou({ needs, planning, goalId, label, onDone }: { needs: Need[]; p
   );
 }
 
+// What asked for an update now, to the action that asks (useAction `by`): the panel's button, or an action taken
+// from the panel, after which the panel says the update is on its way where the need was.
+const ASK = "ask";
+const NEED = "need";
+
 // The planner keeping the operator up to date, at the head of the goal's page: its latest update in plain
 // language (where the goal stands, what changed, what needs the operator, what happens next), the ones before
 // it, and a way to ask for one now. open: the goal is not closed, so its updates are reread as it moves.
 // Nothing is shown when updates are off, or for a goal that never had one and will not get one.
 export function PlannerUpdates({ goalId, open, planning = false, label = null }: { goalId: string; open: boolean; planning?: boolean; label?: string | null }) {
   const read: PlannerUpdatesRead | null = useData(api.goalUpdates(goalId)).data;
-  const [refused, setRefused] = useState<string | null>(null);
-  const [acted, setActed] = useState(false);
   const [earlier, setEarlier] = useState(false);
   // The store reads the updates again when the goal changes, a new update included (goal_update_written). The
   // clock keeps the latest's age true in between.
   const now = useNow(open, 60_000);
 
-  const { busy: asking, act } = useAction();
-  const ask = () =>
-    act(async (run) => {
-      setRefused(null);
-      try {
-        await run(api.askForGoalUpdate(goalId));
-      } catch (err) {
-        setRefused(errorText(err));
-      }
-    });
-
+  // Asks for an update now: from Ask for an update, or after an action taken from the panel (NEED).
+  const { busy, by, failed, act } = useAction();
+  const ask = (control: string) => act((run) => run(api.askForGoalUpdate(goalId)), control);
+  const asking = busy && by === ASK;
   // An action taken from the panel: the need it answered is hidden at once, and a new update is asked for.
-  async function done() {
-    setActed(true);
-    try {
-      await ask();
-    } finally {
-      setActed(false);
-    }
-  }
+  const acted = busy && by === NEED;
+  const done = () => ask(NEED);
 
   const updates = read?.updates ?? [];
   const waitsOn = useWaitingNeeds();
@@ -213,7 +203,7 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
           </Stack>
         </Group>
         {open && (
-          <Button size="xs" variant="default" style={{ flexShrink: 0 }} leftSection={<IconRefresh size={14} />} loading={asking} onClick={() => void ask()}>
+          <Button size="xs" variant="default" style={{ flexShrink: 0 }} leftSection={<IconRefresh size={14} />} loading={asking} disabled={acted} onClick={() => void ask(ASK)}>
             Ask for an update
           </Button>
         )}
@@ -271,8 +261,8 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
           )}
         </Stack>
       )}
-      {refused && <Alert color="red" variant="light" mt="sm" p="xs" data-testid="planner-update-refused">{refused}</Alert>}
-      {read.error && !refused && (
+      {failed && <Alert color="red" variant="light" mt="sm" p="xs" data-testid="planner-update-refused"><Failed failure={failed} /></Alert>}
+      {read.error && !failed && (
         <Text size="sm" c="dimmed" mt="sm" pl={50} component="div">
           The planner could not write its latest update. It tries again every minute. Press Ask for an update to try now.
           <Details>{read.error}</Details>
