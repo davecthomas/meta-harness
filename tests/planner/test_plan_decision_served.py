@@ -118,3 +118,30 @@ def test_an_approved_plan_of_a_goal_with_work_going_on_offers_plan_again_at_ever
 def test_an_approved_plan_of_any_other_goal_offers_nothing(status: str) -> None:
     goal = _goal("standard", status, plan_approved_at="2026-12-01T10:00:00Z")
     assert actions.plan_decision(goal, PLAN)["buttons"] == []
+
+
+SPEND_STOP = "planning has spent $5.00 of the $5 it may spend on this goal without asking"
+
+
+def test_a_plan_yolo_stopped_at_serves_its_own_state_and_says_it_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Both places YOLO stops on the plan: a version it cannot approve or that stopped at a limit, and a review
+    # that left serious problems open. Each waits for its owner, so neither says Muxxy is still at work.
+    monkeypatch.setattr(actions, "invalid_said", lambda goal, plan: ["It is too big."])
+    goal = _goal("yolo")
+    review = {"state": "done", "version": 2, "counts": {"found": 1, "open": 1}, "findings": [OPEN_BLOCKING]}
+    stops = [
+        actions.plan_decision(goal, {**PLAN, "invalid": ["too big"]}, yolo_stop=SPEND_STOP),
+        actions.plan_decision(goal, {**PLAN, "stopped_at": "turns"}, yolo_stop=SPEND_STOP),
+        actions.plan_decision(goal, PLAN, review=review, yolo_stop=SPEND_STOP),
+    ]
+    for stop in stops:
+        assert stop["state"] == "stopped"
+        assert stop["says"] == f"YOLO stopped: {SPEND_STOP}."
+        assert _actions(stop)[0] == "replan"
+
+
+@pytest.mark.parametrize("autonomy", AUTONOMY)
+def test_a_planner_task_that_has_not_started_still_serves_waiting(autonomy: str) -> None:
+    # Muxxy is at work on it: the page says the AI is planning, and reads the plan again until the task starts.
+    assert actions.plan_decision(_goal(autonomy), None)["state"] == "waiting"
+    assert actions.plan_decision(_goal(autonomy), None, yolo_stop=SPEND_STOP)["state"] == "waiting"

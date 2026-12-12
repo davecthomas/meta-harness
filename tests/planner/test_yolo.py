@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from meta_harness.config import kinds
 from meta_harness.config import store as config_store
-from meta_harness.planner import store, yolo
+from meta_harness.planner import actions, store, yolo
 from meta_harness.planner.service import create_app
 
 from .test_planner import OPERATOR, REPO, Events, FakeTasks, FakeTracker, _label, _no_title, migrated, registry  # noqa: F401
@@ -97,6 +97,23 @@ async def test_a_spend_stop_does_not_block_an_approval():
 
     assert await yolo.step(goal, {"version": 1}, _decision("approve_plan"), press, events) == "approve_plan"
     assert press.calls == [(goal["id"], "approve_plan", goal["owner"])]
+
+
+def test_a_plan_stopped_by_a_planning_spend_refusal_says_once_that_it_stopped(monkeypatch):
+    # The planner may not start another run without asking (planning_spend.refusal), so the plan waits for its
+    # owner: the page says so once, in a state of its own, and never that the planner is still at work.
+    monkeypatch.setattr(actions, "invalid_said", lambda goal, plan: ["It is too big."])
+    goal = _goal(plan_task_id=None)
+    why = "planning has spent $5.00 of the $5 it may spend on this goal without asking"
+    review = {"findings": [{"status": "open", "severity": "blocking", "says": "a problem"}], "counts": {"found": 1}}
+    for plan, found in [
+        ({"version": 2, "drafts": [{}], "invalid": ["too big"]}, None),
+        ({"version": 2, "drafts": [{}]}, review),
+    ]:
+        shown = yolo.for_page(goal, plan, actions.plan_decision(goal, plan, review=found, yolo_stop=why))
+        assert shown["state"] == "stopped"
+        assert shown["says"] == f"YOLO stopped: {why}."
+        assert shown["buttons"][0]["action"] == "replan" and "acts" not in shown and not shown.get("quiet")
 
 
 @db_test

@@ -10,6 +10,7 @@ import { theme } from "../../theme";
 import { ApprovedPlan, GoalPlan, inOrder, splitBody, plannedIn, planningFor, stagesOf } from "./GoalPlan";
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   replanSaid = undefined;
 });
@@ -804,6 +805,46 @@ test("a planning goal the server says waits for its planning task shows that AI 
   expect(await screen.findByText("AI is planning this goal")).toBeTruthy();
   expect(screen.getByTestId("plan-waiting")).toBeTruthy();
   expect(screen.queryByTestId("plan-drafting")).toBeNull();
+});
+
+test("a plan YOLO stopped at says why once, never that AI is planning, and is read on no pace", async () => {
+  vi.useFakeTimers();
+  const yolo = { ...GOAL, autonomy: "yolo" } as Goal;
+  const says = "YOLO stopped: planning has spent $5.00 of the $5 it may spend on this goal without asking.";
+  const p = served(planned({ invalid: ["too big"] }), yolo);
+  const { asked } = show({ ...p, decision: { ...p.decision!, state: "stopped", says, buttons: [{ action: "replan", label: "Plan again" }] } }, yolo);
+  await act(() => vi.advanceTimersByTimeAsync(16_000));
+  expect(screen.getByTestId("plan-stopped").textContent).toBe(says);
+  expect(screen.getAllByText(says)).toHaveLength(1);
+  expect(screen.queryByText("AI is planning this goal")).toBeNull();
+  expect(screen.queryByTestId("plan-waiting")).toBeNull();
+  expect(asked.filter((a) => a.url === "/v1/goals/g-1/plan")).toHaveLength(1);
+});
+
+test("on the Plan tab a plan YOLO stopped at leaves why to the decision bar above", async () => {
+  const yolo = { ...GOAL, autonomy: "yolo" } as Goal;
+  const says = "YOLO stopped: planning has spent $5.00 of the $5 it may spend on this goal without asking.";
+  const p = served(planned({ invalid: ["too big"] }), yolo);
+  serve({ ...p, decision: { ...p.decision!, state: "stopped", says, buttons: [{ action: "replan", label: "Plan again" }] } }, yolo);
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <GoalPlan goal={yolo} embedded onApproved={() => undefined} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  await screen.findByTestId("draft-store");
+  expect(screen.queryByTestId("plan-stopped")).toBeNull();
+  expect(screen.queryByText("AI is planning this goal")).toBeNull();
+});
+
+test("a planner task waiting its turn is read again on a pace until it starts", async () => {
+  vi.useFakeTimers();
+  const p = served({ ...planned(), plan: null, planning_task_id: null });
+  const { asked } = show({ ...p, decision: { ...p.decision!, state: "waiting" } as any });
+  await act(() => vi.advanceTimersByTimeAsync(16_000));
+  expect(screen.getByTestId("plan-waiting")).toBeTruthy();
+  expect(asked.filter((a) => a.url === "/v1/goals/g-1/plan").length).toBeGreaterThan(1);
 });
 
 test("a goal that waits for the choice of unready issues does not say AI is planning", async () => {
