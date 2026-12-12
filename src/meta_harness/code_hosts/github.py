@@ -55,6 +55,7 @@ from urllib.parse import quote
 from meta_harness import acting, errors, github_app, local_repos, outbound, remote
 from meta_harness import work as _work
 from meta_harness.github_app import GitHubAppError, GitHubApps, git_auth_env
+from meta_harness.said import capped
 from meta_harness.run_service.provenance import Provenance, commit_message, stamp
 from meta_harness.code_hosts.base import (
     CodeHostError,
@@ -646,44 +647,86 @@ async def _git_command(git_dir: Path, workspace: Path, args: tuple[str, ...]) ->
     )
 
 
+# The most of a git command's standard error that its error keeps: its reason, never a flood.
+GIT_ERROR_BYTES = 4_096
+# How long git has to exit once its output has ended on its own.
+GIT_EXIT_SECONDS = 5
+
+
 async def read_git(
     git_dir: Path, workspace: Path, *args: str, limit: int, env: dict[str, str] | None = None
 ) -> tuple[bytes, bool]:
-    """Like `run_git`, but reads at most `limit` bytes of git's output as it arrives. When there is more, git is
-    stopped (ended, then waited for) and the second value is True, so a huge diff never sits in memory."""
+    """Like `run_git`, but reads at most `limit` bytes of git's output as it arrives, so a huge diff never sits in
+    memory. When there is more, the second value is True. Git is stopped at once when the read ends any way but
+    with the end of its output: cut, canceled or failed. A failure says what git wrote to its standard error, as
+    `run_git`'s does."""
     command = await _git_command(git_dir, workspace, args)
     process = await asyncio.create_subprocess_exec(
         *command,
         stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE,
         env=environment.for_child(env) if env else None,
     )
-    assert process.stdout is not None
-    out = bytearray()
-    cut = False
-    try:
+    assert process.stdout is not None and process.stderr is not None
+    stdout = process.stdout
+    out, told = bytearray(), bytearray()
+    killed = False
+
+    def end() -> None:
+        """Kills git unless it has exited or was killed already. A second kill could race asyncio for git's exit
+        status."""
+        nonlocal killed
+        if not killed and process.returncode is None:
+            killed = True
+            process.kill()
+
+    async def read_out() -> bool:
+        """Reads git's output up to the limit. True when there was more, and git is killed."""
         while len(out) <= limit:
-            chunk = await process.stdout.read(min(65_536, limit + 1 - len(out)))
+            chunk = await stdout.read(min(65_536, limit + 1 - len(out)))
             if not chunk:
-                break
-            out += chunk
-        if len(out) > limit:
-            cut = True
-            del out[limit:]
-    finally:
-        if process.returncode is None:
-            if cut:
-                process.kill()
-            else:
                 # Output ended on its own; give git a moment to exit before ending it.
                 try:
-                    await asyncio.wait_for(process.wait(), 5)
+                    await asyncio.wait_for(process.wait(), GIT_EXIT_SECONDS)
                 except TimeoutError:
-                    process.kill()
-        await process.wait()
+                    end()
+                return False
+            out.extend(chunk)
+        end()
+        del out[limit:]
+        return True
+
+    try:
+        # Standard error is read beside the output, so git never blocks on a full pipe there.
+        cut, _ = await asyncio.gather(read_out(), _keep_start(process.stderr, told, GIT_ERROR_BYTES))
+    finally:
+        end()
+        await _drained(process)
     if not cut and process.returncode != 0:
-        raise CodeHostError(f"{' '.join(command[:2])} {' '.join(args[:2])} failed with status {process.returncode}")
+        raise _failed(f"{' '.join(command[:2])} {' '.join(args[:2])}", process.returncode, bytes(told))
     return bytes(out), cut
+
+
+async def _keep_start(stream: asyncio.StreamReader, kept: bytearray, most: int) -> None:
+    """Reads the stream to its end, keeping its first `most` bytes."""
+    while chunk := await stream.read(65_536):
+        kept.extend(chunk[: max(0, most - len(kept))])
+
+
+async def _drained(process: asyncio.subprocess.Process) -> None:
+    """Waits for the process to exit. What it left in its pipes is read and dropped first: asyncio does not see a
+    process exit while a pipe it paused still holds output."""
+    for stream in (process.stdout, process.stderr):
+        while stream is not None and await stream.read(65_536):
+            pass
+    await process.wait()
+
+
+def _failed(command: str, status: int | None, stderr: bytes) -> CodeHostError:
+    """The error for a git command that failed: the start of what it wrote to its standard error, or its exit
+    status when it wrote nothing. `_run` and `read_git` both raise it, so each failure says why."""
+    reason = capped(stderr[:GIT_ERROR_BYTES].decode(errors="replace").strip(), GIT_ERROR_BYTES)
+    return CodeHostError(f"{command} failed: {reason}" if reason else f"{command} failed with status {status}")
 
 
 def refuse_nested_repos(workspace: Path) -> None:
@@ -722,7 +765,7 @@ async def _run(*args: str, check: bool = True, env: dict[str, str] | None = None
         ) from err
     out, err = await process.communicate()
     if check and process.returncode != 0:
-        raise CodeHostError(f"{' '.join(args[:3])} failed: {err.decode(errors='replace').strip()}")
+        raise _failed(" ".join(args[:3]), process.returncode, err)
     return out.decode(errors="replace").strip()
 
 
