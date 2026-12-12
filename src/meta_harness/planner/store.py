@@ -89,7 +89,7 @@ LINK_COLUMNS = (
     "set_aside, "
     # The parts done before a person undid its split, which its task leaves as they are (undo_split.py).
     "split_undone, "
-    # Why the planner chose the issue's repo (the watch-a-label spec).
+    # Why the planner chose the issue's repo (the label watch, label_watch.py).
     "repo_reason, "
     # The closing comment the issue's tracker took before it refused the close (closing.py).
     "closing_said"

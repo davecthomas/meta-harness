@@ -1,6 +1,6 @@
 # Created by the meta-harness in run t-0a58c4559386:run-1 on harness:pi-careful/claude:claude-opus-5-5.
 
-"""A watching goal's intake: its new issues are planned while it stays active (docs/specs/watch-a-label.md, part 3;
+"""A watching goal's intake: its new issues are planned while it stays active (docs/technical-design.md, "The intake";
 planner/intake.py)."""
 
 import asyncio

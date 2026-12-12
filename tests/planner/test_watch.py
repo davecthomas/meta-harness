@@ -1,6 +1,6 @@
 # Created by the meta-harness in run t-69e7104d7361:run-2 on harness:pi-careful/claude:claude-opus-5-5.
 
-"""A goal that watches a label (docs/specs/watch-a-label.md, part 1; planner/watch.py)."""
+"""A goal that watches a label (docs/technical-design.md, "Watching a label"; planner/watch.py)."""
 
 import asyncio
 import json
