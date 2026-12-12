@@ -190,6 +190,8 @@ log = logging.getLogger("meta_harness.planner")
 
 # The goals a timed sweep covers, whose record of their issues' states it keeps current.
 SWEPT_STATUSES = ("active", "budget_exhausted")
+# The name a goal's sweep, follow-up and plan's turn keep what they could not do under (swept).
+SWEEP = "sweep"
 # How long a read of the tracker for a goal no sweep covers stands, before its page reads it again.
 STATE_CHECK_SECONDS = 60.0
 # How long a repo's usual check times are kept before they are read again.
@@ -872,12 +874,22 @@ def create_app(
         async with locks.setdefault(goal["id"], asyncio.Lock()):
             return await follow_up_goal(goal, tracker, tasks, events, host)
 
-    def swept(goal_id: str, errors: list[str]) -> None:
-        """Keep what a goal's latest sweep or follow-up could not do, for its page and GET /v1/supervisor, and
-        log it when it changes: every minute's sweep failing the same way is one line, not one a minute."""
-        before = (app.state.sweeps.get(goal_id) or {}).get("errors")
-        app.state.sweeps[goal_id] = {"at": datetime.now(UTC).isoformat(), "errors": errors}
-        if errors and errors != before:
+    def swept(goal_id: str, errors: list[str], source: str = SWEEP) -> None:
+        """Keep what a goal's latest turn could not do, for its page and GET /v1/supervisor, and log it when it
+        changes: every minute's sweep failing the same way is one line, not one a minute. Each source keeps its
+        own list: the sweep's, which a follow-up or a plan's turn replaces for a goal no sweep covers, and the
+        label watch's (label_watch.SOURCE). The minute sweep used to wipe a read error of the label's within a
+        minute, and a good read with nothing to take in left an old one in place."""
+        before = app.state.sweeps.get(goal_id) or {}
+        by_source = {**(before.get("by_source") or {}), source: errors}
+        app.state.sweeps[goal_id] = {
+            # When the goal's own turn last ran: said.awaited counts the next sweep from it, so a look leaves it.
+            "at": datetime.now(UTC).isoformat() if source == SWEEP else before.get("at"),
+            # Every source's errors, each once: what the goal's page and the Overview show.
+            "errors": list(dict.fromkeys(error for one_source in by_source.values() for error in one_source)),
+            "by_source": by_source,
+        }
+        if errors and errors != (before.get("by_source") or {}).get(source):
             # A sweep's errors are most often a tracker's, the task service's or the code host's failures.
             log.warning(
                 "goal %s: its sweep could not finish: %s",
@@ -885,6 +897,13 @@ def create_app(
                 "; ".join(errors)[:1000],
                 extra={"problem": "outside"},
             )
+
+    def read_only(goal_ids: set[str]) -> None:
+        """Drop the label watch's errors of each goal it no longer reads (its watch stopped, it is paused or it
+        ended), so a read that failed before then does not stay on the goal's page."""
+        for goal_id, record in list(app.state.sweeps.items()):
+            if goal_id not in goal_ids and (record.get("by_source") or {}).get(label_watch.SOURCE):
+                swept(goal_id, [], source=label_watch.SOURCE)
 
     async def each(goals: list[dict], one, what: str) -> None:
         """Run one for each goal, one goal's failure never stopping the next goal's turn. A sweep used to be
@@ -1198,7 +1217,8 @@ def create_app(
         return JSONResponse(status_code=409, content={"detail": str(err)})
 
     app.state.supervised = None
-    # What each goal's latest sweep, follow-up or plan collecting could not do: {goal_id: {at, errors}}.
+    # What each goal's latest sweep, follow-up, plan's turn and label watch look could not do (swept):
+    # {goal_id: {at, errors, by_source}}.
     app.state.sweeps = {}
     # The pass that starts waiting goals, for a test or a caller that runs it by hand.
     app.state.release_waiting = release_waiting
@@ -1250,7 +1270,7 @@ def create_app(
 
     # The label watch's way into this service: for its pass, for the looks at one goal, and for a test that
     # runs a turn. One object, so a goal is looked at by one look at a time whoever starts it.
-    app.state.label_watch = label_watch.Hooks(tracker, events, change_with, sweep_one, swept)
+    app.state.label_watch = label_watch.Hooks(tracker, events, change_with, sweep_one, swept, read_only)
 
     def look_at_once(goal: dict) -> None:
         """Look at a watching goal's label now, behind the request, so its issues join without waiting for the
