@@ -95,7 +95,8 @@ function goal(status: string, more: Record<string, unknown> = {}) {
 // The goal that holds the label's waiting issue, as the planner names it.
 let waitingHolder: string | null = null;
 
-function renderPage(body: Record<string, unknown>) {
+// decision: the plan's decision as the planner serves it, when a test names one.
+function renderPage(body: Record<string, unknown>, decision?: Record<string, unknown>) {
   vi.stubGlobal("EventSource", class { static CLOSED = 2; addEventListener() {} close() {} });
   vi.stubGlobal("fetch", (url: string) => {
     if (url.startsWith("/v1/tasks")) return respond({ tasks: tasksNow, total: tasksNow.length });
@@ -105,7 +106,7 @@ function renderPage(body: Record<string, unknown>) {
     // The plan as the planner serves it: its decision says whether it is still being decided.
     if (url === "/v1/goals/g-1/plan") {
       const planning = !!body.planning;
-      return respond({ ...body, plan: null, approved_at: body.plan_approved_at ?? null, decision: { state: planning ? "none" : "approved", says: "", buttons: [], planning } });
+      return respond({ ...body, plan: null, approved_at: body.plan_approved_at ?? null, decision: decision ?? { state: planning ? "none" : "approved", says: "", buttons: [], planning } });
     }
     return respond(body);
   });
@@ -166,6 +167,18 @@ test.each(CASES)("a %s goal shows each part of the page once, in one tab", async
   expect(screen.getAllByTestId("part-GoalStanding")).toHaveLength(1);
   expect(screen.getAllByTestId("part-BudgetAlert")).toHaveLength(1);
   expect(within(screen.getByRole("tabpanel")).queryByTestId("part-GoalStanding")).toBeNull();
+});
+
+// A goal canceled or paused while it planned never had its plan approved. The planner says so, and the tab shows
+// the plan under that sentence through the body a plan being decided uses. It said the goal had no plan.
+test.each([
+  ["canceled", "was canceled"],
+  ["paused", "has not started"],
+])("a %s goal whose plan nobody approved shows its plan, never that it has none", async (status, ended) => {
+  renderPage(goal(status), { state: "not_approved", says: `This plan was not approved: the goal ${ended}.`, buttons: [], planning: false });
+  fireEvent.click(await screen.findByRole("tab", { name: "Plan" }));
+  expect(await within(screen.getByRole("tabpanel")).findByTestId("part-PlanBody")).toBeTruthy();
+  expect(screen.queryByText("This goal has no plan.")).toBeNull();
 });
 
 test("an active goal whose planning flag is true opens on its plan, which asks, and shows no narrative", async () => {
