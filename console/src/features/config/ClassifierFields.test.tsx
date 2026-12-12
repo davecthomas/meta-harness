@@ -183,7 +183,8 @@ test("the classifiers row and a tier each have their own allowed list, offered o
   expect(forClassifiers).toContain("claude");
   expect(forClassifiers).not.toContain("pi:tier-only");
 
-  // The tier's list offers the models a harness run can use: no classifier entry, no embedding model.
+  // The tier's list offers the models a harness run can use, and no classifier entry. The embedding models are
+  // read by the AI models page, not by this view: AiModelsView.test.tsx shows a tier is offered none of them.
   const forTier = offered("Allowed models of simple");
   expect(forTier).toEqual(["claude:claude-sonnet-5-5", "pi:tier-only"]);
   const option = [...document.querySelectorAll("[role=option]")].find((o) => o.getAttribute("value") === "pi:tier-only")!;

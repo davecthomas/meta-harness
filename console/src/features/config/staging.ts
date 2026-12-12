@@ -97,7 +97,8 @@ export function isChanged(before: unknown, after: unknown, path: Path): boolean 
 const PROFILE_FIELDS = ["tools", "max_turns", "max_minutes", "bash_allow", "resources.cpu", "resources.memory_gb", "image"];
 const REPO_FIELDS = ["tracker", "default_checks", "deploy_check"];
 
-// The jobs of the AI models page, by key and the name a refused save's reason calls them.
+// The jobs of the AI models page, by key and the name a refused save's reason calls them. In the service's order,
+// with its names: tests/config/test_ai_models_allowed.py fails when they differ.
 const JOBS: [string, string][] = [
   ["plan", "Plan a goal"],
   ["plan_review", "Review a plan"],
@@ -109,6 +110,36 @@ const JOBS: [string, string][] = [
   ["health_issue", "Write a System health issue"],
   ["similar_goals", "Find similar goals"],
 ];
+
+// The targets of every job's reasons: its row and its allowed list. AiModelsView shows them together when the
+// jobs cannot be listed, so a reason about a job still shows somewhere.
+export function jobReasonTargets(): string[] {
+  return JOBS.flatMap(([key]) => [`job:${key}`, `job:${key}:allowed`]);
+}
+
+// The label the service gives the classifiers' allowed list, as it gives a job its name and a tier "tier <name>".
+const CLASSIFIERS = "the classifiers";
+
+// The ways the service refuses an allowed list (`_check_allowed` in config/ai_models.py), each as it follows the
+// list's label; <model> stands for the model it names. tests/config/test_ai_models_allowed.py fails when the
+// service says it another way.
+const ALLOWED_WORDINGS = [
+  "needs an allowed list of models",
+  "the library does not know <model> for this job",
+  "uses <model>, which is not in its allowed models",
+];
+const ALLOWED_PATTERNS = ALLOWED_WORDINGS.map((w) => new RegExp(`^${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace("<model>", "\\S+")}`));
+
+// Whether a reason is about an allowed list, given what follows the list's label (a job's name, "tier <name>" or
+// "the classifiers"). The one place the console knows those words: the job, tier and classifier reasons all ask it.
+export function aboutAllowed(rest: string): boolean {
+  return ALLOWED_PATTERNS.some((pattern) => pattern.test(rest));
+}
+
+// What follows a label in a reason: the label, then a space or ": ".
+function afterLabel(reason: string, label: string): string {
+  return reason.slice(label.length).replace(/^:?\s*/, "");
+}
 
 // The System health settings a refused save's reason can name.
 const SYSTEM_HEALTH_FIELDS = [
@@ -127,23 +158,25 @@ function fieldOf(rest: string, fields: string[]): string | null {
 
 // Where a refused save's reason belongs in a kind's view. A reason about one value targets it:
 // "profile:<name>:<field>" (field as in PROFILE_FIELDS, such as "resources.memory_gb"), "repo:<name>:<field>",
-// "tier:<name>:thinking", "tier:<name>:candidates", "tier:<name>:candidate:<i>" with ":profile" or ":model"
-// when the reason is about that part, or a field ("classifier", "default_tier", "on_exhausted",
-// "max_parallel", "reviewers", "max_rounds"). A reason about a tier, profile or repo as a whole targets
-// "tier:<name>", "profile:<name>" or "repo:<name>". null: no value in the view is about it, so it shows above the view.
+// "tier:<name>:thinking", "tier:<name>:candidates", "tier:<name>:allowed", "tier:<name>:candidate:<i>" with
+// ":profile" or ":model" when the reason is about that part, or a field ("classifier", "classifier:allowed",
+// "default_tier", "on_exhausted", "max_parallel", "reviewers", "max_rounds"). A reason about a tier, profile or
+// repo as a whole targets "tier:<name>", "profile:<name>" or "repo:<name>". null: no value in the view is about
+// it, so it shows above the view.
 export function reasonTarget(kind: ConfigKind, document: Record<string, any>, reason: string): string | null {
   // AI models: a reason that names a job goes on that job's row, "job:<key>", or on its allowed list,
   // "job:<key>:allowed", when it is about that list; any other is placed as the tiers' were.
   if (kind === "ai_models") {
     const job = JOBS.find(([key, name]) => reason.startsWith(`${name} `) || reason.startsWith(`${name}:`) || reason.startsWith(`jobs.${key}.`) || reason.startsWith(`jobs.${key} `));
-    if (job) return /allowed/.test(reason) ? `job:${job[0]}:allowed` : `job:${job[0]}`;
+    if (job) return reason.startsWith(job[1]) && aboutAllowed(afterLabel(reason, job[1])) ? `job:${job[0]}:allowed` : `job:${job[0]}`;
     return reasonTarget("tiers", document.router ?? {}, reason);
   }
   if (kind === "tiers") {
     const tier = (document.tiers ?? []).find((t: any) => reason.startsWith(`tier ${t.name} `) || reason.startsWith(`tier ${t.name}:`));
     if (tier) {
       const at = `tier:${tier.name}`;
-      const rest = reason.slice(`tier ${tier.name}`.length).replace(/^:?\s*/, "");
+      const rest = afterLabel(reason, `tier ${tier.name}`);
+      if (aboutAllowed(rest)) return `${at}:allowed`;
       if (rest.startsWith("thinking ")) return `${at}:thinking`;
       if (rest.startsWith("has no candidates")) return `${at}:candidates`;
       const index = ((tier.models ?? []) as unknown[]).findIndex((m) => rest.startsWith(`${String(m)} `));
@@ -155,6 +188,7 @@ export function reasonTarget(kind: ConfigKind, document: Record<string, any>, re
       }
       return at;
     }
+    if (reason.startsWith(`${CLASSIFIERS} `) || reason.startsWith(`${CLASSIFIERS}:`)) return aboutAllowed(afterLabel(reason, CLASSIFIERS)) ? "classifier:allowed" : null;
     if (reason.startsWith("default_tier")) return "default_tier";
     if (reason.startsWith("classifier")) return "classifier";
     if (reason.startsWith("on_exhausted")) return "on_exhausted";
