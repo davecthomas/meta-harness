@@ -797,12 +797,25 @@ def create_app(
             return [g for g in listed if plan_pass.planning(g)]
 
     def paused_drafting() -> list[dict]:
-        """The goals that only planned, paused, with a revising run drafting (a saved change started it)."""
+        """The paused goals with a planning run drafting, and the goals that only planned with a plan newer than
+        the one they approved (goal_changes_apply.newer_plan)."""
         with app.state.pool.connection() as conn:
-            return [g for g in store.list_goals(conn, ["paused"]) if g.get("plan_task_id")]
+            return [
+                g
+                for g in store.list_goals(conn, ["paused"])
+                if g.get("plan_task_id") or goal_changes_apply.newer_plan(conn, g)
+            ]
+
+    def has_newer_plan(goal: dict) -> bool:
+        with app.state.pool.connection() as conn:
+            return goal_changes_apply.newer_plan(conn, goal)
 
     async def collect_paused(goal: dict) -> None:
-        """Saves a paused goal's revised plan once its run has ended. The goal stays paused."""
+        """Saves a paused goal's plan once its run has ended. A goal that only planned and has a newer plan goes
+        back to planning first, so its owner can approve that plan: a change once left such a goal paused with
+        a plan nobody could approve."""
+        if await asyncio.to_thread(has_newer_plan, goal):
+            goal = await plan_again(goal["id"], "planner")
         await planning.collect(goal, tasks, events, sizer=size, issues_of=issues_to_plan, complete_of=must_be_complete)
 
     async def plan_turn(goal: dict) -> None:
@@ -1194,6 +1207,8 @@ def create_app(
     # A planning goal's turn in the pass, and the goals that have one, for the pass and for its tests.
     app.state.plan_turn = plan_turn
     app.state.planning_goals = planning_goals
+    # Every plan's turn in the pass, the paused goals' plans included.
+    app.state.plans_turn = plans_turn
     app.state.supervisor = supervisor
     app.state.title_untitled = title_untitled
 
@@ -2857,8 +2872,13 @@ def create_app(
     async def resume(goal_id: str, who: str = Depends(operator)) -> dict:
         """Make the goal active, but not a met or canceled one: that is reopen. Its first start, for a goal
         saved without starting, sweeps it at once. A goal that plans its own issues, with no approved plan
-        yet, goes to planning instead, and its planning task starts."""
+        yet, goes to planning instead, and its planning task starts. Build this plan never builds an older plan
+        while a newer one waits: a goal that only planned with a newer plan goes to planning instead, for its
+        owner to approve that plan (goal_changes_apply.newer_plan)."""
         current = load(goal_id)
+        if await asyncio.to_thread(has_newer_plan, current):
+            goal = await plan_again(goal_id, who)
+            return {**goal, "said": [goal_changes_apply.NEWER_PLAN]}
         # A goal that waits for others starts now: it takes the issues it waited for, and the wait ends.
         said: list[str] = []
         left: list[tuple[str, str]] = []
@@ -2988,15 +3008,20 @@ def create_app(
 
     async def plan_again(goal_id: str, who: str, back: bool = False) -> dict:
         """A planned goal that is under way goes back to planning: its running tasks go on, and the scheduler
-        starts none of its others until the new plan is approved. back: its new planning run did not start, so
-        it goes back to work under the plan it has. A watching goal moves no status: its intake runs again
+        starts none of its others until the new plan is approved. So does a goal that only planned
+        (goal_moves.planned_only): approving its new plan pauses it again (activate), and Build this plan builds
+        that plan. back: its new planning run did not start, so it goes back to work under the plan it has, or
+        to waiting, paused, for Build this plan. A watching goal moves no status: its intake runs again
         (intake.again), and ends when it has no plan of its own and its run did not start (intake.back)."""
-        if intake.takes_in(await asyncio.to_thread(load, goal_id)):
+        goal = await asyncio.to_thread(load, goal_id)
+        if intake.takes_in(goal):
             return await asyncio.to_thread(intake.back if back else intake.again, goal_id)
         if back:
-            goal, _ = await asyncio.to_thread(move_with, goal_id, who, "active", {"planning"})
+            to = "paused" if goal.get("plan_only") else "active"
+            goal, _ = await asyncio.to_thread(move_with, goal_id, who, to, {"planning"})
         else:
-            goal, _ = await asyncio.to_thread(move_with, goal_id, who, "planning", {"active", "stalled"})
+            origins = {"active", "stalled", *(("paused",) if goal_moves.planned_only(goal) else ())}
+            goal, _ = await asyncio.to_thread(move_with, goal_id, who, "planning", origins)
         return goal
 
     plan_api.register(

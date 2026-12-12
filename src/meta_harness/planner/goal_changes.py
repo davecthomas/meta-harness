@@ -39,23 +39,31 @@ def changes_of(goal_id: str) -> list[dict]:
 
 
 def add(goal_id: str, text: str, who: str, events: Any) -> dict:
-    """Append a change to the goal and emit goal_change_asked. Returns the change."""
+    """Append a change to the goal and emit goal_change_asked. Returns the change.
+
+    The same text as the newest change no plan has taken in yet is that change, sent again: it is returned, and
+    nothing is saved or emitted. A person who sent a change and saw no run start sends it again, and every later
+    planning prompt held both copies."""
     text = text.strip()
     if not text:
         raise errors.YoursToFix("describe the change in a few words")
     if len(text) > MAX_TEXT:
         raise errors.YoursToFix(f"a change can be at most {MAX_TEXT} characters: shorten it")
     change = {"text": text, "by": who, "at": datetime.now(UTC).isoformat(), "plan_version": None}
-    with db.session(autocommit=True) as conn:
-        row = conn.execute(
-            "UPDATE planner.goal SET changes = coalesce(changes, '[]'::jsonb) || %s::jsonb, updated_at = now() "
-            "WHERE id = %s AND status <> ALL(%s) RETURNING id",
-            (json.dumps([change]), goal_id, list(CLOSED)),
-        ).fetchone()
-        if row is None:
-            status = conn.execute("SELECT status FROM planner.goal WHERE id = %s", (goal_id,)).fetchone()
-            inbound.found(status, "goal")
+    # Locked, so two sends of one change at once save it once.
+    with db.session(autocommit=True) as conn, conn.transaction():
+        row = conn.execute("SELECT status, changes FROM planner.goal WHERE id = %s FOR UPDATE", (goal_id,)).fetchone()
+        inbound.found(row, "goal")
+        if row[0] in CLOSED:
             raise GoalClosed("this goal is closed: reopen it first, then describe the change")
+        waiting = [c for c in row[1] or [] if c.get("plan_version") is None]
+        if waiting and waiting[-1].get("text") == text:
+            return waiting[-1]
+        conn.execute(
+            "UPDATE planner.goal SET changes = coalesce(changes, '[]'::jsonb) || %s::jsonb, updated_at = now() "
+            "WHERE id = %s",
+            (json.dumps([change]), goal_id),
+        )
     events.emit(
         "goal_change_asked",
         {"goal_id": goal_id, "text": text},
@@ -103,16 +111,17 @@ def register(
     operator: Callable[..., str],
     load: Callable[[str], dict],
     events: Any,
-    apply: Callable[[str, str, str], Awaitable[None]],
+    apply: Callable[[str, str, str], Awaitable[list[str]]],
 ) -> None:
     """Adds the route. load(goal_id) reads the goal. apply(goal_id, who, text) lets the saved change revise the plan
-    (goal_changes_apply.py)."""
+    (goal_changes_apply.py), and returns why no run started when its start was refused."""
 
     @app.post("/v1/goals/{goal_id}/changes")
     async def ask(goal_id: str, body: ChangeIn, who: str = Depends(operator)) -> dict:
-        """Save a described change on the goal, let it revise the plan, and return the goal, with its changes."""
+        """Save a described change on the goal, let it revise the plan, and return the goal, with its changes. A
+        start refused once the change is saved answers with `said`, why no run started: the change stays."""
         change = await asyncio.to_thread(add, goal_id, body.text, who, events)
-        await apply(goal_id, who, change["text"])
+        said = await apply(goal_id, who, change["text"])
         goal = await asyncio.to_thread(load, goal_id)
         goal["changes"] = await asyncio.to_thread(changes_of, goal_id)
-        return goal
+        return {**goal, "said": said} if said else goal

@@ -5,7 +5,7 @@ import { type Goal, type GoalPlan as Plan, type PlanAsk, type PlanFinding, type 
 import { planApi } from "./api";
 import { covered } from "../../covered";
 import { ErrorAlert, PageHeader, SectionTitle, when, usePageTitle } from "../../components/ui";
-import { ApprovedPlan, GoalPlan, useTrackNewTasks } from "../goals/GoalPlan";
+import { ApprovedPlan, GoalPlan, replanSaying, useTrackNewTasks } from "../goals/GoalPlan";
 import { APPROVE_PLAN, FixFacts, REPLAN } from "../goals/PlannerUpdates";
 import { EVENT_BY_DO } from "../goals/needActions";
 import { ChooseIssues } from "../goals/NotReady";
@@ -459,7 +459,7 @@ export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApprov
   }, [asked, ready, setSearch]);
 
   const dismissFinding = (id: string) => action.act((run) => run(planApi.dismissPlanFinding(goalId, id)));
-  const sendAnswer = (gap: string, answer: string) => action.act((run) => run(planApi.replan(goalId, `About ${gap}: ${answer}`)));
+  const sendAnswer = (gap: string, answer: string) => action.act((run) => replanSaying(run, goalId, `About ${gap}: ${answer}`));
   const dismissGap = (gap: string) => {
     const version = plan?.plan?.version;
     return version === undefined ? Promise.resolve(false) : action.act((run) => run(planApi.dismissPlanGap(goalId, version, gap)));
