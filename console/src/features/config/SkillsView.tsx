@@ -2,12 +2,13 @@ import { type ReactNode, useState } from "react";
 import { ActionIcon, Alert, Anchor, Badge, Button, Code, Group, Modal, Paper, ScrollArea, SegmentedControl, Stack, Table, Text, Tooltip } from "@mantine/core";
 import { IconDownload, IconLock, IconTrash } from "@tabler/icons-react";
 import { api, type SkillEntry } from "../../api";
+import { ActionButton } from "../../components/ActionButton";
 import { PickedName, Unreadable } from "../../components/PickedName";
 import { Empty } from "../../components/ui";
 import { TipTable } from "./InfoTip";
 import type { Staging } from "./ConfigViews";
 import { RemovedRows, removedEntries } from "./RemovedRows";
-import { useAction } from "../../action";
+import type { Run } from "../../action";
 import { useData } from "../../data";
 
 // The skills a harness profile's runs may load. An admin imports one from a git repository or from files on
@@ -60,14 +61,16 @@ function useRegisteredRepos(): Listed {
   };
 }
 
-// A repository's branches and tags, and its directories that hold a SKILL.md at ref (the default branch when
-// empty). The refs are listed again only when the repository changes.
+// A repository's branches and tags, read once for the repository, and its directories that hold a SKILL.md at
+// ref (the default branch when empty), read for each ref. The branch list stays while the directories at a new
+// ref are read, and a read at a ref that fails leaves it as it was. With no ref the two are one read.
 function useSkillSource(url: string, ref: string) {
-  const read = useData(url ? api.skillSource(url, ref || undefined) : null);
-  const result = read.data;
+  const refsRead = useData(url ? api.skillSource(url) : null);
+  const pathsRead = useData(url ? api.skillSource(url, ref || undefined) : null);
+  const listed = refsRead.data;
   return {
-    refs: { known: result ? [...result.branches, ...result.tags] : null, fallback: result?.default_branch ?? null, error: read.error },
-    paths: { known: result?.paths ?? null, error: read.error },
+    refs: { known: listed ? [...listed.branches, ...listed.tags] : null, fallback: listed?.default_branch ?? null, error: refsRead.error },
+    paths: { known: pathsRead.data?.paths ?? null, error: pathsRead.error },
   };
 }
 
@@ -115,7 +118,6 @@ function ImportDialog({ names, onClose, onAdd }: { names: string[]; onClose: () 
   const [path, setPath] = useState("");
   const [files, setFiles] = useState<Record<string, string> | null>(null);
   const [read, setRead] = useState<{ name: string; skill: SkillEntry } | null>(null);
-  const readAction = useAction();
   const repos = useRegisteredRepos();
   const { refs, paths } = useSkillSource(url, ref);
   // Each committed name is checked again against its list as it now stands, so none the list lacks is read.
@@ -132,10 +134,8 @@ function ImportDialog({ names, onClose, onAdd }: { names: string[]; onClose: () 
     setFiles(found);
   }
 
-  async function readSkill() {
-    await readAction.act(async (run) => {
-      setRead(await run(api.readSkill(from === "git" ? { url, ref: ref || undefined, path: path || undefined } : { files: files ?? {} })));
-    });
+  async function readSkill(run: Run) {
+    setRead(await run(api.readSkill(from === "git" ? { url, ref: ref || undefined, path: path || undefined } : { files: files ?? {} })));
   }
 
   const replaces = read !== null && names.includes(read.name);
@@ -166,10 +166,9 @@ function ImportDialog({ names, onClose, onAdd }: { names: string[]; onClose: () 
                 <Text size={files ? "xs" : "sm"} c="dimmed">{files ? `${Object.keys(files).length} files` : "The folder that holds its SKILL.md."}</Text>
               </Stack>
             )}
-            {readAction.failed && <Alert color="red" role="alert">{readAction.failed.said} {readAction.failed.next}</Alert>}
-            <Group justify="flex-end">
+            <Group justify="flex-end" align="flex-start">
               <Button variant="default" onClick={onClose}>Cancel</Button>
-              <Button loading={readAction.busy} disabled={from === "git" ? !gitReady : !files} onClick={() => void readSkill()}>Read the skill</Button>
+              <ActionButton doing="Reading…" disabled={from === "git" ? !gitReady : !files} run={readSkill}>Read the skill</ActionButton>
             </Group>
           </>
         ) : (

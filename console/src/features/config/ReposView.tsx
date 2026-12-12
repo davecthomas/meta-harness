@@ -20,9 +20,10 @@ function lines(text: string): string[] {
 
 // The check on a merge to the repo's default branch that says the change is live (its deploy): picked from the
 // checks that ran on that branch's newest commit. A saved one that no longer runs there is offered and marked.
-// When the checks cannot be read, the field says why and takes a typed name.
+// When the checks cannot be read, the field says why and takes a typed name. A read-only view shows the saved
+// name and reads no checks: only an edit picks from them.
 function DeployCheck({ name, value, staging: s }: { name: string; value: string; staging: Staging }) {
-  const checkRead = useData(api.repoChecks(name));
+  const checkRead = useData(s.readOnly ? null : api.repoChecks(name));
   const checks = checkRead.data?.checks ?? null;
   const unread = checkRead.error;
   const shared = {
@@ -49,7 +50,8 @@ function DeployCheck({ name, value, staging: s }: { name: string; value: string;
 export function ReposView({ staging: s }: { staging: Staging }) {
   const repos: Record<string, any> = s.document.repos ?? {};
   const names = Object.keys(repos);
-  const availableRead = useData(api.reposAvailable());
+  // Only an edit adds a repository, and only an admin may list the App's: a read-only view reads none.
+  const availableRead = useData(s.readOnly ? null : api.reposAvailable());
   const available = availableRead.data;
   const unlisted = availableRead.error;
   // The Repos page's Add repository opens this dialog on arrival (`?add=1`).
