@@ -15,12 +15,7 @@ const many = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : m
 // recommends for it (the planner's POST /v1/goals/{id}/unstick), so nobody presses Retry on each in turn. The
 // dialog names every task and its step before anything runs, and the ones only a person can move. Shown only
 // when at least one task has a step to take.
-export function UnstickGoal({ goalId, onChanged }: {
-  goalId: string;
-  // Changes when the goal's tasks do, so what the button would do is read again.
-  watch: string;
-  onChanged?: () => void;
-}) {
+export function UnstickGoal({ goalId, onChanged }: { goalId: string; onChanged?: () => void }) {
   // The button is an extra: a goal's page still shows each task's own actions when this cannot be read.
   const plan: UnstickPlan | null = useData(api.unstickPlan(goalId)).data;
   const [result, setResult] = useState<UnstickResult | null>(null);

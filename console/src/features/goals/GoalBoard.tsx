@@ -1,5 +1,5 @@
 import { HoldLine } from "../tasks/HoldLine";
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { WaitLine } from "../tasks/WaitLine";
 import { Anchor, Badge, Group, Paper, Progress, SimpleGrid, Stack, Text, Tooltip } from "@mantine/core";
 import { Link, useNavigate } from "react-router-dom";
@@ -12,8 +12,7 @@ import { projection } from "../tasks/Spend";
 import { NowLine } from "../tasks/TaskPath";
 import { SizeBadge, SizingDoubts, SplitWindows, gapText, heldButtons } from "./sizing";
 import { SummarySource } from "./SummarySource";
-import { FixIssue, withSizing } from "./FixIssue";
-import type { SizingRecord } from "./api";
+import { FixIssue } from "./FixIssue";
 import { SplitNote } from "./SplitNote";
 import { NeedButton } from "./needActions";
 import type { ServerNeed } from "../overview/needsYou";
@@ -78,7 +77,7 @@ export function layout(issues: IssueProgress[]): { column: Map<string, Column>; 
 
 
 // events: the steps the issue's task has recorded, for what it is doing now.
-// fix: Fix with AI on a card the sizing marks, for the goal named; onFixed gets the sizing an accept recorded.
+// fix: Fix with AI on a card the sizing marks, for the goal named; onFixed is told once an accept shows.
 function IssueCard(props: {
   issue: IssueProgress;
   // Its goal is paused, so its badge says whether its task holds, is pausing, or goes on.
@@ -89,7 +88,7 @@ function IssueCard(props: {
   events?: MhEvent[];
   // The issues it was split from.
   from?: string[];
-  fix?: { goalId: string; onFixed: (sizing: SizingRecord | null) => void };
+  fix?: { goalId: string; onFixed: () => void };
   // Where it stands, in the planner's words (issue.says); said only when it adds to the status badge.
   said?: string;
   // What the list of needs asks about it, with its button.
@@ -284,7 +283,7 @@ export function GoalBoard(props: {
   steps?: Record<string, MhEvent[]>;
   // The goal, for Fix with AI on each card its sizing marks; left out, the cards offer none.
   goalId?: string;
-  // Called once Fix with AI changed an issue, to read the goal's issues again.
+  // Called once Fix with AI changed an issue and the board shows it.
   onFixed?: () => void;
   // The goal's needs, from the one list (needsYou.ts): what puts an issue in Needs attention, with its button.
   needs?: readonly ServerNeed[];
@@ -299,9 +298,6 @@ export function GoalBoard(props: {
   const held: HeldOf = (issue) => heldBy(issue, props.tasks);
   const { column } = layout(props.issues);
   const from = originals(props.all ?? props.issues);
-  // The sizing an accepted fix recorded, by ref: shown on its card until the goal's issues are read again.
-  const [fixed, setFixed] = useState<Record<string, SizingRecord>>({});
-  useEffect(() => setFixed({}), [props.issues]);
   const goalId = props.goalId;
   return (
     // Split windows live above the columns: a card that changes column keeps its open window and drafts.
@@ -322,7 +318,7 @@ export function GoalBoard(props: {
               {cards.map((i) => (
                 <IssueCard
                   key={i.ref}
-                  issue={fixed[i.ref] ? withSizing(i, fixed[i.ref]) : i}
+                  issue={i}
                   task={i.task_id ? props.tasks[i.task_id] : undefined}
                   usd={i.task_id ? props.spend[i.task_id] : undefined}
                   events={i.task_id ? props.steps?.[i.task_id] : undefined}
@@ -334,17 +330,7 @@ export function GoalBoard(props: {
                   system={held(i)}
                   goalPaused={props.goalPaused}
                   setAside={props.setAsideGoalId ? { goalId: props.setAsideGoalId, onDone: props.onNeedDone ?? (() => undefined) } : undefined}
-                  fix={
-                    goalId
-                      ? {
-                          goalId,
-                          onFixed: (sizing) => {
-                            if (sizing) setFixed((all) => ({ ...all, [i.ref]: sizing }));
-                            props.onFixed?.();
-                          },
-                        }
-                      : undefined
-                  }
+                  fix={goalId ? { goalId, onFixed: () => props.onFixed?.() } : undefined}
                 />
               ))}
             </Stack>

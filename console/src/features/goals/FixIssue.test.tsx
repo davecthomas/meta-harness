@@ -4,7 +4,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
-import type { IssueProgress } from "../../api";
+import { api, type IssueProgress } from "../../api";
+import { useData } from "../../data";
 import { theme } from "../../theme";
 import { GoalBoard } from "./GoalBoard";
 import { IssuesPicker } from "./IssuesPicker";
@@ -52,6 +53,9 @@ const ACCEPTED = {
   sizing: { size: "small", reasons: ["two files"], missing: [], doubts: [], split: [], paths: ["src/save.py", "tests/test_save.py"], checks: ["pytest tests/test_save.py"] },
   sizing_error: null,
 };
+// The issue as the planner serves it once the accept recorded its new sizing.
+const FIXED: IssueProgress = { ...MARKED, size: "small", missing: [], doubts: [], paths: ACCEPTED.sizing.paths, checks_named: ACCEPTED.sizing.checks, fixable: false };
+const ISSUES_URL = "/v1/goals/g-1/issues";
 
 type Asked = { url: string; method: string; body: any };
 
@@ -86,16 +90,32 @@ function board(onFixed: () => void = () => {}, issue: IssueProgress = MARKED) {
   );
 }
 
+// The goal's board as its Work tab shows it: the issues come from the store's read of them.
+function StoreBoard({ onFixed }: { onFixed: () => void }) {
+  const issues = useData(api.goalIssuesChecked("g-1")).data?.issues;
+  return issues ? <GoalBoard issues={issues} tasks={{}} spend={{}} goalId="g-1" onFixed={onFixed} /> : null;
+}
+
 async function openDraft() {
   fireEvent.click(screen.getByRole("button", { name: "Fix with AI" }));
   return screen.findByTestId("fix-draft");
 }
 
 test("the draft shows beside the issue's text; accept sends the edited draft once and the card shows the new sizing", async () => {
-  const asked = stub({ [DRAFT_URL]: [{ status: 200, body: DRAFTS }], [ACCEPT_URL]: [{ status: 200, body: ACCEPTED }] });
+  const asked = stub({
+    [ISSUES_URL]: [{ status: 200, body: { issues: [MARKED] } }, { status: 200, body: { issues: [FIXED] } }],
+    [DRAFT_URL]: [{ status: 200, body: DRAFTS }],
+    [ACCEPT_URL]: [{ status: 200, body: ACCEPTED }],
+  });
   const fixed: number[] = [];
-  board(() => fixed.push(1));
-  const card = screen.getByTestId("column-queued");
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <StoreBoard onFixed={() => fixed.push(1)} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  const card = await screen.findByTestId("column-queued");
   expect(within(card).getByText("medium")).toBeTruthy();
 
   const draft = await openDraft();
@@ -122,6 +142,8 @@ test("the draft shows beside the issue's text; accept sends the edited draft onc
     ],
   });
   expect(fixed).toEqual([1]);
+  // The card shows what the store read again after the accept: no copy of the answer of its own.
+  expect(asked.filter((a) => a.url === ISSUES_URL)).toHaveLength(2);
   expect(within(card).getByText("small")).toBeTruthy();
   expect(within(card).queryByTestId("issue-gap")).toBeNull();
   expect(within(card).queryByTestId("issue-doubts")).toBeNull();
@@ -262,7 +284,7 @@ test("on a goal's board only the marked, open issue offers Fix with AI", () => {
 test("the issue picker marks the goal's issue and offers Fix with AI on it", async () => {
   const other = { ref: "github:o/r#5", number: 5, title: "Typo", labels: [], updated_at: "2026-11-09T08:00:00Z", held_by: null, status: "", repo: "o/r" };
   const asked = stub({
-    "/v1/goals/g-1/issues": [{ status: 200, body: { issues: [MARKED] } }],
+    [ISSUES_URL]: [{ status: 200, body: { issues: [MARKED] } }, { status: 200, body: { issues: [FIXED] } }],
     "/v1/trackers/issues/list": [
       { status: 200, body: { issues: [{ ref: REF, number: 4, title: MARKED.title, labels: [], updated_at: "2026-11-09T10:00:00Z", held_by: "g-1", status: "", repo: "o/r" }, other], age_seconds: 0, error: "" } },
     ],

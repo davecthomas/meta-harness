@@ -14,7 +14,7 @@ import { aiWriting } from "../../components/AiWriting";
 import { useState } from "react";
 import { Alert, Button, Group, Modal, SimpleGrid, Stack, Text, Textarea } from "@mantine/core";
 import { IconSparkles } from "@tabler/icons-react";
-import { api, ApiError, type FixDraft, type IssueGap, type IssueProgress, type SizingRecord } from "../../api";
+import { api, ApiError, type FixDraft, type IssueGap, type IssueProgress } from "../../api";
 import { doubtText } from "./sizing";
 import { conflicted } from "../../client";
 import { useAction } from "../../action";
@@ -32,23 +32,6 @@ export type FixableIssue = Pick<IssueProgress, "ref" | "title" | "state" | "miss
 // Whether Fix with AI is offered on the issue: the planner decides (planner/board.py fix_offer).
 export function fixable(issue: FixableIssue): boolean {
   return Boolean(issue.fixable);
-}
-
-// The issue with the sizing fix-accept recorded, so its card shows the new size and marks at once. Whether Fix
-// with AI is offered again is the planner's to say at the next read of the goal's issues.
-export function withSizing<T extends FixableIssue & Partial<IssueProgress>>(issue: T, sizing: SizingRecord): T {
-  return {
-    ...issue,
-    fixable: false,
-    fix_note: null,
-    size: sizing.size,
-    size_reasons: sizing.reasons ?? [],
-    missing: sizing.missing ?? [],
-    doubts: sizing.doubts ?? [],
-    split: sizing.split ?? [],
-    paths: sizing.paths ?? issue.paths,
-    checks_named: sizing.checks ?? issue.checks_named,
-  };
 }
 
 // What the issue has now for a part, to read beside the draft.
@@ -70,8 +53,10 @@ function message(err: unknown): string {
 }
 
 
-// The Fix with AI button and its draft. onAccepted gets the issue's new sizing, or null when it was not sized again.
-export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepted?: (sizing: SizingRecord | null) => void }) {
+// The Fix with AI button and its draft. An accept records the issue's new sizing, and the store reads the goal's
+// issues again before the button lets go, so every card and list shows it from that one copy. onAccepted is told
+// once that has happened.
+export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepted?: () => void }) {
   const { issue } = props;
   const { busy: drafting, act: drafter } = useAction();
   const [drafts, setDrafts] = useState<FixDraft[] | null>(null);
@@ -132,7 +117,7 @@ export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepte
       setDone(
         `Added ${made.added.join(", ") || "nothing"} to the issue.` + (made.sizing_error ? ` ${made.sizing_error}.` : ""),
       );
-      props.onAccepted?.(made.sizing);
+      props.onAccepted?.();
     } catch (err) {
       if (busyNow(err)) setWaiting(err.detail);
       else setSaveError(`Could not accept: ${message(err)}`);
