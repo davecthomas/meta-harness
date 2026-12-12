@@ -2,7 +2,8 @@
 
 A failed task's page says whether the Task Manager is about to retry it (`retry`), and a budget hold whether it is
 about to raise the task's limit (`budget_request.manager`). Each reads the task's goal and other records. They only
-help a person decide, so a read that fails never takes the page down: the page shows the task and its buttons.
+help a person decide, so a read that fails never takes the page down: the page shows the task and its buttons. Once
+such a step is 2 minutes late, the task's moves give it back to the person (moves.claim_passed).
 """
 
 import logging
@@ -13,6 +14,9 @@ import goal_rows
 import pytest
 
 from meta_harness import budget_request, db
+from meta_harness.supervisor import rules, standing
+from meta_harness.supervisor.remedies import raise_limit
+from meta_harness.supervisor.rules import Decision
 
 from .test_task_service import (  # noqa: F401 - fixtures
     SERVICE_KEY,
@@ -136,3 +140,55 @@ def test_a_budget_hold_keeps_its_buttons_when_its_goal_cannot_be_read(
     assert (asked["for"], asked["to_usd"]) == ("task", "12.00") and "manager" not in asked
     said = _warned(caplog).getMessage()
     assert said == f"task {task_id}: whether the Task Manager raises its limit could not be read"
+
+
+def _listed(api, goal_id: str, task_id: str) -> dict:  # noqa: F811 - the fixture
+    """The task's row in its goal's list of tasks."""
+    found = api.get(f"/v1/tasks?goal_id={goal_id}", headers=_as(SERVICE_KEY)).json()["tasks"]
+    [row] = [task for task in found if task["id"] == task_id]
+    return row
+
+
+def _record(task_id: str, decision: Decision) -> None:
+    """The Task Manager's record of the task, as its pass saves it."""
+    with db.connect(autocommit=True) as conn:
+        standing.save(conn, task_id, decision)
+
+
+def test_a_retry_not_made_within_2_minutes_is_retry_on_the_tasks_page_and_in_every_list(api):  # noqa: F811
+    """The Task Manager's record says it retries the task. Once its 2 minutes pass with no retry, the page says it is
+    up to the person now, and the task's read and its list row serve Retry with that sentence."""
+    goal_id = _goal()
+    task_id = _failed_in(api, goal_id)
+    _record(task_id, Decision("supervisor", "retry_due", "it failed outside", action="retry", kind="retry_due"))
+    coming = _read(api, task_id).json()
+    assert coming["retry"]["coming"] is True and coming["standing"]["moves"] == []
+
+    _failed_since(task_id, timedelta(minutes=8))
+    late = _read(api, task_id).json()
+    assert late["retry"]["reason"] == rules.NOT_RETRIED
+    assert late["standing"]["moves"] == ["retry"] and late["standing"]["recommended"] == "retry"
+    listed = _listed(api, goal_id, task_id)
+    assert listed["retry"] == late["retry"] and listed["standing"]["moves"] == ["retry"]
+
+
+def test_a_raise_not_made_within_2_minutes_brings_the_holds_answers_back_on_every_page(api):  # noqa: F811
+    """The Task Manager's record says it raises the held task's limit. Once its 2 minutes pass with no raise, the
+    hold says it is up to the person now, and its answers are served with that sentence."""
+    goal_id = _goal()
+    task_id = _running_in(api, goal_id)
+    reason = budget_request.hold_reason("fix run 4", "2.5", budget_request.task_why("0.75", "10"))
+    held = {"status": "running", "reason": reason, "waiting_on": "budget"}
+    assert api.post(f"/v1/tasks/{task_id}/status", json=held, headers=_as(SERVICE_KEY)).status_code == 200
+    _record(task_id, Decision("supervisor", "budget_hold_raise", "it may be raised", action="raise_limit"))
+    raising = _read(api, task_id).json()
+    assert raising["budget_request"]["manager"]["raising"] is True
+    assert raising["standing"]["moves"] == ["cancel"]
+
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE tasks.task SET updated_at = now() - interval '3 minutes' WHERE id = %s", (task_id,))
+    late = _read(api, task_id).json()
+    assert late["budget_request"]["manager"] == {"raising": False, "says": raise_limit.NOT_RAISED}
+    assert late["standing"]["moves"] == ["raise_task_budget", "end_task", "cancel"]
+    assert late["standing"]["recommended"] == "raise_task_budget"
+    assert _listed(api, goal_id, task_id)["standing"]["moves"] == late["standing"]["moves"]

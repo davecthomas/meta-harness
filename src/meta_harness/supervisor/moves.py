@@ -11,6 +11,7 @@ moves (docs/technical-design.md, Goal seeking): merge, clear what blocks the mer
 then what only a person decides.
 """
 
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 from meta_harness.supervisor import failures
@@ -85,6 +86,39 @@ PERMISSION_MOVES = {
     "needs_github_app": "install_app",
     "needs_sandbox_change": "open_egress_setting",
 }
+# How long a step the Task Manager says it is taking may go untaken before a person's moves for it come back. It
+# may still take the step later, but the page no longer says it will, and a person may act first.
+CLAIMED_FOR = timedelta(minutes=2)
+# The steps a task's page says the Task Manager is taking, each with the moves a person gets once CLAIMED_FOR has
+# passed with the step untaken: a raise of a held task's own limit (remedies/raise_limit.py for_page), and a retry
+# of a task that failed on a problem outside it (rules.retry_coming), which has ended, so it has no Cancel.
+CLAIMED = {"raise_limit": ON_THE_PAGE["budget_hold"], "retry": ("retry",)}
+
+
+def claim_ends(began: datetime | None) -> datetime | None:
+    """When the Task Manager's claim on a step that came due at `began` ends: CLAIMED_FOR later. None when the
+    start is not known."""
+    return began + CLAIMED_FOR if began is not None else None
+
+
+def claim_holds(began: datetime | None, now: datetime) -> bool:
+    """Whether the Task Manager still claims a step that came due at `began`: CLAIMED_FOR has not passed. The one
+    rule for every such claim, so the sentence a page shows and the moves it is served change at the same moment. A
+    claim with no known start holds: nothing says it has run out."""
+    ends = claim_ends(began)
+    return ends is None or now < ends
+
+
+def claim_passed(task: dict) -> str | None:
+    """Which of the Task Manager's claims on the task ran out with its step untaken, as the task is served: the
+    raise of its limit, once its budget hold says the raise did not come (`budget_request.manager.raising` false),
+    or its retry, once its retry says why it did not (`retry.reason`). None while a claim holds, and for a task
+    with none. Both are worked out with claim_holds."""
+    manager = (task.get("budget_request") or {}).get("manager") or {}
+    if manager.get("raising") is False:
+        return "raise_limit"
+    retry = task.get("retry") or {}
+    return "retry" if not retry.get("coming") and retry.get("reason") else None
 
 
 def ranked(situation: str, facts: "Facts") -> tuple[str, ...]:
@@ -212,12 +246,20 @@ def behind(standing: dict, task: dict) -> bool:
     changed, checked = str(task.get("status_changed_at") or ""), str(standing.get("checked_at") or "")
     if not changed or not checked:
         return False
-    from datetime import datetime
-
     try:
         return datetime.fromisoformat(changed) > datetime.fromisoformat(checked)
     except ValueError:
         return False
+
+
+def may_claim_retry(standing: dict | None, task: dict) -> bool:
+    """Whether the Task Manager may be about to retry this failed task, by its record: it has the task, has no
+    record of it yet, or its record is a pass behind the task. Only such a task's retry claim is worth reading
+    (tasks/service.py retry_coming): a record that hands the task to a person, the planner or an outside system
+    claims no retry."""
+    if task.get("status") != "failed":
+        return False
+    return standing is None or standing.get("owner") == "supervisor" or behind(standing, task)
 
 
 # The step a task is at, by the owner of its situation. A situation that names a step of its own is below.
@@ -270,11 +312,12 @@ def _served(standing: dict | None, task: dict, autonomy: str | None = None) -> d
     recommended, and what went wrong (explain.diagnose). The console draws these and decides nothing.
 
     The supervisor's record is a pass behind the task: a move whose form answers a wait is kept only while the
-    task still waits on it. Work an outside system holds offers nothing. A person may always stop work that has
-    not ended (cancel), give back a review they took over, and run again a canceled task nothing else runs again:
-    none of those is a step Muxxy takes itself, at any autonomy, so each is offered whoever has the task. A person
-    may take over a running review too, except at Assertive and YOLO (autonomy: the goal's), whose owner left the
-    review to the agent: there the moves hold only the person's."""
+    task still waits on it. A step the Task Manager said it was taking and did not take within CLAIMED_FOR gives a
+    person its moves (claim_passed), whoever the record says has the task. Work an outside system holds offers
+    nothing. A person may always stop work that has not ended (cancel), give back a review they took over, and run
+    again a canceled task nothing else runs again: none of those is a step Muxxy takes itself, at any autonomy, so
+    each is offered whoever has the task. A person may take over a running review too, except at Assertive and YOLO
+    (autonomy: the goal's), whose owner left the review to the agent: there the moves hold only the person's."""
     from meta_harness.supervisor import explain
 
     status = str(task.get("status") or "")
@@ -304,6 +347,11 @@ def _served(standing: dict | None, task: dict, autonomy: str | None = None) -> d
     # person may always do is still offered below.
     asked = asks(owner, situation, standing, task)
     offered = [str(move) for move in standing.get("moves") or []] if asked else []
+    # A step the Task Manager said it was taking, untaken once CLAIMED_FOR has passed, is the person's again, as
+    # the page's sentence says (claim_passed): its moves come first, though the Task Manager may still take it.
+    passed = claim_passed(task)
+    if passed:
+        offered = [*CLAIMED[passed], *offered]
     waits = str(task.get("waiting_on") or "")
     offered = [
         move
@@ -315,8 +363,8 @@ def _served(standing: dict | None, task: dict, autonomy: str | None = None) -> d
     offered = [move for move in offered if (move != "cancel" or status in CANCELABLE) and move != "release_review"]
     # Only a move the supervisor ranked for a person is recommended: the ones always open to a person are not. A
     # task that failed on its own work, asked of a person or set aside, has none: its sentence says the step that
-    # lets it go on (said.py STOPS), so none is marked as the one to press.
-    recommended = offered[0] if asked and offered and situation not in ("failed", "set_aside") else None
+    # lets it go on (said.py STOPS), so none is marked as the one to press. A claim that ran out marks its first move.
+    recommended = offered[0] if (asked or passed) and offered and situation not in ("failed", "set_aside") else None
     if status == "canceled" and situation == "canceled" and task.get("task_type") != "plan":
         offered.append("retry")
     if status == "running" and task.get("pr_url") and not task.get("review_claimed_by") and not waits:

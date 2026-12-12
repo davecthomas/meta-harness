@@ -10,9 +10,6 @@ from .test_task_service import CALLER_KEY, SERVICE_KEY, _as, _ended, _held, _tas
 
 pytestmark = pytest.mark.db
 
-# What only the task's own read holds, beside the row.
-OWN = {"retry"}
-
 
 def _listed(api, task_id: str) -> dict:  # noqa: F811
     found = api.get("/v1/tasks", params={"limit": 1000}, headers=_as(SERVICE_KEY)).json()["tasks"]
@@ -47,9 +44,10 @@ def _each_status(api) -> dict[str, str]:  # noqa: F811
 def test_the_list_and_the_tasks_own_read_serve_the_same_row_in_every_status(api):  # noqa: F811
     for what, task_id in _each_status(api).items():
         listed, alone = _listed(api, task_id), _alone(api, task_id)
-        assert set(alone) - set(listed) == OWN, f"{what}: the task's own read holds more than `retry` beside the row"
+        # `retry` too: the moves a page is served read it (moves.claim_passed), so every row holds it.
+        assert set(alone) - set(listed) == set(), f"{what}: the task's own read holds what the list lacks"
         assert set(listed) - set(alone) == set(), f"{what}: the list holds what the task's own read lacks"
-        assert {key: alone[key] for key in listed} == listed, what
+        assert alone == listed, what
 
 
 def test_a_task_read_alone_says_how_long_it_ran_and_whether_it_can_be_cleared(api, events):  # noqa: F811
@@ -95,7 +93,7 @@ def test_a_persons_send_answers_with_the_tasks_row_so_a_page_reads_nothing_again
         sent = api.post(f"/v1/tasks/{task['id']}/{path}", json=body, headers=_as(CALLER_KEY))
         assert sent.status_code in (200, 202), f"{what}: {sent.text}"
         alone = _alone(api, task["id"])
-        assert sent.json() == {key: alone[key] for key in alone if key not in OWN}, what
+        assert sent.json() == alone, what
 
 
 class NoAnswer:
