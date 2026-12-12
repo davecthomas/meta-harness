@@ -67,6 +67,21 @@ test("a canceled task offered retry shows one Retry", async () => {
   expect(retries()).toHaveLength(1);
 });
 
+const cancels = () => screen.queryAllByRole("button", { name: /^Cancel (the )?task/ });
+
+test("a task with no recommended move draws one Cancel, at the top of its page", async () => {
+  open({ ...BASE, status: "running", status_reason: null, standing: standing({ owner: "workflow", situation: "working", moves: ["cancel"], recommended: null }) });
+  await screen.findByTestId("task-manager-panel");
+  expect(cancels().map((button) => button.textContent)).toEqual(["Cancel task"]);
+});
+
+test("a task the Task Manager asks about draws its Cancel once, among the panel's moves", async () => {
+  const held = { owner: "supervisor", situation: "budget_hold_raise", moves: ["raise_task_budget", "end_task", "cancel"], recommended: "raise_task_budget" };
+  open({ ...BASE, status: "running", status_reason: null, standing: standing(held) });
+  await screen.findByTestId("task-manager-panel");
+  expect(cancels().map((button) => button.textContent)).toEqual(["Cancel the task"]);
+});
+
 test("a task the Task Manager owns shows its card and no failure box", async () => {
   open({ ...BASE, standing: standing({ owner: "supervisor", situation: "failure_unread", moves: [], recommended: null }) });
   await screen.findByTestId("task-manager-panel");

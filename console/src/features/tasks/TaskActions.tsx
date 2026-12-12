@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
 import { Text } from "@mantine/core";
 import { IconGitMerge } from "@tabler/icons-react";
 import { api, type Task } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
+import { useData } from "../../data";
 import { offeredMoves } from "./TaskManagerPanel";
 
 // The supervisor's moves (supervisor/moves.py) each button here stands for. A button shows when the task's
@@ -26,24 +26,14 @@ export function describe(action: "retry" | "merge" | "cancel" | "done", task: Ta
 // show, when that claim ends (`until`) and the reason for a retry that did not happen. The browser never works
 // this out from the task's fields.
 type RetryRule = { coming: boolean; says: string; until: string | null; reason: string };
-const NOT_RETRIED = "The Task Manager did not retry this task within 2 minutes, so it is up to you now.";
 
-// Whether the served retry rule still applies, and when the claim ends it, the clock being the browser's only part.
+// The served retry rule's line. While the retry is coming, the store reads the task on a pace, so once its 2 minutes
+// end with no retry the reason and the Retry it serves (moves.claim_passed) show together, as the budget hold's do.
 function useRetryRule(task: Task): { says: string; reason: string } {
   const rule = (task as Task & { retry?: RetryRule | null }).retry;
-  const until = rule?.coming && rule.until ? Date.parse(rule.until) : NaN;
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!Number.isFinite(until)) return;
-    const wait = until - Date.now();
-    if (wait <= 0) return setNow(Date.now());
-    const timer = setTimeout(() => setNow(Date.now()), wait);
-    return () => clearTimeout(timer);
-  }, [until]);
+  useData(rule?.coming ? api.taskClaimed(task.id) : null);
   if (!rule) return { says: "", reason: "" };
-  if (rule.coming && !(Number.isFinite(until) && now >= until)) return { says: rule.says, reason: "" };
-  if (rule.coming) return { says: "", reason: rule.reason || NOT_RETRIED };
-  return { says: "", reason: rule.reason };
+  return rule.coming ? { says: rule.says, reason: "" } : { says: "", reason: rule.reason };
 }
 
 // Merge, saying what it does, when the task's served moves offer it. Retry is the Task Manager's move, drawn once

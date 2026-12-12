@@ -8,7 +8,7 @@ import { theme } from "../../theme";
 import { fakeTime, pass } from "../../testClock";
 import { BudgetHold } from "./BudgetHold";
 import { REREAD_MS } from "./budgetAnswer";
-import { MANAGER_RAISING_MS } from "./api";
+import { MANAGER_CLAIM_MS } from "./api";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -297,13 +297,48 @@ test("a raise that did not happen brings the buttons back with the reason", () =
   expect(screen.getByRole("button", { name: "Raise the limit and carry on" })).toBeTruthy();
 });
 
+// The hold as the Task API serves it while the Task Manager claims the raise, and once its 2 minutes end with no
+// raise. Its record still says the Task Manager has the task: during the claim only Cancel is served, and after it
+// the hold's answers come back from the same answer the sentence reads (moves.claim_passed).
+const RAISING_SAYS = "The Task Manager is raising this task's limit.";
+const NOT_RAISED = "The Task Manager did not raise this task's limit within 2 minutes, so it is up to you now.";
+const claimed = (moves: string[]) => ({ owner: "supervisor", situation: "budget_hold_raise", moves, recommended: moves.length > 1 ? moves[0] : null }) as unknown as Task["standing"];
+const raisingServed = (until: string) => ({ ...WITH_REQUEST, standing: claimed(["cancel"]), budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: true, says: RAISING_SAYS, until } } }) as Task;
+const lateServed = { ...WITH_REQUEST, standing: claimed(["raise_task_budget", "end_task", "cancel"]), budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: false, says: NOT_RAISED } } } as Task;
+
+function shownAsServed(task: Task) {
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <BudgetHold task={task} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+}
+
+test("while the Task Manager is raising the limit and no raise is served, the hold says so, not that the limit is too high", () => {
+  vi.stubGlobal("fetch", () => json(raisingServed("2026-11-18T10:02:00Z")));
+  shownAsServed(raisingServed("2026-11-18T10:02:00Z"));
+  expect(screen.getByTestId("manager-raising").textContent).toContain(RAISING_SAYS);
+  expect(screen.queryByTestId("over-ceiling")).toBeNull();
+  expect(screen.queryByText(/more than .* a single task may spend/)).toBeNull();
+  expect(screen.queryByTestId("grant-request")).toBeNull();
+});
+
+test("once its 2 minutes end with no raise, the served answers show with the reason", () => {
+  shownAsServed(lateServed);
+  expect(screen.getByTestId("manager-not-raised").textContent).toBe(NOT_RAISED);
+  expect(screen.getByTestId("grant-request")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Raise the limit and carry on" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "End the task" })).toBeTruthy();
+  expect(screen.queryByTestId("over-ceiling")).toBeNull();
+});
+
 test("while the Task Manager is about to raise, the store reads the task on a pace, and the buttons come back once its 2 minutes end", async () => {
   fakeTime("2026-11-18T10:00:00Z");
   const until = "2026-11-18T10:02:00Z";
-  // While the Task Manager raises the limit it has the task, so no answer is served; once its 2 minutes end with
-  // no raise, the hold is the operator's again and its answers are served (moves.served).
-  const raising = { ...asServed(WITH_REQUEST), standing: { owner: "supervisor", situation: "budget_hold_raising", moves: [], recommended: null } as unknown as Task["standing"], budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: true, says: "The Task Manager is raising this task's limit.", until } } } as Task;
-  const later = { ...asServed(WITH_REQUEST), budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: false, says: "The Task Manager did not raise this task's limit within 2 minutes, so it is up to you now." } } } as Task;
+  const raising = raisingServed(until);
+  const later = lateServed;
   // The Task API works out on each read whether the 2 minutes have ended (raise_limit.for_page), and no event says so.
   const urls: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
@@ -321,12 +356,12 @@ test("while the Task Manager is about to raise, the store reads the task on a pa
   await pass(119_000);
   expect(screen.queryByTestId("grant-request")).toBeNull();
   // The page's own first read, then one on each turn of the pace.
-  expect(urls.length).toBe(1 + Math.floor(119_000 / MANAGER_RAISING_MS));
-  await pass(MANAGER_RAISING_MS);
+  expect(urls.length).toBe(1 + Math.floor(119_000 / MANAGER_CLAIM_MS));
+  await pass(MANAGER_CLAIM_MS);
   expect(screen.getByTestId("grant-request")).toBeTruthy();
   // The buttons are back, so the pace ends with them.
   const read = urls.length;
-  await pass(5 * MANAGER_RAISING_MS);
+  await pass(5 * MANAGER_CLAIM_MS);
   expect(urls.length).toBe(read);
 });
 

@@ -47,6 +47,12 @@ export function offers(task: Pick<Task, "standing">, move: string): boolean {
   return offeredMoves(task).includes(move);
 }
 
+// Whether the task's page draws its Cancel at the top, beside its name: a person may stop it, and no move is
+// recommended. Otherwise Cancel is among this panel's moves. Both read this, so the page draws Cancel once.
+export function cancelOnTop(task: Pick<Task, "standing">): boolean {
+  return offers(task, "cancel") && !task.standing?.recommended;
+}
+
 function movesFor(task: Task): Record<string, Move> {
   const limit = usd(retryLimit(task, false));
   return {
@@ -197,7 +203,7 @@ export function TaskManagerPanel({ task, status, children, onChanged }: {
   }
   const mine = standing.owner === "supervisor";
   const yours = standing.owner === "operator";
-  const moves = offeredMoves(task);
+  const moves = offeredMoves(task).filter((move) => move !== "cancel" || !cancelOnTop(task));
   return (
     <VoicePanel who="manager" note={`last checked ${when(standing.checked_at)}`} testId="task-manager-panel">
       <Text fw={650} size={yours || mine ? "lg" : "sm"} lh={1.3} data-owner={stepOwner(task)}>{standing.panel?.opening ?? ""}</Text>

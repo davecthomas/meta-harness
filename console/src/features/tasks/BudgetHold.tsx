@@ -29,7 +29,8 @@ export function BudgetHold({ task }: { task: Task }) {
   // What the hold asks for, when the service could say: enough for the run that cannot start.
   const asked = task.budget_request?.for === "task" && task.budget_request.to_usd ? task.budget_request : null;
   // The Task Manager is about to raise the limit itself: the raise buttons and the field are hidden. Once it has
-  // not within 2 minutes, they come back with the reason (the service works out which, as the Task Manager does).
+  // not within 2 minutes, they come back with the reason: the service works out which, and serves the hold's
+  // answers among the task's moves from the same answer (moves.claim_passed).
   const manager = task.budget_request?.manager ?? null;
   const [limit, setLimit] = useState<number | string>(asked ? Number(asked.to_usd) : Math.ceil(current * 1.5) || 10);
   const checking = useAction();
@@ -49,7 +50,7 @@ export function BudgetHold({ task }: { task: Task }) {
   // While the Task Manager is about to raise, the store reads the task on a pace, so the buttons come back on an
   // open page once its 2 minutes end with no raise. Every part showing the task shows each read.
   const raising = manager?.raising === true;
-  useData(raising ? api.taskRaising(task.id) : null);
+  useData(raising ? api.taskClaimed(task.id) : null);
   // Shown while the served moves offer an answer to the hold (moves.served), or while the Task Manager is about to
   // raise it (its words are shown then): none where Muxxy raises the limit or ends the hold itself at the goal's
   // autonomy. Which budget it is is served too: the request's own `for`.
@@ -134,6 +135,24 @@ export function BudgetHold({ task }: { task: Task }) {
               />
             </Group>
           </Stack>
+        ) : manager?.raising ? (
+          // While the Task Manager is about to raise the limit, no raise is served, so this comes before the ceiling.
+          <Stack gap="sm" data-testid="manager-raising">
+            <Text size="sm">{manager.says}</Text>
+            <Group gap="sm" align="center">
+              <ConfirmButton
+                variant="light"
+                color="red"
+                disabled={busy}
+                label="End the task"
+                title="End this task?"
+                says="The task ends without starting another run. A pull request it opened stays open. You can start it again with Retry on the task's page."
+                confirm="End the task"
+                cancel="Keep it waiting"
+                onConfirm={answer("end")}
+              />
+            </Group>
+          </Stack>
         ) : !raises ? (
           // The run needs more than one task may spend, so a raise would be refused: say so, with what can be done.
           <Stack gap="sm" data-testid="over-ceiling">
@@ -154,23 +173,6 @@ export function BudgetHold({ task }: { task: Task }) {
                 onConfirm={answer("end")}
               />
               <Anchor component={Link} to="/config?kind=task_policy" size="sm">Change what one task may spend</Anchor>
-            </Group>
-          </Stack>
-        ) : manager?.raising ? (
-          <Stack gap="sm" data-testid="manager-raising">
-            <Text size="sm">{manager.says}</Text>
-            <Group gap="sm" align="center">
-              <ConfirmButton
-                variant="light"
-                color="red"
-                disabled={busy}
-                label="End the task"
-                title="End this task?"
-                says="The task ends without starting another run. A pull request it opened stays open. You can start it again with Retry on the task's page."
-                confirm="End the task"
-                cancel="Keep it waiting"
-                onConfirm={answer("end")}
-              />
             </Group>
           </Stack>
         ) : (

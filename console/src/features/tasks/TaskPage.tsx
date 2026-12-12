@@ -14,7 +14,7 @@ import { WaitingToStart } from "./WaitingToStart";
 import { ReviewBanner } from "./reviewing";
 import { OperatorReview } from "./OperatorReview";
 import { TaskActions } from "./TaskActions";
-import { offers, TaskManagerPanel } from "./TaskManagerPanel";
+import { cancelOnTop, TaskManagerPanel } from "./TaskManagerPanel";
 import { TaskFailure, TITLES } from "./TaskFailure";
 import { NowLine, TaskPath, waitsForChecks } from "./TaskPath";
 import { steps } from "./path";
@@ -273,9 +273,9 @@ export function TaskPage() {
   const running = status === "running";
   // Whether it has ended is the Task API's to say (tasks/store.py), never the page's from the raw status.
   const ended = !!task.ended;
-  // Whether a person may stop it is the server's (moves.served); a task the Task Manager has asked about offers
-  // its cancel among its moves, in its panel.
-  const cancellable = offers(task, "cancel") && !task.standing?.recommended;
+  // Whether a person may stop it is the server's (moves.served). Cancel shows once: up here when no move is
+  // recommended, or else among the panel's moves (cancelOnTop).
+  const cancellable = cancelOnTop(task);
   // The outside system the task waits on, when one holds it: its failure and its checks then ask nothing.
   const system = heldBy(task);
   // What stopping it does, by where it is: said before it is stopped.
