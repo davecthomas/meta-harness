@@ -1,7 +1,8 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { KINDS, read, retries, shows, type Read, type Rows } from "./client";
+import { ApiError, KINDS, read, retries, shows, type Read, type Rows } from "./client";
 import { Refreshing, REFRESHING_AFTER_MS } from "./components/Refreshing";
+import { UNREACHED } from "./errorText";
 import { MantineProvider } from "@mantine/core";
 import { theme } from "./theme";
 import { changed, DOWN_MS, forget, fresh, LATE_AFTER_MS, put, putRow, READ_AGAIN_MS, readNow, rowsAre, sent, streamIs, useData, useDataEach, useLate } from "./data";
@@ -188,6 +189,36 @@ test("fresh reads again and gives the answer, and a read that fails rejects with
   answer = refuse("The settings could not be read. Try again.");
   await act(() => expect(fresh(SETTINGS)).rejects.toThrow("The settings could not be read. Try again."));
   expect(text("a")).toBe('"new" (The settings could not be read. Try again.)');
+});
+
+function ShowsMore({ of }: { of: Read<any> }) {
+  const { error, more } = useData(of);
+  return <p data-testid="more">{`${error ?? ""} | ${more ?? ""}`}</p>;
+}
+
+test("a read that fails with no answer from the service says the fixed sentence, and keeps what the error said for Details", async () => {
+  const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  let fails = true;
+  answers.set("/boom", () => "answer");
+  const boom = read<string>("/boom", { on: ["config"] }, (answer) => {
+    if (fails) throw new Error("boom");
+    return answer as string;
+  });
+  render(<ShowsMore of={boom} />);
+  await waitFor(() => expect(text("more")).toBe(`${UNREACHED} | boom`));
+  // fresh rejects with the error the read failed with, so a send's failure keeps it too.
+  await act(() => expect(fresh(boom)).rejects.toThrow("boom"));
+  fails = false;
+  await act(() => changed({ kinds: ["config"] }));
+  expect(text("more")).toBe(" | ");
+  quiet.mockRestore();
+});
+
+test("a read the service refused has nothing more to show, and fresh rejects with the refusal itself", async () => {
+  answers.set("/settings", () => refuse("The settings could not be read. Try again."));
+  render(<ShowsMore of={SETTINGS} />);
+  await waitFor(() => expect(text("more")).toBe("The settings could not be read. Try again. | "));
+  await act(() => expect(fresh(SETTINGS)).rejects.toBeInstanceOf(ApiError));
 });
 
 test("a read that fails keeps what was shown and gives the reason", async () => {

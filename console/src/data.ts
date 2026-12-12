@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useSyncExternalStore } from "react";
 import { ApiError, run, type About, type Change, type Read, type Row, type RowKind, type SendAbout } from "./client";
-import { errorText } from "./components/ReadFailed";
+import { errorMore, errorText } from "./errorText";
 
 // How a page loads what it shows (AGENTS.md).
 //
@@ -15,6 +15,9 @@ export interface Data<T> {
   data: T | null;
   // Why the last read failed, or null. The data it had stays.
   error: string | null;
+  // What the error that failed the last read said of itself, when it was no answer from the service: `error` is
+  // then a fixed sentence, and a page shows this under Details (ReadFailed's `more`), as a failed send does.
+  more?: string;
   // The status the service answered the last failed read with, when it answered: a page that tells a refusal
   // (403) from a service that is down says so by it.
   status?: number;
@@ -41,6 +44,8 @@ interface Kept {
   timer: ReturnType<typeof setInterval> | undefined;
   // The read that follows a failed one.
   again: ReturnType<typeof setTimeout> | undefined;
+  // The error the last failed read ended with, for `fresh` to reject with whole.
+  failure?: unknown;
   // When a send's answer was put in: a read that began before it holds an older state, and is not shown.
   putAt?: number;
   every: number;
@@ -182,6 +187,7 @@ function land(found: Kept, data: unknown, at: number): void {
     for (const row of now) arrived(kind, row, at, found, told, null);
   }
   found.shown = { data, error: null, loading: false, readAt: Date.now(), refreshing: false };
+  found.failure = undefined;
   clearTimeout(found.again);
   found.again = undefined;
   for (const other of told) for (const tell of other.watching) tell();
@@ -222,7 +228,8 @@ function read(found: Kept, changed = false): Promise<void> {
     .catch((err: unknown) => {
       if (found.ends.aborted) return;
       if (!(err instanceof ApiError)) console.error(`${found.read.path}: ${String(err)}`);
-      found.shown = { ...found.shown, error: errorText(err), status: err instanceof ApiError ? err.status : undefined, loading: false, refreshing: false };
+      found.failure = err;
+      found.shown = { ...found.shown, error: errorText(err), more: errorMore(err), status: err instanceof ApiError ? err.status : undefined, loading: false, refreshing: false };
       clearTimeout(found.again);
       found.again = setTimeout(() => {
         found.again = undefined;
@@ -346,13 +353,13 @@ export function readNow<T>(described: Read<T>): Promise<void> {
 
 // Reads now and gives the answer: for a send built from the newest state, such as a whole document saved with
 // one field changed, a read the person asked for with a press, or a row a change names that a part compares with
-// what it saw before (the live region). A read that fails rejects with why, so no send is built on an old copy: a
-// service's refusal as the ApiError it answered, so the page says its words.
+// what it saw before (the live region). A read that fails rejects with the error it failed with, so no send is
+// built on an old copy: a service's refusal as the ApiError it answered, so the page says its words, and any other
+// error with its own message, for Details.
 export async function fresh<T>(described: Read<T>): Promise<T> {
   const found = entry(described);
   await read(found, true);
-  const { error, status } = found.shown;
-  if (error !== null) throw status !== undefined ? new ApiError(status, error) : new Error(error);
+  if (found.shown.error !== null) throw found.failure ?? new Error(found.shown.error);
   return found.shown.data as T;
 }
 

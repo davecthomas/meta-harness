@@ -183,12 +183,14 @@ test("a setup that cannot be read says so, and never shows as done", async () =>
   expect(screen.queryByTestId("setup")).toBeNull();
 });
 
-test("a failed setup read returns no raw error message", async () => {
+test("a failed setup read says a fixed sentence, and what the error said is one click away under Details", async () => {
   vi.stubGlobal("fetch", () => Promise.reject(new TypeError("socket hang up 10.0.0.7")));
   open("/setup");
-  const text = (await screen.findByTestId("read-failed")).textContent ?? "";
-  expect(text).toContain("Muxxy could not be reached");
-  expect(text).not.toContain("socket hang up");
+  const failed = await screen.findByTestId("read-failed");
+  const said = within(failed).getByText(/Could not read your setup/).textContent ?? "";
+  expect(said).toContain("Muxxy could not be reached");
+  expect(said).not.toContain("socket hang up");
+  expect(within(failed).getByTestId("said-details").textContent).toContain("socket hang up 10.0.0.7");
 });
 
 // Holds each save of the settings until the test answers it, so the test sees the control while the save is out.

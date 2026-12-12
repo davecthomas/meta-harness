@@ -53,18 +53,21 @@ function stepsOf(github: GitHubConnection, keys: ModelKeys, settings: UserSettin
 }
 
 // The signed-in user's own setup, read from what is saved, so it is the same on every machine. A failed read is
-// an error, never a step that is left out: setup would then look done when it is not.
-export function useSetup(): { setup: Setup | null; error: string | null; refreshing: boolean } {
+// an error, never a step that is left out: setup would then look done when it is not. more: what that read's
+// error said of itself, for Details.
+export function useSetup(): { setup: Setup | null; error: string | null; more?: string; refreshing: boolean } {
   const github = useData(api.githubConnection());
   const keys = useData(api.modelKeys());
   const settings = useData(api.settings());
   const trackers = useData(api.trackers());
   const goals = useData(api.goals([], 0, 1));
   const reads = [github, keys, settings, trackers, goals];
-  const error = reads.find((read) => read.error)?.error ?? null;
+  const failed = reads.find((read) => read.error);
+  const error = failed?.error ?? null;
+  const more = failed?.more;
   const refreshing = reads.some((read) => read.refreshing);
-  if (!github.data || !keys.data || !settings.data || !trackers.data || !goals.data) return { setup: null, error, refreshing };
-  return { setup: stepsOf(github.data, keys.data, settings.data, trackers.data, goals.data), error, refreshing };
+  if (!github.data || !keys.data || !settings.data || !trackers.data || !goals.data) return { setup: null, error, more, refreshing };
+  return { setup: stepsOf(github.data, keys.data, settings.data, trackers.data, goals.data), error, more, refreshing };
 }
 
 // Finish later, for this browser: the Overview then shows its reminder and no longer opens setup by itself.
