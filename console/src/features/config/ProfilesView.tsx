@@ -42,9 +42,10 @@ function useImages() {
 // listed. image: the name they were listed under, the default image's own name when the profile names none.
 type ProgramList = { image: string | null; known: string[] | null; error: string | null };
 
-// The programs of each image the profiles run, by the profile's image ("" for the default), each read once.
+// The programs of each image the profiles run, by the profile's image ("" for the default), each read once. A
+// read-only view reads none: only an edit picks from them.
 function ProgramField({ s, name, value, image }: { s: Staging; name: string; value: string[]; image: string }) {
-  const read = useData(api.configImagePrograms(image || undefined));
+  const read = useData(s.readOnly ? null : api.configImagePrograms(image || undefined));
   const list: ProgramList = { image: read.data?.image ?? (image || null), known: read.data?.programs ?? null, error: read.error };
   return <AllowlistField s={s} name={name} value={value} list={list} />;
 }
