@@ -713,14 +713,27 @@ def _claim(signature: str, now: datetime) -> None:
     raise store.Refused("a filing of this problem is under way. Read the Health page again in a minute")
 
 
-def _release(signature: str, claimed: datetime, failed: str) -> None:
-    """Ends this filing's hold, and records why it failed. A hold another filing took since is left alone."""
+def _release(signature: str, claimed: datetime, failed: str) -> str | None:
+    """Ends this filing's hold, and records why it failed. A hold another filing took since is left alone. Returns
+    the problem's state when this hold ended, None when another filing held it."""
     with db.session(autocommit=True) as conn:
-        conn.execute(
+        row = conn.execute(
             "UPDATE planner.health_problem SET filing_since = NULL, filing_tried_at = %s, filing_error = %s "
-            "WHERE signature = %s AND filing_since = %s",
+            "WHERE signature = %s AND filing_since = %s RETURNING state",
             (claimed, failed, signature, claimed),
-        )
+        ).fetchone()
+    return str(row[0]) if row else None
+
+
+def _changed(events: Any, row: dict[str, Any], reason: str, state: str | None = None) -> None:
+    """Records a change to a problem that Needs you reads (verifying.record), so Needs you and every open page read
+    it again at once. row: the problem's row before the change. state: the one it moved to; None when it kept its
+    state and something else changed, such as its issue's."""
+    from meta_harness.health import verifying  # it imports this module
+
+    was = str(row["state"])
+    goal = str(row.get("goal_id") or "") or None
+    verifying.record(events, str(row["signature"]), state or was, was, reason, goal)
 
 
 def _record(
@@ -871,9 +884,12 @@ async def file(
     try:
         filed = await _file(signature, tracker, health, by, transport, now)
     except BaseException as err:
-        await asyncio.to_thread(
+        state = await asyncio.to_thread(
             _release, signature, now, str(err) or "it failed in a way Muxxy did not foresee: the planner's log says why"
         )
+        if state:
+            # Needs you says why the filing failed.
+            _changed(events, {"signature": signature, "state": state}, "its filing failed")
         raise
     events.emit("health_issue_filed", {"signature": signature, "by": by, **filed}, actor=by)
     return filed
@@ -957,14 +973,17 @@ def _due(now: datetime) -> list[str]:
     return [row[0] for row in rows]
 
 
-def _left(now: datetime) -> None:
-    """Marks each high defect a pass left suggested, so Needs you asks the sysadmin to file it."""
+def _left(now: datetime) -> list[str]:
+    """Marks each high defect a pass left suggested, so Needs you asks the sysadmin to file it. Returns the problems
+    marked now."""
     with db.session(autocommit=True) as conn:
-        conn.execute(
+        rows = conn.execute(
             "UPDATE planner.health_problem SET auto_seen_at = %s WHERE state = %s AND kind = %s AND priority = %s "
-            "AND applies AND auto_seen_at IS NULL AND (shared_work IS NOT TRUE OR kind_chosen IS NOT NULL)",
+            "AND applies AND auto_seen_at IS NULL AND (shared_work IS NOT TRUE OR kind_chosen IS NOT NULL) "
+            "RETURNING signature",
             (now, rules.SUGGESTED, rules.DEFECT, rules.HIGH),
-        )
+        ).fetchall()
+    return [str(row[0]) for row in rows]
 
 
 async def file_due(
@@ -975,7 +994,7 @@ async def file_due(
     now: datetime | None = None,
 ) -> list[str]:
     """With `file_issues` automatic, files each suggested high defect. Returns the refs filed. One that fails is
-    logged and tried again after RETRY_AFTER; each left unfiled is marked, for Needs you."""
+    logged and tried again after RETRY_AFTER; each left unfiled is marked and recorded, for Needs you."""
     now = now or datetime.now(UTC)
     if mode(health) != AUTOMATIC:
         return []
@@ -1003,7 +1022,8 @@ async def file_due(
             )
             continue
         refs.append(filed["ref"])
-    await asyncio.to_thread(_left, now)
+    for signature in await asyncio.to_thread(_left, now):
+        _changed(events, {"signature": signature, "state": rules.SUGGESTED}, "automatic filing left it unfiled")
     return refs
 
 
@@ -1027,28 +1047,37 @@ def _held_by_goal(ref: str) -> bool:
         return planner_store.link(conn, ref) is not None
 
 
-def _dismiss_closed(signature: str, now: datetime) -> None:
+def dismiss_closed(events: Any, signature: str, now: datetime, goal_id: str | None = None) -> bool:
+    """Dismisses for good a problem whose issue a person closed as won't do, and records the move. goal_id: the
+    goal the record names when the row no longer names one. False when the problem is gone or may not be
+    dismissed, so nothing moved. Filing's reading of an issue and a fix's regression both close this way."""
     with db.session(autocommit=True) as conn:
         try:
-            store.dismiss(conn, signature, "good", CLOSED_REASON, "the tracker", now)
+            moved = store.dismiss(conn, signature, "good", CLOSED_REASON, "the tracker", now)
         except (store.NotFound, store.Refused):
-            return
+            return False
+    row = {"signature": moved.signature, "state": moved.was, "goal_id": goal_id or moved.goal_id}
+    _changed(events, row, "a person closed its issue as won't do", rules.DISMISSED)
+    return True
 
 
-def _reopened(signature: str) -> None:
-    """A problem dismissed because a person closed its issue, which is open again: filed again."""
+def _reopened(signature: str) -> bool:
+    """A problem dismissed because a person closed its issue, which is open again: filed again. Returns whether it
+    moved."""
     with db.session(autocommit=True) as conn:
-        conn.execute(
+        row = conn.execute(
             "UPDATE planner.health_problem SET state = %s, dismissed_for = NULL, dismissed_until = NULL, "
             "dismissed_reason = NULL, dismissed_by = NULL, dismissed_at = NULL, issue_closed_at = NULL, "
-            "issue_closed_as = NULL, updated_at = now() WHERE signature = %s AND state = %s",
+            "issue_closed_as = NULL, updated_at = now() WHERE signature = %s AND state = %s RETURNING signature",
             (rules.FILED, signature, rules.DISMISSED),
-        )
+        ).fetchone()
+    return row is not None
 
 
-async def _read(writer: Any, problem: dict[str, Any], now: datetime) -> str | None:
-    """Reads the problem's issue when it is due, and records what it found. Returns what follow does next: None
-    to go on, or "stop" when the issue is not to be told anything this pass."""
+async def _read(writer: Any, problem: dict[str, Any], now: datetime, events: Any = None) -> str | None:
+    """Reads the problem's issue when it is due, and records what it found. Each change Needs you reads, such as a
+    close, a reopening or an issue gone from the tracker, is recorded on `events`. Returns what follow does next:
+    None to go on, or "stop" when the issue is not to be told anything this pass."""
     row, signature, ref = problem["row"], problem["signature"], str(problem["row"]["issue_ref"])
     failed = row.get("issue_read_error") or row.get("issue_missing_at")
     every = READ_FAILED_EVERY if failed else READ_EVERY
@@ -1060,6 +1089,8 @@ async def _read(writer: Any, problem: dict[str, Any], now: datetime) -> str | No
         gone = isinstance(err, TrackerError) and err.status == 404
         missing = row.get("issue_missing_at") or (now if gone else None)
         await asyncio.to_thread(_set, signature, issue_read_at=now, issue_read_error=str(err), issue_missing_at=missing)
+        if missing and not row.get("issue_missing_at"):
+            _changed(events, row, "its issue is gone from the tracker")
         log.warning(
             "system health could not read %s, the issue of problem %s: %s. It reads it again in a day",
             ref,
@@ -1069,25 +1100,29 @@ async def _read(writer: Any, problem: dict[str, Any], now: datetime) -> str | No
         )
         return "stop"
     await asyncio.to_thread(_set, signature, issue_read_at=now, issue_read_error=None, issue_missing_at=None)
+    if row.get("issue_missing_at"):
+        _changed(events, row, "its issue is in the tracker again")
     row.update(issue_missing_at=None, issue_read_error=None)
     if row["state"] == rules.DISMISSED:
-        if issue.state == "open":
-            await asyncio.to_thread(_reopened, signature)
+        if issue.state == "open" and await asyncio.to_thread(_reopened, signature):
+            _changed(events, row, "a person opened its issue again", rules.FILED)
         return "stop"
     if issue.state == "open":
         if row.get("issue_closed_at"):
             # A person opened it again: it is told what changes, as before.
             await asyncio.to_thread(_set, signature, issue_closed_at=None, issue_closed_as=None)
             row.update(issue_closed_at=None, issue_closed_as=None)
+            _changed(events, row, "a person opened its issue again")
         return None
     if not row.get("issue_closed_at"):
         if issue.closed_as == CLOSED_WONT_DO and not await asyncio.to_thread(_held_by_goal, ref):
-            await asyncio.to_thread(_dismiss_closed, signature, now)
+            await asyncio.to_thread(dismiss_closed, events, signature, now)
             return "stop"
         # Closed as done, or by a goal's work: the problem stays filed, and its coming back reopens the issue.
         closed_as = issue.closed_as or "done"
         await asyncio.to_thread(_set, signature, issue_closed_at=now, issue_closed_as=closed_as)
         row.update(issue_closed_at=now, issue_closed_as=closed_as)
+        _changed(events, row, f"its issue was closed as {closed_as}")
     return None
 
 
@@ -1099,9 +1134,10 @@ async def _told(writer: Any, problem: dict[str, Any], text: str, summary: str, n
     await asyncio.to_thread(_set, signature, comment_failed_at=None, **told)
 
 
-async def follow(tracker: Any, now: datetime | None = None) -> int:
+async def follow(tracker: Any, now: datetime | None = None, events: Any = None) -> int:
     """For each filed problem: reads its issue (hourly, or daily once a read failed), and tells it what changed,
-    with a summary it was not yet given. Returns how many comments it posted. One that fails is logged and tried at the next sweep."""
+    with a summary it was not yet given. Each change to a problem that Needs you reads is recorded on `events`.
+    Returns how many comments it posted. One that fails is logged and tried at the next sweep."""
     now = now or datetime.now(UTC)
     posted = 0
     for signature in await asyncio.to_thread(_followed):
@@ -1118,7 +1154,7 @@ async def follow(tracker: Any, now: datetime | None = None) -> int:
         ref = str(row["issue_ref"])
         writer = _by_ref(tracker, ref)
         try:
-            if await _read(writer, problem, now) == "stop" or row["state"] == rules.FIXING:
+            if await _read(writer, problem, now, events) == "stop" or row["state"] == rules.FIXING:
                 # A fixing problem's issue is read, so a close or a deletion is seen, and told nothing: its goal
                 # is working it.
                 continue
@@ -1143,6 +1179,7 @@ async def follow(tracker: Any, now: datetime | None = None) -> int:
                 await asyncio.to_thread(
                     _set, signature, issue_closed_at=None, issue_closed_as=None, noted=_noted(problem), noted_at=now
                 )
+                _changed(events, row, "it came back, so its issue was opened again")
                 posted += 1
                 continue
             noted_at = row.get("noted_at")
@@ -1240,7 +1277,7 @@ async def _sweep(tracker: Any, events: Any, host: Any = None) -> None:
             extra={"problem": "defect"},
         )
     try:
-        await follow(tracker)
+        await follow(tracker, events=events)
     except Exception as err:  # noqa: BLE001 - the planner's sweep goes on whatever happens here
         log.error(
             "system health could not follow its issues this pass: %s. It tries at the next",
