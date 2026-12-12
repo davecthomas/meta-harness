@@ -108,6 +108,8 @@ def test_performance_adds_up_only_the_runs_of_the_users_own_tasks(api, events): 
     his = api.get("/v1/performance?days=1", headers=_for(bo)).json()
 
     assert hers["tasks"] == 1 and his["tasks"] == 0
+    # The first record is each user's own too: the Performance page's Records start note shows it to them.
+    assert hers["first_record"] == (now - timedelta(hours=2)).date().isoformat() and his["first_record"] is None
     assert api.get("/v1/performance?days=1", headers=_as(SERVICE_KEY)).json()["tasks"] >= 1
 
 
