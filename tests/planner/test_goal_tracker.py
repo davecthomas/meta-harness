@@ -11,7 +11,7 @@ from meta_harness import code_hosts
 from meta_harness.trackers import Issue, TrackerError, Trackers
 from meta_harness.trackers import registry as tracker_registry
 
-from .test_planner import OPERATOR, Events, FakeTasks, FakeTracker, _no_title, migrated, registry  # noqa: F401
+from .test_planner import OPERATOR, Events, FakeTasks, FakeTracker, _no_title, migrated, registry, spied  # noqa: F401
 
 pytestmark = pytest.mark.db
 
@@ -259,6 +259,24 @@ def test_a_goal_may_name_another_tracker_that_is_set_up_and_holds_only_its_issue
         headers=OPERATOR,
     )
     assert unknown.status_code == 422 and "is not set up" in unknown.text
+
+
+def test_a_draft_refuses_a_jira_ref_the_goal_could_not_hold_before_any_tracker_read(world):
+    """A Jira ref is checked before Jira is read: one of another project than the goal's, or of a project the
+    sysadmin did not list, is refused with no read."""
+    client, _, jira, _, document = world
+    document["trackers"]["jira"] = {"site": "https://example.atlassian.net", "projects": {"VL": {}}}
+    jira.add_key("OPS-5", [])
+    asked = spied(jira)
+    body = {"repos": [REPO], "tracker": "jira", "refs": ["jira:OPS-5"]}
+
+    other = client.post("/v1/goals/draft", json={**body, "tracker_settings": {"project": "VL"}}, headers=OPERATOR)
+    unlisted = client.post("/v1/goals/draft", json={**body, "tracker_settings": {"project": "OPS"}}, headers=OPERATOR)
+
+    assert other.status_code == 422 and "OPS-5 is not in VL, the goal's Jira project" in other.json()["detail"]
+    assert unlisted.status_code == 422
+    assert "OPS is not one of the Jira projects Muxxy works in (VL)" in unlisted.json()["detail"]
+    assert asked == []
 
 
 def test_the_trackers_are_listed_as_their_adapters_describe_them_and_issue_lists_name_one(world, monkeypatch):

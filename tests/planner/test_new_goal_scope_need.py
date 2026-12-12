@@ -10,7 +10,7 @@ from meta_harness.planner.actions import for_new_goal
 from meta_harness.planner.service import create_app
 
 from .test_github_connection import KEY, configured  # noqa: F401
-from .test_planner import OPERATOR, REPO, Events, FakeTasks, _no_title, migrated, registry  # noqa: F401
+from .test_planner import OPERATOR, REPO, Events, FakeTasks, _label, _no_title, migrated, registry, spied  # noqa: F401
 from .test_planning import WritingTracker
 
 CHECKS = "## Acceptance checks\n- `true`"
@@ -60,6 +60,30 @@ def test_a_workflow_path_asks_for_the_scope_when_it_is_missing_and_not_when_it_i
 
     connect("repo,workflow")
     assert ask(client, flow) == []
+
+
+def test_a_ref_typed_in_other_casing_gets_its_need(world):
+    """A ref is checked once, and the need names the issue that check named, whatever case was typed."""
+    client, tracker = world
+    flow = tracker.add(REPO, 91003, body=f"Change CI.\n\nPaths: .github/workflows/ci.yml\n\n{CHECKS}")
+
+    connect("repo")
+    [need] = ask(client, flow.replace(REPO, REPO.upper()))
+    assert need["issues"] == [flow]
+
+
+def test_a_ref_outside_the_goals_repos_is_refused_before_any_tracker_read(world):
+    """With a label too: the refs are checked before the label's issues are listed."""
+    client, tracker = world
+    asked = spied(tracker)
+
+    connect("repo")
+    for label in ([], [_label()]):
+        body = {"repos": [REPO], "refs": ["github:o/elsewhere#1"], "labels": label, "tracker": "github"}
+        refused = client.post("/v1/goals/scope-need", json=body, headers=OPERATOR)
+        assert refused.status_code == 422, refused.text
+        assert "is in o/elsewhere, which is not one of the goal's repos" in refused.json()["detail"]
+    assert asked == []
 
 
 def test_for_new_goal_names_only_the_issues_that_change_a_workflow_file():
