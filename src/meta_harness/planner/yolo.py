@@ -57,6 +57,13 @@ STOPS = {
 }
 
 
+def spend_stop(why: str) -> str:
+    """What a yolo goal's plan says when the planner may start no run of its own on it now: why, as
+    planning_spend.refusal says it, after the words every stop in STOPS starts with. The plan's decision says it
+    (actions.plan_decision), and the page says it once (`_for_page`)."""
+    return f"YOLO stopped: {why}."
+
+
 # How long a step Muxxy says it is taking may go untaken before its buttons come back, with why: the window of every
 # step Muxxy says it is taking (moves.CLAIMED_FOR).
 STARTS_WITHIN = moves.CLAIMED_FOR
@@ -176,7 +183,8 @@ def _for_page(goal: dict, plan: dict | None, decision: dict, has_sound: bool) ->
             }
         return {**decision, "says": f"{NOT_STARTED} {decision['says']}"}
     if goal.get("autonomy") == YOLO and plan_pass.planning(goal) and (why := stopped(goal, decision, plan)):
-        return {**decision, "says": f"{why} {decision['says']}"}
+        # A decision whose sentence is the stop already (spend_stop) says it once.
+        return decision if decision["says"] == why else {**decision, "says": f"{why} {decision['says']}"}
     return decision
 
 

@@ -185,6 +185,7 @@ def test_yolo_spend_stop_keeps_approve_for_a_ready_plan_and_stops_runs():
     goal = {"id": "g-1", "status": "planning", "autonomy": "yolo", "plan_task_id": None}
     plan = {"version": 1, "drafts": [{}]}
     reason = "planning has spent its limit"
+    stop = "YOLO stopped: planning has spent its limit."
 
     ready = actions.plan_decision(goal, plan, yolo_stop=reason)
     assert ready["buttons"][0]["action"] == "approve_plan"
@@ -192,28 +193,28 @@ def test_yolo_spend_stop_keeps_approve_for_a_ready_plan_and_stops_runs():
 
     invalid = actions.plan_decision(goal, {**plan, "invalid": ["too large"]}, yolo_stop=reason)
     assert _core(invalid) == {
-        "state": "waiting",
-        "says": reason,
+        "state": "stopped",
+        "says": stop,
         "buttons": [{"action": "replan", "label": "Plan again"}],
-        "yolo_stop": reason,
+        "yolo_stop": stop,
     }
 
     stopped = actions.plan_decision(goal, {**plan, "stopped_at": "turns"}, yolo_stop=reason)
     assert stopped["buttons"][0]["action"] == "replan"
-    assert stopped["yolo_stop"] == reason
+    assert stopped["yolo_stop"] == stop
 
     # Open serious findings: YOLO takes no step (Plan again is first and bounded), and the owner keeps Approve
     # with N open, as they have at every other autonomy.
     review = {"findings": [{"status": "open", "severity": "blocking", "says": "a problem"}], "counts": {"found": 1}}
     blocked = actions.plan_decision(goal, plan, review=review, yolo_stop=reason, planning_usd="2.00")
     assert _core(blocked) == {
-        "state": "waiting",
-        "says": reason,
+        "state": "stopped",
+        "says": stop,
         "buttons": [
             {"action": "replan", "label": "Plan again (up to $2)"},
             {"action": "approve_plan", "label": "Approve with 1 open"},
         ],
-        "yolo_stop": reason,
+        "yolo_stop": stop,
     }
     two = {**review, "findings": [*review["findings"], {"status": "open", "severity": "blocking", "says": "another"}]}
     assert actions.plan_decision(goal, plan, review=two, yolo_stop=reason)["buttons"][1] == {
