@@ -177,26 +177,69 @@ for (const scheme of ["light", "dark"] as const) {
   });
 }
 
-test("a card or node that opens its task has the strong border under the pointer, at the same width", () => {
+test("a card that opens its task has the strong border while the pointer is on its title link's area, at the same width", () => {
   renderIn(<GoalBoard issues={ISSUES} tasks={{}} spend={{}} needs={NEEDS} />);
   const card = within(screen.getAllByTestId("column-queued")[0]).getAllByTestId("issue-card")[0];
   expect(card.className).toContain("mh-card-link");
-  fireEvent.mouseEnter(card);
+  // The title link's click area covers the card below its controls (styles.css), so it is what the pointer is on.
+  const title = card.querySelector(".mh-card-link-target")!;
+  fireEvent.mouseEnter(title);
   expect(card.style.borderColor).toBe(rgb(boxBorderColors.light.strong));
   expect(card.style.borderWidth).toBe(`${BOX_BORDER_WIDTH}px`);
-  fireEvent.mouseLeave(card);
+  fireEvent.mouseLeave(title);
   expect(card.style.borderColor).toBe(rgb(boxBorderColors.light.neutral));
 });
 
-test("a node under the pointer has the strong border, and a done node keeps its color", () => {
-  renderIn(<GoalGraph issues={ISSUES} tasks={{}} />);
-  const queued = screen.getByTestId("node-github:o/r#1");
-  fireEvent.mouseEnter(queued);
-  expect(queued.querySelector("rect")!.getAttribute("stroke")).toBe(boxBorderColors.light.strong);
-  const done = screen.getByTestId("node-github:o/r#4");
-  fireEvent.mouseEnter(done);
-  expect(done.querySelector("rect")!.getAttribute("stroke")).toBe(boxBorderColors.light.teal);
-  expect(done.querySelector("rect")!.getAttribute("stroke-width")).toBe(String(BOX_BORDER_WIDTH));
+// A node's border and its fill.
+const face = (node: HTMLElement) => node.querySelector("rect")!;
+
+test("a node with a task is a link to it that takes the keyboard, and a node with none is no link", async () => {
+  renderIn(<GoalGraph issues={ISSUES} tasks={{ "t-3": task(3, "Fix the crash") }} needs={NEEDS} />);
+  // The whole drawing is a named group: an image's parts would be hidden from a screen reader.
+  expect(screen.getByRole("group", { name: /order they can be worked/ }).tagName.toLowerCase()).toBe("svg");
+  const node = screen.getByTestId("node-github:o/r#3");
+  const link = within(node).getByRole("link", { name: "Open task Fix the crash" });
+  expect(link.getAttribute("href")).toBe("/tasks/t-3");
+  expect(link.getAttribute("class")).toBe("mh-graph-node");
+  expect(link.querySelector(".mh-graph-ring")).not.toBeNull();
+  (link as unknown as HTMLElement).focus();
+  expect(document.activeElement).toBe(link);
+  // #8 has no task, so its node opens nothing and takes no focus.
+  const untasked = screen.getByTestId("node-github:o/r#8");
+  expect(untasked.querySelector("a")).toBeNull();
+  expect(untasked.querySelector(".mh-graph-ring")).toBeNull();
+  // A plain click goes through the router, as the Board card's link does.
+  fireEvent.click(link);
+  expect(await screen.findByText("task page")).toBeTruthy();
+});
+
+test("under the pointer or the keyboard a node fills lightly: done and needs-you keep their border, a neutral one turns strong", () => {
+  const colors = boxBorderColors.light;
+  renderIn(<GoalGraph issues={ISSUES} tasks={{}} needs={NEEDS} />);
+  const cases: [string, string][] = [["github:o/r#1", colors.strong], ["github:o/r#4", colors.teal], ["github:o/r#5", colors.red]];
+  for (const [ref, stroke] of cases) {
+    const node = screen.getByTestId(`node-${ref}`);
+    const link = within(node).getByRole("link");
+    const resting = face(node).getAttribute("stroke");
+    expect(face(node).getAttribute("fill")).toBe("var(--mantine-color-body)");
+    for (const [on, off] of [[fireEvent.mouseEnter, fireEvent.mouseLeave], [fireEvent.focus, fireEvent.blur]] as const) {
+      on(link);
+      expect(face(node).getAttribute("fill")).toBe("var(--mantine-color-default-hover)");
+      expect(face(node).getAttribute("stroke")).toBe(stroke);
+      expect(face(node).getAttribute("stroke-width")).toBe(String(BOX_BORDER_WIDTH));
+      off(link);
+      expect(face(node).getAttribute("fill")).toBe("var(--mantine-color-body)");
+      expect(face(node).getAttribute("stroke")).toBe(resting);
+    }
+  }
+});
+
+// jsdom draws no styles: the ring's rule is read from the stylesheet, and the browser test tabs through the nodes.
+const nodeProcess = (globalThis as unknown as { process: { getBuiltinModule: (id: string) => { readFileSync: (path: string, enc: string) => string } } }).process;
+const styles = nodeProcess.getBuiltinModule("node:fs").readFileSync("src/styles.css", "utf8");
+test("a node's focus ring shows only while the keyboard is on it", () => {
+  expect(styles).toMatch(/\.mh-graph-node \.mh-graph-ring \{ visibility: hidden; \}/);
+  expect(styles).toMatch(/\.mh-graph-node:focus-visible \.mh-graph-ring \{ visibility: visible; \}/);
 });
 
 test("a goal whose issues do not depend on each other says there is no order to draw", () => {

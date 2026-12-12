@@ -272,9 +272,11 @@ export function InlineField(props: InlineFieldProps) {
   if (editing && props.kind === "custom") {
     const multiline = props.multiline;
     return (
-      // Focusable itself, so a click on a label or the space between its inputs stays within the field.
+      // Focusable itself, so a click on a label or the space between its inputs stays within the field. It only hears
+      // the keys and the blur of its inputs, so it is no control itself.
       <Box
         ref={box}
+        role="presentation"
         tabIndex={-1}
         style={{ outline: "none" }}
         onKeyDown={(e: KeyboardEvent) => {
@@ -313,6 +315,7 @@ export function InlineField(props: InlineFieldProps) {
   if (props.kind === "custom" && props.heading) {
     if (props.readOnly) return <>{props.display}</>;
     return (
+      // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- no button role, as said above and tested.
       <Box
         component="span"
         tabIndex={0}
@@ -464,10 +467,12 @@ export function InlineField(props: InlineFieldProps) {
 
   return (
     <Stack gap={2}>
+      {/* Its pointer and focus only light the pencil, so it is no control itself: the edit button is. */}
       <Group
         gap={6}
         wrap="nowrap"
         align="center"
+        role="presentation"
         onMouseEnter={() => setHover(true)}
         onMouseLeave={() => setHover(false)}
         onFocus={() => setHover(true)}

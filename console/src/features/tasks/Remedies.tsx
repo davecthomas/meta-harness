@@ -132,7 +132,8 @@ export function Remedies({ diagnosis, tasks, retry: mayRetry = true, issueRef, o
   const total = raisesManyLimits ? plan.reduce((sum, p) => sum + (p.limit ?? 0), 0) : 0;
   const config = CONFIG_TAB[diagnosis.kind] ?? ["ai_models", "AI models"];
   return (
-    <Group gap="sm" onClick={(e) => e.stopPropagation()}>
+    // It only keeps a click on its buttons and their dialogs from reaching a row or card around it: it is no control.
+    <Group gap="sm" role="presentation" onClick={(e) => e.stopPropagation()}>
       {retries && raisesManyLimits && (
         <ConfirmButton
           size="compact-sm"

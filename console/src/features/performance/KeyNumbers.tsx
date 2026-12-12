@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Card, Group, SimpleGrid, Text, Tooltip } from "@mantine/core";
 import { api } from "../../api";
 import { ErrorAlert } from "../../components/ui";
+import { pressKeys } from "../../components/press";
 import { usd } from "../../money";
 import type { Both } from "./api";
 import { BoardChart, RankCard } from "./Leaderboard";
@@ -28,7 +29,7 @@ function dh(value: number | null): string {
 function Big(props: { label: string; both: Both; show: (value: number | null) => string; of: string; help?: string; testid: string; onOpen: () => void }) {
   const label = <Text size="xs" c="dimmed" tt="uppercase" fw={600}>{props.label}</Text>;
   return (
-    <Card withBorder padding="lg" data-testid={props.testid} {...pressable(props.onOpen, props.label)}>
+    <FigureCard label={props.label} testid={props.testid} onOpen={props.onOpen}>
       {props.help ? <Tooltip label={props.help} multiline maw={360}>{label}</Tooltip> : label}
       {/* Each number on a line of its own width: side by side in a narrow card, the second was cut off. */}
       <Group gap="lg" mt={6} align="flex-end" wrap="wrap">
@@ -42,7 +43,7 @@ function Big(props: { label: string; both: Both; show: (value: number | null) =>
         </div>
       </Group>
       <Text size="xs" c="dimmed" mt={6}>{props.both.count ? `${props.both.count} ${props.of}` : `No ${props.of} in this range`}</Text>
-    </Card>
+    </FigureCard>
   );
 }
 
@@ -50,22 +51,24 @@ const TRIES =
   "How many runs a task took before it merged: its first run plus each fix run. Review runs do not count. " +
   "1 means the first run's pull request merged with no fix.";
 
-// A card that opens its figure's chart: pressed with the pointer or the keyboard, and said as a button.
-function pressable(onOpen: () => void, label: string) {
-  return {
-    role: "button",
-    tabIndex: 0,
-    "aria-label": `${label}: show it over time`,
-    onClick: onOpen,
-    onKeyDown: (e: React.KeyboardEvent) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        onOpen();
-      }
-    },
-    className: "mh-choice",
-    style: { cursor: "pointer" },
-  };
+// A card that opens its figure's chart: pressed with the pointer, Enter or Space, and said as a button.
+function FigureCard(props: { label: string; testid: string; onOpen: () => void; children: ReactNode }) {
+  return (
+    <Card
+      withBorder
+      padding="lg"
+      data-testid={props.testid}
+      role="button"
+      tabIndex={0}
+      aria-label={`${props.label}: show it over time`}
+      onClick={props.onOpen}
+      onKeyDown={pressKeys(props.onOpen)}
+      className="mh-choice"
+      style={{ cursor: "pointer" }}
+    >
+      {props.children}
+    </Card>
+  );
 }
 
 // from, to: the days in view, the page's own time filter.
@@ -92,13 +95,13 @@ export function KeyNumbers({ from, to }: { from: string; to: string }) {
         <Big testid="dollar-hours" label="Dollar-hours per successful task" both={found.dollar_hours_per_completed_task} show={dh} of="merged tasks" help={DOLLAR_HOURS} onOpen={() => setOpen(FIGURES.dollar_hours_per_completed_task)} />
         {found.leaderboard && <RankCard board={found.leaderboard} />}
         <Big testid="tries-to-green" label="Tries until merged" both={found.tries_to_green ?? NONE} show={tries} of="merged tasks" help={TRIES} onOpen={() => setOpen(FIGURES.tries_to_green)} />
-        <Card withBorder padding="lg" data-testid="first-try-green" {...pressable(() => setOpen(FIGURES.first_try_green), "Merged on the first try")}>
+        <FigureCard label="Merged on the first try" testid="first-try-green" onOpen={() => setOpen(FIGURES.first_try_green)}>
           <Tooltip label="The share of merged tasks whose first run's pull request merged with no fix run." multiline maw={360}>
             <Text size="xs" c="dimmed" tt="uppercase" fw={600}>Merged on the first try</Text>
           </Tooltip>
           <Text fz={32} fw={700} lh={1.1} mt={6}>{first?.rate == null ? "none" : `${Math.round(first.rate * 100)}%`}</Text>
           <Text size="xs" c="dimmed" mt={6}>{first?.of ? `${first.count} of ${first.of} merged tasks` : "No merged tasks in this range"}</Text>
-        </Card>
+        </FigureCard>
         <Big testid="cost-per-task" label="Cost per task" both={found.cost_per_task} show={money} of="tasks" onOpen={() => setOpen(FIGURES.cost_per_task)} />
         <Big testid="cost-per-pr" label="Cost per pull request" both={found.cost_per_pull_request} show={money} of="pull requests" onOpen={() => setOpen(FIGURES.cost_per_pull_request)} />
         <Big testid="cost-per-goal" label="Cost per goal" both={found.cost_per_goal} show={money} of="goals" onOpen={() => setOpen(FIGURES.cost_per_goal)} />
