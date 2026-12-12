@@ -31,6 +31,12 @@ export function conflicted(err: unknown): err is ApiError {
   return err instanceof ApiError && err.status === 409;
 }
 
+// Whether a request was refused with 401: the session ended, and only signing in again helps. The status alone says
+// so, never the words: a setting error such as "Jira is not signed in" is no lost session.
+export function sessionEnded(err: unknown): err is ApiError {
+  return err instanceof ApiError && err.status === 401;
+}
+
 // A refusal: the service answered no, so nothing changed. A timeout and a server's failure may come after the
 // work was done.
 export function refused(err: unknown): boolean {
@@ -111,9 +117,10 @@ export async function call<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     const reasons: string[] = Array.isArray(body?.detail?.reasons) ? body.detail.reasons : [];
     const detail = body && typeof body.detail === "string" ? body.detail : reasons.join("; ") || plainDetail(body?.detail ?? body);
+    const error = new ApiError(response.status, detail || response.statusText || "The request failed. Try again.", reasons);
     // A sign-in that failed is the sign-in screen's to say, not a sign-out.
-    if (response.status === 401 && !path.startsWith("/auth/")) window.dispatchEvent(new Event(SIGNED_OUT));
-    throw new ApiError(response.status, detail || response.statusText || "The request failed. Try again.", reasons);
+    if (sessionEnded(error) && !path.startsWith("/auth/")) window.dispatchEvent(new Event(SIGNED_OUT));
+    throw error;
   }
   return body as T;
 }

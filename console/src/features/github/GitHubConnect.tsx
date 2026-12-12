@@ -16,9 +16,6 @@ import { useData } from "../../data";
 // Where the operator was when they pressed Connect, kept across the trip to GitHub and back.
 const RETURN_TO = "mh:github-return-to";
 
-// What to do about a read that failed. The store reads it again on its own after a while.
-const RELOAD = <Text size="xs">Reload the page to try again.</Text>;
-
 // Sends the browser to GitHub to sign in and consent, or to give a permission the connection lacks. GitHub sends
 // it back to /github/connected, which goes on to where the operator was. Every button that leaves for GitHub runs
 // this, so none throws away what a person typed: while an editor on the page holds something unsaved (a New goal
@@ -81,7 +78,7 @@ export function GitHubSection() {
         <Refreshing on={refreshing} />
       </Group>
       <Text size="sm" c="dimmed" mb="md">A goal you create works in any repo you can push to.</Text>
-      <ErrorAlert error={error} remedy={RELOAD} />
+      <ErrorAlert error={error} />
       {!found && !error && <Loader size="sm" />}
       {found && !found.enabled && <Alert color="gray" variant="light">{found.why_off}</Alert>}
       {found?.enabled && found.state === "none" && <ConnectButton />}
@@ -139,7 +136,7 @@ function Owners({ chosen }: { chosen: string[] }) {
         nothingFoundMessage="No account or organization by that name."
         maw={520}
       />
-      <ErrorAlert error={error} remedy={RELOAD} />
+      <ErrorAlert error={error} />
     </Stack>
   );
 }
@@ -231,11 +228,12 @@ export function GitHubConnected() {
   );
 }
 
-// Why the connection was not made, what to do next, and the button that starts again.
+// Why the connection was not made, what to do next, and the button that starts again. That button is how to try
+// again, so the alert draws no Reload and does not name it a second time.
 function TryAgain({ why, children }: { why: string; children?: ReactNode }) {
   return (
     <Stack gap="sm" maw={720}>
-      <ErrorAlert error={why} remedy={<Stack gap={4}>{children}<Text size="xs">Press Connect GitHub to try again.</Text></Stack>} />
+      <ErrorAlert error={why} next={children ? <Stack gap={4}>{children}</Stack> : undefined} retry={false} />
       <ConnectButton label="Connect GitHub" />
       <Anchor component={Link} to="/settings" size="sm">Back to Settings</Anchor>
     </Stack>

@@ -63,6 +63,30 @@ test("Copy puts the narrative on the clipboard, and says so", async () => {
   expect(written).toEqual(["Users can now export their data."]);
 });
 
+test("a browser that refuses the clipboard is told apart, and the text stays to copy by hand", async () => {
+  vi.stubGlobal("navigator", { clipboard: { writeText: () => Promise.reject(new DOMException("Write permission denied.", "NotAllowedError")) } });
+  show({ "/v1/goals/g-1/narrative?persona=product": read("product", "Users can now export their data.") });
+  fireEvent.click(screen.getByRole("button", { name: "Narrative" }));
+
+  fireEvent.click(await screen.findByRole("button", { name: "Copy" }));
+
+  expect(await screen.findByText("This browser would not copy it. Select the text above and copy it by hand.")).toBeTruthy();
+  expect(screen.getByTestId("narrative-text").textContent).toBe("Users can now export their data.");
+  expect(screen.queryByText(/could not be reached/)).toBeNull();
+});
+
+test("readers that cannot be listed say why once, with the page's next step above the alert's own", async () => {
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ detail: "The planner is restarting. Try again." }), { status: 503, headers: { "Content-Type": "application/json" } })));
+  render(<MantineProvider theme={theme}><MemoryRouter><Narrative title="Narrative" path="/v1/goals/g-1/narrative" /></MemoryRouter></MantineProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Narrative" }));
+
+  const alert = await screen.findByTestId("error-alert");
+  expect(alert.textContent).toContain("The readers could not be listed: The planner is restarting.");
+  expect(alert.textContent).toContain("Close this and open it again.");
+  expect(alert.textContent).not.toContain("..");
+  expect(screen.getByRole("button", { name: "Reload to try again" })).toBeTruthy();
+});
+
 test("a narrative older than its goal says so, and one that cannot be read says what to do", async () => {
   const old = show({ "/v1/goals/g-1/narrative?persona=product": read("product", "An earlier state.", { stale: true, why: "it could not be written just now" }) });
   fireEvent.click(screen.getByRole("button", { name: "Narrative" }));

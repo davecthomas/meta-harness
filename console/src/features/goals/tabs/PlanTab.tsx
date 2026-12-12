@@ -5,6 +5,7 @@ import { api, type GoalPlan as Plan } from "../../../api";
 import { PlanBody } from "../../plan/PlanPage";
 import { ApprovedPlan } from "../GoalPlan";
 import { Empty, ErrorAlert } from "../../../components/ui";
+import { openText } from "../../../components/ReadFailed";
 import type { GoalTabProps } from "./types";
 import { useData } from "../../../data";
 
@@ -23,7 +24,7 @@ export function PlanTab(props: GoalTabProps) {
 function PlanParts({ goal, load, loadProgress, reload }: GoalTabProps) {
   const { data: read, error: unread } = useData(api.goalPlan(goal.id));
   const shown: Plan | null | undefined = read ?? (unread ? null : undefined);
-  const error = !read && unread ? `Could not read the plan: ${unread}. Reload the page to try again.` : null;
+  const error = !read && unread ? `Could not read the plan: ${openText(unread)}.` : null;
   if (error) return <ErrorAlert error={error} />;
   if (shown === undefined) {
     return <Group gap="xs" role="status"><Loader size="xs" /><Text size="sm">Reading the plan.</Text></Group>;

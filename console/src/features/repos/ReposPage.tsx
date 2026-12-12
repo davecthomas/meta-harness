@@ -161,7 +161,7 @@ function RepoBox({ repo }: { repo: RepoHealth }) {
 
 function Health() {
   const { health, error } = useReposHealth();
-  if (!health) return error ? <ErrorAlert error={`${error}. Reload the page to try again.`} /> : <Center h={200}><Loader /></Center>;
+  if (!health) return error ? <ErrorAlert error={error} /> : <Center h={200}><Loader /></Center>;
   if (health.repos.length === 0) {
     return (
       <Paper withBorder p="lg" radius="md" data-testid="no-repo-health">
@@ -177,7 +177,7 @@ function Health() {
 function Settings() {
   const { data, error } = useData(api.configKinds());
   const summary = data?.kinds.find((k) => k.kind === "repos") ?? null;
-  if (error && !data) return <ErrorAlert error={`${error}. Reload the page to try again.`} />;
+  if (error && !data) return <ErrorAlert error={error} />;
   if (!summary) return <Center h={200}><Loader /></Center>;
   return <KindPanel summary={summary} maxSandboxes={null} />;
 }

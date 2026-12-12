@@ -69,7 +69,19 @@ test("a refusal is shown with what to press, and the typed key stays", async () 
   fireEvent.click(within(row).getByRole("button", { name: "Save" }));
   expect(await screen.findByText('that does not read as an API key')).toBeTruthy();
   expect(screen.getByText('Press Save to try again.')).toBeTruthy();
+  // The alert's own remedies stay beside the page's.
+  expect(screen.getByText("Reload to try again")).toBeTruthy();
   expect(field.value).toBe("nope");
+});
+
+test("a save refused because the session ended offers Sign in again, not another press of Save", async () => {
+  show(KEYS(), (method) => (method === "PUT" ? new Response(JSON.stringify({ detail: "not signed in" }), { status: 401, headers: { "Content-Type": "application/json" } }) : new Response(JSON.stringify(KEYS()), { status: 200, headers: { "Content-Type": "application/json" } })));
+  const row = await screen.findByTestId("model-key-openai");
+  fireEvent.change(within(row).getByLabelText("OpenAI API key"), { target: { value: "sk-new" } });
+  fireEvent.click(within(row).getByRole("button", { name: "Save" }));
+  expect(await screen.findByText("Sign in again")).toBeTruthy();
+  expect(screen.getByText("Your session ended")).toBeTruthy();
+  expect(screen.queryByText("Press Save to try again.")).toBeNull();
 });
 
 test("with users' keys off in the deployment, the section is not shown", async () => {

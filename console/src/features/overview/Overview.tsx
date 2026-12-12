@@ -75,7 +75,7 @@ export function Overview() {
       {error && (
         <ErrorAlert
           error={`Could not read what needs you: ${error}`}
-          remedy={<Text size="xs">It tries again in 30 seconds. Until then, what shows below may be out of date.</Text>}
+          next="It tries again in 30 seconds. Until then, what shows below may be out of date."
         />
       )}
       {failed.length > 0 && (
