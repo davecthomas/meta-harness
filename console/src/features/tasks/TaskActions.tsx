@@ -27,13 +27,13 @@ export function describe(action: "retry" | "merge" | "cancel" | "done", task: Ta
 // this out from the task's fields.
 type RetryRule = { coming: boolean; says: string; until: string | null; reason: string };
 
-// The served retry rule's line. While the retry is coming, the store reads the task on a pace, so once its 2 minutes
-// end with no retry the reason and the Retry it serves (moves.claim_passed) show together, as the budget hold's do.
-function useRetryRule(task: Task): { says: string; reason: string } {
+// The served retry rule's line while the retry is coming. The store reads the task on a pace then, so once its 2
+// minutes end with no retry the task is served as the person's (moves.has_it): the Task Manager's panel says the
+// reason beside the Retry it serves, and this line goes.
+function useRetryRule(task: Task): string {
   const rule = (task as Task & { retry?: RetryRule | null }).retry;
   useData(rule?.coming ? api.taskClaimed(task.id) : null);
-  if (!rule) return { says: "", reason: "" };
-  return rule.coming ? { says: rule.says, reason: "" } : { says: "", reason: rule.reason };
+  return rule?.coming ? rule.says : "";
 }
 
 // Merge, saying what it does, when the task's served moves offer it. Retry is the Task Manager's move, drawn once
@@ -44,13 +44,12 @@ export function TaskActions({ task, merged }: {
   // Whether the task's pull request merged, as its events record.
   merged: boolean;
 }) {
-  const { says, reason } = useRetryRule(task);
+  const says = useRetryRule(task);
   const offered = offeredMoves(task);
   const canMerge = offered.some((move) => MERGES.includes(move)) && !merged;
   return (
     <>
       {says && <Text size="sm" c="dimmed">{says}</Text>}
-      {reason && <Text size="sm" c="dimmed">{reason}</Text>}
       {canMerge && (
         <ConfirmButton
           label="Merge"

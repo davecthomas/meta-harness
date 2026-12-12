@@ -9,6 +9,8 @@ import { fakeTime, pass } from "../../testClock";
 import { BudgetHold } from "./BudgetHold";
 import { REREAD_MS } from "./budgetAnswer";
 import { MANAGER_CLAIM_MS } from "./api";
+import { TaskManagerPanel } from "./TaskManagerPanel";
+import PANEL from "../../../../tests/panel_cases.json";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -290,21 +292,27 @@ test("while the Task Manager is about to raise the limit, the raise buttons are 
   expect(screen.getByRole("button", { name: "End the task" })).toBeTruthy();
 });
 
-test("a raise that did not happen brings the buttons back with the reason", () => {
+test("a raise that did not happen brings the buttons back, and leaves the reason to the Task Manager's panel", () => {
   show({ ...WITH_REQUEST, budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: false, says: "The Task Manager did not raise this task's limit within 2 minutes, so it is up to you now." } } } as Task);
-  expect(screen.getByTestId("manager-not-raised").textContent).toContain("within 2 minutes");
+  expect(screen.queryByText(/within 2 minutes/)).toBeNull();
   expect(screen.getByTestId("grant-request")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Raise the limit and carry on" })).toBeTruthy();
 });
 
 // The hold as the Task API serves it while the Task Manager claims the raise, and once its 2 minutes end with no
-// raise. Its record still says the Task Manager has the task: during the claim only Cancel is served, and after it
-// the hold's answers come back from the same answer the sentence reads (moves.claim_passed).
+// raise. Its record still says the Task Manager has the task: during the claim only Cancel is served. After it the
+// hold's answers come back from the same answer the sentence reads (moves.claim_passed), and the task is served as
+// the person's, with the sentence as its panel's (moves.has_it).
 const RAISING_SAYS = "The Task Manager is raising this task's limit.";
 const NOT_RAISED = "The Task Manager did not raise this task's limit within 2 minutes, so it is up to you now.";
 const claimed = (moves: string[]) => ({ owner: "supervisor", situation: "budget_hold_raise", moves, recommended: moves.length > 1 ? moves[0] : null }) as unknown as Task["standing"];
+const said = (text: string) => ({ text, raw: "", raw_by: "muxxy", kind: null, wordings: { "casual.low": text }, until: null, refs: [] });
+const passed = (moves: string[]) => ({
+  owner: "operator", situation: "budget_hold_raise", reason: NOT_RAISED, ask: null, claim_passed: "raise_limit", moves, recommended: moves[0],
+  since: "2026-11-18T09:58:00Z", checked_at: "2026-11-18T10:00:00Z", attempts: 0, panel: { opening: PANEL.opens.operator, said: said(NOT_RAISED) },
+}) as unknown as Task["standing"];
 const raisingServed = (until: string) => ({ ...WITH_REQUEST, standing: claimed(["cancel"]), budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: true, says: RAISING_SAYS, until } } }) as Task;
-const lateServed = { ...WITH_REQUEST, standing: claimed(["raise_task_budget", "end_task", "cancel"]), budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: false, says: NOT_RAISED } } } as Task;
+const lateServed = { ...WITH_REQUEST, standing: passed(["raise_task_budget", "end_task", "cancel"]), budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: false, says: NOT_RAISED } } } as Task;
 
 function shownAsServed(task: Task) {
   render(
@@ -325,9 +333,20 @@ test("while the Task Manager is raising the limit and no raise is served, the ho
   expect(screen.queryByTestId("grant-request")).toBeNull();
 });
 
-test("once its 2 minutes end with no raise, the served answers show with the reason", () => {
-  shownAsServed(lateServed);
-  expect(screen.getByTestId("manager-not-raised").textContent).toBe(NOT_RAISED);
+test("once its 2 minutes end with no raise, the served answers show, and the Task Manager's panel says why once", () => {
+  vi.stubGlobal("fetch", () => json(lateServed));
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <BudgetHold task={lateServed} />
+        <TaskManagerPanel task={lateServed} status="running" />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  const panel = screen.getByTestId("task-manager-panel");
+  expect(panel.textContent).toContain(PANEL.opens.operator);
+  expect(panel.textContent).toContain(NOT_RAISED);
+  expect(document.body.textContent?.split(NOT_RAISED).length).toBe(2);
   expect(screen.getByTestId("grant-request")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Raise the limit and carry on" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "End the task" })).toBeTruthy();

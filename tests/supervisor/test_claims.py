@@ -10,7 +10,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from meta_harness import budget_request
+from meta_harness import budget_request, said
+from meta_harness.planner import auto_split, yolo
 from meta_harness.supervisor import moves, rules
 from meta_harness.supervisor.remedies import raise_limit
 from meta_harness.supervisor.rules import Facts, decide, over
@@ -35,7 +36,11 @@ def _standing(facts: Facts, checked_at: datetime = NOW) -> dict:
 
 
 def test_every_claim_has_one_window():
+    """The Task Manager's raise and retry, and the planner's own split and YOLO step, all give a person the step
+    back after the same 2 minutes, by the one rule."""
     assert raise_limit.RAISES_WITHIN == rules.STARTS_WITHIN == moves.CLAIMED_FOR == timedelta(minutes=2)
+    for window in (raise_limit.RAISES_WITHIN, rules.STARTS_WITHIN, auto_split.SPLITS_WITHIN, yolo.STARTS_WITHIN):
+        assert window is moves.CLAIMED_FOR, "each reads the one window, so none can drift from it"
     began = NOW - moves.CLAIMED_FOR
     assert moves.claim_holds(began + timedelta(seconds=1), NOW)
     assert not moves.claim_holds(began, NOW), "the claim ends as its 2 minutes do"
@@ -85,6 +90,25 @@ def test_a_raise_not_made_within_2_minutes_brings_the_holds_answers_back(monkeyp
     assert served["manager"] == {"raising": False, "says": raise_limit.NOT_RAISED}
     assert served["moves"] == ["raise_task_budget", "end_task", "cancel"]
     assert served["recommended"] == "raise_task_budget"
+
+
+@pytest.mark.parametrize("autonomy", LEVELS)
+def test_a_raise_3_minutes_late_is_a_persons_with_the_claims_sentence(monkeypatch, autonomy):
+    """Every reader of who has the task reads the served owner (Needs you, the goal's standing, the Task Manager's
+    panel and the step), so the record's owner, the Task Manager, would have hidden the task from them all."""
+    served = _served_hold(monkeypatch, timedelta(minutes=3), autonomy)
+    assert (served["owner"], served["step"]["owner"]) == ("operator", "operator")
+    assert served["reason"] == raise_limit.NOT_RAISED and not served["ask"]
+    assert served["said"]["text"] == raise_limit.NOT_RAISED
+    assert served["panel"]["opening"] == said.PANEL_OPENS["operator"]
+    assert served["panel"]["said"]["text"] == raise_limit.NOT_RAISED
+
+
+@pytest.mark.parametrize("autonomy", LEVELS)
+def test_a_budget_hold_stays_the_task_managers_while_it_is_raising_the_limit(monkeypatch, autonomy):
+    served = _served_hold(monkeypatch, timedelta(seconds=30), autonomy)
+    assert (served["owner"], served["step"]["owner"]) == ("supervisor", "supervisor")
+    assert served["reason"] != raise_limit.NOT_RAISED and not served.get("claim_passed")
 
 
 def test_a_late_raise_offers_no_answer_once_the_task_waits_on_it_no_more(monkeypatch):
@@ -137,6 +161,35 @@ def test_a_retry_not_made_within_2_minutes_brings_retry_back(autonomy):
     assert served["recommended"] == "retry"
 
 
+@pytest.mark.parametrize("autonomy", ("standard", "full", "yolo"))
+def test_a_retry_3_minutes_late_is_a_persons_with_the_claims_sentence(autonomy):
+    facts = Facts("failed", failure="transient", retry_due=True, autonomy=autonomy)
+    served = _served_failed(_failed(rules.RETRY_WAITS[0] + timedelta(minutes=3)), facts)
+    assert (served["owner"], served["step"]["owner"]) == ("operator", "operator")
+    assert served["reason"] == rules.NOT_RETRIED
+    assert served["said"]["text"] == served["panel"]["said"]["text"] == rules.NOT_RETRIED
+    assert served["panel"]["opening"] == said.PANEL_OPENS["operator"]
+
+
+@pytest.mark.parametrize("autonomy", ("standard", "full", "yolo"))
+def test_a_failed_task_stays_the_task_managers_while_it_is_retrying_it(autonomy):
+    facts = Facts("failed", failure="transient", retry_due=True, autonomy=autonomy)
+    served = _served_failed(_failed(rules.RETRY_WAITS[0] + timedelta(minutes=1)), facts)
+    assert served["owner"] == "supervisor" and served["situation"] == "retry_due"
+
+
+def test_a_claim_that_ran_out_is_read_from_the_task_as_it_stands_when_the_record_is_a_pass_behind():
+    """The Task Manager's passes stopped before the task failed, so its record still says the task runs. The claim
+    is read from the task, so the task is a person's at once, and nothing waits for a pass that may never come."""
+    task = _failed(rules.RETRY_WAITS[0] + timedelta(minutes=3))
+    old = _standing(Facts("running", workflow="running"), checked_at=NOW - timedelta(hours=1))
+    assert moves.behind(old, task)
+    task = {**task, "retry": rules.retry_coming(task, NOW, enabled=True, failure="transient")}
+    served = moves.served(old, task)
+    assert served is not None and served["owner"] == "operator" and served["moves"] == ["retry"]
+    assert not moves.behind(served, task), "the served owner is the task's as it stands now"
+
+
 def test_retry_comes_back_when_the_task_manager_never_got_past_the_wait():
     """Its passes stopped before the wait ended, so its record still says it waits: the page still says the retry
     did not come, and Retry is served with it."""
@@ -158,7 +211,8 @@ def test_a_task_an_outside_system_holds_offers_nothing_whatever_its_claim_says()
     standing = _standing(Facts("failed", failure="transient", retry_due=True, outside="github_api"))
     assert standing["owner"] == "outside"
     served = moves.served(standing, task)
-    assert served is not None and served["moves"] == []
+    assert served is not None and served["moves"] == [] and served["owner"] == "outside"
+    assert moves.has_it(standing, task) == "outside"
 
 
 def test_only_a_record_that_may_claim_a_retry_has_it_read():

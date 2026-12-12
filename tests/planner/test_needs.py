@@ -12,7 +12,9 @@ import pytest
 
 from meta_harness.events.types import CHANGES
 from meta_harness.planner import actions, needs
+from meta_harness.supervisor import moves, rules
 from meta_harness.supervisor.goals import goal_standing
+from meta_harness.supervisor.remedies import raise_limit
 
 pytestmark = pytest.mark.console_source
 
@@ -31,6 +33,39 @@ def test_a_tasks_place_in_the_list_is_the_task_managers_word_not_its_status():
     assert not actions.waits_on_operator({**failed, "standing": {**mine, "situation": "goal_not_active"}})
     assert actions.waits_on_operator({"id": "t-2", "status": "running", "standing": mine}), "stuck, and the operator's"
     assert not actions.waits_on_operator({"id": "t-3", "status": "ready", "pr_url": PR}, auto_merge=True)
+
+
+def _claimed(late: bool) -> list[dict]:
+    """A held task whose limit the Task Manager claims to raise and a failed task it claims to retry, as the Task API
+    serves them: during the claim, or once it is 2 minutes late with the step untaken (moves.claim_passed). Each
+    record still names the Task Manager, checked after the task last changed."""
+    record = {"owner": "supervisor", "ask": None, "moves": [], "since": "2026-11-23T10:00:00Z"}
+    record |= {"checked_at": "2026-11-23T10:05:00Z"}
+    manager = {"raising": False, "says": raise_limit.NOT_RAISED} if late else {"raising": True, "says": "raising"}
+    held = {"id": "t-1", "title": "Export", "status": "running", "waiting_on": "budget", "external_ref": "mh:i-1"}
+    held |= {"budget_request": {"for": "task", "add_usd": "2.5", "manager": manager}}
+    failed = {"id": "t-2", "title": "Import", "status": "failed", "external_ref": "mh:i-2", "pr_url": None}
+    failed |= {"status_reason": "TaskFailed: every candidate failed (3 runs)"}
+    failed |= {"status_changed_at": "2026-11-23T09:00:00Z"}
+    failed |= {"retry": {"coming": not late, "says": "", "until": None, "reason": rules.NOT_RETRIED if late else ""}}
+    return [
+        {**held, "standing": moves.served({**record, "situation": "budget_hold_raise", "reason": "raise"}, held)},
+        {**failed, "standing": moves.served({**record, "situation": "retry_due", "reason": "retry"}, failed)},
+    ]
+
+
+def test_a_task_whose_raise_or_retry_ran_out_needs_the_operator_in_a_goal_and_with_none():
+    """The task's page says it is up to the person now. Needs you says so too, from the same served owner, whether
+    the task is in a goal or in none; while the Task Manager still claims the step, it asks nobody."""
+    goal = {"id": "g-1", "status": "active", "label": "mh:g-1", "autonomy": "standard"}
+    for late in (False, True):
+        tasks = _claimed(late)
+        links = [{"ref": t["external_ref"], "task_id": t["id"], "state": "open", "title": t["title"]} for t in tasks]
+        in_goal = [(n["action"], n["task_id"]) for n in actions.for_goal(goal, links, tasks)]
+        alone = [(n["action"], n["task_id"]) for task in tasks for n in actions.for_task(task)]
+        expected = [("open_task", "t-1"), ("retry", "t-2")] if late else []
+        assert in_goal == alone == expected, f"late: {late}"
+        assert goal_standing("active", tasks)["state"] == ("needs_you" if late else "moving")
 
 
 def test_each_need_says_what_it_asks_and_a_task_of_no_goal_is_listed_too():

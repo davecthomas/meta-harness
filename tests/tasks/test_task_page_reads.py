@@ -53,9 +53,22 @@ def _running_in(api, goal_id: str) -> str:  # noqa: F811 - the fixture
     return task.json()["id"]
 
 
-def _failed_in(api, goal_id: str, reason: str = OUTAGE) -> str:  # noqa: F811 - the fixture
-    """A task of the goal that failed 6 minutes ago, once the first wait before a retry has passed."""
-    task_id = _running_in(api, goal_id)
+def _running_alone(api) -> str:  # noqa: F811 - the fixture
+    """A running task of no goal."""
+    task = api.post("/v1/tasks", json=_task(max_usd="10.00"), headers=_as(SERVICE_KEY))
+    assert task.status_code == 201, task.text
+    api.post(f"/v1/tasks/{task.json()['id']}/status", json={"status": "running"}, headers=_as(SERVICE_KEY))
+    return task.json()["id"]
+
+
+def _failed_alone(api) -> str:  # noqa: F811 - the fixture
+    """A task of no goal that failed 6 minutes ago, once the first wait before a retry has passed."""
+    return _failed_in(api, None)
+
+
+def _failed_in(api, goal_id: str | None, reason: str = OUTAGE) -> str:  # noqa: F811 - the fixture
+    """A task of the goal, or of none, that failed 6 minutes ago, once the first wait before a retry has passed."""
+    task_id = _running_in(api, goal_id) if goal_id else _running_alone(api)
     failed = api.post(
         f"/v1/tasks/{task_id}/status", json={"status": "failed", "reason": reason}, headers=_as(SERVICE_KEY)
     )
@@ -192,3 +205,36 @@ def test_a_raise_not_made_within_2_minutes_brings_the_holds_answers_back_on_ever
     assert late["standing"]["moves"] == ["raise_task_budget", "end_task", "cancel"]
     assert late["standing"]["recommended"] == "raise_task_budget"
     assert _listed(api, goal_id, task_id)["standing"]["moves"] == late["standing"]["moves"]
+
+
+def _owned_by(api, owner: str) -> set[str]:  # noqa: F811 - the fixture
+    """The ids of the tasks the Task API lists as this owner's, as Needs you and the Tasks page read them."""
+    found = api.get(f"/v1/tasks?has_it={owner}&limit=1000", headers=_as(SERVICE_KEY)).json()
+    assert found["total"] == len(found["tasks"])
+    return {task["id"] for task in found["tasks"]}
+
+
+@pytest.mark.parametrize("goal", [True, False])
+def test_a_task_whose_raise_or_retry_ran_out_is_listed_as_the_operators_in_a_goal_and_with_none(api, goal):  # noqa: F811
+    """Their records still name the Task Manager. Once its 2 minutes pass with the step untaken, each task's page
+    says it is up to the person, so the list of what waits on them has it too, and the Task Manager's list does not.
+    Needs you reads that list for the tasks of no goal."""
+    goal_id = _goal() if goal else None
+    held_id = _running_in(api, goal_id) if goal_id else _running_alone(api)
+    reason = budget_request.hold_reason("fix run 4", "2.5", budget_request.task_why("0.75", "10"))
+    held = {"status": "running", "reason": reason, "waiting_on": "budget"}
+    assert api.post(f"/v1/tasks/{held_id}/status", json=held, headers=_as(SERVICE_KEY)).status_code == 200
+    _record(held_id, Decision("supervisor", "budget_hold_raise", "it may be raised", action="raise_limit"))
+    failed_id = _failed_in(api, goal_id) if goal_id else _failed_alone(api)
+    _record(failed_id, Decision("supervisor", "retry_due", "it failed outside", action="retry", kind="retry_due"))
+    claimed = {held_id, failed_id}
+    assert not claimed & _owned_by(api, "operator") and claimed <= _owned_by(api, "supervisor"), "claims hold"
+
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE tasks.task SET updated_at = now() - interval '3 minutes' WHERE id = %s", (held_id,))
+    _failed_since(failed_id, timedelta(minutes=8))
+
+    mine = _owned_by(api, "operator")
+    assert claimed <= mine and not claimed & _owned_by(api, "supervisor")
+    for task_id in claimed:
+        assert _read(api, task_id).json()["standing"]["owner"] == "operator"
