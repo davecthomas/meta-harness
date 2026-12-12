@@ -49,7 +49,6 @@ def add(goal_id: str, text: str, who: str, events: Any) -> dict:
         raise errors.YoursToFix("describe the change in a few words")
     if len(text) > MAX_TEXT:
         raise errors.YoursToFix(f"a change can be at most {MAX_TEXT} characters: shorten it")
-    change = {"text": text, "by": who, "at": datetime.now(UTC).isoformat(), "plan_version": None}
     # Locked, so two sends of one change at once save it once.
     with db.session(autocommit=True) as conn, conn.transaction():
         status, changes = inbound.found(
@@ -61,6 +60,10 @@ def add(goal_id: str, text: str, who: str, events: Any) -> dict:
         waiting = [c for c in changes or [] if c.get("plan_version") is None]
         if waiting and waiting[-1].get("text") == text:
             return waiting[-1]
+        # Dated by the database's clock, as plan_asked_at is: `pending` orders the two (db.now). The time is the
+        # transaction's, which the UPDATE below gives updated_at too.
+        at = db.now(conn).astimezone(UTC).isoformat()
+        change = {"text": text, "by": who, "at": at, "plan_version": None}
         conn.execute(
             "UPDATE planner.goal SET changes = coalesce(changes, '[]'::jsonb) || %s::jsonb, updated_at = now() "
             "WHERE id = %s",
