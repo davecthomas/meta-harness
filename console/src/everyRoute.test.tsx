@@ -114,6 +114,16 @@ describe.each([...ROUTES, ...VIEWS])("the route %s", (route) => {
   }, 60_000);
 });
 
+// An address that is in no route's table is drawn by the route "*". It holds to the same rules: one h1, its own
+// tab title, and no skipped heading level.
+test("an address that is no page's draws one h1 and sets its own tab title", async () => {
+  await draw("empty", "/nowhere");
+  expect(document.querySelectorAll("h1").length, "/nowhere must draw exactly one h1").toBe(1);
+  expect(document.querySelector("h1")?.textContent).toBe("No such page");
+  expect(document.title).toBe("No such page · Muxxy");
+  expect(skippedLevel(), "/nowhere skips a heading level").toEqual([]);
+}, 60_000);
+
 // The fixtures are worth something only if, with nothing down, they do make the pages ask: the same words the
 // outage test forbids are on these pages when the work is the operator's.
 test.each(["/", "/goals/g-1", "/tasks/t-1", "/repos"])("with nothing down, %s does ask the operator about the same work", async (path) => {

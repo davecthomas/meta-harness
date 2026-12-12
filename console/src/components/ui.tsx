@@ -18,10 +18,13 @@ export function usePhone(): boolean {
 }
 
 // Sets the browser tab's title for a page: "Tasks · Muxxy" for a list, "<name> · Goal · Muxxy" or
-// "<name> · Task · Muxxy" for one goal or task (kind). A page with no name yet leaves the tab as it was.
+// "<name> · Task · Muxxy" for one goal or task (kind). A goal or task page with no name yet, still loading or
+// after a failed read, is "Goal · Muxxy" or "Task · Muxxy", so the tab never keeps the page before's title.
+// With neither a name nor a kind, the tab stays as it was: a page that draws a "no such" page passes neither,
+// so that page's own title stands.
 export function usePageTitle(name: string | null | undefined, kind?: "Goal" | "Task"): void {
   useEffect(() => {
-    if (!name) return;
+    if (!name && !kind) return;
     document.title = [name, kind, "Muxxy"].filter(Boolean).join(" \u00b7 ");
   }, [name, kind]);
 }

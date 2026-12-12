@@ -206,7 +206,9 @@ export function GoalPage() {
   }, [goalId]);
   const loadProgress = useCallback(() => readNow(api.goalIssuesChecked(goalId)), [goalId]);
 
-  usePageTitle(goal ? goalTitle(goal) : null, "Goal");
+  // An unknown goal's page is NoSuchRecord's, which sets its own title: this page passes no kind, so "Goal · Muxxy"
+  // does not replace it.
+  usePageTitle(goal ? goalTitle(goal) : null, !goal && missing ? undefined : "Goal");
 
   // What the phone's menu item picked last says it is doing: the menu closes on the pick, so its button says it
   // until the page shows the result (ActionMenu).
