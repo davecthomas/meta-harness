@@ -13,7 +13,7 @@ from .test_causes import RECORDED, _task
 # The person's moves a cause may name: each is a button that does a step only a person can do.
 PERSONS = {"edit_issue", "add_model_key", "reconnect_github", "install_app"}
 # A cause whose words name no diagnosis, so a record of it with no cause is read as a failure a new run may pass.
-WORDLESS = {"DiskLimit"}
+WORDLESS = {"DiskLimit", "run_cleanup_failed"}
 
 
 def _failed(cause: str, **more) -> Facts:

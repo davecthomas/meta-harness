@@ -4,11 +4,13 @@
 
 import ast
 import sys
+import types
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from meta_harness.supervisor import failures
+from meta_harness.supervisor import failures, loop, rules
 
 
 @pytest.mark.parametrize(
@@ -68,6 +70,48 @@ def test_a_run_the_same_sandbox_cannot_carry_starts_on_the_next_candidate_with_i
 def test_the_earlier_step_is_the_one_the_workflow_took_before_it_asked(error_type: str, end_reason: str, step: str):
     """A workflow from before patch run-failure-owner replays as it ran, so it must take the step it took then."""
     assert failures.earlier_step(error_type, end_reason) == step
+
+
+CLEANUP_FAILED = {
+    "id": "t-1",
+    "status": "failed",
+    "external_ref": "",
+    "status_reason": "run 1 on harness:pi/claude:sonnet failed and its cleanup failed too, so it counts its whole "
+    "$5.00 spend limit: run_harness failed (TimeoutError): activity StartToClose timeout",
+    "reason_kind": "run_cleanup_failed",
+    "reason_facts": {"run": 1, "usd": "$5.00"},
+}
+
+
+def _remedies_left(task: dict, monkeypatch: pytest.MonkeyPatch) -> dict:
+    """What the Task Manager finds left for a failed task on the standard tier with every remedy's tries unused."""
+    monkeypatch.setattr(loop, "last_tier", lambda events, task_id: "standard")
+    monkeypatch.setattr(loop.ledger, "tries", lambda task_id, remedy: 0)
+    monkeypatch.setattr(loop.ledger, "gave_way", lambda task_id, remedy: False)
+    monkeypatch.setattr(loop, "remedy_tries", lambda policy, remedy: 1)
+    monkeypatch.setattr(loop.routing, "task_policy", lambda: {})
+    monkeypatch.setattr(loop.too_large, "too_large", lambda task, events: False)
+    return loop.Supervisor._remedies_left(types.SimpleNamespace(events=None), task)  # type: ignore[arg-type]
+
+
+def test_a_run_whose_cleanup_failed_is_a_persons_to_retry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The run counted its whole spend limit, and every send-back of the Task Manager's carries what the task spent.
+    So the Task Manager neither retries it nor tries a stronger model, at any level; a person's Retry gives the task
+    its limit again."""
+    found = failures.of(CLEANUP_FAILED)
+    assert (found.kind, found.lift, found.outside, found.guessed) == (failures.PERMANENT, failures.PERSON, None, True)
+    left = _remedies_left(CLEANUP_FAILED, monkeypatch)
+    assert not left["stronger_left"] and not left["fix_again_left"]
+    for autonomy in ("ask", "standard", "full", "yolo"):
+        facts = rules.Facts(status="failed", goal="active", failure=found.kind, lift=found.lift, autonomy=autonomy)
+        decision = rules.decide(replace(facts, **left))
+        assert decision.owner != "supervisor" and decision.action not in ("retry", "retry_stronger"), autonomy
+
+
+def test_another_stop_of_the_tasks_own_still_gets_a_stronger_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    changed_nothing = {**CLEANUP_FAILED, "status_reason": "pi changed nothing", "reason_kind": "nothing_changed"}
+    assert not failures.of(changed_nothing).guessed
+    assert _remedies_left(changed_nothing, monkeypatch)["stronger_left"]
 
 
 def test_module_imports_only_the_standard_library() -> None:
