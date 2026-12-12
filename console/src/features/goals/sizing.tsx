@@ -5,15 +5,16 @@
 // fall short, is shown with its reason and holds nothing.
 
 import { AiTyping, aiWriting } from "../../components/AiWriting";
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useLayoutEffect, useState, type ReactNode } from "react";
 import { Alert, Badge, Button, Group, Modal, Stack, Text, TextInput, Textarea, Tooltip } from "@mantine/core";
 import { IconPlayerPlay, IconPlus, IconScissors, IconTrash } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
-import { ApiError, api, issueUrl, refLabel, type Goal, type HeldButton, type IssueDoubt, type IssueGap, type IssueProgress, type IssueSize, type SplitDraft } from "../../api";
+import { api, issueUrl, refLabel, type Goal, type HeldButton, type IssueDoubt, type IssueGap, type IssueProgress, type IssueSize, type SplitDraft } from "../../api";
 import { RemoveIssue } from "./RemoveIssue";
 import { InlineSwitch } from "./InlineEdit";
 import { SIGNED_ISSUES } from "./provenance";
 import { errorText } from "../../components/ReadFailed";
+import { Failed } from "../../components/Failed";
 import { useAction } from "../../action";
 import { useLatestAction } from "./useLatestAction";
 
@@ -76,8 +77,8 @@ export function splitDrafts(issue: IssueProgress): SplitDraft[] {
   return titles.map((title) => ({ title, body: `What to change.\n\n## Outcome\n\nWhat a reviewer sees when it is done.\n\nPaths: ${paths}${checkList}` }));
 }
 
-// What the Split window says when the split was claimed before its drafts were saved (a 409): nothing was lost yet.
-export const NOT_SAVED = "Your drafts were not saved. They stay here until you close this window, so copy any you want to keep.";
+// What the Split window says under a failed Create, after why and what to do next: nothing was lost yet.
+export const NOT_SAVED = "Your drafts stay here until you close this window, so copy any you want to keep.";
 // What it says while Muxxy splits the issue under it: the drafts stay, and Muxxy's split may refuse them.
 export const MUXXY_CLAIMING = "Muxxy started splitting this issue. If Muxxy saves its split first, Create cannot save these drafts. They stay here until you close this window.";
 
@@ -95,17 +96,17 @@ export function SplitModal(props: {
   const [drafts, setDrafts] = useState<SplitDraft[]>(() => splitDrafts(props.issue));
   // The planner writes each part as a complete issue (what to change, its outcome, paths and checks); until it
   // answers, and if it cannot, the outline from the issue's suggested split stands, to fill in by hand.
-  const [drafting, setDrafting] = useState(true);
   const [draftError, setDraftError] = useState<string | null>(null);
-  const { busy: saving, act } = useAction();
+  const { busy: saving, failed, act } = useAction();
   const drafter = useLatestAction();
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
+  const drafting = drafter.busy;
+  // The draft is asked for before the window is first drawn, so Create never shows ready before the parts are.
+  useLayoutEffect(() => {
     let live = true;
     drafter.start((run) => run(api.splitDrafts(props.goalId, props.issue.ref)).then(
       (found) => live && found.drafts.length > 0 && setDrafts(found.drafts),
       (err) => live && setDraftError(errorText(err)),
-    ).finally(() => live && setDrafting(false)));
+    ));
     return () => {
       live = false;
     };
@@ -119,18 +120,12 @@ export function SplitModal(props: {
   };
   const ok = !drafting && drafts.length > 0 && drafts.every((d) => d.title.trim() && !lacks(d));
 
+  // A failed split keeps the drafts: a refusal (the split was claimed first, or the goal closed) changed nothing.
   const create = () =>
     act(async (run) => {
-    try {
       const made = await run(api.splitIssue(props.goalId, props.issue.ref, drafts.map((d) => ({ title: d.title.trim(), body: d.body }))));
-      setError(null);
       props.onSplit(made.created);
       props.onClose();
-    } catch (err) {
-      const said = errorText(err);
-      // A 409: the split was claimed first (by Muxxy or another person), or the goal closed. Keep the drafts.
-      setError(err instanceof ApiError && err.status === 409 ? `${said.replace(/\.$/, "")}. ${NOT_SAVED}` : said);
-    }
     });
 
   return (
@@ -176,7 +171,12 @@ export function SplitModal(props: {
             </Button>
           </Group>
         </Group>
-        {error && <Alert color="red" variant="light">{error}</Alert>}
+        {failed && (
+          <Alert color="red" variant="light" data-testid="split-failed">
+            <Failed failure={failed} />
+            <Text size="xs" mt={4}>{NOT_SAVED}</Text>
+          </Alert>
+        )}
       </Stack>
     </Modal>
   );
@@ -234,8 +234,7 @@ export function heldButtons(issue: IssueProgress, readOnly = false): HeldButton[
 // already open stays open, with its drafts, until the operator closes it, whatever a refresh of the page says.
 export function HeldActions(props: { goalId: string; label: string | null; issue: IssueProgress; readOnly?: boolean; onChanged: () => void }) {
   const [splitting, setSplitting] = useState(false);
-  const { busy: running, act: actOn } = useAction();
-  const [error, setError] = useState<string | null>(null);
+  const { busy: running, failed, act: actOn } = useAction();
   // Inside a Board, the Board keeps the window; elsewhere the card does.
   const host = useContext(SplitWindowsContext);
   const muxxy = props.issue.muxxy_split;
@@ -260,24 +259,14 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
   // A step only a person can take, done: its issue closes as done, and the goal goes on.
   const stepDone = () =>
     actOn(async (run) => {
-    try {
       await run(api.closeRemovedIssue(props.goalId, props.issue.ref));
-      setError(null);
       props.onChanged();
-    } catch (err) {
-      setError(errorText(err));
-    }
     });
 
   const runAnyway = () =>
     actOn(async (run) => {
-    try {
       await run(api.runAnyway(props.goalId, props.issue.ref));
-      setError(null);
       props.onChanged();
-    } catch (err) {
-      setError(errorText(err));
-    }
     });
 
   // One shape whatever the issue's state, so an open window keeps its place in the tree and is never remounted.
@@ -327,7 +316,7 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
           {allowed.has("remove_issue") && <RemoveIssue goalId={props.goalId} issueRef={props.issue.ref} effect={props.issue.remove_effect} onRemoved={props.onChanged} />}
         </Group>
       )}
-      {buttons && error && <Text size="xs" c="red">{error}</Text>}
+      {buttons && failed && <Failed failure={failed} />}
       {modal}
     </Stack>
   );

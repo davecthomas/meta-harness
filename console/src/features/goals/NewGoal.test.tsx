@@ -5,6 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { NewGoal } from "./NewGoal";
 import { changed } from "../../data";
 import { holdSends, isBusy } from "../../pressTest";
+import { CHECK_FIRST, NOTHING_CHANGED } from "../../action";
 import { theme } from "../../theme";
 
 // The New goal page, one decision at a time (docs/technical-design.md).
@@ -360,6 +361,54 @@ test("leaving a started New goal asks first: keep editing stays, discard leaves"
   await act(() => router.navigate("/goals"));
   fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
   expect(await screen.findByText("Goals list")).toBeTruthy();
+});
+
+// A described goal filled in to its last panel, under the router, with the goal's save answered as `create` says.
+async function describedUnder(create: () => Promise<Response>) {
+  const router = editorRouter([], [], (url, init) => (url === "/v1/goals" && init?.method === "POST" ? create() : null));
+  await pick("describe");
+  await screen.findByRole("checkbox", { name: "o/a", checked: true });
+  await next(2);
+  fireEvent.change(screen.getByTestId("description"), { target: { value: "Add CSV export" } });
+  await next(3);
+  await screen.findByRole("heading", { name: "Add a CSV export" });
+  return router;
+}
+
+test("Save in the leave prompt that gets no answer says Muxxy may have made the goal, and stays", async () => {
+  const router = await describedUnder(() => Promise.reject(new TypeError("Failed to fetch")));
+  await act(() => router.navigate("/goals"));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+  const failed = await within(dialog).findByTestId("action-failed");
+  expect(failed.textContent).toContain(CHECK_FIRST);
+  expect(failed.textContent).not.toContain("saved nothing");
+  expect(within(failed).getByTestId("said-details").textContent).toContain("Failed to fetch");
+  expect(screen.queryByText("Goals list")).toBeNull();
+});
+
+test("Save in the leave prompt that is refused says why and that nothing changed", async () => {
+  const router = await describedUnder(() => respond({ detail: "connect your GitHub account first" }, 409));
+  await act(() => router.navigate("/goals"));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+  expect((await within(dialog).findByTestId("action-failed")).textContent).toBe(`connect your GitHub account first ${NOTHING_CHANGED}`);
+  expect(screen.queryByText("Goals list")).toBeNull();
+});
+
+test("Save that gets no answer says Muxxy may have saved the goal, never that nothing was created", async () => {
+  await describedUnder(() => Promise.reject(new TypeError("Failed to fetch")));
+  const save = screen.getByRole("button", { name: "Save and plan" });
+  fireEvent.click(save);
+
+  const alert = await screen.findByTestId("goal-not-saved");
+  expect(alert.textContent).toContain("Muxxy may have saved the goal");
+  expect(alert.textContent).toContain(CHECK_FIRST);
+  expect(alert.textContent).not.toContain("Nothing was created");
+  expect(within(alert).getByTestId("said-details").textContent).toContain("Failed to fetch");
+  await waitFor(() => expect(isBusy(save)).toBe(false));
 });
 
 test("an untouched New goal leaves without asking", async () => {
