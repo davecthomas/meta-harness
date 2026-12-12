@@ -7,11 +7,13 @@ import uuid
 import pytest
 
 from meta_harness import db
-from meta_harness.planner import base_fix, needs
+from meta_harness.config import store as config_store
+from meta_harness.planner import base_fix, needs, store, watch
 
-from .test_planner import OPERATOR, migrated, registry  # noqa: F401
+from .test_planner import OPERATOR, _label, migrated, registry  # noqa: F401
 from .test_planning import REPO, _feature
 from .test_planning import world  # noqa: F401
+from .test_watch import _made
 from meta_harness import issue_text
 
 PYTEST = "uv run pytest -q"
@@ -144,3 +146,64 @@ def test_a_tracker_that_refuses_the_issue_is_reported_and_tried_again(world, rep
     assert started == [] and "could not be started" in errors[0]
     again, errors = _look(goal, tracker, events)
     assert len(again) == 1 and errors == []
+
+
+def _met_watching_goal_asked_to_fix(client, events, tracker, repo: str, label: str) -> dict:
+    """A goal that watches label and is asked to fix a failing base, then set met by hand. Complete leaves its
+    watch on, so another goal may then watch the label, and Fix it reopens the goal with its watch on."""
+    goal = _made(client, label, autonomy="ask")
+    _ran(events, goal, repo, "b0", passed=False)
+    assert _look(goal, tracker, events) == ([], [])
+    done = client.post(f"/v1/goals/{goal['id']}/complete", headers=OPERATOR)
+    assert done.status_code == 200, done.text
+    assert done.json()["watch"]["stopped_at"] is None
+    return goal
+
+
+def test_fix_it_on_a_met_goal_whose_label_another_goal_watches_files_nothing(world, repo, monkeypatch):  # noqa: F811
+    client, events, tracker, _ = world
+    monkeypatch.setattr(config_store, "budget_policy", lambda fresh=False: "block")
+    label = _label()
+    goal = _met_watching_goal_asked_to_fix(client, events, tracker, repo, label)
+    other = _made(client, label)
+
+    refused = client.post(f"/v1/goals/{goal['id']}/base-fix", headers=OPERATOR)
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == watch.YOURS.format(title=other["title"], label=label, place="GitHub")
+    assert tracker.created == [] and _goal(client, goal)["status"] == "met"
+    assert [row["repo"] for row in base_fix.asked(goal["id"])] == [repo], "still waiting to start"
+
+    # Once the label is free, Fix it files the issue and reopens the goal.
+    assert client.post(f"/v1/goals/{other['id']}/cancel", headers=OPERATOR).status_code == 200
+    started = client.post(f"/v1/goals/{goal['id']}/base-fix", headers=OPERATOR)
+    assert started.status_code == 200, started.text
+    assert [i.ref for i in tracker.created] == started.json()["started"]
+    assert _goal(client, goal)["status"] == "active"
+
+
+def test_a_watch_saved_while_fix_it_files_keeps_the_goal_met_and_names_the_issue(world, repo, monkeypatch):  # noqa: F811
+    client, events, tracker, _ = world
+    monkeypatch.setattr(config_store, "budget_policy", lambda fresh=False: "block")
+    label = _label()
+    goal = _met_watching_goal_asked_to_fix(client, events, tracker, repo, label)
+    other = _made(client, label)
+    off = client.post(f"/v1/goals/{other['id']}/watch", json={"on": False}, headers=OPERATOR)
+    assert off.status_code == 200, off.text
+    create = tracker.create_issue
+
+    async def create_as_a_watch_turns_on(*args, **kwargs):
+        # The other goal's watch turns on again after the first look passed, while the issue is filed.
+        with db.connect(autocommit=True) as conn:
+            store.set_watch(conn, other["id"], {**other["watch"], "stopped_at": None})
+        return await create(*args, **kwargs)
+
+    tracker.create_issue = create_as_a_watch_turns_on
+
+    refused = client.post(f"/v1/goals/{goal['id']}/base-fix", headers=OPERATOR)
+
+    assert refused.status_code == 409, refused.text
+    [issue] = tracker.created
+    taken = watch.YOURS.format(title=other["title"], label=label, place="GitHub")
+    assert refused.json()["detail"] == f"{taken} {base_fix.FILED.format(refs=issue.ref)}"
+    assert _goal(client, goal)["status"] == "met"

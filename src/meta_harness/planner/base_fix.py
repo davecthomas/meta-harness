@@ -18,6 +18,9 @@ fix, until the task ends.
 Who starts it follows the goal's autonomy. A goal that asks before it acts lists the failing base in what
 needs its operator, with a button that starts the task. Any other goal starts it at its next sweep. One fix
 task is open for a repo at a time, whichever goal made it, and a commit is fixed once.
+
+The button on a met goal reopens it. A goal whose watch is on takes the label watch's look first, as every
+reopen does (watch.py). The look runs before Muxxy files the issue, so a refusal files nothing.
 """
 
 from meta_harness import errors
@@ -30,7 +33,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import db, outbound, outside
-from meta_harness.planner import aside, filings, goal_moves, store
+from meta_harness.planner import aside, filings, goal_moves, store, watch
 from meta_harness.said import capped
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.run_service import base_repair, provenance
@@ -44,6 +47,10 @@ log = logging.getLogger("meta_harness.planner")
 RESULTS_READ = 300
 # How much of a check's output the fix task's issue carries.
 OUTPUT_CHARS = 2000
+# Added to the watch's refusal when a watch of the label was saved while Fix it filed the issue.
+FILED = (
+    "Muxxy filed {refs} to fix the default branch before it found the other goal. Reopen this goal to start that work."
+)
 
 
 def failing(events: Any) -> dict[str, dict]:
@@ -469,6 +476,21 @@ async def _with_host(
     return found
 
 
+def _look_before_reopen(goal_id: str, status: str, who: str) -> None:
+    """Refuses Fix it's reopen of a met goal whose watch is on, when another open goal watches its label in the
+    same place (watch.py). Run it before Muxxy files the fix issue, so a refusal files nothing."""
+    with db.session(autocommit=True) as conn, conn.transaction():
+        watch.refuse_change(conn, goal_id, {"status": status}, who)
+
+
+def _reopen(goal_id: str, status: str, who: str) -> tuple[dict, dict]:
+    """Reopens a met goal to status, and returns it with the fields that changed. The look runs again in the
+    same transaction, under the label's lock, so it also refuses a watch saved since the first look."""
+    with db.session(autocommit=True) as conn, conn.transaction():
+        watch.refuse_change(conn, goal_id, {"status": status}, who)
+        return store.update(conn, goal_id, only_if="met", status=status)
+
+
 def register(app: FastAPI, operator: Any, load: Any, tracker: Any, events: Any) -> None:
     @app.post("/v1/goals/{goal_id}/base-fix")
     async def start_base_fix(goal_id: str, who: str = Depends(operator)) -> dict:
@@ -480,21 +502,25 @@ def register(app: FastAPI, operator: Any, load: Any, tracker: Any, events: Any) 
                 "no fix is waiting to start for this goal: the fix task was started already, or the default branch "
                 "passes its checks again. Reload the page"
             )
+        # A met goal is reopened: its report offers this. A goal with no approved plan is planned first.
+        reopening = goal["status"] == "met"
+        status = store.started(goal)
+        if reopening:
+            # Looked at before Muxxy files anything, so a refusal leaves no fix issue on a goal no sweep reads.
+            await asyncio.to_thread(_look_before_reopen, goal_id, status, who)
         try:
             refs = [await start(goal, row, tracker, events, who) for row in rows]
         except (TrackerError, ValueError) as err:
             raise errors.OutsideError(
                 f"the task to fix the default branch could not be started: {err}. Press Fix it again"
             ) from err
-        if goal["status"] == "met":
-            # Its report offers this. Reopened only now that it has the open issue, so no sweep meets it again
-            # before the work starts.
-            # A goal with no approved plan is planned first (store.started).
-            def reopen() -> tuple[dict, dict]:
-                with db.session(autocommit=True) as conn:
-                    return store.update(conn, goal_id, only_if="met", status=store.started(goal))
-
-            reopened, changed = await asyncio.to_thread(reopen)
+        if reopening:
+            # Reopened only now that it has the open issue, so no sweep meets it again before the work starts.
+            try:
+                reopened, changed = await asyncio.to_thread(_reopen, goal_id, status, who)
+            except errors.NotNow as err:
+                # Someone saved a watch of the label after the first look.
+                raise errors.NotNow(f"{err} {FILED.format(refs=', '.join(refs))}") from err
             goal_moves.record_change(events, reopened, changed, who)
         return {"goal_id": goal_id, "started": refs}
 
