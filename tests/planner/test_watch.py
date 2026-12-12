@@ -5,6 +5,7 @@
 import asyncio
 import json
 import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -251,6 +252,45 @@ def test_two_watches_turned_on_at_once_for_one_label_in_one_place_save_one(api, 
         answers = list(pool.map(on, goals))
 
     assert sorted(a.status_code for a in answers) == [200, 409], [a.text for a in answers]
+    look_ended(before)
+    assert _watches_on(label) == 1
+
+
+def _lock_waiters() -> int:
+    """How many connections to this test's database wait for an advisory lock."""
+    with db.connect(autocommit=True) as conn:
+        found = conn.execute(
+            "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database "
+            "WHERE l.locktype = 'advisory' AND NOT l.granted AND d.datname = current_database()"
+        ).fetchone()
+    return found[0]
+
+
+def test_a_goal_whose_save_waits_on_its_labels_lock_holds_up_no_other_request(api):
+    """Another save holds the label: the new watching goal's save waits for it off the event loop, so the
+    planner answers every other request meanwhile. It once waited on the loop, and every page waited with it."""
+    label = _label()
+    before = looks()
+    with ThreadPoolExecutor(2) as pool, db.connect() as holder:
+        try:
+            # As a save of a watch takes it (watch.refuse_taken), until its transaction ends.
+            holder.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"watch:{label}",))
+            made = pool.submit(_watching, api, label)
+            deadline = time.monotonic() + 10
+            while not _lock_waiters():
+                assert time.monotonic() < deadline, "the create never waited on the label's lock"
+                time.sleep(0.01)
+            listed = pool.submit(api.get, "/v1/goals", headers=OPERATOR)
+            try:
+                answered = listed.result(timeout=5)
+            except TimeoutError:
+                answered = None
+        finally:
+            holder.rollback()
+
+    assert answered is not None, "the planner answered nothing while a create waited on its label's lock"
+    assert answered.status_code == 200, answered.text
+    assert made.result().status_code == 201, made.result().text
     look_ended(before)
     assert _watches_on(label) == 1
 

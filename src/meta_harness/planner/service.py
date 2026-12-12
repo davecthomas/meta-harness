@@ -523,9 +523,13 @@ def create_app(
         except Exception as err:  # noqa: BLE001 - a title is a convenience: log it and go on
             log.warning("could not title goal %s: %s", goal["id"], err, extra={"problem": "outside"})
             return
-        with app.state.pool.connection() as conn:
-            if not store.set_title(conn, goal["id"], titled.title):
-                return
+
+        def save() -> bool:
+            with app.state.pool.connection() as conn:
+                return store.set_title(conn, goal["id"], titled.title)
+
+        if not await asyncio.to_thread(save):
+            return
         events.emit(
             "goal_titled",
             {"goal_id": goal["id"], "title": titled.title, "model": titled.model, "usd_cost": titled.usd_cost},
@@ -535,9 +539,12 @@ def create_app(
 
     async def title_untitled() -> None:
         """At startup: title each goal that has none yet, one at a time, on its owner's keys."""
-        with app.state.pool.connection() as conn:
-            goals = store.untitled(conn)
-        for goal in goals:
+
+        def untitled() -> list[dict]:
+            with app.state.pool.connection() as conn:
+                return store.untitled(conn)
+
+        for goal in await asyncio.to_thread(untitled):
             with work.current().paid_by(owners.owner_of(goal)).run():
                 await title_one(goal)
 
@@ -1041,8 +1048,12 @@ def create_app(
         """Takes the issues a waiting goal waited for and records issue_added for each. Returns what was left
         out, as sentences, and as the pairs still to claim. The goal's own fields are cleared by the move that
         starts it."""
-        with app.state.pool.connection() as conn:
-            added, said, left = start_after.claim(conn, goal)
+
+        def claim() -> tuple[list[str], list[str], list[tuple[str, str]]]:
+            with app.state.pool.connection() as conn:
+                return start_after.claim(conn, goal)
+
+        added, said, left = await asyncio.to_thread(claim)
         for ref in added:
             events.emit("issue_added", {"ref": ref, "goal_id": goal["id"]}, actor=who, tags={"goal_id": goal["id"]})
         return said, left
@@ -1250,6 +1261,11 @@ def create_app(
     def load(goal_id: str) -> dict:
         with app.state.pool.connection() as conn:
             return store.get(conn, goal_id)
+
+    def holding(refs: list[str]) -> dict[str, str]:
+        """The open goal that holds each of the refs, for a route to read with asyncio.to_thread."""
+        with app.state.pool.connection() as conn:
+            return store.holders(conn, refs)
 
     def change(goal_id: str, who: str, **fields: Any) -> dict:
         goal, _ = change_with(goal_id, who, **fields)
@@ -2031,13 +2047,11 @@ def create_app(
             def counted() -> list[dict]:
                 made = epics.among([ref for ref, _ in found])
                 kept = [(ref, labels) for ref, labels in found if ref not in made]
-                with app.state.pool.connection() as conn:
-                    return drafting.count_project_labels(kept, store.holders(conn, [ref for ref, _ in kept]))
+                return drafting.count_project_labels(kept, holding([ref for ref, _ in kept]))
 
             return {"repos": names, "labels": await asyncio.to_thread(counted)}
         issues = await open_issues(names, None, tracker, goal_settings(settings))
-        with app.state.pool.connection() as conn:
-            held = store.holders(conn, [i.ref for found in issues.values() for i in found])
+        held = await asyncio.to_thread(holding, [i.ref for found in issues.values() for i in found])
         return {"repos": names, "labels": drafting.count_labels(issues, held)}
 
     @app.get("/v1/repos/{owner}/{name}/issues")
@@ -2062,8 +2076,7 @@ def create_app(
         issues = sorted(issues, key=lambda i: i.number, reverse=True)
         total = len(issues)
         issues = issues[cursor : cursor + limit]
-        with app.state.pool.connection() as conn:
-            held = store.holders(conn, [i.ref for i in issues])
+        held = await asyncio.to_thread(holding, [i.ref for i in issues])
         return {
             "repo": repo,
             "label": label,
@@ -2272,8 +2285,12 @@ def create_app(
     async def create(body: GoalIn, who: str = Depends(operator)) -> dict:
         # The level the goal ends at, however it was named: auto_merge alone means full.
         mode_allowed(body.autonomy or ("full" if body.auto_merge else None))
-        with app.state.pool.connection() as conn:
-            start_after.check(conn, body.start_after, body.start)
+
+        def check_wait() -> None:
+            with app.state.pool.connection() as conn:
+                start_after.check(conn, body.start_after, body.start)
+
+        await asyncio.to_thread(check_wait)
         if body.follows:
             # A goal the person cannot read is, to them, no goal: this refuses it as a missing one.
             await asyncio.to_thread(load, body.follows)
@@ -2347,27 +2364,35 @@ def create_app(
         if picks_repos:
             reasons = await picked_for(body, who)
             new = dataclasses.replace(new, repos=list(reasons))
-        # One transaction: the goal, its level, its issues and its spec are saved together or not at all, so a
-        # save refused for any of them leaves no goal behind (the pool's connections commit each statement).
-        with app.state.pool.connection() as conn, conn.transaction():
-            if watched is not None:
-                # First, so the label stays locked until the goal is saved: a second goal for it waits, then sees this.
-                taken = {"label": body.label, "tracker": scheme, "tracker_settings": body.tracker_settings}
-                watch.refuse_taken(conn, {**taken, "watch": watched}, who)
-            # An issue an open goal holds is left out, so the rest of the goal is saved; said says so.
-            said: list[str] = []
-            goal, held = goals.make(conn, who, new, pairs, autonomy=body.autonomy, said=said)
-            if reasons:
-                goal, _ = store.update(conn, goal["id"], repo_reasons=reasons)
-            if loaded is not None:
-                specs.save(conn, goal["id"], loaded[0], loaded[1], who)
-            if from_text and not goal["label"]:
-                goal, _ = store.update(conn, goal["id"], label=planning.goal_label(goal))
-            started: tuple[int, dict] | None = None
-            if watched is not None:
+        # An issue an open goal holds is left out, so the rest of the goal is saved; said says so.
+        said: list[str] = []
+
+        def save() -> tuple[dict, list[str], tuple[int, dict] | None]:
+            """Saves the goal in one transaction: the goal, its level, its issues and its spec are saved together
+            or not at all, so a save refused for any of them leaves no goal behind (the pool's connections commit
+            each statement). Run with asyncio.to_thread: a watching goal's save may wait on its label's lock, and
+            that wait holds up no other request. Returns the goal, the issues another goal held, and for a
+            watching goal its plan's version and the fields its start changed."""
+            with app.state.pool.connection() as conn, conn.transaction():
+                if watched is not None:
+                    # First, so the label stays locked until the goal is saved: a second goal for it waits, then
+                    # sees this.
+                    taken = {"label": body.label, "tracker": scheme, "tracker_settings": body.tracker_settings}
+                    watch.refuse_taken(conn, {**taken, "watch": watched}, who)
+                goal, held = goals.make(conn, who, new, pairs, autonomy=body.autonomy, said=said)
+                if reasons:
+                    goal, _ = store.update(conn, goal["id"], repo_reasons=reasons)
+                if loaded is not None:
+                    specs.save(conn, goal["id"], loaded[0], loaded[1], who)
+                if from_text and not goal["label"]:
+                    goal, _ = store.update(conn, goal["id"], label=planning.goal_label(goal))
+                if watched is None:
+                    return goal, held, None
                 # Active at once, with an empty plan its creator approved: no planning run until an issue comes.
                 goal, version, moved = watch.start(conn, goal, who)
-                started = (version, moved)
+                return goal, held, (version, moved)
+
+        goal, held, started = await asyncio.to_thread(save)
         # A goal acts as the operator who created it, once they have connected GitHub: its work on GitHub then
         # uses their access. With no connection it uses the GitHub App, as before.
         if await asyncio.to_thread(acting.connected, who):
@@ -2684,8 +2709,12 @@ def create_app(
                 )
                 continue
             row["title"] = issue.title[:300]
-            with app.state.pool.connection() as conn:
-                store.set_link_title(conn, row["ref"], row["title"])
+            await asyncio.to_thread(keep_link_title, row["ref"], row["title"])
+
+    def keep_link_title(ref: str, title: str) -> None:
+        """Keeps an issue's title on its link (store.set_link_title), for a route to run with asyncio.to_thread."""
+        with app.state.pool.connection() as conn:
+            store.set_link_title(conn, ref, title)
 
     def issues_view(goal_id: str, goal: dict | None = None) -> list[dict]:
         """The goal's issues with their tasks' facts and, given the goal, where each stands on its Board and
@@ -2934,7 +2963,7 @@ def create_app(
         yet, goes to planning instead, and its planning task starts. Build this plan never builds an older plan
         while a newer one waits: a goal that only planned with a newer plan goes to planning instead, for its
         owner to approve that plan (goal_changes_apply.newer_plan)."""
-        current = load(goal_id)
+        current = await asyncio.to_thread(load, goal_id)
         if await asyncio.to_thread(has_newer_plan, current):
             goal = await plan_again(goal_id, who)
             return {**goal, "said": [goal_changes_apply.NEWER_PLAN]}
@@ -3049,11 +3078,12 @@ def create_app(
         only plans stops instead, paused: its issues exist, and nothing is built until Build this plan
         resumes it. No sweep takes a paused goal's issues in, and its epic stays open. An intake's plan
         (intake.py) ends the intake and sweeps the goal, which was active all along: no status moves."""
-        if load(goal_id).get("intake_at"):
+        current = await asyncio.to_thread(load, goal_id)
+        if current.get("intake_at"):
             await asyncio.to_thread(intake.close, goal_id)
             passes.once("sweep of one goal", sweep_one(await asyncio.to_thread(load, goal_id)))
             return
-        if load(goal_id).get("plan_only"):
+        if current.get("plan_only"):
             await asyncio.to_thread(move_with, goal_id, who, "paused", {"planning"})
             return
         goal, _ = await asyncio.to_thread(move_with, goal_id, who, "active", {"planning"})
