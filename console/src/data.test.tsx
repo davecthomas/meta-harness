@@ -591,7 +591,7 @@ const having = (pattern: RegExp, skip: string[] = []) => Object.keys(files).filt
 
 test("a read is described where its path is", () => {
   const describes = having(/import \{[^}]*\bread\b[^}]*\} from "[./]+client"/);
-  expect(describes.filter((path) => path !== "api.ts" && !/^features\/[a-z]+\/api\.ts$/.test(path) && path !== "features/overview/needsYou.ts"), "describe the read in the feature's api.ts").toEqual([]);
+  expect(describes.filter((path) => path !== "api.ts" && !/^features\/[a-z]+\/api\.ts$/.test(path)), "describe the read in the feature's api.ts").toEqual([]);
 });
 
 // The store runs every described read, so every part showing a path shares one copy and hears every change.
@@ -606,9 +606,9 @@ test("no file runs a send outside useAction", () => {
 
 // A send whose answer is what a read shows says so in its description (client.ts `shows`), and the store shows it
 // at once. A page that puts the answer in itself waits for the reads the send names first, and a copy a page keeps
-// hides every later change. needsYou.ts marks items read before its call is answered, which no answer says.
+// hides every later change.
 test("no page puts a send's answer into the store by hand", () => {
-  expect(having(/import \{[^}]*\bput\b[^}]*\} from "[./]+data"/), "say what the answer shows in the send's description (client.ts `shows`)").toEqual(["features/overview/needsYou.ts"]);
+  expect(having(/import \{[^}]*\bput\b[^}]*\} from "[./]+data"/), "say what the answer shows in the send's description (client.ts `shows`)").toEqual([]);
 });
 
 test("a control that runs a send shows that it is busy", () => {
@@ -653,7 +653,7 @@ test("every read in an API module is described", () => {
 test("every kind of change makes some read out of date", () => {
   const named = new Set<string>();
   for (const [path, text] of Object.entries(files)) {
-    if (path !== "api.ts" && !/^features\/[a-z]+\/api\.ts$/.test(path) && path !== "features/overview/needsYou.ts") continue;
+    if (path !== "api.ts" && !/^features\/[a-z]+\/api\.ts$/.test(path)) continue;
     for (const list of text.matchAll(/\bon: \[([^\]]*)\]|: Kind\[\] = \[([^\]]*)\]/g)) for (const kind of (list[1] ?? list[2]).matchAll(/"([a-z]+)"/g)) named.add(kind[1]);
   }
   expect(KINDS.filter((kind) => !named.has(kind)), "a kind no read is on tells the console nothing").toEqual([]);
