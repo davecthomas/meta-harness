@@ -977,6 +977,22 @@ test.each([
   scrolls.done();
 });
 
+// A watching goal stopped by its month's budget: the need is the Spend tab's, as a plain budget need is.
+test.each([
+  ["Open raise_or_stop_watching"],
+  ["Raise the budget"],
+])("a watching goal's month budget need marks Spend, and pressing %s in Needs you opens it", async (press) => {
+  const scrolls = watchScrolls();
+  const { seen } = renderNeeds("/", { now: [served("raise_or_stop_watching")] }, true);
+  fireEvent.click(await screen.findByRole("button", { name: press }));
+
+  await waitFor(() => expect(selected()).toEqual(["Spend1"]));
+  expect(screen.getByRole("tab", { name: "Spend 1 needs you" })).toBeTruthy();
+  await waitFor(() => expect(scrolls.scrolled).toContain("goal-budget"), { timeout: 3000 });
+  await waitFor(() => expect(seen.at).toBe("?tab=spend"));
+  scrolls.done();
+});
+
 test("a ?do=budget link still opens Settings", async () => {
   const { seen } = renderNeeds("/goals/g-1?do=budget", { now: [served("raise_budget")] });
   await waitFor(() => expect(seen.at).toBe("?tab=settings"), { timeout: 3000 });

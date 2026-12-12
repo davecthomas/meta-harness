@@ -27,7 +27,7 @@ from meta_harness.planner import splits, store
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.run_service.provenance import COMMENT, Provenance
 from meta_harness.tasks.client import TaskApiError
-from meta_harness.trackers.base import TrackerError
+from meta_harness.trackers.base import TrackerError, post_decision
 
 log = logging.getLogger("meta_harness.planner")
 # The statuses of a split issue's own task that the Task API makes over when the sweep submits the issue again.
@@ -100,7 +100,7 @@ async def _comment(writer: Any, ref: str, said: str, goal_id: str, who: str) -> 
     body = await outbound.for_tracker(
         said, ref, outbound.COMMENT, outbound.FIXED, provenance=Provenance(COMMENT, goal=goal_id, by=who)
     )
-    return await splits.send(writer, ref, body)
+    return await post_decision(writer, ref, body)
 
 
 async def undo(goal: dict, link: dict, tracker: Any, tasks: Any, events: Any, who: str) -> dict[str, Any]:

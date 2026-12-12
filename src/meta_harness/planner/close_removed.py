@@ -21,9 +21,8 @@ from fastapi import Depends, FastAPI
 
 from meta_harness import db, outbound
 from meta_harness.planner import person_steps, store
-from meta_harness.trackers.base import DONE
+from meta_harness.trackers.base import DONE, TrackerError, post_decision
 from meta_harness.run_service.provenance import COMMENT, Provenance
-from meta_harness.trackers.base import TrackerError
 
 log = logging.getLogger(__name__)
 
@@ -62,11 +61,7 @@ async def _step_done(found: Any, ref: str, goal_id: str, who: str) -> dict:
         text = await outbound.for_tracker(
             done(who), ref, outbound.COMMENT, outbound.FIXED, provenance=Provenance(COMMENT, goal=goal_id)
         )
-        post = getattr(found, "post", None)
-        if post is None:
-            await found.comment(ref, text)
-        else:
-            await post(ref, text, progress=False)
+        await post_decision(found, ref, text)
     # Closed either way: the comment only says who took the step.
     except (TrackerError, ValueError) as err:
         log.warning("closed %s as done but could not say who took the step: %s", ref, err, extra={"problem": "outside"})
@@ -104,11 +99,7 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
                 outbound.FIXED,
                 provenance=Provenance(COMMENT, goal=goal_id),
             )
-            post = getattr(found, "post", None)
-            if post is None:
-                await found.comment(ref, text)
-            else:
-                await post(ref, text, progress=False)
+            await post_decision(found, ref, text)
             changed = await found.close_unplanned(ref)
         except (TrackerError, ValueError) as err:
             raise errors.OutsideError(f"{ref} was removed from the goal but is still open: {err}") from err

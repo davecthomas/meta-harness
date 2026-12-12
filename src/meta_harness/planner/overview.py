@@ -9,6 +9,11 @@ and what finished since the operator last looked. One model call turns them into
 moving and which are not, what the operator needs first and why, where spend stands against budgets, and what
 finished. The model is told to say only what the facts say, and its words go through the writing pass.
 
+The facts carry two spend figures: what the running goals spent against their budgets, and what every task spent
+today (UTC), the figure the Overview page's Spent today shows beside the report. While either is above 0, no line
+of the report may say nothing is spent (`spend_true`): such a line is replaced with words from the facts, and each
+replacement is logged.
+
 `digest` reduces the facts to what matters, so a report is written only when something that matters changed
 in some goal. `GET /v1/overview/report` returns the latest; with `since`, when the operator last looked, it
 writes a new one first when the facts changed. Once the operator has opened the Overview, the planner's sweep
@@ -46,8 +51,9 @@ from fastapi import Depends, FastAPI, Query
 from pydantic import BaseModel, Field
 
 from meta_harness.config import ai_models
-from meta_harness import db, outbound, owners
+from meta_harness import db, outbound, owners, spend
 from meta_harness import said as plain_words
+from meta_harness.events import pages
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import actions, drafting, planning, store, updates, voice
 from meta_harness.run_service import writing
@@ -351,8 +357,15 @@ def goal_facts(
     }
 
 
-def facts(goals: list[dict[str, Any]], finished: list[dict], since: datetime | None, newest: int = 0) -> dict[str, Any]:
-    """The facts a report is written from: each running goal's, the spend across them, and what finished."""
+def facts(
+    goals: list[dict[str, Any]],
+    finished: list[dict],
+    since: datetime | None,
+    newest: int = 0,
+    today: Decimal = Decimal(0),
+) -> dict[str, Any]:
+    """The facts a report is written from: each running goal's, the spend across them, and what finished.
+    today: what every task spent today (tasks_spent_today), the figure the page shows beside the report."""
     spent = sum((Decimal(str(g["spend"]["spent_usd"] or 0)) for g in goals), Decimal(0))
     budgets = [Decimal(str(g["spend"]["budget_usd"])) for g in goals if g["spend"]["budget_usd"] is not None]
     unseen = goals[MAX_GOALS:]
@@ -366,7 +379,11 @@ def facts(goals: list[dict[str, Any]], finished: list[dict], since: datetime | N
         "_digest_rows": [_digest_row(g) for g in goals],
         # The newest task event position read. It moves only when a new event arrives.
         "_digest_position": newest,
-        "spend": {"spent_usd": str(spent), "budget_usd": str(sum(budgets, Decimal(0))) if budgets else None},
+        "spend": {
+            "spent_usd": str(spent),
+            "budget_usd": str(sum(budgets, Decimal(0))) if budgets else None,
+            "spent_today_usd": str(today),
+        },
         "operator_last_looked": since.isoformat() if since else None,
         "finished_since_operator_looked": finished[:MAX_FINISHED],
     }
@@ -413,6 +430,18 @@ def finished_goals(since: datetime | None) -> list[dict]:
     """The goals met since the operator last looked."""
     with db.session(autocommit=True) as conn:
         return [g for g in store.list_goals(conn, ["met"]) if _after(g.get("closed_at"), since)]
+
+
+def tasks_spent_today(events: Any, now: datetime | None = None) -> Decimal:
+    """What every task's runs spent since the UTC day began: the sum of spent_usd on today's attempt_finished
+    events, which the Overview page's Spent today adds up too. A paused, met or canceled goal's task counts, and
+    so does a task with no goal. The events client reads as whoever asks, so a user's figure covers their own
+    tasks, as their page's does."""
+    since = spend.day(now or datetime.now(UTC)).isoformat()
+    ended = pages.every(events.read, event_type="attempt_finished", since=since)
+    return sum(
+        (Decimal(str((e.get("payload") or {}).get("spent_usd") or 0)) for e in ended if e.get("task_id")), Decimal(0)
+    )
 
 
 def _changes(events: Any, tasks: list[dict], position: int) -> tuple[list[dict], int]:
@@ -463,7 +492,7 @@ def gather(tasks: Any, events: Any, before: dict | None, since: datetime | None)
                     finished.append({"goal": title, "task": _name(task), "pull_request": task.get("pr_url")})
     for goal in finished_goals(since):
         finished.append({"goal": goal.get("title") or (goal.get("statement") or "")[:120], "goal_met": True})
-    return facts(goals, finished, since, newest), newest
+    return facts(goals, finished, since, newest, tasks_spent_today(events)), newest
 
 
 def named(question: str, found: dict[str, Any]) -> tuple[list[str], list[str]]:
@@ -652,17 +681,102 @@ def _money(value: Any) -> str:
     return f"${Decimal(str(value)).normalize():f}"
 
 
-def agreed_spend(line: str, found: dict[str, Any]) -> str:
-    """The spend line to show. A line that says nothing is spent, when the facts show spend above 0, contradicts the\n    page, so it is replaced by the figure the page shows."""
+# What a goal's budget_state says in a spend line built from the facts. A goal whose budget is ok is not named.
+BUDGET_SAID = {"over": "Over budget", "blocked": "Stopped at budget"}
+# Where one sentence of a line ends.
+SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+
+
+def _figure(found: dict[str, Any], key: str) -> Decimal:
     try:
-        spent = Decimal(str((found.get("spend") or {}).get("spent_usd") or 0))
+        return Decimal(str((found.get("spend") or {}).get(key) or 0))
     except InvalidOperation:
-        return line
-    if spent <= 0 or not NO_SPEND.search(line):
-        return line
-    budget = (found.get("spend") or {}).get("budget_usd")
-    of = f" of {_money(budget)} in budgets" if budget is not None else ""
-    return f"{_money(spent)} spent so far{of}."
+        return Decimal(0)
+
+
+def _running(found: dict[str, Any]) -> str:
+    """How many goals are running, from the facts."""
+    count = len(found.get("goals") or []) + int(found.get("goals_not_shown") or 0)
+    if not count:
+        return "No goals are running."
+    return f"{count} goal{'s are' if count != 1 else ' is'} running."
+
+
+def spend_line(found: dict[str, Any]) -> str:
+    """Where spend stands, from the facts alone: what every task spent today, what the running goals spent
+    against their budgets, and each goal over or stopped at its budget, so no such goal drops out of the line."""
+    parts = []
+    if (today := _figure(found, "spent_today_usd")) > 0:
+        parts.append(f"Spent today: {_money(today)}.")
+    if found.get("goals"):
+        budget = (found.get("spend") or {}).get("budget_usd")
+        of = f" of {_money(budget)} in budgets" if budget is not None else ""
+        parts.append(f"The running goals have spent {_money(_figure(found, 'spent_usd'))}{of}.")
+    named: dict[str, list[str]] = {}
+    for goal in found.get("goals") or []:
+        state = str((goal.get("spend") or {}).get("budget_state") or "ok")
+        if state != "ok":
+            named.setdefault(BUDGET_SAID.get(state, BUDGET_SAID["over"]), []).append(
+                str(goal.get("title") or goal.get("goal_id") or "").rstrip(".")
+            )
+    parts += [f"{said}: {', '.join(titles)}." for said, titles in named.items()]
+    return " ".join(parts)
+
+
+def spend_true(written: Written, found: dict[str, Any]) -> list[str]:
+    """Takes out of the report each line that says nothing is spent while the facts show spend above 0, as
+    updates.written_true keeps an update from calling an open goal done. Spend is above 0 when what every task
+    spent today is (the figure the page shows beside the report) or what the running goals spent is.
+
+    The spend line becomes spend_line, from the facts. Any other line loses the sentences that say so, and one
+    left with nothing gets the facts' words. Each replaced line is logged with the model's words, so System
+    health shows how often the model contradicts the figure. Changes `written` in place, and returns the lines
+    it replaced."""
+    if _figure(found, "spent_today_usd") <= 0 and _figure(found, "spent_usd") <= 0:
+        return []
+    replaced = []
+    for holder, key in _slots(written):
+        text = _got(holder, key)
+        if not NO_SPEND.search(text):
+            continue
+        if holder is written and key == "spend":
+            kept = spend_line(found)
+        elif not (kept := _without_no_spend(text)):
+            # Nothing is left: the headline says how many goals run, and any other line where spend stands.
+            kept = _running(found) if holder is written and key == "headline" else spend_line(found)
+        log.warning(
+            "the Overview replaced a line that said nothing is spent while the facts show spend above 0: %r",
+            text,
+            extra={"problem": "outside"},
+        )
+        _put(holder, key, kept)
+        replaced.append(text)
+    return replaced
+
+
+def _without_no_spend(text: str) -> str:
+    """The text less each sentence that says nothing is spent."""
+    return " ".join(part for part in SENTENCE_END.split(text.strip()) if part and not NO_SPEND.search(part))
+
+
+def _slots(written: Written) -> list[tuple[Any, str]]:
+    """Each line of the report a person reads, as what holds it and its key: the headline, the spend line, what
+    finished, and the words of each row."""
+    slots: list[tuple[Any, str]] = [(written, "headline"), (written, "spend"), (written, "finished")]
+    for name, key in (("moving", "what"), ("not_moving", "why"), ("needs_you", "what"), ("needs_you", "why")):
+        slots += [(item, key) for item in getattr(written, name)]
+    return slots
+
+
+def _got(holder: Any, key: str) -> str:
+    return str(holder[key] if isinstance(holder, dict) else getattr(holder, key))
+
+
+def _put(holder: Any, key: str, text: str) -> None:
+    if isinstance(holder, dict):
+        holder[key] = text
+    else:
+        setattr(holder, key, text)
 
 
 async def _checked(written: Written) -> dict | None:
@@ -678,12 +792,7 @@ async def _checked(written: Written) -> dict | None:
         OverviewError: A stage other than the writing pass blocked a line.
     """
     where = outbound.for_console()
-    slots: list[tuple[Any, str]] = [(written, "headline"), (written, "spend"), (written, "finished")]
-    for name, key in (("moving", "what"), ("not_moving", "why"), ("needs_you", "what"), ("needs_you", "why")):
-        slots += [(item, key) for item in getattr(written, name)]
-
-    def get(holder: Any, key: str) -> str:
-        return str(holder[key] if isinstance(holder, dict) else getattr(holder, key))
+    slots = _slots(written)
 
     async def one(text: str) -> outbound.Checked | str:
         try:
@@ -696,15 +805,12 @@ async def _checked(written: Written) -> dict | None:
             return err.text
 
     try:
-        checked = list(await asyncio.gather(*(one(get(*slot)) for slot in slots)))
+        checked = list(await asyncio.gather(*(one(_got(*slot)) for slot in slots)))
     except outbound.Blocked as err:
         log.warning("The Overview could not save a report: %s", err, extra={"problem": "work"})
         raise OverviewError(f"the report was left out: {err}") from err
     for (holder, key), text in zip(slots, checked, strict=True):
-        if isinstance(holder, dict):
-            holder[key] = str(text)
-        else:
-            setattr(holder, key, str(text))
+        _put(holder, key, str(text))
     passed = [text for text in checked if isinstance(text, outbound.Checked)]
     return writing.record("overview", outbound.writing_outcomes(passed))
 
@@ -967,10 +1073,10 @@ class Overview:
                 written = await self.writer(found, before)
             else:
                 # No goal runs and nothing finished: there is nothing for a model to say.
-                written = Written(headline="No goals are running.")
+                written = Written(headline=_running(found))
             if not written.headline:
                 raise OverviewError("the model wrote an empty report")
-            written.spend = agreed_spend(written.spend, found)
+            spend_true(written, found)
             passed = await _checked(written)
         except OverviewError as err:
             self._failed(f"the Overview report could not be written: {err}")

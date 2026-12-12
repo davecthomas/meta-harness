@@ -101,7 +101,8 @@ export interface ModelClientOptions {
 
 // Longer than a gateway that stops: it waits up to 600 seconds for running calls and refuses new ones meanwhile
 // (deploy/vm/units/mh-gateway@.service). An update starts a new one beside it first, so only a gateway that
-// stops on its own makes a turn wait. A shorter budget fails a run whose turn began during the wait.
+// stops on its own makes a turn wait. A shorter budget fails a run whose turn began during the wait. In a sandbox the
+// refusal reaches the model client as the egress proxy's 502, which fetchFailure retries.
 export const RETRY_BUDGET_MS = 12 * 60 * 1000;
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -117,16 +118,70 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 	});
 }
 
-function describeFetchError(error: unknown): string {
-	if (!(error instanceof Error)) return String(error);
-	const cause = (error as { cause?: { code?: string; message?: string } }).cause;
-	return cause?.code ?? cause?.message ?? error.message;
+/** The HTTP Gateway's error code in a failed answer's body, e.g. `provider_error`; undefined when it has none. */
+function gatewayError(body: unknown): string | undefined {
+	const error = (body as { error?: unknown } | null | undefined)?.error;
+	return typeof error === "string" ? error : undefined;
 }
 
 /**
- * Sends the turn, retrying when the gateway never answered it: a refused or
- * reset connection, or a 502 or 503. Every attempt sends the same body. Any
- * other answer, provider errors included, returns at once.
+ * Whether a 502 or 503 came from something in front of the gateway, so the
+ * gateway never saw the turn and sending it again is safe.
+ *
+ * The gateway (ai-api-unified-http, `errors.py`) answers every failure with a
+ * JSON body that holds an `error` code. A provider's failure is a 502:
+ * `provider_unavailable`, `provider_auth_failed` or `provider_error`, after its
+ * fallback chain has run. Its 503s are its own stores or settings:
+ * `run_grant_store_unavailable`, `secret_store_unavailable`,
+ * `secret_store_not_configured` and `provider_not_configured`. Either way the
+ * gateway answered, so the turn fails now with the gateway's own reason.
+ * Without that code, the 502 or 503 came from something in front of the
+ * gateway, such as a proxy.
+ */
+async function neverReachedGateway(response: Response): Promise<boolean> {
+	if (response.status !== 502 && response.status !== 503) return false;
+	const body = await response
+		.clone()
+		.json()
+		.catch(() => undefined);
+	return gatewayError(body) === undefined;
+}
+
+/** Codes of a connection that failed before the gateway answered. */
+const CONNECTION_FAILED = new Set(["ECONNREFUSED", "ECONNRESET", "EPIPE", "UND_ERR_SOCKET"]);
+/** undici's error when the proxy refuses a tunnel. Its status is only in the message. */
+const PROXY_REFUSED = /^Proxy response \((\d{3})\)/;
+
+/**
+ * Why fetch threw, and whether the turn may be sent again: only when the
+ * connection failed, or the egress proxy answered 502 or 503 because it could
+ * not reach the gateway (samples/temporal-run-task/egress-proxy/proxy.py). Any
+ * other error, such as a host that does not resolve, will not clear by waiting.
+ */
+function fetchFailure(error: unknown): { reason: string; retry: boolean } {
+	// fetch's own error says only "fetch failed": the reason is in its causes, two deep behind a proxy.
+	const chain: { code?: unknown; message?: unknown; cause?: unknown }[] = [];
+	for (let link: unknown = error; link instanceof Object && chain.length < 8; link = chain.at(-1)?.cause) {
+		chain.push(link as { code?: unknown; message?: unknown; cause?: unknown });
+	}
+	for (const link of chain) {
+		if (typeof link.code === "string" && CONNECTION_FAILED.has(link.code)) return { reason: link.code, retry: true };
+		const refused = typeof link.message === "string" ? PROXY_REFUSED.exec(link.message) : null;
+		if (refused) return { reason: `egress proxy answered ${refused[1]}`, retry: refused[1] === "502" || refused[1] === "503" };
+	}
+	const innermost = [...chain].reverse();
+	const code = innermost.find((link) => typeof link.code === "string")?.code;
+	return { reason: String(code ?? innermost[0]?.message ?? error), retry: false };
+}
+
+/**
+ * Sends the turn, retrying only while the gateway never saw it: the connection
+ * failed, or something in front of the gateway answered 502 or 503. Every
+ * attempt sends the same body. A turn the gateway answered, provider failures
+ * included, returns at once, and so does an error that waiting will not clear,
+ * so the run fails now and counts toward that system's outage
+ * (src/meta_harness/outside.py). A gateway that stays unreachable fails the
+ * turn as "HTTP Gateway unavailable", which names the gateway there.
  */
 async function fetchTurn(
 	clientOptions: ModelClientOptions,
@@ -143,13 +198,14 @@ async function fetchTurn(
 		let reason: string;
 		try {
 			const response = await fetch(url, init);
-			if (response.status !== 502 && response.status !== 503) return response;
+			if (!(await neverReachedGateway(response))) return response;
 			await response.body?.cancel().catch(() => {});
 			reason = `HTTP ${response.status}`;
 		} catch (error) {
 			if (signal?.aborted) throw error;
-			reason = describeFetchError(error);
-			if (Date.now() - started >= budget) throw error;
+			const failure = fetchFailure(error);
+			if (!failure.retry) throw new Error(`HTTP Gateway call failed (${failure.reason})`, { cause: error });
+			reason = failure.reason;
 		}
 		const remaining = budget - (Date.now() - started);
 		if (remaining <= 0) throw new Error(`HTTP Gateway unavailable after ${attempt} attempts (${reason})`);
@@ -267,7 +323,7 @@ export function createModelClientStream(clientOptions: ModelClientOptions) {
 				call.latencyMs = Date.now() - startedAt;
 				if (!response.ok) {
 					const failure = json as { detail?: unknown; error?: unknown };
-					if (typeof failure.error === "string") call.errorCode = failure.error;
+					call.errorCode = gatewayError(failure);
 					const detail = failure.detail ?? failure.error;
 					throw new Error(`HTTP Gateway answered ${response.status}: ${JSON.stringify(detail ?? json)}`);
 				}
