@@ -1,6 +1,7 @@
 import type { ReactElement } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { changed } from "../../data";
+import { changed, READS_AGAIN } from "../../data";
+import { CHECK_FIRST, NOTHING_CHANGED } from "../../action";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
@@ -204,9 +205,72 @@ test("a goal move that is refused says why and what to do, and the button is giv
   const button = await screen.findByRole("button", { name: "Reopen goal" });
   fireEvent.click(button);
   expect(button.textContent).toBe("Reopening…");
-  const alert = await screen.findByText(/The goal's repo is gone/);
-  expect(alert.textContent).toContain("Nothing changed. Try again, or fix what the message names first.");
+  // The reason shows beside the button that was pressed, from the button's own action, and not in a page alert.
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain("The goal's repo is gone. Add a repo first");
+  expect(failed.textContent).toContain(NOTHING_CHANGED);
+  expect(failed.parentElement?.contains(screen.getByRole("button", { name: "Reopen goal" }))).toBe(true);
+  expect(screen.queryByTestId("error-alert")).toBeNull();
   await waitFor(() => expect(screen.getByRole("button", { name: "Reopen goal" }).hasAttribute("disabled")).toBe(false));
+});
+
+test("a goal move with no answer says to check the page before trying again, and never to reload", async () => {
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") return Promise.resolve(new Response(JSON.stringify({ detail: "The planner did not answer in time." }), { status: 502, headers: { "Content-Type": "application/json" } }));
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    return respond(goal("active"));
+  });
+  renderAt("/goals/g-1", <GoalPage />);
+  fireEvent.click(await screen.findByRole("button", { name: "Pause" }));
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain(CHECK_FIRST);
+  expect(failed.textContent).not.toContain("Reload");
+  expect(screen.queryByTestId("error-alert")).toBeNull();
+});
+
+test("a cancel that could not close every issue says which while the goal stays canceled", async () => {
+  let current = goal("active");
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (init?.method === "POST" && url.endsWith("/cancel")) {
+      current = goal("canceled");
+      return respond({ issues: { closed: [], errors: ["VL-9: Jira refused the change"] } });
+    }
+    if (init?.method === "POST" && url.endsWith("/reopen")) {
+      current = goal("active");
+      return respond(current);
+    }
+    if (url.endsWith("/cancel-effects")) return respond({ goal_id: "g-1", canceled: [], stopped: [], left: [] });
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    return respond(current);
+  });
+  renderAt("/goals/g-1", <GoalPage />);
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel goal" }));
+  await screen.findByTestId("cancel-goal");
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel goal" }));
+  const alert = await screen.findByTestId("error-alert");
+  expect(alert.textContent).toContain("The goal is canceled, and one of its issues could not be closed: VL-9: Jira refused the change. Close it in GitHub.");
+  // A reload closes no issue, so the alert offers none.
+  expect(within(alert).queryByRole("button", { name: "Reload to try again" })).toBeNull();
+  // Once the goal is reopened, the note is gone.
+  fireEvent.click(await screen.findByRole("button", { name: "Reopen goal" }));
+  await waitFor(() => expect(screen.queryByTestId("error-alert")).toBeNull());
+});
+
+test("a goal whose refresh failed says the page tries again, and keeps what it shows", async () => {
+  let fail = false;
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    if (fail && url === "/v1/goals/g-1") return Promise.resolve(new Response(JSON.stringify({ detail: "The planner is restarting." }), { status: 503, headers: { "Content-Type": "application/json" } }));
+    return respond(goal("active"));
+  });
+  renderAt("/goals/g-1", <GoalPage />);
+  await screen.findByRole("button", { name: "Pause" });
+  fail = true;
+  await act(() => changed({ kinds: ["goal"], goal: "g-1" }));
+  const alert = await screen.findByTestId("error-alert");
+  expect(alert.textContent).toContain("The goal could not be refreshed: The planner is restarting.");
+  expect(alert.textContent).toContain(READS_AGAIN);
+  expect(screen.getByRole("button", { name: "Pause" })).toBeTruthy();
 });
 
 test("a row with a task opens the task, and its links open GitHub instead", async () => {

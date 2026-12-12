@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { forget } from "../../data";
+import { forget, READS_AGAIN } from "../../data";
+import { NOTHING_CHANGED } from "../../action";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
@@ -199,6 +200,41 @@ test("how much is done without asking is one choice of three, saved when picked,
   await waitFor(() => expect(patched).toEqual([{ autonomy: "ask" }, { autonomy: "full" }]));
 });
 
+test("a pick of how much is done without asking is busy until the goal shows it, and a refusal shows under it", async () => {
+  let reply: (response: Response) => void = () => undefined;
+  const patched: unknown[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (init?.method === "PATCH") {
+      patched.push(JSON.parse(String(init.body)));
+      return new Promise<Response>((done) => (reply = done));
+    }
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    return respond(goal());
+  });
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={["/goals/g-1?tab=settings"]}>
+        <Routes>
+          <Route path="/goals/:goalId" element={<GoalPage />} />
+        </Routes>
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  await screen.findByTestId("autonomy");
+  fireEvent.click(screen.getByRole("radio", { name: "Chill" }));
+  // Busy from the pick: no second pick is taken until the answer shows.
+  await waitFor(() => expect((screen.getByRole("radio", { name: "Assertive" }) as HTMLInputElement).disabled).toBe(true));
+  fireEvent.click(screen.getByRole("radio", { name: "Assertive" }));
+  expect(patched).toEqual([{ autonomy: "ask" }]);
+
+  reply(new Response(JSON.stringify({ detail: "Only the goal's owner can change this." }), { status: 403, headers: { "Content-Type": "application/json" } }));
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain("Only the goal's owner can change this.");
+  expect(failed.textContent).toContain(NOTHING_CHANGED);
+  expect(failed.parentElement?.contains(screen.getByTestId("autonomy"))).toBe(true);
+  await waitFor(() => expect((screen.getByRole("radio", { name: "Assertive" }) as HTMLInputElement).disabled).toBe(false));
+});
+
 test("the goal's assignee is named as the tracker lists them, from the goal's project and repos", async () => {
   const people = [{ value: "acc-alice", label: "Alice Ng (alice@example.com)" }];
   renderGoal(goal("active", { tracker: "jira", tracker_settings: { project: "VL", assignee: "acc-alice" } }), undefined, people);
@@ -217,7 +253,11 @@ test("an assignee the tracker no longer lists is marked, and one it cannot list 
   cleanup();
 
   renderGoal(goal("active", { tracker_settings: { assignee: "octocat" } }), undefined, "GitHub could not be reached");
-  expect((await screen.findByText(/The tracker's people could not be read/)).textContent).toContain("GitHub could not be reached");
+  const unread = await screen.findByText(/The tracker's people could not be read/);
+  expect(unread.textContent).toContain("GitHub could not be reached");
+  // The store reads it again by itself, so the line says when instead of asking for a reload.
+  expect(unread.textContent).toContain(READS_AGAIN);
+  expect(unread.textContent).not.toContain("Reload");
   expect(screen.getByTestId("goal-assignee").textContent).toContain("octocat");
   cleanup();
 
@@ -255,7 +295,9 @@ test("a parent that is no longer an open epic is marked, one that cannot be read
   forget();
 
   renderGoal(jira({ parent: "jira:VL-9" }), undefined, [], "Jira could not be reached");
-  expect((await screen.findByText(/The project's epics could not be read/)).textContent).toContain("Jira could not be reached");
+  const unread = await screen.findByText(/The project's epics could not be read/);
+  expect(unread.textContent).toContain("Jira could not be reached");
+  expect(unread.textContent).toContain(READS_AGAIN);
   expect(screen.getByTestId("goal-parent").textContent).toContain("VL-9");
   cleanup();
   forget();

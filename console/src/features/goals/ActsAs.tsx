@@ -1,13 +1,11 @@
-import { errorText } from "../../components/ReadFailed";
-import { useState } from "react";
-import { Badge, Button, Group, Stack, Text } from "@mantine/core";
+import { Badge, Group, Stack, Text } from "@mantine/core";
 import { IconBrandGithub } from "@tabler/icons-react";
 import { api, type Goal } from "../../api";
 import { ErrorAlert } from "../../components/ui";
 import { ConnectButton } from "../github/GitHubConnect";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
-import { useData } from "../../data";
-import { useAction } from "../../action";
+import { READS_AGAIN, useData } from "../../data";
+import { ActionButton } from "../../components/ActionButton";
 
 // Whose GitHub access the goal uses, from GET /v1/goals/{id}/acts-as.
 export interface ActsAsShown {
@@ -18,27 +16,14 @@ export interface ActsAsShown {
   can_take: boolean;
 }
 
-const say = (err: unknown) => errorText(err);
-
 // The goal page's row for whose GitHub access the goal uses: the operator's account its pull requests come
 // from, or the GitHub App. A connection that no longer works says so, with the button that fixes it. Another
 // operator with a connection can take the goal over.
 export function ActsAs({ goal, readOnly }: { goal: Goal; readOnly: boolean }) {
   // A takeover answers whose access the goal now uses, and the store shows it at once (features/github/api.ts).
+  // A read that failed is read again by the store, so the row says when rather than asking for a reload.
   const { data: found, error: unread } = useData(api.goalActsAs(goal.id));
-  const [failed, setError] = useState<string | null>(null);
-  const { busy, act } = useAction();
-  const error = failed ?? (found || !unread ? null : unread);
-  const take = () =>
-    act(async (run) => {
-      setError(null);
-      try {
-        await run(api.goalActAsMe(goal.id));
-      } catch (err) {
-        setError(`${say(err)}.`);
-      }
-    });
-  if (!found) return error ? <ErrorAlert error={error} /> : <Text size="sm" c="dimmed">Reading…</Text>;
+  if (!found) return unread ? <ErrorAlert error={unread} next={READS_AGAIN} /> : <Text size="sm" c="dimmed">Reading…</Text>;
   // While an outside system holds the goal, a connection that does not answer is that system's doing: the
   // goal says what it waits on, and nobody is sent to reconnect an account that is fine.
   const system = heldBy(goal);
@@ -53,7 +38,8 @@ export function ActsAs({ goal, readOnly }: { goal: Goal; readOnly: boolean }) {
           <Text size="sm"><b>{found.login ?? found.acts_as}</b>{found.mine ? " (you)" : ""}</Text>
         )}
         {stopped && <Badge variant="light" color="red" tt="none" radius="sm">{found.state === "broken" ? "GitHub refused the connection" : "Disconnected"}</Badge>}
-        {!readOnly && found.can_take && <Button size="compact-xs" variant="default" loading={busy} onClick={() => void take()}>Act as me</Button>}
+        {/* Busy from the press until the row shows the new account, and a refusal shows under it (action.ts). */}
+        {!readOnly && found.can_take && <ActionButton size="compact-xs" variant="default" doing="Taking over…" run={(run) => run(api.goalActAsMe(goal.id))}>Act as me</ActionButton>}
       </Group>
       <Text size="xs" c="dimmed">
         {found.acts_as === null
@@ -67,7 +53,6 @@ export function ActsAs({ goal, readOnly }: { goal: Goal; readOnly: boolean }) {
           {found.mine && <ConnectButton label="Reconnect GitHub" size="xs" />}
         </Stack>
       )}
-      <ErrorAlert error={error} />
     </Stack>
   );
 }

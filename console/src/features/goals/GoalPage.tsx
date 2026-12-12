@@ -1,9 +1,8 @@
-import { errorText } from "../../components/ReadFailed";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { readNow, useData, useDataEach } from "../../data";
+import { READS_AGAIN, readNow, useData, useDataEach } from "../../data";
 import { Refreshing } from "../../components/Refreshing";
 import { useParams, useSearchParams } from "react-router-dom";
-import { ActionIcon, Center, Group, Loader, Menu, Stack, Tabs, Text } from "@mantine/core";
+import { ActionIcon, Button, Center, Group, Loader, Menu, Stack, Tabs, Text } from "@mantine/core";
 import { IconArrowBackUp, IconDownload, IconDots, IconListCheck, IconPlayerPause, IconPlayerPlay, IconX } from "@tabler/icons-react";
 import { ChangeGoal } from "./ChangeGoal";
 import { GoalChanges } from "./GoalChanges";
@@ -26,14 +25,14 @@ import { useGoalNeeds } from "../overview/needsYou";
 import { goalBadge } from "../../components/Outside";
 import { SideScroll } from "../../components/SideScroll";
 import { ActionButton } from "../../components/ActionButton";
+import { ActionMenu } from "../../components/ActionMenu";
 import { EVENT_BY_DO, NEED_PARAM } from "./needActions";
 import { OPEN_SETTINGS, SHOW_ISSUES } from "./PlannerUpdates";
 import { BudgetAlert, ResumeBudget } from "./budget";
 import { DescriptionField, TitleField } from "./GoalFields";
 import { ErrorAlert, PageHeader, StatusBadge, usePageTitle, usePhone } from "../../components/ui";
-import { afterFailedChange } from "../../client";
 import { sayEach } from "./sayEach";
-import { useAction, type Run } from "../../action";
+import type { Run } from "../../action";
 import { useSent } from "./useSent";
 
 // How the note of a refresh that failed starts, so the next one that works can take it away.
@@ -56,9 +55,9 @@ const TAB_BY_DO: Record<string, string> = { approve: "plan", replan: "plan", bud
 // What a link can ask for on arrival. Each one's tab is shown while it is in the address, over ?tab=.
 const ARRIVAL_PARAMS = ["do", NEED_PARAM];
 
-// One of the header's action buttons. run: what its menu item does on a phone; own: it has a dialog of its own, so
-// the menu item presses the button itself.
-type HeaderButton = { key: string; label: string; icon: ReactNode; node: ReactNode; run?: () => void; own?: boolean };
+// One of the header's action buttons. send: what its menu item sends on a phone, and doing: what the menu's button
+// says until the page shows the result. own: it has a dialog of its own, so the menu item presses the button itself.
+type HeaderButton = { key: string; label: string; icon: ReactNode; node: ReactNode; send?: (run: Run) => Promise<unknown>; doing?: string; own?: boolean };
 
 // How many action buttons stay in the header's row on a phone; the rest go behind the "More" button.
 const PHONE_BUTTONS = 2;
@@ -82,7 +81,8 @@ export function GoalPage() {
     () => (unstarted && labelReads.every((read) => read.data) ? labelReads.flatMap((read, i) => read.data!.map((issue) => ({ ...issue, repo: unstarted.repos[i] }))) : null),
     [unstarted, labelReads],
   );
-  const [error, setError] = useState<string | null>(null);
+  // The issues a cancel could not close, said while the goal stays ended. Each cancel sets it again.
+  const [leftOpen, setLeftOpen] = useState<string | null>(null);
   // Why the latest read of what the page shows failed, when it did: the page keeps what it shows and says so.
   const unread = goalRead.error ?? tasksRead.error ?? labelReads.find((read) => read.error)?.error ?? null;
   // Each issue's progress, for the board.
@@ -208,37 +208,10 @@ export function GoalPage() {
 
   usePageTitle(goal ? goalTitle(goal) : null, "Goal");
 
-  // What a phone's menu item is doing until the service answers: its menu closes on the click, so the header
-  // says it in the button's place.
-  const [doing, setDoing] = useState<string | null>(null);
-  async function doingThen(words: string, action: () => Promise<unknown>) {
-    setDoing(words);
-    try {
-      await action();
-    } finally {
-      setDoing(null);
-    }
-  }
-
-  // A second press while one is busy does nothing, so a double click sends once.
-  const actor = useAction();
+  // What the phone's menu item picked last says it is doing: the menu closes on the pick, so its button says it
+  // until the page shows the result (ActionMenu).
+  const [menuDoing, setMenuDoing] = useState("");
   const saver = useSent();
-  const act = (job: (send: Run) => Promise<unknown>) =>
-    actor.act(async (send) => {
-    try {
-      // The send says what it changes: the store reads the goal, its issues and the rest again before the
-      // control lets go.
-      await job(send);
-      setError(null);
-    } catch (err) {
-      // What was pressed did not happen: say so, since reloading would not do it either.
-      const after = afterFailedChange(err);
-      setError(
-        `${after === "Nothing changed." ? "That did not happen" : "No answer came back"}: ${errorText(err)}. ` +
-          (after === "Nothing changed." ? "Nothing changed. Try again, or fix what the message names first." : after),
-      );
-    }
-    });
 
   // Save one field the operator edited in place, and show the saved goal. A refusal throws, for the field to show.
   async function saveField(fields: Partial<Goal>) {
@@ -257,7 +230,7 @@ export function GoalPage() {
   const issues = useMemo(() => goal?.issues ?? [], [goal]);
 
   if (!goal && missing) return <NoSuchRecord kind="goal" id={goalId} />;
-  if (!goal) return goalRead.error ? <><PageHeader title="Goal" /><ErrorAlert error={`${REFRESH_FAILED}: ${goalRead.error}`} /></> : <Center h={240}><Loader /></Center>;
+  if (!goal) return goalRead.error ? <><PageHeader title="Goal" /><ErrorAlert error={`${REFRESH_FAILED}: ${goalRead.error}`} next={READS_AGAIN} /></> : <Center h={240}><Loader /></Center>;
   const open = !goal.ended;
   const status = goalStatus(goal);
   const editable = { goal, readOnly: !open, save: saveField };
@@ -282,15 +255,19 @@ export function GoalPage() {
   const buttons: HeaderButton[] = [];
   for (const move of goal.moves ?? []) {
     const button = MOVE_BUTTONS[move];
-    if (move === "raise_budget") buttons.push({ key: move, label: "Raise budget", icon: <IconPlayerPlay size={16} />, own: true, node: <ResumeBudget key={move} goalId={goal.id} goal={goal} onResumed={() => setError(null)} /> });
+    if (move === "raise_budget") buttons.push({ key: move, label: "Raise budget", icon: <IconPlayerPlay size={16} />, own: true, node: <ResumeBudget key={move} goalId={goal.id} goal={goal} /> });
     else if (button) {
+      // The send says what it changes: the store reads the goal, its issues and the rest again before the control
+      // lets go. A failure reaches the control's own useAction, which says it under the control.
+      const send = (run: Run) => run(api.goalAction(goal.id, button.action));
       buttons.push({
         key: move,
         label: button.label,
         icon: button.icon,
-        run: () => void doingThen(button.doing, () => act((send) => send(api.goalAction(goal.id, button.action)))),
+        send,
+        doing: button.doing,
         node: (
-          <ActionButton key={move} variant={button.variant} leftSection={button.icon} doing={button.doing} run={() => act((send) => send(api.goalAction(goal.id, button.action)))}>
+          <ActionButton key={move} variant={button.variant} leftSection={button.icon} doing={button.doing} run={send}>
             {button.label}
           </ActionButton>
         ),
@@ -324,13 +301,10 @@ export function GoalPage() {
           goalId={goal.id}
           createdIssues={!!goal.planned && !!goal.plan_approved_at}
           tracker={trackerTitle(goal.tracker ?? "github")}
-          onCancel={async (closeIssues) => {
-            let left: string[] = [];
-            await act(async (send) => {
-              left = (await send(api.cancelGoal(goal.id, closeIssues))).issues?.errors ?? [];
-            });
+          onCancel={async (run, closeIssues) => {
+            const left = (await run(api.cancelGoal(goal.id, closeIssues))).issues?.errors ?? [];
             // The goal is canceled all the same: say which of its issues are still open, and why.
-            if (left.length) setError(`The goal is canceled, and ${left.length === 1 ? "one of its issues" : `${left.length} of its issues`} could not be closed: ${left.join("; ")}. Close ${left.length === 1 ? "it" : "them"} in ${trackerTitle(goal.tracker ?? "github")}.`);
+            setLeftOpen(left.length ? `The goal is canceled, and ${left.length === 1 ? "one of its issues" : `${left.length} of its issues`} could not be closed: ${left.join("; ")}. Close ${left.length === 1 ? "it" : "them"} in ${trackerTitle(goal.tracker ?? "github")}.` : null);
           }}
         />
       ),
@@ -345,21 +319,29 @@ export function GoalPage() {
           <>
             <Refreshing on={goalRead.refreshing} />
             <RunningTimer goal={goal} />
-            {doing && <Group gap={6} aria-live="polite"><Loader size={14} /><Text size="sm">{doing}</Text></Group>}
             {phone ? (
               <Group gap="sm" wrap="wrap" justify="flex-end">
                 {buttons.slice(0, PHONE_BUTTONS).map((b) => b.node)}
                 {buttons.length > PHONE_BUTTONS && (
-                  <Menu position="bottom-end" withinPortal>
-                    <Menu.Target>
-                      <ActionIcon variant="default" size={44} aria-label="More" title="More"><IconDots size={20} /></ActionIcon>
-                    </Menu.Target>
-                    <Menu.Dropdown>
-                      {buttons.slice(PHONE_BUTTONS).map((b) => (
-                        <Menu.Item key={b.key} leftSection={b.icon} onClick={b.run ?? (() => hidden.current[b.key]?.querySelector("button")?.click())}>{b.label}</Menu.Item>
-                      ))}
-                    </Menu.Dropdown>
-                  </Menu>
+                  <ActionMenu
+                    position="bottom-end"
+                    withinPortal
+                    target={(busy) =>
+                      busy ? (
+                        <Button variant="default" h={44} disabled aria-busy leftSection={<Loader size={14} />}>{menuDoing}</Button>
+                      ) : (
+                        <ActionIcon variant="default" size={44} aria-label="More" title="More"><IconDots size={20} /></ActionIcon>
+                      )
+                    }
+                  >
+                    {(pick) =>
+                      buttons.slice(PHONE_BUTTONS).map((b) => {
+                        const { send } = b;
+                        const press = send ? () => { setMenuDoing(b.doing ?? ""); pick(send); } : () => hidden.current[b.key]?.querySelector("button")?.click();
+                        return <Menu.Item key={b.key} leftSection={b.icon} onClick={press}>{b.label}</Menu.Item>;
+                      })
+                    }
+                  </ActionMenu>
                 )}
                 {/* A button with a dialog of its own stays mounted here, out of sight, so its dialog survives the menu closing. */}
                 {buttons.slice(PHONE_BUTTONS).filter((b) => b.own).map((b) => (
@@ -408,8 +390,11 @@ export function GoalPage() {
           </Stack>
       <WatchLine goal={goal} open={open} onChanged={reload} />
       <WaitsFor goal={goal} />
-      <ErrorAlert error={error ?? (unread && `${REFRESH_FAILED}: ${unread}`)} />
-      <BudgetAlert goal={goal} onResumed={() => setError(null)} />
+      {/* Only while the goal stays ended, as the planner serves it. A reload closes no issue: the alert says where
+          to close them, and offers no Reload. */}
+      {!open && <ErrorAlert error={leftOpen} retry={false} />}
+      <ErrorAlert error={unread && `${REFRESH_FAILED}: ${unread}`} next={READS_AGAIN} />
+      <BudgetAlert goal={goal} onResumed={() => undefined} />
       <GoalStanding standing={goal.standing} explained={explained} needs={goalNeeds} />
       <HealthProblem goal={goal} />
       <GoalChanges changes={goal.changes ?? []} />
@@ -421,10 +406,10 @@ export function GoalPage() {
         goalId={goal.id}
         source={goalSource(goal)}
         action="Add to goal"
-        onPick={async (refs) => {
+        onPick={async (refs, run) => {
           const held = new Set(issues.map((i) => i.ref));
           const added = refs.filter((r) => !held.has(r));
-          if (added.length) sayEach((await saver.send(api.addIssues(goal.id, added))).said);
+          if (added.length) sayEach((await run(api.addIssues(goal.id, added))).said);
         }}
       />
       <Tabs

@@ -7,6 +7,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { GoalPage } from "./GoalPage";
 import { theme } from "../../theme";
 import { forgetNeeds } from "../overview/needsYou";
+import { NOTHING_CHANGED } from "../../action";
 
 const GOAL = {
   id: "g-1", statement: "Fix issue #55", repos: ["o/r"], label: "mh:fix", modality: "fix", status: "active", auto_merge: false,
@@ -66,6 +67,44 @@ test("on a phone the header keeps two buttons in a row and the rest work from a 
   expect(within(dialog).getByText("The goal stops picking up new issues.", { exact: false })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Pause" }));
   await waitFor(() => expect(posted).toContain("/v1/goals/g-1/pause"));
+});
+
+test("on a phone a move picked from the More menu is busy on its button until answered, and a refusal shows beside it", async () => {
+  phone(true);
+  // Over its budget: Raise budget comes first, so Pause is the menu's.
+  const over = { ...GOAL, moves: ["raise_budget", "sweep", "pause", "cancel"] };
+  const posted: string[] = [];
+  let reply: (response: Response) => void = () => undefined;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      posted.push(url);
+      return new Promise<Response>((done) => (reply = done));
+    }
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    return respond(over);
+  });
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={["/goals/g-1"]}>
+        <Routes><Route path="/goals/:goalId" element={<GoalPage />} /></Routes>
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "More" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Pause" }));
+  // The menu closed at the pick: its button says what the pick is doing until the answer comes.
+  const busy = await screen.findByRole("button", { name: "Pausing…" });
+  expect(busy.getAttribute("aria-busy")).toBe("true");
+  expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+  expect(posted).toEqual(["/v1/goals/g-1/pause"]);
+
+  reply(new Response(JSON.stringify({ detail: "The goal is over its budget. Raise it first." }), { status: 409, headers: { "Content-Type": "application/json" } }));
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain("The goal is over its budget. Raise it first.");
+  expect(failed.textContent).toContain(NOTHING_CHANGED);
+  const more = await screen.findByRole("button", { name: "More" });
+  expect(failed.parentElement?.contains(more)).toBe(true);
+  expect(screen.queryByTestId("error-alert")).toBeNull();
 });
 
 test("on a desktop every header button shows and there is no More menu", async () => {
