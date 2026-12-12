@@ -18,7 +18,7 @@ from meta_harness.health import filing, rules, store
 from meta_harness.health.settings import Settings
 from meta_harness.outbound import credentials
 from meta_harness.run_service import writing
-from meta_harness.trackers.base import CLOSED_DONE, CLOSED_WONT_DO, Issue, TrackerError
+from meta_harness.trackers.base import CLOSED_DONE, CLOSED_WONT_DO, MOVED, UNSET, Issue, Ready, TrackerError
 
 from .test_store import NOW, Events, conn, migrated, problem  # noqa: F401
 from meta_harness import work
@@ -109,9 +109,9 @@ class Tracker:
         self.issues[ref] = replace(self.issues[ref], state="open", closed_as="")
         return True
 
-    async def make_ready(self, ref: str) -> bool:
+    async def make_ready(self, ref: str) -> Ready:
         self.ready.append(ref)
-        return True
+        return Ready(MOVED, "trackers.jira.projects.VL.pickup_status")
 
     async def assign(self, ref: str, person: str) -> bool:
         self.assigned.append((ref, person))
@@ -532,3 +532,24 @@ def test_the_issue_quotes_the_three_newest_different_messages(conn) -> None:
     store.ingest(conn, Events(events), now=NOW)
     samples = store.one(conn, "sig-m", NOW)["row"]["samples"]
     assert samples == ["failed at step 2", "failed at step 1", "failed at step 0"]
+
+
+def test_a_project_with_no_pickup_status_is_logged_once_as_a_tracker_setting(monkeypatch, caplog) -> None:
+    """System health's issues sat in Draft with nothing said: their project named no pick-up status (2026-12-11)."""
+
+    class NoPickup(Tracker):
+        async def make_ready(self, ref: str) -> Ready:
+            return Ready(UNSET, "trackers.jira.projects.VL.pickup_status", "The Jira project VL has no pick-up status")
+
+    monkeypatch.setattr(filing.filings.fallback, "DEFAULTED", {})
+    tracker = NoPickup()
+
+    with caplog.at_level("WARNING"):
+        asyncio.run(filing._settle(tracker, "jira:VL-100", HEALTH))
+        asyncio.run(filing._settle(tracker, "jira:VL-101", HEALTH))
+
+    [record] = [r for r in caplog.records if "pick-up status" in r.getMessage()]
+    said = record.getMessage()
+    assert "jira:VL-100" in said and "The Jira project VL has no pick-up status" in said
+    assert (problems.mark(record), problems.fix_at(record)) == ("setup", "config:trackers"), "set with the tracker"
+    assert tracker.assigned == [("jira:VL-100", "acct-1"), ("jira:VL-101", "acct-1")]

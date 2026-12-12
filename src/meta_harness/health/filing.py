@@ -818,13 +818,21 @@ async def _drafted(
 
 async def _settle(writer: Any, ref: str, health: health_settings.Settings) -> None:
     """Moves the new issue to its project's pick-up status and assigns it (`filings.settle`, the security alerts'
-    way too). Either one refused is logged: the issue is filed, and a person can do the rest in the tracker."""
+    way too). Either one refused is logged, and so is a project with no pick-up status, once: the issue is filed,
+    and a person can do the rest in the tracker."""
     settled = await filings.settle(writer, ref, health.assignee)
     if settled.moved is not None:
         log.warning(
             "system health filed %s but could not move it to its project's pick-up status: %s", ref, settled.moved,
             extra={"problem": "setup", "fix_at": "config:system_health"},
         )  # fmt: skip
+    if settled.unset:
+        log.warning(
+            "system health filed %s and could not move it to a pick-up status. %s",
+            ref,
+            settled.unset,
+            extra={"problem": "setup", "fix_at": "config:trackers"},
+        )
     if settled.assigned is not None:
         log.warning(
             "system health filed %s but could not assign it to %s: %s. Pick another assignee under Configuration, "

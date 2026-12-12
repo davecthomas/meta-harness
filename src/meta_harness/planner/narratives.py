@@ -155,15 +155,21 @@ def stored(scope: str, persona: str) -> dict[str, Any] | None:
     return {"digest": row[0], "text": row[1], "model": row[2], "written_at": row[3].isoformat()} if row else None
 
 
-def _save(scope: str, persona: str, digest: str, text: str, model: str, usd_cost: str) -> dict[str, Any]:
+def _save(scope: str, persona: str, digest: str, text: str, model: str, usd_cost: str) -> str:
+    """Stores the narrative in place of the one kept for its scope and reader. Returns when that one was written,
+    or "" for none. Only the latest is kept, so facts that come back to an earlier state are written again, and
+    that time tells the new write's event from the earlier one's (stable_event_id's since)."""
     with db.session(autocommit=True) as conn, conn.transaction():
+        replaced = conn.execute(
+            "SELECT written_at FROM planner.narrative WHERE scope = %s AND persona = %s FOR UPDATE", (scope, persona)
+        ).fetchone()
         conn.execute(
             "INSERT INTO planner.narrative (scope, persona, digest, body, model, usd_cost) "
             "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (scope, persona) DO UPDATE SET digest = EXCLUDED.digest, "
             "body = EXCLUDED.body, model = EXCLUDED.model, usd_cost = EXCLUDED.usd_cost, written_at = now()",
             (scope, persona, digest, text, model, Decimal(usd_cost)),
         )
-    return stored(scope, persona) or {}
+    return replaced[0].isoformat() if replaced else ""
 
 
 # What the spend limits count a narrative's or a goal's next steps' model call as (meta_harness/spend.py).
@@ -304,13 +310,13 @@ class Narratives:
         started = time.monotonic()
         try:
             text, model, cost = await self.writer(system, prompt, reader)
-            await asyncio.to_thread(_save, scope, name, digest, text, model, cost)
+            replaced = await asyncio.to_thread(_save, scope, name, digest, text, model, cost)
             self.events.emit(
                 "narrative_written",
                 {"scope": scope, "persona": name, "digest": digest, "model": model, "usd_cost": cost},
                 actor="planner",
                 tags={} if scope.startswith(OVERVIEW) else {"goal_id": scope},
-                event_id=stable_event_id("narrative_written", scope, name, digest),
+                event_id=stable_event_id("narrative_written", scope, name, digest, since=replaced),
             )
             log.info("the narrative of %s for %s was written in %.0f s", scope, name, time.monotonic() - started)
         except outbound.Blocked as err:

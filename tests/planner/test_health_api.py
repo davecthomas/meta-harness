@@ -242,7 +242,9 @@ class Filed:
         return Issue("jira:VL-9", repo, 9, str(title), str(body), labels, "open")
 
     async def make_ready(self, ref):
-        return True
+        from meta_harness.trackers.base import MOVED, Ready
+
+        return Ready(MOVED, "trackers.jira.projects.VL.pickup_status")
 
     async def assign(self, ref, person):
         return True

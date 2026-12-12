@@ -303,7 +303,7 @@ async def test_a_refused_close_leaves_the_goal_met_and_the_next_sweep_tries_agai
 
     adapter.fail = ""
     saved = []
-    monkeypatch.setattr(sweep, "_set_state", lambda ref, state: saved.append((ref, state)))
+    monkeypatch.setattr(sweep, "_close_link", lambda ref: saved.append(ref) or "2026-12-11T10:00:00+00:00")
 
     async def nothing(*args, **kwargs):
         return []
@@ -318,7 +318,7 @@ async def test_a_refused_close_leaves_the_goal_met_and_the_next_sweep_tries_agai
     follow = await sweep.follow_up_goal(met, adapter, Tasks(), Events())
 
     assert adapter.open == [] and adapter.sent == [("comment", "github:o/r#7"), ("status", "github:o/r#7", DONE)]
-    assert follow.closed == ["github:o/r#7"] and saved == [("github:o/r#7", "closed")]
+    assert follow.closed == ["github:o/r#7"] and saved == ["github:o/r#7"]
 
 
 async def _read(adapter, ref):
