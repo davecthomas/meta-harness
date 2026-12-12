@@ -3,11 +3,9 @@ import { Link } from "react-router-dom";
 import { Anchor, Group, Text } from "@mantine/core";
 import { IconArrowBackUp } from "@tabler/icons-react";
 import { api, issueUrl, trackerTitle, type Diagnosis, type Task } from "../../api";
-import { ApiError } from "../../client";
-import { errorText } from "../../components/ReadFailed";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { ActionButton } from "../../components/ActionButton";
-import type { Run } from "../../action";
+import { PartlyDone, type Run } from "../../action";
 import { usd } from "../../money";
 
 // The actions a diagnosis offers where its message covers tasks that failed the same way: Retry for all of
@@ -58,8 +56,9 @@ export function retryAllPlan(groups: { diagnosis: Diagnosis; items: { taskId?: s
 }
 
 // Sends each task back to the queue in turn, each with its own spend limit. A send that fails stops the rest, and
-// once some went its failure says how many. Each answer shows on every page at once (action.ts). onChanged: for a
-// page that shows a list the store does not hold, told whether or not every retry went.
+// once some went its failure says how many, and never that nothing changed (PartlyDone, action.ts). Each answer
+// shows on every page at once. onChanged: for a page that shows a list the store does not hold, told whether or
+// not every retry went.
 async function retryEach(run: Run, plan: Retry[], onChanged?: () => void): Promise<void> {
   let retried = 0;
   try {
@@ -68,9 +67,7 @@ async function retryEach(run: Run, plan: Retry[], onChanged?: () => void): Promi
       retried += 1;
     }
   } catch (err) {
-    // The error itself goes on, so its next step is said as for any failed send (action.ts).
-    if (retried && err instanceof ApiError) err.detail = `Muxxy retried ${retried} of ${plan.length} tasks, then stopped: ${errorText(err)}`;
-    throw err;
+    throw retried ? new PartlyDone(err, `Muxxy retried ${retried} of ${plan.length} tasks, then stopped. Press Retry all again for the rest.`) : err;
   } finally {
     onChanged?.();
   }

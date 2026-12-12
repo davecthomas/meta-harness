@@ -20,6 +20,8 @@ export interface Failure {
   next: string;
   // Whether the service answered: a refusal changed nothing.
   answered: boolean;
+  // Whether some sends of the press went through before one failed (PartlyDone): `next` says how many.
+  partly: boolean;
 }
 
 export interface Action {
@@ -48,7 +50,9 @@ export class NotSent extends Error {
 
 // Thrown by a handler that stopped part way through its sends: `stopped` is the error of the send that stopped
 // it, and `next` says how many went through and what to press for the rest. Some of the sends changed things,
-// so the failure never says that nothing changed.
+// so the failure never says that nothing changed. A handler throws this in place of rewriting the error's words
+// (partlyDone.test.ts). When the send that stopped it got no answer, the failure also says that this send may
+// have gone through.
 export class PartlyDone extends Error {
   constructor(public stopped: unknown, public next: string) {
     super(errorText(stopped));
@@ -66,11 +70,14 @@ export const SHOWS_IF_MADE = "No answer came back, so Muxxy may have made the ch
 const readAgain = new WeakSet<object>();
 
 function failure(err: unknown): Failure {
-  if (err instanceof NotSent) return { said: err.said, more: "", next: err.next, answered: true };
-  if (err instanceof PartlyDone) return { ...failure(err.stopped), next: err.next, answered: false };
-  if (refused(err)) return { said: errorText(err), more: errorMore(err), next: NOTHING_CHANGED, answered: true };
+  if (err instanceof NotSent) return { said: err.said, more: "", next: err.next, answered: true, partly: false };
+  if (err instanceof PartlyDone) {
+    const stopped = failure(err.stopped);
+    return { ...stopped, next: stopped.answered ? err.next : `${err.next} ${stopped.next}`, answered: false, partly: true };
+  }
+  if (refused(err)) return { said: errorText(err), more: errorMore(err), next: NOTHING_CHANGED, answered: true, partly: false };
   const shown = !!err && typeof err === "object" && readAgain.has(err);
-  return { said: errorText(err), more: errorMore(err), next: shown ? CHECK_FIRST : SHOWS_IF_MADE, answered: false };
+  return { said: errorText(err), more: errorMore(err), next: shown ? CHECK_FIRST : SHOWS_IF_MADE, answered: false, partly: false };
 }
 
 // Runs a send and shows its answer. With no answer, the store reads again all the send would change, so a part

@@ -6,7 +6,8 @@ import { Details } from "./Said";
 // A button that asks first. For an action that cannot be taken back, or that stops or ships work: the dialog
 // says what will happen, in full, and the action runs only on its own button (action.ts). While it runs the
 // button shows it; if it fails the dialog stays open and says so: that nothing changed when the service refused
-// it, and that it may have gone through when no answer came back.
+// it, that it may have gone through when no answer came back, and how much went through when only part of it did
+// (PartlyDone, action.ts).
 export function ConfirmButton(props: ButtonProps & {
   // The button's words, and the dialog's own button when `confirm` is not given.
   label: string;
@@ -34,7 +35,7 @@ export function ConfirmButton(props: ButtonProps & {
         <Stack gap="md">
           <Text size="sm" component="div">{says}</Text>
           {failed && (
-            <Alert color="red" title={failed.answered ? "That did not happen" : "No answer came back"} data-testid="confirm-failed">
+            <Alert color="red" title={failed.partly ? "Only part of it happened" : failed.answered ? "That did not happen" : "No answer came back"} data-testid="confirm-failed">
               <Text size="sm">{failed.said}</Text>
               {failed.more && <Details>{failed.more}</Details>}
               <Text size="sm" mt={4}>

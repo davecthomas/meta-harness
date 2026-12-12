@@ -254,6 +254,17 @@ test("a goal raise that did not tell this task, and a task that could not be ask
   expect(screen.queryByRole("status")).toBeNull();
 });
 
+// The goal's raise went through, so the failure never says that nothing changed, even when the task's own send was
+// refused (PartlyDone, action.ts).
+test("a goal raise whose task refused to check again says the raise went through, and never that nothing changed", async () => {
+  served(FOR_GOAL, [{}], (url) => (url === "/v1/tasks/t-1/budget" ? json({ detail: "The task is no longer held." }, 409) : goalNotTelling(url)));
+  await screen.findByLabelText(/New goal budget/);
+  fireEvent.click(screen.getByRole("button", { name: "Raise the goal's budget and carry on" }));
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toBe("The task is no longer held. You raised the goal's budget to $20.00, but Muxxy could not tell the task to check it again. Press Check the budget again.");
+  expect(failed.textContent).not.toContain("Nothing changed.");
+});
+
 test("a goal raise that told this task sends nothing more for it", async () => {
   const asked = served(FOR_GOAL, [{}], goalServed);
   await screen.findByLabelText(/New goal budget/);
