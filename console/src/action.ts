@@ -27,9 +27,14 @@ export interface Action {
   // named have landed.
   busy: boolean;
   failed: Failure | null;
+  // The control that made the press being carried out, or the last one, when several controls share this action:
+  // only that control shows it is busy and why it failed, and the others wait (ActionButton). Null for a press
+  // that named no control.
+  by: string | null;
   // Carries out a press: `handler` runs each of its sends through `run`, so the whole handler is one busy state.
-  // A second press while one is carried out does nothing. Resolves true when every send was answered.
-  act: (handler: (run: Run) => Promise<unknown> | unknown) => Promise<boolean>;
+  // A second press while one is carried out does nothing. Resolves true when every send was answered. `by` names
+  // the control pressed.
+  act: (handler: (run: Run) => Promise<unknown> | unknown, by?: string) => Promise<boolean>;
   clear: () => void;
 }
 
@@ -38,6 +43,15 @@ export interface Action {
 export class NotSent extends Error {
   constructor(public said: string, public next: string) {
     super(said);
+  }
+}
+
+// Thrown by a handler that stopped part way through its sends: `stopped` is the error of the send that stopped
+// it, and `next` says how many went through and what to press for the rest. Some of the sends changed things,
+// so the failure never says that nothing changed.
+export class PartlyDone extends Error {
+  constructor(public stopped: unknown, public next: string) {
+    super(errorText(stopped));
   }
 }
 
@@ -50,6 +64,7 @@ const readAgain = new WeakSet<object>();
 
 function failure(err: unknown): Failure {
   if (err instanceof NotSent) return { said: err.said, more: "", next: err.next, answered: true };
+  if (err instanceof PartlyDone) return { ...failure(err.stopped), next: err.next, answered: false };
   if (refused(err)) return { said: errorText(err), more: errorMore(err), next: NOTHING_CHANGED, answered: true };
   const shown = !!err && typeof err === "object" && readAgain.has(err);
   return { said: errorText(err), more: errorMore(err), next: shown ? CHECK_FIRST : afterFailedChange(err), answered: false };
@@ -79,15 +94,17 @@ const run: Run = carry;
 export function useAction(): Action {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<Failure | null>(null);
+  const [by, setBy] = useState<string | null>(null);
   const going = useRef(false);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
     return () => void (mounted.current = false);
   }, []);
-  const act = useCallback(async (handler: (run: Run) => Promise<unknown> | unknown) => {
+  const act = useCallback(async (handler: (run: Run) => Promise<unknown> | unknown, control?: string) => {
     if (going.current) return false;
     going.current = true;
+    setBy(control ?? null);
     setBusy(true);
     setFailed(null);
     try {
@@ -102,5 +119,5 @@ export function useAction(): Action {
     }
   }, []);
   const clear = useCallback(() => setFailed(null), []);
-  return { busy, failed, act, clear };
+  return { busy, failed, by, act, clear };
 }
