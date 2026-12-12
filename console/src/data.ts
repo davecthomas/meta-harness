@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ApiError, run, type About, type Change, type Read, type Row, type RowKind, type SendAbout } from "./client";
+import { ApiError, run, type About, type Change as Told, type Read, type Row, type RowKind, type SendAbout } from "./client";
 import { errorMore, errorText } from "./errorText";
 
 // How a page loads what it shows (AGENTS.md).
@@ -29,7 +29,11 @@ export interface Data<T> {
   refreshing: boolean;
 }
 
-export type { Change };
+// Something changed, and when it was made, in ms, when the stream says so (changes.ts): a part that follows the
+// rows a change names asks whether a row it reads changed then (useNamed).
+export interface Change extends Told {
+  at?: number;
+}
 
 interface Kept {
   read: Read<unknown>;
@@ -282,6 +286,10 @@ function touches(about: About<any>, changes: readonly Change[], first = false): 
 let noted: Change[] | "all" = [];
 const MOST_NOTED = 500;
 const hidden = () => typeof document !== "undefined" && document.hidden;
+// The tasks and goals the changes a tab out of view heard name, the newest MOST_NOTED of each: kept when it stops
+// keeping each change, so the parts that follow them are told once it is looked at again (useNamed).
+const nobody = (): Named => ({ task: new Map(), goal: new Map() });
+let namedAway = nobody();
 
 // Says what changed. Every read on screen that a change touches is read again, for every part showing it, and
 // the promise ends when those reads have landed. A read on no screen is dropped, and read when a part next
@@ -291,7 +299,9 @@ const hidden = () => typeof document !== "undefined" && document.hidden;
 export function changed(what: Change | readonly Change[], except: string | null = null): Promise<void> {
   const changes: readonly Change[] = Array.isArray(what) ? what : [what as Change];
   const away = hidden();
+  const rowsNamed = named(changes);
   if (away && noted !== "all") noted = noted.length + changes.length > MOST_NOTED ? "all" : [...noted, ...changes];
+  if (away) keepNamed(rowsNamed);
   const reads: Promise<void>[] = [];
   const single = new Map<string, Read<any>>();
   for (const [path, found] of [...kept]) {
@@ -305,36 +315,65 @@ export function changed(what: Change | readonly Change[], except: string | null 
   }
   for (const described of single.values()) reads.push(readNow(described));
   // Told after the store's own reads have begun, so a part that reads a row a change names shares that read.
-  if (!away) {
-    const rowsNamed = named(changes);
-    if (rowsNamed.task.length || rowsNamed.goal.length) for (const hear of hearing) hear(rowsNamed);
-  }
+  if (!away) tell(rowsNamed);
   return Promise.all(reads).then(() => undefined);
 }
 
-// The tasks and goals a batch of changes names, each by its id.
-export type Named = Record<RowKind, string[]>;
+// When the changes that name a row were made, in ms, the first and the last of them: each event's time from the
+// stream, or when the console heard a change that has none, such as a send's.
+export interface Heard {
+  first: number;
+  last: number;
+}
+
+// The tasks and goals a batch of changes names, each by its id, with when the changes that name it were made.
+export type Named = Record<RowKind, Map<string, Heard>>;
+
+// Adds `heard` to when the changes that name `id` were made.
+function widen(found: Map<string, Heard>, id: string, heard: Heard): void {
+  const had = found.get(id);
+  found.delete(id);
+  found.set(id, had ? { first: Math.min(had.first, heard.first), last: Math.max(had.last, heard.last) } : heard);
+}
 
 // The parts that follow the rows each batch of changes names (useNamed).
 const hearing = new Set<(named: Named) => void>();
 
+function tell(rowsNamed: Named): void {
+  if (rowsNamed.task.size || rowsNamed.goal.size) for (const hear of hearing) hear(rowsNamed);
+}
+
 // The task and goal rows a batch of changes touches: each one a change names, when the change is of a kind the
 // row's own read is on (`rowsAre`), by the same rule as every other read (`touches`).
 function named(changes: readonly Change[]): Named {
-  const found: Named = { task: [], goal: [] };
+  const found = nobody();
+  const now = Date.now();
   for (const kind of ["task", "goal"] as const) {
     const one = alone[kind];
     if (!one) continue;
-    const ids = new Set(changes.flatMap((change) => (change[kind] && touches(one(change[kind]!).about, [change]) ? [change[kind]!] : [])));
-    found[kind] = [...ids];
+    for (const change of changes) {
+      const id = change[kind];
+      if (id && touches(one(id).about, [change])) widen(found[kind], id, { first: change.at ?? now, last: change.at ?? now });
+    }
   }
   return found;
+}
+
+// Keeps what a tab out of view heard named, the newest last, for when it is looked at again.
+function keepNamed(rowsNamed: Named): void {
+  for (const kind of ["task", "goal"] as const) {
+    const away = namedAway[kind];
+    for (const [id, heard] of rowsNamed[kind]) {
+      widen(away, id, heard);
+      if (away.size > MOST_NOTED) away.delete(away.keys().next().value!);
+    }
+  }
 }
 
 // Tells `hear` the tasks and goals each batch of changes names, while the part is shown: for a part that follows
 // each row a change names however long the list it would be in, such as the live region (components/Announcer.tsx).
 // It is told what the stream and each send tell the store, no second stream. A tab out of view tells it when it is
-// looked at again, when the store reads what it heard.
+// looked at again, when the store reads what it heard: the rows it heard named, even past the changes it keeps.
 export function useNamed(hear: (named: Named) => void): void {
   const latest = useRef(hear);
   latest.current = hear;
@@ -639,8 +678,13 @@ if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) return;
     const heard = noted;
+    const rowsNamed = namedAway;
     noted = [];
-    if (heard === "all") return readShown();
+    namedAway = nobody();
+    if (heard === "all") {
+      readShown();
+      return tell(rowsNamed);
+    }
     if (heard.length) void changed(heard);
     for (const found of kept.values()) if (found.watching.size && (found.every > 0 || found.shown.error)) void read(found, true);
   });
@@ -665,6 +709,7 @@ export function forget(): void {
   rows.clear();
   deleted.clear();
   noted = [];
+  namedAway = nobody();
   if (behind !== undefined) clearInterval(behind);
   behind = undefined;
   clearTimeout(lateAfter);

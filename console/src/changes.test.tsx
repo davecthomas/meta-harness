@@ -1,6 +1,6 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { changeOf, changesUrl, reopenAfter, SETTLE_MS, useChanges } from "./changes";
+import { changeOf, changesUrl, reopenAfter, RESUME_WITHIN_MS, SETTLE_MS, useChanges } from "./changes";
 import { read, retries, type Read } from "./client";
 import { DOWN_MS, forget, LATE_AFTER_MS, useData, useLate } from "./data";
 
@@ -81,6 +81,49 @@ test("a line says the kinds it changes and the task and goal it names", () => {
   // A kind this console does not know is left out, and a line with no kinds says nothing.
   expect(changeOf({ changes: ["config", "weather"] })?.kinds).toEqual(["config"]);
   expect(changeOf({ event_type: "model_call", payload: {} })).toBeNull();
+  // When the event was made, from its time, so the live region can tell a row that changed then from an old one.
+  expect(changeOf({ time_utc: "2026-12-12T10:00:00.000+00:00", task_id: "t-1", changes: ["task"] })?.at).toBe(Date.parse("2026-12-12T10:00:00Z"));
+});
+
+test("a stream opened again asks from the last event it heard, so it is told what changed meanwhile", async () => {
+  render(<Frame />);
+  const first = await opened();
+  act(() => {
+    first.send({ position: 41, task_id: "t-1", changes: ["task"] });
+    first.send({ position: 42, task_id: "t-2", changes: ["task"] });
+  });
+  act(() => first.onerror?.());
+  await opened();
+  expect(FakeStream.opened).toHaveLength(2);
+  expect(FakeStream.opened[1].url).toContain("from_position=42");
+  expect(FakeStream.opened[1].url).toBe(changesUrl("https://edge.test", "t1", 42));
+});
+
+test("a stream down longer than it may catch up opens from the newest event, and heard nothing before it", async () => {
+  render(<Frame />);
+  const first = await opened();
+  act(() => first.send({ position: 42, task_id: "t-1", changes: ["task"] }));
+  // No ticket can be had until the bound has passed.
+  let down = true;
+  vi.stubGlobal("fetch", (url: string) => {
+    const path = String(url);
+    const answer = !path.includes("stream-ticket") ? path : down ? { detail: "down" } : { base: "https://edge.test", ticket: "t2" };
+    return Promise.resolve(new Response(JSON.stringify(answer), { status: path.includes("stream-ticket") && down ? 400 : 200 }));
+  });
+  act(() => first.onerror?.());
+  await act(() => vi.advanceTimersByTimeAsync(RESUME_WITHIN_MS + 1000));
+  expect(FakeStream.opened).toHaveLength(1);
+  down = false;
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  expect(FakeStream.opened).toHaveLength(2);
+  expect(FakeStream.opened[1].url).toContain("from_position=-1");
+
+  // Opened from the newest and dropped at once: the next opening does not go back to the old position.
+  const second = FakeStream.opened[1];
+  act(() => second.onopen?.());
+  act(() => second.onerror?.());
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  expect(FakeStream.opened[2].url).toContain("from_position=-1");
 });
 
 test("events that arrive together are told together: each read they touch is read once", async () => {
