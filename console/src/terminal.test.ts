@@ -48,6 +48,16 @@ suite("terminal lines", () => {
     expect(describe(event("tool_result", { output: "boom", is_error: true }))?.kind).toBe("error");
   });
 
+  it("names a check that fails on the default branch too apart from the change's own failures", () => {
+    const passed = describe(event("pull_request_checks", { head_sha: "d778a1925124", state: "passed", failed: [], inherited: ["lint"] }));
+    expect(passed).toMatchObject({ kind: "status", text: "20:00:01 checks passed at d778a19: lint fails on the default branch too" });
+    expect(describe(event("pull_request_checks", { head_sha: "d778a1925124", state: "failed", failed: ["tests"], inherited: ["lint"] }))?.text)
+      .toBe("20:00:01 checks failed at d778a19: tests. lint fails on the default branch too");
+    expect(describe(event("pull_request_checks", { head_sha: "d778a1925124", state: "passed", failed: [] }))?.text).toBe("20:00:01 checks passed at d778a19");
+    expect(describe(event("merge_checks", { state: "passed", failed: [], inherited: ["lint", "e2e"] }))?.text)
+      .toBe("20:00:01 merge commit's checks passed: lint and e2e fail on the default branch too");
+  });
+
   it("leaves out events a terminal does not show", () => {
     expect(describe(event("debug_ping", { n: 1 }))).toBeNull();
     expect(describe(event("turn_finished", { text: "" }))).toBeNull();

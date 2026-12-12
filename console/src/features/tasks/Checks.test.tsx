@@ -35,6 +35,22 @@ test("the checks read in one line: how many passed, the slowest still going, and
   expect(checksLine({ ...CHECKS, usual_seconds: 462 }, NOW)).toContain("usually about 4m in all");
 });
 
+test("a check that fails on the default branch too is named apart from the change's own, with no alarm", () => {
+  const ended = CHECKS.checks.map((c) => ({ ...c, status: "completed", seconds: 100 }));
+  const onBase = { ...CHECKS, state: "passed" as const, passed: 3, failed: [], inherited: ["e2e"], checks: ended.map((c) => (c.name === "e2e" ? { ...c, conclusion: "failure" } : c)) };
+  expect(checksLine(onBase, NOW)).toBe("3 of 4 passed. e2e fails on the default branch too");
+  const both = { ...onBase, state: "failed" as const, passed: 2, failed: ["tests"], inherited: ["e2e", "sandbox"] };
+  expect(checksLine(both, NOW)).toBe("2 of 4 passed, failed: tests. e2e and sandbox fail on the default branch too");
+  // While others run, the default branch's failures come after what still runs.
+  const running = { ...CHECKS, inherited: ["lint"] };
+  expect(checksLine(running, NOW)).toBe("2 of 4 passed, sandbox running 2m 10s and 1 more, usually about 4m in all. lint fails on the default branch too");
+
+  render(<MantineProvider theme={theme}><Checks checks={onBase} error={null} /></MantineProvider>);
+  expect(screen.getByTestId("check-e2e").textContent).toContain("Fails on the default branch too");
+  expect(screen.getByTestId("check-e2e").textContent).not.toContain("Failed");
+  expect(screen.getByText(/fails on the default branch too doesn't hold up the review\. Fixing it is separate work\./)).toBeTruthy();
+});
+
 test("the Checks tab lists each check with its state, its time counted by the second, its usual time and its log", () => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);

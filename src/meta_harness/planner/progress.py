@@ -53,8 +53,8 @@ def pull_request_view(task: dict | None, events: list[dict]) -> dict[str, Any]:
     """A task's pull request URL, its state (open, merged or closed), its newest recorded checks and where
     its description's summary came from.
 
-    checks is the newest head commit's recorded checks, passed or failed with the failed names, or
-    pending while an open pull request has none recorded yet. summary_source is the opening summary's:
+    checks is the newest head commit's recorded checks, passed or failed with the failed names and the names of
+    those that fail on the base too, or pending while an open pull request has none recorded yet. summary_source is the opening summary's:
     `run` for the run's own words, `recorded` or `files` for a fallback the meta-harness wrote, null when
     none was recorded (a pull request from before it was). fix_summaries_written counts the fix rounds whose
     summary the meta-harness wrote. events are the task's, in position order.
@@ -76,6 +76,8 @@ def pull_request_view(task: dict | None, events: list[dict]) -> dict[str, Any]:
                 "head_sha": payload.get("head_sha"),
                 "state": payload.get("state"),
                 "failed": list(payload.get("failed") or []),
+                # The failed checks the base fails too, recorded beside the change's (run_service/base_failures.py).
+                "inherited": list(payload.get("inherited") or []),
             }
         elif kind == "pull_request_summary":
             if not payload.get("fix_round"):
@@ -90,7 +92,7 @@ def pull_request_view(task: dict | None, events: list[dict]) -> dict[str, Any]:
     if pr_url and state is None:
         state = "open"
     if state == "open" and checks is None:
-        checks = {"head_sha": (task or {}).get("head_sha"), "state": "pending", "failed": []}
+        checks = {"head_sha": (task or {}).get("head_sha"), "state": "pending", "failed": [], "inherited": []}
     return {
         "pr_url": pr_url,
         "pr_state": state,
