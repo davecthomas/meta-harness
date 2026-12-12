@@ -180,6 +180,29 @@ def test_the_overviews_summary_is_written_from_the_goals_narratives_and_kept_unt
     assert first["id"] != second["id"]
 
 
+def test_a_narratives_facts_read_across_the_plans_save_say_the_plan_is_written(monkeypatch):
+    """A narrative and a goal's next steps are written from the goal, read before its plan. The plan's save clears
+    the goal's planning task in the same commit, and it can land between the two reads: the facts then said the
+    planner was still writing a plan that was saved and waiting for approval."""
+    from contextlib import nullcontext
+
+    from meta_harness.planner import plans, store
+    from meta_harness.supervisor import ledger
+
+    saved = {"version": 1, "task_id": "t-2", "invalid": [], "gaps": [], "drafts": [], "summary": ""}
+    monkeypatch.setattr(db, "session", lambda *_, **__: nullcontext(None))
+    monkeypatch.setattr(store, "links", lambda conn, goal_id: [])
+    monkeypatch.setattr(plans, "latest", lambda conn, goal_id: saved)
+    monkeypatch.setattr(ledger, "read", lambda *_: [])
+    read_before = {"id": "g-1", "status": "planning", "planned": True, "plan_task_id": "t-2"}
+    tasks = FakeTasks()
+
+    found = narratives._goal_facts(read_before, tasks, Events())
+    assert (found["plan"]["replanning"], found["plan"]["planning_task"]) == (False, None)
+    writing = narratives._goal_facts({**read_before, "plan_task_id": "t-3"}, tasks, Events())
+    assert writing["plan"]["replanning"] is True, "a run that started after the save still writes the next version"
+
+
 def test_the_planning_configurations_narratives_are_checked():
     assert narratives.check({"narratives": {"personas": PERSONAS}}) == []
     bad = narratives.check({"narratives": {"model": "nocolon", "max_usd": "0", "personas": {"x": {"label": "X"}}}})

@@ -498,11 +498,13 @@ def _save(goal_id: str, state: str, written: Written, plan_version: int | None =
 
 def plan_standing(goal: dict) -> dict | None:
     """Where a planning goal's plan stands now, for the page to hold an update against: its latest version, and
-    whether a planning task is writing a new one. None for a goal that is not being planned."""
+    whether a planning task is writing a new one. None for a goal that is not being planned. The goal was read
+    before the plan, so the plan read decides whether that task is still writing (planning.as_read)."""
     if not plan_pass.planning(goal):
         return None
     with db.session(autocommit=True) as conn:
         plan = plans.latest(conn, goal["id"])
+    goal, _ = planning.as_read(goal, plan, None)
     return {"version": (plan or {}).get("version"), "replanning": bool(plan and goal.get("plan_task_id"))}
 
 
@@ -546,8 +548,11 @@ async def _checked(written: Written) -> dict | None:
 
 
 async def _now(goal: dict, tasks: Any, events: Any) -> tuple:
-    """The goal as its records stand now: (links, plan, suggestion, its tasks, the update before, the facts an
-    update is written from, and the digest of those facts)."""
+    """The goal as its records stand now: (the goal as read beside its plan, links, plan, suggestion, its tasks,
+    the update before, the facts an update is written from, and the digest of those facts).
+
+    The goal was read before its plan, and the plan's save clears its planning task in the same commit: the
+    plan read decides whether that task is still writing it (planning.as_read)."""
 
     def read() -> tuple[list[dict], dict | None]:
         with db.session(autocommit=True) as conn:
@@ -556,6 +561,7 @@ async def _now(goal: dict, tasks: Any, events: Any) -> tuple:
     from meta_harness.planner import suggestions
 
     links, plan = await asyncio.to_thread(read)
+    goal, _ = planning.as_read(goal, plan, None)
     planning_now = plan_pass.planning(goal)
     suggestion = await asyncio.to_thread(suggestions.current, goal["id"]) if planning_now else None
     applied = await asyncio.to_thread(suggestions.applied, goal["id"]) if planning_now else None
@@ -592,7 +598,7 @@ async def _now(goal: dict, tasks: Any, events: Any) -> tuple:
         # The default branches whose repair did not work (base_fix.py).
         found["default_branch_still_fails"] = [{"repo": row["repo"], "why": row["why"]} for row in broken]
     state = digest(found)
-    return links, plan, suggestion, tasks_of_goal, before, found, state
+    return goal, links, plan, suggestion, tasks_of_goal, before, found, state
 
 
 async def stale(goal: dict, tasks: Any, events: Any) -> bool:
@@ -615,7 +621,7 @@ async def write(goal: dict, tasks: Any, events: Any, writer: Writer | None = Non
     if not config["enabled"]:
         return None
 
-    links, plan, suggestion, tasks_of_goal, before, found, state = await _now(goal, tasks, events)
+    goal, links, plan, suggestion, tasks_of_goal, before, found, state = await _now(goal, tasks, events)
     if before and not asked:
         if before["digest"] == state:
             return None
