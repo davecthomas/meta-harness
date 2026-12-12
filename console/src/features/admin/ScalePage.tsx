@@ -77,7 +77,7 @@ export function ScalePage() {
               </Text>
             </Group>
             <Slider
-              aria-labelledby="run-slots"
+              thumbProps={{ "aria-labelledby": "run-slots" }}
               min={0}
               max={Math.max(counts.length - 1, 1)}
               step={1}
@@ -137,9 +137,8 @@ export function ScalePage() {
                   aria-pressed={i === at}
                   onClick={() => setPicked(i)}
                   data-size={s.machine_type}
+                  className="mh-scale-size"
                   style={{
-                    display: "grid",
-                    gridTemplateColumns: "minmax(9rem, 12rem) minmax(0, 1fr) minmax(9rem, 11rem)",
                     gap: "var(--mantine-spacing-md)",
                     alignItems: "center",
                     padding: "8px 10px",

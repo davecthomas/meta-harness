@@ -53,7 +53,7 @@ function goalCells(g: Goal) {
       <Text size="xs" c="dimmed">no budget</Text>
     ),
     source: <Text size="sm">{issueSourceLabel(g.modality)}</Text>,
-    label: g.label ? <Badge variant="outline" tt="none" radius="sm" miw="max-content">{g.label}</Badge> : <Text size="xs" c="dimmed">Picked issues</Text>,
+    label: g.label ? <Badge variant="outline" tt="none" radius="sm">{g.label}</Badge> : <Text size="xs" c="dimmed">Picked issues</Text>,
     repos: <>{g.repos.map((r) => <Text ff="monospace" size="xs" key={r}>{r}</Text>)}</>,
     created: <Text size="sm" c="dimmed">{when(g.created_at)}</Text>,
   };

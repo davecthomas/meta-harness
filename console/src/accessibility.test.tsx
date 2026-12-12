@@ -11,9 +11,12 @@ import { ROUTES, VIEWS, at, draw } from "./testWorld";
 // jsdom has no layout, so axe reports `color-contrast` and `target-size` (2.5.8) as incomplete here, not as
 // passes or violations. The browser test in the focus task runs axe for those two rules.
 
+// jsdom gives a frame no window axe can reach, so axe leaves frames out. The one frame the console draws is the
+// public page's preview, which shows the sysadmin's own text.
 const axe = configureAxe({
   runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] },
   rules: { "target-size": { enabled: true } },
+  iframes: false,
 });
 
 // axe probes a canvas for icon fonts; jsdom has none and logs an error for each probe.

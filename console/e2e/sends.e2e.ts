@@ -1,34 +1,18 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
-import { answer } from "./world";
+import { expect, test } from "@playwright/test";
+import { answer, serve } from "./world";
 
 // A press is answered in the same frame, and its answer is shown with no read (docs/technical-design.md,
 // "Console rules", Updates). The service's answer to the press is held back until the test lets it go.
 
-async function serve(page: Page, held: (route: Route) => void, asked: string[]): Promise<void> {
-  await page.addInitScript(() => {
-    class Quiet { close() {} addEventListener() {} removeEventListener() {} }
-    (window as unknown as { EventSource: unknown }).EventSource = Quiet;
-  });
-  await page.route(/\/(v1|auth)\//, async (route) => {
-    const request = route.request();
-    const url = new URL(request.url());
-    asked.push(`${request.method()} ${url.pathname}`);
-    if (request.method() === "POST" && url.pathname === "/v1/tasks/t-1/retry") return held(route);
-    const body = request.method() === "GET" ? answer("working", url) : url.pathname === "/auth/stream-ticket" ? { base: "", ticket: null } : undefined;
-    await route.fulfill({ status: body === undefined ? 404 : 200, contentType: "application/json", body: JSON.stringify(body ?? { detail: "not stubbed" }) });
-  });
-}
-
 test("Retry on a need is busy in the same frame, and its answer is shown with no read of the task", async ({ page }) => {
-  const asked: string[] = [];
   let release: (() => Promise<void>) | undefined;
-  await serve(
-    page,
-    (route) => {
+  const { asked } = await serve(page, {
+    take: (route, url) => {
+      if (route.request().method() !== "POST" || url.pathname !== "/v1/tasks/t-1/retry") return false;
       release = () => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ...answer("working", new URL("http://x/v1/tasks/t-1")) as object, status: "queued", shown: "queued" }) });
+      return true;
     },
-    asked,
-  );
+  });
   await page.goto("/");
   await page.locator("main").first().waitFor();
   await page.waitForLoadState("networkidle");

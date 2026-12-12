@@ -214,7 +214,7 @@ function RunningChart({ days, lines, marks }: { days: string[]; lines: Line[]; m
                 <tspan fontWeight={600}>{usd(line.points[n - 1] ?? 0)}</tspan> {line.name}
               </text>
             ))}
-          {/* Each day's whole column is its hit target, wider than the lines. */}
+          {/* Each day's whole column is its hit target, wider than the lines. It reads its values as an image's name. */}
           {days.map((day, i) => (
             <rect
               key={day}
@@ -223,6 +223,7 @@ function RunningChart({ days, lines, marks }: { days: string[]; lines: Line[]; m
               width={Math.min(step, plotW)}
               height={plotH}
               fill="transparent"
+              role="img"
               tabIndex={0}
               aria-label={`${bucketLabel(day, "day")}: ${lines.map((line) => `${line.name} ${usd(line.points[i])}`).join(", ")}`}
               onPointerEnter={() => setHover(i)}
