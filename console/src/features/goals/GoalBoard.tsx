@@ -129,6 +129,8 @@ function IssueCard(props: {
       // click anywhere but a control opens the task, and so do Cmd-click and middle-click, in a new tab.
       className={opens ? "mh-card-link" : undefined}
       data-testid="issue-card"
+      // The key of the need the card shows, so a link to that need opens at this card (tabs/needMarks.tsx).
+      data-need-key={props.system ? undefined : props.need?.key}
       // The border the timeline and the graph use. A card that opens its task has the strong one while the pointer
       // is on its title link's area, where a click opens the task, and not on a control above it.
       style={{
@@ -513,7 +515,7 @@ export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[
 }
 
 // Each issue that needs attention, with what it asks and the need's own button: the graph draws no buttons in
-// its boxes.
+// its boxes. Each line carries its need's key, as a Board card does, so a link to the need opens at it.
 function NeedButtons({ issues, need, onDone }: { issues: IssueProgress[]; need: NeedOf; onDone?: () => void }) {
   if (!issues.length) return null;
   return (
@@ -523,7 +525,7 @@ function NeedButtons({ issues, need, onDone }: { issues: IssueProgress[]; need: 
         const asked = need(i);
         if (!asked) return null;
         return (
-          <Group key={i.ref} gap="sm" wrap="nowrap">
+          <Group key={i.ref} gap="sm" wrap="nowrap" data-need-key={asked.key}>
             <Text size="sm" style={{ flex: 1 }}>{i.title || <IssueLink issueRef={i.ref} />}: {asked.asks || asked.what}</Text>
             <NeedButton need={asked} planning={false} goalId={asked.goal_id} label={asked.label} onDone={onDone ?? (() => undefined)} onIssue />
           </Group>

@@ -26,7 +26,7 @@ import { goalBadge } from "../../components/Outside";
 import { SideScroll } from "../../components/SideScroll";
 import { ActionButton } from "../../components/ActionButton";
 import { ActionMenu } from "../../components/ActionMenu";
-import { EVENT_BY_DO, NEED_PARAM } from "./needActions";
+import { EVENT_BY_DO, NEED_KEY_PARAM, NEED_PARAM } from "./needActions";
 import { OPEN_SETTINGS, SHOW_ISSUES } from "./PlannerUpdates";
 import { BudgetAlert, ResumeBudget } from "./budget";
 import { DescriptionField, TitleField } from "./GoalFields";
@@ -52,8 +52,9 @@ const MOVE_BUTTONS: Partial<Record<GoalMove, { label: string; doing: string; act
 // The tab each ?do= link opens: the one that holds what it asks for.
 const TAB_BY_DO: Record<string, string> = { approve: "plan", replan: "plan", budget: "settings", issues: "work" };
 
-// What a link can ask for on arrival. Each one's tab is shown while it is in the address, over ?tab=.
-const ARRIVAL_PARAMS = ["do", NEED_PARAM];
+// What a link can ask for on arrival. Each one's tab is shown while it is in the address, over ?tab=. A need's key
+// goes with its need: it names the card the need's tab opens at.
+const ARRIVAL_PARAMS = ["do", NEED_PARAM, NEED_KEY_PARAM];
 
 // One of the header's action buttons. send: what its menu item sends on a phone, and doing: what the menu's button
 // says until the page shows the result. own: it has a dialog of its own, so the menu item presses the button itself.
@@ -126,7 +127,7 @@ export function GoalPage() {
   const shown = useRef<string | null>(null);
   // Where the page was scrolled in each tab, put back when the tab is shown again.
   const scrolls = useRef<Record<string, number>>({});
-  // Every tab change starts here. It also drops what a link asked for on arrival (?do=, ?need=), whose tab would
+  // Every tab change starts here. It also drops what a link asked for on arrival (?do=, ?need=, ?key=), whose tab would
   // otherwise beat the one picked: a tab the person picks shows at once, and what the link asked is not done.
   const goTab = useCallback((id: string, replace = false) => {
     if (shown.current === id) return;

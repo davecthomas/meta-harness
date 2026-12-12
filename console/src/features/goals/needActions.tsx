@@ -264,7 +264,9 @@ export function raisesGoalBudget(action: string | null | undefined): boolean {
 // scope, issues: for grant_github, the GitHub permission asked for and the refs of the issues held until it is given.
 // signature: for file_health_issue and start_health_goal, the problem its button files or starts a goal for.
 // awaited_id: for awaited_stopped, the goal that stopped, which its button opens.
-export type Need = { what: string; ref: string; action?: NeedAction | ""; task_id?: string; pr_url?: string; changes?: string[]; fixes?: { gap: string; change: string }[]; search?: string; rerun?: boolean; link?: string; scope?: string; issues?: string[]; signature?: string; label?: string; awaited_id?: string };
+// key: the need's name in GET /v1/needs (planner/needs.py key_of). A link to the need and its Board card name it
+// by this key, so two needs with one action each open at their own card. None for a need read another way.
+export type Need = { key?: string; what: string; ref: string; action?: NeedAction | ""; task_id?: string; pr_url?: string; changes?: string[]; fixes?: { gap: string; change: string }[]; search?: string; rerun?: boolean; link?: string; scope?: string; issues?: string[]; signature?: string; label?: string; awaited_id?: string };
 
 // Events the goal page listens for, so a need is resolved where it is shown: the plan's approval, and the
 // goal's settings (its budget).
@@ -277,12 +279,15 @@ export const SHOW_ISSUES = "mh:show-issues";
 export const DO_BY_EVENT: Record<string, string> = { [APPROVE_PLAN]: "approve", [REPLAN]: "replan", [OPEN_SETTINGS]: "budget", [SHOW_ISSUES]: "issues" };
 export const EVENT_BY_DO: Record<string, string> = Object.fromEntries(Object.entries(DO_BY_EVENT).map(([event, name]) => [name, event]));
 // Opens the tab a need belongs to on the goal's page, at the need (tabs/needMarks.tsx). Its detail names the
-// goal and the need's action.
+// goal, the need's action and the need's key when it has one.
 export const OPEN_NEED = "mh:open-need";
-// A link to a goal's page that opens it at a need, `?need=<action>`: the tab the action belongs to.
+// A link to a goal's page that opens it at a need, `?need=<action>&key=<key>`: the tab the action belongs to, at
+// the card of the need with that key when the tab draws one. Without a key, at the top of the tab's section.
 export const NEED_PARAM = "need";
-export function needLink(goalId: string, action: string): string {
-  return `/goals/${goalId}?${NEED_PARAM}=${encodeURIComponent(action)}`;
+export const NEED_KEY_PARAM = "key";
+export function needLink(goalId: string, action: string, key?: string | null): string {
+  const named = key ? `&${NEED_KEY_PARAM}=${encodeURIComponent(key)}` : "";
+  return `/goals/${goalId}?${NEED_PARAM}=${encodeURIComponent(action)}${named}`;
 }
 
 // The button for a need shown away from its goal's page: the Overview's Needs you list and the Inbox. Every need
@@ -314,7 +319,7 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
   };
   // Opens the need's own tab at the need: in place on its goal's page, by a link from anywhere else.
   const openNeed = (action: NeedAction) => () => {
-    void (away ? navigate(needLink(goalId, action)) : window.dispatchEvent(new CustomEvent(OPEN_NEED, { detail: { goalId, action } })));
+    void (away ? navigate(needLink(goalId, action, need.key)) : window.dispatchEvent(new CustomEvent(OPEN_NEED, { detail: { goalId, action, key: need.key } })));
   };
   const task = need.task_id ?? "";
   const action = need.action || (planning && !need.ref ? "approve_plan" : "");

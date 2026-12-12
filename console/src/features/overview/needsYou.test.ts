@@ -24,9 +24,9 @@ test("a row is what the planner's list says: what it asks, what it is about, why
   ]);
 
   expect(rows.map((r) => [r.key, r.action, r.title, r.to])).toEqual([
-    ["approve_plan:g-1", "Approve the plan", "Add exports", "/goals/g-1?need=approve_plan"],
+    ["approve_plan:g-1", "Approve the plan", "Add exports", "/goals/g-1?need=approve_plan&key=approve_plan%3Ag-1"],
     ["task-t-1", "Merge", "CSV export", "/tasks/t-1"],
-    ["goal-g-2", "Raise the budget", "Add imports", "/goals/g-2?need=raise_budget"],
+    ["goal-g-2", "Raise the budget", "Add imports", "/goals/g-2?need=raise_budget&key=raise_budget%3Ag-2"],
   ]);
   expect(rows[0].detail).toBe("The plan is ready, with 3 new tasks. None of its tasks start until you approve it.");
   expect([rows[1].href, rows[1].hrefLabel, rows[1].since]).toEqual(["https://github.com/o/r/pull/9", "Open the pull request", "2026-11-23T10:00:00Z"]);
@@ -35,7 +35,7 @@ test("a row is what the planner's list says: what it asks, what it is about, why
 
 test("a watching goal's month budget need keys and links as a goal's budget need does", () => {
   const [row] = needsYouItems([need({ key: "raise_or_stop_watching:g-3", action: "raise_or_stop_watching", asks: "Raise the budget or stop watching", goal_id: "g-3", goal: "Issues labeled mh:fix" })]);
-  expect([row.key, row.action, row.title, row.to]).toEqual(["goal-g-3", "Raise the budget or stop watching", "Issues labeled mh:fix", "/goals/g-3?need=raise_or_stop_watching"]);
+  expect([row.key, row.action, row.title, row.to]).toEqual(["goal-g-3", "Raise the budget or stop watching", "Issues labeled mh:fix", "/goals/g-3?need=raise_or_stop_watching&key=raise_or_stop_watching%3Ag-3"]);
   expect(raisesGoalBudget("raise_or_stop_watching")).toBe(true);
   expect(raisesGoalBudget("raise_budget")).toBe(true);
   expect(raisesGoalBudget("open_task")).toBe(false);
