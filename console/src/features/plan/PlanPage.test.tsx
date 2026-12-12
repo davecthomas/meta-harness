@@ -9,7 +9,7 @@ import { saysOnce } from "../../saysOnce";
 import { sentences } from "../../said";
 import { holdSends, isBusy, pressRefused } from "../../pressTest";
 import { planApi } from "./api";
-import { DecisionBar, Glance, History, ReviewPart, OpenQuestions, SHOWN_BEFORE_COUNTING, WhatChanged } from "./PlanPage";
+import { DecisionBar, Glance, History, LaterWork, ReviewPart, OpenQuestions, SHOWN_BEFORE_COUNTING, WhatChanged } from "./PlanPage";
 
 afterEach(() => {
   cleanup();
@@ -99,6 +99,20 @@ const PLAN = {
     diff: { added: [], removed: [], reordered: [{ id: "api", title: "Build api" }], changed: [], reworded: Array.from({ length: 38 }, (_, i) => ({ id: `t${i}`, title: `Task ${i}` })) },
   },
 } as unknown as Plan;
+
+// A goal is built a few tasks at a time: the plan says what Muxxy plans once these tasks have ended.
+test("the work a plan leaves for later is listed under its heading, and a plan that leaves none shows nothing", () => {
+  const { unmount } = shown(<LaterWork lines={["The export API", "The console page"]} />);
+
+  const part = screen.getByTestId("plan-later-work");
+  expect(within(part).getByText("Planned after these tasks")).toBeTruthy();
+  expect(part.textContent).toContain("The export API");
+  expect(part.textContent).toContain("The console page");
+  unmount();
+
+  shown(<LaterWork lines={[]} />);
+  expect(screen.queryByTestId("plan-later-work")).toBeNull();
+});
 
 test("what changed leads with why, then counts each kind, and lists a kind's tasks only when its count is opened", () => {
   shown(<WhatChanged plan={PLAN} />);

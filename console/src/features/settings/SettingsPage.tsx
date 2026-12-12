@@ -198,6 +198,7 @@ export function SettingsPage() {
             ["Spend limit, one planning run", limit("Spend limit of one planning run", mine.planning.max_usd, defaults?.planning?.max_usd, (v, run) => saveOverride("planning", { max_usd: v }, run)), "The most one planning run may spend."],
             ["Planner spending without asking", limit("Spend limit of planning the planner starts by itself", mine.planning.max_unasked_usd, defaults?.planning?.max_unasked_usd, (v, run) => saveOverride("planning", { max_unasked_usd: v }, run)), "The most the planner may spend on planning it starts by itself."],
             ["Most tasks from one issue", <Text size="sm">{defaults?.max_split_parts ?? ""}</Text>, "Muxxy splits an issue only when one run can't finish it or one review can't check it. The same edit across many files stays one task. When an issue says how to divide its work, Muxxy follows it."],
+            ["Most new tasks in one plan", <Text size="sm">{defaults?.max_new_tasks ?? ""}</Text>, "Muxxy plans the rest of a goal when those tasks have ended."],
           ]}
         />
       </Paper>

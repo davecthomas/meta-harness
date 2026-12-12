@@ -12,6 +12,7 @@ import { ChooseIssues } from "../goals/NotReady";
 import { OWN, trackerTitle } from "../trackers/refs";
 import { ActionButton } from "../../components/ActionButton";
 import { Failed } from "../../components/Failed";
+import { Said } from "../../components/Said";
 import { PartlyDone, useAction, type Action, type Run } from "../../action";
 import type { Send } from "../../client";
 import { useData } from "../../data";
@@ -170,6 +171,23 @@ export function changedByReview(plan: Plan): string {
   if (!parts.length) return "";
   const tasks = KINDS.reduce((n, [kind]) => n + (diff[kind] ?? []).length, 0);
   return ` The fix${(plan.review?.counts.fixed ?? 0) === 1 ? "" : "es"} ${parts.join(", ")} task${tasks === 1 ? "" : "s"}.`;
+}
+
+// The work the plan leaves for later, one line each. A goal is built a few tasks at a time, so a person who
+// reads a plan of five tasks for a large goal sees here that the rest is planned next. Nothing for a plan that
+// names none.
+export function LaterWork({ lines }: { lines: string[] }) {
+  if (!lines.length) return null;
+  return (
+    <div data-testid="plan-later-work">
+      <SectionTitle>Planned after these tasks</SectionTitle>
+      <Paper withBorder p="md" radius="md">
+        <Stack gap={4}>
+          {lines.map((line) => <Text key={line} size="sm"><Said raw={line} inline /></Text>)}
+        </Stack>
+      </Paper>
+    </div>
+  );
 }
 
 // What changed about the plan and why: the reasons first, then a count for each kind of change. A count opens
@@ -605,6 +623,7 @@ export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApprov
       ) : (
         <ApprovedPlan goal={goal} />
       )}
+      <LaterWork lines={plan?.plan?.later ?? []} />
       {!reviewFirst && review}
       {/* When the changes are the review's own fixes, the review has said them. */}
       {plan && !reviewMadeTheChanges(plan) && <WhatChanged plan={plan} />}

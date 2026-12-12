@@ -117,7 +117,7 @@ test("a user sets their own planner tone and a task's spend limit, and the sysad
     }
     if (url === "/v1/me/settings") return respond(stored);
     if (url === "/v1/repos") return respond({ repos: [] });
-    if (url === "/v1/me/defaults") return respond({ voice: { tone: "casual", detail: "low" }, budgets: { small: "3.00", medium: "8.00", large: "20.00" }, planning: { max_usd: "4.00", max_unasked_usd: "12.00" }, max_task_usd: "100.00", max_split_parts: 8, tiers: [{ name: "standard", models: ["harness:pi-lean/claude:sonnet"] }], models: ["harness:pi-lean/claude:sonnet", "harness:pi-careful/claude:opus"] });
+    if (url === "/v1/me/defaults") return respond({ voice: { tone: "casual", detail: "low" }, budgets: { small: "3.00", medium: "8.00", large: "20.00" }, planning: { max_usd: "4.00", max_unasked_usd: "12.00" }, max_task_usd: "100.00", max_split_parts: 8, max_new_tasks: 5, tiers: [{ name: "standard", models: ["harness:pi-lean/claude:sonnet"] }], models: ["harness:pi-lean/claude:sonnet", "harness:pi-careful/claude:opus"] });
     return respond({});
   });
   render(
@@ -133,6 +133,8 @@ test("a user sets their own planner tone and a task's spend limit, and the sysad
   expect(section.textContent).toContain("Casual, the default");
   // The split rule shows with its number, so a person knows how Muxxy divides an issue's work.
   expect(section.textContent).toContain("Most tasks from one issue8");
+  // So does the most new tasks one plan holds: the rest of a goal is planned when those have ended.
+  expect(section.textContent).toContain("Most new tasks in one plan5");
 
   fireEvent.click(screen.getByRole("button", { name: "Edit Muxxy's tone" }));
   fireEvent.click(await screen.findByRole("option", { name: "Formal", hidden: true }));
