@@ -104,7 +104,7 @@ def test_an_event_of_a_kind_an_answer_names_drops_it_and_the_next_request_builds
     assert answers.answer(("k",), "admin", build, kinds=("repo",)) == 2
 
 
-def test_an_answer_that_names_a_kind_is_not_served_while_the_stream_is_unread_and_all_goes_when_it_fails():
+def test_an_answer_that_names_a_kind_is_not_served_while_the_stream_is_unread_nor_once_it_fails():
     stream = Stream()
     answers = kept.Answers()
     builds = []
@@ -122,6 +122,102 @@ def test_an_answer_that_names_a_kind_is_not_served_while_the_stream_is_unread_an
     _follow(stream)
     stream.down = False
     assert answers.answer(("k",), "admin", build, kinds=("repo",)) == 4, "an unreadable stream dropped it"
+
+
+def test_a_timed_answer_that_names_a_kind_stands_until_its_limit_though_the_stream_was_heard_31_seconds_ago():
+    """Each request read GitHub again while the planner had not read the event stream."""
+    kept._heard = time.monotonic() - 31
+    answers = kept.Answers()
+    builds = []
+
+    def build() -> tuple[int, bool]:
+        builds.append(1)
+        return len(builds), True
+
+    assert answers.answer(("timed",), "admin", build, kinds=("repo",), seconds=60) == 1
+    assert answers.answer(("timed",), "admin", build, kinds=("repo",), seconds=60) == 1
+    assert answers.answer(("untimed",), "admin", build, kinds=("repo",)) == 2
+    assert answers.answer(("untimed",), "admin", build, kinds=("repo",)) == 3, "with no limit, today's rule holds"
+    assert answers.answer(("brief",), "admin", build, kinds=("repo",), seconds=0.05) == 4
+    time.sleep(0.1)
+    assert answers.answer(("brief",), "admin", build, kinds=("repo",), seconds=0.05) == 5, "past its limit it goes"
+
+
+def test_a_timed_answer_stands_while_the_stream_cannot_be_read_and_the_next_read_drops_it():
+    stream = Stream()
+    _follow(stream)
+    answers = kept.Answers()
+    builds = []
+
+    def build() -> tuple[int, bool]:
+        builds.append(1)
+        return len(builds), True
+
+    assert answers.answer(("k",), "admin", build, kinds=("repo",), seconds=60) == 1
+    stream.down = True
+    _follow(stream)
+    _follow(stream)
+    assert answers.answer(("k",), "admin", build, kinds=("repo",), seconds=60) == 1, "a failed read drops nothing"
+    stream.down = False
+    _follow(stream)
+    assert answers.answer(("k",), "admin", build, kinds=("repo",), seconds=60) == 2, "a change may have been missed"
+
+
+def test_a_build_that_raises_after_a_good_one_leaves_the_good_one_for_that_audience():
+    answers = kept.Answers()
+    down = {"now": False}
+
+    async def build() -> tuple[str, bool]:
+        if down["now"]:
+            raise ConnectionError("down")
+        return "good", True
+
+    async def ask(who: str) -> str:
+        try:
+            return await answers.answer_async(("k",), who, build, kinds=("repo",), last_good=60)
+        except ConnectionError:
+            return answers.last(("k",), who) or "nothing"
+
+    assert asyncio.run(ask("admin")) == "good"
+    answers.drop("repo")
+    down["now"] = True
+    assert asyncio.run(ask("admin")) == "good", "the last good answer stands in for the failed build"
+    assert asyncio.run(ask("own:pat@example.com")) == "nothing", "and only for the audience it was built for"
+
+
+def test_the_last_good_answer_goes_after_its_age_and_is_kept_only_when_asked_for():
+    answers = kept.Answers()
+    answers.answer(("brief",), "admin", lambda: ("good", True), last_good=0.05)
+    answers.answer(("plain",), "admin", lambda: ("good", True))
+    answers.answer(("unkept",), "admin", lambda: ("partial", False), last_good=60)
+    answers.clear()
+    assert answers.last(("brief",), "admin") == "good", "a clear leaves the last good answer"
+    assert answers.last(("plain",), "admin") is None
+    assert answers.last(("unkept",), "admin") is None, "an answer the build says not to keep is no good one"
+    time.sleep(0.1)
+    assert answers.last(("brief",), "admin") is None
+
+
+def test_a_renewal_builds_though_an_answer_is_kept_and_one_that_fails_leaves_it():
+    answers = kept.Answers()
+    reads = iter(["first", "second"])
+
+    async def build() -> tuple[str, bool]:
+        found = next(reads, None)
+        if found is None:
+            raise ConnectionError("down")
+        return found, True
+
+    async def ask(renew: bool) -> str:
+        return await answers.answer_async(("k",), "admin", build, renew=renew)
+
+    assert asyncio.run(ask(renew=False)) == "first"
+    assert asyncio.run(ask(renew=False)) == "first"
+    assert asyncio.run(ask(renew=True)) == "second"
+    assert asyncio.run(ask(renew=False)) == "second"
+    with pytest.raises(ConnectionError):
+        asyncio.run(ask(renew=True))
+    assert asyncio.run(ask(renew=False)) == "second", "a failed renewal leaves what was kept"
 
 
 def test_an_answer_kept_for_an_admin_is_not_served_to_a_user_nor_one_user_to_another():

@@ -9,7 +9,9 @@ standing checks (`base_check_ran`), the fix task for a failing base (`planner.ba
 for failing by chance (`remedy_applied`), and the merges a deploy check said were live (`merge_checks`).
 The answer is kept by who may see it and dropped by a change to a repo's base or checks (`kept.py`). The code
 host is read by a repeating pass, never while a page waits, once a repo has been read. That one read serves every
-caller, so what it says of a repo is shown only to a caller who may read the repo on GitHub (`_shown`).
+caller, so what it says of a repo is shown only to a caller who may read the repo on GitHub (`_shown`). It is
+kept in `kept.py` too, as each repo's last good read, so a repo that left every open goal and the registry drops
+out once the pass stops reading it.
 """
 
 import asyncio
@@ -261,6 +263,12 @@ async def _shown(who: str) -> set[str] | None:
 RENEW_SECONDS = 30.0
 # The most a kept answer stands without an event dropping it.
 KEPT_SECONDS = 60.0
+# How long the code host's last good read of a repo is shown once the pass stops renewing it: a repo that left
+# every open goal and the registry drops out after this long.
+LAST_READ_SECONDS = 600.0
+# Who the code host's reads are kept for: one read serves every caller, and `_shown` holds each answer to the
+# repos its caller may read.
+EVERY_CALLER = "every caller"
 
 
 def register(
@@ -275,12 +283,12 @@ def register(
     """Adds the route and `app.state.renew_repo_health`, the turn of the pass that reads the code host again.
 
     The answer is kept by who may see it (`kept.py`) and dropped by a change to a repo's base or checks. What
-    the code host said of each repo is kept apart and renewed by the pass, so a page's read never waits on the
-    code host once it has been read, and an unreachable host leaves the last answer in place. Each answer holds
-    it only for the repos its caller is shown (`_shown`)."""
+    the code host said of each repo is kept apart, as its last good read, and renewed by the pass, so a page's
+    read never waits on the code host once it has been read, and an unreachable host leaves the last read in
+    place for LAST_READ_SECONDS. Each answer holds it only for the repos its caller is shown (`_shown`)."""
     answers = kept.Answers()
     # Each repo's usual check times, check names and last deploy as the code host last said them.
-    host: dict[str, tuple[dict[str, int], list[str], dict | None]] = {}
+    host = kept.Answers()
 
     def names() -> list[str]:
         with db.session(autocommit=True) as conn:
@@ -289,26 +297,31 @@ def register(
             {name for g in goals for name in g.get("repos") or []} | {r.name for r in repos.registry().values()}
         )
 
-    async def read_host(name: str) -> tuple[dict[str, int], list[str], dict | None]:
+    async def read_host(name: str) -> tuple[tuple[dict[str, int], list[str], dict | None], bool]:
         usual = await usual_seconds(name)
         every = await check_names(name) if check_names is not None else []
         listed = repos.get(name)
         deploy = (listed.deploy_check if listed else "") or repos.found_deploy_check(every or usual)
         ran = await last_deploy(name, deploy) if deploy and last_deploy is not None else None
-        return usual, every, ran or None
+        # A read that finds no checks leaves the last good one in place.
+        return (usual, every, ran or None), bool(usual) or host.last((name.lower(),), EVERY_CALLER) is None
 
-    async def renew_one(name: str) -> None:
-        """Read one repo from the code host. A read that fails, or finds no checks, leaves what was kept."""
-        key = name.lower()
+    async def renew_one(name: str) -> tuple[dict[str, int], list[str], dict | None] | None:
+        """Read one repo from the code host, and keep the read as its last good one. A read that fails, or finds
+        no checks, leaves what was kept. None when it fails."""
         try:
-            found = await read_host(name)
+            return await host.answer_async(
+                (name.lower(),),
+                EVERY_CALLER,
+                lambda: read_host(name),
+                last_good=LAST_READ_SECONDS,
+                renew=True,
+            )
         except Exception as err:  # noqa: BLE001 - the code host's failure leaves the last answer in place
             log.warning(
                 "repo health: could not read %s from the code host: %s", name, err, extra={"problem": "outside"}
             )
-            return
-        if found[0] or key not in host:
-            host[key] = found
+            return None
 
     async def renew() -> None:
         """One turn of the pass that reads every repo's checks again."""
@@ -329,9 +342,9 @@ def register(
                 if shown is not None and key not in shown:
                     # Its row has Muxxy's own data, and no check names, check times or last deploy.
                     continue
-                if key not in host:
-                    await renew_one(name)
-                usual[key], every[key], ran = host.get(key) or ({}, [], None)
+                # The page waits on the code host only for a repo it has no read of yet.
+                found = host.last((key,), EVERY_CALLER) or await renew_one(name)
+                usual[key], every[key], ran = found or ({}, [], None)
                 if ran:
                     deploys[key] = ran
         found = await asyncio.to_thread(gather, tasks, events, usual, deploys, every)
