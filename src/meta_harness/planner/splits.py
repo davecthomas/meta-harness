@@ -121,7 +121,9 @@ def reason(parts: list[str]) -> str:
 
 
 def plan_reason(parts: int, why: str = "") -> str:
-    """Why an issue an approved plan split has no task of its own, with the plan's reason when it gave one."""
+    """Why an issue an approved plan split has no task of its own, with the plan's reason when it gave one. That
+    reason had its writing pass when the plan was saved (planning.plain_plan), so its tracker is told it as this
+    code's own text (tracker_replies.py)."""
     said = f"{BY_PLAN} into {parts} smaller task{'' if parts == 1 else 's'}, {IN_PLACE}"
     return f"{said}: {why}" if why else said
 

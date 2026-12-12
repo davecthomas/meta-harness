@@ -670,7 +670,7 @@ def test_a_rewritten_gap_keeps_its_rewritten_answers_and_a_guard_question_and_a_
     gaps = ["Which robust format?", guard, *broad]
     choices = {"Which robust format?": ["CSV", "JSON"], guard: ["Keep the robust check", "Drop it"]}
 
-    made, _, said, chose = asyncio.run(planning.plain_plan("g-1", drafts, "", gaps, choices, Events()))
+    made, _, said, chose, _ = asyncio.run(planning.plain_plan("g-1", drafts, "", gaps, choices, Events()))
 
     assert made[0]["title"] == "Build a store"
     assert said == ["Which format?", guard, *plans.broad_path_gaps(made)] and "Build a store names" in said[2]
@@ -698,7 +698,7 @@ def test_a_gaps_answers_go_through_the_writing_pass_and_one_it_empties_stays_as_
     gap = "Which format should I write?"
     events = Events()
 
-    _, summary, said, chose = asyncio.run(
+    _, summary, said, chose, _ = asyncio.run(
         planning.plain_plan(
             "g-1", [], "Store first.", [gap], {gap: ["I write CSV", "Set plan_task_id first"]}, events, "t-1"
         )
@@ -764,12 +764,101 @@ def test_a_drafts_paths_line_comes_through_the_writing_pass_and_the_plan_stays_c
     )
     drafts = [draft("health", title="Test the renew pass", body=body)]
 
-    made, summary, _, _ = asyncio.run(
+    made, summary, _, _, _ = asyncio.run(
         planning.plain_plan("g-1", drafts, "The plan_task_id is set. It tests one pass.", [], {}, Events())
     )
 
     assert made[0]["body"].strip() == body.strip() and ready.incomplete(made) == []
     assert summary == "It tests one pass."
+
+
+def _robust_dropped(monkeypatch) -> list[str]:
+    """The writing pass, faked: it takes "robust " out of every text it reads. Returns the texts it read."""
+    from meta_harness.run_service import writing
+
+    seen: list[str] = []
+
+    async def check_all(texts, transport=None, **how):
+        seen.extend(texts)
+        return [writing.Outcome(text=t.replace("robust ", ""), before=t, kept="robust " in t) for t in texts]
+
+    monkeypatch.setattr(writing, "check_all", check_all)
+    return seen
+
+
+def test_a_decisions_reason_goes_through_the_writing_pass_and_what_code_reads_back_keeps_its_words(monkeypatch):
+    """A decision's reason reaches the Plan tab, and a split's or a person's reaches the issue's tracker. Its kind
+    is a field of its own, read once from the reason's opening, so the pass may reword the rest: a person's step
+    keeps the place it ends with, and a gap about work already done keeps its opening, which the goal's page
+    reads. The plan's one writing_checked record counts the reasons."""
+    from meta_harness.planner import planning, plans
+
+    seen = _robust_dropped(monkeypatch)
+    items = [
+        {"ref": "o/r#1", "decision": "split", "reason": "Two robust changes.", "replaced_by": ["a", "b"]},
+        {"ref": "o/r#2", "decision": "leave_out", "reason": "Needs a person: grant the robust app. Where: github_app"},
+        {"ref": "o/r#3", "decision": "leave_out", "reason": "Already done: the robust route is in src/app.py."},
+        {"ref": "o/r#4", "decision": "leave_out", "reason": "Same work as o/r#3, the robust one."},
+    ]
+    gap = "Already done: the robust CSV writer is in src/csv.py."
+    events = Events()
+
+    _, _, gaps, _, made = asyncio.run(
+        planning.plain_plan("g-1", [], "", [gap], {}, events, "t-1", [plans.clean_item(i) for i in items])
+    )
+
+    assert [(i["kind"], i["reason"]) for i in made] == [
+        ("", "Two changes."),
+        (plans.PERSON_STEP, "grant the app. Where: github_app"),
+        (plans.ALREADY_DONE, "the route is in src/app.py."),
+        (plans.SAME_WORK, "o/r#3, the one."),
+    ]
+    assert gaps == ["Already done: the CSV writer is in src/csv.py."]
+    # Nothing code reads back was given to the pass.
+    assert not [t for t in seen if "Where:" in t or t.lower().startswith(("needs a person", "already done", "same"))]
+    [record] = [p for t, p in events.events if t == "writing_checked"]
+    assert record["kept"] == 5 and record["goal_id"] == "g-1"
+
+
+def test_a_gap_answer_the_writing_pass_makes_longer_is_cut_to_a_buttons_length_again(monkeypatch):
+    from meta_harness.planner import planning, plans
+    from meta_harness.run_service import writing
+
+    longer = "Write the export as a CSV file that every spreadsheet program can open"
+
+    async def check_all(texts, transport=None, **how):
+        return [writing.Outcome(text=longer if t == "CSV" else t, before=t, kept=t == "CSV") for t in texts]
+
+    monkeypatch.setattr(writing, "check_all", check_all)
+    gap = "Which format?"
+
+    _, _, _, chose, _ = asyncio.run(planning.plain_plan("g-1", [], "", [gap], {gap: ["CSV", "JSON"]}, Events()))
+
+    assert chose == {gap: [longer[: plans.MAX_OPTION_CHARS], "JSON"]}
+
+
+def test_a_decision_saved_before_decisions_had_a_kind_is_read_with_the_kind_its_reasons_opening_names():
+    """Every saved plan is read with each decision's kind, so no reader, the console's included, reads the words
+    for it. One that never came through clean_item falls back to the opening in one place (plans.kind_of)."""
+    from meta_harness.planner import plans
+
+    old = [
+        {"ref": "o/r#1", "decision": "leave_out", "reason": "needs a person: grant it. Where: github_app"},
+        {"ref": "o/r#2", "decision": "leave_out", "reason": "Already done: in src/app.py.", "depends_on": []},
+        {"ref": "o/r#3", "decision": "keep", "reason": "Ready."},
+    ]
+
+    read = plans._plan({"created_at": datetime.now(UTC), "items": old})
+
+    assert [(i["kind"], i["reason"]) for i in read["items"]] == [
+        (plans.PERSON_STEP, "grant it. Where: github_app"),
+        (plans.ALREADY_DONE, "in src/app.py."),
+        ("", "Ready."),
+    ]
+    assert plans._plan({"created_at": datetime.now(UTC), "items": read["items"]})["items"] == read["items"]
+    assert plans.left_for_person(old[0]) and not plans.left_for_person({**old[0], "decision": "keep"})
+    # The field is what counts once a decision has one: its words may say anything.
+    assert not plans.left_for_person({**old[0], "kind": ""})
 
 
 async def _as_asked(text: str) -> tuple[str, str]:
@@ -1194,6 +1283,71 @@ def test_a_persons_step_is_read_from_the_plans_reason_with_where_it_is_done():
     item = {"ref": "o/r#1", "decision": "leave_out", "reason": "Needs a person: Where: github_app"}
     refused = plans.problems([], ["o/r"], [item], [{"ref": "o/r#1", "repo": "o/r", "title": "x"}])
     assert any("without saying what they do" in person for _, person in refused), refused
+
+
+def test_a_plans_reasons_are_saved_after_the_writing_pass_and_approving_acts_on_each_decisions_kind(
+    planned, monkeypatch
+):
+    """The writing pass once skipped a decision's reason, because code read its words to decide: a split's reason
+    reached its tracker as Muxxy's own fixed text. Now the kind is a field, the words have the pass, and an
+    operator's edit keeps the kind."""
+    client, events, github, tasks, _ = planned
+    _robust_dropped(monkeypatch)
+    goal, (big, grant, done) = _labeled(client, github, ["Too big", "Grant access", "Done before"])
+    step = "Needs a person: grant the robust GitHub App the checks permission. Where: github_app"
+    shown = _plan(
+        client,
+        events,
+        tasks,
+        goal,
+        [
+            ("issue_drafted", draft("store")),
+            ("issue_drafted", draft("api", ("store",))),
+            (
+                "issue_planned",
+                {"ref": big, "decision": "split", "reason": "Two robust changes.", "replaced_by": ["store", "api"]},
+            ),
+            ("issue_planned", {"ref": grant, "decision": "leave_out", "reason": step}),
+            (
+                "issue_planned",
+                {"ref": done, "decision": "leave_out", "reason": "Already done: the robust fix is in app.py."},
+            ),
+        ],
+    )
+
+    plan = shown["plan"]
+    assert plan["invalid"] == []
+    assert {i["ref"]: (i["kind"], i["reason"]) for i in plan["items"]} == {
+        big: ("", "Two changes."),
+        grant: ("person", "grant the GitHub App the checks permission. Where: github_app"),
+        done: ("already_done", "the fix is in app.py."),
+    }
+    # The operator's edit sends each decision back as it was read: the kind stays, whatever the words say.
+    edited = [
+        {**i, "reason": "grant the GitHub App the checks permission today. Where: github_app"}
+        if i["ref"] == grant
+        else i
+        for i in plan["items"]
+    ]
+    saved = client.put(
+        f"/v1/goals/{goal['id']}/plan", json={"drafts": plan["drafts"], "items": edited}, headers=OPERATOR
+    ).json()["plan"]
+    assert [i["kind"] for i in saved["items"]] == ["", "person", "already_done"] and saved["invalid"] == []
+
+    approved = client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR)
+    assert approved.status_code == 200, approved.text
+    client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
+
+    cards = {i["ref"]: i for i in client.get(f"/v1/goals/{goal['id']}/issues", headers=OPERATOR).json()["issues"]}
+    assert cards[big]["held_reason"].startswith(
+        "the plan split it into 2 smaller tasks, which run in its place: Two changes."
+    )
+    assert (cards[grant]["held_kind"], cards[grant]["held_reason"]) == (
+        "person",
+        "Needs a person: grant the GitHub App the checks permission today.",
+    )
+    assert cards[grant]["held_fix"] == {"label": "Open the GitHub App", "href": "https://github.com/settings/apps"}
+    assert done not in cards, "an issue already done is left out of the goal"
 
 
 def _decided(client, events, tasks, github, **approve) -> tuple[dict, dict, tuple]:

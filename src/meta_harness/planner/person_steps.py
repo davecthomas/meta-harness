@@ -3,7 +3,9 @@
 A plan leaves such an issue out with a reason that starts "Needs a person:" and says the step, and may end it with
 "Where: <place>", the place the step is done: a Muxxy settings page (`config:<kind>`) or the GitHub App
 (`github_app`), as System health's setup cards name them (problems.FIX_AT). An address is never taken from a
-plan, whose words can come from an issue anyone wrote. The
+plan, whose words can come from an issue anyone wrote. The planner reads that opening once, when it gathers the
+plan, and keeps the item's kind in its own field (plans.kind_of): the step's words go through the writing pass,
+and the place after "Where:" is kept as it was written. The
 issue stays the goal's, held with the kind `person`: it never runs, and Needs you offers the place as its first
 button (docs/technical-design.md, "Creating a goal").
 """
@@ -22,19 +24,28 @@ WHERE = re.compile(r"\s*Where:\s*(\S+?)\s*\.?\s*$", re.I)
 
 
 def wanted(reason: str | None) -> bool:
-    """Whether a plan's reason for leaving an issue out says a person does its work."""
+    """Whether a run's check says a person does its work. A plan's item says so with its kind (plans.kind_of)."""
     return needs_person(reason)
+
+
+def parts(reason: str) -> tuple[str, str]:
+    """The step's words, and the place it ends with as written ("Where: github_app"), or "" for none. The
+    writing pass reads only the words: the place is Muxxy's to read back."""
+    text = reason.strip()[len(PREFIX) :].strip() if wanted(reason) else reason.strip()
+    found = WHERE.search(text)
+    if found is None:
+        return text, ""
+    return text[: found.start()].rstrip(), text[found.start() :].strip()
 
 
 def step(reason: str) -> tuple[str, str | None]:
     """The step a person takes, and where it is done: None when the reason names no place, or one that is not a
     Muxxy settings page or the GitHub App."""
-    text = reason.strip()[len(PREFIX) :].strip() if wanted(reason) else reason.strip()
-    found = WHERE.search(text)
+    text, where = parts(reason)
+    found = WHERE.search(where)
     if found is None:
         return text, None
     place = found.group(1).rstrip(".")
-    text = text[: found.start()].rstrip()
     return text, place if problems.FIX_AT.match(place) and not place.startswith("https://") else None
 
 
