@@ -414,6 +414,6 @@ async def test_a_narrative_that_could_not_be_written_says_so_without_the_error(m
     steps = next_steps.NextSteps(None, Events(), broken)
     await steps._write("g-1", "d", "p")
 
-    for _, why in (made._failed[("g-1", "product")], steps._failed["g-1"]):
-        assert "502" not in why and "claude" not in why and "{" not in why
+    for why in (made._failed.why(("g-1", "product"), "d"), steps._failed.why("g-1", "d")):
+        assert why and "502" not in why and "claude" not in why and "{" not in why
         assert why.endswith("Open this again in a minute")

@@ -284,6 +284,47 @@ class Writing:
             self._under_way[key] = passes.once(name, write())
 
 
+# How long the reason a write failed is told to every read of the same facts. The reason asks the person to look
+# again in a minute, and the console tries a refused read again at once: a reason told to one read only went to
+# that try unseen, and the try after it started another model call.
+FAILED_FOR_S = 60.0
+
+
+def _now() -> float:
+    """The clock a failure's age is told by: a test moves it on."""
+    return time.monotonic()
+
+
+class Failed:
+    """Why the last background write for each key failed, with the facts it was for: a narrative, or a goal's next
+    steps (next_steps.py). Every read of those facts says why for FAILED_FOR_S, and the first read after that
+    writes again. A page that reads on a pace while a write is under way stops on the reason, and asks for no new
+    model call every few seconds."""
+
+    def __init__(self) -> None:
+        self._why: dict[Hashable, tuple[str, str, float]] = {}
+
+    def keep(self, key: Hashable, digest: str, why: str) -> None:
+        """Keeps why the write for these facts failed."""
+        self._why[key] = (digest, why, _now())
+
+    def why(self, key: Hashable, digest: str) -> str | None:
+        """Why the last write for these facts failed, when it failed less than FAILED_FOR_S ago. None when it did
+        not fail, failed for other facts, or failed long enough ago to try again."""
+        found = self._why.get(key)
+        if found is None:
+            return None
+        facts, why, at = found
+        if facts != digest or _now() - at >= FAILED_FOR_S:
+            del self._why[key]
+            return None
+        return why
+
+    def clear(self, key: Hashable) -> None:
+        """Forgets the failure: what is stored was written from the facts as they are."""
+        self._why.pop(key, None)
+
+
 class Narratives:
     """Serves each narrative from storage, and writes one, in the background, only when its facts have changed.
 
@@ -296,8 +337,8 @@ class Narratives:
         self.tasks, self.events, self.writer = tasks, events, writer or write
         # The write under way for each narrative: two readers of one page share the one call.
         self._writing = Writing()
-        # Why the last write of a narrative failed, with the facts it was for: told to the next read, once.
-        self._failed: dict[tuple[str, str], tuple[str, str]] = {}
+        # Why the last write of a narrative failed, with the facts it was for: told to the reads of the next minute.
+        self._failed = Failed()
 
     async def _write(
         self,
@@ -323,14 +364,14 @@ class Narratives:
             log.info("the narrative of %s for %s was written in %.0f s", scope, name, time.monotonic() - started)
         except outbound.Blocked as err:
             log.warning("the narrative of %s for %s was left out: %s", scope, name, err, extra={"problem": "work"})
-            self._failed[key] = (digest, "what I wrote didn't come out in plain words, so I left it out")
+            self._failed.keep(key, digest, "what I wrote didn't come out in plain words, so I left it out")
         except Exception as err:  # noqa: BLE001 - nobody awaits this task, so whatever fails is said to the next read
             # Most often the model call failed.
             log.warning(
                 "the narrative of %s for %s could not be written: %s", scope, name, err, extra={"problem": "outside"}
             )
             # The error is in the log; a person reads what happened and what to do.
-            self._failed[key] = (digest, "it couldn't be written just now. Open this again in a minute")
+            self._failed.keep(key, digest, "it couldn't be written just now. Open this again in a minute")
 
     async def _fresh(
         self, scope: str, name: str, digest: str, system: prompts.Prompt, prompt: prompts.Prompt, persona: dict
@@ -343,7 +384,7 @@ class Narratives:
         kept = await asyncio.to_thread(stored, scope, name)
         shown = {"scope": scope, "persona": name, "label": persona["label"], "writing": False}
         if kept and kept["digest"] == digest:
-            self._failed.pop(key, None)
+            self._failed.clear(key)
             return shown | kept | {"stale": False, "why": ""}
         config = settings()
         why = ""
@@ -354,9 +395,8 @@ class Narratives:
                 f"narratives have used today's ${Decimal(str(config['max_usd'])):.2f} limit. Raise it in "
                 "Configuration, Planning, or read this again tomorrow"
             )
-        elif (failed := self._failed.get(key)) and failed[0] == digest:
-            # Said once: the read after this one tries again.
-            why = self._failed.pop(key)[1]
+        elif failed := self._failed.why(key, digest):
+            why = failed
         else:
             self._writing.start(
                 key, seen, "writing of a narrative", lambda: self._write(key, digest, system, prompt, _reader(persona))
