@@ -42,9 +42,15 @@ def events_url() -> str:
 STABLE_ID_NAMESPACE = uuid.UUID("5b1f3a52-7d0c-4c3e-9a3b-6f1e2d4c8a90")
 
 
-def stable_event_id(*parts: object) -> str:
-    """An event id made from what the event records, so recording the same fact twice appends one event."""
-    return str(uuid.uuid5(STABLE_ID_NAMESPACE, "/".join(str(p) for p in parts)))
+def stable_event_id(*parts: object, since: object = None) -> str:
+    """An event id made from what the event records, so recording the same fact twice appends one event.
+
+    since: for a fact that can happen again, what tells this time from the last one: the position of the last
+    event that reset it, or when the state it records began. A retry of the same occurrence has the same since and
+    stays one event. A new occurrence gets a new id, so the event service keeps it: without one, a narrative
+    written again for facts it had before lost its event and its cost. Empty: the id the fact always had."""
+    found = (*parts, since) if since else parts
+    return str(uuid.uuid5(STABLE_ID_NAMESPACE, "/".join(str(p) for p in found)))
 
 
 def new_event(event_type: str, source: str, payload: dict[str, Any] | None = None, **fields: Any) -> dict[str, Any]:

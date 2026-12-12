@@ -138,14 +138,20 @@ def stored(goal_id: str) -> dict[str, Any] | None:
     return {"digest": row[0], "steps": row[1], "model": row[2], "written_at": row[3].isoformat()} if row else None
 
 
-def _save(goal_id: str, digest: str, steps: list[dict[str, str]], model: str, usd_cost: str) -> None:
+def _save(goal_id: str, digest: str, steps: list[dict[str, str]], model: str, usd_cost: str) -> str:
+    """Stores the steps in place of those kept for the goal. Returns when those were written, or "" for none: it
+    tells this write's event from an earlier one for the same facts, as a narrative's does (narratives._save)."""
     with db.session(autocommit=True) as conn, conn.transaction():
+        replaced = conn.execute(
+            "SELECT written_at FROM planner.goal_next_steps WHERE goal_id = %s FOR UPDATE", (goal_id,)
+        ).fetchone()
         conn.execute(
             "INSERT INTO planner.goal_next_steps (goal_id, digest, steps, model, usd_cost) VALUES (%s, %s, %s, %s, %s) "
             "ON CONFLICT (goal_id) DO UPDATE SET digest = EXCLUDED.digest, steps = EXCLUDED.steps, "
             "model = EXCLUDED.model, usd_cost = EXCLUDED.usd_cost, written_at = now()",
             (goal_id, digest, Jsonb(steps), model, Decimal(usd_cost)),
         )
+    return replaced[0].isoformat() if replaced else ""
 
 
 def started(goal_id: str) -> list[dict[str, Any]]:
@@ -239,13 +245,13 @@ class NextSteps:
         try:
             steps, model, cost = await self.writer(system(), prompt)
             steps = [{**step, "id": step_id(step["statement"])} for step in steps]
-            await asyncio.to_thread(_save, goal_id, digest, steps, model, cost)
+            replaced = await asyncio.to_thread(_save, goal_id, digest, steps, model, cost)
             self.events.emit(
                 "next_steps_written",
                 {"goal_id": goal_id, "digest": digest, "steps": len(steps), "model": model, "usd_cost": cost},
                 actor="planner",
                 tags={"goal_id": goal_id},
-                event_id=stable_event_id("next_steps_written", goal_id, digest),
+                event_id=stable_event_id("next_steps_written", goal_id, digest, since=replaced),
             )
         except outbound.Blocked as err:
             log.warning("the next steps of goal %s were left out: %s", goal_id, err, extra={"problem": "work"})

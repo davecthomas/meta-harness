@@ -1206,6 +1206,18 @@ def set_link_state(conn: psycopg.Connection, ref: str, state: str) -> None:
         conn.execute("UPDATE planner.issue_link SET state = %s, last_seen_at = now() WHERE ref = %s", (state, ref))
 
 
+def close_link(conn: psycopg.Connection, ref: str) -> str:
+    """Marks the goal's open issue closed. Returns when, or "" when it was not open: another pass recorded the
+    close first. So one close is recorded once, and a close after a reopen is a new one (sweep._closed)."""
+    with conn.transaction():
+        row = conn.execute(
+            "UPDATE planner.issue_link SET state = 'closed', last_seen_at = now() WHERE ref = %s AND state = 'open' "
+            "RETURNING last_seen_at",
+            (ref,),
+        ).fetchone()
+    return row[0].isoformat() if row else ""
+
+
 def set_parent(conn: psycopg.Connection, goal_id: str, ref: str) -> None:
     """Names the issue the goal's plan creates its issues under, in its tracker settings: the epic made for a
     goal planned from a specification. The rest of what the goal told its tracker stays as it is."""

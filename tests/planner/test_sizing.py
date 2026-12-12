@@ -521,6 +521,31 @@ def test_an_issue_whose_repo_is_removed_while_the_model_sizes_it_makes_no_task(w
         assert store.link(conn, ref) is None, "the sizing does not put the removed repo's issue back on the goal"
 
 
+def test_an_issue_taken_in_again_after_its_repo_came_back_records_its_new_sizing_and_its_cost(world):
+    """An issue held for its size loses its link when the goal's repo is removed. Taken in again, it is sized
+    again, which is paid for again. The issue had not changed, so the event had the first sizing's id, and the
+    event service dropped it with its cost."""
+    from meta_harness import db
+    from meta_harness.planner import store
+
+    client, events, tracker, tasks, sizer = world
+    goal = _goal(client)
+    ref = tracker.add(REPO, _number(), body=f"Everything.\n\nPaths: console\n\n{CHECKS}", labels=[goal["label"]])
+    sizer.answers[ref] = {"size": "large", "reasons": ["22 files"], "missing": [], "split": ["Titles", "Labels"]}
+    _sweep(client, goal)
+    _sweep(client, goal)
+    with db.connect(autocommit=True) as conn:
+        store.update(conn, goal["id"], repos=["davecthomas/other-repo"])
+        assert store.link(conn, ref) is None
+        store.update(conn, goal["id"], repos=[REPO])
+
+    _sweep(client, goal)
+
+    assert sizer.calls == [ref, ref], "sized once for each time the goal took it in"
+    stored = [e for e in events.stored.values() if e["event_type"] == "issue_sized"]
+    assert [e["payload"]["usd_cost"] for e in stored] == ["0.0002", "0.0002"], "each sizing is recorded"
+
+
 def test_split_creates_the_suggested_issues_with_the_goals_label_and_their_paths(world):
     client, events, tracker, tasks, sizer = world
     goal = _goal(client)
