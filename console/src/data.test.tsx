@@ -581,21 +581,7 @@ test("a stream that opens reads everything shown once, and while it is down ever
   expect(asked).toHaveLength(12);
 });
 
-// A timer that only draws a clock is no read: clock.ts is the hook for one, and no other file keeps a clock of
-// its own. Every read is in data.ts.
-const CLOCKS = new Set(["clock.ts"]);
-
 const sources = import.meta.glob("/src/**/*.{ts,tsx}", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
-
-test("only data.ts reads on a timer", () => {
-  const found = new Set(
-    Object.entries(sources)
-      .filter(([path, text]) => !/\.test\./.test(path) && /\bsetInterval\(/.test(text))
-      .map(([path]) => path.replace("/src/", ""))
-      .filter((path) => path !== "data.ts" && !CLOCKS.has(path)),
-  );
-  expect([...found], "read it with useData (data.ts), and give the read a pace (client.ts `every`) if no event says it changed").toEqual([]);
-});
 
 // Vitest can let real time move a fake clock. A page's timer then runs when the machine gets to it, and a read the
 // test did not count can take the next answer early. A test starts fake time with fakeTime (testClock.ts), and only
@@ -654,31 +640,93 @@ test("no file sends or hears a window event that says something changed", () => 
 });
 
 // The store reads again what pages show when the tab comes back into view, and on each read's pace (the timer
-// test above). A page that does either itself keeps a copy the store does not.
+// test below). A page that does either itself keeps a copy the store does not.
 test("only the store reads again when the tab comes back into view", () => {
   expect(having(/\bvisibilitychange\b/, ["data.ts"]), "give the read a pace, with why (client.ts `every`), and show it with useData (data.ts)").toEqual([]);
 });
 
-// The reads an API module still runs with call(): only taskEvents, which reads page after page until it has every
-// event, so it is no one read the store can hold. Every other read is described (client.ts `read`).
-const NOT_DESCRIBED: Record<string, number> = { "api.ts": 1 };
+// The text of a call's arguments, from `from`, just past its opening parenthesis, to its closing one.
+function argumentsFrom(text: string, from: number): string {
+  let depth = 1;
+  let at = from;
+  while (depth && at < text.length) depth += text[at] === "(" ? 1 : text[at] === ")" ? -1 : 0, at++;
+  return text.slice(from, at - 1);
+}
 
-test("every read in an API module is described", () => {
-  const modules = Object.keys(files).filter((path) => path === "api.ts" || /^features\/[a-z]+\/api\.ts$/.test(path));
-  const counts: Record<string, number> = {};
-  for (const path of modules) {
-    const text = files[path];
-    let reads = 0;
-    for (const found of text.matchAll(/\bcall<[^(]*\(/g)) {
-      // The call's own arguments, to its closing parenthesis: a send says its method there.
-      let depth = 1;
-      let at = found.index + found[0].length;
-      while (depth && at < text.length) depth += text[at] === "(" ? 1 : text[at] === ")" ? -1 : 0, at++;
-      if (!/method:/.test(text.slice(found.index, at))) reads++;
-    }
-    if (reads) counts[path] = reads;
+// The function the file defines by `name`, or the const or let set to one, to the end of its statement; "" when
+// the file defines none.
+function definitionOf(text: string, name: string): string {
+  const found = new RegExp(`\\b(?:function|const|let)\\s+${name.replace(/\$/g, "\\$")}\\b`).exec(text);
+  if (!found) return "";
+  let depth = 0;
+  for (let at = found.index; at < text.length; at++) {
+    const c = text[at];
+    if ("([{".includes(c)) depth++;
+    else if (")]}".includes(c)) {
+      depth--;
+      if (!depth && c === "}" && found[0].startsWith("function")) return text.slice(found.index, at + 1);
+    } else if (c === ";" && !depth) return text.slice(found.index, at);
   }
-  expect(counts, "describe the read with read(path, about) (client.ts)").toEqual(NOT_DESCRIBED);
+  return text.slice(found.index);
+}
+
+// What a timer runs: its callback, and each function of the file the callback names or calls, one level down.
+function timerRuns(text: string, args: string): string {
+  const named = new Set([...args.matchAll(/^\s*([A-Za-z_$][\w$]*)\s*,|(?<![.\w$])([A-Za-z_$][\w$]*)\s*\(/g)].map((m) => m[1] ?? m[2]));
+  return [args, ...[...named].map((name) => definitionOf(text, name))].join("\n");
+}
+
+// A read outside the store (data.ts `readNow` and `fresh`), or a call to the service (client.ts `call`).
+const READS = /(?<![.\w$])(readNow|fresh|call)[<(]/;
+// The files that read on a timer: the store, on a read's pace (client.ts `every`), after a failed read and while
+// the stream is down (data.ts); the stream of changes, which opens again on one (changes.ts); and a call, which
+// tries again on one (client.ts). A timer that only draws a clock is no read: clock.ts is the hook for one, and
+// no other file keeps an interval of its own.
+const TIMERS_THAT_READ = new Set(["data.ts", "changes.ts", "client.ts"]);
+const CLOCKS = new Set(["clock.ts"]);
+
+test("only the store reads on a timer", () => {
+  const found = new Set<string>();
+  for (const [path, text] of Object.entries(files)) {
+    if (/\bsetInterval\(/.test(text) && path !== "data.ts" && !CLOCKS.has(path)) found.add(path);
+    if (TIMERS_THAT_READ.has(path)) continue;
+    for (const timer of text.matchAll(/\bset(?:Timeout|Interval)\(/g)) {
+      if (READS.test(timerRuns(text, argumentsFrom(text, timer.index + timer[0].length)))) found.add(path);
+    }
+  }
+  expect([...found].sort(), "show it with useData (data.ts), and give the read a pace, with why (client.ts `every`), if no event says it changed").toEqual([]);
+});
+
+// Only the store and useAction reach the service (client.ts `run` and `transmit`), besides what api.ts calls
+// itself (CALLS_ITSELF below). A page that calls it keeps a copy the store does not, hears no change, and shows
+// no busy state from useAction.
+test("no file calls the service itself", () => {
+  const calls = having(/import \{[^}]*\bcall\b[^}]*\} from "[./]+(client|api)"|(?<![.\w$])call[<(]/, ["client.ts", "api.ts"]);
+  expect(calls, "describe it with read or send (client.ts), then show it with useData (data.ts) or run it with useAction (action.ts)").toEqual([]);
+});
+
+// The calls api.ts makes itself, outside the store and useAction. streamTicket asks where to open the stream of
+// changes: no press asks for it, and it changes nothing a page shows (changes.ts, hooks.ts). taskEvents reads page
+// after page until it has every event, so it is no one read the store can hold. Every other read and send is
+// described (client.ts `read` and `send`).
+const CALLS_ITSELF = ["streamTicket", "taskEvents"];
+
+test("api.ts calls the service itself only where it says why", () => {
+  const text = files["api.ts"];
+  const members = [...text.matchAll(/(?<![.\w$])call[<(]/g)].map((found) => {
+    const above = [...text.slice(0, found.index).matchAll(/^ {2}([A-Za-z]\w*):/gm)];
+    return above[above.length - 1]?.[1];
+  });
+  expect(members, "describe it with read or send (client.ts)").toEqual(CALLS_ITSELF);
+});
+
+// useAction keeps a press's busy state, from the press until the page shows the result, and the store keeps a
+// read's (`loading`, `refreshing`). A flag a page keeps itself ends when its own code says, which can be before
+// the page shows the result.
+const BUSY_FLAG = /const \[(busy|saving|loading|doing|sending|submitting)\s*,[^\]]*\]\s*=\s*useState\b/;
+
+test("only useAction keeps a busy flag", () => {
+  expect(having(BUSY_FLAG, ["action.ts"]), "show the action's busy (action.ts), or the read's loading (data.ts)").toEqual([]);
 });
 
 test("every kind of change makes some read out of date", () => {

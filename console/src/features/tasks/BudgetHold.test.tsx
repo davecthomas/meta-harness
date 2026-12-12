@@ -8,6 +8,7 @@ import { theme } from "../../theme";
 import { fakeTime, pass } from "../../testClock";
 import { BudgetHold } from "./BudgetHold";
 import { REREAD_MS } from "./budgetAnswer";
+import { MANAGER_RAISING_MS } from "./api";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -296,17 +297,18 @@ test("a raise that did not happen brings the buttons back with the reason", () =
   expect(screen.getByRole("button", { name: "Raise the limit and carry on" })).toBeTruthy();
 });
 
-test("on an open page the task is read again when the 2 minutes end, and the buttons come back", async () => {
+test("while the Task Manager is about to raise, the store reads the task on a pace, and the buttons come back once its 2 minutes end", async () => {
   fakeTime("2026-11-18T10:00:00Z");
   const until = "2026-11-18T10:02:00Z";
   // While the Task Manager raises the limit it has the task, so no answer is served; once its 2 minutes end with
   // no raise, the hold is the operator's again and its answers are served (moves.served).
   const raising = { ...asServed(WITH_REQUEST), standing: { owner: "supervisor", situation: "budget_hold_raising", moves: [], recommended: null } as unknown as Task["standing"], budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: true, says: "The Task Manager is raising this task's limit.", until } } } as Task;
   const later = { ...asServed(WITH_REQUEST), budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: false, says: "The Task Manager did not raise this task's limit within 2 minutes, so it is up to you now." } } } as Task;
+  // The Task API works out on each read whether the 2 minutes have ended (raise_limit.for_page), and no event says so.
   const urls: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
     urls.push(url);
-    return Promise.resolve(new Response(JSON.stringify(urls.length === 1 ? raising : later), { status: 200, headers: { "Content-Type": "application/json" } }));
+    return json(Date.now() < Date.parse(until) ? raising : later);
   });
   render(
     <MantineProvider theme={theme}>
@@ -316,10 +318,16 @@ test("on an open page the task is read again when the 2 minutes end, and the but
     </MantineProvider>,
   );
   expect(screen.queryByTestId("grant-request")).toBeNull();
-  await pass(121_000);
-  // The page's own first read, and the one when the 2 minutes end.
-  expect(urls.length).toBe(2);
+  await pass(119_000);
+  expect(screen.queryByTestId("grant-request")).toBeNull();
+  // The page's own first read, then one on each turn of the pace.
+  expect(urls.length).toBe(1 + Math.floor(119_000 / MANAGER_RAISING_MS));
+  await pass(MANAGER_RAISING_MS);
   expect(screen.getByTestId("grant-request")).toBeTruthy();
+  // The buttons are back, so the pace ends with them.
+  const read = urls.length;
+  await pass(5 * MANAGER_RAISING_MS);
+  expect(urls.length).toBe(read);
 });
 
 // Holds the answer to the hold until the test refuses it. Each read of the task answers it as it is.

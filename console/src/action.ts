@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { afterFailedChange, refused, transmit, type Send } from "./client";
+import { refused, transmit, type Send } from "./client";
 import { errorMore, errorText } from "./components/ReadFailed";
 import { sent, unanswered, untilForgotten } from "./data";
 
@@ -57,9 +57,12 @@ export class PartlyDone extends Error {
 
 export const NOTHING_CHANGED = "Nothing changed.";
 export const CHECK_FIRST = "No answer came back, so Muxxy may have made the change anyway. The page now shows where things stand: check it before you try again.";
+// After a failure that came from no described send, such as a read the handler made first or a step of its own.
+// The store read nothing again, and the stream of changes still tells the page of a change Muxxy made (changes.ts).
+export const SHOWS_IF_MADE = "No answer came back, so Muxxy may have made the change anyway. The page shows the change if Muxxy made it, so check it before you try again.";
 
-// The failures after which the page read again all the send would change. A call the handler makes itself, with
-// no description, reads nothing again, and its failure says to reload the page.
+// The failures after which the page read again all the send would change. A failure from anything else read
+// nothing again (SHOWS_IF_MADE).
 const readAgain = new WeakSet<object>();
 
 function failure(err: unknown): Failure {
@@ -67,7 +70,7 @@ function failure(err: unknown): Failure {
   if (err instanceof PartlyDone) return { ...failure(err.stopped), next: err.next, answered: false };
   if (refused(err)) return { said: errorText(err), more: errorMore(err), next: NOTHING_CHANGED, answered: true };
   const shown = !!err && typeof err === "object" && readAgain.has(err);
-  return { said: errorText(err), more: errorMore(err), next: shown ? CHECK_FIRST : afterFailedChange(err), answered: false };
+  return { said: errorText(err), more: errorMore(err), next: shown ? CHECK_FIRST : SHOWS_IF_MADE, answered: false };
 }
 
 // Runs a send and shows its answer. With no answer, the store reads again all the send would change, so a part

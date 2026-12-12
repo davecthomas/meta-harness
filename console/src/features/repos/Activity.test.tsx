@@ -115,7 +115,7 @@ test("a failed read keeps what was found and says what to do, until a read succe
   failing = true;
   await act(async () => void (await changed({ kinds: ["task"] })));
   expect((await screen.findByTestId("read-failed")).textContent).toBe(
-    "Could not read the pull requests: the planner refused. Reload the page to try again.",
+    "Could not read the pull requests: the planner refused. The page tries again in 30 seconds.",
   );
   expect(screen.getByTestId("repo-activity-o/web")).toBeTruthy();
 
@@ -127,7 +127,7 @@ test("a failed read keeps what was found and says what to do, until a read succe
 test("an answer with no repos, from a planner not yet updated, is a failed read and not an empty list", async () => {
   show(() => json({ days: 91, total: 1, left_out: 0, prs: [pr("t-1", "o/api", "merged")] }));
   expect((await screen.findByTestId("read-failed")).textContent).toBe(
-    "Could not read the pull requests: Muxxy is being updated. Reload the page to try again.",
+    "Could not read the pull requests: Muxxy is being updated. The page tries again in 30 seconds.",
   );
   expect(screen.queryByTestId("no-repo-activity")).toBeNull();
 });

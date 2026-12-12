@@ -260,8 +260,9 @@ export function NewGoal() {
   const [error, setError] = useState<string | null>(null);
   // The form as it was when a save failed: once it changes, that error no longer applies.
   const [failedFor, setFailedFor] = useState<string | null>(null);
-  // Which button submitted the form: Save (false) or Save and start (true). Null while not saving.
-  const [saving, setSaving] = useState<boolean | null>(null);
+  // Whether the last save starts the goal: Save and start (true) or Save (false). The save is busy while its send
+  // is (saver, below), so only the button pressed shows it.
+  const [starting, setStarting] = useState(false);
   const start = useRef(true);
 
   // The goal this one follows on from: its repos and settings fill the form, and the statement starts with its
@@ -605,7 +606,7 @@ export function NewGoal() {
       setFailedFor(sent);
       return null;
     }
-    setSaving(started);
+    setStarting(started);
     try {
       const goal = await saver.send(api.createGoal({
         // A watching goal takes its title and words from its label: the server refuses any other.
@@ -661,8 +662,6 @@ export function NewGoal() {
       setError(errorText(err));
       setFailedFor(sent);
       return null;
-    } finally {
-      setSaving(null);
     }
   }
 
@@ -1060,10 +1059,10 @@ export function NewGoal() {
               {waits && <Text size="sm" c="dimmed" ta="right" data-testid="save-cannot-wait">{SAVE_CANNOT_WAIT}</Text>}
               <Group justify="flex-end">
                 <Button variant="default" onClick={() => navigate(-1)}>Cancel</Button>
-                {!watching && <Button type="submit" variant="default" leftSection={<IconDeviceFloppy size={16} />} loading={saving === false} disabled={saving === true || !!lacking || waits} onClick={() => (start.current = false)}>
+                {!watching && <Button type="submit" variant="default" leftSection={<IconDeviceFloppy size={16} />} loading={saver.busy && !starting} disabled={(saver.busy && starting) || !!lacking || waits} onClick={() => (start.current = false)}>
                   Save
                 </Button>}
-                <Button type="submit" variant="filled" leftSection={<IconPlayerPlay size={16} />} loading={saving === true} disabled={saving === false || !!lacking} onClick={() => (start.current = true)}>
+                <Button type="submit" variant="filled" leftSection={<IconPlayerPlay size={16} />} loading={saver.busy && starting} disabled={(saver.busy && !starting) || !!lacking} onClick={() => (start.current = true)}>
                   {startLabel}
                 </Button>
               </Group>

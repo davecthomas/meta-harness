@@ -9,7 +9,7 @@ import { ActionButton } from "../../components/ActionButton";
 import { Failed } from "../../components/Failed";
 import { ApiError } from "../../client";
 import { useAction, type Run } from "../../action";
-import { readNow } from "../../data";
+import { readNow, useData } from "../../data";
 import { RaiseGoalBudget } from "../goals/budget";
 import type { BudgetResume } from "../goals/api";
 import { useBudgetAnswer } from "./budgetAnswer";
@@ -46,18 +46,10 @@ export function BudgetHold({ task }: { task: Task }) {
   useEffect(() => {
     setLimit(askedTo ? Number(askedTo) : Math.ceil(current * 1.5) || 10);
   }, [current, askedTo]);
-  // While the Task Manager is about to raise, read the task again when its 2 minutes end, so the buttons come
-  // back on an open page if the raise never happened.
+  // While the Task Manager is about to raise, the store reads the task on a pace, so the buttons come back on an
+  // open page once its 2 minutes end with no raise. Every part showing the task shows each read.
   const raising = manager?.raising === true;
-  const until = manager?.until;
-  useEffect(() => {
-    if (!raising) return;
-    const end = until ? Date.parse(until) : NaN;
-    const wait = Number.isNaN(end) ? 120_000 : Math.max(0, end - Date.now());
-    const timer = setTimeout(reread, wait + 1000);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [raising, until, task.id]);
+  useData(raising ? api.taskRaising(task.id) : null);
   // Shown while the served moves offer an answer to the hold (moves.served), or while the Task Manager is about to
   // raise it (its words are shown then): none where Muxxy raises the limit or ends the hold itself at the goal's
   // autonomy. Which budget it is is served too: the request's own `for`.
