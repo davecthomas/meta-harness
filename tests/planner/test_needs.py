@@ -100,6 +100,30 @@ def test_a_goal_being_planned_is_held_until_its_plan_waits_on_the_operator():
     assert goal_standing("active", [], plan_waits=True)["state"] != "needs_you", "only a goal being planned"
 
 
+def test_a_plan_saved_after_its_goal_was_read_is_asked_about(monkeypatch):
+    """The list reads the goal, then its plan. The plan's save clears the goal's planning task in the same commit,
+    and it landed between the two reads: the plan waited for approval, and the list left it out as a version the
+    planner was still writing."""
+    from contextlib import nullcontext
+
+    from meta_harness import db
+    from meta_harness.planner import base_fix, plan_review, suggestions
+
+    saved = {"version": 2, "task_id": "t-2", "invalid": [], "gaps": [], "drafts": [{"name": "store"}]}
+    monkeypatch.setattr(db, "session", lambda *_, **__: nullcontext(None))
+    monkeypatch.setattr(needs.store, "links", lambda conn, goal_id: [])
+    monkeypatch.setattr(needs.plans, "latest", lambda conn, goal_id: saved)
+    monkeypatch.setattr(suggestions, "current", lambda goal_id: None)
+    monkeypatch.setattr(plan_review, "marked", lambda goal_id, plan, goal: plan)
+    monkeypatch.setattr(base_fix, "needs_asking", lambda goal: [])
+    read_before = {"id": "g-1", "status": "planning", "autonomy": "standard", "repos": ["o/r"], "plan_task_id": "t-2"}
+    read_before |= {"budget_state": None, "label": "mh:g-1"}
+
+    assert [need["action"] for need in needs.of_goal(read_before, [])] == ["approve_plan"]
+    # The planner is writing the version after it: the saved one is being replaced, and asks nothing.
+    assert needs.of_goal({**read_before, "plan_task_id": "t-3"}, []) == []
+
+
 def test_every_action_the_planner_serves_is_one_the_console_knows():
     """A watching goal's budget need once fell to the console's default button, Show the goal's issues, under the
     label Raise the budget or stop watching: the console's list of actions lacked it."""
