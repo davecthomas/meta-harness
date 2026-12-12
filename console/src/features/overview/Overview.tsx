@@ -145,38 +145,31 @@ function NeedsYouRow({ item }: { item: NeedsYouItem }) {
   );
 }
 
-// Today's spend across every goal, and the five tasks that cost the most today, from today's attempts.
+// Today's spend across every task, and the five tasks that cost the most today: the planner's one figure, which its
+// report's facts carry too (overview.py `tasks_spent_today`).
 export function TodaySpend() {
-  // A finished attempt is a change to spend: read again only then, since a change to any task would read 2000 events.
-  const { data: attempts, error: failed } = useData(api.recentEvents(["attempt_finished"], 2000, undefined, ["spend"]));
-  if (failed && !attempts) return <ReadFailed what="today's spend" error={failed} />;
-  if (!attempts) return null;
-  const today = new Date().toISOString().slice(0, 10);
-  const byTask: Record<string, number> = {};
-  for (const e of attempts) {
-    if (!e.time_utc.startsWith(today) || !e.task_id) continue;
-    byTask[e.task_id] = (byTask[e.task_id] ?? 0) + (Number(e.payload.spent_usd) || 0);
-  }
-  const total = Object.values(byTask).reduce((a, b) => a + b, 0);
-  const top = Object.entries(byTask).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  const { data: today, error: failed } = useData(api.spendToday());
+  if (failed && !today) return <ReadFailed what="today's spend" error={failed} />;
+  if (!today) return null;
+  const top = today.top;
   return (
     <Paper p="md" mb="lg" withBorder data-testid="today-spend">
       <Group justify="space-between" align="flex-start" wrap="wrap">
         <div>
           <Text size="xs" c="dimmed" tt="uppercase" fw={600}>Spent today</Text>
-          <Text size="xl" fw={700}>${total.toFixed(2)}</Text>
+          <Text size="xl" fw={700}>${Number(today.spent_usd).toFixed(2)}</Text>
         </div>
         {top.length > 0 && (
           <Stack gap={2}>
             <Text size="xs" c="dimmed">Most expensive tasks today</Text>
-            {top.map(([id, usd]) => (
-              <Group key={id} gap="xs">
-                <TaskName id={id} size="xs" />
-                <Text size="xs">${usd.toFixed(2)}</Text>
+            {top.map(({ task_id, spent_usd }) => (
+              <Group key={task_id} gap="xs">
+                <TaskName id={task_id} size="xs" />
+                <Text size="xs">${Number(spent_usd).toFixed(2)}</Text>
               </Group>
             ))}
             <Text size="xs" fw={650} pt={2} style={{ borderTop: "1px solid var(--mantine-color-default-border)" }} data-testid="today-top-total">
-              Total of these {top.length}: ${top.reduce((all, [, usd]) => all + usd, 0).toFixed(2)}
+              Total of these {top.length}: ${top.reduce((all, { spent_usd }) => all + Number(spent_usd), 0).toFixed(2)}
             </Text>
           </Stack>
         )}

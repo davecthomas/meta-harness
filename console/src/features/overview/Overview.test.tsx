@@ -9,7 +9,7 @@ import { Announcer } from "../../components/Announcer";
 import { saysOnce } from "../../saysOnce";
 import { theme } from "../../theme";
 import { StartAfter } from "../goals/StartAfter";
-import { Overview } from "./Overview";
+import { Overview, TodaySpend } from "./Overview";
 import { forgetNeeds } from "./needsYou";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -91,4 +91,20 @@ test("the Overview, Start after and the live region on one page make one request
   await screen.findByRole("link", { name: /^Open goals: 2\./ });
   await waitFor(() => expect(screen.queryByPlaceholderText("Reading the open goals")).toBeNull());
   expect(asked.filter((url) => url.startsWith("/v1/goals?status="))).toHaveLength(1);
+});
+
+test("Spent today shows the planner's figure and its top tasks, and reads no events itself", async () => {
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", (url: string) => {
+    asked.push(url);
+    if (url.startsWith("/v1/overview/spend-today")) {
+      return Promise.resolve(json({ day: "2026-12-12", spent_usd: "2512.5", top: [{ task_id: "t-1", spent_usd: "2000" }, { task_id: "t-2", spent_usd: "12.25" }] }));
+    }
+    return Promise.resolve(json({ detail: "not here" }, 404));
+  });
+  render(<MantineProvider theme={theme}><MemoryRouter><TodaySpend /></MemoryRouter></MantineProvider>);
+  const tile = await screen.findByTestId("today-spend");
+  expect(tile.textContent).toContain("$2512.50");
+  expect(within(tile).getByTestId("today-top-total").textContent).toBe("Total of these 2: $2012.25");
+  expect(asked.filter((url) => url.startsWith("/v1/events"))).toEqual([]);
 });
