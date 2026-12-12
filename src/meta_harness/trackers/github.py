@@ -23,9 +23,11 @@ from meta_harness.trackers.base import (
     CLOSED_WONT_DO,
     ASSIGNEE,
     DONE,
+    NO_STATUS,
     TODO,
     Issue,
     Marked,
+    Ready,
     Source,
     Supported,
     TrackerError,
@@ -336,8 +338,9 @@ class GitHubTracker:
         """Any open issue will do: this tracker has no status but open and closed."""
         return ""
 
-    async def make_ready(self, ref: str) -> bool:
-        return False
+    async def make_ready(self, ref: str) -> Ready:
+        """Nothing to move: this tracker has no status but open and closed."""
+        return Ready(NO_STATUS)
 
     async def close_unplanned(self, ref: str) -> bool:
         """Closes the issue as not planned, GitHub's own reason for work that will not be done."""
