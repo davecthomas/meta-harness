@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Anchor, Badge, Button, Checkbox, Group, Loader, Modal, MultiSelect, Stack, Table, Text, Tooltip, type ComboboxItem } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
-import { api, issueUrl, type IssueProgress, type IssueSource, type SizingRecord } from "../../api";
+import { api, issueUrl, type IssueProgress, type IssueSource } from "../../api";
 import { ErrorAlert } from "../../components/ui";
 import { errorText } from "../../components/ReadFailed";
-import { FixIssue, fixable, withSizing } from "./FixIssue";
+import { FixIssue, fixable } from "./FixIssue";
 import { SizingDoubts, gapText } from "./sizing";
 import { close, index, keyOf, keysIn, linksIn, match } from "./findIssues";
 import { PAUSE_MS, finder, readKeys, useDescriptions, useOpenIssues, type FoundIssue, type FoundKey } from "./issueFinder";
@@ -22,13 +22,13 @@ function ageText(seconds: number): string {
 
 // What the goal's sizing marks on one of its issues in the list, and Fix with AI for it.
 // It stays mounted once fixed, to say what the fix added.
-function MarkedRow(props: { goalId: string; issue: IssueProgress; onFixed: (sizing: SizingRecord | null) => void }) {
+function MarkedRow(props: { goalId: string; issue: IssueProgress }) {
   const gap = fixable(props.issue) ? gapText(props.issue.missing) : null;
   return (
     <Stack gap={2} data-testid={`picker-marks-${props.issue.ref}`}>
       {gap && <Text size="xs" c="yellow.8">{gap}</Text>}
       <SizingDoubts issue={props.issue} />
-      <FixIssue goalId={props.goalId} issue={props.issue} onAccepted={props.onFixed} />
+      <FixIssue goalId={props.goalId} issue={props.issue} />
     </Stack>
   );
 }
@@ -72,14 +72,10 @@ export function IssuesPicker(props: {
   const [failedAction, setError] = useState<string | null>(null);
   const error = failedAction ?? registered.error;
   // The goal's own issues as the planner sized them, by ref: a row it marks offers Fix with AI.
-  // The marks only add to the list: when they cannot be read, the picker works as before without them.
+  // The marks only add to the list: when they cannot be read, the picker works as before without them. An accepted
+  // fix shows from the store's own read of them, which the accept makes before its button lets go.
   const sizedRead = useData(props.opened && props.goalId ? api.goalIssuesChecked(props.goalId) : null).data;
-  const [fixed, setFixed] = useState<Record<string, IssueProgress>>({});
-  useEffect(() => setFixed({}), [sizedRead]);
-  const sized = useMemo<Record<string, IssueProgress>>(
-    () => ({ ...Object.fromEntries((sizedRead?.issues ?? []).map((i) => [i.ref, i])), ...fixed }),
-    [sizedRead, fixed],
-  );
+  const sized = useMemo<Record<string, IssueProgress>>(() => Object.fromEntries((sizedRead?.issues ?? []).map((i) => [i.ref, i])), [sizedRead]);
 
   // The picker starts again each time it opens, and only then. A goal's page rebuilds its lists on each refresh,
   // and starting again on those would wipe what the person typed and picked every few seconds.
@@ -396,11 +392,7 @@ export function IssuesPicker(props: {
                   </Group>
                   <Anchor href={issueUrl(row.ref) ?? undefined} target="_blank" size="xs" ff="monospace">{row.ref.replace(/^github:/, "")}</Anchor>
                   {props.goalId && sized[row.ref] && (
-                    <MarkedRow
-                      goalId={props.goalId}
-                      issue={sized[row.ref]}
-                      onFixed={(sizing) => sizing && setFixed((all) => ({ ...all, [row.ref]: withSizing(sized[row.ref], sizing) }))}
-                    />
+                    <MarkedRow goalId={props.goalId} issue={sized[row.ref]} />
                   )}
                 </Table.Td>
                 <Table.Td>

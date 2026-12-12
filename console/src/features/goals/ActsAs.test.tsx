@@ -44,6 +44,10 @@ test("a takeover shows at once, and a later change to whose access the goal uses
   now = { acts_as: "sam", login: "octo-sam", state: "connected", mine: false, can_take: true };
   await act(() => changed({ kinds: ["goal"], goal: GOAL.id }));
   await waitFor(() => expect(screen.getByTestId("acts-as").textContent).toContain("octo-sam"));
+  // That operator's connection breaks: a change to an account, which names no goal, reads it again too.
+  now = { ...now, state: "broken" };
+  await act(() => changed({ kinds: ["account"] }));
+  await waitFor(() => expect(screen.getByTestId("acts-as").textContent).toContain("GitHub refused the connection"));
 });
 
 test("whose access the goal uses that cannot be read says why once, and the alert's own button reloads", async () => {

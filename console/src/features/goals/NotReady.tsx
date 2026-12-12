@@ -1,9 +1,9 @@
 import { IssueLink } from "../../components/ui";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Alert, Button, Checkbox, Group, List, Loader, Modal, Paper, Stack, Text } from "@mantine/core";
 import { api, type IssueProgress } from "../../api";
 import { errorText, ReadFailed } from "../../components/ReadFailed";
-import { useData } from "../../data";
+import { fresh, useData } from "../../data";
 import { useAction } from "../../action";
 
 // The goal's issues that stay where they are because they are not in the status their project needs. The
@@ -21,11 +21,26 @@ function Issue({ issue }: { issue: IssueProgress }) {
 }
 
 // The dialog: only the issues that are not ready, each with a checkbox. A checked one is included, and the rest
-// are left out. It reads them when it opens, so it never offers one that became ready since.
+// are left out. It reads them when it opens, so it never offers one that became ready since: a tracker sends no
+// event when an issue's status changes, and the page may hold a copy read before that.
 function ChooseDialog({ goalId, onClose, onDone }: { goalId: string; onClose: () => void; onDone: () => void }) {
   const read = useData(api.goalIssuesChecked(goalId));
-  const issues: IssueProgress[] | null = read.data ? notReady(read.data.issues) : null;
-  const failed = issues ? null : read.error;
+  // How the read begun as the dialog opened ended. Until it lands, the list is not offered. After it fails, the
+  // list is offered once the store's next read lands.
+  const [opening, setOpening] = useState<"reading" | "landed" | "failed">("reading");
+  useEffect(() => {
+    let shown = true;
+    fresh(api.goalIssuesChecked(goalId)).then(
+      () => shown && setOpening("landed"),
+      () => shown && setOpening("failed"),
+    );
+    return () => {
+      shown = false;
+    };
+  }, [goalId]);
+  const current = opening === "landed" || (opening === "failed" && read.error === null);
+  const issues: IssueProgress[] | null = current && read.data ? notReady(read.data.issues) : null;
+  const failed = opening === "failed" && !issues ? read.error : null;
   const [error, setError] = useState<string | null>(null);
   const { busy: saving, act } = useAction();
   const [included, setIncluded] = useState<string[]>([]);
