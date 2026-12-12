@@ -3,7 +3,7 @@ import { api, type Goal, type Task } from "../../api";
 import { call, listed, read } from "../../client";
 import { forget, put, readNow, shown, useData } from "../../data";
 import type { Served } from "../../said";
-import { needLink, type Need } from "../goals/needActions";
+import { needLink, raisesGoalBudget, type Need } from "../goals/needActions";
 
 // What needs the operator, as one list with one count, decided in one place: the planner's GET /v1/needs
 // (planner/needs.py). The Overview's list and tile, the header's inbox and the buttons on the report's rows
@@ -83,8 +83,8 @@ function item(need: ServerNeed, tasks: Map<string, Task>, goals: Map<string, Goa
   const goal = need.goal_id ? goals.get(need.goal_id) : undefined;
   const pr = need.action === "merge" && need.pr_url && /^https?:/.test(need.pr_url) ? need.pr_url : undefined;
   return {
-    // The keys a row has always had: a task's, and a goal's budget's.
-    key: need.task_id ? `task-${need.task_id}` : need.action === "raise_budget" ? `goal-${need.goal_id}` : need.key,
+    // The keys a row has always had: a task's, and a goal's budget's (raisesGoalBudget).
+    key: need.task_id ? `task-${need.task_id}` : raisesGoalBudget(need.action) ? `goal-${need.goal_id}` : need.key,
     action: need.asks,
     title: need.title || need.goal,
     // A need about a goal opens its page at the need, in the tab it belongs to.
