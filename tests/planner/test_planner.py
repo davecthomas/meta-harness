@@ -896,6 +896,78 @@ def test_a_goal_is_drafted_from_issues_picked_by_hand_with_no_label(parts):
     assert drafted.json()["label"] is None and sorted(drafted.json()["refs"]) == sorted([first, second])
 
 
+def spied(tracker) -> list[str]:
+    """What the tracker is asked from here on, each read and each list, so a test sees what a route read before
+    it answered."""
+    asked: list[str] = []
+    read, list_open = tracker.read, tracker.list_open
+
+    async def reading(ref):
+        asked.append(f"read {ref}")
+        return await read(ref)
+
+    async def listing(repo, label):
+        asked.append(f"list {repo} {label}")
+        return await list_open(repo, label)
+
+    tracker.read, tracker.list_open = reading, listing
+    return asked
+
+
+def test_a_draft_refuses_a_picked_ref_outside_the_goals_repos_before_any_tracker_read(parts):
+    """The deployment's tracker access reads no issue a person could not pick: each ref is checked first."""
+    from meta_harness.planner.drafting import Draft
+
+    _, tracker, _ = parts
+    inside = tracker.add(REPO, _number(), labels=[], title="Inside")
+    asked = spied(tracker)
+    drafted = []
+
+    async def drafter(label_asked, issues):
+        drafted.append(label_asked)
+        return Draft(title="T", statement="S", theme="Th", modality="fix", model="claude:m", usd_cost="0.001")
+
+    refs = [inside, "github:o/elsewhere#1"]
+    with _drafting_api(parts, drafter) as client:
+        by_hand = client.post("/v1/goals/draft", json={"repos": [REPO], "refs": refs}, headers=OPERATOR)
+        labeled = client.post(
+            "/v1/goals/draft", json={"label": _label(), "repos": [REPO], "refs": refs}, headers=OPERATOR
+        )
+
+    for refused in (by_hand, labeled):
+        assert refused.status_code == 422, refused.text
+        assert "is in o/elsewhere, which is not one of the goal's repos" in refused.json()["detail"]
+    assert asked == [] and drafted == []
+
+
+def test_a_draft_keeps_a_picked_ref_typed_in_other_casing(parts):
+    """A ref is checked once, and the draft holds the issue that check named, whatever case was typed."""
+    from meta_harness.planner.drafting import Draft
+
+    _, tracker, _ = parts
+    label = _label()
+    picked = tracker.add(REPO, _number(), labels=[], title="Picked")
+    labeled = tracker.add(REPO, _number(), labels=[label], title="Labeled")
+    seen = []
+
+    def typed(ref: str) -> str:
+        return ref.replace(REPO, REPO.upper())
+
+    async def drafter(label_asked, issues):
+        seen.append((label_asked, [i.ref for i in issues]))
+        return Draft(title="T", statement="S", theme="Th", modality="fix", model="claude:m", usd_cost="0.001")
+
+    with _drafting_api(parts, drafter) as client:
+        by_hand = client.post("/v1/goals/draft", json={"repos": [REPO], "refs": [typed(picked)]}, headers=OPERATOR)
+        with_label = client.post(
+            "/v1/goals/draft", json={"label": label, "repos": [REPO], "refs": [typed(labeled)]}, headers=OPERATOR
+        )
+
+    assert by_hand.status_code == 200 and with_label.status_code == 200
+    assert by_hand.json()["refs"] == [picked] and with_label.json()["refs"] == [labeled]
+    assert seen == [("the issues picked by hand", [picked]), (label, [labeled])]
+
+
 def test_a_title_is_written_for_a_description_before_the_goal_is_saved(parts):
     from meta_harness.planner.drafting import Draft
 
