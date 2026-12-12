@@ -2,19 +2,23 @@
 
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { answer } from "./world";
+import { serve } from "./world";
 
 // What axe in jsdom cannot see: where things are drawn. Each route is opened in a real browser over the fake
 // world, tabbed through, and checked for focus hidden under the header, an open menu or a dialog (WCAG 2.4.11),
 // for a skip link that is first in the tab order, and for color contrast and target size in both themes. On a
-// 360 px phone, with long text, no page is wider than the screen.
+// 360 px phone, with long text, no page is wider than the screen and nothing is cut off at its edge (1.4.10
+// Reflow). The world answers every read a route makes, so each check runs over a page with data to draw, never
+// over a loader or an error.
 
-// Every route in the route table, with a fixture for each parameter (the list in src/features/*/index.ts).
+// Every route in the route table that draws a page, with a fixture for each parameter (the list in
+// src/features/*/index.ts), and each of the goal page's tabs. The rest only send the browser to one of these.
 const ROUTES = [
-  "/", "/goals", "/goals/new", "/goals/g-1", "/goals/g-1/plan", "/tasks", "/tasks?show=all", "/tasks/t-1", "/tasks/t-2?tab=checks",
+  "/", "/goals", "/goals/new", "/goals/g-1", "/goals/g-1?tab=overview", "/goals/g-1?tab=plan", "/goals/g-1?tab=spend",
+  "/goals/g-1?tab=settings", "/goals/g-1/plan", "/tasks", "/tasks?show=all", "/tasks/t-1", "/tasks/t-2?tab=checks",
   "/repos", "/repos?tab=activity", "/performance", "/config", "/settings", "/setup", "/help",
   "/sysadmin", "/sysadmin/users", "/sysadmin/pages", "/sysadmin/deploys", "/sysadmin/health", "/sysadmin/logs",
-  "/sysadmin/audit", "/sysadmin/cloud", "/sysadmin/costs", "/sysadmin/reviewers", "/github/connected",
+  "/sysadmin/audit", "/sysadmin/cloud", "/sysadmin/costs", "/sysadmin/scale", "/sysadmin/reviewers", "/github/connected",
 ];
 // Views a route shows only once a control on it is picked: the route, and the label of the control to pick.
 // The goal's Graph draws each issue with a task as a link, so its tab walk and contrast cover the nodes.
@@ -28,12 +32,13 @@ const PHONE = { width: 360, height: 740 };
 // or an email can be long. The phone pass serves the world with such text, so a page that fits only short text
 // fails. What a need asks (`asks`) stays as it is: it is a short label from a fixed table, not written text.
 const LONG_REPO = "example-organization/a-rather-long-repository-name";
-const LONG_EMAIL = "firstname.a-rather-long-lastname@example-company.example.com";
+// An email keeps its own name first, so two people stay two: a list of them picks from distinct values.
+const LONG_EMAIL = ".a-rather-long-lastname@example-company.example.com";
 const LONG_TAIL = "in src/meta_harness/run_service/a_rather_long_module_name.py at https://example.com/a/rather/long/link/1234567890";
 function lengthened(value: unknown, key = ""): unknown {
   if (typeof value === "string") {
     if (key === "asks" || /^\d{4}-\d\d-\d\dT/.test(value)) return value;
-    if (/^[^\s@]+@[^\s@]+$/.test(value)) return LONG_EMAIL;
+    if (/^[^\s@]+@[^\s@]+$/.test(value)) return `${value.split("@")[0]}${LONG_EMAIL}`;
     const named = value.replace(/(?<![\w-])o\/r(?![\w-])/g, LONG_REPO);
     return named.includes(" ") ? `${named} ${LONG_TAIL}` : named;
   }
@@ -42,25 +47,11 @@ function lengthened(value: unknown, key = ""): unknown {
   return value;
 }
 
-// Answers /v1 from the fake world, and the stream the pages open with nothing in it. `long` serves it with long text.
-async function serve(page: Page, long = false): Promise<void> {
-  await page.addInitScript(() => {
-    class Quiet { close() {} addEventListener() {} removeEventListener() {} }
-    (window as unknown as { EventSource: unknown }).EventSource = Quiet;
-  });
-  await page.route(/\/(v1|auth)\//, async (route) => {
-    const request = route.request();
-    const url = new URL(request.url());
-    const found = request.method() === "GET" ? answer("working", url) : url.pathname === "/auth/stream-ticket" ? { base: "", ticket: null } : undefined;
-    const body = long && request.method() === "GET" ? lengthened(found) : found;
-    await route.fulfill({ status: body === undefined ? 404 : 200, contentType: "application/json", body: JSON.stringify(body ?? { detail: "not stubbed" }) });
-  });
-}
-
-// pick: the label of a control to pick once the page is drawn, for a view no address names.
-async function open(page: Page, route: string, theme: (typeof THEMES)[number], long = false, pick?: string): Promise<void> {
+// pick: the label of a control to pick once the page is drawn, for a view no address names. Returns the requests
+// the fake world had no answer for. `long` serves the world with long text.
+async function open(page: Page, route: string, theme: (typeof THEMES)[number], long = false, pick?: string): Promise<Set<string>> {
   await page.emulateMedia({ colorScheme: theme });
-  await serve(page, long);
+  const { missing } = await serve(page, long ? { shape: (body) => lengthened(body) } : {});
   await page.goto(route);
   await page.locator("main").first().waitFor();
   await page.waitForLoadState("networkidle");
@@ -75,6 +66,7 @@ async function open(page: Page, route: string, theme: (typeof THEMES)[number], l
       document.body.removeAttribute("tabindex");
     });
   }
+  return missing;
 }
 
 // What the focused element is under, or "" when nothing covers it. The header, an open menu, a listbox and a
@@ -101,9 +93,12 @@ async function coveredBy(page: Page): Promise<string> {
   });
 }
 
-// Where a page gets wider than the screen: each element whose box or own text runs past the screen's right edge
-// while its parent's box does not, and that no box inside the screen clips. Each is named, with how far it
-// reaches, so it can be fixed in its own component.
+// Where a page gets wider than the screen, or cuts off what it shows at the screen's edge: each element whose box
+// or own text runs past the screen's right edge while its parent's box does not, and that no box inside the
+// screen holds. A box that scrolls sideways holds anything: a person scrolls to it. A box that clips holds a
+// run of text, which ends in "…" by design, but not a whole element, whose end is then lost: a badge cut off by
+// the alert around it. Each is named, with how far it reaches, so it can be fixed in its own component. Empty
+// when nothing runs past the edge and the page does not scroll sideways.
 async function widest(page: Page): Promise<string[]> {
   return page.evaluate((): string[] => {
     const edge = document.documentElement.clientWidth + 0.5;
@@ -119,10 +114,13 @@ async function widest(page: Page): Promise<string[]> {
       }
       return right;
     };
-    // A box that scrolls or clips, and ends inside the screen, keeps what it holds from widening the page.
+    // A box that ends inside the screen and scrolls holds what is in it. One that clips holds only text.
     const held = (el: Element): boolean => {
+      const whole = boxRight(el) > edge;
       for (let box: Element | null = el; box && box !== document.body; box = box.parentElement) {
-        if (getComputedStyle(box).overflowX !== "visible" && boxRight(box) <= edge) return true;
+        const overflow = getComputedStyle(box).overflowX;
+        const holds = overflow === "auto" || overflow === "scroll" || (!whole && overflow !== "visible");
+        if (holds && boxRight(box) <= edge) return true;
       }
       return false;
     };
@@ -139,8 +137,19 @@ async function widest(page: Page): Promise<string[]> {
       .sort((a, b) => b.right - a.right)
       .slice(0, 5)
       .map((f) => f.line);
-    return found.length ? found : ["no element's box or text reaches past the screen, yet the page scrolls sideways"];
+    if (found.length || document.documentElement.scrollWidth <= document.documentElement.clientWidth) return found;
+    return ["no element's box or text reaches past the screen, yet the page scrolls sideways"];
   });
+}
+
+// Each badge whose label is wider than the label's own box: cut short with "…", or spilling out of the badge.
+// A badge shows its whole label (theme.ts), however little room it has.
+async function cutBadges(page: Page): Promise<string[]> {
+  return page.evaluate((): string[] =>
+    Array.from(document.querySelectorAll(".mantine-Badge-label"))
+      .filter((label) => label.getClientRects().length > 0 && label.scrollWidth > label.clientWidth + 1)
+      .map((label) => `"${(label.textContent ?? "").trim().slice(0, 50)}" needs ${label.scrollWidth} px and has ${label.clientWidth}`),
+  );
 }
 
 const describe = (page: Page) =>
@@ -172,6 +181,11 @@ async function tabThrough(page: Page): Promise<string[]> {
 
 for (const { route, pick } of [...ROUTES.map((route) => ({ route, pick: undefined })), ...PICKED]) {
   test.describe(`the route ${route}${pick ? ` with ${pick} picked` : ""}`, () => {
+    test("reads nothing the fake world has no answer for", async ({ page }) => {
+      const missing = await open(page, route, "light", false, pick);
+      expect([...missing], `${route} asked for these, and drew a loader or an error in their place`).toEqual([]);
+    });
+
     test("has the skip link first in the tab order, and no focused element under the header, a menu or a dialog", async ({ page }) => {
       await open(page, route, "light", false, pick);
       await page.keyboard.press("Tab");
@@ -187,11 +201,12 @@ for (const { route, pick } of [...ROUTES.map((route) => ({ route, pick: undefine
       expect(await tabThrough(page), `focus is hidden under the open menu on ${route}`).toEqual([]);
     });
 
-    test("is no wider than a 360 px phone screen, with long titles, names and links", async ({ page }) => {
+    test("is no wider than a 360 px phone screen, cuts nothing off at its edge, and shows each badge whole, with long titles, names and links", async ({ page }) => {
       await page.setViewportSize(PHONE);
       await open(page, route, "light", true, pick);
       const { width, screen } = await page.evaluate(() => ({ width: document.documentElement.scrollWidth, screen: document.documentElement.clientWidth }));
-      expect(width <= screen ? [] : await widest(page), `${route} is ${width} px wide on a ${screen} px screen`).toEqual([]);
+      expect(await widest(page), `${route} is ${width} px wide on a ${screen} px screen`).toEqual([]);
+      expect(await cutBadges(page), `${route} cuts these badges short`).toEqual([]);
     });
 
     for (const theme of THEMES) {

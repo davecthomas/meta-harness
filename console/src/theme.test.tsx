@@ -48,13 +48,20 @@ for (const scheme of ["light", "dark"] as const) {
   });
 }
 
-test("a badge never shrinks below its label, so no table column cuts it short", () => {
+// The browser test measures it (e2e/accessibility.e2e.ts): jsdom draws nothing, so this checks the rule is served.
+test("a badge clips nothing and wraps between words, so no table column or phone screen cuts it short", () => {
   render(
     <MantineProvider theme={theme}>
       <Badge data-testid="badge">most expensive</Badge>
     </MantineProvider>,
   );
-  expect(screen.getByTestId("badge").style.minWidth).toBe("max-content");
+  const badge = screen.getByTestId("badge");
+  expect(badge.style.overflow).toBe("visible");
+  expect(badge.style.maxWidth).toBe("100%");
+  expect(badge.style.height).toBe("auto");
+  const label = badge.querySelector<HTMLElement>(".mantine-Badge-label")!;
+  expect(label.style.whiteSpace).toBe("normal");
+  expect(label.style.overflow).toBe("visible");
 });
 
 for (const scheme of ["light", "dark"] as const) {

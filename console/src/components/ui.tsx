@@ -112,7 +112,7 @@ export function SubTitle(props: { children: ReactNode; mt?: string | number; mb?
 export function StatusBadge({ status }: { status: string }) {
   const words = statusWords(status);
   const badge = (
-    <Badge color={words.color} variant="light" radius="sm" tt="none" miw="max-content" data-status={status} aria-label={words.meaning ? `${words.label}: ${words.meaning}` : words.label}>
+    <Badge color={words.color} variant="light" radius="sm" tt="none" data-status={status} aria-label={words.meaning ? `${words.label}: ${words.meaning}` : words.label}>
       {words.label}
     </Badge>
   );
