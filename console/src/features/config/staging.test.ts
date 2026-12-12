@@ -102,6 +102,29 @@ test("a refused save's reasons go to the tier, profile, repo or field they name"
   expect(reasonTarget("task_policy", {}, "reviewer x names harness profile y, which the profiles lack")).toBe("reviewers");
 });
 
+// The service's words for a remedy it refuses (`check_task_policy` in config/kinds.py). remedies.retry is the start
+// of remedies.retry_stronger, so a reason lands on a remedy only when it names that remedy whole.
+test("a refused save's reason about a remedy lands on that remedy, named whole", () => {
+  expect(reasonTarget("task_policy", {}, "remedies.retry must be a whole number from 0 to 3: how many tries it makes (0 turns it off)")).toBe("retry");
+  expect(reasonTarget("task_policy", {}, "remedies.retry_stronger must be a whole number from 0 to 3: how many tries it makes (0 turns it off)")).toBe("retry_stronger");
+  expect(reasonTarget("task_policy", {}, "remedies.start_over must be a whole number from 0 to 3: how many tries it makes (0 turns it off)")).toBe("start_over");
+  expect(reasonTarget("task_policy", {}, "remedies.restart_checks must be 0 or 1: the Task Manager restarts a pull request's checks once for each commit, or not at all (0)")).toBe("restart_checks");
+  expect(reasonTarget("task_policy", {}, "remedies.rerun_checks must be a whole number from 0 to 3: how many tries it makes (0 turns it off)")).toBe("rerun_checks");
+  // A name that is no remedy, and the remedies as a whole, have no control: they show above the view.
+  expect(reasonTarget("task_policy", {}, "remedies.retry_forever is no remedy; the remedies with tries are retry")).toBeNull();
+  expect(reasonTarget("task_policy", {}, "remedies must be an object of remedy names and how many tries each makes")).toBeNull();
+});
+
+test("a refused save's reason about a task policy switch or the modes lands on its control", () => {
+  expect(reasonTarget("task_policy", {}, "autonomy_modes must be a list of one or more of ask, standard: the levels a user may pick for a goal")).toBe("autonomy_modes");
+  expect(reasonTarget("task_policy", {}, "budget_policy must be one of block, track: block stops work")).toBe("budget_policy");
+  expect(reasonTarget("task_policy", {}, "writing_pass must be true or false: false posts what a run wrote")).toBe("writing_pass");
+  expect(reasonTarget("task_policy", {}, "credential_redaction must be true or false. True replaces tokens")).toBe("credential_redaction");
+  expect(reasonTarget("task_policy", {}, "review.hold_minutes must be a whole number of minutes, 0 or more")).toBe("hold_minutes");
+  expect(reasonTarget("task_policy", {}, "max_parallel 6 plus system_parallel 3 is more than the 8 sandboxes")).toBe("max_parallel");
+  expect(reasonTarget("task_policy", {}, "system_parallel must be a whole number, 0 or more")).toBe("system_parallel");
+});
+
 test("shapeProblems names each container a kind's view can't read, and passes a document it can", () => {
   expect(shapeProblems("tiers", { tiers: [{ name: "standard", models: ["harness:a/b:c"] }], classifier: {} })).toEqual([]);
   expect(shapeProblems("tiers", { tiers: "standard" })).toEqual(["tiers must be a list"]);
