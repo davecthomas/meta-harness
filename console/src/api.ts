@@ -220,6 +220,8 @@ export interface BudgetRequest {
   goal_id?: string;
   share_usd?: string;
   running?: number;
+  // A hold before a task's parallel first runs: what the whole goal has left, in place of a share.
+  goal_left_usd?: string;
 }
 
 // Where a task's change stands, as the server decides it (src/meta_harness/shown.py STAGES).

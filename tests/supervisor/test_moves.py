@@ -75,6 +75,15 @@ def test_every_move_offered_is_a_known_one_and_only_an_operator_is_offered_any()
         )
 
 
+def test_a_budget_hold_offers_one_raise_that_never_asks_a_person_to_pick_a_budget():
+    # The page's panel draws the one control its hold names (budget_request.for): the task's limit or the goal's.
+    for own_limit in (False, True):
+        held = decide(Facts("running", "running", goal="active", waiting_on="budget", own_limit=own_limit))
+        assert held.moves == ("raise_task_budget", "end_task")
+    raise_it = moves.MOVES["raise_task_budget"]
+    assert " or " not in raise_it and "the budget the task's hold names" in raise_it
+
+
 def test_the_account_of_one_review_reads_plainly_and_a_task_with_none_has_no_account():
     one = Facts("ready", pull="open", goal="active", reviews=1, clean_reviews=1)
     assert moves.account(one) == "its review passed"

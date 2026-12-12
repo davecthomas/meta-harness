@@ -47,7 +47,8 @@ MOVES = {
     "open_egress_setting": "Ask a sysadmin to allow what the agent needed in the sandbox.",
     "install_app": "Open GitHub at Muxxy's GitHub App, to install it on the repository or give it access.",
     # What a task's own page holds a form for: each is a move like any other, drawn by its own panel.
-    "raise_task_budget": "Raise the task's spend limit, or its goal's budget, so the held run starts.",
+    # One move for both holds: the page's panel draws the control for the budget the hold names (budget_request).
+    "raise_task_budget": "Raise the budget the task's hold names, so the held run starts.",
     "end_task": "End the task held for budget. Its pull request stays open.",
     "proceed_review": "Start the fix run now, for the findings left once wrong ones are dismissed.",
     "give_verdict": "Give the verdict of the review round a person took over.",

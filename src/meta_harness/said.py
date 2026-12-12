@@ -313,9 +313,14 @@ KINDS: dict[str, Kind] = {
         "The task is paused: its next run needs more than any one task may spend.",
         "End the task, or first raise the most one task may spend in the task policy.",
     ),
+    # A budget hold names the one budget that lifts it (budget_request.held_for): the task's limit, or the goal's.
     "budget_hold": Kind(
-        "The task is paused at its spend limit or its goal's budget.",
-        "Raise the limit or the budget to carry on, or end the task.",
+        "The task is paused at its spend limit.",
+        "Raise its spend limit to carry on, or end the task.",
+    ),
+    "budget_hold_goal": Kind(
+        "The task is paused: its goal has too little budget left for the next run.",
+        "Raise the goal's budget to carry on, or end the task.",
     ),
     "review_hold": Kind(
         "The review asks for changes, and the fix run waits for you.",

@@ -5,6 +5,10 @@ The reason is a sentence for a person. This module is the one place that writes 
 back, so the Task API can serve the same hold as numbers (`budget_request` on a task that waits on budget) and
 the console can offer the amount in one click instead of leaving the operator to work it out. A test holds
 the two directions together: what `hold_reason` writes, `parse` reads.
+
+A hold asks a person to raise one budget: the task's own spend limit, or its goal's budget. Raising the other
+does not help, and on a parallel hold raising the task's limit asks more of the goal. `held_for` reads which one
+from the reason, so every sentence that names the budget names the same one.
 """
 
 import re
@@ -22,7 +26,7 @@ SHARES_GROW = (
 _HOLD = re.compile(
     rf"^(?P<what>.+?) needs about {_AMOUNT}, and (?P<why>.+)\. "
     r"Raise (?:the goal's budget|the task's spend limit), or end the task"
-    rf"(?:\. {re.escape(SHARES_GROW)})?$",
+    rf"(?P<parallel>\. {re.escape(SHARES_GROW)})?$",
     re.DOTALL,
 )
 _TASK_WHY = re.compile(rf"^the task has {_AMOUNT} left of its {_AMOUNT} spend limit$")
@@ -31,6 +35,11 @@ _HELD = rf"(?:\. {_AMOUNT} is held for runs under way)?"
 _GOAL_WHY = re.compile(
     rf"^goal (?P<goal>\S+) has spent {_AMOUNT} of its {_AMOUNT} budget, which leaves {_AMOUNT} "
     r"for each of its (?P<running>\d+) running tasks" + _HELD + "$"
+)
+# The goal's sentence of a hold before a task's parallel first runs: what the whole goal has left, said once.
+_GOAL_LEFT_WHY = re.compile(
+    rf"^goal (?P<goal>\S+) has {_AMOUNT} left of its {_AMOUNT} budget"
+    rf"(?:, after {_AMOUNT} held for its other tasks' runs)?$"
 )
 # The least a request asks for: a raise of cents would hold the task again at its next run.
 LEAST_ADD_USD = Decimal(1)
@@ -49,6 +58,22 @@ def goal_why(goal_id: str, spent: Any, max_usd: Any, share: Any, running: int, g
         f"leaves {usd(share)} for each of its {running} running tasks"
     )
     return f"{why}. {usd(granted)} is held for runs under way" if Decimal(str(granted or 0)) > 0 else why
+
+
+def goal_left_why(goal_id: str, max_usd: Any, left: Any, granted: Any = "0") -> str:
+    """Why a task's parallel first runs cannot start for the goal's budget: what the whole goal has left once
+    what it holds for its other tasks' runs is taken off (granted). It is said once, as the goal's: it is not an
+    equal share of each running task, as goal_why says for one run."""
+    why = f"goal {goal_id} has {usd(left)} left of its {usd(max_usd)} budget"
+    return f"{why}, after {usd(granted)} held for its other tasks' runs" if Decimal(str(granted or 0)) > 0 else why
+
+
+def held_for(reason: str | None) -> str:
+    """Which one budget a hold asks a person to raise, read from its reason: "task" for the task's own spend
+    limit, "goal" for its goal's budget. The one rule for it: the supervisor's decision and diagnosis read it, and
+    the Task API serves the same `for` (parse) to the page's panel and to Needs you. A reason no hold wrote names
+    the goal's budget, which the Task Manager never raises or ends by itself."""
+    return "task" if (parse(reason) or {}).get("for") == "task" else "goal"
 
 
 def for_goal(why: str) -> bool:
@@ -73,7 +98,9 @@ def parse(reason: str | None) -> dict[str, Any] | None:
     task has left and its limit (`left_usd`, `limit_usd`), and the request itself: `add_usd`, enough for the
     run in whole dollars and at least LEAST_ADD_USD, and `to_usd`, the limit that grants it. For the goal's
     budget: `for` "goal", `goal_id`, `needs_usd` and what the goal leaves each running task (`share_usd`); the
-    goal's own budget resume works out the amount.
+    goal's own budget resume works out the amount. A hold before a task's parallel first runs gives what the whole
+    goal has left (`goal_left_usd`) in place of a share. That holds for a parallel hold written before it had its
+    own sentence too: the amount it gave as each running task's share was what the whole goal had left.
     """
     held = _HOLD.match((reason or "").strip())
     if not held:
@@ -90,6 +117,10 @@ def parse(reason: str | None) -> dict[str, Any] | None:
             "add_usd": str(add),
             "to_usd": str(limit + add),
         }
+    if goal := _GOAL_LEFT_WHY.match(why):
+        return request | {"for": "goal", "goal_id": goal["goal"], "goal_left_usd": goal[2]}
     if goal := _GOAL_WHY.match(why):
+        if held["parallel"]:
+            return request | {"for": "goal", "goal_id": goal["goal"], "goal_left_usd": goal[4]}
         return request | {"for": "goal", "goal_id": goal["goal"], "share_usd": goal[4], "running": int(goal["running"])}
     return None

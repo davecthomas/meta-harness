@@ -59,3 +59,55 @@ def test_a_hold_that_names_what_the_run_is_for_reads_back():
         "the task has $0.40 left of its $3.00 spend limit",
     )
     assert budget_request.parse(reason)["what"] == "a fix for what the security review found (fix run 3)"
+
+
+def test_a_parallel_hold_says_what_the_goal_has_left_once_and_never_as_each_tasks_share():
+    # 3 running tasks and $6 left after $4 held for the others' runs: the goal has $6, not $6 for each task.
+    why = budget_request.goal_left_why("g-1", "20", "6", "4")
+    reason = budget_request.hold_reason("a parallel run", Decimal("7"), why, parallel=True)
+    assert reason == (
+        "a parallel run needs about $7.00, and goal g-1 has $6.00 left of its $20.00 budget, after $4.00 held for "
+        "its other tasks' runs. Raise the goal's budget, or end the task. " + budget_request.SHARES_GROW
+    )
+    assert "each" not in why and reason.count("$6.00") == 1
+
+    assert budget_request.parse(reason) == {
+        "for": "goal",
+        "what": "a parallel run",
+        "needs_usd": "7.00",
+        "goal_id": "g-1",
+        "goal_left_usd": "6.00",
+    }
+    nothing_held = budget_request.goal_left_why("g-1", "20", "6")
+    assert nothing_held == "goal g-1 has $6.00 left of its $20.00 budget"
+    held = budget_request.parse(budget_request.hold_reason("a parallel run", "7", nothing_held, parallel=True))
+    assert held["goal_left_usd"] == "6.00"
+
+
+def test_a_parallel_hold_written_before_its_own_sentence_still_reads_back_with_the_goals_amount_once():
+    # A task held before the deploy keeps its reason: the goal's whole $6 written as each running task's share.
+    old = (
+        "a parallel run needs about $7.00, and goal g-1 has spent $10.00 of its $20.00 budget, which leaves $6.00 "
+        "for each of its 3 running tasks. $4.00 is held for runs under way. Raise the goal's budget, or end the "
+        "task. " + budget_request.SHARES_GROW
+    )
+    asked = budget_request.parse(old)
+    assert asked == {
+        "for": "goal",
+        "what": "a parallel run",
+        "needs_usd": "7.00",
+        "goal_id": "g-1",
+        "goal_left_usd": "6.00",
+    }
+    assert "share_usd" not in asked, "the goal's whole amount is never each task's share"
+
+
+def test_which_budget_a_hold_asks_to_raise_is_read_from_its_reason():
+    task_hold = budget_request.hold_reason("run 2", "3", budget_request.task_why("0.4", "3"))
+    goal_hold = budget_request.hold_reason("run 2", "3", budget_request.goal_why("g-1", "9", "10", "0.5", 2))
+    parallel = budget_request.hold_reason("a parallel run", "3", budget_request.goal_left_why("g-1", "10", "1"), True)
+    assert budget_request.held_for(task_hold) == "task"
+    assert budget_request.held_for(goal_hold) == "goal"
+    assert budget_request.held_for(parallel) == "goal"
+    # A reason no hold wrote names the goal's budget, which the Task Manager never raises or ends by itself.
+    assert budget_request.held_for("held") == "goal"
