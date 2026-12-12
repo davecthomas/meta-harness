@@ -33,7 +33,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness import db, errors, owners, work
 from meta_harness.config import store as config_store
-from meta_harness.planner import plans, store
+from meta_harness.planner import goal_moves, plans, store
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -213,13 +213,7 @@ def announce_start(events: Any, goal: dict[str, Any], version: int, changed: dic
         actor=who,
         tags={"goal_id": goal["id"]},
     )
-    if changed:
-        changes = {k: {"from": _text(v), "to": _text(goal[k])} for k, v in changed.items()}
-        events.emit("goal_changed", {"goal_id": goal["id"], "changes": changes}, actor=who)
-
-
-def _text(value: Any) -> str | None:
-    return None if value is None else str(value)
+    goal_moves.record_change(events, goal, changed, who)
 
 
 def last_taken(read: Callable[..., dict[str, Any]], goal_id: str) -> dict[str, Any] | None:

@@ -523,7 +523,7 @@ test("a link that asks for something on arrival has the page do it once, then dr
     </MantineProvider>,
   );
 
-  await waitFor(() => expect(heard).toEqual(["budget"]), { timeout: 3000 });
+  await waitFor(() => expect(heard).toEqual(["budget"]));
   window.removeEventListener("mh:open-settings", hear);
   // ?do= is taken off; the tab that holds the action stays in the address.
   await waitFor(() => expect(at).toBe("?tab=settings"));
@@ -766,7 +766,7 @@ test("a ?do= link for a plan approval opens Plan and keeps other values", async 
   window.addEventListener("mh:approve-plan", hear);
   const { seen } = renderTabs("/goals/g-1?do=approve&view=table", "planning");
   // The plan's own section does the approval and takes ?do= off.
-  await waitFor(() => expect(heard.length).toBeGreaterThan(0), { timeout: 3000 });
+  await waitFor(() => expect(heard.length).toBeGreaterThan(0));
   await waitFor(() => expect(seen.at).toBe("?view=table&tab=plan"));
   expect(selected()).toEqual(["Plan"]);
   window.removeEventListener("mh:approve-plan", hear);
@@ -827,7 +827,7 @@ test.each([
 
 test("a ?do=issues link, for a failed task, opens Work", async () => {
   const { seen } = renderTabs("/goals/g-1?do=issues");
-  await waitFor(() => expect(seen.at).toBe("?tab=work"), { timeout: 3000 });
+  await waitFor(() => expect(seen.at).toBe("?tab=work"));
   expect(selected()).toEqual(["Work"]);
 });
 
@@ -971,7 +971,7 @@ test.each([
   fireEvent.click(await screen.findByRole("button", { name: press }));
 
   await waitFor(() => expect(selected()).toEqual([`${tab}1`]));
-  await waitFor(() => expect(scrolls.scrolled).toContain(at), { timeout: 3000 });
+  await waitFor(() => expect(scrolls.scrolled).toContain(at));
   // The need is taken off the address once it is shown, and the tab stays.
   await waitFor(() => expect(seen.at).toBe(address));
   scrolls.done();
@@ -988,14 +988,14 @@ test.each([
 
   await waitFor(() => expect(selected()).toEqual(["Spend1"]));
   expect(screen.getByRole("tab", { name: "Spend 1 needs you" })).toBeTruthy();
-  await waitFor(() => expect(scrolls.scrolled).toContain("goal-budget"), { timeout: 3000 });
+  await waitFor(() => expect(scrolls.scrolled).toContain("goal-budget"));
   await waitFor(() => expect(seen.at).toBe("?tab=spend"));
   scrolls.done();
 });
 
 test("a ?do=budget link still opens Settings", async () => {
   const { seen } = renderNeeds("/goals/g-1?do=budget", { now: [served("raise_budget")] });
-  await waitFor(() => expect(seen.at).toBe("?tab=settings"), { timeout: 3000 });
+  await waitFor(() => expect(seen.at).toBe("?tab=settings"));
   expect(selected()[0]).toBe("Settings");
 });
 

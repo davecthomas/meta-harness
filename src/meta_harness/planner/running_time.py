@@ -11,6 +11,8 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
+from meta_harness.planner import intake, planning_spend
+
 # While the goal has one of these statuses, time does not count.
 STOPPED_STATUSES = frozenset({"paused", "met", "canceled"})
 # A work task that has reached one of these holds no work. Only closed is done.
@@ -31,6 +33,20 @@ def _status_change(event: dict) -> dict | None:
     return change if isinstance(change, dict) else None
 
 
+def _planning_tasks(goal: dict, ordered: list[dict]) -> set[str]:
+    """The goal's planning tasks, which are not work: those its planning runs started, its planning task now,
+    and every task made as a planning type, such as a review of the plan, which records no planning run."""
+    found: list[Any] = [(e.get("payload") or {}).get("task_id") for e in ordered if e["event_type"] == "plan_requested"]
+    found += [
+        e.get("task_id") or (e.get("payload") or {}).get("task_id")
+        for e in ordered
+        if e["event_type"] == "task_created"
+        and (e.get("payload") or {}).get("task_type") in planning_spend.PLANNING_TYPES
+    ]
+    found.append(goal.get("plan_task_id"))
+    return {str(task_id) for task_id in found if task_id}
+
+
 def figure(goal: dict, events: list[dict], now: datetime) -> dict:
     """The goal's running time as of now.
 
@@ -48,13 +64,22 @@ def figure(goal: dict, events: list[dict], now: datetime) -> dict:
 
 def _total(goal: dict, events: list[dict], now: datetime) -> tuple[float | None, datetime | None]:
     ordered = sorted((e for e in events if e.get("event_type") in EVENT_TYPES), key=lambda e: e.get("position") or 0)
-    planning_tasks = {(e.get("payload") or {}).get("task_id") for e in ordered if e["event_type"] == "plan_requested"}
-    planning_tasks.discard(None)
-    if goal.get("plan_task_id"):
-        planning_tasks.add(goal["plan_task_id"])
+    planning_tasks = _planning_tasks(goal, ordered)
     plan_times = [_time(e.get("time_utc")) for e in ordered if e["event_type"] == "plan_requested"]
     plan_times = [t for t in plan_times if t is not None]
-    start = min(plan_times) if plan_times else _time(goal.get("started_at"))
+    started_at = _time(goal.get("started_at"))
+    if intake.takes_in(goal):
+        # A watching goal's first plan is saved with no planning run, and its intakes plan while it is active:
+        # it starts when it starts, or at a planning run from before it watched.
+        begins = [t for t in (*plan_times, started_at) if t is not None]
+        start = min(begins) if begins else None
+    elif plan_times:
+        start = min(plan_times)
+    elif goal.get("plan_task_id") or goal.get("plan_approved_at"):
+        # Planned, with no planning run on record: counting from started_at would leave the planning out.
+        return None, None
+    else:
+        start = started_at
 
     # Each status change must carry on from the one before it, and the last must be the goal's status now.
     # Otherwise a pause is missing from the records, and any figure would be a guess.

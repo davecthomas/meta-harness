@@ -2,19 +2,16 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { MultiSelect, TextInput } from "@mantine/core";
-import { api, goalTitle, type Goal } from "../../api";
+import { goalTitle, type Goal } from "../../api";
 import { openText } from "../../components/ReadFailed";
-import { OPEN_STATUSES, PAGE, offeredFirst } from "./goalsToWaitFor";
-import { shown, useDataEach } from "../../data";
+import { offeredFirst } from "./goalsToWaitFor";
+import { useOpenGoals } from "./openGoals";
 
 // Start after: the open goals the new goal waits for, picked from the list. The goals in the new goal's repos
 // come first. When the list cannot be read, the field says why and still takes a goal's id typed in.
 export function StartAfter({ repos, value, onChange, onNames }: { repos: string[]; value: string[]; onChange: (ids: string[]) => void; onNames: (names: Record<string, string>) => void }) {
-  // Every goal that has not ended, page by page up to the total the first page gives, so an older open goal shows.
-  const total = shown(api.goals(OPEN_STATUSES, 0, PAGE))?.total ?? 0;
-  const pages = useDataEach(Array.from({ length: Math.max(1, Math.ceil(total / PAGE)) }, (_, i) => api.goals(OPEN_STATUSES, i * PAGE, PAGE)));
-  const goals: Goal[] | null = useMemo(() => (pages.every((page) => page.data) ? pages.flatMap((page) => page.data!.items) : null), [pages]);
-  const failed = pages.find((page) => page.error !== null)?.error ?? null;
+  // Every goal that has not ended, so an older open goal shows too.
+  const { goals, error: failed } = useOpenGoals();
   const why = goals || failed === null ? null : openText(failed);
   const [typed, setTyped] = useState(value.join(", "));
   useEffect(() => {

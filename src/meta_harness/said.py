@@ -40,6 +40,44 @@ REASON_CAP = 20_000
 _SENTENCE_END = re.compile(r"[.?!\u2026](?=\s|$)")
 
 
+# Words whose own stop ends no sentence (`sentences`).
+ABBREVIATIONS = ("e.g.", "i.e.", "etc.", "vs.")
+# Where one sentence ends and the next starts: the space after a stop, unless the stop is an abbreviation's.
+_SENTENCE_BREAK = re.compile(
+    r"(?<=[.?!…])" + "".join(rf"(?<!\b{re.escape(word)})" for word in ABBREVIATIONS) + r"\s+", re.I
+)
+# What leads a line and is no sentence of its own: its indent, a quote's marks and a list item's marker.
+_LINE_MARKER = re.compile(r"^\s*(?:>\s?)*(?:(?:\d{1,9}[.)]|[-*+])(?:\s+|$))?")
+_CODE_SPAN = re.compile(r"`[^`\n]+`")
+
+
+def sentences(line: str) -> list[str]:
+    """The sentences of a line, each with its stop: the one place Muxxy splits text into sentences, so a sentence
+    left out, kept or counted is a whole one. A stop ends none after a list item's number, in an abbreviation
+    (`ABBREVIATIONS`) or in a code span. A marker stays with the sentence after it, and a line with only its
+    marker has none."""
+    text = line.strip()
+    marker = _marker(text)
+    body = text[len(marker) :]
+    code = [span.span() for span in _CODE_SPAN.finditer(body)]
+    parts: list[str] = []
+    start = 0
+    for gap in _SENTENCE_BREAK.finditer(body):
+        if any(begin < gap.start() < end for begin, end in code):
+            continue
+        parts.append(body[start : gap.start()])
+        start = gap.end()
+    parts.append(body[start:])
+    found = [part for part in parts if part]
+    return [marker + found[0], *found[1:]] if found else []
+
+
+def _marker(line: str) -> str:
+    """What leads the line before its first sentence (`_LINE_MARKER`): empty when nothing does."""
+    found = _LINE_MARKER.match(line)
+    return found.group(0) if found else ""
+
+
 def capped(reason: str, cap: int = REASON_CAP) -> str:
     """The reason whole when it fits `cap`, else cut at the last sentence end within it (at the cap when none)."""
     if len(reason) <= cap:
@@ -645,18 +683,29 @@ def _scrub(text: str) -> str:
 _log = logging.getLogger(__name__)
 
 
-_KEEP = re.compile(r"\b[a-z]+:[\w.-]+/[\w.-]+#\d+|\b[a-z]-[0-9a-f]{12}\b|\{[\w-]+\}")
+# Ids and issue refs a caller needs, held out of the _SCRUB patterns: a UUID (whose last part the hex pattern would
+# take), an issue ref, a one-letter-prefixed id and a template's placeholder.
+_KEEP = re.compile(
+    r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"
+    r"|\b[a-z]+:[\w.-]+/[\w.-]+#\d+|\b[a-z]-[0-9a-f]{12}\b|\{[\w-]+\}"
+)
+
+
+def _needed_out(text: str) -> str:
+    """The text less what a caller needs and is no internal: the ids and refs `_KEEP` holds, and a value in a code
+    span, such as the call a remedy names. tests/conftest.py reads an error's text the same way."""
+    return _CODE_SPAN.sub("", _KEEP.sub("", text))
 
 
 def _internals_out(text: str) -> str:
-    """The _SCRUB patterns applied, with the ids and issue refs a caller needs held out of them."""
+    """The _SCRUB patterns applied, with what a caller needs (`_needed_out`) held out of them."""
     kept: list[str] = []
 
     def hold(m: re.Match[str]) -> str:
         kept.append(m.group(0))
         return f"\x00{len(kept) - 1}\x00"
 
-    text = _KEEP.sub(hold, text)
+    text = _KEEP.sub(hold, _CODE_SPAN.sub(hold, text))
     for pattern, put in _SCRUB:
         text = pattern.sub(put, text)
     text = re.sub(r"\s+([,.;:])", r"\1", text)
@@ -665,13 +714,16 @@ def _internals_out(text: str) -> str:
 
 
 def scrub_detail(detail: str) -> str:
-    """An HTTPException's detail with the internals taken out. The last sentence is the remedy and stays whole."""
-    parts = re.split(r"(?<=[.!?])\s+", detail.strip())
-    remedy = parts[-1] if len(parts) > 1 else ""
+    """An HTTPException's detail with the internals taken out. The last sentence is the remedy, kept whole when it
+    holds none (`leaks`, past what a caller needs): many raise sites put the raw error last, and that is scrubbed
+    like the rest. A detail that is all internals answers the family's plain words (errors.NO_TEXT), never as it
+    was raised."""
+    parts = sentences(detail)
+    remedy = parts[-1] if len(parts) > 1 and not leaks(_needed_out(parts[-1])) else ""
     head = _internals_out(" ".join(parts[:-1] if remedy else parts))
     if head and head[-1] not in ".!?" and remedy:
         head += "."
-    return " ".join(x for x in (head, remedy) if x) or detail
+    return " ".join(x for x in (head, remedy) if x) or errors.NO_TEXT
 
 
 def install_scrubber(app: FastAPI) -> None:
@@ -976,7 +1028,7 @@ def kind_text(kind: str, facts: dict[str, Any] | None, voice: dict[str, Any] | N
     if kind == "waits_on_outside":
         # The sentence about an outside system that is down is written for a person already, by outside.py: its
         # first two sentences say what waits and that Muxxy picks up, which is all a person needs.
-        return " ".join(re.split(r"(?<=[.])\s+", text)[:2])
+        return " ".join(sentences(text)[:2])
     return _tone(text, chosen["tone"])
 
 
@@ -1073,31 +1125,45 @@ def breaks(text: str) -> list[str]:
 
 
 _FENCE_LINE = re.compile(r"^\s*(`{3,}|~{3,})")
-_CODE_SPAN = re.compile(r"`[^`\n]+`")
+# A line of an indented code block: four spaces or a tab in, after a blank line or another such line.
+_INDENTED = re.compile(r"^(?: {4}| {0,3}\t)")
+_TABLE_ROW = re.compile(r"^\s*\|.*\|\s*$")
 _URL = re.compile(r"https?://\S+")
 _REF = re.compile(r"\b[\w.-]+:[\w.-]+/[\w.-]+#\d+")
-_STOP = re.compile(r"(?<=[.?!])\s+")
 
 
 def checked(text: str) -> str:
-    """The text with each sentence that still breaks the rule (`breaks`) left out. Code blocks and code spans
-    are not read, and neither are links and issue refs; a line left with no sentence is dropped."""
+    """The text with each sentence that still breaks the rule (`breaks`) left out whole (`sentences`). Code is not
+    read, fenced or indented, and neither are table rows, code spans, links and issue refs. A line left with no
+    sentence is dropped, with its list marker; a line that loses nothing stays as written."""
     lines: list[str] = []
     fenced = ""
+    # Whether the line before was blank, indented code or a fence, or there was none: where indented code may start.
+    after_gap = True
     for line in text.split("\n"):
         fence = _FENCE_LINE.match(line)
         if fenced:
             lines.append(line)
             if fence and fence.group(1)[0] == fenced[0] and len(fence.group(1)) >= len(fenced):
                 fenced = ""
+            after_gap = True
             continue
         if fence:
             fenced = fence.group(1)
             lines.append(line)
             continue
-        kept = [part for part in _STOP.split(line) if not breaks(_REF.sub("", _URL.sub("", _CODE_SPAN.sub("", part))))]
-        if kept or not line.strip():
-            lines.append(" ".join(kept) if kept else line)
+        code = after_gap and bool(_INDENTED.match(line))
+        after_gap = code or not line.strip()
+        if after_gap or _TABLE_ROW.match(line):
+            lines.append(line)
+            continue
+        marker = _marker(line)
+        parts = sentences(line[len(marker) :])
+        kept = [part for part in parts if not breaks(_REF.sub("", _URL.sub("", _CODE_SPAN.sub("", part))))]
+        if len(kept) == len(parts):
+            lines.append(line)
+        elif kept:
+            lines.append(marker + " ".join(kept))
     return "\n".join(lines)
 
 
@@ -1567,11 +1633,6 @@ def panel(
     wordings = {key: fits(str(text), key.rsplit(".", 1)[-1]) for key, text in (body.get("wordings") or {}).items()}
     text = fits(str(body.get("text") or ""), voice_settings.of({"voice": {}})["detail"])
     return {"opening": opening, "said": {**body, "text": text, "wordings": wordings}}
-
-
-def sentences(text: str) -> int:
-    """How many sentences a text runs to: a stop followed by a space or the end ends one."""
-    return len([part for part in re.split(r"(?<=[.?!…])\s+", text.strip()) if part])
 
 
 def supervisor_failed(raw: str | None, failed_at: str | None, every_seconds: float) -> dict[str, Any] | None:

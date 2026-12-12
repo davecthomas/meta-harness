@@ -1,9 +1,17 @@
+import { configure } from "@testing-library/dom";
 import { afterEach, vi } from "vitest";
 import { retries } from "./client";
 import { forget as forgetData } from "./data";
 
 // Retries run in tests, without their backoff.
 retries.baseMs = 0;
+
+// How long findBy and waitFor wait for what they look for before they fail. On real time, a page's own timers
+// (the pause after typing, the read after it) and its rendering take several times longer on a machine running
+// the whole suite at once than they do alone, and Testing Library's own limit of one second failed tests that
+// pass alone. A wait ends as soon as the page shows what it looks for, so a longer limit slows no passing test.
+// The limit for a whole test is in vite.config.ts.
+configure({ asyncUtilTimeout: 5000 });
 
 // On fake time (testClock.ts), findBy and waitFor move the clock while they wait. Testing Library does this only
 // when it finds Jest, so this gives it Vitest's clock under Jest's name. On real time it changes nothing.

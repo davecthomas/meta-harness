@@ -404,11 +404,6 @@ def _changed_settings(before: Any, after: Any, at: str = "") -> dict[str, dict[s
     return {} if before == after else {at: {"from": before, "to": after}}
 
 
-def _text(value: Any) -> str | None:
-    """A changed field's value as a goal_changed event records it: text, or null for a field left empty."""
-    return None if value is None else str(value)
-
-
 def create_app(
     events: Events,
     tracker: Tracker,
@@ -1244,17 +1239,7 @@ def create_app(
             # A reopen or a new label can turn a watch on where another goal watches the label (watch.py).
             watch.refuse_change(conn, goal_id, fields, who)
             goal, changed = store.update(conn, goal_id, dropped=dropped, **fields)
-        if changed:
-            events.emit(
-                "goal_changed",
-                {
-                    "goal_id": goal_id,
-                    # A field cleared is recorded as null, not the text "None": a budget cleared means no budget.
-                    "changes": {k: {"from": _text(v), "to": _text(goal[k])} for k, v in changed.items()},
-                    **(event_extra or {}),
-                },
-                actor=who,
-            )
+        goal_moves.record_change(events, goal, changed, who, **(event_extra or {}))
         for ref in dropped:
             events.emit("issue_dropped", {"ref": ref, "goal_id": goal_id}, actor=who, tags={"goal_id": goal_id})
         return goal, changed

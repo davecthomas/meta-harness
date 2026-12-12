@@ -22,5 +22,8 @@ export default defineConfig({
       },
     },
   },
-  test: { environment: "jsdom", globals: true, setupFiles: ["./src/test-setup.ts"] },
+  // A test may take this long. Vitest's own limit of 5 seconds failed tests that pass alone in a fraction of it,
+  // once the whole suite ran at once on a busy machine. A passing test is not slowed by it. The limit for one wait
+  // inside a test is in src/test-setup.ts.
+  test: { environment: "jsdom", globals: true, setupFiles: ["./src/test-setup.ts"], testTimeout: 30_000 },
 });

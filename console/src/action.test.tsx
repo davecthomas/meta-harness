@@ -149,6 +149,28 @@ test("a refusal says the service's reason and that nothing changed, and reads no
   expect(times("GET /settings")).toBe(1);
 });
 
+// A test can end before its send is answered. The answer's changes then read the next test's page, which took
+// answers it was not counting on.
+test("a send answered after the store forgets reads nothing in the store that follows", async () => {
+  const late = held<unknown>();
+  answers.set("PUT /settings", () => late.promise);
+  const before = render(<Press handler={(run) => run(save)} />);
+  press();
+  await waitFor(() => expect(times("PUT /settings")).toBe(1));
+  // The test ends: its page goes, and the store forgets. The next test's page shows the settings.
+  before.unmount();
+  forget();
+  answers.set("GET /settings", () => "the next test's");
+  render(<Shows name="s" of={SETTINGS} />);
+  await waitFor(() => expect(text("s")).toBe('"the next test\'s"'));
+  asked = [];
+  await act(async () => {
+    late.give({});
+    await new Promise((done) => setTimeout(done, 0));
+  });
+  expect(asked).toEqual([]);
+});
+
 test("a send with no answer reads again all it would change, then says to check the page", async () => {
   rowsAre("task", task);
   answers.set("GET /tasks/t-1", () => ({ id: "t-1", status: "running" }));

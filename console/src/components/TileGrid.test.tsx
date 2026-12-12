@@ -90,7 +90,7 @@ test("a tile shows its run's prompt expanded above the run's output, though its 
   const asked = serve([ev(3, "run_prompt", { template: "repo-task-v1", prompt: "Old." }, "t:run-1"), PROMPT]);
   renderGrid();
   const log = await screen.findByRole("log");
-  await waitFor(() => expect(log.textContent).toContain("prompt (fix-v1)"), { timeout: 2000 });
+  await waitFor(() => expect(log.textContent).toContain("prompt (fix-v1)"));
   const details = log.querySelector("details")!;
   expect(details.open).toBe(true);
   expect(details.querySelector("pre")!.textContent).toBe("Fix the review's findings.");
@@ -107,7 +107,7 @@ test("a tile whose prompt cannot be read still shows its output", async () => {
   serve(null);
   renderGrid();
   const log = await screen.findByRole("log");
-  await waitFor(() => expect(log.textContent).toContain("Still working."), { timeout: 2000 });
+  await waitFor(() => expect(log.textContent).toContain("Still working."));
   expect(log.querySelector("details")).toBeNull();
 });
 
@@ -123,7 +123,7 @@ test("a tile whose output spans a task run, a review and a fix shows each run's 
   serve([task, review, ev(30, "run_prompt", { run_id: "t:run-2", kind: "fix", template: "fix-v1", prompt: "Fix it." })], backlog);
   renderGrid();
   const log = await screen.findByRole("log");
-  await waitFor(() => expect(log.querySelectorAll("details").length).toBe(3), { timeout: 2000 });
+  await waitFor(() => expect(log.querySelectorAll("details").length).toBe(3));
   const shown = [...log.children].map((c) => c.textContent ?? "");
   // The task run's prompt is older than the backlog, and still heads that run's output.
   expect(shown[0]).toContain("prompt (repo-task-v1)");
@@ -138,7 +138,7 @@ test("a tile keeps its run's prompt at the top however long the run streams", as
   serve([PROMPT]);
   renderGrid();
   const log = await screen.findByRole("log");
-  await waitFor(() => expect(log.textContent).toContain("prompt (fix-v1)"), { timeout: 2000 });
+  await waitFor(() => expect(log.textContent).toContain("prompt (fix-v1)"));
   await waitFor(() => expect(Stream.opened.length).toBe(1));
   const stream = Stream.opened[0];
   act(() => {

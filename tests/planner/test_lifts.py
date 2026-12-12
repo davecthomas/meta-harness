@@ -114,7 +114,7 @@ def test_a_card_says_the_hold_in_one_served_sentence_with_the_reason_under_detai
     for text in [shown["text"], *shown["wordings"].values()]:
         assert said.breaks(text) == [], (kind, text)
         assert "@" not in text and ".github" not in text, (kind, text)
-        assert said.sentences(text) <= 2, (kind, text)
+        assert len(said.sentences(text)) <= 2, (kind, text)
 
 
 def test_an_issue_nothing_holds_has_no_hold_view():
