@@ -18,19 +18,37 @@ const WRITTEN: CSSProperties = { whiteSpace: "pre-wrap", overflowWrap: "anywhere
 // state of work: docs/technical-design.md, "What Muxxy says", and the console's test of new cases (saidRules.test.ts).
 // inline: the sentence sits inside a line of the page's own words, where a Details fold cannot go, so its fold is a
 // small button after its words.
-export function Said({ served, raw, inline = false }: { served?: Partial<Served> | null; raw?: string | null; inline?: boolean }) {
+// lines: the most lines its words take, cut with an ellipsis. Only the words are cut: the fold stays after them, so
+// a long sentence never hides the way to the text as written (WCAG 2.4.11). A lineClamp around Said would cut the
+// button off with the words, so a page cuts them here. Inside a control, which draws no button, a cut around the
+// whole line is fine.
+export function Said({ served, raw, inline = false, lines }: { served?: Partial<Served> | null; raw?: string | null; inline?: boolean; lines?: number }) {
   const { text, refs, cause, rest } = chosen(served, raw);
   const folded = !!(cause || rest);
   if (!text && !folded) return null;
   const drawn = text ? withRefs(text, refs) : `${SEE}.`;
-  if (inline) return <>{drawn}{folded && <InlineFold served={served} cause={cause} rest={rest} />}</>;
+  if (inline) {
+    const fold = folded && <InlineFold served={served} cause={cause} rest={rest} />;
+    if (!lines) return <>{drawn}{fold}</>;
+    // The cut words and the button side by side: the button sits on the last line shown, right of its words.
+    return (
+      <span style={CUT}>
+        <Text span inherit lineClamp={lines} style={CUT_WORDS} data-testid="said-words">{drawn}</Text>
+        {fold}
+      </span>
+    );
+  }
   return (
     <>
-      <Text size="sm" span>{drawn}</Text>
+      <Text size="sm" span lineClamp={lines}>{drawn}</Text>
       {folded && <Details><Unfolded served={served} cause={cause} rest={rest} /></Details>}
     </>
   );
 }
+
+// A line of cut words with its fold after them. A long word breaks at the edge, so the button is never pushed out.
+const CUT: CSSProperties = { display: "flex", alignItems: "flex-end" };
+const CUT_WORDS: CSSProperties = { minWidth: 0, overflowWrap: "anywhere" };
 
 // The words with case, punctuation, contractions, refs and spacing taken out, to tell whether one text says more
 // than another.
