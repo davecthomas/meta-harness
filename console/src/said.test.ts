@@ -1,9 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { leaks, say, sayInline, sayServed, setVoice, voice, type Voice } from "./said";
+import { leaks, say, sayInline, sayServed, sentences, setVoice, unmarked, voice, type Voice } from "./said";
 import shared from "../../tests/said_cases.json";
+import split from "../../tests/sentences_cases.json";
 
 // The cases the Python writer (src/meta_harness/said.py) is held to as well.
 const CASES = shared as { raw: string; voice: Voice; text: string }[];
+// The cases said.sentences is held to as well (tests/test_sentences_cases.py).
+const SPLITS = split as { text: string; sentences: string[] }[];
+
+describe("the sentences of a text", () => {
+  it.each(SPLITS)("splits $text as said.sentences does", (c) => {
+    expect(sentences(c.text)).toEqual(c.sentences);
+  });
+
+  it("leaves out what leads a line, so a numbered sentence reads as the same sentence unnumbered", () => {
+    expect(unmarked("1. Use e.g. a cache.")).toBe("Use e.g. a cache.");
+    expect(unmarked("> - Then go.")).toBe("Then go.");
+    expect(unmarked("Then go.")).toBe("Then go.");
+  });
+});
 
 describe("what Muxxy says to a person", () => {
   it.each(CASES)("says $text", (c) => {
@@ -18,6 +33,19 @@ describe("what Muxxy says to a person", () => {
     "its checks passed at eaa81f1b623e; merged as 0123456789abcdef",
   ])("shows nothing written for the log: %s", (raw) => {
     for (const tone of ["casual", "balanced", "formal"] as const) for (const detail of ["low", "medium", "high"] as const) expect(leaks(say(raw, { tone, detail }))).toEqual([]);
+  });
+
+  it.each([
+    ["a commit", "merged as 0123456789abcdef"],
+    ["a code host's path", "read /repos/o/r/pulls/9 again"],
+    ["JSON", 'it answered {"message": "nope"}'],
+    ["a field name", "the mergeable_state was blocked"],
+    ["a harness and model", "run 3 on harness:pi/claude:claude-sonnet-5-5 ended"],
+    ["a request line", "PUT /rest/api/2/issue/X-1 failed"],
+    ["an exception", "RuntimeError: boom"],
+  ])("takes out %s, which leaks finds when it is left in", (_, raw) => {
+    expect(leaks(raw)).not.toEqual([]);
+    expect(leaks(say(raw, { tone: "formal", detail: "high" }))).toEqual([]);
   });
 
   it("uses the signed-in user's voice, and the default for a setting it does not know", () => {

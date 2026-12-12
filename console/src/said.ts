@@ -6,7 +6,8 @@
 // text. `say` cleans it, by the same rules as the server's cleaner, at the tone and detail of the reader's own
 // voice setting. The reason as written stays one click away under Details.
 //
-// tests/said_cases.json holds the cases this and the Python writer must both meet, so they cannot drift apart.
+// tests/said_cases.json holds the cases this and the Python writer must both meet, so they cannot drift apart, and
+// tests/sentences_cases.json those both splits into sentences must meet.
 
 export type Tone = "casual" | "balanced" | "formal";
 export type Detail = "low" | "medium" | "high";
@@ -39,19 +40,70 @@ const KNOWN: [RegExp, string][] = [
 // The shape of every sentence outside.py `says` writes: kept as it is.
 const OUTSIDE = /^[^{}/]+ (?:is having an outage|is not answering), so [^{}/]+ Muxxy picks up when it (?:recovers|is back)\. Nothing is needed from you\.$/;
 
-// Pieces of a log reason a person never needs, each with what takes its place.
-const SCRUB: [RegExp, string][] = [
-  [/GitHub (?:GET|PUT|POST|PATCH|DELETE) \/\S+ answered \d{3}:?\s*(?:\{[\s\S]*\})?/g, "GitHub refused it"],
-  [/\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}/g, ""],
-  [/\(\s*[a-z]+(?:_[a-z]+)+(?: [\w-]+)?\s*\)/g, ""],
-  [/\b(?:GET|PUT|POST|PATCH|DELETE) \/\S+/g, ""],
-  [/\s*\b(?:by|on|with|from) [\w.-]+:[\w.-]+\/[\w.-]+:[\w.:-]+/g, ""],
-  [/\s*\b[\w.-]+:[\w.-]+\/[\w.-]+:[\w.:-]+/g, ""],
-  [/,?\s*\b(?:at|on|from|to) (?:commit )?[0-9a-f]{7,40}\b/g, ""],
-  [/\b[0-9a-f]{12,40}\b/g, ""],
-  [/\s\/(?:repos|v1|api)\/\S+/g, ""],
-  [/\b[A-Z][A-Za-z]+(?:Error|Exception)\b:?\s*/g, ""],
-  [/\bt-[0-9a-f]{8,}\b/g, "this task"],
+// Words whose own stop ends no sentence (`sentences`), as said.py ABBREVIATIONS.
+const ABBREVIATIONS = ["e.g.", "i.e.", "etc.", "vs."];
+// Where one sentence ends and the next starts: the space after a stop, unless the stop is an abbreviation's.
+const SENTENCE_BREAK = new RegExp(
+  `(?<=[.?!…])${ABBREVIATIONS.map((word) => `(?<!\\b${word.replace(/\./g, "\\.")})`).join("")}\\s+`,
+  "gi",
+);
+// What leads a line and is no sentence of its own: its indent, a quote's marks and a list item's marker.
+const LINE_MARKER = /^\s*(?:>\s?)*(?:(?:\d{1,9}[.)]|[-*+])(?:\s+|$))?/;
+const CODE_SPAN = /`[^`\n]+`/g;
+
+// The sentences of a line, each with its stop, by said.py `sentences`' rules (tests/sentences_cases.json holds
+// both to the same cases): the one place the console splits text into sentences, so a sentence compared, kept or
+// counted is a whole one. A stop ends none after a list item's number, in an abbreviation or in a code span. A
+// marker stays with the sentence after it, and a line with only its marker has none.
+export function sentences(line: string): string[] {
+  const text = line.trim();
+  const marker = text.match(LINE_MARKER)?.[0] ?? "";
+  const body = text.slice(marker.length);
+  const code = Array.from(body.matchAll(CODE_SPAN), (span) => [span.index, span.index + span[0].length]);
+  const parts: string[] = [];
+  let start = 0;
+  for (const gap of body.matchAll(SENTENCE_BREAK)) {
+    if (code.some(([begin, end]) => begin < gap.index && gap.index < end)) continue;
+    parts.push(body.slice(start, gap.index));
+    start = gap.index + gap[0].length;
+  }
+  parts.push(body.slice(start));
+  const found = parts.filter(Boolean);
+  return found.length ? [marker + found[0], ...found.slice(1)] : [];
+}
+
+// A sentence without what leads its line (a list item's number, a quote's marks), so the same sentence numbered
+// and unnumbered reads as one.
+export function unmarked(sentence: string): string {
+  return sentence.trim().replace(LINE_MARKER, "");
+}
+
+// Pieces of a log reason a person never needs, in the order `scrub` takes them out, each with what takes its place.
+// `leak` is the mark `leaks` finds when such a piece is left in words shown to a person: the one list both read, so
+// what the cleaner takes out and what a page may never show cannot come apart.
+const INTERNALS: { find: RegExp; put: string | ((piece: string) => string); leak?: RegExp }[] = [
+  // A code host's answer: "GitHub PUT /repos/o/r/pulls/9/merge answered 405: {...}".
+  { find: /GitHub (?:GET|PUT|POST|PATCH|DELETE) \/\S+ answered \d{3}:?\s*(?:\{[\s\S]*\})?/g, put: "GitHub refused it" },
+  // JSON bodies.
+  { find: /\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}/g, put: "", leak: /[{}]/ },
+  // "(mergeable_state blocked)", "(max_tokens)" and the like.
+  { find: /\(\s*[a-z]+(?:_[a-z]+)+(?: [\w-]+)?\s*\)/g, put: "" },
+  // A bare request line: "GET /repos/o/r/pulls/9".
+  { find: /\b(?:GET|PUT|POST|PATCH|DELETE) \/\S+/g, put: "", leak: /\b(?:GET|PUT|POST|PATCH|DELETE) \// },
+  // A harness profile and model, with the word that leads to it: "by harness:pi-review/claude:claude-opus-5-5".
+  { find: /\s*\b(?:by|on|with|from) [\w.-]+:[\w.-]+\/[\w.-]+:[\w.:-]+/g, put: "" },
+  { find: /\s*\b[\w.-]+:[\w.-]+\/[\w.-]+:[\w.:-]+/g, put: "", leak: /\b[\w.-]+:[\w.-]+\/[\w.-]+:/ },
+  // Commit hashes, with the "at" before them.
+  { find: /,?\s*\b(?:at|on|from|to) (?:commit )?[0-9a-f]{7,40}\b/g, put: "" },
+  { find: /\b[0-9a-f]{12,40}\b/g, put: "", leak: /\b[0-9a-f]{12,40}\b/ },
+  // API paths.
+  { find: /\s\/(?:repos|v1|api)\/\S+/g, put: "", leak: /\/repos\// },
+  // Exception class names.
+  { find: /\b[A-Z][A-Za-z]+(?:Error|Exception)\b:?\s*/g, put: "", leak: /Error\b|Exception\b|Traceback/ },
+  // Task ids.
+  { find: /\bt-[0-9a-f]{8,}\b/g, put: "this task" },
+  // Field names, last, written as words: "mergeable_state" reads "mergeable state".
+  { find: /\b[a-z]+(?:_[a-z]+)+\b/g, put: (piece) => piece.replace(/_/g, " "), leak: /\b[a-z]+_[a-z_]+\b/ },
 ];
 
 const CASUAL: [string, string][] = [
@@ -62,8 +114,7 @@ const CASUAL: [string, string][] = [
 
 function scrub(raw: string): string {
   let text = raw;
-  for (const [pattern, put] of SCRUB) text = text.replace(pattern, put);
-  text = text.replace(/\b[a-z]+(?:_[a-z]+)+\b/g, (m) => m.replace(/_/g, " "));
+  for (const { find, put } of INTERNALS) text = typeof put === "string" ? text.replace(find, put) : text.replace(find, put);
   text = text.replace(/\(\s*\)/g, "");
   text = text.replace(/\s+([,.;:])/g, "$1");
   text = text.replace(/\b(?:at|on|by|with|from)\s*(?=[;.,]|$)/g, "");
@@ -163,8 +214,8 @@ export function sayServed(served: Partial<Served> | null | undefined, raw?: stri
   return say(served?.raw ?? raw, at);
 }
 
-// What words shown to a person may never hold, whatever the voice.
-const LEAKS = [/\b[0-9a-f]{12,40}\b/, /\/repos\//, /[{}]/, /\b[a-z]+_[a-z_]+\b/, /\b[\w.-]+:[\w.-]+\/[\w.-]+:/, /\b(?:GET|PUT|POST|PATCH|DELETE) \//, /Error\b|Exception\b|Traceback/];
+// What words shown to a person may never hold, whatever the voice: the marks of the pieces `scrub` takes out.
+const LEAKS = INTERNALS.flatMap(({ leak }) => (leak ? [leak] : []));
 
 export function leaks(text: string): string[] {
   return LEAKS.map((p) => text.match(p)?.[0]).filter((m): m is string => !!m);
