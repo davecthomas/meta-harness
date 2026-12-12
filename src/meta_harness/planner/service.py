@@ -2473,6 +2473,12 @@ def create_app(
 
     @app.get("/v1/goals/{goal_id}")
     async def read(goal_id: str, who: str = Depends(operator)) -> dict:
+        return await served(goal_id)
+
+    async def served(goal_id: str) -> dict:
+        """The goal as its own read serves it: its row as every list shows it (`rows`), and what only its page
+        shows. GET /v1/goals/{id} answers this, and so does each send that changes the goal, so the console puts
+        the answer into every list that holds the goal with no second read. Nothing else builds it."""
         goal = await asyncio.to_thread(load, goal_id)
         goal.update(await current_states(goal))
 
@@ -2806,7 +2812,8 @@ def create_app(
     async def patch(goal_id: str, body: GoalPatch, who: str = Depends(operator)) -> dict:
         """Change only the fields sent. A field that may be empty (label, max_usd, max_parallel, provenance) is
         cleared when sent as null; any other sent as null is left as it is. A change to the budget takes effect at
-        once: the goal's standing is worked out again, and its tasks held for the budget look again."""
+        once: the goal's standing is worked out again, and its tasks held for the budget look again. Answers the
+        goal as its own read serves it."""
         fields = {k: v for k, v in body.model_dump().items() if v is not None}
         for clearable in ("label", "max_usd", "max_parallel", "provenance"):
             if clearable in body.model_fields_set:
@@ -2823,11 +2830,10 @@ def create_app(
         if {"max_usd", "budget_mode", "budget_overage_percent"} & set(fields):
             try:
                 await budget_api.changed(goal, tasks, events, who)
-                goal = await asyncio.to_thread(load, goal_id)
             except Exception as err:  # noqa: BLE001 - the change is saved; the next sweep looks at the budget
                 # Most often the task or event service failed under the budget's look.
                 log.warning("goal %s: could not look at its new budget: %s", goal_id, err, extra={"problem": "outside"})
-        return goal
+        return await served(goal_id)
 
     @app.get("/v1/supervisor")
     def supervised(who: str = Depends(operator)) -> dict:
@@ -3086,11 +3092,12 @@ def create_app(
         activate,
         issues_to_plan,
         plan_again,
+        served,
         sizer=size,
         complete_of=must_be_complete,
     )
     goal_changes.register(
-        app, operator, load, events, goal_changes_apply.applier(load, plan_again, issues_to_plan, tasks, events)
+        app, operator, served, events, goal_changes_apply.applier(load, plan_again, issues_to_plan, tasks, events)
     )
     budget_api.register(app, operator, load, change_with, events, tasks)
     base_fix.register(app, operator, load, tracker, events)
@@ -3099,7 +3106,7 @@ def create_app(
     reach.register(app, operator, github_transport)
     lessons_api.register(app, operator)
     acts_as_api.register(app, operator, load, events, github_transport)
-    watch.register(app, operator, load, events, look_at_once)
+    watch.register(app, operator, load, events, look_at_once, served)
     similar_goals.register(app, operator, events, gateway_transport)
     speech_api.register(app, operator, gateway_transport)
     # An operator waits on this sizing (Fix with AI sizes the changed issue), so it keeps the default deadline.

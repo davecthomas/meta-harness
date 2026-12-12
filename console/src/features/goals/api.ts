@@ -1,5 +1,5 @@
 import type { Need } from "./needActions";
-import { SAVES_NOTHING, listed, query, read, type Kind, type Read, send } from "../../client";
+import { SAVES_NOTHING, listed, query, read, type Kind, type Read, send, shows } from "../../client";
 import { rowsAre } from "../../data";
 import { pageWith } from "../tasks/api";
 import { OPEN_STATUSES, PAGE } from "./goalsToWaitFor";
@@ -425,6 +425,16 @@ export interface UnstickResult { done: UnstickMove[]; failed: (UnstickMove & { w
 // standing counts the issues the planner refused.
 const GOAL_ROW: Kind[] = ["goal", "task", "issue", "plan", "spend"];
 
+// A plan send answers the plan as it stands once the send is done, as its read would (planner/plan_api.py
+// `shown_now`). The page shows that answer at once and does not read the plan again for it. `said` belongs to
+// the send, not the plan.
+const planShown = (id: string) =>
+  shows(goalsApi.goalPlan(id), (answer: GoalPlan & { said?: string[] }) => {
+    const plan = { ...answer };
+    delete plan.said;
+    return plan;
+  });
+
 // The repos and tracker an issue-picker read asks of (planner/issue_finder.py).
 const pickFrom = (repos: string[], source?: IssueSource) => ({ repos: repos.join(","), ...sourceQuery(source) });
 
@@ -496,10 +506,10 @@ export const goalsApi = {
   addIssues: (goalId: string, refs: string[]) =>
     // said: what happened to each issue another goal had (moved here, or left out).
     send<{ added: string[]; said?: string[] }>(`/v1/goals/${goalId}/issues`, { method: "POST", body: JSON.stringify({ refs }) }, { changes: [{ kinds: ["issue", "plan", "goal", "needs"], goal: goalId }] }),
-  // Save a described change on the goal; the answer is the goal with its changes. said: why no planning run
-  // started, when its start was refused: the change stays saved.
+  // Save a described change on the goal; the answer is the goal's row, as its own read serves it. said: why no
+  // planning run started, when its start was refused: the change stays saved.
   changeGoal: (goalId: string, text: string) =>
-    send<Goal & { issues: IssueLink[]; said?: string[] }>(`/v1/goals/${goalId}/changes`, { method: "POST", body: JSON.stringify({ text }) }, { changes: [{ kinds: ["goal", "issue", "plan", "needs"], goal: goalId }] }),
+    send<Goal & { issues: IssueLink[]; said?: string[] }>(`/v1/goals/${goalId}/changes`, { method: "POST", body: JSON.stringify({ text }) }, { row: { kind: "goal", id: goalId }, changes: [{ kinds: ["goal", "issue", "plan", "needs"], goal: goalId }] }),
   labelIssues: (repo: string, label: string, source?: IssueSource) =>
     read<LabelIssue[]>(`/v1/repos/${repo}/issues` + query({ label, ...sourceQuery(source) }), { on: ["issue"] }, (r: unknown) => listed(r, "issues")),
   // The issue picker's reads: a tracker's open issues to pick from, the ones whose description has the typed words,
@@ -550,10 +560,11 @@ export const goalsApi = {
     send<unknown>(`/v1/goals/${id}/${action}`, { method: "POST" }, { changes: [{ kinds: ["goal", "task", "plan", "needs"], goal: id }] }),
   // A proposed statement for a goal, saved nowhere; and saving the one the operator accepted on a goal.
   enrichGoal: (body: EnrichRequest) => send<GoalProposal>("/v1/goals/enrich", { method: "POST", body: JSON.stringify(body), headers: SAVES_NOTHING }, {}),
+  // These answer the goal's row, as its own read serves it: every list that holds the goal shows it at once.
   acceptEnrichment: (id: string, statement: string) =>
-    send<Goal>(`/v1/goals/${id}/enrich/accept`, { method: "POST", body: JSON.stringify({ statement }) }, { changes: [{ kinds: ["goal", "plan", "needs"], goal: id }] }),
+    send<Goal>(`/v1/goals/${id}/enrich/accept`, { method: "POST", body: JSON.stringify({ statement }) }, { row: { kind: "goal", id }, changes: [{ kinds: ["goal", "plan", "needs"], goal: id }] }),
   patchGoal: (id: string, fields: Record<string, unknown>) =>
-    send<Goal>(`/v1/goals/${id}`, { method: "PATCH", body: JSON.stringify(fields) }, { changes: [{ kinds: ["goal", "needs"], goal: id }] }),
+    send<Goal>(`/v1/goals/${id}`, { method: "PATCH", body: JSON.stringify(fields) }, { row: { kind: "goal", id }, changes: [{ kinds: ["goal", "needs"], goal: id }] }),
   // Raise the budget of a goal over it or stopped by it: by addUsd, or by an amount the planner works out.
   resumeBudget: (id: string, toUsd?: number) =>
     send<BudgetResume>(`/v1/goals/${id}/resume-budget`, {
@@ -575,14 +586,14 @@ export const goalsApi = {
   goalPlanVersion: (id: string, version: number) =>
     read<{ goal_id: string; plan: { version: number; drafts: (PlanDraft & { size?: string })[] } }>(`/v1/goals/${id}/plan/versions/${version}`, { on: [] }),
   // The plan's adversarial review: ask for one, send the planner back for what is open, dismiss a finding, and
-  // turn the goal's reviews on or off.
-  reviewPlan: (id: string) => send<GoalPlan>(`/v1/goals/${id}/plan/review`, { method: "POST" }, { changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
-  fixFindings: (id: string) => send<GoalPlan>(`/v1/goals/${id}/plan/review/fix`, { method: "POST" }, { changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
-  // Say one of the newest version's open questions is not a problem; the answer is the plan as it now is.
+  // turn the goal's reviews on or off. Each answers the plan as it now is, but the setting, which answers the goal.
+  reviewPlan: (id: string) => send<GoalPlan>(`/v1/goals/${id}/plan/review`, { method: "POST" }, { shows: planShown(id), changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
+  fixFindings: (id: string) => send<GoalPlan>(`/v1/goals/${id}/plan/review/fix`, { method: "POST" }, { shows: planShown(id), changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
+  // Say one of the newest version's open questions is not a problem.
   dismissPlanGap: (id: string, version: number, gap: string) =>
-    send<GoalPlan>(`/v1/goals/${id}/plan/gaps/dismiss`, { method: "POST", body: JSON.stringify({ version, gap }) }, { changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
-  dismissPlanFinding: (id: string, finding: string) => send<GoalPlan>(`/v1/goals/${id}/plan/review/findings/${encodeURIComponent(finding)}/dismiss`, { method: "POST" }, { changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
-  setPlanReview: (id: string, on: boolean) => send<Goal>(`/v1/goals/${id}/plan/review-setting`, { method: "PUT", body: JSON.stringify({ on }) }, { changes: [{ kinds: ["goal", "plan"], goal: id }] }),
+    send<GoalPlan>(`/v1/goals/${id}/plan/gaps/dismiss`, { method: "POST", body: JSON.stringify({ version, gap }) }, { shows: planShown(id), changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
+  dismissPlanFinding: (id: string, finding: string) => send<GoalPlan>(`/v1/goals/${id}/plan/review/findings/${encodeURIComponent(finding)}/dismiss`, { method: "POST" }, { shows: planShown(id), changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
+  setPlanReview: (id: string, on: boolean) => send<Goal>(`/v1/goals/${id}/plan/review-setting`, { method: "PUT", body: JSON.stringify({ on }) }, { row: { kind: "goal", id }, changes: [{ kinds: ["goal", "plan"], goal: id }] }),
   planVersions: (id: string) => read<{ versions: PlanVersion[] }>(`/v1/goals/${id}/plan/versions`, { on: ["plan"], goal: id }),
   // The specification a goal was planned from: its name and text.
   // A repo's Markdown and text files, the likeliest specifications first. complete: false when there are more.
@@ -595,25 +606,25 @@ export const goalsApi = {
   unstickPlan: (id: string) => read<UnstickPlan>(`/v1/goals/${id}/unstick`, { on: ["task", "goal"], goal: id }),
   // Stops a watching goal's watch (on: false), or starts it again while the goal is open (on: true).
   setWatch: (id: string, on: boolean) =>
-    send<Goal>(`/v1/goals/${id}/watch`, { method: "POST", body: JSON.stringify({ on }) }, { changes: [{ kinds: ["goal", "needs"], goal: id }] }),
+    send<Goal>(`/v1/goals/${id}/watch`, { method: "POST", body: JSON.stringify({ on }) }, { row: { kind: "goal", id }, changes: [{ kinds: ["goal", "needs"], goal: id }] }),
   unstick: (id: string) => send<UnstickResult>(`/v1/goals/${id}/unstick`, { method: "POST" }, { changes: [{ kinds: ["task", "goal", "plan", "needs"], goal: id }] }),
   // items: the decisions on the goal's issues; left out, those of the version before stay.
   savePlan: (id: string, drafts: PlanDraft[], items?: PlanItem[]) =>
-    send<GoalPlan>(`/v1/goals/${id}/plan`, { method: "PUT", body: JSON.stringify(items ? { drafts, items } : { drafts }) }, { changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
+    send<GoalPlan>(`/v1/goals/${id}/plan`, { method: "PUT", body: JSON.stringify(items ? { drafts, items } : { drafts }) }, { shows: planShown(id), changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
   // The planner's suggested fix for the plan: make it the plan's next version, or leave it behind.
   // Start the task that fixes a base branch this goal's tasks found failing its checks.
   fixBase: (id: string) => send<{ goal_id: string; started: string[] }>(`/v1/goals/${id}/base-fix`, { method: "POST" }, { changes: [{ kinds: ["task", "goal", "needs"], goal: id }] }),
   // Run the code host's failed checks on that base again.
   rerunBase: (id: string) => send<{ goal_id: string; rerun: Record<string, string[]> }>(`/v1/goals/${id}/base-rerun`, { method: "POST" }, { changes: [{ kinds: ["task", "goal", "needs"], goal: id }] }),
-  acceptFix: (id: string) => send<unknown>(`/v1/goals/${id}/suggestion/accept`, { method: "POST" }, { changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
-  dismissFix: (id: string) => send<unknown>(`/v1/goals/${id}/suggestion/dismiss`, { method: "POST" }, { changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
+  acceptFix: (id: string) => send<GoalPlan>(`/v1/goals/${id}/suggestion/accept`, { method: "POST" }, { shows: planShown(id), changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
+  dismissFix: (id: string) => send<GoalPlan>(`/v1/goals/${id}/suggestion/dismiss`, { method: "POST" }, { shows: planShown(id), changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
   // Put back the plan the planner's applied fix replaced.
-  undoFix: (id: string) => send<GoalPlan>(`/v1/goals/${id}/plan/undo-fix`, { method: "POST" }, { changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
+  undoFix: (id: string) => send<GoalPlan>(`/v1/goals/${id}/plan/undo-fix`, { method: "POST" }, { shows: planShown(id), changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
   // said: why no planning run started, when its start was refused after the note was saved as a change.
   replan: (id: string, note: string) =>
-    send<GoalPlan & { said?: string[] }>(`/v1/goals/${id}/replan`, { method: "POST", body: JSON.stringify({ note }) }, { changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
+    send<GoalPlan & { said?: string[] }>(`/v1/goals/${id}/replan`, { method: "POST", body: JSON.stringify({ note }) }, { shows: planShown(id), changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
   // track: whether the plan's new tasks become issues in the goal's tracker, or are kept in the meta-harness.
-  approvePlan: (id: string, track = true) => send<GoalPlan>(`/v1/goals/${id}/approve`, { method: "POST", body: JSON.stringify({ track }) }, { changes: [{ kinds: ["plan", "goal", "task", "issue", "needs"], goal: id }] }),
+  approvePlan: (id: string, track = true) => send<GoalPlan>(`/v1/goals/${id}/approve`, { method: "POST", body: JSON.stringify({ track }) }, { shows: planShown(id), changes: [{ kinds: ["plan", "goal", "task", "issue", "needs"], goal: id }] }),
   // A held issue: make it a task whatever its size and gaps, or create the smaller issues it splits into.
   // planned: false when the goal has no issue left to plan over, so it went back to not started.
   chooseStatuses: (id: string, include: string[], leave_out: string[]) =>
