@@ -462,6 +462,43 @@ def test_a_goal_with_no_repo_found_asks_its_owner_to_choose_them():
     assert _kinds({**goal, "repos": ["o/r"], "repo_reasons": {"o/r": "why"}}, [], []) == []
 
 
+WAITING = {"id": "g-1", "label": "", "status": "paused", "statement": "Export", "start_after": ["g-2"]}
+
+
+def test_a_waiting_goal_with_something_to_plan_is_offered_start_now_and_one_with_nothing_the_goal_that_stopped():
+    awaited = [{"id": "g-2", "title": "Crash", "status": "paused", "holds": []}]
+
+    [start] = actions.for_goal(WAITING, [], [], awaited=awaited)
+    [other] = actions.for_goal(WAITING, [], [], awaited=awaited, startable=False)
+
+    assert (start["action"], start["asks"]) == ("resume", "Start now")
+    assert start["what"] == "Export waits for Crash, which is paused."
+    assert (other["action"], other["awaited_id"]) == (actions.AWAITED, "g-2")
+    assert other["asks"] == actions.ASKS[actions.AWAITED]
+    assert other["what"] == (
+        "Export waits for Crash, which is paused. Other goals hold the issues this goal waits to take, so starting "
+        "it now would find nothing to plan."
+    )
+
+
+def test_a_waiting_goal_with_nothing_to_plan_is_sent_to_the_stopped_goal_that_holds_its_issue():
+    awaited = [
+        {"id": "g-2", "title": "Crash", "status": "paused", "holds": []},
+        {"id": "g-3", "title": "Login", "status": "budget_exhausted", "holds": ["o/r#4"]},
+    ]
+
+    [need] = actions.for_goal(WAITING, [], [], awaited=awaited, startable=False)
+
+    assert need["awaited_id"] == "g-3"
+    assert need["what"] == (
+        "Export waits to take issues that Login holds, and Login is out of budget. Starting this goal now would "
+        "find nothing to plan."
+    )
+    # Nothing it waits for has stopped: it waits, and nobody is asked.
+    moving = [{**other, "status": "active"} for other in awaited]
+    assert actions.for_goal(WAITING, [], [], awaited=moving, startable=False) == []
+
+
 def test_a_health_needs_title_is_its_summarys_first_sentence_whole_and_its_what_goes_on_from_there():
     """The summary splits as said.sentences splits it: an abbreviation ends no sentence."""
     problem = {"summary": "The planner, e.g. its sweep, stopped. The task waits for a person.", "service": "planner"}

@@ -121,6 +121,15 @@ def plannable(conn: psycopg.Connection, goal: dict[str, Any]) -> bool:
     return specs.from_text(conn, goal)
 
 
+def startable(conn: psycopg.Connection, goal: dict[str, Any]) -> bool:
+    """Whether Start on a waiting goal would find something to plan now, so its need offers Start now only then
+    (actions.for_goal). What the release pass waits for counts (plannable), and so does a label: a start reads the
+    label's open issues, whoever holds the issues the goal waits to take. The release pass leaves the label out
+    for a goal that waits to take issues, since a start that found the label empty would end that wait and give
+    those issues up (keep_wait)."""
+    return bool(goal.get("label")) or plannable(conn, goal)
+
+
 def over(conn: psycopg.Connection, goal: dict[str, Any]) -> bool:
     """Whether a goal's wait is over: every goal it waits for has ended, and it has something to plan. The
     release pass starts a goal on this alone, and a start that found nothing puts back only a wait that is not
