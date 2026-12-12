@@ -42,7 +42,7 @@ from decimal import Decimal
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
-from meta_harness import acting, db, errors, fallback, outside, owners, said, user_keys
+from meta_harness import acting, db, errors, fallback, outside, owners, said, shown, user_keys
 from meta_harness.planner import cost_facts, store as goal_store
 from meta_harness import code_hosts
 from meta_harness.code_hosts import CodeHostError
@@ -360,7 +360,7 @@ class Supervisor:
     ) -> tuple[Facts, Any]:
         status = task["status"]
         workflow = "none"
-        if status in ("running", "taken_over") or (status == "queued" and admitted):
+        if status in shown.LIVE or (status == "queued" and admitted):
             workflow = await self.workflows.state(task["id"])
         # Every task that holds its pull request has it read: has_open_pull_request is the one definition of which
         # do, and the scheduler holds their paths by it. A canceled task's is read too, which it may have left open.

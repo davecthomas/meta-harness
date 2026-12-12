@@ -673,7 +673,7 @@ def _permission(facts: Facts) -> Decision:
 
 def _decide(facts: Facts) -> Decision:
     status = facts.status
-    if status in ("running", "taken_over"):
+    if status in shown.LIVE:
         return _running(facts)
     if status == "queued":
         return _queued(facts)

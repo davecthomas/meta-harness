@@ -16,7 +16,7 @@ import threading
 from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 
-from meta_harness import fallback, github_user, outside
+from meta_harness import fallback, github_user, outside, shown
 from meta_harness import said as plain_words
 from meta_harness.health import destination
 from meta_harness.planner import aside, goal_moves, intake, person_steps, plan_pass, plans, ready, splits, watch, yolo
@@ -849,7 +849,7 @@ def _moving(task: dict) -> bool:
     status = task.get("status")
     if status in FINISHED:
         return False
-    if status in ("queued", "running", "taken_over"):
+    if status in ("queued", *shown.LIVE):
         return True
     read = failures.of(task) if status == "failed" else None
     if read is not None and read.lift == failures.WAIT and not read.unmerged:
