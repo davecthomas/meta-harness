@@ -5,7 +5,7 @@ import { Refreshing, REFRESHING_AFTER_MS } from "./components/Refreshing";
 import { UNREACHED } from "./errorText";
 import { MantineProvider } from "@mantine/core";
 import { theme } from "./theme";
-import { changed, DOWN_MS, forget, fresh, LATE_AFTER_MS, put, putRow, READ_AGAIN_MS, readNow, rowsAre, sent, streamIs, useData, useDataEach, useLate } from "./data";
+import { changed, DOWN_MS, forget, fresh, LATE_AFTER_MS, put, putRow, READ_AGAIN_MS, readNow, rowsAre, sent, streamIs, useAsked, useData, useDataEach, useLate } from "./data";
 
 // What the service answers at each path, and every path asked for, in order.
 const answers = new Map<string, () => unknown>();
@@ -60,6 +60,41 @@ test("two parts showing one read share one read, and change together", async () 
   expect(text("a")).toBe('"two"');
   expect(text("b")).toBe('"two"');
   expect(times("/settings")).toBe(2);
+});
+
+const FILE = read<string>("/file", { on: [] });
+
+function Asked({ at }: { at: number }) {
+  const { data, error } = useAsked(FILE, at);
+  return <p data-testid="asked">{data === null && error === null ? "out" : `${data}${error ? ` (${error})` : ""}`}</p>;
+}
+
+test("a read the person asked for shows only what a read made since the ask brings", async () => {
+  // The store holds a copy from before.
+  let answer = held<string>();
+  answers.set("/file", () => (times("/file") === 1 ? "old" : answer.promise));
+  const before = render(<Shows name="s" of={FILE} />);
+  await waitFor(() => expect(text("s")).toBe('"old"'));
+  before.unmount();
+
+  const page = render(<Asked at={1} />);
+  expect(text("asked")).toBe("out");
+  await act(async () => answer.give("new"));
+  expect(text("asked")).toBe("new");
+  expect(times("/file")).toBe(2);
+
+  // A read that fails says why. Asked again, the store reads it again, and the old failure is not this ask's.
+  answers.set("/file", () => refuse("the file is gone"));
+  page.rerender(<Asked at={2} />);
+  await waitFor(() => expect(text("asked")).toBe("null (the file is gone)"));
+  answer = held<string>();
+  answers.set("/file", () => answer.promise);
+  page.rerender(<Asked at={3} />);
+  expect(text("asked")).toBe("out");
+  await waitFor(() => expect(times("/file")).toBe(4));
+  expect(text("asked")).toBe("out");
+  await act(async () => answer.give("back"));
+  expect(text("asked")).toBe("back");
 });
 
 test("eight parts showing one read make one request", async () => {
@@ -725,8 +760,42 @@ test("api.ts calls the service itself only where it says why", () => {
 // the page shows the result.
 const BUSY_FLAG = /const \[(busy|saving|loading|doing|sending|submitting)\s*,[^\]]*\]\s*=\s*useState\b/;
 
+// The body of each `finally { ... }` block and `.finally(...)` call in a file.
+function finallyBodies(text: string): string[] {
+  const bodies: string[] = [];
+  for (const found of text.matchAll(/\.finally\(|\bfinally\s*\{/g)) {
+    const from = found.index + found[0].length;
+    if (found[0].startsWith(".")) {
+      bodies.push(argumentsFrom(text, from));
+      continue;
+    }
+    let depth = 1;
+    let at = from;
+    while (depth && at < text.length) depth += text[at] === "{" ? 1 : text[at] === "}" ? -1 : 0, at++;
+    bodies.push(text.slice(from, at - 1));
+  }
+  return bodies;
+}
+
+// A flag by any name: a setter of the file's own state, called in a `finally`. The flag is set when the work
+// starts and reset when the file's own code says the work ended.
+function flagsInFinally(text: string): string[] {
+  const setters = [...text.matchAll(/const \[\w+\s*,\s*(set\w+)\s*\]\s*=\s*useState\b/g)].map((found) => found[1]);
+  const bodies = finallyBodies(text);
+  return setters.filter((setter) => bodies.some((body) => new RegExp(`\\b${setter}\\(`).test(body)));
+}
+
 test("only useAction keeps a busy flag", () => {
-  expect(having(BUSY_FLAG, ["action.ts"]), "show the action's busy (action.ts), or the read's loading (data.ts)").toEqual([]);
+  const remedy = "show the action's busy (action.ts), or the read's loading (data.ts useData, useAsked)";
+  expect(having(BUSY_FLAG, ["action.ts"]), remedy).toEqual([]);
+  const found = Object.keys(files)
+    .filter((path) => path !== "action.ts")
+    .sort()
+    .flatMap((path) => {
+      const flags = flagsInFinally(files[path]);
+      return flags.length ? [`${path}: ${flags.join(", ")}`] : [];
+    });
+  expect(found, remedy).toEqual([]);
 });
 
 test("every kind of change makes some read out of date", () => {

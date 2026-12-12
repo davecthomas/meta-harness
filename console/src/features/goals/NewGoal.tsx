@@ -62,6 +62,8 @@ import { keysInText, withoutKeys } from "./findIssues";
 import { fresh, useData, useDataEach, useFirst } from "../../data";
 import { useLatestAction } from "./useLatestAction";
 import { useSent } from "./useSent";
+import { useAction, type Run } from "../../action";
+import { Failed } from "../../components/Failed";
 
 // A new goal, one decision at a time (docs/technical-design.md): where the work comes from, where it
 // is, what the goal is made of, and how it runs. Each panel opens once the one before is answered, and folds to
@@ -71,6 +73,8 @@ import { useSent } from "./useSent";
 type LabeledIssue = LabelIssue & { repo: string };
 const SHOWN = 8;
 const SAVE_CANNOT_WAIT = "Save does not start the goal, so it cannot wait. Press Save and start to wait, or clear Start after.";
+// How long the chosen issues stand before the description is written from them.
+const DRAFT_PAUSE_MS = 400;
 
 // Where the goal's work comes from: issues that exist, a spec or an epic, or what the operator describes.
 export type Source = "issues" | "spec" | "describe" | "watch";
@@ -176,16 +180,14 @@ export function NewGoal() {
   // Whether the operator wrote the title: one they wrote is never written over.
   const [titleOwn, setTitleOwn] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
-  const [titling, setTitling] = useState(false);
   const [statement, setStatement] = useState("");
   // Whether the operator wrote or changed the description: a drafted one is written again as its issues change.
   const [statementOwn, setStatementOwn] = useState(false);
-  const [drafting, setDrafting] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
   // Counts up to write the description again for the same issues.
   const [again, setAgain] = useState(0);
-  // Improve with AI is rewriting the description: the field says so while it does.
-  const [improving, setImproving] = useState(false);
+  // Improve with AI, whose busy the description field shows inside it while the model rewrites the description.
+  const improver = useAction();
   // Issues picked by ref: the goal holds these besides its label's, and needs no label when there are some.
   const [refs, setRefs] = useState<string[]>([]);
   const [picking, setPicking] = useState(false);
@@ -260,9 +262,8 @@ export function NewGoal() {
   const [error, setError] = useState<string | null>(null);
   // The form as it was when a save failed: once it changes, that error no longer applies.
   const [failedFor, setFailedFor] = useState<string | null>(null);
-  // Whether the last save starts the goal: Save and start (true) or Save (false). The save is busy while its send
-  // is (saver, below), so only the button pressed shows it.
-  const [starting, setStarting] = useState(false);
+  // Whether the press starts the goal: Save and start (true) or Save (false). Each press names its button to the
+  // save's action (saver, below), so only the button pressed shows it is busy.
   const start = useRef(true);
 
   // The goal this one follows on from: its repos and settings fill the form, and the statement starts with its
@@ -415,13 +416,18 @@ export function NewGoal() {
   // A label with no free issue, such as one half typed, has nothing to write from. One whose issues could not be
   // read here (labeled is null) may have some: the planner reads them itself.
   const draftReady = readable && chosen.length > 0 && (label.trim() ? labeledFor === selection && (labeled === null || viaLabel.length > 0) : refs.length > 0);
-  const writing = drafting && !statementOwn;
   // Each send the form starts for itself, and the saves a press makes, run through useAction.
   const drafter = useLatestAction();
   const keyDrafter = useLatestAction();
   const titler = useLatestAction();
   const needsAsker = useLatestAction();
-  const saver = useSent();
+  // The form's Save and Save and start.
+  const saver = useAction();
+  // The leave prompt's Save, which throws its failure for the prompt to show, and the choices kept for the next goal.
+  const sender = useSent();
+  // The description is being written from the issues: from the moment they are chosen until the draft is shown.
+  const drafting = drafter.busy || keyDrafter.busy;
+  const writing = drafting && !statementOwn;
   const own = useRef({ statement: statementOwn, title: titleOwn });
   own.current = { statement: statementOwn, title: titleOwn };
   useEffect(() => {
@@ -432,30 +438,31 @@ export function NewGoal() {
     setDraftError(null);
     if (!draftReady) return;
     let stale = false;
-    setDrafting(true);
-    const wait = setTimeout(() => {
-      drafter.start((run) => run(api
-        .draftGoal({
+    let stop: () => void = () => undefined;
+    const stopped = new Promise<void>((done) => (stop = done));
+    // The draft is busy from the choice: it waits a moment inside the action, so a choice that changes again at
+    // once asks for one draft.
+    drafter.start(async (run) => {
+      await Promise.race([new Promise((done) => setTimeout(done, DRAFT_PAUSE_MS)), stopped]);
+      if (stale) return;
+      try {
+        const drafted = await run(api.draftGoal({
           labels: label.trim() ? [label.trim()] : [],
           repos: chosen,
           refs: label.trim() ? [] : refs,
           ...(tracker ? { tracker } : {}),
           ...(Object.keys(trackerSettings).length ? { tracker_settings: trackerSettings } : {}),
-        }))
-        .then(
-          (drafted) => {
-            if (stale || own.current.statement) return;
-            setStatement(drafted.statement);
-            if (!own.current.title) setTitle(drafted.title);
-          },
-          (err) => !stale && setDraftError(errorText(err)),
-        )
-        .finally(() => !stale && setDrafting(false)));
-    }, 400);
+        }));
+        if (stale || own.current.statement) return;
+        setStatement(drafted.statement);
+        if (!own.current.title) setTitle(drafted.title);
+      } catch (err) {
+        if (!stale) setDraftError(errorText(err));
+      }
+    });
     return () => {
       stale = true;
-      clearTimeout(wait);
-      setDrafting(false);
+      stop();
     };
     // The chosen issues alone decide: a change to any other field writes nothing again.
   }, [source, selection, draftReady, again]);
@@ -472,7 +479,6 @@ export function NewGoal() {
     const asked = ++keyDrafts.current;
     const stale = () => asked !== keyDrafts.current;
     setDraftError(null);
-    setDrafting(true);
     keyDrafter.start((run) => run(api
       .draftGoal({
         labels: [],
@@ -489,8 +495,7 @@ export function NewGoal() {
           if (!own.current.title) setTitle(drafted.title);
         },
         (err) => !stale() && setDraftError(errorText(err)),
-      )
-      .finally(() => !stale() && setDrafting(false)));
+      ));
   }
   // Keys in the description join the goal's issues and leave the description. Nothing but keys: the title and
   // description are drafted from those issues.
@@ -518,11 +523,10 @@ export function NewGoal() {
     // The title is written from the words: a key left in the description, one that could not be read, is no part of it.
     const words = withoutKeys(statement, keysInText(statement));
     if (source === "describe" && !titleOwn && words.trim() && draftedFor.current !== statement) {
-      setTitling(true);
       titler.start((run) => run(api.goalTitle(words)).then(
         (t) => !titleOwn && setTitle(t.title),
         () => undefined,
-      ).finally(() => setTitling(false)));
+      ));
     }
   }
 
@@ -539,7 +543,6 @@ export function NewGoal() {
       setRefs([]);
       setDraftError(null);
       keyDrafts.current += 1;
-      setDrafting(false);
       keys.clear();
       if (!statementOwn) setStatement("");
       if (!titleOwn) setTitle("");
@@ -597,8 +600,15 @@ export function NewGoal() {
   // What a save sends, so an error from saving shows only while the form still holds what failed.
   const sent = JSON.stringify([title, statement, chosen, label, tracker, trackerSettings, refs, budget, overage, parallel, priority, autonomy, reviews, createEpic, planOnly, source, spec, startAfter]);
   const shownError = error && (failedFor === null || failedFor === sent) ? error : null;
+  // Why the last press of Save failed, until the form changes: the failure is about what the form held then.
+  const { clear: clearSaveFailure } = saver;
+  useEffect(() => clearSaveFailure(), [sent, clearSaveFailure]);
+  // What the goal-not-saved alert says, for the button that fixes it.
+  const notSaved = saver.failed?.said ?? shownError ?? "";
 
-  async function create(started: boolean): Promise<string | null> {
+  // Saves the goal through `run`, and gives its id; null when the form is not ready, which the form then says. A
+  // failed send throws, for whoever pressed Save to show with what to do next.
+  async function create(started: boolean, run: Run): Promise<string | null> {
     // Save starts nothing, so it holds no wait: the note beside the button says so, and nothing is saved.
     if (!started && waits) return null;
     if (lacking) {
@@ -606,63 +616,56 @@ export function NewGoal() {
       setFailedFor(sent);
       return null;
     }
-    setStarting(started);
-    try {
-      const goal = await saver.send(api.createGoal({
-        // A watching goal takes its title and words from its label: the server refuses any other.
-        ...(title.trim() && !watching ? { title: title.trim() } : {}),
-        statement: watching ? `Fix each open issue labeled ${label.trim()} as it appears.` : statement,
-        ...(watching ? { watch: { repos: chosen } } : {}),
-        repos: chosen,
-        ...(label.trim() ? { label: label.trim() } : {}),
-        ...(tracker ? { tracker } : {}),
-        ...(Object.keys(trackerSettings).length ? { tracker_settings: trackerSettings } : {}),
-        refs,
-        max_usd: budget === "" ? null : String(budget),
-        // What More holds goes only where More shows: a watching goal takes the server's defaults.
-        ...(offers(source, "more")
-          ? {
-              ...(budget === "" ? {} : { budget_overage_percent: Number(overage) || 0 }),
-              max_parallel: parallel === "" ? null : Number(parallel),
-              priority: Number(priority) || 0,
-              adversarial_review: reviews,
-            }
-          : {}),
-        autonomy,
-        start: started,
-        ...(follow ? { follows: follow } : {}),
-        ...(started && waits ? { start_after: startAfter } : {}),
-        ...(asksEpic ? { create_epic: createEpic } : {}),
-        ...(plansOnly ? { plan_only: true } : {}),
-        ...(source === "spec" && spec ? { spec } : {}),
-        // Where its issues come from: issues that exist, which its plan decides on, or its plan's own.
-        modality: (source === "issues" && !untracked) || watching ? "fix" : "feature",
-      }));
-      // What happened to an issue another goal had, said once the goal page opens.
-      sayEach(goal.said);
-      if (started && waits) sayEach([startsWhen(startAfter.map((id) => startNames[id] ?? id))]);
-      // The choice made here is the next goal's default. Not saving it is no reason to fail the goal.
-      // So are the repos it names: the next New goal starts with them chosen.
-      const mine = saved.current;
-      const sameRepos = mine && [...mine.planner.repos].sort().join("\n") === [...chosen].sort().join("\n");
-      // So is its tracker's project: each user works in a Jira project of their own.
-      const project = (trackerSettings.project ?? "").trim();
-      const mineFor = mine?.planner.tracker_settings ?? {};
-      const sameProject = !project || mineFor[tracker]?.project === project;
-      // Plan review is kept only where the person saw it.
-      const review = offers(source, "more");
-      if (mine && (mine.planner.autonomy !== autonomy || (review && (mine.planner.plan_review ?? false) !== reviews) || (chosen.length > 0 && !sameRepos) || !sameProject)) {
-        // Applied to the settings as they are now, so nothing else this form did not choose is put back.
-        void fresh(api.settings())
-          .then((now) => saver.send(api.saveSettings({ ...now, planner: { ...now.planner, autonomy, plan_review: review ? reviews : now.planner.plan_review, auto_merge: mergesItself(autonomy), repos: chosen.length ? chosen : now.planner.repos, tracker_settings: { ...(now.planner.tracker_settings ?? {}), ...(sameProject ? {} : { [tracker]: { ...((now.planner.tracker_settings ?? {})[tracker] ?? {}), project } }) } } })))
-          .then((s) => (saved.current = s), () => undefined);
-      }
-      return goal.id;
-    } catch (err) {
-      setError(errorText(err));
-      setFailedFor(sent);
-      return null;
+    const goal = await run(api.createGoal({
+      // A watching goal takes its title and words from its label: the server refuses any other.
+      ...(title.trim() && !watching ? { title: title.trim() } : {}),
+      statement: watching ? `Fix each open issue labeled ${label.trim()} as it appears.` : statement,
+      ...(watching ? { watch: { repos: chosen } } : {}),
+      repos: chosen,
+      ...(label.trim() ? { label: label.trim() } : {}),
+      ...(tracker ? { tracker } : {}),
+      ...(Object.keys(trackerSettings).length ? { tracker_settings: trackerSettings } : {}),
+      refs,
+      max_usd: budget === "" ? null : String(budget),
+      // What More holds goes only where More shows: a watching goal takes the server's defaults.
+      ...(offers(source, "more")
+        ? {
+            ...(budget === "" ? {} : { budget_overage_percent: Number(overage) || 0 }),
+            max_parallel: parallel === "" ? null : Number(parallel),
+            priority: Number(priority) || 0,
+            adversarial_review: reviews,
+          }
+        : {}),
+      autonomy,
+      start: started,
+      ...(follow ? { follows: follow } : {}),
+      ...(started && waits ? { start_after: startAfter } : {}),
+      ...(asksEpic ? { create_epic: createEpic } : {}),
+      ...(plansOnly ? { plan_only: true } : {}),
+      ...(source === "spec" && spec ? { spec } : {}),
+      // Where its issues come from: issues that exist, which its plan decides on, or its plan's own.
+      modality: (source === "issues" && !untracked) || watching ? "fix" : "feature",
+    }));
+    // What happened to an issue another goal had, said once the goal page opens.
+    sayEach(goal.said);
+    if (started && waits) sayEach([startsWhen(startAfter.map((id) => startNames[id] ?? id))]);
+    // The choice made here is the next goal's default. Not saving it is no reason to fail the goal.
+    // So are the repos it names: the next New goal starts with them chosen.
+    const mine = saved.current;
+    const sameRepos = mine && [...mine.planner.repos].sort().join("\n") === [...chosen].sort().join("\n");
+    // So is its tracker's project: each user works in a Jira project of their own.
+    const project = (trackerSettings.project ?? "").trim();
+    const mineFor = mine?.planner.tracker_settings ?? {};
+    const sameProject = !project || mineFor[tracker]?.project === project;
+    // Plan review is kept only where the person saw it.
+    const review = offers(source, "more");
+    if (mine && (mine.planner.autonomy !== autonomy || (review && (mine.planner.plan_review ?? false) !== reviews) || (chosen.length > 0 && !sameRepos) || !sameProject)) {
+      // Applied to the settings as they are now, so nothing else this form did not choose is put back.
+      void fresh(api.settings())
+        .then((now) => sender.send(api.saveSettings({ ...now, planner: { ...now.planner, autonomy, plan_review: review ? reviews : now.planner.plan_review, auto_merge: mergesItself(autonomy), repos: chosen.length ? chosen : now.planner.repos, tracker_settings: { ...(now.planner.tracker_settings ?? {}), ...(sameProject ? {} : { [tracker]: { ...((now.planner.tracker_settings ?? {})[tracker] ?? {}), project } }) } } })))
+        .then((s) => (saved.current = s), () => undefined);
     }
+    return goal.id;
   }
 
   async function submit(event: FormEvent) {
@@ -671,7 +674,11 @@ export function NewGoal() {
     setError(null);
     // A similar open goal still showing is asked about once, before the goal is made.
     if (!(await similar.beforeSave())) return;
-    const id = await create(start.current);
+    const started = start.current;
+    let id: string | null = null;
+    await saver.act(async (run) => {
+      id = await create(started, run);
+    }, started ? "start" : "save");
     if (id) {
       similar.saved(id);
       unsaved.release();
@@ -686,7 +693,9 @@ export function NewGoal() {
     // The open panel is in the address: stepping between panels is not leaving.
     ownsQuery: true,
     // Save here saves the goal without starting it, so leaving never starts work.
-    save: async () => (await create(false)) !== null,
+    // A send that failed throws, so the prompt says why and what to do next: with no answer, Muxxy may have
+    // made the goal anyway.
+    save: async () => (await create(false, sender.send)) !== null,
     discard: () => {
       setStatement("");
       setLabel("");
@@ -733,7 +742,7 @@ export function NewGoal() {
                 }}
                 onPaste={keys.onPaste}
                 onBlur={(e) => keys.onBlur(e.currentTarget.value)}
-                {...aiWriting(specDraft.writing || writing || improving, statement, improving ? "AI is improving it" : "AI is writing")}
+                {...aiWriting(specDraft.writing || writing || improver.busy, statement, improver.busy ? "AI is improving it" : "AI is writing")}
                 {...speaking(statement, (next) => {
                   setStatement(next);
                   setStatementOwn(true);
@@ -758,7 +767,7 @@ export function NewGoal() {
               {source === "spec" && specDraft.element}
               <ImproveGoal
                 statement={statement}
-                onWriting={setImproving}
+                action={improver}
                 context={{
                   ...(title.trim() ? { title: title.trim() } : {}),
                   repos: chosen,
@@ -803,7 +812,7 @@ export function NewGoal() {
         ) : (
           <Title order={1} size="h2">{title.trim() || "New goal"}</Title>
         )}
-        {titling && <Loader size="xs" aria-label="Writing a title" />}
+        {titler.busy && <Loader size="xs" aria-label="Writing a title" />}
         {!editingTitle && (title.trim() || reached > 3) && (
           <ActionIcon variant="subtle" aria-label="Change the goal's title" onClick={() => setEditingTitle(true)}>
             <IconPencil size={18} />
@@ -1046,23 +1055,24 @@ export function NewGoal() {
                 </Text>
               )}
               {similar.question}
-              {shownError && (
-                <Alert color="red" title="The goal was not saved" data-testid="goal-not-saved">
-                  <Text size="sm">{shownError}</Text>
+              {(saver.failed || shownError) && (
+                <Alert color="red" title={saver.failed && !saver.failed.answered ? "Muxxy may have saved the goal" : "The goal was not saved"} data-testid="goal-not-saved">
+                  {/* A failed save says what to do next: after no answer, check before saving again. */}
+                  {saver.failed ? <Failed failure={saver.failed} /> : <Text size="sm">{shownError}</Text>}
                   {/* A goal works on GitHub as its creator: the ask comes with the button that connects. */}
-                  {shownError.includes("connect your GitHub account") && <ConnectButton />}
-                  {shownError.includes("add a model key first") && <Button component={Link} to="/settings" size="xs" mt={6}>Open Settings</Button>}
-                  <Text size="sm" mt={4}>Nothing was created. Fix the problem above, then save again.</Text>
+                  {notSaved.includes("connect your GitHub account") && <ConnectButton />}
+                  {notSaved.includes("add a model key first") && <Button component={Link} to="/settings" size="xs" mt={6}>Open Settings</Button>}
+                  {!saver.failed && <Text size="sm" mt={4}>Nothing was created. Fix the problem above, then save again.</Text>}
                 </Alert>
               )}
               {lacking && !shownError && <Text size="sm" c="dimmed" ta="right" data-testid="goal-lacking">{lacking}</Text>}
               {waits && <Text size="sm" c="dimmed" ta="right" data-testid="save-cannot-wait">{SAVE_CANNOT_WAIT}</Text>}
               <Group justify="flex-end">
                 <Button variant="default" onClick={() => navigate(-1)}>Cancel</Button>
-                {!watching && <Button type="submit" variant="default" leftSection={<IconDeviceFloppy size={16} />} loading={saver.busy && !starting} disabled={(saver.busy && starting) || !!lacking || waits} onClick={() => (start.current = false)}>
+                {!watching && <Button type="submit" variant="default" leftSection={<IconDeviceFloppy size={16} />} loading={saver.busy && saver.by === "save"} disabled={(saver.busy && saver.by !== "save") || sender.busy || !!lacking || waits} onClick={() => (start.current = false)}>
                   Save
                 </Button>}
-                <Button type="submit" variant="filled" leftSection={<IconPlayerPlay size={16} />} loading={saver.busy && starting} disabled={(saver.busy && !starting) || !!lacking} onClick={() => (start.current = true)}>
+                <Button type="submit" variant="filled" leftSection={<IconPlayerPlay size={16} />} loading={saver.busy && saver.by === "start"} disabled={(saver.busy && saver.by !== "start") || sender.busy || !!lacking} onClick={() => (start.current = true)}>
                   {startLabel}
                 </Button>
               </Group>
