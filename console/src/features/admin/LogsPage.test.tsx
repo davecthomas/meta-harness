@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
@@ -41,6 +41,29 @@ test("the Logs page reads entries with its filters and opens the whole entry", a
   await waitFor(() => expect(asked.some((u) => u.includes("q=timeout") && u.includes("minutes=1440"))).toBe(true));
   fireEvent.click(screen.getByText("Run failed."));
   expect(await screen.findByText(/"insertId": "x1"/)).toBeTruthy();
+});
+
+test("a row opens its entry from the keyboard: it takes focus, and Enter or Space opens it", async () => {
+  vi.stubGlobal("fetch", () => page([line("Run failed.", "2026-11-09T10:00:00Z", "x1"), line("Run passed.", "2026-11-09T09:59:00Z", "x2")]));
+  show();
+
+  const row = await screen.findByRole("button", { name: /Run failed\./ });
+  expect(row.tagName).toBe("TR");
+  expect(row.getAttribute("tabindex")).toBe("0");
+  expect(row.getAttribute("aria-haspopup")).toBe("dialog");
+  row.focus();
+  expect(document.activeElement).toBe(row);
+  fireEvent.keyDown(row, { key: "Enter" });
+  expect(await screen.findByText(/"insertId": "x1"/)).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  await waitFor(() => expect(screen.queryByText(/"insertId": "x1"/)).toBeNull());
+
+  const next = screen.getByRole("button", { name: /Run passed\./ });
+  const space = createEvent.keyDown(next, { key: " " });
+  fireEvent(next, space);
+  // Space opens it and does not scroll the list.
+  expect(space.defaultPrevented).toBe(true);
+  expect(await screen.findByText(/"insertId": "x2"/)).toBeTruthy();
 });
 
 test("older entries load at the end of the list, and stay while Follow adds the newest", async () => {

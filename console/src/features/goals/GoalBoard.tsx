@@ -2,7 +2,7 @@ import { HoldLine } from "../tasks/HoldLine";
 import { useState, type ReactNode } from "react";
 import { WaitLine } from "../tasks/WaitLine";
 import { Anchor, Badge, Group, Paper, Progress, SimpleGrid, Stack, Text, Tooltip } from "@mantine/core";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { issueUrl, refLabel, type Goal, type IssueProgress, type MhEvent, type Task } from "../../api";
 import { budgetColor, budgetOf, spentOf } from "./budget";
 import { budgetUnit, perMonth } from "./watch";
@@ -129,13 +129,12 @@ function IssueCard(props: {
       withBorder
       p="xs"
       radius="sm"
-      onMouseEnter={opens ? () => setHovered(true) : undefined}
-      onMouseLeave={opens ? () => setHovered(false) : undefined}
       // Its title is a link to the task whose click area covers the card, below its controls (styles.css): a
       // click anywhere but a control opens the task, and so do Cmd-click and middle-click, in a new tab.
       className={opens ? "mh-card-link" : undefined}
       data-testid="issue-card"
-      // The border the timeline and the graph use. A card that opens its task has the strong one under the pointer.
+      // The border the timeline and the graph use. A card that opens its task has the strong one while the pointer
+      // is on its title link's area, where a click opens the task, and not on a control above it.
       style={{
         borderStyle: "solid",
         borderWidth: BOX_BORDER_WIDTH,
@@ -145,11 +144,11 @@ function IssueCard(props: {
       <Stack gap={4}>
         <Text size="sm" fw={500} lineClamp={2} title={task?.title ?? issue.title ?? undefined}>
           {to ? (
-            <Anchor component={Link} to={to} className="mh-card-link-target" c="inherit" underline="never" aria-label={`Open task ${task?.title ?? issue.title ?? issue.ref}`}>
+            <Anchor component={Link} to={to} className="mh-card-link-target" c="inherit" underline="never" aria-label={`Open task ${task?.title ?? issue.title ?? issue.ref}`} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
               {title}
             </Anchor>
           ) : away ? (
-            <Anchor href={away} target="_blank" rel="noreferrer" className="mh-card-link-target" c="inherit" underline="never" aria-label={`Open issue ${title} in its tracker`}>
+            <Anchor href={away} target="_blank" rel="noreferrer" className="mh-card-link-target" c="inherit" underline="never" aria-label={`Open issue ${title} in its tracker`} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
               {title}
             </Anchor>
           ) : (
@@ -364,6 +363,8 @@ const NODE_COLORS: Record<Column, BoxColor> = {
 // SVG centers a stroke on the rectangle's edge: the rectangle is drawn this far inside its node, so the
 // whole border shows inside the node's box and no edge of the picture cuts it.
 const INSET = BOX_BORDER_WIDTH / 2;
+// Where a node's focus ring is drawn: just inside its border, so no edge of the picture cuts it either.
+const RING = BOX_BORDER_WIDTH + 2;
 
 // How a split's arrow is dashed, in the graph and its legend.
 const DASHES = "5 4";
@@ -387,7 +388,6 @@ export function standing(issue: IssueProgress, waits = ""): string {
 // of every issue it waits on, with a solid arrow from each, and of every issue it was split from, with a dashed
 // one. An issue with several originals is drawn once. A goal with neither has nothing to draw, and says so.
 export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[]; tasks: Record<string, Task>; ended?: boolean; needs?: readonly ServerNeed[]; onNeedDone?: () => void }) {
-  const navigate = useNavigate();
   const need = needOf(props.needs ?? []);
   const down = useOutside();
   const held: HeldOf = (issue) => heldBy(issue, props.tasks);
@@ -398,7 +398,8 @@ export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[
   const splits = props.issues.some((i) => (i.split_into ?? []).some((part) => byRef.has(part)));
   const from = originals(props.all ?? props.issues);
   const colors = useBoxBorder();
-  const [hovered, setHovered] = useState<string | null>(null);
+  // The node under the pointer or holding the keyboard.
+  const [lit, setLit] = useState<string | null>(null);
   if (!waits && !splits) {
     return (
       <Paper withBorder p="md" mb="lg" data-testid="graph-no-order">
@@ -436,7 +437,8 @@ export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[
         <Group gap={6}><Badge size="xs" color="teal" variant="outline">green</Badge><Text size="xs" c="dimmed">done</Text></Group>
       </Group>
       <div style={{ overflowX: "auto" }}>
-        <svg width={width} height={height} role="img" aria-label="The goal's issues in the order they can be worked, and what each split issue became">
+        {/* A group, not an image: an image's parts are hidden from a screen reader, and each node with a task is a link. */}
+        <svg width={width} height={height} role="group" aria-label="The goal's issues in the order they can be worked, and what each split issue became">
           <defs>
             <marker id="goal-graph-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
               <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--mantine-color-dimmed)" />
@@ -473,18 +475,38 @@ export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[
             const task = i.task_id ? props.tasks[i.task_id] : undefined;
             const where = column.get(i.ref)!;
             const title = task?.name || task?.title || i.title || refLabel(i.ref);
-            return (
-              <g key={i.ref} transform={`translate(${p.x},${p.y})`} style={{ cursor: i.task_id ? "pointer" : "default" }}
-                onClick={() => i.task_id && navigate(`/tasks/${i.task_id}`)} data-testid={`node-${i.ref}`} data-column={where}
-                onMouseEnter={i.task_id ? () => setHovered(i.ref) : undefined} onMouseLeave={i.task_id ? () => setHovered(null) : undefined}>
+            // Under the pointer or holding the keyboard: a light fill, and a neutral node's border turns strong.
+            const on = lit === i.ref;
+            const face = (
+              <>
                 <title>{`${title} (${refLabel(i.ref)}): ${standing(i, waitsOn(i))}${why ? `. ${why}` : ""}${came ? `. Split from ${came}` : ""}`}</title>
-                {/* A node under the pointer that opens its task has the strong border; done and needs-you keep their color. */}
-                <rect x={INSET} y={INSET} width={NODE_W - BOX_BORDER_WIDTH} height={NODE_H - BOX_BORDER_WIDTH} rx={6} fill="var(--mantine-color-body)"
-                  stroke={hovered === i.ref && NODE_COLORS[where] === "neutral" ? colors.strong : colors[NODE_COLORS[where]]} strokeWidth={BOX_BORDER_WIDTH} />
+                {/* Done and needs-you keep their border's color and width under the pointer and the keyboard. */}
+                <rect x={INSET} y={INSET} width={NODE_W - BOX_BORDER_WIDTH} height={NODE_H - BOX_BORDER_WIDTH} rx={6}
+                  fill={on ? "var(--mantine-color-default-hover)" : "var(--mantine-color-body)"}
+                  stroke={on && NODE_COLORS[where] === "neutral" ? colors.strong : colors[NODE_COLORS[where]]} strokeWidth={BOX_BORDER_WIDTH} />
+                {/* The focus ring, inside the border, shown only while the keyboard is on the node (styles.css). */}
+                {i.task_id && (
+                  <rect className="mh-graph-ring" x={RING} y={RING} width={NODE_W - 2 * RING} height={NODE_H - 2 * RING} rx={4}
+                    fill="none" stroke="var(--mantine-primary-color-filled)" strokeWidth={2} />
+                )}
                 {/* A long title ends in "…" well before the node's right border. */}
                 <text x={10} y={19} fontSize={12} fontWeight={600} fill="var(--mantine-color-text)">{title.length > 36 ? `${title.slice(0, 35)}…` : title}</text>
                 <text x={10} y={35} fontSize={11} fill={where === "attention" ? "var(--mantine-color-red-5)" : "var(--mantine-color-text)"}>{standing(i, waitsOn(i))}</text>
                 <text x={10} y={50} fontSize={10} fill="var(--mantine-color-dimmed)">{refLabel(i.ref).split("/").pop()}</text>
+              </>
+            );
+            return (
+              <g key={i.ref} transform={`translate(${p.x},${p.y})`} data-testid={`node-${i.ref}`} data-column={where}>
+                {/* A node with a task is a link to it, as a Board card's title is: Enter or a click opens the task, and
+                    Cmd-click or a middle click opens it in a new tab. */}
+                {i.task_id ? (
+                  <Link to={`/tasks/${i.task_id}`} className="mh-graph-node" aria-label={`Open task ${title}`}
+                    onMouseEnter={() => setLit(i.ref)} onMouseLeave={() => setLit(null)} onFocus={() => setLit(i.ref)} onBlur={() => setLit(null)}>
+                    {face}
+                  </Link>
+                ) : (
+                  face
+                )}
               </g>
             );
           })}

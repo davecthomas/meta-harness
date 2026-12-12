@@ -85,6 +85,9 @@ export function NavResizeHandle({ width, onChange }: { width: number; onChange: 
 
   const line = over || dragging;
   return (
+    // A separator that takes focus and has a value is a splitter, a control in ARIA. jsx-a11y counts every one as
+    // structure.
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a focusable splitter is a control.
     <Box
       role="separator"
       aria-orientation="vertical"
