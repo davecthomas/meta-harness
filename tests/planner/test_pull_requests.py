@@ -70,10 +70,8 @@ class Host:
     async def check_runs(self, repo, sha):
         return self.runs.get(sha, [])
 
-    # Every pull request merges into main, whose newest commit is base, and sits on it: its checks are runs["base"].
-    async def pull_request(self, repo, number):
-        return {"base": {"ref": "main"}}
-
+    # Every pull request merges into main (_pull), whose newest commit is base, and sits on it: its checks are
+    # runs["base"].
     async def branch_head(self, repo, branch):
         return "base"
 
@@ -92,7 +90,7 @@ def _task(task_id: str, number: int, status: str = "ready") -> dict:
 
 
 def _pull(number: int, state: str, head: str = "abc123", merge: str = "") -> PullRequest:
-    return PullRequest(REPO, number, f"https://github.com/{REPO}/pull/{number}", state, head, merge)
+    return PullRequest(REPO, number, f"https://github.com/{REPO}/pull/{number}", state, head, merge, base="main")
 
 
 def _run(name: str, status: str = "completed", conclusion: str | None = "success") -> CheckRun:
@@ -371,12 +369,12 @@ async def test_read_pull_request_reads_its_state_and_head(monkeypatch, pull, sta
 
     async def github(repo, permissions, method, path, **kwargs):
         calls.append((permissions, method, path))
-        return {**pull, "head": {"sha": "h1"}, "html_url": f"https://github.com/{repo}/pull/5"}
+        return {**pull, "head": {"sha": "h1"}, "base": {"ref": "main"}, "html_url": f"https://github.com/{repo}/pull/5"}
 
     monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(github))
     found = await code_hosts.of().read_pull_request(REPO, 5)
 
-    assert found.state == state and found.head_sha == "h1"
+    assert found.state == state and found.head_sha == "h1" and found.base == "main"
     assert found.merge_sha == ("m9" if state == "merged" else "")
     assert calls == [({"pull_requests": "read"}, "GET", f"/repos/{REPO}/pulls/5")]
 
@@ -411,7 +409,7 @@ def test_each_issue_shows_its_task_status_pull_request_state_and_checks():
     recorded = [
         _event(1, "t-1", "pull_request_opened", pr_url="https://github.com/o/r/pull/9"),
         _event(2, "t-1", "pull_request_checks", head_sha="h0", state="failed", failed=["tests"]),
-        _event(3, "t-1", "pull_request_checks", head_sha="h1", state="passed", failed=[]),
+        _event(3, "t-1", "pull_request_checks", head_sha="h1", state="passed", failed=[], inherited=["lint"]),
         _event(4, "t-2", "pull_request_checks", head_sha="h5", state="passed", failed=[]),
         _event(5, "t-2", "pull_request_merged", pr_url="https://github.com/o/r/pull/10", head_sha="h5"),
     ]
@@ -419,7 +417,9 @@ def test_each_issue_shows_its_task_status_pull_request_state_and_checks():
 
     first = shown["github:o/r#1"]
     assert (first["task_status"], first["pr_state"]) == ("ready", "open")
-    assert first["checks"] == {"head_sha": "h1", "state": "passed", "failed": []}
+    # A check that fails on the base too is named beside the pass, as the run's wait recorded it.
+    assert first["checks"] == {"head_sha": "h1", "state": "passed", "failed": [], "inherited": ["lint"]}
+    assert shown["github:o/r#2"]["checks"]["inherited"] == []
     assert (shown["github:o/r#2"]["pr_state"], shown["github:o/r#2"]["task_status"]) == ("merged", "closed")
     assert shown["github:o/r#3"]["pr_url"] is None and shown["github:o/r#3"]["checks"] is None
     assert shown["github:o/r#4"]["task_status"] is None and shown["github:o/r#4"]["refused_reason"] == "no checks"
@@ -451,7 +451,8 @@ def test_each_issue_says_whose_words_its_pull_request_s_summary_is():
 
 def test_an_open_pull_request_with_no_recorded_checks_is_pending_and_a_closed_one_says_so():
     task = {"id": "t-1", "status": "ready", "pr_url": "https://github.com/o/r/pull/9", "head_sha": "h0"}
-    assert progress.pull_request_view(task, [])["checks"] == {"head_sha": "h0", "state": "pending", "failed": []}
+    pending = {"head_sha": "h0", "state": "pending", "failed": [], "inherited": []}
+    assert progress.pull_request_view(task, [])["checks"] == pending
     closed = progress.pull_request_view(task, [_event(1, "t-1", "pull_request_closed", pr_url=task["pr_url"])])
     assert closed["pr_state"] == "closed" and closed["checks"] is None
 
