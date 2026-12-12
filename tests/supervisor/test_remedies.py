@@ -4,9 +4,10 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from meta_harness import db
-from meta_harness.supervisor import ledger
+from meta_harness.supervisor import ledger, rules
 from meta_harness.supervisor.remedies import OUTCOMES, registry
 from meta_harness.supervisor.rules import ACTIONS, decide
+from meta_harness.tasks.store import MAX_DRIVES, MAX_RESTART_RETRIES
 
 from .test_loop import Events, Host, Tasks, Workflows, migrated  # noqa: F401
 from .test_rules import _every
@@ -55,6 +56,49 @@ async def test_a_remedy_is_recorded_with_why_what_was_done_and_what_comes_next()
     [(kind, payload, fields)] = [e for e in events.emitted if e[0] == "remedy_applied"]
     assert fields["task_id"] == failed["id"] and payload["outcome"] in OUTCOMES
     assert set(payload) == {"situation", "remedy", "try", "of", "outcome", "because", "did", "next"}
+
+
+RESTARTED = (
+    "TaskFailed: run 1 on harness:a/b:c ended for good: run_harness failed (WorkerShutdown): "
+    "WorkerShutdown: Worker is shutting down"
+)
+
+
+def test_a_retry_counts_against_the_cap_the_rules_hold_it_to():
+    """A retry after the worker's own restart counts restart retries, capped at MAX_RESTART_RETRIES. Any other
+    retry counts drives, capped at MAX_DRIVES. The remedy's try and of are the numbers the rules use."""
+    retry = registry.get("retry")
+    restarted = {"status": "failed", "status_reason": RESTARTED, "drives": 3, "restart_retries": 4}
+    outage = {"status": "failed", "status_reason": "TaskFailed: every candidate failed (3 runs)", "drives": 2}
+
+    assert rules.retries(restarted) == (4, MAX_RESTART_RETRIES)
+    assert (retry.tries(restarted), retry.of(restarted)) == (4, MAX_RESTART_RETRIES)
+    assert rules.retries(outage) == (2, MAX_DRIVES)
+    assert (retry.tries(outage), retry.of(outage)) == (2, MAX_DRIVES)
+    assert not retry.counted(restarted) and retry.counted(outage)
+
+
+async def test_a_restart_retry_is_recorded_with_its_restart_retries_not_its_drives():
+    from meta_harness.supervisor.loop import Supervisor
+
+    with db.connect(autocommit=True) as conn:
+        conn.execute("TRUNCATE supervisor.standing, supervisor.remedy")
+    tasks, events = Tasks(), Events()
+    now = datetime.now(UTC)
+    restarted = tasks.add(
+        "failed",
+        status_reason=RESTARTED,
+        status_changed_at=(now - timedelta(hours=3)).isoformat(),
+        drives=3,
+        restart_retries=4,
+    )
+
+    await Supervisor(tasks, events, Workflows(), Host()).pass_once(now)
+
+    [row] = ledger.read(task_id=restarted["id"])
+    assert (row["situation"], row["remedy"], row["try"], row["of"]) == ("retry_due", "retry", 5, 5)
+    [(_, payload, _)] = [e for e in events.emitted if e[0] == "remedy_applied"]
+    assert (payload["try"], payload["of"]) == (5, 5)
 
 
 async def test_a_remedy_that_cannot_be_applied_is_recorded_as_failed_with_its_error():

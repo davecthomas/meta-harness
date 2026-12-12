@@ -5,7 +5,7 @@ counts and caps (tasks.store.MAX_DRIVES); past the cap rules.decide asks an oper
 import asyncio
 
 from meta_harness.config import kinds
-from meta_harness.supervisor import failures
+from meta_harness.supervisor import rules
 from meta_harness.supervisor.remedies import Context, Outcome, Remedy
 from meta_harness.tasks.client import TaskApiError
 from meta_harness.tasks.store import MAX_DRIVES
@@ -78,9 +78,16 @@ class Retry(Drive):
     did = "ran it again once its wait was over"
     next = "it starts from the queue; if a problem outside it stops it again, it waits longer next time"
 
+    def of(self, task: dict) -> int | None:
+        # The cap the rules hold this retry to: MAX_RESTART_RETRIES after the worker's own restart, else MAX_DRIVES.
+        return rules.retries(task)[1]
+
+    def tries(self, task: dict) -> int:
+        return rules.retries(task)[0]
+
     def counted(self, task: dict) -> bool:
         # A retry after the worker's own restart is not one of the task's tries.
-        return not failures.of(task).restart
+        return not rules.after_restart(task)
 
     def enabled(self, policy: dict) -> bool:
         """Whether the task policy leaves the retry remedy on: `remedies.retry` set to 0 turns it off. rules.decide
