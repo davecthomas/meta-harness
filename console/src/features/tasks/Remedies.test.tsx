@@ -169,14 +169,17 @@ test("Retry all shows nothing for fewer than two tasks: each group's own Retry d
   expect(screen.queryByRole("button")).toBeNull();
 });
 
-// Answers each retry after the test says so: the first retries, and the second is refused.
-function held() {
+// What a group's Retry says once it retried one task of two and the second was refused.
+const RETRIED_ONE = "Muxxy retried 1 of 2 tasks, then stopped. Press Retry all again for the rest.";
+
+// Answers each retry after the test says so: the first `through` retry, and the next is refused.
+function held(through = 1) {
   const answers: (() => void)[] = [];
   vi.stubGlobal("fetch", (url: string) =>
     new Promise<Response>((done) => {
       const n = answers.length;
       answers.push(() =>
-        done(n === 0
+        done(n < through
           ? new Response(JSON.stringify({ id: "t-1", status: "queued" }), { status: 200 })
           : new Response(JSON.stringify({ detail: "The task is running." }), { status: 409 })),
       );
@@ -203,7 +206,7 @@ test("Retry is busy from the press, and a failure shows beside it", async () => 
   await waitFor(() => expect(answers).toHaveLength(2));
   answers[1]();
   const failed = await screen.findByTestId("action-failed");
-  expect(failed.textContent).toContain("Muxxy retried 1 of 2 tasks, then stopped: The task is running.");
+  expect(failed.textContent).toBe(`The task is running. ${RETRIED_ONE}`);
   expect(retry.parentElement?.contains(failed)).toBe(true);
   expect(retry.getAttribute("aria-busy")).toBeNull();
 });
@@ -224,5 +227,30 @@ test("Retry all is busy from the press, and a failure shows in its dialog", asyn
   await waitFor(() => expect(answers).toHaveLength(2));
   answers[1]();
   const failed = await dialog.findByTestId("confirm-failed");
-  expect(failed.textContent).toContain("Muxxy retried 1 of 2 tasks, then stopped: The task is running.");
+  expect(failed.textContent).toContain("The task is running.");
+  expect(failed.textContent).toContain(RETRIED_ONE);
+});
+
+// Retries that went through changed things, so a refusal after them never says that nothing changed (PartlyDone,
+// action.ts): it says how many went through, and what to press for the rest.
+test("Retry all refused after two retries says two went through, and never that nothing changed", async () => {
+  const answers = held(2);
+  render(
+    <MantineProvider theme={theme}>
+      <RetryAll plan={[{ id: "t-1", limit: 10 }, { id: "t-2", limit: 20 }, { id: "t-3", limit: 30 }]} />
+    </MantineProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Retry all 3 tasks" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.click(dialog.getByRole("button", { name: "Retry all 3 tasks" }));
+  for (const n of [1, 2, 3]) {
+    await waitFor(() => expect(answers).toHaveLength(n));
+    answers[n - 1]();
+  }
+  const failed = await dialog.findByTestId("confirm-failed");
+  expect(failed.textContent).toContain("Only part of it happened");
+  expect(failed.textContent).toContain("The task is running.");
+  expect(failed.textContent).toContain("Muxxy retried 2 of 3 tasks, then stopped. Press Retry all again for the rest.");
+  expect(failed.textContent).not.toContain("Nothing changed");
+  expect(failed.textContent).not.toContain("That did not happen");
 });

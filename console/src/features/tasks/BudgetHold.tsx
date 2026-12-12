@@ -7,8 +7,7 @@ import { api, type Task } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { ActionButton } from "../../components/ActionButton";
 import { Failed } from "../../components/Failed";
-import { ApiError } from "../../client";
-import { useAction, type Run } from "../../action";
+import { PartlyDone, useAction, type Run } from "../../action";
 import { readNow, useData } from "../../data";
 import { RaiseGoalBudget } from "../goals/budget";
 import type { BudgetResume } from "../goals/api";
@@ -95,10 +94,8 @@ export function BudgetHold({ task }: { task: Task }) {
       const answered = await run(api.decideBudget(task.id, "raise"));
       send(says, answered.updated_at);
     } catch (err) {
-      // The goal's raise went through: the failure says so. The error itself goes on, so its next step is said
-      // as for any failed send (action.ts).
-      if (err instanceof ApiError) err.detail = `You raised the goal's budget to ${usd(resumed.to)}, but Muxxy could not tell the task to check it again: ${err.detail.replace(/\.$/, "")}. Press Check the budget again.`;
-      throw err;
+      // The goal's raise went through, so the failure says so and never that nothing changed (action.ts).
+      throw new PartlyDone(err, `You raised the goal's budget to ${usd(resumed.to)}, but Muxxy could not tell the task to check it again. Press Check the budget again.`);
     }
   };
 
