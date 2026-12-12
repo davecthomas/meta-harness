@@ -1,26 +1,13 @@
-import { useEffect, useState } from "react";
 import { Anchor, Badge, Table, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
-import { call } from "../../client";
+import { api } from "../../api";
+import { useData } from "../../data";
+import { ReadFailed } from "../../components/ReadFailed";
 import { SectionTitle, when } from "../../components/ui";
 
 // Each goal New goal showed as similar to one being written, with its score and what the operator said of it
 // (docs/technical-design.md). It is what the cut-off is set from: where "same work" and "different" part is
 // the number to use.
-
-export interface ShownRow {
-  goal_id: string;
-  title: string;
-  score: number | null;
-  answer: string;
-  new_goal_id: string;
-  by: string;
-  at: string;
-}
-
-export const similarShownApi = {
-  similarShown: () => call<{ shown: ShownRow[]; cutoff: number; model: string }>("/v1/goals/similar/shown"),
-};
 
 // What an operator said, in the page's words, and how it counts toward the cut-off.
 const ANSWERS: Record<string, { label: string; color: string }> = {
@@ -35,15 +22,9 @@ const ANSWERS: Record<string, { label: string; color: string }> = {
 export const ROWS_SHOWN = 25;
 
 export function SimilarShown() {
-  const [found, setFound] = useState<{ shown: ShownRow[]; cutoff: number; model: string } | null>(null);
-  useEffect(() => {
-    // An answer that comes after the page has gone is dropped.
-    let open = true;
-    similarShownApi.similarShown().then((found) => open && setFound(found), () => open && setFound(null));
-    return () => {
-      open = false;
-    };
-  }, []);
+  const { data: found, error } = useData(api.similarShown());
+  // A failed read says so, and never passes for a table with nothing in it.
+  if (!found && error) return <ReadFailed what="the similar goals shown" error={error} />;
   // A page with nothing recorded yet says nothing: the table is for tuning, once there is something to tune by.
   if (!found || !Array.isArray(found.shown) || found.shown.length === 0) return null;
   const rows = found.shown.slice(0, ROWS_SHOWN);

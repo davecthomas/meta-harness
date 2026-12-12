@@ -1,10 +1,12 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { theme } from "../../theme";
 import { fakeTime, pass } from "../../testClock";
-import { AGAIN_MS, Narrative } from "./Narrative";
+import { changed } from "../../data";
+import { WRITING_MS } from "./api";
+import { Narrative } from "./Narrative";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -24,7 +26,7 @@ function show(answers: Record<string, unknown>) {
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <Narrative title="Narrative" path="/v1/goals/g-1/narrative" />
+        <Narrative title="Narrative" goalId="g-1" />
       </MemoryRouter>
     </MantineProvider>,
   );
@@ -77,7 +79,7 @@ test("a browser that refuses the clipboard is told apart, and the text stays to 
 
 test("readers that cannot be listed say why once, with the page's next step above the alert's own", async () => {
   vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ detail: "The planner is restarting. Try again." }), { status: 503, headers: { "Content-Type": "application/json" } })));
-  render(<MantineProvider theme={theme}><MemoryRouter><Narrative title="Narrative" path="/v1/goals/g-1/narrative" /></MemoryRouter></MantineProvider>);
+  render(<MantineProvider theme={theme}><MemoryRouter><Narrative title="Narrative" goalId="g-1" /></MemoryRouter></MantineProvider>);
   fireEvent.click(screen.getByRole("button", { name: "Narrative" }));
 
   const alert = await screen.findByTestId("error-alert");
@@ -101,27 +103,66 @@ test("with no narrative stored and none written, the reason and what to do are s
   expect((await screen.findByRole("alert")).textContent).toContain("open this again in a minute");
 });
 
-test("a narrative being written says so, and appears by itself when it is done", async () => {
-  // The page asks again on a timer, and each read takes the next answer: only the test moves the clock.
-  fakeTime();
-  let asked = 0;
+// Serves the narrative from a list of answers, one per read, the last one again after that, and counts its reads.
+function writing(...answers: unknown[]) {
+  let reads = 0;
   vi.stubGlobal("fetch", (url: string) => {
-    const body = url === "/v1/overview/personas" ? PERSONAS : asked++ === 0 ? read("product", "", { writing: true, written_at: null }) : read("product", "Users can now export their data.", { writing: false });
+    const body = url === "/v1/overview/personas" ? PERSONAS : answers[Math.min(reads++, answers.length - 1)];
     return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <Narrative title="Narrative" path="/v1/goals/g-1/narrative" />
+        <Narrative title="Narrative" goalId="g-1" />
       </MemoryRouter>
     </MantineProvider>,
   );
   fireEvent.click(screen.getByRole("button", { name: "Narrative" }));
+  return () => reads;
+}
+
+test("the store reads a narrative on its pace while it is being written, and stops once it is there", async () => {
+  // Only the test moves the clock, so each read takes the next answer.
+  fakeTime();
+  const reads = writing(
+    read("product", "", { writing: true, written_at: null }),
+    read("product", "", { writing: true, written_at: null }),
+    read("product", "Users can now export their data.", { writing: false }),
+  );
 
   expect((await screen.findByTestId("narrative-writing")).textContent).toContain("AI is writing it");
   expect(screen.queryByText(/No goal is running/)).toBeNull();
-  // The page asks again by itself.
-  await pass(AGAIN_MS);
+  expect(reads()).toBe(1);
+  await pass(WRITING_MS);
+  expect(reads()).toBe(2);
+  expect(screen.getByTestId("narrative-writing")).toBeTruthy();
+  await pass(WRITING_MS);
+  expect(reads()).toBe(3);
   expect(screen.getByTestId("narrative-text").textContent).toBe("Users can now export their data.");
   expect(screen.queryByTestId("narrative-writing")).toBeNull();
+  // Written: no more reads on a pace.
+  await pass(WRITING_MS * 10);
+  expect(reads()).toBe(3);
+});
+
+test("a narrative written shows as soon as the planner says so", async () => {
+  const reads = writing(read("product", "", { writing: true, written_at: null }), read("product", "Users can now export their data.", { writing: false }));
+  await screen.findByTestId("narrative-writing");
+
+  // narrative_written is a report about the goal.
+  await act(() => changed({ kinds: ["report"], goal: "g-1" }));
+
+  expect(screen.getByTestId("narrative-text").textContent).toBe("Users can now export their data.");
+  expect(reads()).toBe(2);
+});
+
+test("a change to another goal's work leaves the narrative alone", async () => {
+  const reads = writing(read("product", "Users can now export their data."));
+  await screen.findByTestId("narrative-text");
+
+  await act(() => changed({ kinds: ["task"], goal: "g-2", task: "t-9" }));
+  expect(reads()).toBe(1);
+  // A change to this goal's work reads it again: that read is what asks the planner for a new one.
+  await act(() => changed({ kinds: ["task"], goal: "g-1", task: "t-1" }));
+  expect(reads()).toBe(2);
 });

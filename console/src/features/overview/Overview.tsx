@@ -52,7 +52,7 @@ export function Overview() {
       <PageHeader title="Overview" actions={<Refreshing on={goals.refreshing || running.refreshing || queued.refreshing} />} />
 
       <WorkReport />
-      <Narrative title="Narrative of the running goals" path="/v1/overview/narrative" />
+      <Narrative title="Narrative of the running goals" />
       <GettingStarted />
       <StatGrid least="13rem">
         <StatTile label="Needs you" value={count} link={count ? "See what to do" : undefined} alert={!!count}
