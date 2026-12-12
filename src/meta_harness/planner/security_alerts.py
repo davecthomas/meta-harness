@@ -232,6 +232,14 @@ async def _file_group(repo: str, alerts: list[dict], tracker: Any, writer: Any, 
             settled.moved,
             extra={"problem": "setup", "fix_at": "config:trackers"},
         )
+    if settled.unset:
+        log.warning(
+            "the planner filed %s for security alerts of %s and could not move it to a pick-up status. %s",
+            made.ref,
+            repo,
+            settled.unset,
+            extra={"problem": "setup", "fix_at": "config:trackers"},
+        )
     return made.ref
 
 

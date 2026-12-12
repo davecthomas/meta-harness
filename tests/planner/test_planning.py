@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from meta_harness import db, outbound
 from meta_harness.trackers import TrackerError
+from meta_harness.trackers.base import NO_STATUS, Ready
 from meta_harness.planner import split_issue, yolo
 from meta_harness.planner.service import create_app
 from meta_harness.planner.tracker import Issue
@@ -712,8 +713,8 @@ class GitHubIssues(WritingTracker):
     async def ready_status(self) -> str:
         return ""
 
-    async def make_ready(self, ref: str) -> bool:
-        return False
+    async def make_ready(self, ref: str) -> Ready:
+        return Ready(NO_STATUS)
 
     def bound(self, source):
         return self

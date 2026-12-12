@@ -69,6 +69,28 @@ class TrackerSettingError(errors.SettingError, TrackerError):
             self.fix_at = fix_at
 
 
+# What `make_ready` did with an issue: moved it to the status its project asks for, or found it there already.
+# NO_STATUS: the tracker has no status to wait for (GitHub, the own tracker), so any open issue will do. UNSET:
+# the issue's project names no pick-up status though its tracker has statuses, so the issue stays in the status
+# the tracker first gave it until a person moves it.
+MOVED, THERE, NO_STATUS, UNSET = "moved", "there", "no_status", "unset"
+
+
+@dataclass(frozen=True)
+class Ready:
+    """What `make_ready` did with an issue, told apart so a caller that files an issue on its own can say when
+    the issue's project names no status to move it to."""
+
+    # MOVED, THERE, NO_STATUS or UNSET.
+    outcome: str
+    # The setting that names the project's pick-up status, by a name that stays the same
+    # (`trackers.jira.projects.VL.pickup_status`): what needs the operator lists it under while it is empty. ""
+    # for a tracker with no statuses.
+    setting: str = ""
+    # With UNSET: what the empty setting leaves undone and where to set it, in the tracker's words.
+    said: str = ""
+
+
 @dataclass
 class Issue:
     ref: str
@@ -226,9 +248,10 @@ class Tracker(Protocol):
         when any open issue will do."""
         ...
 
-    async def make_ready(self, ref: str) -> bool:
-        """Moves the issue to that status. Returns whether it moved: False when none is asked for, or the issue
-        is in it already. Raises TrackerError when the tracker has no such move, saying what to do."""
+    async def make_ready(self, ref: str) -> Ready:
+        """Moves the issue to its project's pick-up status. Returns what it did: moved it, found it there
+        already, found the tracker has no statuses, or found the project names none. Raises TrackerError when
+        the tracker has no such move, saying what to do."""
         ...
 
     async def link_pull_request(self, ref: str, pr_url: str, title: str) -> None:
