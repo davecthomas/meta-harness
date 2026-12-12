@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness import auth, db, github_user, kept, outside, owners
 from meta_harness import said as plain_words
-from meta_harness.planner import actions, budget, goal_moves, informs, plan_pass, plans, start_after, store
+from meta_harness.planner import actions, budget, goal_moves, informs, plan_pass, planning, plans, start_after, store
 from meta_harness.supervisor import failures
 
 log = logging.getLogger("meta_harness.planner")
@@ -78,12 +78,16 @@ def for_reader(goal: dict, found: list[dict]) -> list[dict]:
 def of_goal(goal: dict, tasks: list[dict], most: int = ALL) -> list[dict]:
     """What the goal needs now from the person reading it, from its records and these tasks of its
     (actions.for_goal). Every page that shows a goal's needs reads them here: its list, its Board and the
-    Overview."""
+    Overview.
+
+    The goal is most often read well before its plan (gather_both reads every goal, then each goal's tasks), so
+    the plan read decides whether the planner is still writing it (planning.as_read)."""
     from meta_harness.planner import suggestions
 
     with db.session(autocommit=True) as conn:
         links, plan = store.links(conn, goal["id"]), plans.latest(conn, goal["id"])
         awaited = start_after.standing(conn, goal) if goal.get("start_after") else []
+    goal, _ = planning.as_read(goal, plan, None)
     suggestion = suggestions.current(goal["id"]) if plan_pass.planning(goal) else None
     if plan_pass.planning(goal):
         from meta_harness.planner import plan_review

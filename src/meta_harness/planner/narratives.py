@@ -204,9 +204,11 @@ def over_limit() -> bool:
 
 
 def _goal_facts(goal: dict, tasks: Any, events: Any) -> dict[str, Any]:
-    """What the planner's records say of the goal: the facts an update is written from (updates.facts)."""
+    """What the planner's records say of the goal: the facts an update is written from (updates.facts). The goal
+    was read before its plan, so the plan read decides whether the planner is still writing (planning.as_read)."""
     with db.session(autocommit=True) as conn:
         links, plan = store.links(conn, goal["id"]), plans.latest(conn, goal["id"])
+    goal, _ = planning.as_read(goal, plan, None)
     found = updates.facts(
         goal, links, tasks.list(None, goal["id"], None), plan, None, ledger.read(None, goal["id"], 10)
     )
