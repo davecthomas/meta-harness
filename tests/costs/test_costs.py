@@ -309,6 +309,34 @@ def test_sizing_an_issue_is_a_planning_cost_of_its_goal(clean):
         ]
 
 
+def test_each_paid_sizing_is_counted_when_the_same_task_or_issue_is_sized_again(clean):
+    """A plan's task sized again after a planner restart had the first sizing's event id, so the second cost was
+    dropped. Every sizing the model answered is paid for, so each one is counted."""
+    from meta_harness.planner import draft_sizes, sizing
+
+    events = Events()
+    model = "claude:claude-haiku-5"
+    goal = {"id": "g-a", "repos": ["o/r"]}
+    drafts = [{"draft_id": "store", "title": "Build store", "body": "Build it."}]
+
+    async def sizer(issue):
+        return sizing.Sized("small", model=model, usd_cost="0.003")
+
+    asyncio.run(draft_sizes.findings(goal, drafts, sizer, events, task_id="t-2"))
+    # What a planner restart forgets.
+    draft_sizes._sized.pop(goal["id"])
+    asyncio.run(draft_sizes.findings(goal, drafts, sizer, events, task_id="t-2"))
+    # The sweep and a fix size an issue again with the same text.
+    paid = sizing.Sized("small", model=model, usd_cost="0.002")
+    sizing.emit_sized(events, "o/r#7", "g-a", paid)
+    sizing.emit_sized(events, "o/r#7", "g-a", paid)
+
+    assert _harvest(events) == 4
+    with db.connect(autocommit=True) as conn:
+        rows = conn.execute("SELECT item, goal_id, usd FROM costs.daily_cost").fetchall()
+    assert rows == [("planning", "g-a", Decimal("0.010"))]
+
+
 def test_a_goals_narratives_and_next_steps_are_a_cost_of_their_own_and_the_overviews_are_no_goals(clean):
     """Narratives were written, and paid for, with no cost recorded anywhere: narrative_written was never
     harvested. With next steps they are the cost of telling the operator about a goal, apart from planning it."""
