@@ -34,18 +34,14 @@ export const COLUMNS = [
 ] as const;
 export type Column = (typeof COLUMNS)[number]["key"];
 
-// What the goal's needs (GET /v1/needs, through needsYou.ts) ask about an issue: by its ref, or its task's id, or
-// the one need for the GitHub permission that names it among the issues it holds (planner/board.py need_of).
+// The need each issue's card offers, from the goal's needs (GET /v1/needs, through needsYou.ts). The planner names
+// it on the issue by its key (need_key, planner/board.py), split issues and the shared GitHub permission included.
 // The Board decides nothing about who is needed; it draws what the list says.
 export type NeedOf = (issue: IssueProgress) => ServerNeed | undefined;
 export const NO_NEEDS: NeedOf = () => undefined;
-export function needOf(needs: readonly ServerNeed[]): NeedOf {
-  // A split issue offers its part's need (need_ref, from the planner): it has no work of its own to ask about.
-  return (issue) =>
-    needs.find((n) =>
-      n.ref === (issue.need_ref ?? issue.ref)
-      || (!issue.need_ref && !!issue.task_id && n.task_id === issue.task_id)
-      || (n.action === "grant_github" && (n.issues ?? []).includes(issue.need_ref ?? issue.ref)));
+export function servedNeed(needs: readonly ServerNeed[]): NeedOf {
+  const byKey = new Map(needs.map((n) => [n.key, n]));
+  return (issue) => (issue.need_key ? byKey.get(issue.need_key) : undefined);
 }
 
 // The outside system an issue waits on, when the planner or its task's standing names one (components/Outside.tsx).
@@ -296,7 +292,7 @@ export function GoalBoard(props: {
   // The goal whose set-aside issues offer their button on a card in Stopped; left out, the cards offer none.
   setAsideGoalId?: string;
 }) {
-  const need = needOf(props.needs ?? []);
+  const need = servedNeed(props.needs ?? []);
   const held: HeldOf = (issue) => heldBy(issue, props.tasks);
   const { column } = layout(props.issues);
   const from = originals(props.all ?? props.issues);
@@ -386,7 +382,7 @@ export function standing(issue: IssueProgress, waits = ""): string {
 // of every issue it waits on, with a solid arrow from each, and of every issue it was split from, with a dashed
 // one. An issue with several originals is drawn once. A goal with neither has nothing to draw, and says so.
 export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[]; tasks: Record<string, Task>; ended?: boolean; needs?: readonly ServerNeed[]; onNeedDone?: () => void }) {
-  const need = needOf(props.needs ?? []);
+  const need = servedNeed(props.needs ?? []);
   const down = useOutside();
   const held: HeldOf = (issue) => heldBy(issue, props.tasks);
   const waitsOn = (issue: IssueProgress) => (held(issue) ? waitsWords(systemName(held(issue)!, down)) : "");

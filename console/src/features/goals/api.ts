@@ -307,6 +307,9 @@ export interface IssueProgress {
   split_in_place?: boolean;
   // For a split issue whose part needs a person: that part's ref, whose need its card offers.
   need_ref?: string | null;
+  // The key of the need its card offers, as GET /v1/needs serves it (planner/board.py): a page finds the need by
+  // it and keeps no rule of its own for which need asks about which issue. Null when no need asks about it.
+  need_key?: string | null;
   held_by_system?: string | null;
   fixable?: boolean;
   fix_note?: string | null;

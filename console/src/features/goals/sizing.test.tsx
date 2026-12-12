@@ -42,8 +42,9 @@ const LARGE = issue(1, {
   held_reason: "sized large: 22 files. Suggested split: Edit titles; Edit labels. Split it, or run it anyway",
   // What lifts its hold, as the planner serves it (actions.held_view).
   held_buttons: ["split", "run_anyway"],
-  // The planner asks about it (HELD), so it serves it in Needs attention (planner/board.py).
+  // The planner asks about it (HELD), so it serves it in Needs attention and names that need (planner/board.py).
   column: "attention",
+  need_key: "k",
 });
 
 function renderIn(element: React.ReactElement) {
@@ -403,6 +404,7 @@ const OUTGROWN = issue(6, {
   checks_named: ["npm test"],
   column: "attention",
   says: "Needs you: Edit the issue",
+  need_key: "k6",
 });
 const OUTGROWN_NEED: ServerNeed = { key: "k6", what: "The task ran out of turns.", ref: OUTGROWN.ref, task_id: "t-6", action: "open_task", asks: "Edit the issue", title: "", since: "", goal_id: "g-1", goal: "", label: "" };
 
