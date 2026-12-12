@@ -31,3 +31,23 @@ test("a javascript: link is not made a link", () => {
   const { container } = show("[x](javascript:alert(1))");
   expect(container.querySelector("a")).toBeNull();
 });
+
+test("an underscore inside a file name or an identifier stays as written", () => {
+  for (const name of ["test_pull_summaries.py", "__init__.py", "self.__dict__", "src/_build_/out", "__init__()", "foo_bar_baz"]) {
+    const { container, unmount } = show(`Changed ${name} today.`);
+    expect(container.querySelector("em, strong")).toBeNull();
+    expect(container.querySelector("[data-testid=markdown]")?.textContent).toBe(`Changed ${name} today.`);
+    unmount();
+  }
+});
+
+test("an underscore at a word's edge still marks italics and bold", () => {
+  const { container } = show("An _italic_ and a __bold__ word. (_aside_), __end__.\n\n**see _this_**");
+  expect([...container.querySelectorAll("em")].map((e) => e.textContent)).toEqual(["italic", "aside", "this"]);
+  expect([...container.querySelectorAll("strong")].map((e) => e.textContent)).toEqual(["bold", "end", "see this"]);
+});
+
+test("an asterisk still marks italics inside a word", () => {
+  const { container } = show("a *b* c and fan*tas*tic");
+  expect([...container.querySelectorAll("em")].map((e) => e.textContent)).toEqual(["b", "tas"]);
+});
