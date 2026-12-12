@@ -21,6 +21,7 @@ from meta_harness.config import kinds
 from meta_harness.planner import planning, updates
 from meta_harness.planner.service import create_app
 
+from .test_goal_changes_waiting import OFF, python_clock_off
 from .test_planner import OPERATOR, Events, FakeTasks, _no_title, migrated, registry  # noqa: F401
 from .test_planning import WritingTracker, _feature, _planned, draft
 
@@ -103,6 +104,24 @@ def test_the_digest_changes_when_the_goal_moves_and_not_when_it_only_spends():
     assert updates.digest(_found(pull_request="https://github.com/o/r/pull/9")) != before
     assert updates.digest(_found(held="large")) != before
     assert updates.digest({**_found(), "goal": {"status": "met"}}) != before
+
+
+@pytest.mark.parametrize("by", [OFF, -OFF], ids=["ahead", "behind"])
+@pytest.mark.parametrize("wait", [0, 30])
+def test_the_wait_between_two_updates_is_counted_by_the_database_clock(world, monkeypatch, by, wait):
+    """Whichever way Python's clock is off the database's, an update just written holds the next one back for
+    min_seconds, and no wait holds none back."""
+    client, events, tasks, writer = world
+    python_clock_off(monkeypatch, by, updates)
+    shipped = planning.settings()
+    monkeypatch.setattr(planning, "settings", lambda: {**shipped, "updates": {"min_seconds": wait}})
+    goal = _feature(client)
+    assert _write(goal, tasks, events, writer)["needs_you"] == [], "an update that asks something waits for no one"
+
+    _planned(client, events, tasks, goal, [draft("store")])
+    second = _write(_goal(client, goal["id"]), tasks, events, writer)
+
+    assert (second is not None) == (wait == 0)
 
 
 def test_an_update_is_written_once_for_a_state_and_again_when_the_goal_moves(world, at_once):

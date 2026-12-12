@@ -26,6 +26,7 @@ from meta_harness.planner import (
 )
 from meta_harness.planner.service import create_app
 
+from .test_goal_changes_waiting import OFF, python_clock_off
 from .test_label_watch import OTHER, Tasks, Tracker, _goal, _link, _owner_can_push_to, _places, _turn
 from .test_planner import OPERATOR, REPO, Events, _label, _no_title, _number, migrated, registry  # noqa: F401
 from .test_planner import look_ended, looks
@@ -131,6 +132,32 @@ def _work_tasks(tasks, goal):
     }
 
 
+def _starts_again(monkeypatch):
+    """The planner starts again, and reads when it started from the database, as service.create_app does."""
+    monkeypatch.setattr(intake, "SINCE", intake.SINCE)  # Put back after the test.
+    intake.begin()
+
+
+@pytest.mark.parametrize("by", [OFF, -OFF], ids=["ahead", "behind"])
+def test_an_intake_plans_only_the_issues_that_joined_before_it_opened_whichever_way_pythons_clock_is_off(
+    client, parts, monkeypatch, by
+):
+    events, tracker, tasks = parts
+    python_clock_off(monkeypatch, by, intake)
+    label = _label()
+    goal = _made(client, label)
+
+    first = _joins(client, tracker, label)
+    [run] = _planning(tasks, goal)
+    assert _plan_issues(goal) == [first], "the issue that joined before the intake opened is planned"
+
+    second = _joins(client, tracker, label)
+    opened = _goal(goal["id"])
+    with db.session(autocommit=True) as conn:
+        assert intake.refs(conn, opened, intake.most()) == [first], f"{second} joined later, so it waits"
+    assert not intake.stranded({**opened, "plan_task_id": None}, None), "this planner opened it"
+
+
 @pytest.mark.parametrize("autonomy", ["standard", "yolo"])
 def test_an_issue_that_joins_starts_an_intake_with_no_press_and_the_goal_stays_active(client, parts, autonomy):
     events, tracker, tasks = parts
@@ -206,8 +233,7 @@ def test_an_intake_left_starting_by_a_planner_that_stopped_starts_its_run_on_the
 
     async def stops(goal, *args):
         """The planner stops after opening the intake, before reading its issues or recording a task."""
-        opened_at["at"] = datetime.now(UTC)
-        intake._open(goal["id"], opened_at["at"])
+        opened_at["at"] = intake._open(goal["id"])
 
     with monkeypatch.context() as stopped:
         stopped.setattr(intake, "start", stops)
@@ -217,7 +243,7 @@ def test_an_intake_left_starting_by_a_planner_that_stopped_starts_its_run_on_the
     _sweep(client, goal)
     assert _planning(tasks, goal) == [], "a start this planner has in flight is left alone"
 
-    monkeypatch.setattr(intake, "SINCE", datetime.now(UTC))  # The planner started again.
+    _starts_again(monkeypatch)
     _sweep(client, goal)
 
     [run] = _planning(tasks, goal)
@@ -269,7 +295,7 @@ def test_a_planner_that_stops_once_the_intake_recorded_its_run_leaves_the_intake
     assert kept["intake_at"] and kept["plan_task_id"] == run["id"], "the intake stays open with its run"
     assert plan_pass.planning(kept) and plan_pass.now(kept) == plan_pass.DRAFT, "the planner collects it"
 
-    monkeypatch.setattr(intake, "SINCE", datetime.now(UTC))  # The planner started again.
+    _starts_again(monkeypatch)
     _ends(events, run)
     _turn_of_plan(client, goal)
 
@@ -294,7 +320,7 @@ def test_a_planner_that_stops_before_the_intake_recorded_its_run_starts_it_again
     left = _goal(goal["id"])
     assert left["intake_at"] and not left["plan_task_id"], "the intake stays open, as a planner killed leaves it"
 
-    monkeypatch.setattr(intake, "SINCE", datetime.now(UTC))  # The planner started again.
+    _starts_again(monkeypatch)
     _sweep(client, goal)
 
     assert _planning(tasks, goal) == [run], "the run started again finds the task the stopped start made"
@@ -517,7 +543,7 @@ def test_no_intake_starts_for_a_goal_that_spent_its_budget_or_has_one_open():
 
     assert intake.due(goal, approved)
     assert not intake.due({**goal, "spent_usd": "20"}, approved)
-    assert not intake.due({**goal, "intake_at": datetime.now(UTC).isoformat()}, approved)
+    assert not intake.due({**goal, "intake_at": (intake.SINCE + timedelta(minutes=1)).isoformat()}, approved)
     assert not intake.due({**goal, "plan_task_id": "t-1"}, approved)
     assert not intake.due({**goal, "watch": None}, approved), "a goal that does not watch plans again as before"
     assert not intake.due({**goal, "status": "paused"}, approved)
