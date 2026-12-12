@@ -6,7 +6,7 @@ import type { Goal, GoalPlan as Plan, PlanAsk } from "../../api";
 import { readNow } from "../../data";
 import { theme } from "../../theme";
 import { saysOnce } from "../../saysOnce";
-import { ActionButton } from "../../components/ActionButton";
+import { holdSends, isBusy, pressRefused } from "../../pressTest";
 import { planApi } from "./api";
 import { DecisionBar, Glance, History, ReviewPart, OpenQuestions, SHOWN_BEFORE_COUNTING, WhatChanged } from "./PlanPage";
 
@@ -17,32 +17,6 @@ afterEach(() => {
 
 const shown = (ui: React.ReactNode) => render(<MantineProvider theme={theme}><MemoryRouter>{ui}</MemoryRouter></MantineProvider>);
 
-test.each([
-  ["Undo the fix", "Undoing…", (id: string) => planApi.undoFix(id)],
-  ["Not a problem", "Dismissing…", (id: string) => planApi.dismissPlanFinding(id, "finding")],
-  ["Fine as planned", "Dismissing…", (id: string) => planApi.dismissPlanGap(id, 3, "gap")],
-  ["All fine as planned", "Dismissing…", (id: string) => planApi.dismissPlanGap(id, 3, "gap")],
-  ["Send to the planner", "Sending…", (id: string) => planApi.replan(id, "About gap: change")],
-  ["Accept the fix", "Saving…", (id: string) => planApi.acceptFix(id)],
-  ["Keep the plan as it is", "Saving…", (id: string) => planApi.dismissFix(id)],
-  ["Review this plan", "Asking for the review…", (id: string) => planApi.reviewPlan(id)],
-  ["Review again", "Asking for the review…", (id: string) => planApi.reviewPlan(id)],
-])("%s shows busy at press and its refusal beside it", async (label, doing, describe) => {
-  let answer!: (response: Response) => void;
-  vi.stubGlobal("fetch", () => new Promise<Response>((resolve) => { answer = resolve; }));
-  const view = shown(<ActionButton doing={doing} run={(run) => run(describe("g-1"))}>{label}</ActionButton>);
-
-  const button = screen.getByRole("button", { name: label });
-  fireEvent.click(button);
-  expect(button.getAttribute("aria-busy")).toBe("true");
-  expect(button.textContent).toContain(doing);
-
-  answer(new Response(JSON.stringify({ detail: "The plan is locked." }), { status: 409, headers: { "Content-Type": "application/json" } }));
-  const failure = await screen.findByTestId("action-failed");
-  expect(failure.textContent).toContain("The plan is locked.");
-  view.unmount();
-});
-
 const READY: PlanAsk = {
   state: "ready",
   says: "44 tasks in 1 repo. Running them may spend up to $62 of your $100 budget.",
@@ -52,7 +26,7 @@ const READY: PlanAsk = {
 
 test("the decision bar says what is asked and offers its buttons, the recommended one first", () => {
   const acted: string[] = [];
-  shown(<DecisionBar decision={READY} busy={false} onAct={(action) => acted.push(action)} />);
+  shown(<DecisionBar decision={READY} onAct={(action) => acted.push(action)} />);
 
   const bar = screen.getByTestId("plan-decision");
   expect(within(bar).getByTestId("plan-decision-says").textContent).toBe(READY.says);
@@ -71,7 +45,7 @@ test("no ask is more than two sentences and 280 characters, or a list, before it
     { state: "cannot_approve", says: "This plan can't be approved yet: it has 3 problems. \"Build the API\" is too big for one pull request.", buttons: [{ action: "replan", label: "Plan again (up to $4)" }] },
   ];
   for (const ask of asks) {
-    const { container, unmount } = shown(<DecisionBar decision={ask} busy={false} onAct={() => undefined} />);
+    const { container, unmount } = shown(<DecisionBar decision={ask} onAct={() => undefined} />);
     const first = container.querySelector("button")!;
     const bar = screen.getByTestId("plan-decision");
     // Everything in the bar that comes before its first button, as the reader meets it.
@@ -100,7 +74,7 @@ test("the review button is the one the plan's decision serves, with its label as
 });
 
 test("a plan that is being written asks nothing", () => {
-  shown(<DecisionBar decision={{ state: "improving", says: "The planner is revising the plan. It has 12 tasks so far.", buttons: [] }} busy={false} onAct={() => undefined} />);
+  shown(<DecisionBar decision={{ state: "improving", says: "The planner is revising the plan. It has 12 tasks so far.", buttons: [] }} onAct={() => undefined} />);
   expect(within(screen.getByTestId("plan-decision")).queryAllByRole("button")).toHaveLength(0);
 });
 
@@ -204,19 +178,18 @@ const reviewed = (findings: import("../../api").PlanFinding[], more: { state?: s
   },
 }) as unknown as Plan;
 
-test("the plan-review switch shows busy at press and its refusal beside it", async () => {
-  let answer!: (response: Response) => void;
-  vi.stubGlobal("fetch", () => new Promise<Response>((resolve) => { answer = resolve; }));
+test("the plan-review switch is busy from the press, and a refusal shows under it", async () => {
   shown(<ReviewPart plan={reviewed([])} goal={GOAL} onChanged={() => undefined} />);
-
   const toggle = screen.getByRole("switch", { name: "Review this goal's plans" });
-  fireEvent.click(toggle);
-  expect(toggle.getAttribute("aria-busy")).toBe("true");
-  expect((toggle as HTMLInputElement).disabled).toBe(true);
+  await pressRefused(toggle, { beside: screen.getByTestId("plan-review-setting") });
+});
 
-  answer(new Response(JSON.stringify({ detail: "The plan is locked." }), { status: 409, headers: { "Content-Type": "application/json" } }));
-  const failure = await screen.findByTestId("action-failed");
-  expect(failure.textContent).toContain("The plan is locked.");
+test.each([
+  ["Not a problem", "Dismissing…", [finding("r2-1")], {}],
+  ["Review again (up to $4)", "Asking for the review…", [], { state: "failed" }],
+])("the review's %s is busy from the press, and a refusal shows beside it", async (name, doing, findings, more) => {
+  shown(<ReviewPart plan={reviewed(findings, more)} goal={GOAL} onChanged={() => undefined} />);
+  await pressRefused(screen.getByRole("button", { name }), { doing });
 });
 
 test("a review says what it found in one line, shows only what is open in full, and counts the rest", async () => {
@@ -270,7 +243,7 @@ test("a review that is running, failed or found nothing says so, and one that fa
 });
 
 test("what to weigh before approving is in the decision's own box, over its buttons", () => {
-  shown(<DecisionBar decision={READY} busy={false} onAct={() => undefined} gaps={["No task covers the export."]} />);
+  shown(<DecisionBar decision={READY} onAct={() => undefined} gaps={["No task covers the export."]} />);
   const bar = screen.getByTestId("plan-decision");
   const weigh = within(bar).getByTestId("plan-questions");
   const approve = within(bar).getAllByRole("button")[0];
@@ -283,7 +256,7 @@ test("what to weigh before approving is in the decision's own box, over its butt
 });
 
 test("a plan still being worked on shows nothing to weigh: there is nothing to press yet", () => {
-  shown(<DecisionBar decision={{ state: "improving", says: "A second model is checking the plan for problems.", buttons: [] }} busy={false} onAct={() => undefined} gaps={["No task covers the export."]} />);
+  shown(<DecisionBar decision={{ state: "improving", says: "A second model is checking the plan for problems.", buttons: [] }} onAct={() => undefined} gaps={["No task covers the export."]} />);
   expect(screen.queryByTestId("plan-questions")).toBeNull();
 });
 
@@ -302,14 +275,14 @@ test("when the plan's changes are the review's own fixes, the review says them a
 test("a running review offers Approve now as a button like the others, and a ready or link-less decision does not", () => {
   const acted: string[] = [];
   const improving: PlanAsk = { state: "improving", says: "A second model is checking the plan for problems.", buttons: [], link: { action: "approve_plan", label: "Approve now" } };
-  const first = shown(<DecisionBar decision={improving} busy={false} onAct={(action) => acted.push(action)} />);
+  const first = shown(<DecisionBar decision={improving} onAct={(action) => acted.push(action)} />);
   fireEvent.click(screen.getByRole("button", { name: "Approve now" }));
   expect(acted).toEqual(["approve_plan"]);
   first.unmount();
-  const second = shown(<DecisionBar decision={READY} busy={false} onAct={() => undefined} />);
+  const second = shown(<DecisionBar decision={READY} onAct={() => undefined} />);
   expect(screen.queryByText("Approve now")).toBeNull();
   second.unmount();
-  shown(<DecisionBar decision={{ ...improving, link: undefined }} busy={false} onAct={() => undefined} />);
+  shown(<DecisionBar decision={{ ...improving, link: undefined }} onAct={() => undefined} />);
   expect(screen.queryByText("Approve now")).toBeNull();
 });
 
@@ -330,7 +303,7 @@ test("a review that could not start says why and what to do, as the planner reco
 });
 
 test("what the decision holds besides its sentence shows over the buttons even with nothing to weigh", () => {
-  shown(<DecisionBar decision={READY} busy={false} onAct={() => undefined} extra={<span data-testid="held">Add the 2 new tasks to Jira</span>} />);
+  shown(<DecisionBar decision={READY} onAct={() => undefined} extra={<span data-testid="held">Add the 2 new tasks to Jira</span>} />);
   const bar = screen.getByTestId("plan-decision");
   const held = within(bar).getByTestId("held");
   expect(held.compareDocumentPosition(within(bar).getAllByRole("button")[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -338,7 +311,8 @@ test("what the decision holds besides its sentence shows over the buttons even w
 
 // The plan page with a fake service: the plan, the needs list, and every call it is sent.
 const QUESTIONS = ["No task covers the export.", "The login flow is unclear."];
-function serve(initialGaps: string[], choices: Record<string, string[]> = {}, decision: PlanAsk = READY) {
+// more: the plan's other fields, such as its review.
+function serve(initialGaps: string[], choices: Record<string, string[]> = {}, decision: PlanAsk = READY, more: Record<string, unknown> = {}) {
   let gaps = initialGaps;
   let need = "accept_fix";
   const posts: { url: string; body: unknown }[] = [];
@@ -346,6 +320,7 @@ function serve(initialGaps: string[], choices: Record<string, string[]> = {}, de
     goal_id: "g-1", status: "planning", planning_task_id: null, approved_at: null, label: "x", planning_usd: "4.00",
     decision, glance: null,
     plan: { version: 3, drafts: [], gaps, gap_choices: choices, invalid: [], source: "planned", task_id: null, note: null, created: {}, created_by: "x", created_at: "2025-01-01T00:00:00Z" },
+    ...more,
   });
   const json = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
@@ -491,7 +466,7 @@ test("a yolo plan that holds nothing for its owner draws no decision box, and on
 
 test("a decision box whose ask already says nothing needs you does not say it again", () => {
   const decision: PlanAsk = { state: "improving", says: "Nothing needs you while a second model checks the plan.", buttons: [], link: { action: "approve_plan", label: "Approve now" } };
-  shown(<DecisionBar decision={decision} busy={false} onAct={() => undefined} />);
+  shown(<DecisionBar decision={decision} onAct={() => undefined} />);
   const bar = screen.getByTestId("plan-decision");
   saysOnce(bar, { facts: [/nothing (else )?needs you/i] });
   expect(within(bar).getByTestId("plan-decision-waits").textContent).toBe("Approve now skips the rest of the check.");
@@ -499,7 +474,7 @@ test("a decision box whose ask already says nothing needs you does not say it ag
 
 test("the decision boxes the page draws say each fact once", () => {
   for (const decision of [READY, { state: "improving", says: "The planner is revising the plan.", buttons: [] } as PlanAsk]) {
-    const { container, unmount } = shown(<DecisionBar decision={decision} busy={false} onAct={() => undefined} />);
+    const { container, unmount } = shown(<DecisionBar decision={decision} onAct={() => undefined} />);
     saysOnce(container);
     unmount();
   }
@@ -536,4 +511,114 @@ test("keeping the new tasks out of the tracker stays chosen when the configurati
   await act(() => readNow(planApi.limits()));
   expect(limitsRead).toBe(2);
   expect(track().checked).toBe(false);
+});
+
+// Each of the plan's controls, pressed on the part of the page that draws it, with its send held open
+// (pressTest.ts): busy from the press, and a refusal beside it that says what to do next.
+
+// The plan's body over the fake service, with the decision and the plan's other fields given.
+async function drawPlan(gaps: string[], choices: Record<string, string[]> = {}, decision: PlanAsk = READY, more: Record<string, unknown> = {}) {
+  const posts = serve(gaps, choices, decision, more);
+  const { forgetNeeds } = await import("../overview/needsYou");
+  const { PlanBody } = await import("./PlanPage");
+  forgetNeeds();
+  const goal = { id: "g-1", status: "planning", tracker: "none" } as unknown as Goal;
+  shown(<PlanBody goal={goal} onApproved={() => undefined} onChanged={() => undefined} />);
+  await screen.findByTestId("plan-decision");
+  return posts;
+}
+
+// A plan whose review left these findings open, with the decision's button that fixes them: the findings show in
+// the decision's box.
+const fixable = (ids: string[]): [PlanAsk, Record<string, unknown>] => [
+  { ...READY, buttons: [{ action: "fix_findings", label: `Fix all ${ids.length}` }, ...READY.buttons], findings: { blocking: ids, advice: [], fixed: [] }, review_first: true },
+  { review: { model: "m", rounds: 1, state: "done", version: 3, task_id: "t-r", summary: "", findings: ids.map((id) => finding(id)), counts: { found: ids.length, fixed: 0, open: ids.length, advice: 0, dismissed: 0 } } },
+];
+
+test("Undo the fix is busy from the press, and a refusal shows beside it", async () => {
+  shown(<WhatChanged plan={PLAN} />);
+  const { sent } = await pressRefused(screen.getByRole("button", { name: "Undo the fix" }), { doing: "Undoing…" });
+  expect(sent).toEqual(["POST /v1/goals/g-1/plan/undo-fix"]);
+});
+
+test.each([
+  ["Fine as planned", "Saving…", "POST /v1/goals/g-1/plan/gaps/dismiss"],
+  ["All fine as planned", "Saving…", "POST /v1/goals/g-1/plan/gaps/dismiss"],
+])("%s is busy from the press, and a refusal shows beside it", async (name, doing, send) => {
+  await drawPlan(QUESTIONS);
+  const { sent } = await pressRefused(screen.getAllByRole("button", { name })[0], { doing });
+  expect(sent).toEqual([send]);
+});
+
+test("Send to the planner is busy from the press, and a refusal shows beside it", async () => {
+  await drawPlan([QUESTIONS[0]]);
+  fireEvent.click(screen.getByRole("button", { name: "Change it" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "What to change: " + QUESTIONS[0] }), { target: { value: "Yes, add it." } });
+  const { sent } = await pressRefused(screen.getByRole("button", { name: "Send to the planner (up to $4)" }), { doing: "Sending…" });
+  expect(sent).toEqual(["POST /v1/goals/g-1/replan"]);
+});
+
+test.each([
+  ["$1 a day, as planned", "Saving…", "POST /v1/goals/g-1/plan/gaps/dismiss"],
+  ["$5 a day", "Sending…", "POST /v1/goals/g-1/replan"],
+])("the offered answer %s is busy from the press, and a refusal shows beside it", async (name, doing, send) => {
+  const cap = "Scoring is capped at $1 a day.";
+  await drawPlan([cap], { [cap]: ["$1 a day", "$5 a day"] });
+  const { sent } = await pressRefused(screen.getByRole("button", { name }), { doing });
+  expect(sent).toEqual([send]);
+});
+
+test.each([
+  ["Accept the fix", "accept_fix", "Saving…", "POST /v1/goals/g-1/suggestion/accept"],
+  ["Keep the plan as it is", "dismiss_fix", "Saving…", "POST /v1/goals/g-1/suggestion/dismiss"],
+  ["Review this plan", "review_plan", "Asking for the review…", "POST /v1/goals/g-1/plan/review"],
+  ["Fix it", "fix_findings", "Starting the fix…", "POST /v1/goals/g-1/plan/review/fix"],
+] as const)("the decision's %s is busy from the press, and a refusal shows beside it", async (label, chosen, doing, send) => {
+  await drawPlan([], {}, { state: "fix_waiting", says: "The planner drafted a fix for 2 gaps in this plan.", buttons: [{ action: chosen, label }], planning: true });
+  const { sent } = await pressRefused(within(screen.getByTestId("plan-decision")).getByRole("button", { name: label }), { doing });
+  expect(sent).toEqual([send]);
+});
+
+test("Review again in the decision's box is busy from the press, and a refusal shows beside it", async () => {
+  await drawPlan([], {}, { ...READY, review_again: { says: "The plan review did not finish.", action: "review_plan", label: "Review again (up to $4)" } });
+  const { sent } = await pressRefused(screen.getByRole("button", { name: "Review again (up to $4)" }), { doing: "Asking for the review…" });
+  expect(sent).toEqual(["POST /v1/goals/g-1/plan/review"]);
+});
+
+test.each([
+  ["Not a problem", (cards: HTMLElement[]) => within(cards[0]).getByRole("button", { name: "Not a problem" })],
+  ["None of these is a problem", () => screen.getByRole("button", { name: "None of these is a problem" })],
+])("%s on the decision's findings is busy from the press, and a refusal shows beside it", async (_name, control) => {
+  await drawPlan([], {}, ...fixable(["r1", "r2"]));
+  const cards = within(screen.getByTestId("decision-findings")).getAllByTestId("plan-finding");
+  const { sent } = await pressRefused(control(cards), { doing: "Dismissing…" });
+  expect(sent).toEqual(["POST /v1/goals/g-1/plan/review/findings/r1/dismiss"]);
+});
+
+// One press for every open one: when the second of three fails, the failure says the first went through and what
+// to press for the rest, and the third is never sent.
+test.each([
+  ["None of these is a problem", () => drawPlan([], {}, ...fixable(["r1", "r2", "r3"])), "/plan/review/findings/r1/dismiss"],
+  ["All fine as planned", () => drawPlan(["Q1?", "Q2?", "Q3?"]), "/plan/gaps/dismiss"],
+])("%s says how many went through when one of them fails", async (name, draw, first) => {
+  await draw();
+  const { sent } = await pressRefused(screen.getByRole("button", { name }), { pass: 1, next: `1 of 3 went through. Press ${name} again for the rest.` });
+  expect(sent).toHaveLength(2);
+  expect(sent[0]).toBe(`POST /v1/goals/g-1${first}`);
+});
+
+test("while one control's press runs, the plan's other controls wait, and only the one pressed says it is busy", async () => {
+  await drawPlan(QUESTIONS);
+  const held = holdSends();
+  const [first, second] = screen.getAllByRole("button", { name: "Fine as planned" });
+  fireEvent.click(first);
+  expect(first.textContent).toBe("Saving…");
+  expect(second.textContent).toBe("Fine as planned");
+  expect(isBusy(second)).toBe(false);
+  const decision = within(screen.getByTestId("plan-decision"));
+  for (const other of [second, decision.getByRole("button", { name: "All fine as planned" }), decision.getByRole("button", { name: "Approve and start" })]) {
+    expect((other as HTMLButtonElement).disabled, other.textContent ?? "").toBe(true);
+  }
+  held.refuse();
+  expect(await screen.findAllByTestId("action-failed")).toHaveLength(1);
 });
