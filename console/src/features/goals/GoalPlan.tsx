@@ -8,7 +8,7 @@ import { Alert, Anchor, Badge, Button, Card, Code, Collapse, Group, List, Loader
 import { IconCheck, IconChevronDown, IconChevronRight, IconEdit, IconPlus, IconRefresh, IconTrash } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { api, type Goal, type GoalPlan as Plan, type PlanDraft, type PlanItem } from "../../api";
-import { ApiError } from "../../client";
+import { ApiError, refusedAs } from "../../client";
 import { OWN, goalSource, refLabel, trackerTitle } from "../trackers/refs";
 import { SIGNED_ISSUES } from "./provenance";
 import { IssueDecisions, OrderOfWork, planSentence, tasksOf } from "./PlanReview";
@@ -348,9 +348,9 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
     try {
       await send(api.approvePlan(goal.id, tracked));
     } catch (err) {
-      // No answer in time, or one saying an approval is already running: the approval goes on, and the count
-      // on this page is how it is followed.
-      const running = !(err instanceof ApiError) || err.status >= 500 || /being approved already/.test(err.detail);
+      // No answer in time, or a refusal whose code says another approval is running (ApprovalRunning in
+      // planner/plan_api.py): the approval goes on, and the count on this page is how it is followed.
+      const running = !(err instanceof ApiError) || err.status >= 500 || refusedAs(err, "ApprovalRunning");
       if (running) return void readNow(api.goalPlan(goal.id));
       setWatching(false);
       setAsking("approve");
