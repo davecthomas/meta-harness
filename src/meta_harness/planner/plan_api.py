@@ -29,6 +29,7 @@ from meta_harness.planner import (
     enrich,
     goal_changes,
     goal_changes_apply,
+    goal_moves,
     intake,
     plan_pass,
     plan_review,
@@ -462,17 +463,10 @@ def register(
         """Turn the goal's adversarial plan review on or off. On, a plan waiting for approval is reviewed at the
         planner's next pass."""
         goal = load(goal_id)
+        was = bool(goal.get("adversarial_review"))
         plan_review.set_enabled(goal["id"], body.on)
-        events.emit(
-            "goal_changed",
-            {
-                "goal_id": goal_id,
-                "changes": {
-                    "adversarial_review": {"from": str(bool(goal.get("adversarial_review"))), "to": str(body.on)}
-                },
-            },
-            actor=who,
-        )
+        changed = {"adversarial_review": was} if was != body.on else {}
+        goal_moves.record_change(events, {**goal, "adversarial_review": body.on}, changed, who)
         return load(goal_id)
 
     @app.post("/v1/goals/{goal_id}/plan/undo-fix")
