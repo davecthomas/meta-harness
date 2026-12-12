@@ -1,4 +1,4 @@
-import { type ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { Button, Loader, Stack, type ButtonProps } from "@mantine/core";
 import { useAction, type Action, type Run } from "../action";
 import { Failed } from "./Failed";
@@ -14,29 +14,35 @@ export function ActionButton(props: ButtonProps & {
   doing: string;
   children: ReactNode;
   "aria-label"?: string;
-  // The page's own useAction, when the page holds other controls back while this one is busy.
+  // The page's own useAction, when the page holds other controls back while this one is busy. Several buttons
+  // may share it: only the one pressed shows that it is busy and why it failed, and the others wait.
   action?: Action;
 }) {
   const { run, doing, children, leftSection, disabled, action: given, ...button } = props;
+  const me = useId();
   const own = useAction();
   const action = given ?? own;
+  // A press the page made itself names no control, so every button sharing the action shows it.
+  const mine = action.by === null || action.by === me;
+  const busy = action.busy && mine;
+  const failed = mine ? action.failed : null;
   const control = (
     <Button
       {...button}
       disabled={disabled || action.busy}
-      aria-busy={action.busy || undefined}
-      leftSection={action.busy ? <Loader size={14} /> : leftSection}
-      onClick={() => void action.act(run)}
+      aria-busy={busy || undefined}
+      leftSection={busy ? <Loader size={14} /> : leftSection}
+      onClick={() => void action.act(run, me)}
     >
-      {action.busy ? doing : children}
+      {busy ? doing : children}
     </Button>
   );
   // One wrapper, failed or not, so the control is never drawn anew and keeps the keyboard's focus. With no
   // failure it makes no box of its own: the control sits in the page's row as if it had none.
   return (
-    <Stack gap={4} align="flex-start" style={action.failed ? undefined : { display: "contents" }}>
+    <Stack gap={4} align="flex-start" style={failed ? undefined : { display: "contents" }}>
       {control}
-      {action.failed && <Failed failure={action.failed} />}
+      {failed && <Failed failure={failed} />}
     </Stack>
   );
 }

@@ -111,6 +111,40 @@ def test_an_issue_an_outside_system_holds_is_never_asked_about_nor_stopped_and_o
     assert _place([marked])["github:o/r#3"]["held_by_system"] == "github_api"
 
 
+def test_an_issue_held_for_the_github_permission_is_in_needs_attention_while_that_need_names_it():
+    """The one need for the GitHub permission names the issues it holds, which ask nothing of their own
+    (actions.for_scopes). The Board matched a need by its ref or its task only, so they left Needs attention."""
+    reason = "it changes .github/workflows/ci.yml, and Muxxy may not change a workflow file"
+    held = _row("github:o/r#1", held_reason=reason, held_kind="access")
+    other = _row("github:o/r#2", held_reason=reason, held_kind="access")
+    grant = {
+        "ref": "",
+        "task_id": "",
+        "action": "grant_github",
+        "asks": "Give a GitHub permission",
+        "issues": ["github:o/r#1"],
+    }
+
+    found = _place([held, other], needs=[grant])
+
+    assert (found["github:o/r#1"]["column"], found["github:o/r#1"]["says"]) == (
+        "attention",
+        "Needs you: Give a GitHub permission",
+    )
+    assert found["github:o/r#1"]["shown"] == "needs_you"
+    assert found["github:o/r#2"]["column"] != "attention", "the need does not name it"
+
+
+def test_a_stuck_goals_need_leaves_each_stuck_issue_where_it_stands():
+    # The stuck need names its issues too, and its button shows them: each offers its own move where it stands.
+    aside = _row("github:o/r#1", set_aside="it failed twice", task_id="t1", task_status="failed")
+    stuck = {"ref": "", "task_id": "", "action": "stuck_goal", "asks": "Decide", "issues": ["github:o/r#1"]}
+
+    row = _place([aside], [_task("t1", "failed", "supervisor")], [stuck])["github:o/r#1"]
+
+    assert row["column"] == "stopped" and row["set_aside"] == "it failed twice"
+
+
 def test_columns_follow_the_work_running_review_done_and_queued():
     rows = [
         _row("github:o/r#1", task_id="t1", task_status="running"),

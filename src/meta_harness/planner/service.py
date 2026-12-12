@@ -2068,18 +2068,19 @@ def create_app(
         if github_user.WORKFLOW_SCOPE not in missing:
             return {"needs": []}
         names = await readable(body.repos, who)
+        # Each ref is checked before any read, as a draft's are, and the refs it gives are the ones kept.
         scheme = getattr(tracker_named(body.tracker), "scheme", "") or None
+        picked = [r for r, _ in checked_refs(body.refs, names, scheme, body.tracker_settings)] if body.refs else []
         by_ref: dict[str, Any] = {}
         for name in labels:
             for found in (await open_issues(names, name, body.tracker, body.tracker_settings)).values():
                 by_ref.update({i.ref: i for i in found})
-        if body.refs:
-            picked = [r for r, _ in checked_refs(body.refs, names, scheme, body.tracker_settings)]
+        if picked:
             if not labels:
                 source = bound_tracker(body.tracker, names, body.tracker_settings)
                 for ref in picked:
                     by_ref[ref] = await source.read(ref)
-            by_ref = {ref: i for ref, i in by_ref.items() if ref in set(body.refs)}
+            by_ref = {ref: i for ref, i in by_ref.items() if ref in set(picked)}
         return {"needs": actions.for_new_goal({ref: list(i.paths) for ref, i in by_ref.items()}, missing, who)}
 
     @app.post("/v1/goals/title")
@@ -2126,8 +2127,9 @@ def create_app(
         issues = list(by_ref.values())
         # What the model is told the label is, and what the draft is recorded under.
         said = ", ".join(labels) or "the issues picked by hand"
-        if body.refs:
-            wanted = set(body.refs)
+        if picked:
+            # The refs as checked, spelled as the registry spells their repo: a ref typed in other case is kept.
+            wanted = set(picked)
             issues = [i for i in issues if i.ref in wanted]
         drafted = await draft(said, issues)
         events.emit(
