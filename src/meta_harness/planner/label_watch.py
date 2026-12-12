@@ -267,16 +267,9 @@ class _Writable:
 
 
 def named_repo(issue: Issue) -> str:
-    """The repo an issue names, by its `Repo:` line or a `repo:<name>` label; "" when it names none."""
-    lines = jira.REPO_LINE.findall(issue.body or "")
-    labels = [m[1] for label in issue.labels if (m := jira.REPO_LABEL.match(label))]
-    return next(iter([*lines, *labels]), "")
-
-
-def _matching(name: str, repos: list[str]) -> list[str]:
-    """The repos a name stands for, by owner/name or by name alone."""
-    wanted = name.lower()
-    return [r for r in repos if wanted in (r.lower(), r.lower().split("/")[-1])]
+    """The first repo an issue names, by its `Repo:` line or a `repo:<name>` label (jira.repos_named); "" when it
+    names none. The watch checks it against the repos the owner can push to, not the goal's."""
+    return next(iter(jira.repos_named(issue.body, issue.labels)), "")
 
 
 async def _place(goal: dict, issue: Issue, limit: list[str], writable: _Writable) -> Placed | None:
@@ -295,9 +288,9 @@ async def _place(goal: dict, issue: Issue, limit: list[str], writable: _Writable
         pushable = [r for r in pushable if _has(limit, r)]
     named = named_repo(issue)
     if named:
-        if limit and not _matching(named, limit):
+        if limit and not jira.repos_matching(named, limit):
             return None
-        found = _matching(named, pushable)
+        found = jira.repos_matching(named, pushable)
         if len(found) == 1:
             return Placed(found[0])
         who = writable.owner or "the goal's owner"

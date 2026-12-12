@@ -17,9 +17,9 @@ open epics by ref: the issues its plan creates go under it.
 A configuration saved before projects were listed has `issue_type` and `statuses` for the whole site and no
 `projects`. It keeps working as it did, any project allowed, until its next save, which needs the projects.
 
-Which repo an issue's work is done in: the goal's repo when it has one. A goal with several reads it from the
-issue, a `Repo: owner/name` line in its description or a `repo:<name>` label; an issue that names none of
-the goal's repos is held until it does.
+Which repo an issue's work is done in: the one the issue names, by a `Repo: owner/name` line in its description
+or a `repo:<name>` label. An issue that names no repo, in a goal with one, is in that repo. An issue that names
+none of the goal's repos is held until it does, in a goal with one repo too.
 
 Calls sign in as one Jira account: MH_JIRA_EMAIL and MH_JIRA_TOKEN, an API token of that account. They use
 REST API version 2, whose descriptions and comments are text (wiki markup), which is what the planner reads an
@@ -271,23 +271,36 @@ def configured_site() -> Site:
 
 
 def repo_for(repos: tuple[str, ...], body: str, labels: list[str]) -> str:
-    """Which of the goal's repos the issue's work is done in: the one repo of a goal that has one; else the one
-    its text names (`repo_named`). "" when it names none of them."""
-    if len(repos) == 1:
+    """Which of the goal's repos the issue's work is done in: the one its text names (`repo_named`), or the one
+    repo of a goal that has one when the text names no repo. "" when the text names none of the goal's repos, so
+    the sweep holds the issue: work never runs in a repo the issue did not ask for."""
+    if len(repos) == 1 and not repos_named(body, labels):
         return goal_repos.item_repo(repos)
     return repo_named(repos, body, labels)
 
 
 def repo_named(repos: Sequence[str], body: str, labels: list[str]) -> str:
-    """Which of the goal's repos the issue's own text names: its `Repo:` line or `repo:` label, by owner/name or by
-    name alone. "" when it names none of them. Unlike `repo_for`, a goal with one repo gives no default: only this
+    """Which of the goal's repos the issue's own text names: the first name it writes that fits exactly one of
+    them. "" when it names none of them. Unlike `repo_for`, a goal with one repo gives no default: only this
     lifts a hold for the issue's repo (sweep._take_in_one)."""
-    named = REPO_LINE.findall(body or "") + [m[1] for label in labels if (m := REPO_LABEL.match(label))]
-    for name in named:
-        found = [r for r in repos if name.lower() in (r.lower(), r.lower().split("/")[-1])]
+    for name in repos_named(body, labels):
+        found = repos_matching(name, repos)
         if len(found) == 1:
             return found[0]
     return ""
+
+
+def repos_named(body: str, labels: Sequence[str]) -> list[str]:
+    """The repos an issue's text names, as written: each `Repo:` line of its description, then each `repo:<name>`
+    label. The one reader of both, for the adapter and the label watch: each checks the names against its own
+    repos (`repos_matching`)."""
+    return REPO_LINE.findall(body or "") + [m[1] for label in labels if (m := REPO_LABEL.match(label))]
+
+
+def repos_matching(name: str, repos: Sequence[str]) -> list[str]:
+    """The repos a name an issue wrote stands for, by owner/name or by name alone."""
+    wanted = name.lower()
+    return [r for r in repos if wanted in (r.lower(), r.lower().split("/")[-1])]
 
 
 # Muxxy writes Markdown and Jira's REST API v2 takes wiki markup: `wiki` turns the one into the other, and
@@ -696,7 +709,7 @@ class JiraTracker:
         wanted = self.site().pickup_status_of(data["key"].rsplit("-", 1)[0])
         return Issue(
             ref=ref_for(data["key"]),
-            # Empty with no goal to say, or when a goal with several repos has an issue that names none.
+            # Empty with no goal to say, or when the issue names none of the goal's repos (repo_for).
             repo=repo_for(self.source.repos, body, labels) if self.source else "",
             number=int(data["key"].rsplit("-", 1)[1]),
             title=fields.get("summary") or "",

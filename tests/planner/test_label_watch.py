@@ -462,26 +462,34 @@ def test_a_jira_issue_with_no_pick_or_a_repo_its_owner_cannot_push_to_is_held_as
     assert _goal(goal["id"])["repos"] == [REPO], "a held issue adds no repo"
 
 
-def test_a_one_repo_jira_goal_keeps_an_issue_held_for_its_repo_until_its_text_names_one(api, app, parts, monkeypatch):
-    """Jira's tracker gives every issue of a goal with one repo that repo, whatever the issue names
+@pytest.mark.parametrize("repos", [[REPO], [REPO, OTHER]], ids=["one-repo", "two-repos"])
+def test_a_jira_goal_keeps_the_watchs_hold_for_an_issues_repo_until_its_text_names_one(
+    api, app, parts, monkeypatch, repos
+):
+    """Jira's tracker gives an issue of a goal with one repo that repo only when the issue names none
     (jira.repo_for). That repo is a default, not the issue's own: the sweep keeps the watch's hold, and runs
-    nothing there, until the issue's text names a repo its owner can push to."""
+    nothing there, until the issue's text names a repo its owner can push to. The watch's reason stays: it says
+    what the owner can push to, which the sweep does not know."""
     _, tracker, tasks = parts
     _owner_can_push_to(monkeypatch, REPO)
     _places(monkeypatch, None)
     label = _label()
-    goal = _made(api, label, repos=[REPO])
-    tracker.goal_repos = (REPO,)
+    goal = _made(api, label, repos=repos)
+    tracker.goal_repos = tuple(repos)
     forbidden = tracker.jira(f"WATCH-{_number()}", label, body="Fix it.\n\nRepo: someone/else\n")
     unnamed = tracker.jira(f"WATCH-{_number()}", label)
 
+    _turn(app)
+    _post(api, f"/v1/goals/{goal['id']}/sweep")
     _turn(app)
     _post(api, f"/v1/goals/{goal['id']}/sweep")
 
     for ref in (forbidden, unnamed):
         link = _link(ref)
         assert (link["held_kind"], link["task_id"]) == ("no_repo", None), link
-    assert "someone/else" in _link(forbidden)["held_reason"], "the watch's reason stays"
+    reason = _link(forbidden)["held_reason"]
+    assert "someone/else" in reason and "cannot push" in reason, "the watch's reason stays"
+    assert "picked" in _link(unnamed)["held_reason"], "the watch's reason stays"
     assert [t for t in tasks.tasks.values() if t["external_ref"] in (forbidden, unnamed)] == []
 
     tracker.issues[unnamed] = dataclasses.replace(tracker.issues[unnamed], body=f"Fix it.\n\nRepo: {REPO}\n")

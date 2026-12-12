@@ -10,7 +10,7 @@ from meta_harness import problems
 from meta_harness.issue_text import acceptance_checks
 from meta_harness.trackers import DONE, IN_PROGRESS, IN_REVIEW, TODO, Source, TrackerError, TrackerSettingError
 from meta_harness.trackers.base import MOVED, THERE, UNSET
-from meta_harness.trackers.jira import JiraTracker, Site, check_goal, markdown, repo_for, wiki
+from meta_harness.trackers.jira import JiraTracker, Site, check_goal, markdown, repo_for, repo_named, repos_named, wiki
 
 pytestmark = pytest.mark.usefixtures("unchecked_text")
 
@@ -139,6 +139,24 @@ async def test_a_goal_with_several_repos_reads_each_issues_repo_from_the_issue_a
     assert repo_for(("o/r",), "", []) == "o/r", "a goal with one repo needs nothing from the issue"
     assert repo_for(("o/api", "x/api"), "Repo: api", []) == "", "a name two repos share settles nothing"
     assert repo_for(("o/api", "x/api"), "Repo: x/api", []) == "x/api"
+
+
+def test_a_goal_with_one_repo_gives_it_only_to_an_issue_that_names_no_other():
+    """The one repo is a default for an issue that names none. An issue that names another repo is not run in the
+    goal's one: it reads with no repo, and the sweep holds it."""
+    assert repo_for(("o/a",), "Repo: o/b", []) == ""
+    assert repo_for(("o/a",), "Fix it.", ["repo:service"]) == ""
+    assert repo_for(("o/a",), "Repo: a", []) == "o/a", "its name alone is the goal's repo"
+    assert repo_for(("o/a",), "Repo: O/A", []) == "o/a", "in the goal's spelling"
+    assert repo_for(("o/a",), "Repo: o/b", ["repo:a"]) == "o/a", "a name that fits the goal's repo settles it"
+
+
+def test_one_reader_finds_the_repos_an_issue_names_and_each_caller_checks_them_against_its_own():
+    body = "Fix it.\n\nRepo: `o/web`\nnot a repo: line\n"
+    assert repos_named(body, ["mh", "repo:api", "repository:x"]) == ["o/web", "api"]
+    assert repos_named("", []) == []
+    assert repo_named(("o/api", "o/web"), body, ["repo:api"]) == "o/web", "the first name that fits one repo"
+    assert repo_named(("o/x",), body, ["repo:api"]) == ""
 
 
 async def test_an_issue_is_created_in_the_goals_project_and_a_label_with_a_space_is_refused():

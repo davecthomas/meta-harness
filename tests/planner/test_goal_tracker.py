@@ -5,10 +5,12 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
+from meta_harness.planner import sweep
 from meta_harness.planner.service import create_app
 from meta_harness.run_service import provenance
 from meta_harness import code_hosts
 from meta_harness.trackers import Issue, TrackerError, Trackers
+from meta_harness.trackers import jira as jira_tracker
 from meta_harness.trackers import registry as tracker_registry
 
 from .test_planner import OPERATOR, Events, FakeTasks, FakeTracker, _no_title, migrated, registry, spied  # noqa: F401
@@ -511,6 +513,48 @@ def test_a_goal_with_several_repos_holds_a_jira_issue_until_it_names_its_repo(wo
     assert (task["external_ref"], task["repo"]) == (ref, other)
     link = client.get(f"/v1/goals/{goal['id']}/issues", headers=OPERATOR).json()["issues"][0]
     assert (link["repo"], link["held_reason"]) == (other, None), "its link leaves the stand-in for the repo it names"
+
+
+def test_a_one_repo_goal_holds_a_jira_issue_that_names_another_repo_and_says_which(world):
+    """A goal's one repo is a default only for an issue that names none. An issue that names another repo waits,
+    and its reason names that repo, so its owner knows to add the repo or fix the line. Muxxy never guesses."""
+    client, _, jira, tasks, _ = world
+    goal = _goal(client, start=True)
+    ref = jira.add_key(f"VL-{1_000_000 + uuid.uuid4().int % 10**12}", [goal["label"]])
+
+    def reads(body: str) -> None:
+        # As the adapter reads it (jira.repo_for).
+        issue = jira.issues[ref]
+        issue.body, issue.repo = body, jira_tracker.repo_for(tuple(goal["repos"]), body, issue.labels)
+
+    reads("Fix it.\n\nRepo: other/service\n")
+    swept = client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR).json()
+
+    assert swept["held"] == [ref] and not [t for t in tasks.tasks.values() if t["goal_id"] == goal["id"]]
+    [card] = client.get(f"/v1/goals/{goal['id']}/issues", headers=OPERATOR).json()["issues"]
+    assert card["held_kind"] == "no_repo"
+    named = f"it names the repo other/service, which is not one of the goal's repos ({REPO})"
+    assert card["held_reason"].startswith(named), card["held_reason"]
+
+    reads(f"Fix it.\n\nRepo: {REPO}\n")
+    client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
+    [task] = [t for t in tasks.tasks.values() if t["goal_id"] == goal["id"]]
+    assert (task["external_ref"], task["repo"]) == (ref, REPO)
+
+
+def test_a_hold_for_an_issues_repo_says_what_it_named_and_what_to_do():
+    def held(body: str, labels: list[str] = []) -> str:
+        issue = Issue(ref="jira:VL-1", repo="", number=1, title="Fix it", body=body, labels=labels, state="open")
+        return sweep._no_repo_reason(["o/api", "x/api"], issue)
+
+    assert held("Fix it.").startswith("it names none of the goal's repos (o/api, x/api): add a line `Repo: ")
+    assert held("Repo: o/web") == (
+        "it names the repo o/web, which is not one of the goal's repos (o/api, x/api): add it to the goal, or fix the "
+        "name"
+    )
+    assert held("", ["repo:api"]) == (
+        "it names the repo api, which fits more than one of the goal's repos (o/api, x/api): write it as owner/name"
+    )
 
 
 def test_an_issue_a_canceled_goal_still_holds_is_taken_by_a_new_goal_with_its_label(world):
