@@ -22,7 +22,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
-from meta_harness import owners, remote, retrying
+from meta_harness import kept, owners, remote, retrying
 from meta_harness import environment
 
 log = logging.getLogger("meta_harness.events.client")
@@ -122,8 +122,10 @@ class EventClient:
         return self.http.post("/v1/events", json={"events": events})["positions"]
 
     def emit(self, event_type: str, payload: dict[str, Any] | None = None, **fields: Any) -> str:
-        """Queue one event for sending and return its event_id. Never blocks and never raises."""
+        """Queue one event for sending and return its event_id. Never blocks and never raises. What this process
+        keeps for the kinds of change the event names is dropped at once (kept.recorded)."""
         event = new_event(event_type, fields.pop("source", self.source), payload, **fields)
+        kept.recorded(event_type)
         self._start_sender()
         try:
             self._idle.clear()
