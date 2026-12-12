@@ -21,6 +21,7 @@ import { heldBy, systemName, useOutside, waitsWords, WaitsOnOutside } from "../.
 import { Said } from "../../components/Said";
 import { SetAsideWhy } from "./SetAside";
 import { SetAsideButton } from "./SetAsideButton";
+import { usd } from "../../money";
 
 // The board's columns, in order, each with its color in the board and the graph.
 export const COLUMNS = [
@@ -158,7 +159,7 @@ function IssueCard(props: {
               show the same. */}
           {(props.system || issue.shown || issue.task_status) && <StatusBadge status={props.system ? "waits_outside" : (issue.shown ?? issue.task_status)!} />}
           <SizeBadge issue={issue} />
-          {props.usd !== undefined && props.usd > 0 && <Text size="xs" c="dimmed">${props.usd.toFixed(2)}</Text>}
+          {props.usd !== undefined && props.usd > 0 && <Text size="xs" c="dimmed">{usd(props.usd)}</Text>}
         </Group>
         {/* Why a task that has not started waits: which tasks are changing the same files, or what else. The card
             says it here once, as every list of tasks does. */}
@@ -252,8 +253,8 @@ export function GoalProgress(props: { issues: IssueProgress[]; all?: IssueProgre
       </Stack>
       <Stack gap={2} w={220}>
         <Text size="sm" c="dimmed">
-          ${spent.toFixed(2)} spent{props.goal && perMonth(props.goal) ? " this month" : ""}{budget ? ` of $${budget.toFixed(2)}${props.goal ? budgetUnit(props.goal) : ""}` : ""}{words && `: ${words}`}
-          {projected !== null && done < props.issues.length && !props.goal?.ended && ` · about $${projected.toFixed(2)} to finish`}
+          {usd(spent)} spent{props.goal && perMonth(props.goal) ? " this month" : ""}{budget ? ` of ${usd(budget)}${props.goal ? budgetUnit(props.goal) : ""}` : ""}{words && `: ${words}`}
+          {projected !== null && done < props.issues.length && !props.goal?.ended && ` · about ${usd(projected)} to finish`}
           {props.onSpend && spent > 0 && (
             <>
               {" · "}

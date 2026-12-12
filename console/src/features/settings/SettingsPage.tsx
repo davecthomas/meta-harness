@@ -13,6 +13,7 @@ import { Failed } from "../../components/Failed";
 import { Refreshing } from "../../components/Refreshing";
 import { fresh, useData } from "../../data";
 import { NotSent, useAction, type Run } from "../../action";
+import { usd } from "../../money";
 
 const APPEARANCES = [
   { value: "light", label: "Light" },
@@ -93,14 +94,14 @@ export function SettingsPage() {
       const now = s.overrides ?? NO_OVERRIDES;
       return { ...s, overrides: { ...now, [part]: { ...now[part], ...fields } } };
     }, run);
-  const usd = (value: string | undefined) => (value === undefined ? "the default" : `$${Number(value).toFixed(2)}, the default`);
+  const asDefault = (value: string | undefined) => (value === undefined ? "the default" : `${usd(value)}, the default`);
   // A choice with the sysadmin's default as its first option, which stores no value of the user's own.
   const choice = (values: string[], fallback: string | undefined) => [
     { value: "", label: fallback ? `${fallback[0].toUpperCase()}${fallback.slice(1)}, the default` : "The default" },
     ...values.map((v) => ({ value: v, label: `${v[0].toUpperCase()}${v.slice(1)}` })),
   ];
   const limit = (label: string, value: string | null, fallback: string | undefined, onSave: (v: string | null, run: Run) => Promise<void>) => (
-    <InlineField kind="number" label={label} value={value === null ? null : Number(value)} min={0} decimalScale={2} prefix="$" allowEmpty empty={usd(fallback)} showSaved onCommit={(v, run) => onSave(v === null ? null : String(v), run)} />
+    <InlineField kind="number" label={label} value={value === null ? null : Number(value)} min={0} decimalScale={2} prefix="$" allowEmpty empty={asDefault(fallback)} showSaved onCommit={(v, run) => onSave(v === null ? null : String(v), run)} />
   );
 
   return (

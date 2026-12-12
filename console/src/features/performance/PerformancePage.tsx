@@ -16,7 +16,8 @@ import { SideScroll } from "../../components/SideScroll";
 import { Said } from "../../components/Said";
 import { KeyNumbers } from "./KeyNumbers";
 import { RecordsStart } from "./RecordsStart";
-import { CostChart, seriesColor, usd } from "./CostChart";
+import { CostChart, seriesColor } from "./CostChart";
+import { usd } from "../../money";
 import { StatGrid, StatTile } from "../../components/StatTile";
 
 // Performance: what Muxxy costs over time, where the money goes, and where it is heading. An admin

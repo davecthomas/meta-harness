@@ -10,13 +10,12 @@ import { useData } from "../../data";
 import { ReadFailed } from "../../components/ReadFailed";
 import { Failed } from "../../components/Failed";
 import { useAction } from "../../action";
+import { usd } from "../../money";
 
 // A goal's budget in the console: where the goal stands against it, the two fields that say what it does when
 // it is reached, the alert for a goal past it, and the one-step Resume that raises it.
 
 type Standing = BudgetAlertServed["state"];
-
-const usd = (value: string | number | null | undefined) => `$${Number(value ?? 0).toFixed(2)}`;
 
 // What the goal has spent, the one figure every page shows for it: what its tasks' runs cost (cost_usd, the
 // total of its Spend window). Before that is read, the spend the planner recorded at its last look.
@@ -91,7 +90,7 @@ export function BudgetRow(props: FieldProps) {
       <Text size="sm" c="dimmed">·</Text>
       {part("Overage", <OverageEdit {...props} />)}
       {goal.budget_ceiling && (
-        <Text size="xs" c="dimmed">The most one goal may spend is ${goal.budget_ceiling}</Text>
+        <Text size="xs" c="dimmed">The most one goal may spend is {usd(goal.budget_ceiling)}</Text>
       )}
       {goal.budget_policy === "track" && (
         <Text size="sm" c="dimmed" w="100%">
