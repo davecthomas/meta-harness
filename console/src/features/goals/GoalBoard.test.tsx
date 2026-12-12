@@ -4,8 +4,8 @@ import { MantineProvider } from "@mantine/core";
 import { expect, test } from "vitest";
 import type { IssueProgress, Task } from "../../api";
 import { theme } from "../../theme";
-import { GoalBoard, GoalGraph, GoalProgress, columnOf, layout, needOf, standing, type Column } from "./GoalBoard";
-import type { ServerNeed } from "../overview/needsYou";
+import { GoalBoard, GoalGraph, GoalProgress, columnOf, layout, servedNeed, standing, type Column } from "./GoalBoard";
+import { needsOfGoal, needsYouItems, type ServerNeed } from "../overview/needsYou";
 import { hold } from "../tasks/holdFixture";
 import boardSource from "./GoalBoard.tsx?raw";
 import { BOX_BORDER_WIDTH, boxBackgrounds, boxBorderColors, contrast } from "../../components/boxBorder";
@@ -52,10 +52,10 @@ const ISSUES = [
   issue(2, { task_status: "running", column: "running", says: "Running now", at_work: true }),
   issue(3, { task_status: "running", pr_url: "https://github.com/o/r/pull/30", pr_state: "open", checks: { head_sha: "a", state: "passed", failed: [] }, column: "review", says: "In review: pull request #30" }),
   issue(4, { task_status: "closed", pr_url: "https://github.com/o/r/pull/40", pr_state: "merged", state: "closed", column: "done", says: "Done" }),
-  issue(5, { task_status: "failed", column: "attention", says: "Needs you: Retry it" }),
+  issue(5, { task_status: "failed", column: "attention", says: "Needs you: Retry it", need_key: "need-t-5" }),
   issue(6, { task_status: "blocked", depends_on: ["github:o/r#5"], column: "queued", says: "Waits on o/r#5, which needs you" }),
   issue(7, { task_status: "running", pr_url: "https://github.com/o/r/pull/70", pr_state: "open", checks: { head_sha: "b", state: "failed", failed: ["lint"] }, column: "review", says: "Checks failed. Muxxy is fixing its failed checks: lint" }),
-  issue(8, { task_id: null, task_status: null, refused_reason: "no acceptance checks", column: "attention", says: "Needs you: Add acceptance checks" }),
+  issue(8, { task_id: null, task_status: null, refused_reason: "no acceptance checks", column: "attention", says: "Needs you: Add acceptance checks", need_key: "need-github:o/r#8" }),
 ];
 // The same issues when nothing is asked: a failed task and an issue that was not started have stopped.
 const UNASKED = ISSUES.map((i) => (i.column === "attention" ? { ...i, column: "stopped" as const, says: i.task_id ? "Failed" : "Not started, see why above" } : i));
@@ -287,24 +287,39 @@ test("no part of a card stops a click: the title's link covers the card and cont
 });
 
 
-test("a split issue offers its part's need, and the progress figure counts its parts, not it", () => {
-  const need = { ref: "github:o/r#12", task_id: "t-12", action: "retry" } as unknown as ServerNeed;
-  const split = { ref: "github:o/r#1", task_id: null, split_in_place: true, need_ref: "github:o/r#12" } as unknown as IssueProgress;
-  expect(needOf([need])(split)).toBe(need);
-  expect(needOf([need])({ ...split, need_ref: null } as IssueProgress)).toBeUndefined();
+test("a split issue offers the need the planner names for it, and the progress figure counts its parts, not it", () => {
+  const need = { key: "retry:t-12", ref: "github:o/r#12", task_id: "t-12", action: "retry" } as unknown as ServerNeed;
+  const split = { ref: "github:o/r#1", task_id: null, split_in_place: true, need_ref: "github:o/r#12", need_key: "retry:t-12" } as unknown as IssueProgress;
+  expect(servedNeed([need])(split)).toBe(need);
+  expect(servedNeed([need])({ ...split, need_key: null } as IssueProgress)).toBeUndefined();
   const part = (n: number, column: string) => ({ ref: `github:o/r#${n}`, column }) as unknown as IssueProgress;
   const issues = [{ ...split, column: "attention" } as IssueProgress, part(11, "done"), part(12, "attention")];
   render(<MantineProvider theme={theme}><GoalProgress issues={issues} spend={{}} budget={null} /></MantineProvider>);
   expect(screen.getByText("1 of 2 tasks done")).toBeTruthy();
 });
 
-test("an issue held for the GitHub permission offers the one need that names it, and a stuck goal's need names none", () => {
-  const grant = { ...asked({}, "Give a GitHub permission"), action: "grant_github", issues: ["github:o/r#1"] } as ServerNeed;
-  const stuck = { ...asked({}, "Decide on stuck issues"), action: "stuck_goal", issues: ["github:o/r#2"] } as ServerNeed;
-  const held = issue(1, { task_id: null, task_status: null, column: "attention" });
-  expect(needOf([stuck, grant])(held)).toBe(grant);
-  expect(needOf([stuck, grant])(issue(2, { task_id: null, task_status: null }))).toBeUndefined();
-  expect(needOf([stuck, grant])(issue(3, { task_id: null, task_status: null }))).toBeUndefined();
+test("a card offers the need whose key the planner serves on it, and nothing when it names none", () => {
+  const grant = { ...asked({}, "Give a GitHub permission"), key: "grant_github:github_scope:ana:workflow", action: "grant_github", issues: ["github:o/r#1"] } as ServerNeed;
+  const stuck = { ...asked({}, "Decide on stuck issues"), key: "stuck_goal:g-1", action: "stuck_goal", issues: ["github:o/r#2"] } as ServerNeed;
+  const held = issue(1, { task_id: null, task_status: null, column: "attention", need_key: grant.key });
+  expect(servedNeed([stuck, grant])(held)).toBe(grant);
+  // The stuck goal's need names #2, and the planner names no need on its card: the Board matches nothing itself.
+  expect(servedNeed([stuck, grant])(issue(2, { task_id: null, task_status: null }))).toBeUndefined();
+  expect(servedNeed([stuck, grant])(issue(3, { task_id: null, task_status: null, need_key: "retry:t-3" }))).toBeUndefined();
+});
+
+test("a GitHub permission need two goals share draws its button on the second goal's held card too", () => {
+  // The one need for the connection both goals act as: the planner keeps the first goal's id and names both.
+  const grant = {
+    ...asked({}, "Give a GitHub permission"), key: "grant_github:github_scope:ana:workflow", action: "grant_github",
+    issues: ["github:o/r#1", "github:o/r#9"], goal_id: "g-1", goal_ids: ["g-1", "g-2"],
+  } as ServerNeed;
+  const items = needsYouItems([grant, { ...asked({ task_id: "t-4" }), goal_id: "g-1" }]);
+  expect(needsOfGoal(items, "g-2")).toEqual([grant]);
+  const held = issue(9, { task_id: null, task_status: null, column: "attention", says: "Needs you: Give a GitHub permission", need_key: grant.key });
+  renderIn(<GoalBoard issues={[held]} tasks={{}} spend={{}} needs={needsOfGoal(items, "g-2")} />);
+  const card = within(screen.getByTestId("column-attention")).getByTestId("card-need");
+  expect(within(card).getByRole("button", { name: "Give the permission" })).toBeTruthy();
 });
 
 test("a paused goal's board names its Running column Paused", () => {

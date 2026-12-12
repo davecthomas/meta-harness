@@ -493,3 +493,67 @@ def test_a_github_permission_need_is_served_only_to_the_person_whose_connection_
             assert needs.for_reader(goal, [grant, budget]) == [budget]
     # Work that names nobody, such as the planner's watch, reads every need.
     assert needs.for_reader(goal, [grant, budget]) == [grant, budget]
+
+
+def _grant(goal_id: str, *issues: str) -> dict:
+    """The need for the workflow permission one goal serves (actions.for_scopes), for the connection ana lacks."""
+    return {
+        "action": "grant_github",
+        "ref": "",
+        "task_id": "",
+        "scope": "workflow",
+        "issues": list(issues),
+        "signature": "github_scope:ana@example.com:workflow",
+        "goal_id": goal_id,
+        "what": actions.scope_said("workflow", len(issues)),
+    }
+
+
+def test_a_github_permission_need_two_goals_wait_on_is_one_need_that_names_both_goals():
+    """The folded need kept only the first goal's id, and each page picks a goal's needs by goal: the second
+    goal's Board put its held issue in Needs attention with no button."""
+    first, second = _grant("g-1", "github:o/r#1"), _grant("g-2", "github:o/r#7", "github:o/r#8")
+
+    [need] = needs.one_each([first, second, _grant("g-1", "github:o/r#2")])
+
+    assert need["goal_ids"] == ["g-1", "g-2"] and need["goal_id"] == "g-1"
+    assert need["issues"] == ["github:o/r#1", "github:o/r#7", "github:o/r#8", "github:o/r#2"]
+    assert need["what"] == actions.scope_said("workflow", 4)
+    assert first["issues"] == ["github:o/r#1"] and "goal_ids" not in first, "the goal's own need is left as it was"
+    [alone] = needs.one_each([_grant("g-3", "github:o/r#9")])
+    assert alone["goal_ids"] == ["g-3"]
+
+
+def test_the_watch_tells_every_goal_a_shared_github_permission_need_holds(monkeypatch):
+    served: dict[str, tuple[list[dict], list[dict]]] = {"now": ([], [])}
+    monkeypatch.setattr(needs, "gather_both", lambda tasks, events: served["now"])
+    monkeypatch.setattr(needs, "health_part", lambda: [])
+    needs.forget_watch()
+    events = _Events()
+    try:
+        needs.watch(None, events)
+        served["now"] = (needs.one_each([_grant("g-1", "github:o/r#1"), _grant("g-2", "github:o/r#7")]), [])
+        assert needs.watch(None, events) == ["g-1", "g-2"]
+    finally:
+        needs.forget_watch()
+
+
+# Where a console file once matched a need to an issue or a goal by the need's fields, each a copy of a rule the
+# planner holds. The Board finds a card's need by the key the planner serves (board.place, need_key), and a goal's
+# needs are picked by one helper (needsYou.ts aboutGoal), which reads the goals the planner says a need is about.
+NEED_MATCHING = re.compile(r"\bneed\.goal_id\s*===|\bn\.ref\s*===|\.action\s*===\s*\"grant_github\"|\bneedOf\b")
+
+
+def test_no_console_page_matches_a_need_to_an_issue_or_a_goal_by_its_fields():
+    console = ROOT / "console" / "src"
+    found = sorted(
+        p.relative_to(console).as_posix()
+        for p in console.rglob("*.ts*")
+        if NEED_MATCHING.search(re.sub(r"//.*", "", p.read_text()))
+    )
+    assert found == [], f"these console files match a need by its fields: {found}. Read need_key or aboutGoal"
+    board = (console / "features" / "goals" / "GoalBoard.tsx").read_text()
+    assert "issue.need_key" in board
+    shared = (console / "features" / "overview" / "needsYou.ts").read_text()
+    assert "export function aboutGoal(" in shared and "goal_ids" in shared
+    assert '"need_key": all_needs.key_of(' in (ROOT / "src" / "meta_harness" / "planner" / "board.py").read_text()
