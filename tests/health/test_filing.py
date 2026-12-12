@@ -131,6 +131,14 @@ class Emitted:
     def emit(self, event_type: str, payload: dict, **kw: Any) -> None:
         self.emitted.append((event_type, payload))
 
+    def moves(self) -> list[tuple[str, str, str, str]]:
+        """Each change recorded for Needs you: the problem, its state, the state it left and why."""
+        return [
+            (p["signature"], p["state"], p["from"], p["reason"])
+            for kind, p in self.emitted
+            if kind == "health_problem_changed"
+        ]
+
 
 class Model:
     """The health_issue job behind a fake gateway: what it was asked, and a draft for each ask."""
@@ -415,11 +423,16 @@ def test_automatic_filing_files_only_high_defects_and_waits_an_hour_after_a_fail
     assert run(Tracker(), HEALTH, NOW) == []
     automatic = replace(HEALTH, file_issues="automatic")
     assert run(refusing, automatic, NOW) == [] and len(model.asked) == 1
-    # The pass left it unfiled, and says why, for Needs you.
+    # The pass left it unfiled, and says why, for Needs you, which hears both at once.
     listed = store.one(conn, "sig-loud", NOW)
     assert listed["filing_waits"] and "the tracker refused the issue" in listed["filing_error"]
-    # Tried again only after an hour.
+    assert events.moves() == [
+        ("sig-loud", rules.SUGGESTED, rules.SUGGESTED, "its filing failed"),
+        ("sig-loud", rules.SUGGESTED, rules.SUGGESTED, "automatic filing left it unfiled"),
+    ]
+    # Tried again only after an hour, and a problem already marked is not recorded again.
     assert run(refusing, automatic, NOW + timedelta(minutes=30)) == []
+    assert len(events.moves()) == 2
     tracker = Tracker()
     assert run(tracker, automatic, NOW + timedelta(minutes=61)) == ["jira:VL-100"]
     assert len(model.asked) == 1, "the draft kept from the failed try was filed"
@@ -468,24 +481,29 @@ def test_a_filed_issue_is_told_only_when_the_problem_rises_or_changes_and_once_w
 
 def test_an_issue_a_person_closed_as_not_to_be_done_dismisses_its_problem_and_reopening_brings_it_back(conn) -> None:
     _seed(conn)
-    tracker = Tracker()
+    tracker, events = Tracker(), Emitted()
     _file(tracker, Emitted(), Model())
     tracker.close("jira:VL-100", CLOSED_WONT_DO)
-    assert asyncio.run(filing.follow(tracker, NOW + timedelta(hours=2))) == 0
+    assert asyncio.run(filing.follow(tracker, NOW + timedelta(hours=2), events)) == 0
     row = store.one(conn, "sig-loud", NOW)
     assert row["state"] == rules.DISMISSED and row["dismissed"]["for"] == "good"
     assert row["dismissed"]["reason"] == filing.CLOSED_REASON and tracker.comments == []
     tracker.issues["jira:VL-100"] = replace(tracker.issues["jira:VL-100"], state="open", closed_as="")
-    asyncio.run(filing.follow(tracker, NOW + timedelta(hours=4)))
+    asyncio.run(filing.follow(tracker, NOW + timedelta(hours=4), events))
     assert store.one(conn, "sig-loud", NOW)["state"] == rules.FILED
+    # Each move is recorded, so Needs you shows it at once.
+    assert events.moves() == [
+        ("sig-loud", rules.DISMISSED, rules.FILED, "a person closed its issue as won't do"),
+        ("sig-loud", rules.FILED, rules.DISMISSED, "a person opened its issue again"),
+    ]
 
 
 def test_an_issue_closed_as_done_keeps_its_problem_filed_and_its_return_reopens_it(conn) -> None:
     _seed(conn)
-    tracker = Tracker()
+    tracker, events = Tracker(), Emitted()
     _file(tracker, Emitted(), Model())
     tracker.close("jira:VL-100", CLOSED_DONE)
-    asyncio.run(filing.follow(tracker, NOW + timedelta(hours=2)))
+    asyncio.run(filing.follow(tracker, NOW + timedelta(hours=2), events))
     listed = store.one(conn, "sig-loud", NOW)
     assert listed["state"] == rules.FILED and listed["issue"]["closed_as"] == CLOSED_DONE
     assert tracker.comments == []
@@ -494,9 +512,14 @@ def test_an_issue_closed_as_done_keeps_its_problem_filed_and_its_return_reopens_
         conn, Events([problem(3, -3, "sig-loud", level="ERROR", count=2, mark="defect")]), now=NOW + timedelta(hours=4)
     )
     store.refresh(conn, now=NOW + timedelta(hours=4))
-    assert asyncio.run(filing.follow(tracker, NOW + timedelta(hours=4))) == 1
+    assert asyncio.run(filing.follow(tracker, NOW + timedelta(hours=4), events)) == 1
     assert tracker.reopened == ["jira:VL-100"] and "came back after this issue was closed" in tracker.comments[0][1]
     assert store.one(conn, "sig-loud", NOW)["issue"]["closed_as"] == ""
+    # The close took Fix it away and the reopening gave it back: Needs you hears both.
+    assert events.moves() == [
+        ("sig-loud", rules.FILED, rules.FILED, f"its issue was closed as {CLOSED_DONE}"),
+        ("sig-loud", rules.FILED, rules.FILED, "it came back, so its issue was opened again"),
+    ]
 
 
 def test_a_close_while_a_goal_holds_the_issue_is_its_work_and_never_dismisses(conn, monkeypatch) -> None:
@@ -514,14 +537,31 @@ def test_a_deleted_issue_is_read_once_a_day_and_offered_to_be_filed_again(conn) 
     tracker = Tracker()
     _file(tracker, Emitted(), Model())
     tracker.gone.add("jira:VL-100")
-    reads = tracker.reads
-    asyncio.run(filing.follow(tracker, NOW + timedelta(hours=2)))
-    asyncio.run(filing.follow(tracker, NOW + timedelta(hours=4)))
+    reads, events = tracker.reads, Emitted()
+    asyncio.run(filing.follow(tracker, NOW + timedelta(hours=2), events))
+    asyncio.run(filing.follow(tracker, NOW + timedelta(hours=4), events))
     assert tracker.reads == reads + 1, "after a failed read, the next waits a day"
+    assert events.moves() == [("sig-loud", rules.FILED, rules.FILED, "its issue is gone from the tracker")]
     listed = store.one(conn, "sig-loud", NOW)
     assert listed["issue"]["missing"] and listed["buttons"] == ["file_issue", "dismiss", "open_logs"]
     again = _file(tracker, Emitted(), Model())
     assert again["ref"] == "jira:VL-101" and store.one(conn, "sig-loud", NOW)["issue"]["missing"] is False
+
+
+def test_an_issue_found_again_after_it_was_gone_gives_fix_it_back_and_is_recorded(conn) -> None:
+    _seed(conn)
+    tracker, events = Tracker(), Emitted()
+    _file(tracker, Emitted(), Model())
+    tracker.gone.add("jira:VL-100")
+    asyncio.run(filing.follow(tracker, NOW + timedelta(hours=2), events))
+    tracker.gone.clear()
+    asyncio.run(filing.follow(tracker, NOW + timedelta(hours=27), events))
+    listed = store.one(conn, "sig-loud", NOW)
+    assert not listed["issue"]["missing"] and listed["buttons"] == ["fix_it", "dismiss", "open_logs"]
+    assert events.moves() == [
+        ("sig-loud", rules.FILED, rules.FILED, "its issue is gone from the tracker"),
+        ("sig-loud", rules.FILED, rules.FILED, "its issue is in the tracker again"),
+    ]
 
 
 def test_the_issue_quotes_the_three_newest_different_messages(conn) -> None:

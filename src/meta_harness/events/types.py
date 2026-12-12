@@ -1288,10 +1288,14 @@ REGISTRY: list[EventType] = [
             ["signature", "goal_id", "ref", "by"],
         ),
     ),
-    # A System health problem's fix moved on (health/verifying.py): to fix merged when its sysadmin goal merged a
-    # pull request, back to filed when that goal ended with none, to verified 24 quiet hours after the deploy that
-    # holds the merge, or to regressed and filed again when it came back. from: the state it left. goal_id: the
-    # sysadmin goal that worked it, which keeps the record a sysadmin's (owners.py); left out for none.
+    # A System health problem changed in a way Needs you reads. Its fix moved on (health/verifying.py): to fix
+    # merged when its sysadmin goal merged a pull request, back to filed when that goal ended with none, to verified
+    # 24 quiet hours after the deploy that holds the merge, or to regressed and filed again when it came back. A
+    # sysadmin dismissed it, undid a dismissal or set its kind (planner/health_api.py). A filing failed, an automatic
+    # pass left it unfiled, or its issue was closed, opened again or found gone (health/filing.py). A sweep found it
+    # applies again or no longer applies (health/store.py). state: the state it is in now, the same as from when only
+    # something else changed. from: the state it left. goal_id: the sysadmin goal that worked it, which keeps the
+    # record a sysadmin's (owners.py); left out for none.
     EventType(
         "health_problem_changed",
         1,

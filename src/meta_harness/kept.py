@@ -4,7 +4,9 @@
 
 A route that is slow to build keeps its answer here instead of in a cache of its own. The answer is dropped by
 the kinds of change it names (`CHANGES` in `events/types.py`), and a service hears those kinds from the event
-stream with `follow`, one turn of a pass `passes.every` repeats. An answer with a time limit of its own
+stream with `follow`, one turn of a pass `passes.every` repeats. An event the service records itself drops them
+at once (`recorded`, which the event client calls), so the person who made the change reads it on their next
+read. An answer with a time limit of its own
 (`seconds`) is served until that limit, whether or not the stream was read: the limit says how old it may be.
 An answer with no limit that names an event's kind is served only while the stream was read in the last
 STALE_SECONDS, so it is never older than the store. The first read of the stream, at start and after it could
@@ -266,6 +268,14 @@ def drop(*kinds: str) -> None:
     """Drop what every set holds for these kinds of change."""
     for answers in list(_sets):
         answers.drop(*kinds)
+
+
+def recorded(event_type: str) -> None:
+    """Drop at once what every set holds for the kinds of change an event this process records names. The stream
+    brings the event back seconds later (`follow`); until then, the read a page makes just after its own send would
+    get the answer from before the change, and the page would hear of nothing more to read it again."""
+    if kinds := CHANGES.get(event_type):
+        drop(*kinds)
 
 
 def forget_everything() -> None:
