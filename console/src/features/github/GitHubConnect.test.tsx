@@ -74,6 +74,108 @@ test("with something unsaved on the page, Connect opens GitHub in a new tab and 
   expect(window.sessionStorage.getItem("mh:github-return-to")).toBeNull();
 });
 
+// A tab's own session storage, as the page that opened it sees it. `refuses`: a browser that will not let the
+// page write there.
+function tabStorage(refuses = false): Storage {
+  const kept = new Map<string, string>();
+  return {
+    get length() {
+      return kept.size;
+    },
+    key: (n: number) => [...kept.keys()][n] ?? null,
+    getItem: (name: string) => kept.get(name) ?? null,
+    setItem: (name: string, value: string) => {
+      if (refuses) throw new DOMException("refused", "SecurityError");
+      kept.set(name, value);
+    },
+    removeItem: (name: string) => void kept.delete(name),
+    clear: () => kept.clear(),
+  };
+}
+
+// Presses Connect GitHub with something unsaved on the page, and gives back the new tab's session storage.
+async function connectInNewTab(storage: Storage): Promise<Storage> {
+  const tab = { opener: window as Window | null, location: { href: "" }, close: vi.fn(), sessionStorage: storage };
+  vi.stubGlobal("open", () => tab);
+  vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => (init?.method === "POST" ? json({ url: APPROVAL }) : json(CONNECTION)));
+  show(<><Unsaved /><GitHubSection /></>);
+  fireEvent.click(await screen.findByRole("button", { name: "Connect GitHub" }));
+  await waitFor(() => expect(tab.location.href).toBe(APPROVAL));
+  cleanup();
+  return storage;
+}
+
+// Opens /github/connected in a tab whose session storage holds what `storage` holds.
+function backInTab(storage: Storage, at = "/github/connected?code=abc&state=n1") {
+  window.sessionStorage.clear();
+  for (let n = 0; n < storage.length; n++) window.sessionStorage.setItem(storage.key(n)!, storage.getItem(storage.key(n)!)!);
+  show(<GitHubConnected />, at);
+}
+
+test("a connection made in a new tab names the login, says the work is in the first tab, and stays put", async () => {
+  const storage = await connectInNewTab(tabStorage());
+  // The first tab keeps nothing of the trip: the mark is in the new tab's own storage.
+  expect(window.sessionStorage.length).toBe(0);
+  expect(storage.length).toBe(1);
+
+  vi.stubGlobal("fetch", () => json({ ...CONNECTION, state: "connected", connected: true, login: "octo-dave" }));
+  backInTab(storage);
+
+  const done = await screen.findByTestId("github-connected");
+  expect(done.textContent).toContain("GitHub is connected as octo-dave.");
+  expect(done.textContent).toContain("Your work is still in the tab you came from. You can close this tab.");
+  expect(within(done).getByRole("link", { name: "Open Settings" }).getAttribute("href")).toBe("/settings");
+  // The page stays: it does not move to Settings or anywhere else.
+  expect(screen.queryByTestId("where")).toBeNull();
+  await waitFor(() => expect(window.sessionStorage.length).toBe(0));
+});
+
+test("a browser that refuses the mark still opens GitHub in the new tab, which lands on Settings once connected", async () => {
+  const storage = await connectInNewTab(tabStorage(true));
+  expect(storage.length).toBe(0);
+
+  vi.stubGlobal("fetch", () => json({ ...CONNECTION, state: "connected", connected: true, login: "octo-dave" }));
+  backInTab(storage);
+  await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/settings"));
+});
+
+test("a connection refused in a new tab says the work is in the first tab, and links to Settings", async () => {
+  const storage = await connectInNewTab(tabStorage());
+  vi.stubGlobal("fetch", () => json({ detail: "this sign-in has expired" }, 409));
+  backInTab(storage);
+
+  const alert = await screen.findByTestId("error-alert");
+  expect(alert.textContent).toContain("this sign-in has expired");
+  expect(screen.getByText("Your work is still in the tab you came from.")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Open Settings" })).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "Back to Settings" })).toBeNull();
+});
+
+test("a new tab whose finish got no answer, though GitHub connected, says where the work is", async () => {
+  const storage = await connectInNewTab(tabStorage());
+  vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => (init?.method === "POST" ? Promise.reject(new TypeError("socket hang up")) : json({ ...CONNECTION, state: "connected", connected: true, login: "octo-dave" })));
+  backInTab(storage);
+
+  const done = await screen.findByTestId("github-connected");
+  expect(done.textContent).toContain("GitHub is connected as octo-dave.");
+  expect(done.textContent).toContain("Your work is still in the tab you came from.");
+  expect(screen.queryByRole("link", { name: "Go back to where you were" })).toBeNull();
+});
+
+test("Connect GitHub on the page that finishes a connection keeps where to go back to", async () => {
+  const went: string[] = [];
+  window.sessionStorage.setItem("mh:github-return-to", "/goals/new?step=3");
+  vi.stubGlobal("location", { ...window.location, pathname: "/github/connected", search: "?error=access_denied", assign: (url: string) => went.push(url) });
+  vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => (init?.method === "POST" ? json({ url: APPROVAL }) : json(CONNECTION)));
+  show(<GitHubConnected />, "/github/connected?error=access_denied");
+
+  fireEvent.click(await screen.findByRole("button", { name: "Connect GitHub" }));
+
+  await waitFor(() => expect(went).toEqual([APPROVAL]));
+  // Back from GitHub, the connection goes on to where the operator was, not to this page and its old answer.
+  expect(window.sessionStorage.getItem("mh:github-return-to")).toBe("/goals/new?step=3");
+});
+
 test("a connect that fails closes the tab it opened, and says why beside the button", async () => {
   const tab = { opener: window as Window | null, location: { href: "" }, close: vi.fn() };
   vi.stubGlobal("open", () => tab);
@@ -297,7 +399,7 @@ test("a finish that gets no answer reads the connection before it offers another
   connection = { ...CONNECTION, state: "connected", connected: true, login: "octo-dave" };
   window.sessionStorage.setItem("mh:github-return-to", "/goals/new?step=3");
   show(<GitHubConnected />, "/github/connected?code=abc&state=n1");
-  expect((await screen.findByTestId("github-connected-anyway")).textContent).toContain("GitHub is connected as octo-dave.");
+  expect((await screen.findByTestId("github-connected")).textContent).toContain("GitHub is connected as octo-dave.");
   expect(screen.queryByRole("button", { name: "Connect GitHub" })).toBeNull();
   await waitFor(() => expect(window.sessionStorage.getItem("mh:github-return-to")).toBeNull());
   fireEvent.click(screen.getByRole("link", { name: "Go back to where you were" }));
