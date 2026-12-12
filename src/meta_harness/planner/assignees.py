@@ -151,7 +151,7 @@ def report(
         payload,
         actor=actor,
         tags={"goal_id": goal["id"]},
-        event_id=stable_event_id(EVENT, goal["id"], ref, who.person, *([since] if since else [])),
+        event_id=stable_event_id(EVENT, goal["id"], ref, who.person, since=since),
     )
 
 

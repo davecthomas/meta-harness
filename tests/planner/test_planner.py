@@ -403,6 +403,69 @@ async def test_a_task_waits_on_an_open_dependency_and_is_released_when_it_closes
     assert events.types().count("task_unblocked") == 1
 
 
+def _stored(events, event_type: str) -> list[dict]:
+    """The events of a type the event service stored: one sent twice with the same id is stored once."""
+    return [e for e in events.stored.values() if e["event_type"] == event_type]
+
+
+async def test_a_task_blocked_again_records_its_next_unblock_and_a_pass_over_the_same_unblock_does_not(api, parts):
+    events, tracker, tasks = parts
+    label = _label()
+    goal = _goal(api, label)
+    n = _number()
+    first = tracker.add(REPO, n, labels=[label])
+    second = tracker.add(REPO, n + 1, body=f"Depends on: #{n}", labels=[label])
+    _sweep(api, goal)
+    task = next(t for t in tasks.tasks.values() if t["external_ref"] == second)
+    tracker.issues[first].state = "closed"
+    _sweep(api, goal)
+    assert task["status"] == "queued" and len(_stored(events, "task_unblocked")) == 1
+
+    # A second pass that saw the same wait, as one that raced the first does, records nothing more.
+    task["status"] = "blocked"
+    _sweep(api, goal)
+    assert len(_stored(events, "task_unblocked")) == 1, "the same unblock is one event"
+
+    # A person retries the task, which waits on its dependencies again, and the next pass releases it again.
+    task.update(status="blocked", status_changed_at="2026-12-11T10:00:00+00:00")
+    _sweep(api, goal)
+    assert task["status"] == "queued" and len(_stored(events, "task_unblocked")) == 2, "a new unblock is recorded"
+
+
+async def test_an_issue_closed_again_after_a_reopen_records_its_close_again_and_one_close_is_one_event(api, parts):
+    from meta_harness.planner import store
+
+    events, tracker, tasks = parts
+    label = _label()
+    goal = _goal(api, label)
+    ref = tracker.add(REPO, _number(), labels=[label])
+    # A second issue stays open, so the goal is not met when the first closes.
+    tracker.add(REPO, _number(), labels=[label])
+    _sweep(api, goal)
+
+    def closes() -> int:
+        return len([e for e in _stored(events, "issue_closed") if e["payload"]["ref"] == ref])
+
+    tracker.issues[ref].state = "closed"
+    _sweep(api, goal)
+    _sweep(api, goal)
+    assert closes() == 1, "a close is recorded once, however many passes see it"
+
+    # The issue is opened again, the goal takes it up again, and it closes a second time.
+    tracker.issues[ref].state = "open"
+    with db.connect(autocommit=True) as conn:
+        assert store.reopen_link(conn, goal["id"], ref)
+    _sweep(api, goal)
+    assert next(t for t in tasks.tasks.values() if t["external_ref"] == ref)["status"] == "queued"
+    tracker.issues[ref].state = "closed"
+    _sweep(api, goal)
+
+    assert closes() == 2, "the second close is a new event"
+    assert {i["ref"]: i["state"] for i in api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["issues"]}[
+        ref
+    ] == "closed"
+
+
 def _sweep(api, goal) -> dict:
     response = api.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
     assert response.status_code == 200, response.text

@@ -3,11 +3,13 @@
 import asyncio
 import threading
 import time
+from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import db
+from meta_harness.costs import model_source
 from meta_harness.planner import narratives, planning
 
 from .test_planner import OPERATOR, Events, FakeTasks, FakeTracker, _goal, _label, _no_title, migrated, registry  # noqa: F401
@@ -249,3 +251,54 @@ def test_a_read_that_looked_at_storage_while_a_write_ran_starts_no_second_write(
     assert (first["writing"], during["writing"], during["text"]) == (True, True, "")
     done = _read(client, goal["id"], "product").json()
     assert (done["text"], len(writer.calls)) == ("A narrative for product, number 1.", 1), "written once"
+
+
+class Stored:
+    """The events the event service stored, read back as the cost harvest reads them."""
+
+    def __init__(self, events: Events) -> None:
+        self.events = [
+            {**event, "event_id": event_id, "time_utc": "2026-11-10T12:00:00+00:00"}
+            for event_id, event in events.stored.items()
+        ]
+
+    def read(self, from_position: int = 0, limit: int = 500, before_position: int | None = None, **filters: str):
+        kinds = filters.get("event_type", "").split(",")
+        found = [e for e in self.events if e["position"] > from_position and e["event_type"] in kinds]
+        return {"events": found[:limit]}
+
+
+def counted(events: Events, goal_id: str) -> Decimal:
+    """What the cost harvest counts as the goal's narratives and next steps, from the events the event service
+    stored. The harvest starts from the first event, as on a new deployment."""
+    with db.connect(autocommit=True) as conn:
+        conn.execute("DELETE FROM costs.counted_event WHERE source = %s", (model_source.SOURCE,))
+        conn.execute("DELETE FROM costs.harvest WHERE source = %s", (model_source.SOURCE,))
+        model_source.harvest(conn, Stored(events), lambda _: None, lambda _: None)
+        row = conn.execute(
+            "SELECT coalesce(sum(usd), 0) FROM costs.daily_cost WHERE goal_id = %s AND item = %s",
+            (goal_id, model_source.NARRATIVES),
+        ).fetchone()
+    return row[0]
+
+
+def set_status(goal_id: str, status: str) -> None:
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.goal SET status = %s WHERE id = %s", (status, goal_id))
+
+
+def test_a_narrative_written_again_for_facts_it_had_before_records_its_event_and_its_cost(world):
+    """Only the latest narrative is kept, so facts that go A, then B, then back to A are written three times,
+    and each model call is paid for. The third write's event had the first one's id, so the event service
+    dropped it, and its cost was never counted."""
+    client, events, _, writer = world
+    goal = _goal(client, _label())
+
+    for status in ("active", "paused", "active"):
+        set_status(goal["id"], status)
+        assert _read(client, goal["id"], "product").json()["text"].endswith(f"number {len(writer.calls)}.")
+
+    written = [e["payload"] for e in events.stored.values() if e["event_type"] == "narrative_written"]
+    assert len(writer.calls) == 3 and len(written) == 3, "each write is recorded"
+    assert written[0]["digest"] == written[2]["digest"] != written[1]["digest"]
+    assert counted(events, goal["id"]) == Decimal("0.006"), "the goal's cost counts all three"
