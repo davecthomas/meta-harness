@@ -124,7 +124,7 @@ export function Remedies({ diagnosis, tasks, retry: mayRetry = true, issueRef, o
   };
 
   const one = plan[0]?.limit;
-  const label = tasks.length > 1 ? `Retry all ${tasks.length}` : more ? (one === undefined ? "Retry with double the limit" : `Retry with $${one.toFixed(2)}`) : "Retry";
+  const label = tasks.length > 1 ? `Retry all ${tasks.length}` : more ? (one === undefined ? "Retry with double the limit" : `Retry with ${usd(one)}`) : "Retry";
   const raisesManyLimits = more && tasks.length > 1;
   const total = raisesManyLimits ? plan.reduce((sum, p) => sum + (p.limit ?? 0), 0) : 0;
   const config = CONFIG_TAB[diagnosis.kind] ?? ["ai_models", "AI models"];

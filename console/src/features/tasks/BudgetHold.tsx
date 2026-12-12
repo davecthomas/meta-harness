@@ -13,8 +13,7 @@ import { RaiseGoalBudget } from "../goals/budget";
 import type { BudgetResume } from "../goals/api";
 import { useBudgetAnswer } from "./budgetAnswer";
 import { offers } from "./TaskManagerPanel";
-
-const usd = (value: string | number) => `$${Number(value).toFixed(2)}`;
+import { usd } from "../../money";
 
 // A running task held for budget says so at the top of its page and asks: raise the limit and carry on, or
 // end the task. A hold for the goal's budget has a field for the goal's new budget, which raises it and tells
@@ -102,7 +101,7 @@ export function BudgetHold({ task }: { task: Task }) {
   return (
     <Alert
       color="orange"
-      title={asked ? `Waiting on you: this task needs $${Number(asked.add_usd).toFixed(2)} more` : "Waiting on you: this task is out of budget"}
+      title={asked ? `Waiting on you: this task needs ${usd(asked.add_usd)} more` : "Waiting on you: this task is out of budget"}
       icon={<IconCoin size={18} />}
       mb="md"
       role="alert"
@@ -155,7 +154,7 @@ export function BudgetHold({ task }: { task: Task }) {
           // The run needs more than one task may spend, so a raise would be refused: say so, with what can be done.
           <Stack gap="sm" data-testid="over-ceiling">
             <Text size="sm">
-              The task needs {asked ? `a limit of $${Number(asked.to_usd).toFixed(2)}` : "a higher limit"}. That is more than {asked?.ceiling_usd ? `the $${Number(asked.ceiling_usd).toFixed(2)}` : "what"} a single task may spend, so you cannot raise it here.
+              The task needs {asked ? `a limit of ${usd(asked.to_usd)}` : "a higher limit"}. That is more than {asked?.ceiling_usd ? `the ${usd(asked.ceiling_usd)}` : "what"} a single task may spend, so you cannot raise it here.
               If you end the task, a pull request it opened stays open, and you can retry it later.
             </Text>
             <Group gap="sm" align="center">
@@ -178,12 +177,12 @@ export function BudgetHold({ task }: { task: Task }) {
             {asked && (
               // The request itself, granted in one click: enough for the run that cannot start, in whole dollars.
               <ActionButton action={granting} disabled={busy} data-testid="grant-request" doing="Adding…" run={answer("raise", Number(asked.to_usd))}>
-                Add ${Number(asked.add_usd).toFixed(2)} (new limit ${Number(asked.to_usd).toFixed(2)})
+                Add {usd(asked.add_usd)} (new limit {usd(asked.to_usd)})
               </ActionButton>
             )}
             <NumberInput
               label={asked ? "Or set another limit" : "New spend limit"}
-              description={`The limit is $${current.toFixed(2)} now. It covers all of the task's runs.`}
+              description={`The limit is ${usd(current)} now. It covers all of the task's runs.`}
               prefix="$"
               min={0}
               decimalScale={2}

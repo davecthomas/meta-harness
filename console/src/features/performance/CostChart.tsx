@@ -4,6 +4,7 @@ import { useElementSize } from "@mantine/hooks";
 import { NumbersTable } from "../../components/ChartTable";
 import type { Costs } from "./api";
 import { SizeMarks, markPlace } from "./SizeMarks";
+import { usd, usdTick } from "../../money";
 
 // Cost over time, as stacked areas (the default), stacked columns or a table, picked by the buttons under it; the
 // browser keeps the pick. Areas: a band per series, stacked, with a line in the surface color along each band's top.
@@ -18,8 +19,6 @@ const HOUR_MS = 60 * 60 * 1000;
 
 // What is folded together has no identity: a neutral. The series colors are the console's palette (styles.css).
 export const OTHER_COLOR = "var(--mantine-color-gray-5)";
-
-export const usd = (n: number) => `$${n.toFixed(2)}`;
 
 // A series' color: its slot among every value its dimension takes, so a filter never repaints the ones left.
 export function seriesColor(key: string, order: string[]): string {
@@ -149,7 +148,7 @@ export function CostChart({ costs, order, label }: { costs: Costs; order: string
           <g key={t}>
             <line x1={PAD.left} x2={width - PAD.right} y1={y(t)} y2={y(t)} stroke="var(--mantine-color-default-border)" strokeWidth={1} opacity={t === 0 ? 1 : 0.5} />
             <text x={PAD.left - 8} y={y(t) + 4} textAnchor="end" fontSize={11} fill="var(--mantine-color-dimmed)">
-              ${top >= 10 ? t.toFixed(0) : t.toFixed(2)}
+              {usdTick(t, top)}
             </text>
           </g>
         ))}

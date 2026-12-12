@@ -13,7 +13,8 @@ import { OPEN_STATUSES, PAGE } from "./goalsToWaitFor";
 import { useRowKeys } from "../../components/CommandPalette";
 import { issueSourceLabel } from "./issueSource";
 import { budgetColor, budgetOf } from "./budget";
-import { budgetLine, costOf, money, sortGoals, totals, usedPercent, type SortKey } from "./goalCost";
+import { budgetLine, costOf, sortGoals, totals, usedPercent, type SortKey } from "./goalCost";
+import { usd } from "../../money";
 import { RowCards } from "../../components/RowCards";
 import { DataTable, Empty, ErrorAlert, PageHeader, StatusBadge, TitleLink, when, NameCell, usePageTitle } from "../../components/ui";
 
@@ -37,11 +38,11 @@ function goalCells(g: Goal) {
         <Text size="sm" c="dimmed" td="underline">unknown</Text>
       </Tooltip>
     ) : (
-      <Text size="sm" ff="monospace">{money(costOf(g)!)}</Text>
+      <Text size="sm" ff="monospace">{usd(costOf(g)!)}</Text>
     ),
     budget: g.max_usd ? (
       <Stack gap={3}>
-        <Text size="sm" ff="monospace">{money(Number(g.max_usd))}</Text>
+        <Text size="sm" ff="monospace">{usd(g.max_usd)}</Text>
         {usedPercent(g) !== null && (
           <Progress size="sm" value={Math.min(100, usedPercent(g)!)} color={budgetColor(budgetOf(g).state)} aria-label="Budget used" />
         )}
@@ -175,8 +176,8 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
           })}
         />
         <Text size="sm" mt="xs" data-testid="goal-totals">
-          {shown.length} goal{shown.length === 1 ? "" : "s"} listed: {money(sum.cost)} spent
-          {sum.budget !== null ? ` of ${money(sum.budget)} budgeted` : ""}.
+          {shown.length} goal{shown.length === 1 ? "" : "s"} listed: {usd(sum.cost)} spent
+          {sum.budget !== null ? ` of ${usd(sum.budget)} budgeted` : ""}.
           {sum.unknown ? ` The cost of ${sum.unknown} could not be read. Reload to try again.` : ""}
         </Text>
         </>

@@ -64,6 +64,7 @@ import { useLatestAction } from "./useLatestAction";
 import { useSent } from "./useSent";
 import { useAction, type Run } from "../../action";
 import { Failed } from "../../components/Failed";
+import { usdShort } from "../../money";
 
 // A new goal, one decision at a time (docs/technical-design.md): where the work comes from, where it
 // is, what the goal is made of, and how it runs. Each panel opens once the one before is answered, and folds to
@@ -404,13 +405,13 @@ export function NewGoal() {
   // that approves its own plan, the build too.
   const builds = approvesItself(autonomy) && !plansOnly;
   const startLabel = watching ? "Start watching" : builds ? "Save, plan, and build" : "Save and plan";
-  const runsAnswer = `${plansOnly ? "Plan only · " : ""}${AUTONOMY[autonomy].label}${reviewing ? " · adversarial plan review" : ""} · ${budget === "" ? "no budget" : `budget $${budget}${watching ? " per month" : ""}`}`;
+  const runsAnswer = `${plansOnly ? "Plan only · " : ""}${AUTONOMY[autonomy].label}${reviewing ? " · adversarial plan review" : ""} · ${budget === "" ? "no budget" : `budget ${usdShort(budget)}${watching ? " per month" : ""}`}`;
 
   // Issues write the title and description as soon as they are chosen, here in the step that chooses them, and
   // again when the choice changes. What the operator wrote is kept, even when they write it while a draft runs.
   // What More holds, and while it is closed, each of its settings that is not at its default.
   const moreHolds = `budget, plan review, priority, parallel tasks, overage${source !== "issues" ? ", label" : ""}`;
-  const moreChanged = [budget !== "" && `Budget $${budget}`, reviews && "plan review on"].filter(Boolean).join(" \u00b7 ");
+  const moreChanged = [budget !== "" && `Budget ${usdShort(budget)}`, reviews && "plan review on"].filter(Boolean).join(" \u00b7 ");
   const moreLine = !more && moreChanged ? moreChanged : moreHolds;
 
   // A label with no free issue, such as one half typed, has nothing to write from. One whose issues could not be

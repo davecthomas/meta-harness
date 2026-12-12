@@ -16,6 +16,7 @@ import { shortWhen } from "./healthTime";
 import { HealthTrend } from "./HealthTrend";
 import type { Run } from "../../action";
 import { ActionMenu } from "../../components/ActionMenu";
+import { usd } from "../../money";
 
 // One problem on the Health page, as a card: where it stands and its buttons on top, what was logged, how often
 // and when, and what it names.
@@ -437,7 +438,7 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
         {problem.fix && <Fix fix={problem.fix} goal={problem.goal_id || problem.goal_ended?.id || ""} error={problem.fix_error} />}
         {problem.tasks.length > 0 && Number(problem.tasks_usd ?? 0) > 0 && (
           <Text size="xs" c="dimmed" data-testid="health-tasks-usd">
-            {`${problem.tasks.length} ${problem.tasks.length === 1 ? "task" : "tasks"} named here spent $${Number(problem.tasks_usd).toFixed(2)}`}
+            {`${problem.tasks.length} ${problem.tasks.length === 1 ? "task" : "tasks"} named here spent ${usd(problem.tasks_usd)}`}
           </Text>
         )}
         <Names ids={[...problem.tasks, ...problem.goals]} />
