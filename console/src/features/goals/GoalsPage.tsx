@@ -9,7 +9,7 @@ import { goalTitle, api, type Goal } from "../../api";
 import { goalBadge } from "../../components/Outside";
 import { useReadPages } from "../../readPages";
 import { Refreshing } from "../../components/Refreshing";
-import { PAGE } from "./goalsToWaitFor";
+import { OPEN_STATUSES, PAGE } from "./goalsToWaitFor";
 import { useRowKeys } from "../../components/CommandPalette";
 import { issueSourceLabel } from "./issueSource";
 import { budgetColor, budgetOf } from "./budget";
@@ -18,7 +18,7 @@ import { RowCards } from "../../components/RowCards";
 import { DataTable, Empty, ErrorAlert, PageHeader, StatusBadge, TitleLink, when, NameCell, usePageTitle } from "../../components/ui";
 
 const FILTERS: Record<string, { label: string; statuses: string[] }> = {
-  open: { label: "Open", statuses: ["planning", "active", "paused", "stalled", "budget_exhausted"] },
+  open: { label: "Open", statuses: OPEN_STATUSES },
   met: { label: "Met", statuses: ["met"] },
   canceled: { label: "Canceled", statuses: ["canceled"] },
   ended: { label: "Ended", statuses: ["met", "canceled"] },

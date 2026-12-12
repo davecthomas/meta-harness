@@ -1,12 +1,14 @@
 // Created by the meta-harness in run t-36100aebb33f:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { retries } from "../../client";
+import { Announcer } from "../../components/Announcer";
 import { saysOnce } from "../../saysOnce";
 import { theme } from "../../theme";
+import { StartAfter } from "../goals/StartAfter";
 import { Overview } from "./Overview";
 import { forgetNeeds } from "./needsYou";
 
@@ -60,4 +62,33 @@ test("a watching goal its month's budget stopped offers Raise budget and Stop wa
   const row = await screen.findByTestId("needs-you-goal-g-1");
   expect(within(row).getByRole("button", { name: "Raise budget" })).toBeTruthy();
   expect(within(row).getByRole("button", { name: "Stop watching" })).toBeTruthy();
+});
+
+test("the Overview, Start after and the live region on one page make one request for the open goals, and the tile counts them", async () => {
+  const asked: string[] = [];
+  const open = [
+    { id: "g-1", title: "Export", statement: "", repos: ["o/a"], status: "active" },
+    { id: "g-2", title: "Docs", statement: "", repos: ["o/b"], status: "paused" },
+  ];
+  vi.stubGlobal("fetch", (url: string) => {
+    asked.push(url);
+    if (url.startsWith("/v1/needs")) return Promise.resolve(json({ needs: [], count: 0 }));
+    if (url.startsWith("/v1/overview/report")) return Promise.resolve(json({ report: null, written: false }));
+    if (url.startsWith("/v1/supervisor")) return Promise.resolve(json({ every_seconds: 60, last_pass: null }));
+    if (url.startsWith("/v1/goals?status=")) return Promise.resolve(json({ goals: open, total: open.length }));
+    if (url.startsWith("/v1/goals") || url.startsWith("/v1/tasks")) return Promise.resolve(json({ goals: [], tasks: [], total: 0 }));
+    return Promise.resolve(json({ detail: "not here" }, 404));
+  });
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <Overview />
+        <StartAfter repos={["o/a"]} value={[]} onChange={() => undefined} onNames={() => undefined} />
+        <Announcer />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  await screen.findByRole("link", { name: /^Open goals: 2\./ });
+  await waitFor(() => expect(screen.queryByPlaceholderText("Reading the open goals")).toBeNull());
+  expect(asked.filter((url) => url.startsWith("/v1/goals?status="))).toHaveLength(1);
 });

@@ -42,7 +42,7 @@ from meta_harness import prompts
 from meta_harness.costs import model_source
 from meta_harness.costs import store as costs_store
 from meta_harness.outbound import rules as writing_rules
-from meta_harness.planner import store
+from meta_harness.planner import goal_moves, store
 from meta_harness.run_service import writing
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import errors
@@ -393,15 +393,5 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
             saved, changed = store.update(conn, goal_id, only_if=goal["status"], statement=statement)
         if not changed and saved.get("statement") != statement:
             raise errors.NotNow(f"the goal became {saved['status']} meanwhile: look at it, then accept again")
-        if changed:
-            events.emit(
-                "goal_changed",
-                {
-                    "goal_id": goal_id,
-                    "changes": {k: {"from": str(v), "to": str(saved[k])} for k, v in changed.items()},
-                    "enriched": True,
-                },
-                actor=who,
-                tags={"goal_id": goal_id},
-            )
+        goal_moves.record_change(events, saved, changed, who, enriched=True)
         return saved

@@ -2,7 +2,7 @@ import type { Need } from "./needActions";
 import { SAVES_NOTHING, listed, query, read, type Kind, type Read, send } from "../../client";
 import { rowsAre } from "../../data";
 import { pageWith } from "../tasks/api";
-import { OPEN_STATUSES } from "./goalsToWaitFor";
+import { OPEN_STATUSES, PAGE } from "./goalsToWaitFor";
 import { sourceQuery, type IssueSource } from "../trackers/api";
 import type { Diagnosis, Goal, IssueLink, MhEvent, Page } from "../../api";
 import type { Served } from "../../said";
@@ -421,8 +421,6 @@ export interface UnstickResult { done: UnstickMove[]; failed: (UnstickMove & { w
 // What changes a goal's row: its own record, where its tasks, issues and plan stand, and what it has spent. Its
 // standing counts the issues the planner refused.
 const GOAL_ROW: Kind[] = ["goal", "task", "issue", "plan", "spend"];
-// How many open goals the one read of them holds.
-const OPEN_MOST = 200;
 
 // A goal's next steps as the planner serves them (planner/next_steps.py): what it would do next if it carried
 // the work on, each with the statement of a new goal, and the goal started from it when one was.
@@ -459,8 +457,9 @@ export const goalsApi = {
       },
       (r: { goals: Goal[]; total: number }) => ({ items: listed<Goal>(r, "goals"), total: r.total }),
     ),
-  // The goals that have not ended: one read for every part that shows them, each picking its own.
-  openGoals: (): Read<Page<Goal>> => goalsApi.goals(OPEN_STATUSES, 0, OPEN_MOST),
+  // The goals that have not ended: one read for every part that shows them, each picking its own. page: which
+  // page of the most one read serves. A part that must see every open goal reads them all (openGoals.ts).
+  openGoals: (page = 0): Read<Page<Goal>> => goalsApi.goals(OPEN_STATUSES, page * PAGE, PAGE),
   goal: (id: string) => read<Goal & { issues: IssueLink[] }>(`/v1/goals/${id}`, { on: GOAL_ROW, goal: id, row: "goal" }),
   // The newest goals met, as their events, oldest first: the Inbox tells the person of each new one, so it is
   // read in view or not.

@@ -107,6 +107,7 @@ from meta_harness.planner import (
     cost_facts,
     covered,
     epics,
+    goal_moves,
     intake,
     repos,
     sizing,
@@ -424,12 +425,7 @@ async def _complete_if_met(goal: dict, tracker: Tracker, tasks: TaskClient, even
     met, changed = await asyncio.to_thread(_complete, goal["id"])
     if not changed:
         return
-    events.emit(
-        "goal_changed",
-        {"goal_id": goal["id"], "changes": {"status": {"from": changed["status"], "to": met["status"]}}},
-        actor="planner",
-        tags={"goal_id": goal["id"]},
-    )
+    goal_moves.record_change(events, met, changed, "planner")
     reason = "every issue it holds is closed and none of its tasks has work left"
     if stopped_empty:
         reason = "it stopped watching its label before any issue came"

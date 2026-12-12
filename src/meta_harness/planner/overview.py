@@ -683,8 +683,6 @@ def _money(value: Any) -> str:
 
 # What a goal's budget_state says in a spend line built from the facts. A goal whose budget is ok is not named.
 BUDGET_SAID = {"over": "Over budget", "blocked": "Stopped at budget"}
-# Where one sentence of a line ends.
-SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
 
 def _figure(found: dict[str, Any], key: str) -> Decimal:
@@ -756,7 +754,7 @@ def spend_true(written: Written, found: dict[str, Any]) -> list[str]:
 
 def _without_no_spend(text: str) -> str:
     """The text less each sentence that says nothing is spent."""
-    return " ".join(part for part in SENTENCE_END.split(text.strip()) if part and not NO_SPEND.search(part))
+    return " ".join(part for part in plain_words.sentences(text) if not NO_SPEND.search(part))
 
 
 def _slots(written: Written) -> list[tuple[Any, str]]:

@@ -227,3 +227,58 @@ def test_ending_a_users_access_pauses_their_goals_and_removes_their_keys_and_git
     assert keys == [sam] and connected == [sam]
     assert not (tmp_path / "meta-harness" / user_keys.credential_ref(pat, "openai")).exists()
     assert (tmp_path / "meta-harness" / user_keys.credential_ref(sam, "openai")).exists()
+
+
+def test_a_goal_paused_by_deprovisioning_its_owner_records_the_change_and_keeps_its_running_time(world):
+    """The pause wrote the goal's status and recorded nothing: the goal's history did not say who paused it or
+    why, and the gap in its status changes left its running time empty from then on, even after a resume."""
+    from datetime import UTC, datetime
+
+    from meta_harness.planner import running_time
+
+    client, events = world
+    pat = "pat@example.com"
+    client.post("/v1/admin/users", json={"email": pat, "role": "user"}, headers=OPERATOR)
+    goal_id = "g-" + uuid.uuid4().hex[:12]
+    with db.connect(autocommit=True) as conn:
+        goal_rows.insert(conn, pat, goal_id=goal_id, status="active", repos=["o/r"])
+    # What the goal recorded before: its planning run and its start.
+    tags = {"goal_id": goal_id}
+    started = {"goal_id": goal_id, "changes": {"status": {"from": "planning", "to": "active"}}}
+    planned = {"goal_id": goal_id, "task_id": "t-plan"}
+    events.emit("plan_requested", planned, actor=pat, tags=tags, time_utc=datetime.now(UTC).isoformat())
+    events.emit("goal_changed", started, actor=pat, tags=tags)
+
+    def of_goal(kind: str | None = None) -> list[dict]:
+        # As the event service reads a goal's events: by the goal_id in the payload too, not only its tags.
+        return [
+            e
+            for e in events.stored.values()
+            if (e.get("payload") or {}).get("goal_id") == goal_id and kind in (None, e["event_type"])
+        ]
+
+    try:
+        assert client.delete(f"/v1/admin/users/{pat}", headers=OPERATOR).status_code == 200
+
+        paused = of_goal("goal_changed")[-1]
+        assert paused["payload"]["changes"] == {"status": {"from": "active", "to": "paused"}}
+        assert paused["payload"]["owner_deprovisioned"] is True, "the record says why"
+        assert paused["actor"] == "dave@example.com", "the admin who deprovisioned the owner paused it"
+
+        assert client.post(f"/v1/goals/{goal_id}/resume", headers=OPERATOR).status_code == 200
+        with db.connect(autocommit=True) as conn:
+            found = conn.execute(
+                "SELECT id, status, started_at, plan_approved_at FROM planner.goal WHERE id = %s", (goal_id,)
+            ).fetchone()
+        row = dict(zip(("id", "status", "started_at", "plan_approved_at"), found, strict=True))
+        moves = [e["payload"]["changes"]["status"] for e in of_goal("goal_changed")]
+        assert [(m["from"], m["to"]) for m in moves] == [
+            ("planning", "active"),
+            ("active", "paused"),
+            ("paused", "active"),
+        ]
+        got = running_time.figure(row, of_goal(), datetime.now(UTC))
+        assert got["running_seconds"] is not None, "each status change carries on from the one before it"
+    finally:
+        with db.connect(autocommit=True) as conn:
+            conn.execute("DELETE FROM planner.goal WHERE id = %s", (goal_id,))
