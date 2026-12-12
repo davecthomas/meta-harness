@@ -54,7 +54,7 @@ COLUMNS = (
     "acceptance_checks, paths, complexity, max_tier, max_usd, pin, status, status_reason, cancel_requested, owner, "
     "pr_url, head_sha, created_at, updated_at, attempts, waiting_on, retries, resume, review_claimed_by, "
     "status_changed_at, recoveries, spent_carried_usd, drives, name, resume_by, "
-    "stopped_by_switch, restart_retries, reason_kind, reason_facts, reads, reason_author"
+    "stopped_by_switch, restart_retries, reason_kind, reason_facts, reads, reason_author, work_began_at"
 )
 # A task's short name: at most this many words and characters, so it fits where an id did.
 NAME_WORDS = 4
@@ -240,13 +240,16 @@ def set_name(conn: psycopg.Connection, task_id: str, name: str) -> dict:
 # Where a task sent back to the queue goes on at its pull request: back through its review, to its merge, or to close
 # it and start over (run_service/workflows.py _resume). A task keeps its pull request for these and no other.
 ON_PULL_REQUEST = ("review", "merge", "restart")
+# Where a task sent back to the queue starts afresh from the base: a new first run, or a start over. Its earlier runs
+# are no part of the work it begins.
+AFRESH = (None, "restart")
 
 
 def _next_work(row: dict[str, Any], resume: str | None) -> tuple[str | None, LiteralString]:
-    """The one rule for the pull request a task carries back to the queue, for every send-back: renew, reopen,
-    requeue, drive and recover. row is the task as it stands, with its pr_url and resume; resume is where the
-    send-back asks its next workflow to go on. Returns where it goes on, and the part of the update that clears
-    the pull request when the task leaves it behind.
+    """The one rule for the work a task carries back to the queue, for every send-back: renew, reopen, requeue,
+    drive and recover. row is the task as it stands, with its pr_url and resume; resume is where the send-back asks
+    its next workflow to go on. Returns where it goes on, and the part of the update that clears the pull request
+    when the task leaves it behind and marks when new work began.
 
     - Back through its review, or to its merge: the task keeps its pull request, which is the work. The workflow ends
       the task merged when it has merged, and starts a new first run when it was closed.
@@ -256,10 +259,18 @@ def _next_work(row: dict[str, Any], resume: str | None) -> tuple[str | None, Lit
       merged, and one that had none. It carries no pull request into that work. Otherwise everything that reads
       pr_url as the task's pull request would take the old one for the new work's: the Task Manager would end the
       task as merged, a retry would resume at it, and Merge, Start over, the tracker and the console would name it.
-      The old one stays in the task's events (pull_request_opened, pull_request_merged)."""
+      The old one stays in the task's events (pull_request_opened, pull_request_merged).
+
+    A send-back that starts afresh (AFRESH) sets work_began_at. A later retry after a failure that was not the work's
+    goes on only from a run that ended after it (run_service resume_state). Otherwise a recovery before the new
+    work's first run would go on from the run before the send-back: for a reopened task, the work of the pull
+    request that merged; after a retry on a stronger model or after the work's own failure, the work set aside."""
     if resume == "review" and row.get("resume") == "restart" and row.get("pr_url"):
         resume = "restart"
-    return resume, ("" if resume in ON_PULL_REQUEST else "pr_url = NULL, head_sha = NULL, ")
+    carries: LiteralString = "" if resume in ON_PULL_REQUEST else "pr_url = NULL, head_sha = NULL, "
+    if resume in AFRESH:
+        carries += "work_began_at = now(), "
+    return resume, carries
 
 
 def _remake(
@@ -780,7 +791,8 @@ def recover(conn: psycopg.Connection, task_id: str, why: str, spent_usd: Decimal
     ended or never existed (why says which). A task asked to cancel, or that the kill switch stopped, is
     canceled: nothing is left to stop.
     Otherwise it goes back to the queue for a new workflow, which resumes at its pull request when it has
-    one, and goes on from the work its last run kept when it has none. It counts spent_usd, what its runs spent
+    one, and goes on from the work its last run kept when it has none: the last run of its current work, so a
+    recovery before that work's first run starts from the base (_next_work). It counts spent_usd, what its runs spent
     so far, against its spend limit. After MAX_RECOVERIES it
     fails instead, for an operator. Returns (task, previous status).
     """

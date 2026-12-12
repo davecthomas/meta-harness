@@ -124,3 +124,29 @@ def test_a_task_whose_workflow_ended_is_recovered_to_go_on_from_the_kept_work(ap
     ).json()
 
     assert (recovered["status"], recovered["resume"]) == ("queued", failures.GOES_ON)
+
+
+def test_only_a_send_back_that_starts_afresh_marks_when_the_tasks_current_work_began(api):  # noqa: F811
+    # A retry goes on only from a run that ended after the mark (run_service/resume_activities.py resume_state).
+    task_id = _failed(api, SYSTEM_DOWN)
+    assert _retry(api, task_id)["work_began_at"] is None, "it goes on from the work its last run kept"
+
+    _failed(api, SYSTEM_DOWN, task_id)
+    began = _retry(api, task_id, complexity="high")["work_began_at"]
+    assert began is not None, "a stronger model tries the task afresh"
+
+    _failed(api, SYSTEM_DOWN, task_id)
+    assert _drive(api, task_id)["work_began_at"] == began, "the Task Manager's retry goes on from the same work"
+    api.post(f"/v1/tasks/{task_id}/status", json={"status": "running"}, headers=_as(SERVICE_KEY))
+    recovered = api.post(
+        f"/v1/tasks/{task_id}/recover",
+        json={"why": "its RunTask workflow ended without ending the task", "spent_usd": "1"},
+        headers=_as(SERVICE_KEY),
+    ).json()
+    assert recovered["work_began_at"] == began, "a recovery goes on from the same work too"
+
+    _failed(api, {**SYSTEM_DOWN, "pr_url": "https://github.com/o/r/pull/9"}, task_id)
+    assert _retry(api, task_id)["work_began_at"] == began, "back through its review, at its pull request"
+    _failed(api, SYSTEM_DOWN, task_id)
+    restarted = api.post(f"/v1/tasks/{task_id}/restart", headers=_as(CALLER_KEY)).json()
+    assert restarted["work_began_at"] > began, "a start over begins new work from the base"
