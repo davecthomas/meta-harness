@@ -40,6 +40,13 @@ def planning(goal: dict) -> bool:
     return goal.get("status") == PLANNING_STATUS or bool(goal.get("intake_at"))
 
 
+def give(goals: list[dict]) -> None:
+    """Put `planning` on each goal, which says the page shows the goal's plan: a watching goal's open intake shows
+    its plan while the goal works. Served with the goal's moves (goal_moves.give)."""
+    for goal in goals:
+        goal["planning"] = planning(goal)
+
+
 def waits_on(goal: dict, plan: dict | None, review: str, choosing: bool, approving: bool = False) -> str:
     """What the goal waits on, from its records. plan: its newest version, or None. review: where that
     version's review stands (plan_review.standing). choosing: its owner has yet to choose among issues that

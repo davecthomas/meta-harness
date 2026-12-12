@@ -1,9 +1,12 @@
 """What a person may do to a goal, its budget alert and what canceling it does, decided by the planner."""
 
+import asyncio
+
 import pytest
 
-from meta_harness.planner import goal_moves
+from meta_harness.planner import goal_moves, plan_pass, sweep
 from meta_harness.planner.store import AUTONOMY
+from meta_harness.tasks.store import TRANSITIONS
 
 
 def _goal(status: str = "active", autonomy: str = "standard", **fields) -> dict:
@@ -77,10 +80,14 @@ def test_the_budget_alert_reads_the_spend_now_and_says_whether_the_budget_stops_
 
 
 def test_give_serves_the_moves_alert_and_phase_on_each_goal():
-    goals = [_goal("planning"), _goal("met")]
+    intake = _goal("active", intake_at="2026-12-01T00:00:00+00:00")
+    goals = [_goal("planning"), _goal("met"), intake]
+    # The goal row serves both (service.rows): the moves and the alert from here, the planning phase from plan_pass.
     goal_moves.give(goals)
-    assert goals[0]["planning"] and not goals[0]["ended"] and goals[1]["ended"]
+    plan_pass.give(goals)
+    assert goals[0]["planning"] and not goals[0]["ended"] and goals[1]["ended"] and not goals[1]["planning"]
     assert goals[1]["moves"] == ["reopen"] and goals[0]["budget_alert"]["state"] == "ok"
+    assert intake["planning"], "a watching goal's open intake shows its plan while the goal works"
 
 
 def test_a_cancel_cancels_what_has_not_started_stops_what_runs_and_leaves_open_pull_requests():
@@ -91,5 +98,40 @@ def test_a_cancel_cancels_what_has_not_started_stops_what_runs_and_leaves_open_p
         {"id": "p", "status": "ready", "pr_url": "https://github.com/o/r/pull/2"},
         {"id": "u", "status": "review_unresolved"},
         {"id": "c", "status": "closed", "pr_url": "https://github.com/o/r/pull/3"},
+        # Sent back to the queue for a review round: its pull request stays open, as the cancel leaves it.
+        {"id": "f", "status": "queued", "pr_url": "https://github.com/o/r/pull/4"},
     ]
-    assert goal_moves.cancel_effect(tasks) == {"canceled": ["q", "b"], "stopped": ["r"], "left": ["p"]}
+    assert goal_moves.cancel_effect(tasks) == {"canceled": ["q", "b"], "stopped": ["r"], "left": ["p", "f"]}
+
+
+class _Tasks:
+    """A task service that lists the goal's tasks and cancels as the real one does: a running task is only asked
+    to stop."""
+
+    def __init__(self, tasks: list[dict]):
+        self.tasks = {task["id"]: dict(task) for task in tasks}
+
+    def list(self, statuses: list[str] | None = None, goal_id: str | None = None, limit: int | None = 100) -> list:
+        return [dict(task) for task in self.tasks.values() if statuses is None or task["status"] in statuses]
+
+    def cancel(self, task_id: str, reason: str = "", actor: str | None = None) -> dict:
+        task = self.tasks[task_id]
+        if task["status"] == "running":
+            task["cancel_requested"] = True
+        else:
+            task["status"] = "canceled"
+        return dict(task)
+
+
+def test_the_cancel_dialog_counts_what_the_cancel_does_to_every_task():
+    tasks = [
+        {"id": f"{status}-{'pr' if pr else 'none'}", "status": status, **({"pr_url": "https://x/pull/1"} if pr else {})}
+        for status in TRANSITIONS
+        for pr in (False, True)
+    ]
+
+    said = goal_moves.cancel_effect(tasks)
+    done = asyncio.run(sweep.cancel_goal_tasks({"id": "g-1"}, _Tasks(tasks), "dave"))
+
+    assert done["errors"] == []
+    assert said == {"canceled": done["canceled"], "stopped": done["stopping"], "left": done["left"]}
