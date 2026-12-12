@@ -747,6 +747,10 @@ def test_a_headline_that_says_nothing_is_spent_loses_those_words_and_keeps_the_r
     row = overview.Written(headline="Two goals.", moving=[{"goal_id": "g", "what": "Planning, and no cost yet."}])
     overview.spend_true(row, found)
     assert not overview.NO_SPEND.search(row.moving[0]["what"]), "every line a person reads is checked"
+    # The line splits as said.sentences splits it, so no half of a sentence is left behind.
+    abbreviated = overview.Written(headline="No spend, i.e. nothing ran. Two goals are planning.", spend="$2.")
+    overview.spend_true(abbreviated, found)
+    assert abbreviated.headline == "Two goals are planning."
 
 
 def test_the_line_put_in_place_names_every_goal_over_or_stopped_at_its_budget():
