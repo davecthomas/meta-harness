@@ -9,21 +9,22 @@ from temporalio.client import WorkflowFailureError
 from temporalio.worker import Worker
 
 from meta_harness.run_service.budget_activities import BudgetHold
-from meta_harness.run_service.shared import OperatorMessage, RunTaskInput, TaskStatusRequest
+from meta_harness.run_service.shared import AttemptRecord, OperatorMessage, RunTaskInput, TaskStatusRequest
 from meta_harness.run_service.workflows import RunTask
 
 from . import waits
-from .test_replay import _task_activities
+from .test_replay import _task_activities, stored_attempt
 from .test_review_loop import CHANGES, CLEAN, QUEUE, Script, env  # noqa: F401 - env is a fixture
 
 
 class Task:
-    """A task's run, with each time it waited, and each status it was given."""
+    """A task's run, with each time it waited, each status it was given, and each run it saved."""
 
     def __init__(self, env, script: Script):  # noqa: F811
         self.env, self.script = env, script
         self.holds: list[BudgetHold] = []
         self.statuses: list[TaskStatusRequest] = []
+        self.saved: list[AttemptRecord] = []
         self.held = asyncio.Event()
 
     async def run(self, act=None):
@@ -38,9 +39,15 @@ class Task:
             self.statuses.append(request)
             return request.status
 
+        @activity.defn(name="record_attempt")
+        async def record_attempt(record: AttemptRecord) -> None:
+            stored_attempt(record)
+            self.saved.append(record)
+
+        mine = [budget_hold, set_task_status, record_attempt]
+        names = {_Definition.from_callable(a).name for a in mine}
         made = [*self.script.activities(), *_task_activities(True, "g-1")]
-        kept = [a for a in made if _Definition.from_callable(a).name not in ("budget_hold", "set_task_status")]
-        activities = [*kept, budget_hold, set_task_status]
+        activities = [*[a for a in made if _Definition.from_callable(a).name not in names], *mine]
         async with Worker(self.env.client, task_queue=QUEUE, workflows=[RunTask], activities=activities):
             handle = await self.env.client.start_workflow(
                 RunTask.run, RunTaskInput(task="", repo="", task_id="t-1"), id=f"approve-{id(self)}", task_queue=QUEUE
