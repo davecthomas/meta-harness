@@ -62,6 +62,18 @@ def test_a_goals_plan_review_follows_its_creators_saved_choice_never_the_autonom
     assert turned.status_code == 200 and turned.json()["adversarial_review"] is True
 
 
+def test_turning_the_review_on_records_one_change_on_the_goals_record(world):  # noqa: F811
+    client, events, *_ = world
+    goal = _feature(client, adversarial_review=False)
+    path = f"/v1/goals/{goal['id']}/plan/review-setting"
+    for _ in range(2):
+        assert client.put(path, json={"on": True}, headers=OPERATOR).status_code == 200
+    changed = [e for e in events.stored.values() if e["event_type"] == "goal_changed"]
+    changed = [e for e in changed if e["payload"]["goal_id"] == goal["id"]]
+    assert [e["payload"]["changes"] for e in changed] == [{"adversarial_review": {"from": "False", "to": "True"}}]
+    assert changed[0]["tags"] == {"goal_id": goal["id"]} and changed[0]["actor"] == "dave"
+
+
 def test_a_review_task_reads_every_other_repo_of_the_goal(world):  # noqa: F811
     client, events, _, tasks = world
     goal = _feature(
