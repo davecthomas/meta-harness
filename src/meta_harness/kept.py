@@ -4,13 +4,17 @@
 
 A route that is slow to build keeps its answer here instead of in a cache of its own. The answer is dropped by
 the kinds of change it names (`CHANGES` in `events/types.py`), and a service hears those kinds from the event
-stream with `follow`, one turn of a pass `passes.every` repeats. When the stream cannot be read, everything kept
-is dropped, and an answer that names an event's kind is not served until the stream is read again, so nothing
-older than the store is shown.
+stream with `follow`, one turn of a pass `passes.every` repeats. An answer with a time limit of its own
+(`seconds`) is served until that limit, whether or not the stream was read: the limit says how old it may be.
+An answer with no limit that names an event's kind is served only while the stream was read in the last
+STALE_SECONDS, so it is never older than the store. The first read of the stream, at start and after it could
+not be read, drops everything kept before it, since a change may have been missed.
 
 Who may see an answer is part of its key (`audience`): an answer kept for an admin is never served to a user,
 and one kept for a user is never served to another. An error is never kept, and a build that raises tells every
-caller that waited for it.
+caller that waited for it. A caller that asks for it (`last_good`) also keeps the last answer built as the last
+good one, which drops and clears leave in place for that many seconds. The error still reaches the caller, which
+may serve the last good answer in its place (`last`) when the failure is outside Muxxy, such as the code host's.
 """
 
 from __future__ import annotations
@@ -35,7 +39,7 @@ T = TypeVar("T")
 KEPT_ANSWERS = 256
 # How often a service reads the stream for the changes that drop what it keeps.
 EVERY_SECONDS = 2.0
-# An answer that names an event's kind is served only while the stream was read this recently.
+# An answer with no time limit that names an event's kind is served only while the stream was read this recently.
 STALE_SECONDS = 30.0
 EVENTS_PER_READ = 500
 # The kinds an event can change. Any other name an answer gives is dropped by its owner alone.
@@ -70,6 +74,8 @@ class Answers:
     def __init__(self, limit: int = KEPT_ANSWERS) -> None:
         self._limit = limit
         self._entries: OrderedDict[tuple, _Entry] = OrderedDict()
+        # The last good answer for each audience and key, with the time it stops standing in for a failed build.
+        self._last: OrderedDict[tuple, tuple[Any, float]] = OrderedDict()
         self._flights: dict[tuple, _Flight] = {}
         self._clears = 0
         self._bumps: dict[str, int] = {}
@@ -77,8 +83,10 @@ class Answers:
         _sets.add(self)
 
     def _fresh(self, entry: _Entry) -> bool:
-        if entry.expires is not None and time.monotonic() >= entry.expires:
-            return False
+        """Whether a kept answer may be served: until its own time limit, or, with none, while no change it names
+        can have been missed."""
+        if entry.expires is not None:
+            return time.monotonic() < entry.expires
         return not (entry.kinds & EVENT_KINDS) or heard_recently()
 
     def _stamp(self, kinds: tuple[str, ...]) -> tuple[int, tuple[int, ...]]:
@@ -100,10 +108,18 @@ class Answers:
         kinds: frozenset[str],
         seconds: float | Callable[[Any], float] | None,
         stamp: tuple[int, tuple[int, ...]],
+        last: tuple,
+        last_good: float | None,
     ) -> None:
-        """Keep a built answer, unless a clear or a drop of one of its kinds came while it was built."""
+        """Keep a built answer, unless a clear or a drop of one of its kinds came while it was built. With
+        `last_good`, it is the last good answer either way: it is newer than the one it replaces."""
         lasts = seconds(value) if callable(seconds) else seconds
         with self._lock:
+            if last_good is not None:
+                self._last[last] = (value, time.monotonic() + last_good)
+                self._last.move_to_end(last)
+                while len(self._last) > self._limit:
+                    self._last.popitem(last=False)
             if stamp != self._stamp(tuple(sorted(kinds))):
                 return
             self._entries[key] = _Entry(value, kinds, None if lasts is None else time.monotonic() + lasts)
@@ -117,11 +133,12 @@ class Answers:
         build: Callable[[], tuple[T, bool]],
         kinds: tuple[str, ...] = (),
         seconds: float | Callable[[T], float] | None = None,
+        last_good: float | None = None,
     ) -> T:
         """The answer kept for this key and audience, or the one `build` makes. `build` gives the answer and
         whether it may be kept. Callers who ask while it builds wait for it: it is built once. `kinds` are the
-        kinds of change that drop it, and `seconds` how long it stands at most. A build that raises keeps
-        nothing."""
+        kinds of change that drop it, and `seconds` how long it stands at most. `last_good` keeps a kept answer
+        as the last good one for that many seconds (`last`). A build that raises keeps nothing."""
         full = (who, *key)
         with self._lock:
             entry = self._look(full)
@@ -140,7 +157,7 @@ class Answers:
         try:
             value, keep = build()
             if keep:
-                self._put(full, value, frozenset(kinds), seconds, stamp)
+                self._put(full, value, frozenset(kinds), seconds, stamp, (who, *key), last_good)
             flight.value = value
             return value
         except BaseException as err:
@@ -158,11 +175,15 @@ class Answers:
         build: Callable[[], Awaitable[tuple[T, bool]]],
         kinds: tuple[str, ...] = (),
         seconds: float | Callable[[T], float] | None = None,
+        last_good: float | None = None,
+        renew: bool = False,
     ) -> T:
-        """`answer` for a build that awaits. Callers share one build, as `answer`'s do."""
+        """`answer` for a build that awaits. Callers share one build, as `answer`'s do. `renew` builds it again
+        though an answer is kept, as a pass that reads ahead of the pages does; a build that raises, or that says
+        not to keep its answer, leaves the kept one."""
         full = ("async", who, *key)
         with self._lock:
-            entry = self._look(full)
+            entry = None if renew else self._look(full)
             if entry is not None:
                 return entry.value
             flight = self._flights.get(full)
@@ -180,7 +201,7 @@ class Answers:
         try:
             value, keep = await build()
             if keep:
-                self._put(full, value, frozenset(kinds), seconds, stamp)
+                self._put(full, value, frozenset(kinds), seconds, stamp, (who, *key), last_good)
             return value
         except BaseException as err:
             error = err
@@ -202,10 +223,30 @@ class Answers:
                 del self._entries[key]
 
     def clear(self) -> None:
-        """Drop every answer, and any being built."""
+        """Drop every answer, and any being built. The last good answers stay (`last`)."""
         with self._lock:
             self._clears += 1
             self._entries.clear()
+
+    def last(self, key: tuple, who: str) -> Any | None:
+        """The last good answer built for this key and audience, kept by `last_good`: what a caller serves in
+        place of a build that failed. None when there is none, or it is older than `last_good` allowed."""
+        full = (who, *key)
+        with self._lock:
+            found = self._last.get(full)
+            if found is None:
+                return None
+            if time.monotonic() >= found[1]:
+                del self._last[full]
+                return None
+            self._last.move_to_end(full)
+            return found[0]
+
+    def forget(self) -> None:
+        """Drop every answer, and the last good ones too."""
+        with self._lock:
+            self._last.clear()
+        self.clear()
 
 
 _sets: weakref.WeakSet[Answers] = weakref.WeakSet()
@@ -228,17 +269,19 @@ def drop(*kinds: str) -> None:
 
 
 def forget_everything() -> None:
-    """Drop everything every set holds."""
+    """Drop every answer every set holds. The last good answers stay: they stand in only for a failed build."""
     for answers in list(_sets):
         answers.clear()
 
 
 def reset() -> None:
-    """Forget where the stream was read to, and drop everything. For a test, which starts from nothing."""
+    """Forget where the stream was read to, and drop everything, the last good answers too. For a test, which
+    starts from nothing."""
     global _position, _heard, _failing
     with _state_lock:
         _position, _heard, _failing = None, None, False
-    forget_everything()
+    for answers in list(_sets):
+        answers.forget()
 
 
 def _kinds_of(types: list[str]) -> set[str]:
@@ -270,13 +313,13 @@ def _follow(events: Any) -> None:
 
 async def follow(events: Any) -> None:
     """One turn of the pass that hears the kinds of change from the event stream. When the stream cannot be read,
-    everything kept is dropped and the next turn starts again from the newest event."""
+    an answer with no time limit that names an event's kind is not served (`_fresh`), a timed one stands until
+    its limit, and the next turn starts again from the newest event, which drops everything kept before it."""
     global _position, _heard, _failing
     try:
         await asyncio.to_thread(_follow, events)
     except Exception as err:  # noqa: BLE001 - a stream that cannot be read must not leave older answers served
         _position, _heard = None, None
-        forget_everything()
         if not _failing:
             log.warning(
                 "could not read the event stream for what changed, so kept answers are built again: %s: %s",

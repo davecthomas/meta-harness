@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import db, kept, migrations, passes
+from meta_harness.events.types import CHANGES
 from meta_harness.planner import label_watch
 from meta_harness.planner import service as planner_service
 from meta_harness.planner import tracker as tracker_module
@@ -54,6 +55,8 @@ class Events:
             position = len(self.stored) + 1
             event = {"position": position, "event_type": event_type, "payload": payload or {}, **fields}
             self.stored[event_id] = event
+            # What the planner's pass that follows the stream does once it reads the event (kept.follow).
+            kept.drop(*CHANGES.get(event_type, ()))
         return event_id
 
     def read(self, from_position=0, limit=500, before_position=None, **filters):
@@ -1854,6 +1857,57 @@ def test_a_tasks_checks_are_listed_with_how_they_stand_and_how_long_they_usually
 
     monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(down))
     assert api.get("/v1/pulls/t-pr/checks", headers=OPERATOR).status_code == 502
+
+
+def test_the_default_branchs_checks_stand_while_the_stream_is_unread_and_a_failed_read_serves_the_last_good_one(
+    api, parts, monkeypatch
+):
+    """Each task page read GitHub again while the planner had not read the event stream, and a blip at the code
+    host emptied the usual check times on every page that asked."""
+    from meta_harness import code_hosts
+    from meta_harness.code_hosts import CodeHostError, PullRequest
+
+    _, _, tasks = parts
+    tasks.tasks["t-pr"] = {
+        "id": "t-pr",
+        "status": "running",
+        "pr_url": "https://github.com/o/r/pull/7",
+        "goal_id": None,
+    }
+    head = {"down": False}
+    asked = []
+
+    def check(name, status, conclusion=None, seconds=None):
+        return {"name": name, "status": status, "conclusion": conclusion, "seconds": seconds, "url": ""}
+
+    async def read_pull_request(repo, number):
+        return PullRequest(repo=repo, number=number, url="", state="open", head_sha="abc", merge_sha="")
+
+    async def check_details(repo, ref):
+        asked.append(ref)
+        if ref != "HEAD":
+            return [check("tests", "in_progress")]
+        if head["down"]:
+            raise CodeHostError("GitHub did not answer")
+        return [check("tests", "completed", "success", 100)]
+
+    async def head_commit(repo):
+        return {"sha": "8eab9b4", "title": "a change"}
+
+    # The planner's pass that follows the event stream last read it 31 seconds ago.
+    monkeypatch.setattr(kept, "_heard", time.monotonic() - 31)
+    monkeypatch.setattr(code_hosts.GitHub, "read_pull_request", staticmethod(read_pull_request))
+    monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(check_details))
+    monkeypatch.setattr(code_hosts.GitHub, "head_commit", staticmethod(head_commit))
+
+    def usual() -> int | None:
+        return api.get("/v1/pulls/t-pr/checks", headers=OPERATOR).json()["checks"][0]["usual_seconds"]
+
+    assert usual() == 100
+    assert usual() == 100 and asked.count("HEAD") == 1, "the read stands for its own time limit"
+    kept.drop("repo")  # what an event that changes a repo's checks does
+    head["down"] = True
+    assert usual() == 100 and asked.count("HEAD") == 2, "the last good read stands in for the failed one"
 
 
 def test_a_check_that_fails_on_the_base_too_is_served_apart_from_the_changes_own(api, parts, monkeypatch):
