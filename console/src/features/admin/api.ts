@@ -379,7 +379,8 @@ export const adminApi = {
     send<PublicPage>(`/v1/admin/pages/${name}`, { method: "PUT", body: JSON.stringify({ body }) }, { changes: [{ kinds: ["config"] }], shows: shows(adminApi.publicPages(), withPage) }),
   resetPublicPage: (name: string) =>
     send<PublicPage>(`/v1/admin/pages/${name}`, { method: "DELETE" }, { changes: [{ kinds: ["config"] }], shows: shows(adminApi.publicPages(), withPage) }),
-  health: () => read<HealthList>("/v1/sysadmin/health", { on: ["health"] }),
+  // The page says how issues are filed and why System health is off, which a save of its settings changes.
+  health: () => read<HealthList>("/v1/sysadmin/health", { on: ["health", "config"] }),
   // Which of the week's defects these lines for a high defect would make high, saving nothing.
   healthPreview: (lines: { per_day: number; spread: number; hours: number }) =>
     read<{ high: { signature: string; service: string; says: string; high_now: boolean }[]; defects: number; earlier?: number }>(

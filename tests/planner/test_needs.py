@@ -10,7 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from meta_harness.planner import actions
+from meta_harness.events.types import CHANGES
+from meta_harness.planner import actions, needs
 from meta_harness.supervisor.goals import goal_standing
 
 pytestmark = pytest.mark.console_source
@@ -212,3 +213,162 @@ def test_every_place_that_says_what_needs_the_operator_reads_the_one_list():
         and re.search(r"owner\s*[!=]==\s*\"outside\"|standing\??\.outside\b|\brepo\??\.held_by\b", p.read_text())
     ]
     assert askers == ["components/Outside.tsx"], f"only heldBy reads what an outside system holds: {askers}"
+
+
+# Each thing the list is built from (needs.gather_both, actions.for_goal, actions.for_health), and the events that
+# record a change to it. Every open tab once read the list every 30 seconds, since nobody had checked this.
+INPUTS = {
+    "a goal's status, plan approval, autonomy, budget and repos": (
+        "goal_created",
+        "goal_changed",
+        "goal_met",
+        "goal_budget_reached",
+        "plan_approved",
+    ),
+    "a goal's title, which each of its needs names": ("goal_titled",),
+    "whose GitHub connection a goal acts as, which decides a missing permission's need": ("goal_acts_as_changed",),
+    "whether a goal watches, which decides Stop watching beside a raise": ("goal_watch_set",),
+    "a goal's issues": (
+        "issue_added",
+        "issue_closed",
+        "issue_dropped",
+        "issue_joined",
+        "issue_not_ready",
+        "issue_refused",
+        "issue_released",
+        "issue_set_aside",
+        "issue_sized",
+        "issue_split",
+        "issue_split_undone",
+        "issue_statuses_chosen",
+    ),
+    "a goal's plan, its review and the planner's fix": (
+        "plan_saved",
+        "plan_updated",
+        "plan_requested",
+        "plan_review_started",
+        "plan_review_finished",
+        "plan_findings_settled",
+        "plan_fix_accepted",
+        "plan_fix_dismissed",
+        "plan_fixes_assessed",
+        "plan_gap_dismissed",
+        "plan_approval_started",
+        "plan_approval_stopped",
+    ),
+    "a task's status, standing and holds": (
+        "task_status_changed",
+        "task_standing",
+        "task_held",
+        "task_retried",
+        "task_restarted",
+        "task_recovered",
+        "task_driven",
+        "budget_hold",
+        "budget_decision",
+        "review_hold",
+        "review_proceeded",
+        "remedy_applied",
+        "run_service_lost",
+        "workflow_change_held",
+        "workflow_change_approved",
+        "operator_review_claimed",
+        "operator_review_released",
+        "operator_review_submitted",
+        "pull_request_merged",
+    ),
+    "a task's short name, which its need names": ("task_names_written",),
+    "a failing base a goal's operator is asked about": ("base_fix_started", "needs_changed"),
+    "the person's GitHub connection, model keys and settings": (
+        "github_connected",
+        "github_disconnected",
+        "user_key_set",
+        "user_key_removed",
+        "user_settings_changed",
+    ),
+    "which outside systems are down, which holds work apart as waiting": ("outside_observed",),
+    "the settings each service fell back from": ("settings_checked",),
+    "System health's problems, and what informs a sysadmin": (
+        "service_problem",
+        "health_problem_changed",
+        "health_issue_filed",
+        "health_goal_started",
+    ),
+    "System health's settings and the task policy's slots and budget": ("config_changed",),
+    # The watch tells these (needs.watch).
+    "a goal that stood still long enough to be stuck, a split Muxxy promised that is late": ("needs_changed",),
+}
+
+
+def _needs_read_kinds() -> set[str]:
+    """The kinds of change the console's one read of the list is `on`."""
+    source = (ROOT / "console" / "src" / "features" / "overview" / "needsYou.ts").read_text()
+    [described] = re.findall(r'read<NeedsServed>\(\s*"/v1/needs",\s*(\{[^}]*\})', source)
+    assert "every" not in described, "the list is read again when a change is told, never on a pace"
+    [kinds] = re.findall(r"on:\s*\[([^\]]*)\]", described)
+    return set(re.findall(r'"(\w+)"', kinds))
+
+
+def test_a_change_to_each_input_of_the_list_records_an_event_the_consoles_read_is_on():
+    kinds = _needs_read_kinds()
+    assert kinds == {"needs", "config"}
+    for what, types in INPUTS.items():
+        for name in types:
+            assert name in CHANGES, f"{what}: no event type is named {name}"
+            assert set(CHANGES[name]) & kinds, f"{what}: {name} changes {CHANGES[name]}, which the list is not on"
+
+
+def test_system_healths_needs_are_kept_until_a_health_or_a_configuration_change():
+    """A save of System health's settings, or of the task policy, records config_changed alone."""
+    assert set(needs.HEALTH_KINDS) == {"health", "config"}
+    assert CHANGES["config_changed"] == ("config",)
+    assert "health" in CHANGES["settings_checked"], "the planner's report when the tracker turns System health off"
+
+
+def test_the_planner_watches_the_list_and_the_outside_systems():
+    service = (ROOT / "src" / "meta_harness" / "planner" / "service.py").read_text()
+    assert 'passes.every("needs watch", needs.WATCH_SECONDS' in service
+    assert 'passes.every("outside watch", outside.WATCH_SECONDS, outside.watch)' in service
+    assert needs.CHANGED == "needs_changed" and CHANGES[needs.CHANGED] == ("needs",)
+
+
+class _Events:
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, dict, dict | None]] = []
+
+    def emit(self, event_type: str, payload: dict | None = None, **fields: object) -> str:
+        self.sent.append((event_type, dict(payload or {}), fields.get("tags")))  # type: ignore[arg-type]
+        return "e"
+
+
+def test_the_watch_tells_each_goal_whose_needs_changed_and_nothing_else(monkeypatch):
+    """A goal is stuck once it has stood still for a while, which no event says: only a read of the list found it,
+    and every open tab read the list every 30 seconds."""
+    served: dict[str, tuple[list[dict], list[dict]]] = {"now": ([], [])}
+    health: dict[str, list[dict]] = {"now": []}
+    monkeypatch.setattr(needs, "gather_both", lambda tasks, events: served["now"])
+    monkeypatch.setattr(needs, "health_part", lambda: health["now"])
+    needs.forget_watch()
+    events = _Events()
+    try:
+        assert needs.watch(None, events) == [] and events.sent == [], "the first reading is where it starts"
+
+        stuck = {"key": "stuck_goal:g-1", "action": actions.STUCK, "goal_id": "g-1", "what": "This goal is stuck."}
+        served["now"] = ([stuck], [])
+        assert needs.watch(None, events) == ["g-1"]
+        assert events.sent == [("needs_changed", {"goal_id": "g-1"}, {"goal_id": "g-1"})], "it reaches the owner"
+        events.sent.clear()
+        assert needs.watch(None, events) == [] and events.sent == [], "nothing changed, so nothing is told"
+
+        # The deployment's own needs name no goal, so the event that tells them names none: it reaches a sysadmin.
+        health["now"] = [{"key": "check_health:health:x", "action": "check_health", "goal_id": ""}]
+        held = {"key": "waiting:t-2", "action": "open_task", "goal_id": "g-2", "held_by": "github_actions"}
+        served["now"] = ([stuck], [held])
+        assert needs.watch(None, events) == ["", "g-2"]
+        assert events.sent == [("needs_changed", {}, None), ("needs_changed", {"goal_id": "g-2"}, {"goal_id": "g-2"})]
+        events.sent.clear()
+
+        served["now"] = ([], [held])
+        assert needs.watch(None, events) == ["g-1"], "a need that leaves is told too"
+    finally:
+        needs.forget_watch()

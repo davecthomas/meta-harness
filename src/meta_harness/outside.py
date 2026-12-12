@@ -26,6 +26,13 @@ A service that calls `install` shares what it observes as `outside_observed` eve
 planner and the scheduler agree, and the time a system recovered outlives a restart. Anything unknown or
 unreadable reads as up: nothing waits on a guess.
 
+Every page reads which systems are down from the planner, and hears of a change from the stream of changes. So
+the planner's `watch` pass reads them on a pace, which records each change GitHub's status page makes, and
+tells each change of its own reading with an `outside_observed` event of the source READING. Some changes have
+no event of their own: a system that reads as up because nothing tried it for a whole window, a give-up the
+share interval kept back, or another service's event that reached a page before the planner read it. A READING
+event observes nothing, so `fold` passes over it.
+
 Some systems are Muxxy's own (`ours`): Temporal, the database, the event service. A person is told to sit
 tight about them just the same, and the sysadmin's Health page still lists the problem as a defect
 (planner/actions.py, waits_out).
@@ -52,6 +59,10 @@ log = logging.getLogger("meta_harness.outside")
 EVENT = "outside_observed"
 STATUS_PAGE = "status_page"
 OBSERVED = "observed"
+# The source of an event that tells every page the planner's reading changed (`watch`). It observes nothing.
+READING = "reading"
+# How often the planner's watch reads which systems are down.
+WATCH_SECONDS = 30.0
 # How many give-ups within the window, with no success since, put an observed system down, and the window.
 # Read at startup: a bad value falls back to the default and says so (fallback.py).
 GIVE_UPS = fallback.count("MH_OUTSIDE_GIVE_UPS", 3)
@@ -441,7 +452,7 @@ def fold(seen: list[Seen], now: float, give_ups: int | None = None, window: floa
     recovered: dict[str, float] = {}
     known: set[str] = set()
     for item in sorted({(s.id or f"{s.system}:{s.at}:{s.ok}"): s for s in seen}.values(), key=lambda s: s.at):
-        if item.system not in BY_ID:
+        if item.system not in BY_ID or item.source == READING:
             continue
         if item.ok:
             if item.system in since:
@@ -490,6 +501,8 @@ _emit: Callable[..., Any] | None = None
 _read_events: Callable[..., dict[str, Any]] | None = None
 _remote: tuple[float, list[Seen]] | None = None
 _page_down: set[str] = set()
+# The systems down at the watch's last reading; None before its first.
+_watched: frozenset[str] | None = None
 
 
 def install(emit: Callable[..., Any], read: Callable[..., dict[str, Any]] | None = None) -> None:
@@ -501,13 +514,13 @@ def install(emit: Callable[..., Any], read: Callable[..., dict[str, Any]] | None
 
 def forget() -> None:
     """Drop everything observed and installed: a test starts from every system up."""
-    global _emit, _read_events, _remote
+    global _emit, _read_events, _remote, _watched
     with _lock:
         _local.clear()
         _suspect.clear()
         _shared_at.clear()
         _page_down.clear()
-    _emit = _read_events = _remote = None
+    _emit = _read_events = _remote = _watched = None
 
 
 def gave_up(system: "str | System | None", why: str = "", source: str = OBSERVED) -> None:
@@ -663,6 +676,41 @@ async def health(now: float | None = None) -> Health:
 async def down() -> list[Down]:
     """The systems that are down now, longest first: each with since when and how that is known."""
     return (await health()).down()
+
+
+async def watch(now: float | None = None) -> Health:
+    """One turn of the planner's watch (`passes.every`): which systems are down now. Reading them records each
+    change GitHub's status page makes. Each system that is down now and was not at the last reading, or the other
+    way round, is told with a READING event, so every page hears of each outage's start and end and none reads
+    them on a pace of its own."""
+    global _watched
+    found = await health(now)
+    now = frozenset(state.system for state in found.values() if state.down and state.system in BY_ID)
+    with _lock:
+        before, _watched = _watched or frozenset(), now
+    for system in sorted(now ^ before):
+        _tell(found.of(system))
+    return found
+
+
+def _tell(state: State) -> None:
+    """Tells every page that the planner's reading of a system changed. Never raises."""
+    if _emit is None:
+        return
+    if state.down:
+        why = "it reads as down"
+    elif state.unsettled:
+        why = "nothing tried it for a whole window, so it reads as up until one piece of work tries it"
+    else:
+        why = "it reads as up"
+    try:
+        _emit(
+            EVENT,
+            {"system": state.system, "ok": not state.down, "source": READING, "why": why, "id": uuid.uuid4().hex},
+            actor="outside",
+        )
+    except Exception as err:  # noqa: BLE001 - a page reads it at the next change; the work goes on
+        log.debug("could not tell the pages that %s changed: %s", state.system, err)
 
 
 def health_now() -> Health:

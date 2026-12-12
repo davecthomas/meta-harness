@@ -395,9 +395,6 @@ export interface KillSwitch {
 // The calls every feature shares; each feature's own calls are in features/<feature>/api.ts.
 // A system outside Muxxy that is down now, from GET /v1/outside. says: one plain sentence on what that means
 // here. held: how many tasks and checks wait for it.
-// How often the outside systems are read again.
-export const OUTSIDE_POLL_MS = 30_000;
-
 export interface OutsideSystem {
   id: string;
   name: string;
@@ -472,11 +469,12 @@ export const api = {
     ),
   killSwitch: () =>
     read<KillSwitch>("/v1/kill-switch", { on: ["config"], every: { ms: 15_000, why: "it counts the tasks still running, which no event of the switch says" } }),
-  // The outside systems that are down now; an empty list when all is well.
+  // The outside systems that are down now; an empty list when all is well. The planner tells each outage's start
+  // and end as an event (outside.py watch), so no pace is needed.
   outside: () =>
     read<OutsideSystem[]>(
       "/v1/outside",
-      { on: ["outside"], every: { ms: OUTSIDE_POLL_MS, why: "as before changes were told by kind: whether every outage's start and end sends an event is not yet checked" } },
+      { on: ["outside"] },
       (found: Outside) => (Array.isArray(found?.down) ? found.down.filter((d) => typeof d?.id === "string") : []),
     ),
   // Each answers the switch as it now stands, which every page shows at once.

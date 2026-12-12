@@ -2193,6 +2193,16 @@
     ],
     "additionalProperties": true
   },
+  "needs_changed v1": {
+    "type": "object",
+    "properties": {
+      "goal_id": {
+        "type": "string"
+      }
+    },
+    "required": [],
+    "additionalProperties": true
+  },
   "next_steps_written v1": {
     "type": "object",
     "properties": {

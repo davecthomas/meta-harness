@@ -632,6 +632,10 @@ REGISTRY: list[EventType] = [
             ["system", "ok", "source"],
         ),
     ),
+    # The planner's needs watch read a change to what needs the operator that no other event told: a goal's
+    # needs, or with no goal the deployment's own (planner/needs.py watch). It carries nothing else: a page reads
+    # the list again.
+    EventType("needs_changed", 1, _object({"goal_id": {"type": "string"}}, [])),
     # A service's startup: the settings with a safe default that were set badly, so it runs on the default
     # (fallback.py). The newest for a service is what needs the operator; an empty list clears it.
     EventType(
@@ -1814,7 +1818,8 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "follow_ups_filed": (),
     "github_connected": ("account", "needs"),
     "github_disconnected": ("account", "needs"),
-    "goal_acts_as_changed": ("goal",),
+    # Whose GitHub connection a goal acts as decides whether it asks for a missing permission (actions.for_scopes).
+    "goal_acts_as_changed": ("goal", "needs"),
     "goal_budget_reached": ("goal", "needs"),
     # A pause or a resume changes what every task and issue of the goal shows (shown.py), not the goal alone.
     "goal_changed": ("goal", "task", "issue", "needs"),
@@ -1822,9 +1827,11 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "goal_drafted": (),
     "goal_met": ("goal", "needs"),
     "goal_similarity_judged": (),
-    "goal_titled": ("goal",),
+    # Each of a goal's needs names it by its title.
+    "goal_titled": ("goal", "needs"),
     "goal_update_written": ("goal",),
-    "goal_watch_set": ("goal",),
+    # A goal that stopped watching is no longer offered Stop watching beside its budget's raise (actions.asks).
+    "goal_watch_set": ("goal", "needs"),
     "guardrail_blocked": (),
     "health_goal_started": ("health", "needs"),
     "health_issue_filed": ("health", "needs"),
@@ -1854,6 +1861,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "model_call": (),
     "model_text": (),
     "narrative_written": ("report",),
+    "needs_changed": ("needs",),
     "next_steps_written": ("goal",),
     "operator_message": ("task",),
     "operator_message_delivered": (),
@@ -1904,7 +1912,9 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "deploy_window": ("health",),
     "machine_size_changed": ("config",),
     "service_problem": ("health", "needs"),
-    "settings_checked": ("needs",),
+    # The planner sends its report again when the tracker's lists turn System health off or on, which the Health
+    # page and System health's needs read (health/settings.py current).
+    "settings_checked": ("needs", "health"),
     "shipped_version": (),
     "split_drafted": ("issue",),
     "task_admitted": (),
@@ -1912,7 +1922,8 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "task_created": ("task", "issue"),
     "task_driven": ("task", "needs"),
     "task_held": ("task", "needs"),
-    "task_names_written": ("task",),
+    # A task's need names it by its short name (actions._title).
+    "task_names_written": ("task", "needs"),
     "task_question_answered": ("task",),
     "task_question_asked": ("task",),
     "task_recovered": ("task", "needs"),

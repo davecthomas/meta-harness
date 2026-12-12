@@ -4,7 +4,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { OutsideSystem } from "../api";
 import { leaks } from "../said";
 import { theme } from "../theme";
-import { forgetOutside, goalBadge, heldBy, heldWords, noticeWords, OUTSIDE_POLL_MS, OutsideNotice, systemName, WaitsOnOutside, waitsWords } from "./Outside";
+import { changed, READ_AGAIN_MS, streamIs } from "../data";
+import { forgetOutside, goalBadge, heldBy, heldWords, noticeWords, OutsideNotice, systemName, WaitsOnOutside, waitsWords } from "./Outside";
 
 // The one notice for an outside system that is down, and the one calm state for what it holds.
 
@@ -60,18 +61,37 @@ test("a read that fails keeps the last reading, and with none yet treats nothing
   await act(async () => vi.advanceTimersByTimeAsync(10));
   expect(screen.queryByTestId("outside-notice")).toBeNull();
 
+  // A read that failed is read again a while later.
   answer = () => respond({ down: [ACTIONS], checked_at: "" });
-  await act(async () => vi.advanceTimersByTimeAsync(OUTSIDE_POLL_MS));
+  await act(async () => vi.advanceTimersByTimeAsync(READ_AGAIN_MS));
   expect(screen.getByTestId("outside-notice")).toBeTruthy();
 
+  // The stream says an outside system changed, and this read fails: the last reading stays.
   answer = () => respond({ detail: "the planner did not answer" }, 404);
-  await act(async () => vi.advanceTimersByTimeAsync(OUTSIDE_POLL_MS));
+  await act(() => changed({ kinds: ["outside"] }));
   expect(screen.getByTestId("outside-notice")).toBeTruthy();
 
-  // It is read again every 30 seconds, and goes when the system is back.
+  // The notice goes when the stream says the system is back.
   answer = () => respond({ down: [], checked_at: "" });
-  await act(async () => vi.advanceTimersByTimeAsync(OUTSIDE_POLL_MS));
+  await act(() => changed({ kinds: ["outside"] }));
   expect(screen.queryByTestId("outside-notice")).toBeNull();
+});
+
+test("with the stream up and nothing changing, the systems are read once in an hour", async () => {
+  // The planner tells each outage's start and end as an event, so no page reads them on a pace.
+  vi.useFakeTimers();
+  let reads = 0;
+  answer = () => {
+    reads += 1;
+    return respond({ down: [ACTIONS], checked_at: "" });
+  };
+  act(() => streamIs(true));
+  show(<OutsideNotice />);
+  await act(async () => vi.advanceTimersByTimeAsync(10));
+  await act(async () => vi.advanceTimersByTimeAsync(60 * 60 * 1000));
+  expect(reads).toBe(1);
+  await act(() => changed({ kinds: ["outside"] }));
+  expect(reads).toBe(2);
 });
 
 test("heldBy reads the served fields: a task's standing, a goal's standing, a repo's health, and an issue's task", () => {
