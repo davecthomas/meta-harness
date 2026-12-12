@@ -184,7 +184,7 @@ function IssueCard(props: {
         ) : props.need ? (
           <Stack gap={4} data-testid="card-need">
             <Text size="xs" c="red" fw={600}>{props.said}</Text>
-            {needButton && <NeedButton need={props.need} planning={false} goalId={props.need.goal_id} label={props.need.label} onDone={props.onNeedDone ?? (() => undefined)} heldShown={heldShown} />}
+            {needButton && <NeedButton need={props.need} planning={false} goalId={props.need.goal_id} label={props.need.label} onDone={props.onNeedDone ?? (() => undefined)} heldShown={heldShown} onIssue />}
           </Stack>
         ) : props.said && /^(Checks failed|Waits on .* needs you)/.test(props.said) ? (
           <Text size="xs" data-testid="card-standing">{props.said}</Text>
@@ -525,7 +525,7 @@ function NeedButtons({ issues, need, onDone }: { issues: IssueProgress[]; need: 
         return (
           <Group key={i.ref} gap="sm" wrap="nowrap">
             <Text size="sm" style={{ flex: 1 }}>{i.title || <IssueLink issueRef={i.ref} />}: {asked.asks || asked.what}</Text>
-            <NeedButton need={asked} planning={false} goalId={asked.goal_id} label={asked.label} onDone={onDone ?? (() => undefined)} />
+            <NeedButton need={asked} planning={false} goalId={asked.goal_id} label={asked.label} onDone={onDone ?? (() => undefined)} onIssue />
           </Group>
         );
       })}

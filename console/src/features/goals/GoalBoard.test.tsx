@@ -320,6 +320,8 @@ test("a GitHub permission need two goals share draws its button on the second go
   renderIn(<GoalBoard issues={[held]} tasks={{}} spend={{}} needs={needsOfGoal(items, "g-2")} />);
   const card = within(screen.getByTestId("column-attention")).getByTestId("card-need");
   expect(within(card).getByRole("button", { name: "Give the permission" })).toBeTruthy();
+  // The card is one of the issues the need holds, so its button lists none of them.
+  expect(within(card).queryByTestId("grant-issues")).toBeNull();
 });
 
 test("a paused goal's board names its Running column Paused", () => {
