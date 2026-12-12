@@ -146,6 +146,22 @@ test("the import offers the registered repos, then the repository's branches and
   expect(read).toEqual([{ url: URL, ref: "v2", path: "skills/tidy-notes" }]);
 });
 
+test("picking a branch or tag keeps the branch list, and reads only the skill directories at it", async () => {
+  const { listed, release } = serve({ held: (path) => path.includes("ref=") });
+  openImport();
+  await commit("Repository", URL);
+  await commit("Branch or tag", "v2");
+
+  // While the directories at v2 are read, the branches and tags are still there: the field still takes a name.
+  expect(screen.getByRole("button", { name: "Edit Branch or tag" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Edit Path to the skill" })).toBeNull();
+  release();
+  await commit("Path to the skill", "skills/plan");
+  // Back to the default branch: its directories were read with the branches, so nothing is read again.
+  await commit("Branch or tag", "");
+  expect(listed).toEqual([`url=${encodeURIComponent(URL)}`, `url=${encodeURIComponent(URL)}&ref=v2`]);
+});
+
 test("reading a skill shows busy in the same frame as the press", async () => {
   const service = serve({ held: (path) => path === "/v1/config/skills/read" });
   openImport();

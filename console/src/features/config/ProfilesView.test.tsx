@@ -23,6 +23,25 @@ afterEach(() => {
 
 const PROGRAMS = { image: "harness-pi:dev", programs: ["cat", "cd", "git", "ls", "python3", "rg"] };
 
+test("a read-only view reads no image's programs, which only an edit picks from", async () => {
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", (url: string) => {
+    asked.push(url);
+    return url === "/v1/config/images" ? respond(IMAGES) : respond({ detail: "not stubbed" }, 404);
+  });
+  const document = { profiles: { "pi-lean": { tools: ["read"], max_turns: 80, max_minutes: 45, image: null, bash_allow: ["git"] } } };
+  render(
+    <MantineProvider theme={theme}>
+      <ProfilesView staging={{ document, original: document, stage: () => undefined, reasons: () => [], readOnly: true }} />
+    </MantineProvider>,
+  );
+
+  expect(await screen.findByText("default (harness-pi:dev)")).toBeTruthy();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(asked.filter((url) => url.startsWith("/v1/config/images/programs"))).toEqual([]);
+  expect(screen.queryByText(/programs of/)).toBeNull();
+});
+
 function show(
   images: () => Promise<Response>,
   profile: Record<string, any> = { tools: ["read"], max_turns: 80, max_minutes: 45, image: null },

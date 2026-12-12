@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { Button, Group, Modal, Text } from "@mantine/core";
+import { Button, getDefaultZIndex, Group, Modal, Text } from "@mantine/core";
 import { IconDeviceFloppy, IconTrash } from "@tabler/icons-react";
 import { UNSAFE_DataRouterContext, useBlocker } from "react-router-dom";
 
@@ -31,8 +31,9 @@ export function anyUnsaved(): boolean {
 export interface UnsavedChanges {
   // The modal and the route guard: render it once in the editor.
   element: ReactNode;
-  // Runs a leave the router doesn't see (closing the editor, a tab inside it), after asking when dirty.
-  confirm: (leave: () => void) => void;
+  // Runs a leave the router doesn't see (closing the editor, a tab inside it), after asking when dirty. `stay`
+  // runs instead when the person keeps editing, so a caller waiting on the answer hears it.
+  confirm: (leave: () => void, stay?: () => void) => void;
   // Lets the editor leave without asking, after its own save: call it before navigating away.
   release: () => void;
 }
@@ -73,8 +74,8 @@ export function useUnsavedChanges(options: UnsavedChangesOptions): UnsavedChange
   const shouldBlock = useCallback(() => latest.current.dirty && !released.current, []);
 
   const confirm = useCallback(
-    (leave: () => void) => {
-      if (shouldBlock()) ask(leave, () => undefined);
+    (leave: () => void, stay: () => void = () => undefined) => {
+      if (shouldBlock()) ask(leave, stay);
       else leave();
     },
     [ask, shouldBlock],
@@ -112,7 +113,8 @@ export function useUnsavedChanges(options: UnsavedChangesOptions): UnsavedChange
   const element = (
     <>
       <RouteGuard shouldBlock={shouldBlock} ask={ask} ownsQuery={!!options.ownsQuery} />
-      <Modal opened={pending !== null && !(saving && options.saveOpensDialog)} onClose={keepEditing} title="Save your changes?" centered>
+      {/* Above any dialog open when it asks, such as the one whose action needs the changes saved first. */}
+      <Modal opened={pending !== null && !(saving && options.saveOpensDialog)} onClose={keepEditing} title="Save your changes?" centered zIndex={getDefaultZIndex("modal") + 1}>
         <Text size="sm" mb="lg">You have unsaved changes to {options.describe}.</Text>
         <Group justify="flex-end" gap="sm">
           <Button variant="default" onClick={keepEditing}>Keep editing</Button>

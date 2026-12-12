@@ -1,9 +1,10 @@
 import { useRef, useState } from "react";
 import { Navigate, useSearchParams } from "react-router-dom";
-import { Alert, Badge, Button, Center, Code, Group, List, Loader, Modal, Paper, Popover, Stack, Table, Tabs, Text } from "@mantine/core";
+import { Alert, Badge, Button, Center, Code, Group, List, Loader, Modal, Paper, Stack, Table, Tabs, Text } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconArrowBackUp, IconCode, IconInfoCircle } from "@tabler/icons-react";
 import { api, ApiError, type ConfigKind, type ConfigSummary, type ConfigVersion } from "../../api";
+import { ConfirmButton } from "../../components/ConfirmButton";
 import { useAdmin } from "../../components/Role";
 import { SideScroll } from "../../components/SideScroll";
 import { useUnsavedChanges } from "../../components/UnsavedChanges";
@@ -21,7 +22,7 @@ import { AiModelsView } from "./AiModelsView";
 import { useClassifierEngines } from "./ClassifierFields";
 import { TrackersView } from "../trackers/TrackersView";
 import { countChanges, reasonTarget, setIn, shapeProblems } from "./staging";
-import { useAction } from "../../action";
+import type { Run } from "../../action";
 import { useData } from "../../data";
 
 const ORIGIN_COLORS: Record<string, string> = { seed: "gray", edit: "indigo", rollback: "orange" };
@@ -80,18 +81,14 @@ export function ConfigPage() {
 export function KindPanel({ summary, maxSandboxes }: { summary: ConfigSummary; maxSandboxes: number | null }) {
   const { data: current, error: currentError } = useData(api.config(summary.kind));
   const { data: versions, error: versionsError } = useData(api.configVersions(summary.kind));
-  const saveAction = useAction();
-  const rollbackAction = useAction();
   // The document with the staged changes, or null while nothing is staged.
   const [staged, setStaged] = useState<Record<string, any> | null>(null);
   const [reasons, setReasons] = useState<string[]>([]);
-  const [rollbackReasons, setRollbackReasons] = useState<string[]>([]);
   const [reviewing, setReviewing] = useState(false);
   // When the review was opened by the unsaved-changes prompt: answers it once the review saves or closes.
   const reviewDone = useRef<((saved: boolean) => void) | null>(null);
   const [editingJson, setEditingJson] = useState(false);
   const [viewing, setViewing] = useState<ConfigVersion | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const profilesData = useData(["ai_models", "profiles", "skills"].includes(summary.kind) ? api.config("profiles") : null).data;
   const skillsData = useData(["ai_models", "profiles", "skills"].includes(summary.kind) ? api.config("skills") : null).data;
   const modelsData = useData(["ai_models", "profiles", "skills"].includes(summary.kind) ? api.configModels() : null).data;
@@ -109,30 +106,27 @@ export function KindPanel({ summary, maxSandboxes }: { summary: ConfigSummary; m
   // Stages a whole document; one that matches the active version leaves nothing staged.
   const replace = (next: Record<string, any>) => setStaged(countChanges(original, next) ? next : null);
 
-  async function changed(saved: ConfigVersion, verb: string) {
+  function changed(saved: ConfigVersion, verb: string) {
     notifications.show({ color: "teal", title: `${summary.title} ${verb}`, message: `Version ${saved.version} is active.` });
-
   }
 
-  // The checked save of every staged change, as one version. A refusal keeps the changes staged and shows
-  // each reason beside the value it is about.
-  async function save(note: string): Promise<boolean> {
-    if (!current || !staged) return false;
+  // The checked save of every staged change, as one version, run by the review's Save button. A refusal with
+  // reasons keeps the changes staged and the review open: the review lists the reasons, and each also shows
+  // beside the value it is about. Any other failure shows beside the button, with what to do next.
+  async function save(run: Run, note: string): Promise<void> {
+    if (!current || !staged) return;
     setReasons([]);
-    setError(null);
-    const ok = await saveAction.act(async (run) => {
-      try {
-        const saved = await run(api.saveConfig(summary.kind, staged, note));
-        unsaved.release();
-        setStaged(null);
-        await changed(saved, "saved");
-      } catch (err) {
-        if (err instanceof ApiError && err.reasons.length) setReasons(err.reasons);
-        throw err;
-      }
-    });
-    if (!ok && saveAction.failed) setError(saveAction.failed.said);
-    return ok;
+    let saved: ConfigVersion;
+    try {
+      saved = await run(api.saveConfig(summary.kind, staged, note));
+    } catch (err) {
+      if (err instanceof ApiError && err.reasons.length) return setReasons(err.reasons);
+      throw err;
+    }
+    unsaved.release();
+    setStaged(null);
+    changed(saved, "saved");
+    closeReview(true);
   }
 
   function discard() {
@@ -167,25 +161,16 @@ export function KindPanel({ summary, maxSandboxes }: { summary: ConfigSummary; m
   });
 
   // Making another version active replaces the one the staged changes are based on, so staged changes are
-  // saved or discarded first, through the same prompt as leaving the page.
-  function rollback(version: number) {
-    unsaved.confirm(() => void makeActive(version));
+  // saved or discarded first, through the same prompt as leaving the page. Keeping them makes nothing active.
+  // Run by the version's Make active dialog, which stays open and busy until this ends.
+  async function makeActive(run: Run, version: number): Promise<void> {
+    const go = await new Promise<boolean>((resolve) => unsaved.confirm(() => resolve(true), () => resolve(false)));
+    if (!go) return;
+    const saved = await run(api.rollbackConfig(summary.kind, version));
+    changed(saved, `rolled back to version ${version}`);
   }
 
-  async function makeActive(version: number) {
-    setRollbackReasons([]);
-    await rollbackAction.act(async (run) => {
-      try {
-        const saved = await run(api.rollbackConfig(summary.kind, version));
-        await changed(saved, `rolled back to version ${version}`);
-      } catch (err) {
-        if (err instanceof ApiError && err.reasons.length) setRollbackReasons(err.reasons);
-        throw err;
-      }
-    });
-  }
-
-  if (!current) return currentError || versionsError || error ? <ErrorAlert error={currentError ?? versionsError ?? error} /> : <Center h={160}><Loader /></Center>;
+  if (!current) return currentError || versionsError ? <ErrorAlert error={currentError ?? versionsError} /> : <Center h={160}><Loader /></Center>;
   const staging: Staging = {
     document,
     original,
@@ -221,12 +206,6 @@ export function KindPanel({ summary, maxSandboxes }: { summary: ConfigSummary; m
       {loose.length > 0 && (
         <Alert color="red" mb="md" title="Not saved. Fix these problems, then save again.">
           <List size="sm" spacing={4}>{loose.map((r) => <List.Item key={r}>{r}</List.Item>)}</List>
-        </Alert>
-      )}
-      <ErrorAlert error={error ?? saveAction.failed?.said ?? rollbackAction.failed?.said ?? null} />
-      {rollbackReasons.length > 0 && (
-        <Alert color="red" mb="md" title="This version was not made active">
-          <List size="sm" spacing={4}>{rollbackReasons.map((reason) => <List.Item key={reason}>{reason}</List.Item>)}</List>
         </Alert>
       )}
 
@@ -269,7 +248,19 @@ export function KindPanel({ summary, maxSandboxes }: { summary: ConfigSummary; m
             <Table.Td>
               <Group gap="xs" justify="flex-end" wrap="nowrap">
                 <Button size="compact-sm" variant="subtle" onClick={() => setViewing(v)}>View</Button>
-                {v.version !== current.version && <RollbackButton version={v.version} onConfirm={() => rollback(v.version)} busy={rollbackAction.busy} failure={rollbackAction.failed?.said ?? null} />}
+                {v.version !== current.version && (
+                  <ConfirmButton
+                    label="Make active"
+                    title={`Make version ${v.version} active again?`}
+                    says="Muxxy saves it as a new version, and the next task uses it."
+                    cancel="Keep current"
+                    size="compact-sm"
+                    variant="light"
+                    color="orange"
+                    leftSection={<IconArrowBackUp size={14} />}
+                    onConfirm={(run) => makeActive(run, v.version)}
+                  />
+                )}
               </Group>
             </Table.Td>
           </Table.Tr>
@@ -286,40 +277,13 @@ export function KindPanel({ summary, maxSandboxes }: { summary: ConfigSummary; m
           after={document}
           onClose={() => closeReview(false)}
           reasons={reasons}
-          busy={saveAction.busy}
-          onSave={async (note) => {
-            const ok = await save(note);
-            // A refused save keeps the review open, with why: the reasons are also beside their values behind it.
-            if (ok) closeReview(true);
-            return ok;
-          }}
+          onSave={save}
         />
       )}
       {editingJson && (
         <JsonDialog title={`${summary.title}: version ${current.version}${count ? ` with ${count} unsaved ${count === 1 ? "change" : "changes"}` : ""}`} document={document} check={(d) => shapeProblems(summary.kind, d)} onClose={() => setEditingJson(false)} onApply={replace} />
       )}
     </>
-  );
-}
-
-function RollbackButton({ version, onConfirm, busy, failure }: { version: number; onConfirm: () => void; busy: boolean; failure: string | null }) {
-  const [opened, setOpened] = useState(false);
-  return (
-    <Popover opened={opened} onChange={setOpened} position="bottom-end" withArrow shadow="md">
-      <Popover.Target>
-        <Button loading={busy} size="compact-sm" variant="light" color="orange" leftSection={<IconArrowBackUp size={14} />} onClick={() => setOpened((o) => !o)}>
-          Make active
-        </Button>
-      </Popover.Target>
-      <Popover.Dropdown maw={300}>
-        <Text size="sm" mb="sm">Make version {version} active again? Muxxy saves it as a new version, and the next task uses it.</Text>
-        <Group justify="flex-end" gap="xs">
-          <Button size="xs" variant="default" onClick={() => setOpened(false)}>Keep current</Button>
-          <Button size="xs" color="orange" loading={busy} onClick={() => { setOpened(false); onConfirm(); }}>Make active</Button>
-          {failure && <Text size="xs" c="red">{failure}</Text>}
-        </Group>
-      </Popover.Dropdown>
-    </Popover>
   );
 }
 

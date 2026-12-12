@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { Alert, Button, Code, Group, JsonInput, List, Modal, Paper, ScrollArea, Stack, Text, TextInput } from "@mantine/core";
 import { IconDeviceFloppy, IconTrash } from "@tabler/icons-react";
+import { useAction, type Run } from "../../action";
+import { ActionButton } from "../../components/ActionButton";
 import { describeChanges, lineDiff } from "./staging";
 
 // The bar above a kind's view while changes are staged: how many, against which version, and the way to
@@ -26,23 +28,24 @@ export function StagedBar(props: { count: number; version: number; onDiscard: ()
 }
 
 // The review before a save: the staged changes as a diff against the active version, and the note the
-// version history shows.
+// version history shows. While the save runs, the review stays open and its Save button shows it.
 export function ReviewDialog(props: {
   version: number;
   before: Record<string, any>;
   after: Record<string, any>;
   onClose: () => void;
-  onSave: (note: string) => Promise<boolean>;
-  busy?: boolean;
+  // Saves the changes with the note, its send through `run`. The page closes the review once it is saved.
+  onSave: (run: Run, note: string) => Promise<unknown>;
   // Why the service refused the save, when it did: shown here, with the dialog still open on the changes.
   reasons?: string[];
 }) {
   const [note, setNote] = useState("");
   const [json, setJson] = useState(false);
+  const saving = useAction();
   const changes = describeChanges(props.before, props.after);
   const lines = lineDiff(JSON.stringify(props.before, null, 2), JSON.stringify(props.after, null, 2));
   return (
-    <Modal opened onClose={props.onClose} title={`Save version ${props.version + 1}`} size="xl">
+    <Modal opened onClose={() => !saving.busy && props.onClose()} title={`Save version ${props.version + 1}`} size="xl">
       <Stack gap="md">
         {(props.reasons ?? []).length > 0 && (
           <Alert color="red" title="Not saved: Muxxy refused this version" data-testid="review-refused">
@@ -70,15 +73,11 @@ export function ReviewDialog(props: {
           </ScrollArea.Autosize>
         )}
         <TextInput label="Note" description="Shown in the version history." value={note} onChange={(e) => setNote(e.currentTarget.value)} />
-        <Group justify="flex-end">
-          <Button variant="default" onClick={props.onClose}>Back to editing</Button>
-          <Button
-            leftSection={<IconDeviceFloppy size={16} />}
-            loading={props.busy}
-            onClick={() => void props.onSave(note)}
-          >
+        <Group justify="flex-end" align="flex-start">
+          <Button variant="default" disabled={saving.busy} onClick={props.onClose}>Back to editing</Button>
+          <ActionButton action={saving} leftSection={<IconDeviceFloppy size={16} />} doing="Saving…" run={(run) => props.onSave(run, note)}>
             Save as version {props.version + 1}
-          </Button>
+          </ActionButton>
         </Group>
       </Stack>
     </Modal>
