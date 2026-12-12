@@ -298,17 +298,26 @@ async def refresh_states(goal: dict, tracker: Tracker, events: Events, result: S
             continue
         if issue.state != "closed":
             continue
-        await asyncio.to_thread(_set_state, link["ref"], "closed")
-        events.emit(
-            "issue_closed",
-            {"ref": link["ref"]},
-            task_id=link["task_id"],
-            actor="planner",
-            event_id=stable_event_id("issue_closed", link["ref"]),
-        )
-        if result is not None:
+        if await _closed(link, events) and result is not None:
             result.closed.append(link["ref"])
     return errors
+
+
+async def _closed(link: dict, events: Events) -> bool:
+    """Records that an issue the goal held as open has closed: its link's state, and an `issue_closed` event.
+    Returns False, recording nothing, when another pass recorded the close first. The event's id holds when
+    the link closed, so a close after the issue was opened again is a new event and not a copy of the first."""
+    closed_at = await asyncio.to_thread(_close_link, link["ref"])
+    if not closed_at:
+        return False
+    events.emit(
+        "issue_closed",
+        {"ref": link["ref"]},
+        task_id=link["task_id"],
+        actor="planner",
+        event_id=stable_event_id("issue_closed", link["ref"], since=closed_at),
+    )
+    return True
 
 
 # Why a task ended when a person closed its pull request: a task with this reason is not taken up again. One
@@ -959,10 +968,10 @@ async def _size(
         "updated_at": issue.updated_at,
         "text_hash": copies.text_hash(issue.title, issue.body),
     }
-    saved = await asyncio.to_thread(
+    taken_in = await asyncio.to_thread(
         _save_sizing, issue.ref, goal["id"], issue.repo, issue.depends_on, sized.size, record, title, labels
     )
-    if not saved:
+    if taken_in is None:
         # Another goal holds the issue now, or an operator removed it or its repo: this goal neither holds nor
         # runs it.
         return None
@@ -980,7 +989,8 @@ async def _size(
         },
         actor="planner",
         tags={"goal_id": goal["id"]},
-        event_id=stable_event_id("issue_sized", issue.ref, goal["id"], issue.updated_at),
+        # When the goal took the issue in: one removed with its repo and taken in again is sized, and paid for, again.
+        event_id=stable_event_id("issue_sized", issue.ref, goal["id"], issue.updated_at, since=taken_in),
     )
     return sized.size, record
 
@@ -1038,15 +1048,7 @@ async def _record_closed(
                 result.errors.append(f"{link['ref']}: {err}")
             continue
         await _refresh(link, issue)
-        if link["state"] == "open" and issue.state == "closed":
-            await asyncio.to_thread(_set_state, link["ref"], "closed")
-            events.emit(
-                "issue_closed",
-                {"ref": link["ref"]},
-                task_id=link["task_id"],
-                actor="planner",
-                event_id=stable_event_id("issue_closed", link["ref"]),
-            )
+        if link["state"] == "open" and issue.state == "closed" and await _closed(link, events):
             result.closed.append(link["ref"])
 
 
@@ -1117,7 +1119,8 @@ async def _release_unblocked(goal: dict, tracker: Tracker, tasks: TaskClient, ev
             {"ref": link["ref"]},
             task_id=link["task_id"],
             actor="planner",
-            event_id=stable_event_id("task_unblocked", link["task_id"]),
+            # When its wait began: a task a person retried waits again, and its next release is a new event.
+            event_id=stable_event_id("task_unblocked", link["task_id"], since=task.get("status_changed_at")),
         )
         result.unblocked.append(link["ref"])
 
@@ -1346,9 +1349,22 @@ def _save(ref, goal_id, repo, state, depends_on, task_id, refused_reason, title=
         store.save_link(conn, ref, goal_id, repo, state, depends_on, task_id, refused_reason, title, labels)
 
 
-def _save_sizing(ref, goal_id, repo, depends_on, size, record, title, labels) -> bool:
+def _save_sizing(
+    ref: str,
+    goal_id: str,
+    repo: str,
+    depends_on: list[str],
+    size: str,
+    record: dict[str, Any],
+    title: str | None,
+    labels: list[str] | None,
+) -> str | None:
+    """Saves the issue's sizing on the goal's link. Returns when the goal took the issue in ("" when its link is
+    gone since), or None when nothing was saved: another goal holds the issue, or an operator removed it."""
     with db.session(autocommit=True) as conn:
-        return store.save_sizing(conn, ref, goal_id, repo, depends_on, size, record, title, labels)
+        if not store.save_sizing(conn, ref, goal_id, repo, depends_on, size, record, title, labels):
+            return None
+        return str((store.link(conn, ref) or {}).get("first_seen_at") or "")
 
 
 def _set_content(ref: str, goal_id: str, content: str) -> None:
@@ -1439,9 +1455,9 @@ def _complete(goal_id: str) -> tuple[dict, dict]:
         return store.update(conn, goal_id, only_if="active", status="met")
 
 
-def _set_state(ref: str, state: str) -> None:
+def _close_link(ref: str) -> str:
     with db.session(autocommit=True) as conn:
-        store.set_link_state(conn, ref, state)
+        return store.close_link(conn, ref)
 
 
 def active_goals() -> list[dict]:

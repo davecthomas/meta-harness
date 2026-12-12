@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from meta_harness import db, prompts
 from meta_harness.planner import next_steps, planning
 
+from .test_narratives import counted, set_status
 from .test_planner import OPERATOR, Events, FakeTasks, _no_title, migrated, registry  # noqa: F401
 from .test_planning import WritingTracker, _feature
 from meta_harness import spend, work
@@ -317,3 +318,20 @@ def test_a_read_that_looked_at_storage_while_steps_were_written_starts_no_second
 
     assert (first.json()["writing"], during.status_code) == (True, 200)
     assert len(_read(client, goal["id"]).json()["steps"]) == 2 and len(writer.calls) == 1, "written once"
+
+
+def test_next_steps_written_again_for_facts_they_had_before_record_their_event_and_their_cost(world):
+    """Only a goal's latest next steps are kept, so facts that go A, then B, then back to A are written three
+    times, and each model call is paid for. The third write's event had the first one's id, so the event service
+    dropped it, and its cost was never counted."""
+    client, events, _, writer = world
+    goal = _feature(client)
+
+    for status in ("met", "canceled", "met"):
+        set_status(goal["id"], status)
+        assert _read(client, goal["id"]).json()["steps"]
+
+    written = [e["payload"] for e in events.stored.values() if e["event_type"] == "next_steps_written"]
+    assert len(writer.calls) == 3 and len(written) == 3, "each write is recorded"
+    assert written[0]["digest"] == written[2]["digest"] != written[1]["digest"]
+    assert counted(events, goal["id"]) == Decimal("0.009"), "the goal's cost counts all three"
