@@ -97,7 +97,7 @@ def told_for(task: dict, before: str | None = None) -> Told | None:
     # A tracker's readers are not the task's owner: what they are told is plain words in an even voice, with
     # no commit hash, model id or code host's answer (said.py).
     plain = plain_words.inline(why, TRACKER_VOICE)
-    if status in ("running", "taken_over"):
+    if status in shown.LIVE:
         started = Told(
             "in_progress",
             IN_PROGRESS,

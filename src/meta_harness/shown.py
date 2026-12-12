@@ -28,6 +28,9 @@ OVER = ("closed", "canceled", "failed")
 # Task API's statuses that are not in OVER; tests/test_shown.py keeps the two in step, since this module cannot
 # import the Task API's store, which imports it.
 NOT_OVER = ("queued", "blocked", "running", "taken_over", "ready", "review_unresolved")
+# Statuses of a task whose workflow runs: a cancel flags it, and the scheduler stops the workflow of each one flagged
+# (tasks/store.py request_cancel, scheduler/admission.py). A cancel ends any other task that is not over at once.
+LIVE = ("running", "taken_over")
 # Statuses of a task whose workflow has ended: it is over, or it stopped at its pull request (ready, or its review
 # left unresolved), so nothing runs for it until someone acts.
 RUN_ENDED = (*OVER, "ready", "review_unresolved")
@@ -57,8 +60,8 @@ QUEUED, RUNNING, REVIEW, DONE, STOPPED = "queued", "running", "review", "done", 
 STAGES = (QUEUED, RUNNING, REVIEW, DONE, STOPPED)
 _STAGE_RULES: tuple[tuple[str, tuple[str, ...], bool | None], ...] = (
     (QUEUED, ("queued", "blocked"), False),
-    (RUNNING, ("running", "taken_over"), False),
-    (REVIEW, ("queued", "blocked", "running", "taken_over"), True),
+    (RUNNING, LIVE, False),
+    (REVIEW, ("queued", "blocked", *LIVE), True),
     (REVIEW, ("ready",), None),
     (DONE, ("closed",), None),
     (STOPPED, ("failed", "canceled", "review_unresolved"), None),

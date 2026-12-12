@@ -51,7 +51,7 @@ from datetime import timedelta
 from decimal import Decimal
 from typing import Any, Awaitable, Callable
 
-from meta_harness import db, local_repos, outside, owners
+from meta_harness import db, local_repos, outside, owners, shown
 from meta_harness.tasks import spend as spend_sum
 from meta_harness.events.client import stable_event_id
 from meta_harness.money import usd
@@ -116,7 +116,7 @@ def has_open_pull_request(task: dict) -> bool:
         return True
     if task.get("status") == "queued":
         return task.get("resume") in BACK_TO_PULL_REQUEST
-    return task.get("status") in ("running", "taken_over") and task.get("resume") != "restart"
+    return task.get("status") in shown.LIVE and task.get("resume") != "restart"
 
 
 def _overlap(a: str, b: str) -> bool:
@@ -372,15 +372,16 @@ class Admission:
             await asyncio.to_thread(self.tasks.mark_delivered, message["id"])
 
     async def _stop_running(self, engaged: bool, result: AdmissionResult) -> None:
-        """Cancels the RunTask workflow of each running task that has a cancel request, or of every
-        running task while the kill switch is on. The workflow stops pi and marks the task canceled.
+        """Cancels the RunTask workflow of each task that has a cancel request, a taken-over one included, or of
+        every running task while the kill switch is on. The workflow stops pi and marks the task canceled.
 
         A task the kill switch stops is recorded as such first, so nothing but a person starts it again. A
         record that cannot be saved does not hold up the stop: it is saved at a later pass."""
         if self.cancel is None:
             return
-        # Running tasks are read on their own, so no queue, however long, keeps one from being stopped.
-        running = await asyncio.to_thread(self.tasks.list, ["running"], None, None)
+        # Tasks whose workflow runs are read on their own, so no queue, however long, keeps one from being stopped.
+        # Every status a cancel flags is read (shown.LIVE): one left out keeps its flag and its run.
+        running = await asyncio.to_thread(self.tasks.list, list(shown.LIVE), None, None)
         running += await asyncio.to_thread(self.tasks.list, ["queued"], None, None)
         to_stop = [t for t in running if engaged and t["status"] == "running" or t.get("cancel_requested")]
         # A cancel is sent once per stop, not once per task: a task that was stopped, then retried under the
@@ -433,7 +434,7 @@ class Admission:
             except Exception:  # noqa: BLE001 - keep the lock until the task can be read; it expires on its own
                 running[task_id] = self._running_goal.get(task_id)
                 continue
-            if task["status"] in ("queued", "running", "taken_over"):
+            if task["status"] in ("queued", *shown.LIVE):
                 await asyncio.to_thread(_renew, task_id)
                 running[task_id] = task.get("goal_id")
                 # Every task holding a lock counts as running, one in its review loop too (checks, reviews and short

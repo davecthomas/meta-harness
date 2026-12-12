@@ -556,7 +556,9 @@ def set_status(
 
 
 def request_cancel(conn: psycopg.Connection, task_id: str, reason: str) -> tuple[dict, str]:
-    """Cancel a task that has not started, or flag a running one for the meta-harness run service to stop."""
+    """Cancel a task whose workflow does not run, or flag one whose workflow runs (shown.LIVE) for the scheduler to
+    stop. It decides on the status read under the row's lock, so a task that starts meanwhile is flagged, not
+    marked canceled while its workflow goes on."""
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT status FROM tasks.task WHERE id = %s FOR UPDATE", (task_id,))
         row = cur.fetchone()
@@ -565,7 +567,7 @@ def request_cancel(conn: psycopg.Connection, task_id: str, reason: str) -> tuple
         status = row["status"]
         if status in TERMINAL:
             raise TaskError(f"the task is already {status}. Reload the page to see it")
-        if status in {"queued", "blocked", "ready", "review_unresolved"}:
+        if status not in shown.LIVE:
             return set_status(conn, task_id, "canceled", reason, reason_author="person")
         cur.execute(
             f"UPDATE tasks.task SET cancel_requested = true, updated_at = now() WHERE id = %s RETURNING {COLUMNS}",

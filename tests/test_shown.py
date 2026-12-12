@@ -135,21 +135,35 @@ def test_the_statuses_not_over_are_every_task_status_but_the_ones_over():
     assert set(shown.NOT_OVER) == set(store.TRANSITIONS) - set(shown.OVER)
 
 
-def test_no_module_types_out_the_statuses_not_over_by_hand():
-    # Six lists in the planner and the supervisor once typed out the statuses not over by hand. A new task status
-    # had to reach each one, or a goal could be met with work left and Cancel could go missing. A list that holds
-    # every one of them is built from shown.NOT_OVER instead.
-    root = Path(__file__).parents[1] / "src/meta_harness"
+def _typed_out(statuses: tuple[str, ...]) -> list[str]:
+    """Every list of plain strings outside shown.py that holds all of these statuses: one typed out by hand."""
     found = []
-    for path in sorted(root.rglob("*.py")):
-        if path.name == "shown.py" and path.parent == root:
+    for path in sorted(SRC.rglob("*.py")):
+        if path.name == "shown.py" and path.parent == SRC:
             continue
         for node in ast.walk(ast.parse(path.read_text())):
             if isinstance(node, ast.Tuple | ast.List | ast.Set) and node.elts:
                 words = {elt.value for elt in node.elts if isinstance(elt, ast.Constant)}
-                if len(words) == len(node.elts) and set(shown.NOT_OVER) <= words:
-                    found.append(f"{path.relative_to(root)}:{node.lineno}")
-    assert found == []
+                if len(words) == len(node.elts) and set(statuses) <= words:
+                    found.append(f"{path.relative_to(SRC)}:{node.lineno}")
+    return found
+
+
+def test_no_module_types_out_the_statuses_not_over_by_hand():
+    # Six lists in the planner and the supervisor once typed out the statuses not over by hand. A new task status
+    # had to reach each one, or a goal could be met with work left and Cancel could go missing. A list that holds
+    # every one of them is built from shown.NOT_OVER instead.
+    assert _typed_out(shown.NOT_OVER) == []
+
+
+def test_no_module_types_out_the_statuses_whose_workflow_runs_by_hand():
+    # Seven lists typed out running and taken_over by hand, and the scheduler's stop read running alone: a cancel
+    # flagged a taken-over task and its run never stopped. A list that holds both is built from shown.LIVE instead.
+    assert _typed_out(shown.LIVE) == []
+
+
+def test_the_statuses_whose_workflow_runs_are_not_over():
+    assert set(shown.LIVE) < set(shown.NOT_OVER)
 
 
 def test_a_model_works_on_a_task_while_it_runs_and_holds_for_nothing():
@@ -191,8 +205,6 @@ WORKFLOW_STATE_READERS = {
     "src/meta_harness/planner/service.py",
     # A live workflow held for budget.
     "src/meta_harness/planner/budget_api.py",
-    # A canceled goal's live workflows, stopped (goal_moves.on_cancel, which the cancel and its dialog read).
-    "src/meta_harness/planner/goal_moves.py",
 }
 RUNNING_STATUS = re.compile(
     r"""status["']?\]?\)?\s*(?:==|!=|===|!==)\s*["']running["']|status\s*=\s*'running'|statuses:\s*\[\s*["']running"""
