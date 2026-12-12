@@ -67,7 +67,13 @@ async def test_runs_that_end_on_the_gateways_500_put_it_down_and_admission_start
     ("error", "system"),
     [
         ("HTTP Gateway unavailable after 9 attempts (ECONNREFUSED)", "model_gateway"),
+        # An answer with no code of the gateway's is read by its words, which name the gateway.
         ("HTTP Gateway answered 502: null", "model_gateway"),
+        # The gateway's code says whose failure it was: a provider's after its fallbacks, or the gateway's own.
+        ('HTTP Gateway answered 502 (provider_error): "every provider failed"', "model_provider"),
+        ("HTTP Gateway answered 502 (provider_unavailable): null", "model_provider"),
+        ('HTTP Gateway answered 503 (run_grant_store_unavailable): "Redis is down"', "model_gateway"),
+        ("HTTP Gateway unavailable after 9 attempts (HTTP 503 run_grant_store_unavailable)", "model_gateway"),
         ("overloaded", "model_provider"),
         ("the provider answered 529", "model_provider"),
         (None, "model_provider"),
@@ -77,6 +83,14 @@ async def test_each_failure_on_the_models_side_counts_against_the_system_it_name
     for n in range(outside.GIVE_UPS):
         await _run(_record(n, "model_error", error))
     assert outside.observed().is_down(system)
+
+
+async def test_a_providers_failure_puts_the_provider_down_and_leaves_the_gateway_up():
+    for n in range(outside.GIVE_UPS):
+        await _run(_record(n, "model_error", 'HTTP Gateway answered 502 (provider_error): "every provider failed"'))
+    health = outside.observed()
+    assert health.is_down("model_provider")
+    assert not health.is_down("model_gateway"), "System health names the provider, not the gateway"
 
 
 async def test_a_request_the_gateway_refused_is_the_tasks_own_and_puts_nothing_down():

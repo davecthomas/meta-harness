@@ -2,6 +2,7 @@
 (meta_harness/outside.py). These run without Postgres and reach no network."""
 
 import logging
+import re
 import time
 from datetime import UTC, datetime
 
@@ -79,6 +80,14 @@ def _temporal(text: str, kind: str) -> Exception:
     return err
 
 
+def _model_call(text: str) -> Exception:
+    """A failed model call as ai.py raises it: its own text, with the gateway's answer as its cause, whose text
+    names the gateway and no code (remote.Refused)."""
+    err = _named("AiError", text)
+    err.__cause__ = RuntimeError(re.sub(r" \([a-z_]+\)", "", text, count=1))
+    return err
+
+
 EXCEPTIONS = [
     # A code host that did not answer, by what was asked of it.
     (CodeHostError("GitHub GET /repos/o/r answered 503: down"), "github_api"),
@@ -110,6 +119,11 @@ EXCEPTIONS = [
     (psycopg.OperationalError("connection to server at 10.0.0.5 failed"), "database"),
     (psycopg.InterfaceError("the connection is closed"), "database"),
     (psycopg.errors.UniqueViolation("duplicate key"), None),
+    # A model call the gateway answered with its own code: the code says whose failure it was (ai.py), whatever
+    # error carries it and whatever its cause says.
+    (_model_call("The HTTP Gateway answered 502 (provider_error): the provider failed."), "model_provider"),
+    (_model_call("The HTTP Gateway answered 503 (run_grant_store_unavailable): Redis is down."), "model_gateway"),
+    (_model_call("The HTTP Gateway answered 400 (invalid_request): bad schema."), None),
     # Anything else is read by its words, and plain trouble names no system.
     (RuntimeError("every candidate failed (3 runs)"), "model_provider"),
     (ValueError("the plan has no tasks"), None),
@@ -143,6 +157,24 @@ REASONS = [
     ("run 2 on harness:a/b:c ended for good: run_harness failed (GatewayUnavailable): no answer", "model_gateway"),
     ("run 1 on harness:a/b:c ended for good: run_harness failed (SandboxUnavailable): no container", "sandbox_host"),
     ("run 1 on harness:a/b:c ended for good: ended ERROR (model_error): overloaded", "model_provider"),
+    # A model call's answer names the gateway, so its code says whose failure it was before its words do.
+    ('ended ERROR (model_error): HTTP Gateway answered 502 (provider_error): "boom"', "model_provider"),
+    ("ended ERROR (model_error): HTTP Gateway answered 502 (provider_unavailable): null", "model_provider"),
+    ("ended ERROR (model_error): HTTP Gateway answered 502 (provider_auth_failed): null", "model_provider"),
+    ("ended ERROR (model_error): HTTP Gateway answered 503 (run_grant_store_unavailable): null", "model_gateway"),
+    ("ended ERROR (model_error): HTTP Gateway answered 503 (provider_not_configured): null", "model_gateway"),
+    ("ended ERROR (model_error): HTTP Gateway answered 502: null", "model_gateway"),
+    ("HTTP Gateway unavailable after 9 attempts (HTTP 503 run_grant_store_unavailable)", "model_gateway"),
+    # A call refused for good says nothing, and its code does not outweigh a call that failed for a while.
+    ("ended ERROR (spend_limit): HTTP Gateway answered 402 (run_grant_spend_limit): spent", None),
+    (
+        "HTTP Gateway answered 400 (invalid_request): bad; HTTP Gateway answered 502 (provider_error): x",
+        "model_provider",
+    ),
+    (
+        "HTTP Gateway answered 502 (provider_error): x; HTTP Gateway answered 503 (secret_store_unavailable): y",
+        "model_gateway",
+    ),
     ("every candidate failed (3 runs)", "model_provider"),
     ("none of the 3 attempts finished", "model_provider"),
     ("review round 2 got no verdict: harness:a/b:c: the model did not answer", "model_provider"),
