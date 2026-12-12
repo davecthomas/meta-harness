@@ -581,17 +581,19 @@ class Supervisor:
         """Whether each remedy for a failed or unresolved task still has tries left: the task policy's tries,
         less those the ledger counts. A task whose last route was already the complex tier has no stronger
         model to try, and one past its size's turns (past_turns) gets neither a stronger model nor more fix
-        rounds: only a split is left to it, as too_large decides. The retry remedy's tries are the task's drives, or
-        its restart retries after the worker's own restart (rules.retries), which the Task API counts, so the policy
-        only turns it on or off (retry_left)."""
+        rounds: only a split is left to it, as too_large decides. Nor does a stop that counted a run's whole spend
+        limit (failures.Cause.guessed): the send-back would carry that guess, and its first run would stop for budget.
+        The retry remedy's tries are the task's drives, or its restart retries after the worker's own restart
+        (rules.retries), which the Task API counts, so the policy only turns it on or off (retry_left)."""
         policy = routing.task_policy()
         stronger = last_tier(self.events, task["id"]) != "complex" and ledger.tries(
             task["id"], "retry_stronger"
         ) < remedy_tries(policy, "retry_stronger")
         stronger = stronger and not ledger.gave_way(task["id"], "retry_stronger")
         again = ledger.tries(task["id"], "fix_again") < remedy_tries(policy, "fix_again")
-        again = again and not ledger.gave_way(task["id"], "fix_again") and not past_turns
-        stronger = stronger and not past_turns
+        guessed = failures.of(task).guessed
+        again = again and not ledger.gave_way(task["id"], "fix_again") and not past_turns and not guessed
+        stronger = stronger and not past_turns and not guessed
         # A failed task too large for one run is the planner's to split, within its tries (too_large).
         split = too_large.too_large(task, self.events)
         return {

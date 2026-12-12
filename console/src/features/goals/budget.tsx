@@ -5,9 +5,10 @@ import { IconCoin, IconPlayerPlay } from "@tabler/icons-react";
 import { api, type BudgetAlertServed, type Goal } from "../../api";
 import type { BudgetResume } from "./api";
 import { BudgetEdit, type FieldProps } from "./GoalFields";
-import { InlineEdit, refusal } from "./InlineEdit";
+import { InlineEdit } from "./InlineEdit";
 import { useData } from "../../data";
 import { ReadFailed } from "../../components/ReadFailed";
+import { Failed } from "../../components/Failed";
 import { useAction } from "../../action";
 
 // A goal's budget in the console: where the goal stands against it, the two fields that say what it does when
@@ -121,29 +122,24 @@ export function ResumeBudget(props: {
   // The amount typed, or null for the one a resume would set.
   const [typed, setTo] = useState<number | string | null>(null);
   const to = typed ?? (goal ? suggested(goal) : "");
-  const { busy, act } = useAction();
-  const [error, setError] = useState<string | null>(null);
+  // A failed resume is said above the dialog's buttons, with what to do next (action.ts).
+  const { busy, failed, act, clear } = useAction();
   const from = Number(goal?.max_usd ?? 0);
 
   function open() {
     setOpened(true);
-    setError(null);
+    clear();
     setTo(null);
   }
 
   const confirm = () =>
     act(async (run) => {
-    if (!goal) return;
-    setError(null);
-    try {
+      if (!goal) return;
       // Unchanged: the planner works the amount out again, and records how. Changed: the operator's amount.
       const own = goal.budget_resume_to === null || goal.budget_resume_to === undefined || Number(to) !== Number(goal.budget_resume_to);
       const answer = await run(api.resumeBudget(props.goalId, own ? Number(to) : undefined));
       setOpened(false);
       props.onResumed?.(answer);
-    } catch (err) {
-      setError(refusal(err));
-    }
     });
 
   return (
@@ -169,8 +165,8 @@ export function ResumeBudget(props: {
               />
             </>
           )}
-          {!goal && read.error && <ReadFailed what="the goal" error={read.error} retries="Close this and press Raise budget to try again." />}
-          {error && <Text size="sm" c="red" role="alert">{error}</Text>}
+          {!goal && read.error && <ReadFailed what="the goal" error={read.error} more={read.more} retries="Close this and press Raise budget to try again." />}
+          {failed && <Failed failure={failed} />}
           <Group justify="flex-end">
             <Button variant="default" onClick={() => setOpened(false)}>Cancel</Button>
             <Button loading={busy} disabled={!goal || !(Number(to) > from)} onClick={() => void confirm()}>
@@ -191,21 +187,18 @@ export function RaiseGoalBudget(props: { goalId: string; onResumed?: (answer: Bu
   // The amount typed, or null for the one a resume would set.
   const [typed, setTo] = useState<number | string | null>(null);
   const to = typed ?? (goal ? suggested(goal) : "");
-  const { busy, act } = useAction();
-  const [error, setError] = useState<string | null>(null);
-  if (!goal) return read.error ? <ReadFailed what="the goal's budget" error={read.error} /> : null;
+  // A failed raise is said under the field, with what to do next (action.ts).
+  const { busy, failed, act } = useAction();
+  if (!goal) return read.error ? <ReadFailed what="the goal's budget" error={read.error} more={read.more} /> : null;
   const from = Number(goal.max_usd ?? 0);
 
   const raise = () =>
     act(async (run) => {
-    setError(null);
-    try {
       // Unchanged: the planner works the amount out again, and records how. Changed: the operator's amount.
-      const own = goal!.budget_resume_to == null || Number(to) !== Number(goal!.budget_resume_to);
-      props.onResumed?.(await run(api.resumeBudget(props.goalId, own ? Number(to) : undefined)));
-    } catch (err) {
-      setError(refusal(err));
-    }
+      const own = goal.budget_resume_to == null || Number(to) !== Number(goal.budget_resume_to);
+      // Sent first, on its own line: inside `onResumed?.(…)` it would not be sent at all when no onResumed is given.
+      const answer = await run(api.resumeBudget(props.goalId, own ? Number(to) : undefined));
+      props.onResumed?.(answer);
     });
 
   return (
@@ -225,7 +218,7 @@ export function RaiseGoalBudget(props: { goalId: string; onResumed?: (answer: Bu
           Raise the goal's budget and carry on
         </Button>
       </Group>
-      {error && <Text size="sm" c="red" role="alert">{error}</Text>}
+      {failed && <Failed failure={failed} />}
     </Stack>
   );
 }

@@ -16,6 +16,8 @@ from meta_harness.planner import service as planner_service
 from meta_harness.planner.service import create_app
 from meta_harness.run_service import writing
 
+from .test_goal_patch import read_without_a_database
+
 OPERATOR = {"Authorization": "Bearer op-key"}
 REPO = "davecthomas/meta-harness"
 STATEMENT = "Make the goal page faster."
@@ -32,6 +34,9 @@ class Events:
 
     def emit(self, event_type, payload=None, actor=None, **fields):
         self.events.append((event_type, payload or {}, actor))
+
+    def read(self, **query):
+        return {"events": [], "next_position": None}
 
 
 class Pool:
@@ -122,6 +127,7 @@ def world(monkeypatch):
 
     monkeypatch.setattr(planner_service.db, "pool", lambda url=None: Pool())
     monkeypatch.setattr(enrich.db, "session", no_database)
+    read_without_a_database(monkeypatch)
     monkeypatch.setattr(store, "get", get)
     monkeypatch.setattr(store, "update", update)
     monkeypatch.setattr(costs_store, "record", lambda conn, found: costs.extend(found))

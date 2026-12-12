@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
+import { CHECK_FIRST, NOTHING_CHANGED } from "../../action";
 import { theme } from "../../theme";
 import type { IssueProgress } from "../../api";
 import { UndoSplit, UndoSplits } from "./UndoSplit";
@@ -64,7 +65,33 @@ test("A refused undo keeps the window open with the reason", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Undo split" }));
 
   await waitFor(() => expect(screen.getByTestId("undo-split-confirm").textContent).toContain("Wait for jira:VL-2 to finish"));
+  expect(within(screen.getByTestId("undo-split-confirm")).getByTestId("action-failed").textContent).toContain(`Wait for jira:VL-2 to finish, or cancel it. ${NOTHING_CHANGED}`);
   expect(onChanged).not.toHaveBeenCalled();
+});
+
+test("An undo with no answer says Muxxy may have undone the split, with the error under Details, and a new opening shows no failure", async () => {
+  vi.stubGlobal("fetch", (url: string) =>
+    url.includes("undo-split") ? Promise.reject(new TypeError("Failed to fetch")) : Promise.resolve(new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } })),
+  );
+  render(
+    <MantineProvider theme={theme}>
+      <UndoSplit goalId="g-1" issue={split({ undo_split: { offered: true, says: "Undo the split: VL-1 takes back its 2 parts that have not started." } })} onChanged={() => undefined} />
+    </MantineProvider>,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Undo the split of VL-1" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Undo split" }));
+
+  const failed = await within(screen.getByTestId("undo-split-confirm")).findByTestId("action-failed");
+  expect(failed.textContent).toContain(CHECK_FIRST);
+  expect(failed.textContent).not.toContain(NOTHING_CHANGED);
+  expect(within(failed).getByTestId("said-details").textContent).toContain("Failed to fetch");
+
+  fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+  await waitFor(() => expect(screen.queryByTestId("undo-split-confirm")).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "Undo the split of VL-1" }));
+  await screen.findByTestId("undo-split-confirm");
+  expect(screen.queryByTestId("action-failed")).toBeNull();
 });
 
 test("Below the Graph, only split issues with something to say are listed", () => {

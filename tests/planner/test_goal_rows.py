@@ -7,7 +7,8 @@ import pytest
 from meta_harness.planner import cost_facts
 
 from .test_goal_budget import _goal, _spend, world  # noqa: F401 - fixtures
-from .test_planner import OPERATOR, migrated, registry  # noqa: F401 - fixtures
+from .test_planner import OPERATOR, _label, migrated, registry  # noqa: F401 - fixtures
+from .test_watch import _made
 
 pytestmark = pytest.mark.db
 
@@ -68,3 +69,44 @@ def test_a_goal_read_alone_reads_its_own_open_tasks_and_the_list_reads_them_once
     asked.clear()
     _alone(client, goal["id"])
     assert None not in asked, "one goal's read asked for every goal's tasks"
+
+
+# What says when a read was made: two reads a moment apart differ there, whatever the goal.
+MOMENT = ("running_as_of", "running_seconds")
+
+
+def _same_as_its_read(client, goal_id: str, answer, what: str) -> None:
+    """A send's answer holds every field the goal's own read serves, with the same value: the console puts it
+    into every list that holds the goal (`row` in console/src/client.ts)."""
+    assert answer.status_code == 200, f"{what}: {answer.text}"
+    sent, alone = answer.json(), _alone(client, goal_id)
+    assert set(alone) - set(sent) == set(), f"{what}: the answer lacks what the goal's own read serves"
+    assert {key: sent[key] for key in alone if key not in MOMENT} == {
+        key: value for key, value in alone.items() if key not in MOMENT
+    }, what
+
+
+def test_each_send_that_changes_a_goal_answers_the_goals_own_read(world):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client, tracker)
+    _spend(events, tasks, goal, "3.00", status="running")
+    path = f"/v1/goals/{goal['id']}"
+
+    _same_as_its_read(client, goal["id"], client.patch(path, json={"max_usd": "12"}, headers=OPERATOR), "a budget")
+    accepted = client.post(f"{path}/enrich/accept", json={"statement": "Fix things well."}, headers=OPERATOR)
+    _same_as_its_read(client, goal["id"], accepted, "an accepted statement")
+    turned = client.put(f"{path}/plan/review-setting", json={"on": True}, headers=OPERATOR)
+    _same_as_its_read(client, goal["id"], turned, "the plan review turned on")
+    asked = client.post(f"{path}/changes", json={"text": "Also export to CSV."}, headers=OPERATOR)
+    _same_as_its_read(client, goal["id"], asked, "a described change")
+
+
+def test_turning_a_goals_watch_off_answers_the_goals_own_read(world):  # noqa: F811
+    client, *_ = world
+    goal = _made(client, _label())
+
+    off = client.post(f"/v1/goals/{goal['id']}/watch", json={"on": False}, headers=OPERATOR)
+
+    _same_as_its_read(client, goal["id"], off, "a watch turned off")
+    again = client.post(f"/v1/goals/{goal['id']}/watch", json={"on": False}, headers=OPERATOR)
+    _same_as_its_read(client, goal["id"], again, "a watch that was off already")

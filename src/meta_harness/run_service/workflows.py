@@ -72,8 +72,9 @@ less. A task with too little for its next run holds for an operator, who
 raises the limit or ends it (budget_activities.py). A run run_harness gave up on still counts, from what
 cleanup_run reads off its grant, and so does a run canceled with its workflow (behind the canceled-run-cost
 patch). A run whose cost no one could learn counts its whole spend limit (behind the unknown-run-cost patch), and
-so does a canceled run whose cleanup failed (behind the canceled-cleanup-cost patch). A run's record is tried
-until it is stored (RUN_COST_RETRY), so an outage never drops its cost.
+so does a canceled run whose cleanup failed (behind the canceled-cleanup-cost patch). So does a failed run whose
+cleanup failed, which then ends the task as run_cleanup_failed, a person's to retry (behind the failed-cleanup-cost
+patch). A run's record is tried until it is stored (RUN_COST_RETRY), so an outage never drops its cost.
 
 When a task's pull request merges or closes outside Muxxy, the Task Manager cancels its workflow with a reason
 that says so (supervisor/pulls.py). The run stops and is counted as for any cancel, and the task ends as that end:
@@ -347,6 +348,9 @@ class RunTask:
         # The cause of the last run's failure on Muxxy's side, once taking the run up again did not get it past
         # (failures.of_run); "" for any other end. Data only, set and read in the same step.
         self._outside = ""
+        # The runs that failed and whose cleanup failed too, so each counts its whole spend limit and ends the task
+        # once it is recorded (_try, _unclosed_end). Data only.
+        self._unclosed: set[str] = set()
         # The goal is paused (operator_message "pause", until "resume"): no coding or fix run starts, and one
         # running stops after its current turn and holds (VL-15196). Data only until a pause signal arrives.
         self._goal_paused = False
@@ -979,6 +983,7 @@ class RunTask:
                         detail,
                         extra={"problem": "work"},
                     )
+                self._unclosed_end(attempts[-1:], attempts)
                 if decision == "paused":
                     # Its goal was paused: the work is kept, and the same candidate goes on from it on resume.
                     resume_from = await self._keep_paused(run_id)
@@ -1268,6 +1273,7 @@ class RunTask:
                 finished[number] = (candidate, harness)
         spent = sum((Decimal(a.spent_usd) for a in attempts[before:]), Decimal(0))
         if not finished:
+            self._unclosed_end(attempts[before:], attempts)
             self._because("no_attempt_finished", count=len(picked))
             raise _failed(f"none of the {len(picked)} attempts finished", attempts)
         if len(finished) == 1:
@@ -2749,6 +2755,7 @@ class RunTask:
         )
         if self._task_id:
             await self._record_attempt(AttemptRecord(self._task_id, loop.attempts[-1], candidate, harness))
+        self._unclosed_end(loop.attempts[-1:], loop.attempts)
         workflow.logger.info(
             "%s: %s run %d on %s: %s. Spent $%s of $%s",
             info.workflow_id,
@@ -2883,6 +2890,8 @@ class RunTask:
 
         A run canceled with its workflow records what it spent as run number attempt, before the cancel goes on,
         so its task and goal count it. A run whose cost could not be learned counts all of left, its spend limit.
+        So does a failed run whose cleanup failed: it is final, and its caller ends the task once it records it
+        (_unclosed_end).
         """
         # The attempt's tier as its caller records it: the route's tier for a task run, else the run's kind.
         attempt_tier = tier if kind == "task" else kind
@@ -3009,12 +3018,25 @@ class RunTask:
         if failed is not None:
             self._live.pop(run_id, None)
             err = failed
-            cleanup = await self._activity(
-                cleanup_run, run_id, start_to_close_timeout=CLEANUP_TIMEOUT, retry_policy=PREPARE_RETRY
-            )
-            run_spent = self._run_cost(run_id, cleanup.grant_spent_usd, left)
             detail = f"run_harness failed ({kind}): {err.cause}"
             self._cause = kind
+            try:
+                cleanup = await self._activity(
+                    cleanup_run, run_id, start_to_close_timeout=CLEANUP_TIMEOUT, retry_policy=PREPARE_RETRY
+                )
+            except ActivityError as unclosed:
+                # Behind a patch, asked for only here: a workflow from before it failed the task with the cleanup's
+                # error, and recorded nothing for the run.
+                if isinstance(unclosed.cause, CancelledError) or not workflow.patched("failed-cleanup-cost"):
+                    raise
+                # No one read what the run spent, so it counts its whole spend limit. Its caller records it, and the
+                # task ends then (_unclosed_end): a next run would start into a limit the guess used up.
+                self._unclosed.add(run_id)
+                detail = f"{detail}; cleanup_run failed: {unclosed.cause or unclosed}"
+                return None, "final", detail, self._run_cost(run_id, None, left)
+            run_spent = self._run_cost(run_id, cleanup.grant_spent_usd, left)
+            if cleanup.sandbox_left:
+                detail = f"{detail}; its sandbox was left: {cleanup.sandbox_left}"
             answer = failures.of_run(kind, "", str(err.cause or err))
             return None, self._decide(answer, failures.earlier_step(kind, "")), detail, run_spent
         self._live.pop(run_id, None)
@@ -3117,6 +3139,24 @@ class RunTask:
             extra={"problem": "outside"},
         )
         return limit
+
+    def _unclosed_end(self, runs: list[Attempt], attempts: list[Attempt]) -> None:
+        """Ends the task once one of these recorded runs failed and its cleanup failed too (_try). Such a run counts
+        its whole spend limit, which uses up what the task had left. A next run would then hold for budget, or end
+        as out of budget, and hide the real cause. So the task fails here, wherever the run ran: its own run, a
+        review or fix run, or one of its parallel attempts once none of them finished. The kind names the cleanup,
+        and the Task Manager leaves the task to a person (supervisor/failures.py CAUSES), whose Retry gives it its
+        spend limit again."""
+        run = next((a for a in runs if a.run_id in self._unclosed), None)
+        if run is None:
+            return
+        spent = usd(run.spent_usd)
+        self._because("run_cleanup_failed", run=run.attempt, usd=spent)
+        raise _failed(
+            f"run {run.attempt} on {run.candidate} failed and its cleanup failed too, so it counts its whole {spent} "
+            f"spend limit: {run.detail}",
+            attempts,
+        )
 
     async def _record_canceled(
         self, run_id: str, candidate: Candidate, limit: Decimal, attempt: int, tier: str | None
