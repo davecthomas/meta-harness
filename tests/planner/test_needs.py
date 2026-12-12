@@ -156,7 +156,8 @@ def test_every_place_that_says_what_needs_the_operator_reads_the_one_list():
 
     console = ROOT / "console" / "src"
     shared = (console / "features" / "overview" / "needsYou.ts").read_text()
-    assert '"/v1/needs"' in shared
+    # The read is described in the overview feature's api.ts, and needsYou.ts shows it to every page.
+    assert "useData(api.needs())" in shared
     # The console's copy decides nothing: no rule on a task's or a goal's status, standing or wait.
     rules = re.findall(r"\b(?:status|waiting_on|budget_state)\s*===|standing\??\.(?:owner|state)", shared)
     assert rules == [], f"needsYou.ts works something out for itself: {rules}"
@@ -164,7 +165,9 @@ def test_every_place_that_says_what_needs_the_operator_reads_the_one_list():
     for page in ("features/overview/Overview.tsx", "components/Inbox.tsx", "features/overview/WorkReport.tsx"):
         assert "needsYou" in (console / page).read_text(), page
     readers = [p for p in console.rglob("*.ts*") if ".test." not in p.name and '"/v1/needs"' in p.read_text()]
-    assert [p.name for p in readers] == ["needsYou.ts"], "one copy of the list, read in one place"
+    assert [p.relative_to(console).as_posix() for p in readers] == ["features/overview/api.ts"], (
+        "one copy of the list, read in one place"
+    )
     # The Board and the Graph put an issue in Needs attention only when the list asks about it: a failed check,
     # a failed task or a wait on an issue's own fields once put it there while Muxxy was fixing it (2026-12-01).
     goals = console / "features" / "goals"
@@ -302,7 +305,7 @@ INPUTS = {
 
 def _needs_read_kinds() -> set[str]:
     """The kinds of change the console's one read of the list is `on`."""
-    source = (ROOT / "console" / "src" / "features" / "overview" / "needsYou.ts").read_text()
+    source = (ROOT / "console" / "src" / "features" / "overview" / "api.ts").read_text()
     [described] = re.findall(r'read<NeedsServed>\(\s*"/v1/needs",\s*(\{[^}]*\})', source)
     assert "every" not in described, "the list is read again when a change is told, never on a pace"
     [kinds] = re.findall(r"on:\s*\[([^\]]*)\]", described)
