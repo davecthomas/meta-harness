@@ -10,7 +10,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 import psycopg
 from psycopg_pool import ConnectionPool
@@ -161,7 +161,8 @@ def now(conn: psycopg.Connection) -> datetime:
     """The database's time, which dates every column whose default is `now()`; inside a transaction, when it
     began. A time the code compares with one of those comes from here: the host's clock can run tens of
     milliseconds off the database's, and that flips the order of two close times."""
-    return conn.execute("SELECT now()").fetchone()[0]
+    # SELECT now() always answers one row.
+    return cast("tuple[datetime]", conn.execute("SELECT now()").fetchone())[0]
 
 
 def as_owner(url: str | None = None) -> psycopg.Connection:
