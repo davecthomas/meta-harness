@@ -13,7 +13,10 @@ const USERS = [
   { email: "pat@example.com", role: "user", status: "invited", invited_by: "dave@example.com", invited_at: "2026-11-11T10:00:00Z", last_sign_in_at: null },
 ];
 
-function show() {
+// Dave and a second admin, so either one's role can change.
+const TWO_ADMINS = [...USERS, { email: "sam@example.com", role: "admin", status: "active", invited_by: "dave@example.com", invited_at: "2026-11-02T10:00:00Z", last_sign_in_at: null }];
+
+function show(users = USERS) {
   const asked: { method: string; url: string; body: unknown }[] = [];
   // The domains as the service keeps them: a read after a save answers the saved ones.
   let kept = ["example.com"];
@@ -22,7 +25,7 @@ function show() {
     if (method !== "GET") asked.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : null });
     if (url === "/v1/admin/invite-domains" && method === "PUT") kept = (JSON.parse(String(init?.body)) as { domains: string[] }).domains;
     const domains = url === "/v1/admin/invite-domains" ? { domains: kept } : null;
-    const answer = domains ?? (url === "/v1/me" ? { identity: "dave@example.com", roles: ["operator", "admin"] } : method === "GET" ? { users: USERS } : USERS[1]);
+    const answer = domains ?? (url === "/v1/me" ? { identity: "dave@example.com", roles: ["operator", "admin"] } : method === "GET" ? { users } : USERS[1]);
     return Promise.resolve(new Response(JSON.stringify(answer), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
   render(<MantineProvider theme={theme}><MemoryRouter><UsersPage /></MemoryRouter></MantineProvider>);
@@ -77,6 +80,39 @@ test("cancelling the Admin confirmation sends nothing and keeps the old role", a
   await waitFor(() => expect(screen.queryByRole("button", { name: "Make admin" })).toBeNull());
   expect(asked).toHaveLength(0);
   expect(select.value).toBe("user");
+});
+
+test("picking Regular user for an admin asks first, and Cancel sends nothing and keeps Admin", async () => {
+  const asked = show(TWO_ADMINS);
+  await screen.findByTestId("user-sam@example.com");
+  const select = screen.getByLabelText("Role of sam@example.com") as HTMLSelectElement;
+  fireEvent.change(select, { target: { value: "user" } });
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain("Make this user a regular user?");
+  expect(dialog.textContent).toContain("sam@example.com will no longer be able to change the configuration");
+  expect(asked).toHaveLength(0);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Make regular user" })).toBeNull());
+  expect(asked).toHaveLength(0);
+  expect(select.value).toBe("admin");
+});
+
+test("the dialog's button makes the admin a regular user", async () => {
+  const asked = show(TWO_ADMINS);
+  await screen.findByTestId("user-sam@example.com");
+  fireEvent.change(screen.getByLabelText("Role of sam@example.com"), { target: { value: "user" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Make regular user" }));
+  await waitFor(() => expect(asked).toEqual([{ method: "PATCH", url: "/v1/admin/users/sam%40example.com", body: { role: "user" } }]));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Make regular user" })).toBeNull());
+});
+
+test("an admin who makes themselves a regular user is told they lose this page", async () => {
+  show(TWO_ADMINS);
+  await screen.findByTestId("user-sam@example.com");
+  fireEvent.change(screen.getByLabelText("Role of dave@example.com"), { target: { value: "user" } });
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain("You will no longer be able to change the configuration");
+  expect(dialog.textContent).toContain("You lose this page");
 });
 
 test("each change to a user reads plainly in the audit", () => {
@@ -188,10 +224,11 @@ const CONTROLS: [string, () => Promise<HTMLElement>][] = [
     fireEvent.click(button);
     return button;
   }],
-  ["the role select", async () => {
-    const select = within(screen.getByTestId("user-sam@example.com")).getByLabelText("Role of sam@example.com");
-    fireEvent.change(select, { target: { value: "user" } });
-    return select;
+  ["Make regular user", async () => {
+    fireEvent.change(within(screen.getByTestId("user-sam@example.com")).getByLabelText("Role of sam@example.com"), { target: { value: "user" } });
+    const button = await screen.findByRole("button", { name: "Make regular user" });
+    fireEvent.click(button);
+    return button;
   }],
   ["Make admin", async () => {
     fireEvent.change(within(screen.getByTestId("user-pat@example.com")).getByLabelText("Role of pat@example.com"), { target: { value: "admin" } });
