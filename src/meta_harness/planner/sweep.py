@@ -111,6 +111,7 @@ from meta_harness.planner import (
     epics,
     goal_moves,
     intake,
+    later_work,
     repos,
     sizing,
     ready,
@@ -164,6 +165,9 @@ class SweepResult:
     # Task ids, canceled with their pull request open, whose pull request the sweep found merged or closed.
     ended: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    # The goal's tasks have ended and its plan names later work: that is planned now, and the goal is not met
+    # (later_work.py).
+    later_due: bool = False
     # Refs whose tracker was told how their task is going (tracker_progress.py).
     told: list[str] = field(default_factory=list)
     # Refs whose tracker was given, in a comment, the reason the issue was not started (tracker_replies.py).
@@ -391,7 +395,8 @@ async def _note_set_aside(goal: dict, tasks: TaskClient, events: Events, result:
 async def _complete_if_met(goal: dict, tracker: Tracker, tasks: TaskClient, events: Events, result: SweepResult):
     """Move an active goal to met once every issue it holds is closed and none of its tasks has work left. A
     goal that watches its label is never met while it watches. One that stopped watching before any issue came
-    holds none, and is met once none of its tasks has work left: no issue will ever come to it."""
+    holds none, and is met once none of its tasks has work left: no issue will ever come to it. A goal whose
+    plan names later work is not met either: the result says that work is due (later_work.py)."""
     if watch.watching(goal):
         return
     links = await asyncio.to_thread(_links, goal["id"])
@@ -428,6 +433,9 @@ async def _complete_if_met(goal: dict, tracker: Tracker, tasks: TaskClient, even
             # from this goal does not: the goal never takes it again. One another goal removed is free to take.
             if existing is None or (mine and not removed) or (removed and not mine):
                 return
+    if await asyncio.to_thread(later_work.waits, goal):
+        result.later_due = True
+        return
     met, changed = await asyncio.to_thread(_complete, goal["id"])
     if not changed:
         return

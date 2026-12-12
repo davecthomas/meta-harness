@@ -1,0 +1,1 @@
+This goal's planned tasks have ended. Plan its later work now: write the tasks that come next, as new tasks with new draft_ids. A new task waits on no task of an earlier plan, since those have ended. Then call $plan_summary, with the later work that remains as gaps.

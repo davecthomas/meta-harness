@@ -49,6 +49,11 @@ def test_a_version_is_compared_with_the_last_an_operator_made_else_the_planners_
     edited = [row(1, "planned", "planner"), row(2, "edited", "dave")]
     assert plan_view.baseline(edited) is None, "a version an operator made is what the next is compared with"
     assert plan_view.baseline([*edited, row(3, "planned", "planner")]) == 2
+    # A plan made after one whose tasks became issues is compared with nothing before it: it plans the goal's
+    # later work, and beside the built plan it read as that plan's tasks removed.
+    built = [row(1, "planned", "planner"), {**row(2, "suggested", "planner"), "built": True}]
+    assert plan_view.baseline([*built, row(3, "planned", "planner")]) is None
+    assert plan_view.baseline([*built, row(3, "planned", "planner"), row(4, "suggested", "planner")]) == 3
 
 
 def test_a_plan_ready_to_approve_asks_one_thing_and_says_what_it_may_spend():

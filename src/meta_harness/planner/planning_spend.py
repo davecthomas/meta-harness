@@ -8,7 +8,10 @@ they had no limit. So they share one, `max_unasked_usd`: what planning may spend
 The count starts again with each planning run an operator asks for (a new goal's first plan, Plan again), since
 that is a person choosing to spend, and a replan can be as large as the plan before it. For a watching goal it
 starts again with each intake too (intake.py): a goal that runs for months plans its new issues by itself, and
-what one intake may spend unasked is what one plan may. Reaching the limit
+what one intake may spend unasked is what one plan may. For a goal with a budget
+it starts again with each run that plans the goal's later work too (later_work.py): the plan a person approved
+named that work, the budget bounds it, and each such run plans a few tasks, as a first plan does. A goal with
+no budget has no such bound, so its count runs on. Reaching the limit
 starts nothing more: the plan stays as it is, and its page asks the operator, whose asking starts the count
 again.
 
@@ -35,7 +38,9 @@ PLANNING_TYPES = ("plan",)
 # The most planning runs one goal may start in an hour. Its plan, its resize rounds, its reviews and their
 # revisions come to under ten, and a person asks for a few more.
 MAX_RUNS_AN_HOUR = 20
-_UNASKED = re.compile(r"(:continue|:resize\d+|:review\d+)$|^plan-fix:|^plan-review:")
+_UNASKED = re.compile(r"(:continue|:resize\d+|:review\d+|:later)$|^plan-fix:|^plan-review:")
+# The run that plans a goal's later work (later_work.ref).
+_LATER = re.compile(r":later$")
 
 
 def is_unasked(task: dict, events: Any = None) -> bool:
@@ -103,30 +108,41 @@ def runaway(goal_id: str, tasks: Any, now: datetime | None = None) -> str | None
     )
 
 
-def unasked(goal_id: str, tasks: Any, events: Any, since: datetime | None = None) -> Decimal:
+def unasked(goal_id: str, tasks: Any, events: Any, since: datetime | None = None, from_later: bool = False) -> Decimal:
     """What the planner's own runs have spent on the goal since the last planning run an operator asked for.
-    since: when the goal's open intake started, before which no run is counted (intake.py)."""
+    since: when the goal's open intake started, before which no run is counted (intake.py). from_later: the
+    count also starts again at the newest run that planned the goal's later work, that run included."""
     planning = [t for t in tasks.list(None, goal_id, None) if t.get("task_type") in PLANNING_TYPES]
     if since is not None:
         # A run whose start is unknown is counted: a limit errs toward stopping.
         planning = [t for t in planning if (at := _started(t)) is None or at >= since]
     planning.sort(key=lambda t: str(t.get("created_at") or ""))
     last_asked = max((i for i, t in enumerate(planning) if not is_unasked(t, events)), default=-1)
+    first = last_asked + 1
+    if from_later:
+        first = max(
+            first,
+            max((i for i, t in enumerate(planning) if _LATER.search(str(t.get("external_ref") or ""))), default=0),
+        )
     spent = Decimal(0)
-    for task in planning[last_asked + 1 :]:
+    for task in planning[first:]:
         ended = pages.every(events.read, task_id=task["id"], event_type="attempt_finished")
         spent += sum((Decimal(str((e.get("payload") or {}).get("spent_usd") or 0)) for e in ended), Decimal(0))
     return spent
 
 
-def refusal(goal: dict, config: dict[str, Any], tasks: Any, events: Any) -> str | None:
+def refusal(goal: dict, config: dict[str, Any], tasks: Any, events: Any, later: bool = False) -> str | None:
     """Why the planner may not start another run of its own on the goal now; None when it may. The goal has
     started more planning runs than any goal should (runaway), planning has spent what it may without asking,
-    or the goal's budget is used up."""
+    or the goal's budget is used up. later: the run asked about plans the goal's later work, which starts the
+    count again for a goal with a budget, so only the first and the last can refuse it."""
     if why := runaway(goal["id"], tasks):
         return why
+    budgeted = goal.get("max_usd") is not None
+    if later and budgeted:
+        return over_budget(goal)
     most = limit(config)
-    spent = unasked(goal["id"], tasks, events, _intake_start(goal))
+    spent = unasked(goal["id"], tasks, events, _intake_start(goal), from_later=budgeted)
     if spent >= most:
         return (
             f"planning has spent ${spent.quantize(Decimal('0.01'))} of the ${most} it may spend on this goal "

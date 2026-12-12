@@ -8,6 +8,7 @@ A planning task reads the goal and the issues it already has, and records a plan
   reason code acts on also has that reason's kind (a person's step, work already done, or the same work as
   another issue). The kind is read once from the reason's fixed opening, so the writing pass may reword the rest.
 - summary and gaps: how the plan reaches the goal, and what it does not cover (plan_summary).
+- later: the work it leaves for a plan made once its tasks have ended, one line each (later_work.py).
 - issues: the issues it was made over, as they were then, so the plan reads the same later.
 
 A task names what it waits on by a draft's id or an existing issue's ref (owner/repo#number is also read, for
@@ -31,7 +32,7 @@ EXISTING_REF = re.compile(r"^(?P<repo>[\w.-]+/[\w.-]+)#(?P<number>\d+)$")
 CHECKS_HEADING = re.compile(r"^##\s+acceptance checks\s*$", re.IGNORECASE | re.MULTILINE)
 PLAN_COLUMNS = (
     "goal_id, version, drafts, invalid, source, task_id, note, created, created_by, created_at, items, summary, "
-    "gaps, issues, tracked, stopped_at, dismissed_gaps, gap_choices, invalid_facts"
+    "gaps, issues, tracked, stopped_at, dismissed_gaps, gap_choices, invalid_facts, later"
 )
 # A check only a person can do: looking at a page in a browser, trying it by hand, approving or signing off.
 # Read only from a check in words: a command (issue_text.is_command) runs whatever words it holds.
@@ -368,10 +369,12 @@ def validate(
     issues: list[dict[str, Any]] | None = None,
     max_parts: int = split_rule.DEFAULT_MAX_PARTS,
     intake: bool = False,
+    may_be_empty: bool = False,
 ) -> list[str]:
     """Why the plan cannot be approved; empty when it can. repos: the goal's. items and issues: its decisions
     on the issues the goal already had, and those issues. intake: the plan is a watching goal's intake
-    (intake.py), whose goal works on under the plans before it.
+    (intake.py), whose goal works on under the plans before it. may_be_empty: the plan is of a run that plans
+    a goal's later work (later_work.py), which writes no task when nothing is left to build.
 
     A plan runs something: at least one draft, or one issue it keeps. An intake's may leave out every issue it
     was made over, which decides them all. Each draft has its own draft_id, a title,
@@ -382,7 +385,7 @@ def validate(
     The reasons are written for the planning model, which is sent back with them: they name its draft ids
     and the exact form it got wrong. A person reads `said` instead.
     """
-    return [model for model, _ in problems(drafts, repos, items, issues, max_parts, intake)]
+    return [model for model, _ in problems(drafts, repos, items, issues, max_parts, intake, may_be_empty)]
 
 
 # What a plan is told that leaves out every issue and adds no task (the planner cancels a System health goal for it).
@@ -418,6 +421,7 @@ def problems(
     issues: list[dict[str, Any]] | None = None,
     max_parts: int = split_rule.DEFAULT_MAX_PARTS,
     intake: bool = False,
+    may_be_empty: bool = False,
 ) -> list[tuple[str, str]]:
     """Why the plan cannot be approved, each as (what the planning model is told, what a person reads). The
     person's reason names a new task by its title and an issue by its key, never an internal id, and says
@@ -426,7 +430,7 @@ def problems(
     refs = {issue["ref"] for issue in issues}
     kept = [item for item in items if item["decision"] == KEEP and item["ref"] in refs]
     for_person = [i for i in items if i["ref"] in refs and left_for_person(i)]
-    if not drafts and not kept and not for_person and not (intake and issues):
+    if not drafts and not kept and not for_person and not (intake and issues) and not may_be_empty:
         if issues:
             return [
                 (
@@ -685,6 +689,8 @@ def _plan(row: dict) -> dict:
     # Every decision as a plan holds one now, whenever it was saved: one saved before items had a kind gets it
     # from its reason's opening here, so no reader, the console's included, reads the words for it.
     row["items"] = [clean_item(i) for i in row.get("items") or []]
+    # A plan saved before plans named later work has none.
+    row["later"] = [str(line) for line in row.get("later") or []]
     return row
 
 
@@ -704,10 +710,13 @@ def save(
     issues: list[dict[str, Any]] | None = None,
     stopped_at: str | None = None,
     invalid_facts: dict[str, dict[str, Any]] | None = None,
+    later: list[str] | None = None,
 ) -> dict:
     """Saves the plan as the goal's next version. source: planned (from a planning task) or edited.
     stopped_at: the limit its planning run ended at, when it ended at one. invalid_facts: the kind and facts of
-    each reason in `invalid` that the plan's own validation did not make, by the reason (`said` reads them)."""
+    each reason in `invalid` that the plan's own validation did not make, by the reason (`said` reads them).
+    later: the work the plan leaves for later (later_work.py). None keeps what the version before named, so an
+    edit, a fix or a revision that says nothing of it never ends the goal with that work unplanned."""
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT id FROM planner.goal WHERE id = %s FOR UPDATE", (goal_id,))
         cur.execute("SELECT coalesce(max(version), 0) AS v FROM planner.plan WHERE goal_id = %s", (goal_id,))
@@ -715,14 +724,16 @@ def save(
         # A question about a task that loosens a guard is a person's to answer: a planner fix or a revision that
         # leaves it out does not answer it. It goes on into each new version until a person dismisses or answers
         # it, which takes it out of the version it was asked on (dismiss_gap).
-        cur.execute("SELECT gaps FROM planner.plan WHERE goal_id = %s AND version = %s", (goal_id, version - 1))
+        cur.execute("SELECT gaps, later FROM planner.plan WHERE goal_id = %s AND version = %s", (goal_id, version - 1))
         before = cur.fetchone()
         carried = [g for g in guard_gaps(before) if g not in (gaps or [])]
         gaps = [*(gaps or []), *carried]
+        if later is None:
+            later = list((before or {}).get("later") or [])
         cur.execute(
             "INSERT INTO planner.plan (goal_id, version, drafts, invalid, source, task_id, note, created_by, items, "
-            "summary, gaps, issues, stopped_at, gap_choices, invalid_facts) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "summary, gaps, issues, stopped_at, gap_choices, invalid_facts, later) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
             f"RETURNING {PLAN_COLUMNS}",
             (
                 goal_id,
@@ -741,6 +752,7 @@ def save(
                 # Only for the gaps this version has: an answer to a question that is gone is no button.
                 Jsonb({gap: options for gap, options in (gap_choices or {}).items() if gap in (gaps or [])}),
                 Jsonb({reason: facts for reason, facts in (invalid_facts or {}).items() if reason in invalid}),
+                Jsonb([str(line).strip() for line in later if str(line).strip()]),
             ),
         )
         return _plan(cur.fetchone())
@@ -752,8 +764,9 @@ WATCHING = "watch"
 
 def save_watching(conn: psycopg.Connection, goal_id: str, who: str) -> dict:
     """Saves a watching goal's first plan, empty and approved by `who`, the person who started the goal. Its
-    issues come as the label watch adds them, so no planning run spends on a goal with none yet. This is the
-    one empty plan saved: `problems` still refuses an empty plan for any other goal."""
+    issues come as the label watch adds them, so no planning run spends on a goal with none yet. `problems`
+    refuses an empty plan from any planning run but the one that found a goal's later work built
+    (later_work.py)."""
     with conn.transaction():
         plan = save(conn, goal_id, [], [], WATCHING, who)
         set_approved(conn, goal_id)
