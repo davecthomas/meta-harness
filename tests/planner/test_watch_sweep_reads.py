@@ -47,7 +47,7 @@ def links(monkeypatch):
 
     held = Held()
     monkeypatch.setattr(sweep, "_links", lambda goal_id: held)
-    monkeypatch.setattr(sweep, "_set_state", lambda ref, state: None)
+    monkeypatch.setattr(sweep, "_close_link", lambda ref: "2026-12-11T10:00:00+00:00")
     saved = []
     monkeypatch.setattr(sweep, "_set_title", lambda ref, title: saved.append(ref))
     held.saved = saved
