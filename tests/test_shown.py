@@ -165,8 +165,8 @@ WORKFLOW_STATE_READERS = {
     "src/meta_harness/planner/service.py",
     # A live workflow held for budget.
     "src/meta_harness/planner/budget_api.py",
-    # A canceled goal's live workflows, stopped.
-    "src/meta_harness/planner/sweep.py",
+    # A canceled goal's live workflows, stopped (goal_moves.on_cancel, which the cancel and its dialog read).
+    "src/meta_harness/planner/goal_moves.py",
 }
 RUNNING_STATUS = re.compile(
     r"""status["']?\]?\)?\s*(?:==|!=|===|!==)\s*["']running["']|status\s*=\s*'running'|statuses:\s*\[\s*["']running"""
