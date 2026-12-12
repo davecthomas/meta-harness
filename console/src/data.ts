@@ -106,6 +106,8 @@ function drop(path: string, found: Kept): void {
 
 // How long after a read fails it is read again, while a part shows it: no change may come to read it sooner.
 export const READ_AGAIN_MS = 30_000;
+// What a part says under a read that failed: the store reads it again by itself, so nobody needs to reload.
+export const READS_AGAIN = `The page tries again in ${READ_AGAIN_MS / 1000} seconds.`;
 
 const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
 const isRow = (data: unknown): data is Row => !!data && typeof (data as Row).id === "string";

@@ -1,6 +1,5 @@
 import { speaking } from "../speech/SpeakButton";
-import { errorText } from "../../components/ReadFailed";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { AUTONOMY, AutonomyPicker, autonomyOf } from "./autonomy";
 import { Badge, Group, NumberInput, Stack, Text, TextInput, Textarea } from "@mantine/core";
 import { api, goalTitle, type Goal } from "../../api";
@@ -10,7 +9,10 @@ import { LabelField } from "./LabelField";
 import { RepoPick } from "./RepoPick";
 import { RepoMarker } from "../repos/RepoMarker";
 import { PARALLEL_HELP, parallelLabel } from "./parallel";
-import { useData } from "../../data";
+import { READS_AGAIN, useData } from "../../data";
+import { useAction } from "../../action";
+import { Failed } from "../../components/Failed";
+import { openText } from "../../components/ReadFailed";
 import { budgetUnit } from "./watch";
 
 // Each field an operator set on a goal, edited where the goal page shows it. A save sends only that field.
@@ -119,7 +121,7 @@ function RepoChoice({ value, onChange }: { value: string[]; onChange: (repos: st
   return (
     <Stack gap={4}>
       <RepoPick offered={error ? [] : registered} value={value} onChange={onChange} />
-      {error && <Text size="xs" c="red">The repos could not be loaded: {error}. Reload the page to try again.</Text>}
+      {error && <Text size="xs" c="red">The repos could not be loaded: {openText(error)}. {READS_AGAIN}</Text>}
     </Stack>
   );
 }
@@ -233,27 +235,21 @@ export function ParallelEdit({ goal, readOnly, save, system }: FieldProps & { sy
 }
 
 // How much is done for the goal's tasks without asking (autonomy.tsx): one choice of three, each with hover help.
+// A pick is busy from the press until the page shows the goal saved, and a failure shows under it (action.ts).
 export function AutonomyEdit({ goal, readOnly, save }: FieldProps) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, failed, act } = useAction();
   const now = autonomyOf(goal);
   if (readOnly) return <Text size="sm">{AUTONOMY[now].label}: {AUTONOMY[now].says}</Text>;
   return (
-    <Stack gap={4}>
+    <Stack gap={4} aria-busy={busy || undefined}>
       <AutonomyPicker
         size="xs"
         label="How much Muxxy does without asking"
         disabled={busy}
         value={now}
-        onChange={(value) => {
-          setBusy(true);
-          setError(null);
-          void save({ autonomy: value })
-            .catch((err: unknown) => setError(`It was not saved: ${errorText(err)}. Pick it again.`))
-            .finally(() => setBusy(false));
-        }}
+        onChange={(value) => void act(() => save({ autonomy: value }))}
       />
-      {error && <Text size="xs" c="red">{error}</Text>}
+      {failed && <Failed failure={failed} />}
     </Stack>
   );
 }
@@ -276,7 +272,7 @@ export function AssigneeField({ goal }: { goal: FieldProps["goal"] }) {
   return (
     <Stack gap={0} data-testid="goal-assignee">
       <Text size="sm">{found ? found.label : named}</Text>
-      {error && <Text size="xs" c="orange">The tracker's people could not be read: {error}. The assignee shows as saved. Reload the page to try again.</Text>}
+      {error && <Text size="xs" c="orange">The tracker's people could not be read: {openText(error)}. The assignee shows as saved. {READS_AGAIN}</Text>}
       {people !== null && !found && (
         <Text size="xs" c="orange">
           {named} is not one of the people the tracker can assign now, so the goal's issues stay unassigned. Add them to the tracker, or start a new goal that names another assignee.
@@ -304,7 +300,7 @@ export function ParentField({ goal }: { goal: FieldProps["goal"] }) {
   return (
     <Stack gap={0} data-testid="goal-parent">
       <Text size="sm">{found ? found.label : named.replace(/^jira:/, "")}</Text>
-      {error && <Text size="xs" c="orange">The project's epics could not be read: {error}. The parent shows as saved. Reload the page to try again.</Text>}
+      {error && <Text size="xs" c="orange">The project's epics could not be read: {openText(error)}. The parent shows as saved. {READS_AGAIN}</Text>}
       {epics !== null && !found && (
         <Text size="xs" c="orange">
           {named} is not one of the project's open epics now, so Jira may refuse it as a parent. Muxxy then creates the issue without a parent, and the goal says which. Reopen the epic, or set each issue's parent in Jira.
