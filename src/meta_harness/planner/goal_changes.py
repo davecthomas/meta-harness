@@ -52,11 +52,13 @@ def add(goal_id: str, text: str, who: str, events: Any) -> dict:
     change = {"text": text, "by": who, "at": datetime.now(UTC).isoformat(), "plan_version": None}
     # Locked, so two sends of one change at once save it once.
     with db.session(autocommit=True) as conn, conn.transaction():
-        row = conn.execute("SELECT status, changes FROM planner.goal WHERE id = %s FOR UPDATE", (goal_id,)).fetchone()
-        inbound.found(row, "goal")
-        if row[0] in CLOSED:
+        status, changes = inbound.found(
+            conn.execute("SELECT status, changes FROM planner.goal WHERE id = %s FOR UPDATE", (goal_id,)).fetchone(),
+            "goal",
+        )
+        if status in CLOSED:
             raise GoalClosed("this goal is closed: reopen it first, then describe the change")
-        waiting = [c for c in row[1] or [] if c.get("plan_version") is None]
+        waiting = [c for c in changes or [] if c.get("plan_version") is None]
         if waiting and waiting[-1].get("text") == text:
             return waiting[-1]
         conn.execute(
