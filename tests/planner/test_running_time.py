@@ -37,8 +37,8 @@ class Log:
     def plan(self, minutes: float, task_id: str = "t-plan") -> "Log":
         return self._add("plan_requested", minutes, {"task_id": task_id})
 
-    def created(self, minutes: float, task_id: str, status: str = "queued") -> "Log":
-        return self._add("task_created", minutes, {"status": status}, task_id)
+    def created(self, minutes: float, task_id: str, status: str = "queued", task_type: str = "bug") -> "Log":
+        return self._add("task_created", minutes, {"status": status, "task_type": task_type}, task_id)
 
     def task(self, minutes: float, task_id: str, old: str, new: str) -> "Log":
         return self._add("task_status_changed", minutes, {"from": old, "to": new}, task_id)
@@ -166,6 +166,38 @@ def test_an_older_goal_with_complete_records_has_a_figure_and_one_with_gaps_has_
     assert run(goal("active"), Log(), now=30)["running_seconds"] == seconds(30)
     # But one that is paused with a start and no pause on record is not.
     assert run(goal("paused"), Log(), now=30)["running_seconds"] is None
+
+
+def test_a_planned_goal_with_no_planning_run_on_record_has_no_figure():
+    """An older goal can have a plan and no plan_requested on record. Counting from started_at would leave its
+    planning time out and still show as whole."""
+    log = Log().status(30, "planning", "active")
+    for planned in ({"plan_task_id": "t-plan"}, {"plan_approved_at": at(25)}):
+        got = run(goal("active", started=30, **planned), log, now=60)
+        assert got["running_seconds"] is None and got["running_since"] is None
+    # With its planning run on record, the same goal has its figure.
+    log = Log().plan(5).status(30, "planning", "active")
+    assert run(goal("active", started=30, plan_approved_at=at(25)), log, now=60)["running_seconds"] == seconds(55)
+
+
+def test_a_watching_goal_starts_when_it_starts_and_its_intakes_do_not_move_the_start():
+    """A watching goal's first plan is saved with no planning run, and its intakes plan while it is active."""
+    watching = {"plan_approved_at": at(0), "watch": {"repos": [], "since": at(0).isoformat(), "stopped_at": None}}
+    log = Log().status(0, "planning", "active")
+    assert run(goal("active", started=0, **watching), log, now=30)["running_seconds"] == seconds(30)
+    log.plan(20, "t-intake").created(20, "t-intake", task_type="plan")
+    got = run(goal("active", started=0, **watching), log, now=30)
+    assert got["running_seconds"] == seconds(30) and got["running_since"] == at(0).isoformat()
+
+
+def test_a_plan_review_task_is_planning_so_the_wait_for_approval_still_counts():
+    """A review of the plan is a planning task with no plan_requested of its own. Taken for work, its end
+    stopped the clock while the plan waited for approval."""
+    log = Log().status(0, "paused", "planning").plan(0).created(0, "t-plan", task_type="plan")
+    log.task(10, "t-plan", "running", "closed")
+    log.created(12, "t-review", task_type="plan").task(15, "t-review", "running", "closed")
+    got = run(goal("planning", started=None), log, now=40)
+    assert got["running_seconds"] == seconds(40) and got["running_since"] == at(0).isoformat()
 
 
 class Reader:
