@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
@@ -7,7 +7,7 @@ import { TodaySpend } from "../features/overview/Overview";
 import { Activity } from "../features/repos/Activity";
 import { theme } from "../theme";
 import { ApiError } from "../client";
-import { errorText } from "./ReadFailed";
+import { errorText, ReadFailed, UNREACHED } from "./ReadFailed";
 
 // A section that could not read what it lists says so. It never shows nothing, or its empty state, in place of
 // a failure: "none" must mean there are none.
@@ -28,6 +28,23 @@ test.each([
     </MantineProvider>,
   );
   expect((await screen.findByTestId("read-failed")).textContent).toMatch(said);
+});
+
+test("what an error said of itself shows under Details, and a read with nothing more shows no Details", () => {
+  const { rerender } = render(
+    <MantineProvider theme={theme}>
+      <ReadFailed what="your setup" error={UNREACHED} more="socket hang up" />
+    </MantineProvider>,
+  );
+  const failed = screen.getByTestId("read-failed");
+  expect(within(failed).getByText(/Could not read your setup/).textContent).not.toContain("socket hang up");
+  expect(within(failed).getByTestId("said-details").textContent).toContain("socket hang up");
+  rerender(
+    <MantineProvider theme={theme}>
+      <ReadFailed what="your setup" error={UNREACHED} more="" />
+    </MantineProvider>,
+  );
+  expect(screen.queryByTestId("said-details")).toBeNull();
 });
 
 test("errorText keeps an ApiError's detail and hides any other message", () => {

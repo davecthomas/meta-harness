@@ -99,7 +99,7 @@ function WorkspaceStep({ found, place }: { found: Found; place: Place | null }) 
       <Text mb="md">New goals start with these. You can change them for each goal.</Text>
       <Stack gap="lg">
         {failed ? (
-          <ReadFailed what="your repositories" error={failed} />
+          <ReadFailed what="your repositories" error={failed} more={reachable.more} />
         ) : (
           <Stack gap={4}>
             <RepoPick offered={offered} value={picking ?? planner.repos} onChange={saveRepos} label="Repositories" disabled={picks.busy} />
@@ -165,13 +165,13 @@ export function SetupPage() {
   usePageTitle("Set up Muxxy");
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const { setup, error, refreshing } = useSetup();
+  const { setup, error, more, refreshing } = useSetup();
   // The step it opened at, kept while it is done: finishing a step shows it done, and Continue goes on.
   const [first, setFirst] = useState<StepKey | null>(null);
   useEffect(() => {
     if (setup && !first) setFirst((setup.steps.find((step) => !step.done) ?? setup.steps[setup.steps.length - 1]).key);
   }, [setup, first]);
-  if (error && !setup) return <ReadFailed what="your setup" error={error} />;
+  if (error && !setup) return <ReadFailed what="your setup" error={error} more={more} />;
   if (!setup || !first) return <Center h={240}><Loader aria-label="Loading your setup" /></Center>;
 
   const steps = setup.steps;
@@ -203,7 +203,7 @@ export function SetupPage() {
           Finish later
         </Button>
       </Group>
-      {error && <ReadFailed what="your setup" error={error} />}
+      {error && <ReadFailed what="your setup" error={error} more={more} />}
       <Grid gap="xl">
         <Grid.Col span={{ base: 12, md: 4 }}><StepList steps={steps} open={open} onOpen={go} /></Grid.Col>
         <Grid.Col span={{ base: 12, md: 8 }}>
