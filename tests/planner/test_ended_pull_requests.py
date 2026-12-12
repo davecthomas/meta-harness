@@ -80,7 +80,8 @@ def test_an_issue_opened_again_has_its_next_close_looked_at_for_follow_ups_merge
             "VALUES (%s, %s, 'o/r', 'closed', 't-1', %s)",
             (ref, goal["id"], filed),
         )
-    before = datetime.now(UTC)
+    # From the database's clock, which dates follow_ups_since: the host's clock may be off it.
+    (before,) = conn.execute("SELECT now()").fetchone()
 
     assert store.reopen_link(conn, goal["id"], looked) and store.reopen_link(conn, goal["id"], unlooked)
 

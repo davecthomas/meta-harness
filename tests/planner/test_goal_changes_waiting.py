@@ -2,12 +2,15 @@
 
 """A change saved while a plan drafts revises that plan before any review or approval, YOLO included."""
 
+from datetime import datetime, timedelta
+from types import ModuleType
+
 import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import db
 from meta_harness.config import store as config_store
-from meta_harness.planner import store
+from meta_harness.planner import goal_changes, store
 from meta_harness.planner.service import create_app
 
 from .test_goal_changes_apply import _ask, _plans
@@ -27,6 +30,41 @@ def world():
 
 def _reviews(tasks) -> list[dict]:
     return [t for t in tasks.tasks.values() if t["task_type"] != "plan"]
+
+
+# How far off the database's clock a builder's machine ran: tens of milliseconds, here made a minute so a test
+# run's own pace cannot hide it.
+OFF = timedelta(minutes=1)
+
+
+def python_clock_off(monkeypatch: pytest.MonkeyPatch, by: timedelta, *modules: ModuleType) -> None:
+    """Python's clock, as these modules read it, runs `by` off the database's, as a builder's Docker Postgres does."""
+
+    class Off(datetime):
+        @classmethod
+        def now(cls, tz=None) -> datetime:
+            return datetime.now(tz) + by
+
+    for module in modules:
+        monkeypatch.setattr(module, "datetime", Off)
+
+
+@pytest.mark.parametrize("by", [OFF, -OFF], ids=["ahead", "behind"])
+def test_a_change_goes_into_the_run_it_was_sent_before_and_waits_for_the_run_it_was_sent_during(world, monkeypatch, by):
+    """Whichever way Python's clock is off the database's, the order of a change and a planning run stays."""
+    client, events, tasks = world
+    python_clock_off(monkeypatch, by, goal_changes)
+    goal = _feature(client)
+    _planned(client, events, tasks, goal, [draft("api")])
+
+    _ask(client, goal["id"], "Use less memory.")
+    _ask(client, goal["id"], "Keep it under 1 MB.")
+    shown = _planned(client, events, tasks, goal, [draft("api", title="Build api, lean")])
+
+    changes = client.get(f"/v1/goals/{goal['id']}", headers={"Authorization": "Bearer op-key"}).json()["changes"]
+    assert [c["plan_version"] for c in changes] == [shown["plan"]["version"], None]
+    runs = _plans(tasks, goal["id"])
+    assert len(runs) == 3, "the change sent while the revising run drafted starts one more"
 
 
 def test_a_change_saved_while_a_run_drafts_starts_a_revising_run_when_the_plan_is_saved(world):
