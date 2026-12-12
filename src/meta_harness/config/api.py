@@ -7,6 +7,7 @@
                                           says why when they cannot be listed
     GET  /v1/config/images/programs       the programs a harness image has, ?image= (empty: the default), for a
                                           profile's bash allowlist; 422 says why when they cannot be listed
+    GET  /v1/config/tools                 the tools a harness profile may name, for a profile's tools
     GET  /v1/config/{kind}                the active version, with its document
     GET  /v1/config/{kind}/versions       the version history, newest first
     PUT  /v1/config/{kind}                save a new version: {document, note}; 422 lists every reason it is refused
@@ -32,7 +33,7 @@ from pydantic import BaseModel, Field
 from meta_harness import auth
 from meta_harness.config import ai_models, images, programs, skills, store
 from meta_harness.config.classifiers import classifier_engines
-from meta_harness.config.kinds import KINDS, ConfigError, sandbox_ceiling
+from meta_harness.config.kinds import KINDS, KNOWN_TOOLS, ConfigError, sandbox_ceiling
 from meta_harness.config.models import catalog, embedding_catalog
 from meta_harness import inbound
 
@@ -142,6 +143,11 @@ def router(
             return programs.listed(image)
         except programs.ProgramsUnreadable as err:
             raise errors.YoursToFix(str(err)) from err
+
+    @api.get("/v1/config/tools")
+    def profile_tools(who: str = Depends(operator)) -> dict:
+        """The tools a harness profile may name: the ones the save takes (kinds.KNOWN_TOOLS)."""
+        return {"tools": sorted(KNOWN_TOOLS)}
 
     @api.get("/v1/config/ai-models", dependencies=[Depends(auth.admin_only)])
     def every_model(who: str = Depends(operator)) -> dict:
