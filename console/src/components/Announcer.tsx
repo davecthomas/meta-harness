@@ -1,70 +1,86 @@
 // Created by the meta-harness in run t-9fdeda4a70aa:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { VisuallyHidden } from "@mantine/core";
-import { api, goalTitle } from "../api";
-import { useData } from "../data";
+import { api, goalTitle, type Goal, type Task } from "../api";
+import { fresh, held, shown, useNamed } from "../data";
+import { useOpenGoals } from "../features/goals/openGoals";
 import { useNeedsYou } from "../features/overview/needsYou";
 import { statusOf } from "../features/tasks/shownStatus";
 import { statusLabel } from "./status";
 
-// The one live region in the app shell (docs/technical-design.md, "Accessibility checks and what they leave out"): it says each change in the work to a
-// screen reader, in the words the pages already use. It decides nothing: the needs are the planner's list
-// (features/overview/needsYou.ts), and the tasks and goals follow the change signal every page follows
-// (data.ts), so it has no timer of its own.
+// The one live region in the app shell (docs/technical-design.md, Console, "Live region"): it says each change in the
+// work to a screen reader, in the words the pages already use. It decides nothing: the needs are the planner's list
+// (features/overview/needsYou.ts), whether a task is over is its standing's, and whether a goal ended is the goal's.
+// It reads no list of every task or goal, and has no timer:
+// - a need: each reading of the needs list against the last;
+// - a goal: the open goals, the one read every part that shows them shares (goals/openGoals.ts). One that leaves
+//   them is said from its own row, which the store reads alone when a change names the goal;
+// - a task: each one a change names (data.ts `useNamed`), from its own row read through the store, against how it
+//   stood before. The server lists no tasks by whether they are over, so no list could hold every one going.
 
-const MOST = 200;
 const KEPT = 10;
-
-interface Seen {
-  needs: Set<string>;
-  // Each task's and goal's status words, and whether the service says it is over: nothing here decides that.
-  tasks: Map<string, { words: string; over: boolean }>;
-  goals: Map<string, { words: string; over: boolean }>;
-}
-
-// What changed between two readings, as sentences.
-export function changes(before: Seen, now: Seen, names: { needs: Map<string, string>; tasks: Map<string, string>; goals: Map<string, string> }): string[] {
-  const said: string[] = [];
-  for (const key of now.needs) if (!before.needs.has(key)) said.push(`New need: ${names.needs.get(key)}`);
-  for (const [id, task] of now.tasks) {
-    if (task.over && before.tasks.get(id)?.over === false) said.push(`Task ${names.tasks.get(id)}: ${task.words}`);
-  }
-  for (const [id, goal] of now.goals) {
-    if (goal.over && before.goals.get(id)?.over === false) said.push(`Goal ${names.goals.get(id)}: ${goal.words}`);
-  }
-  return said;
-}
+// The most tasks whose standing the region keeps: the oldest go first.
+const MOST_TASKS = 500;
 
 export function Announcer() {
   const { items } = useNeedsYou();
-  const tasks = useData(api.tasks({}, 0, MOST)).data?.items ?? null;
-  const goals = useData(api.goals([], 0, MOST)).data?.items ?? null;
-  const last = useRef<Seen | null>(null);
+  const { goals } = useOpenGoals();
   const [said, setSaid] = useState<{ id: number; text: string }[]>([]);
   const count = useRef(0);
+  // Each sentence is its own line, added to the ones before: the needs, the goals and each task arrive apart, and a
+  // line that replaced the last could be lost before it was read.
+  const say = useCallback((text: string) => setSaid((was) => [...was, { id: count.current++, text }].slice(-KEPT)), []);
+
+  // The needs and the open goals as last read: null until the first reading, which is only remembered.
+  const needs = useRef<Set<string> | null>(null);
+  const open = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (items === null) return;
+    const before = needs.current;
+    needs.current = new Set(items.map((i) => i.key));
+    if (before) for (const i of items) if (!before.has(i.key)) say(`New need: ${i.need.what || i.title}`);
+  }, [items, say]);
 
   useEffect(() => {
-    // Nothing is said until all three are read once: that first reading is only remembered.
-    if (items === null || tasks === null || goals === null) return;
-    const now: Seen = {
-      needs: new Set(items.map((i) => i.key)),
-      tasks: new Map(tasks.map((t) => [t.id, { words: statusLabel(statusOf(t)), over: !!t.standing?.over }])),
-      goals: new Map(goals.map((g) => [g.id, { words: statusLabel(g.status), over: !!g.ended }])),
-    };
-    const names = {
-      needs: new Map(items.map((i) => [i.key, i.need.what || i.title])),
-      tasks: new Map(tasks.map((t) => [t.id, t.title])),
-      goals: new Map(goals.map((g) => [g.id, goalTitle(g)])),
-    };
-    const before = last.current;
-    last.current = now;
+    if (goals === null) return;
+    const before = open.current;
+    open.current = new Set(goals.map((g) => g.id));
     if (!before) return;
-    const fresh = changes(before, now, names).map((text) => ({ id: count.current++, text }));
-    // Each sentence is its own line, added to the ones before: readings of the three lists arrive apart, and
-    // a line that replaced the last could be lost before it was read.
-    if (fresh.length) setSaid((was) => [...was, ...fresh].slice(-KEPT));
-  }, [items, tasks, goals]);
+    const ended = (goal: Goal | null) => {
+      if (goal?.ended) say(`Goal ${goalTitle(goal)}: ${statusLabel(goal.status)}`);
+      return !!goal?.ended;
+    };
+    for (const id of before) {
+      if (open.current.has(id)) continue;
+      // The goal's row as the store holds it: a change that named it read it alone, which took it off the list. A
+      // goal that left on a whole read of the list is read now; one that is gone, or did not end, says nothing.
+      if (!ended(shown(api.goal(id)))) fresh(api.goal(id)).then(ended, () => undefined);
+    }
+  }, [goals, say]);
+
+  // Whether each task a change named was over when last read. A task first named takes its standing from the row
+  // the store holds, when a page read one; one the console never read is only remembered.
+  const over = useRef(new Map<string, boolean>());
+  const remember = (id: string, now: boolean) => {
+    over.current.delete(id);
+    over.current.set(id, now);
+    if (over.current.size > MOST_TASKS) over.current.delete(over.current.keys().next().value!);
+  };
+  useNamed(({ task }) => {
+    for (const id of task) {
+      const row = held("task", id) as Task | null;
+      if (!over.current.has(id) && row) remember(id, !!row.standing?.over);
+      fresh(api.task(id)).then(
+        (now) => {
+          const was = over.current.get(id);
+          remember(id, !!now.standing?.over);
+          if (was === false && now.standing?.over) say(`Task ${now.title}: ${statusLabel(statusOf(now))}`);
+        },
+        () => undefined,
+      );
+    }
+  });
 
   return (
     <VisuallyHidden role="status" aria-live="polite" data-testid="announcer">

@@ -22,17 +22,14 @@ import { StatGrid, StatTile } from "../../components/StatTile";
 import { Refreshing } from "../../components/Refreshing";
 import { useData } from "../../data";
 
-// A goal that is open: taking in issues, planning them, or waiting on someone. The same list the Goals page's
-// Open filter uses.
-const OPEN_GOALS = ["planning", "active", "paused", "stalled", "budget_exhausted"];
-
 export function Overview() {
   usePageTitle("Overview");
   // What needs the operator: the one list, which the header's inbox counts too (needsYou.ts). Each button that
   // acts on a need says what its send changes, so the list reads again by itself.
   const { items, waiting, error } = useNeedsYou();
-  // The counts, each read as one row and the total: the store reads them again when the work changes.
-  const goals = useData(api.goals(OPEN_GOALS, 0, 1));
+  // The counts: the open goals are the one read every part that shows them shares, and each count of tasks is read
+  // as one row and the total. The store reads them again when the work changes.
+  const goals = useData(api.openGoals());
   // Running counts work an agent is doing now: a task held for a budget or a review is the Needs list's, not this
   // tile's, so each task counts once.
   const running = useData(api.tasks({ stages: ["running"], waiting: false }, 0, 1));
