@@ -16,6 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import db
+from meta_harness.events.client import stable_event_id
 from meta_harness.planner import assignees, settings, sizing, updates
 from meta_harness.planner.service import create_app
 from meta_harness.trackers.base import unknown_person
@@ -353,3 +354,50 @@ def test_a_refusal_is_dropped_once_the_issue_is_assigned_and_older_goals_are_sti
         assert [f["ref"] for f in assignees.not_assigned(events, "g-1", links)] == ["r2"]
     finally:
         assignees.EVENTS_READ = saved
+
+
+def _refusals(events) -> list[dict]:
+    """The issue_not_assigned events the event service stored: one sent twice with the same id is stored once."""
+    return [e for e in events.stored.values() if e["event_type"] == assignees.EVENT]
+
+
+def test_a_refusal_after_the_issue_was_assigned_shows_again_and_a_retried_one_is_recorded_once():
+    events, tracker = Events(), AssigningTracker()
+    goal = {"id": "g-1", "repos": [REPO], "tracker": "github", "tracker_settings": {"assignee": "ghost"}}
+    ref = f"github:{REPO}#7"
+    links = [{"ref": ref, "state": "open"}]
+
+    assert not asyncio.run(assignees.assign_new(goal, tracker, ref, events))
+    assert not asyncio.run(assignees.assign_new(goal, tracker, ref, events))
+    assert len(_refusals(events)) == 1, "the same refusal, tried again, is one event"
+
+    # Someone adds ghost to the tracker, and the next try assigns them.
+    tracker.listed["ghost"] = "Ghost"
+    assert asyncio.run(assignees.assign_new(goal, tracker, ref, events))
+    assert assignees.not_assigned(events, goal["id"], links) == []
+
+    # Later ghost is unassigned and taken off the tracker, and the next try is refused again.
+    del tracker.assigned[ref], tracker.listed["ghost"]
+    assert not asyncio.run(assignees.assign_new(goal, tracker, ref, events))
+    assert not asyncio.run(assignees.assign_new(goal, tracker, ref, events))
+
+    assert len(_refusals(events)) == 2, "the refusal after the assignment is a new event, and its retry is not"
+    [found] = assignees.not_assigned(events, goal["id"], links)
+    assert (found["ref"], found["person"]) == (ref, "ghost") and "Add ghost to the tracker" in found["todo"]
+
+
+def test_a_refusal_keeps_its_id_when_the_issue_was_never_assigned_or_its_events_cannot_be_read():
+    events = Events()
+    goal, who = {"id": "g-1"}, assignees.Who("ghost", "setting")
+    before = stable_event_id(assignees.EVENT, "g-1", "r1", "ghost")
+
+    assignees.report(events, goal, "r1", who, "no such user")
+    assert [e["event_id"] for e in _refusals(events)] == [before], "a refusal recorded before keeps its id"
+
+    class Unreadable(Events):
+        def read(self, *args, **kwargs):
+            raise RuntimeError("the event service is down")
+
+    down = Unreadable()
+    assignees.report(down, goal, "r1", who, "no such user")
+    assert [e["event_id"] for e in _refusals(down)] == [before], "still recorded, as if never assigned"
