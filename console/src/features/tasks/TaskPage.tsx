@@ -39,7 +39,7 @@ import { statusLabel } from "../../components/status";
 import { sayServed } from "../../said";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
 import { statusOf, useNeededTasks } from "./shownStatus";
-import { NoSuchRecord } from "../../components/NoSuchRecord";
+import { NoSuchRecord, readNotFound } from "../../components/NoSuchRecord";
 import { errorMore, errorText, ReadFailed } from "../../components/ReadFailed";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { Refreshing } from "../../components/Refreshing";
@@ -261,8 +261,11 @@ export function TaskPage() {
     });
   };
 
-  usePageTitle(task ? (task.task_type === "plan" ? ((task.external_ref ?? "").startsWith("plan-review") ? PLAN_REVIEW_TASK : PLANNER_TASK) : taskName(task)) : null, "Task");
-  if (!task && taskRead.status === 404) return <NoSuchRecord kind="task" id={taskId} />;
+  // An unknown task's page is NoSuchRecord's, which sets its own title: this page passes no kind, so "Task · Muxxy"
+  // does not replace it.
+  const missing = !task && readNotFound(taskRead);
+  usePageTitle(task ? (task.task_type === "plan" ? ((task.external_ref ?? "").startsWith("plan-review") ? PLAN_REVIEW_TASK : PLANNER_TASK) : taskName(task)) : null, missing ? undefined : "Task");
+  if (missing) return <NoSuchRecord kind="task" id={taskId} />;
   if (!task) return taskRead.error ? <><PageHeader title="Task" /><ErrorAlert error={taskRead.error} more={taskRead.more} /></> : <Center h={240}><Loader /></Center>;
   // A read that failed keeps the task shown, and says why.
   const failed = taskRead.error ? { error: taskRead.error, more: taskRead.more } : logError;
