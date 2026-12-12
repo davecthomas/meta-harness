@@ -133,10 +133,14 @@ def report(
     refused: bool = True,
     actor: str = "planner",
 ) -> None:
-    """Records that the issue was not assigned to who, why, and what to do: once for an issue and person.
+    """Records that the issue was not assigned to who, why, and what to do: once for an issue and person, until
+    the issue is assigned. A refusal after that is a new event, so the goal's page shows it again.
     refused: the tracker refused the person, so asking again changes nothing. reason: the tracker's error, which
-    says what the failure means to System health (a setting, for a person it cannot assign), or its words."""
+    says what the failure means to System health (a setting, for a person it cannot assign), or its words.
+    It reads the event service, so async code calls it in a thread."""
     todo = _todo(who, refused)
+    # An issue never assigned keeps the id its refusals always had.
+    since = _last_assigned(events, goal["id"], ref)
     payload = {"goal_id": goal["id"], "ref": ref, "person": who.person, "reason": str(reason), "todo": todo}
     # Most often the tracker refused the goal's person, which the goal's page shows with what to do.
     log.warning(
@@ -147,7 +151,7 @@ def report(
         payload,
         actor=actor,
         tags={"goal_id": goal["id"]},
-        event_id=stable_event_id(EVENT, goal["id"], ref, who.person),
+        event_id=stable_event_id(EVENT, goal["id"], ref, who.person, *([since] if since else [])),
     )
 
 
@@ -185,6 +189,24 @@ def _goal_events(events: Any, goal_id: str) -> list[dict]:
     return [found[position] for position in sorted(found)]
 
 
+def _last_assigned(events: Any, goal_id: str, ref: str) -> int:
+    """The position of the issue's last issue_assigned event: 0 when it has none, or when the events cannot be
+    read, so the refusal is still recorded. A refusal's id holds it, so a retry records one event."""
+    try:
+        found = _goal_events(events, goal_id)
+    except Exception as err:  # noqa: BLE001 - the refusal is recorded as if the issue was never assigned
+        log.warning("goal %s: could not read its %s events: %s", goal_id, EVENT, err, extra={"problem": "outside"})
+        return 0
+    return max(
+        (
+            int(event.get("position") or 0)
+            for event in found
+            if event.get("event_type") == ASSIGNED and (event.get("payload") or {}).get("ref") == ref
+        ),
+        default=0,
+    )
+
+
 async def _assign(goal: dict, tracker: Any, ref: str, events: Any, actor: str) -> bool | None:
     """Assigns the issue to the goal's person. Returns whether it changed; None when the attempt failed in a
     way the next one may not (a transient error that outlasted its retries)."""
@@ -192,7 +214,8 @@ async def _assign(goal: dict, tracker: Any, ref: str, events: Any, actor: str) -
         who = await person_for(goal, ref)
     except Exception as err:  # noqa: BLE001 - who is assigned never stops the work; the next start looks again
         owner = Who(owners.owner_of(goal), "owner")
-        report(events, goal, ref, owner, f"Muxxy could not read the account of the goal's owner: {err}", False, actor)
+        why = f"Muxxy could not read the account of the goal's owner: {err}"
+        await asyncio.to_thread(report, events, goal, ref, owner, why, False, actor)
         return None
     if not who.person:
         log.info("goal %s: %s is assigned to no one: %s", goal["id"], ref, who.why)
@@ -206,12 +229,13 @@ async def _assign(goal: dict, tracker: Any, ref: str, events: Any, actor: str) -
         # A tracker with no assign call assigns no one.
         return False
     except TrackerError as err:
-        report(events, goal, ref, who, err, not err.retryable, actor)
+        await asyncio.to_thread(report, events, goal, ref, who, err, not err.retryable, actor)
         return None if err.retryable else False
     except Exception as err:  # noqa: BLE001 - who is assigned never stops the work
         # A tracker's own failure is a TrackerError, caught above: what reaches here is unexpected.
         log.warning("assigning %s on %s failed: %s: %s", who, ref, type(err).__name__, err, extra={"problem": "defect"})
-        report(events, goal, ref, who, f"the tracker could not assign {who}: {err}", False, actor)
+        why = f"the tracker could not assign {who}: {err}"
+        await asyncio.to_thread(report, events, goal, ref, who, why, False, actor)
         return None
 
 
