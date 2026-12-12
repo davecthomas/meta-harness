@@ -12,6 +12,7 @@ from meta_harness import db, fallback, passes, work
 from meta_harness.config import store as config_store
 from meta_harness.planner import label_watch, reach, repo_pick, store, watch
 from meta_harness.planner.service import create_app
+from meta_harness.planner.sweep import SweepResult
 from meta_harness.planner.tracker import Issue
 from meta_harness.trackers import jira
 from meta_harness.trackers.base import TrackerError
@@ -576,6 +577,76 @@ def test_an_unreadable_tracker_leaves_the_goal_as_it_was_and_is_read_again(api, 
     _turn(app)
     assert _link(ref)["goal_id"] == goal["id"]
     assert tracker.reads.count(label) == 3, "when the goal started, and by each turn"
+
+
+def _minute_sweep(app, goal, errors=()):
+    """The planner's minute sweep of the goal, as its pass keeps what it could not do (service.each). The sweep
+    itself is not what these tests look at."""
+    import asyncio
+
+    async def one(goal):
+        return SweepResult(goal["id"], errors=list(errors))
+
+    asyncio.run(app.state.each([goal], one, "sweep"))
+
+
+def test_a_read_error_goes_once_a_read_succeeds_with_nothing_to_take_in(api, app, parts, swept):
+    _, tracker, _ = parts
+    goal = _made(api, _label(), repos=[REPO])
+    tracker.unreadable = True
+    _turn(app)
+    assert app.state.sweeps[goal["id"]]["errors"]
+
+    tracker.unreadable = False
+    _turn(app)
+
+    assert swept == [] and app.state.sweeps[goal["id"]]["errors"] == []
+    shown = api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["sweep"]
+    assert shown["errors"] == [] and shown["by_source"] == {label_watch.SOURCE: []}
+
+
+def test_the_minute_sweep_keeps_a_read_error_until_a_read_succeeds(api, app, parts, swept, caplog):
+    _, tracker, _ = parts
+    label = _label()
+    goal = _made(api, label, repos=[REPO])
+    _minute_sweep(app, goal)
+    swept_at = app.state.sweeps[goal["id"]]["at"]
+    tracker.unreadable = True
+
+    with caplog.at_level(logging.WARNING, logger="meta_harness.planner"):
+        _turn(app)
+        _minute_sweep(app, goal)
+        _minute_sweep(app, goal, errors=["o/r: GitHub answered 502"])
+        _turn(app)
+
+    kept = app.state.sweeps[goal["id"]]
+    [problem, failed] = kept["errors"]
+    assert label in problem and "did not answer" in problem and failed == "o/r: GitHub answered 502"
+    assert kept["at"] != swept_at, "the sweep's time is its own"
+    swept_at = kept["at"]
+    shown = api.get("/v1/supervisor", headers=OPERATOR).json()["sweeps_failing"][goal["id"]]
+    assert shown["by_source"] == {label_watch.SOURCE: [problem], "sweep": [failed]}
+    warned = [r for r in caplog.records if r.levelno == logging.WARNING and goal["id"] in r.getMessage()]
+    assert len(warned) == 2, "each list logs once, when it changes: the read error is not wiped and logged again"
+
+    tracker.unreadable = False
+    _turn(app)
+
+    assert app.state.sweeps[goal["id"]]["errors"] == [failed]
+    assert app.state.sweeps[goal["id"]]["at"] == swept_at, "a look does not move the time of the next sweep"
+
+
+def test_a_goal_the_watch_stops_reading_loses_its_read_error_at_the_next_turn(api, app, parts, swept):
+    _, tracker, _ = parts
+    goal = _made(api, _label(), repos=[REPO])
+    tracker.unreadable = True
+    _turn(app)
+    assert app.state.sweeps[goal["id"]]["errors"]
+    _post(api, f"/v1/goals/{goal['id']}/watch", on=False)
+
+    _turn(app)
+
+    assert app.state.sweeps[goal["id"]]["errors"] == []
 
 
 def test_one_goals_failure_does_not_stop_the_next(api, app, parts, swept, monkeypatch):

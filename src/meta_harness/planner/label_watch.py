@@ -22,8 +22,10 @@ now. A goal is looked at by one look at a time. A look:
    `store.add_refs` with an `issue_added` event, and the goal is swept at once. The sweep works in the repo
    the link holds (sweep._take_in_added).
 
-A read that still fails after the transport's retries goes into the goal's sweep errors, nobody is asked, and
-the next turn reads again.
+A read that still fails after the transport's retries goes into the goal's errors under the watch's own name
+(SOURCE, service.swept), beside the sweep's, so neither clears or keeps the other's. Nobody is asked, and the next
+turn reads again. The next read that succeeds replaces them, and a goal the watch no longer reads loses them at
+the next turn.
 """
 
 import asyncio
@@ -45,6 +47,8 @@ log = logging.getLogger("meta_harness.planner")
 JOIN, REOPEN, PLACE, LEAVE = "join", "reopen", "place", "leave"
 # The name of the pass that looks at one goal behind a request (passes.once).
 ONE_GOAL = "label watch of one goal"
+# The name the watch's errors are kept under on a goal, beside the sweep's (service.swept).
+SOURCE = "label watch"
 # The trackers whose issues are in a code repo already: the issue's `repo` is where its work is done.
 IN_THEIR_REPO = (github.SCHEME, own.SCHEME)
 
@@ -59,13 +63,15 @@ def every_seconds() -> float:
 @dataclass
 class Hooks:
     """What the planner service gives the pass: its tracker and events, and the service's own ways to change a
-    goal, sweep one and keep what a sweep could not do."""
+    goal, sweep one, keep what a look could not do (swept(goal_id, errors, source=SOURCE)) and drop it for every
+    goal outside the ones the watch reads (read_only)."""
 
     tracker: Tracker
     events: Events
     change_with: Callable[..., tuple[dict, dict]]
     sweep_one: Callable[[dict], Awaitable[SweepResult]]
-    swept: Callable[[str, list[str]], None]
+    swept: Callable[..., None]
+    read_only: Callable[[set[str]], None]
     # The goals a look is at work on now: a goal is looked at by one look at a time.
     looking: set[str] = field(default_factory=set)
 
@@ -90,8 +96,10 @@ class Looked:
 
 
 async def turn(hooks: Hooks) -> None:
-    """One turn of the pass: each goal that watches, oldest watch first, in a part of its own."""
+    """One turn of the pass: each goal that watches, oldest watch first, in a part of its own. A goal it no
+    longer reads loses what an earlier look could not do, since no look will replace it."""
     goals = await asyncio.to_thread(_watching)
+    hooks.read_only({goal["id"] for goal in goals if reads(goal)})
     for goal in goals:
         await passes.part(f"label watch of goal {goal['id']}", lambda goal=goal: look(hooks, goal))
 
@@ -101,11 +109,16 @@ def _watching() -> list[dict]:
         return store.watching_goals(conn)
 
 
+def reads(goal: dict) -> bool:
+    """Whether the watch reads the goal's label: it watches, and it is open and not paused."""
+    return watch.watching(goal) and goal["status"] != "paused" and goal["status"] in store.OPEN_GOAL_STATUSES
+
+
 async def look(hooks: Hooks, goal: dict) -> Looked:
     """One look at one goal's label, as that goal's work: its keys pay for the model calls, its operator's
-    access reads GitHub. A goal that is not watching, is paused or has ended is not looked at, and nor is one
-    another look is at work on: that look is the look."""
-    if not watch.watching(goal) or goal["status"] == "paused" or goal["status"] not in store.OPEN_GOAL_STATUSES:
+    access reads GitHub. A goal the watch does not read is not looked at, and nor is one another look is at
+    work on: that look is the look."""
+    if not reads(goal):
         return Looked()
     if goal["id"] in hooks.looking:
         return Looked()
@@ -124,7 +137,7 @@ async def _watch_goal(hooks: Hooks, goal: dict) -> Looked:
         issues = await epics.without(await tracker.list_labeled(goal["label"], limit))
     except TrackerError as err:
         problem = f"{goal['label']}: the issues with the label could not be read: {err}"
-        hooks.swept(goal["id"], [problem])
+        hooks.swept(goal["id"], [problem], source=SOURCE)
         return Looked(problems=[problem])
     problems: list[str] = []
     writable = _Writable(goal)
@@ -140,8 +153,8 @@ async def _watch_goal(hooks: Hooks, goal: dict) -> Looked:
             # Its repos may have grown.
             goal = await asyncio.to_thread(_reload, goal)
     result = await hooks.sweep_one(goal) if changed else None
-    if problems or result is not None:
-        hooks.swept(goal["id"], [*problems, *(result.errors if result is not None else [])])
+    # The read succeeded, so this replaces what an earlier look could not do, even with nothing to take in.
+    hooks.swept(goal["id"], [*problems, *(result.errors if result is not None else [])], source=SOURCE)
     return Looked(result, problems)
 
 
