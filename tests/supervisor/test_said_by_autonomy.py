@@ -36,7 +36,7 @@ def test_each_kind_in_the_cases_is_one_sentence_at_yolo_and_todays_at_standard(c
     yolo = said.served(raw, kind, facts, "yolo")
     standard = said.served(raw, kind, facts, "standard")
     assert yolo["wordings"][_key(voice)] == case["served"]["yolo"]
-    assert said.sentences(yolo["wordings"][_key(voice)]) == 1
+    assert len(said.sentences(yolo["wordings"][_key(voice)])) == 1
     assert standard["wordings"][_key(voice)] == case["served"]["standard"]
     # Today's: what served sent before it took the goal's autonomy.
     assert standard == said.served(raw, kind, facts)
@@ -48,9 +48,9 @@ def test_every_kind_is_one_sentence_at_assertive_and_yolo_at_every_voice(kind: s
     for autonomy in said.BRIEF_AT:
         for facts in NAMED:
             served = said.served("raw words for the log", kind, facts, autonomy)
-            assert said.sentences(served["text"]) == 1, (kind, served["text"])
+            assert len(said.sentences(served["text"])) == 1, (kind, served["text"])
             for key, text in served["wordings"].items():
-                assert said.sentences(text) == 1, (kind, key, text)
+                assert len(said.sentences(text)) == 1, (kind, key, text)
                 assert said.breaks(text) == [], (kind, key, text)
             # The cause, and the reason as written, are under Details.
             assert served["details"]["wordings"] == said.served("raw words for the log", kind, facts)["wordings"]
@@ -89,7 +89,7 @@ def test_the_voices_detail_sets_the_word_count_inside_the_sentence():
         for detail in said.voice_settings.DETAILS:
             text = served["wordings"][f"{tone}.{detail}"]
             assert len(text.split()) <= said.WORDS[detail], (detail, text)
-            assert said.sentences(text) == 1
+            assert len(said.sentences(text)) == 1
     assert len(served["wordings"]["casual.low"].split()) < len(served["wordings"]["casual.high"].split())
 
 

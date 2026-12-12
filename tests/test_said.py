@@ -71,20 +71,78 @@ def test_breaks_returns_what_leaks_too():
     assert said.breaks("GitHub answered at /repos/o/r, and it reads it again shortly.") == ["/repos/", "shortly"]
 
 
-def test_every_service_app_has_the_scrubbing_handler(tmp_path):
+def test_install_scrubber_handles_every_http_error_and_marks_the_app():
     from fastapi import FastAPI
     from starlette.exceptions import HTTPException as StarletteHTTPException
-
-    from meta_harness import said
 
     app = FastAPI()
     said.install_scrubber(app)
     assert StarletteHTTPException in app.exception_handlers
-    import inspect
+    assert app.state.scrubs_details is True
 
-    for mod in ("edge.app", "tasks.service", "planner.service", "scheduler.service", "events.service"):
-        src = inspect.getsource(__import__(f"meta_harness.{mod}", fromlist=["x"]))
-        assert "said.install_scrubber(app)" in src, mod
+
+def _service_apps(tmp_path: Path) -> dict:
+    """Each service's app as its factory builds it, with stand-ins for what it calls. No lifespan runs, so no
+    database is reached."""
+    from meta_harness.edge.app import create_app as edge
+    from meta_harness.events.service import create_app as events
+    from meta_harness.planner.service import create_app as planner
+    from meta_harness.scheduler.service import create_app as scheduler
+    from meta_harness.tasks.service import create_app as tasks
+
+    keys = {"op-key": "op@example.com"}
+    return {
+        "edge": edge(dist=tmp_path, operators=set(), service_key="svc-key"),
+        "tasks": tasks(None, caller_keys=keys, service_keys={}),
+        "planner": planner(None, None, None, operator_keys=keys, service_keys={}, sweep_seconds=0),
+        "scheduler": scheduler(None, interval=0, operator_keys=keys, service_keys={}),
+        "events": events(database_url="postgresql://unused/unused", service_keys={"svc-key": "planner"}),
+    }
+
+
+def test_every_service_app_has_the_scrubbing_handler(tmp_path):
+    """The flag install_scrubber sets, read from each app its factory builds: the call is live, not just in the
+    source, and tests/conftest.py reads the same flag."""
+    from starlette.exceptions import HTTPException as StarletteHTTPException
+
+    for name, app in _service_apps(tmp_path).items():
+        assert getattr(app.state, "scrubs_details", False), name
+        assert StarletteHTTPException in app.exception_handlers, name
+
+
+@pytest.mark.parametrize(
+    "detail",
+    [
+        "Could not merge. ConnectionError: refused",
+        'Could not merge. GitHub PUT /repos/o/r/pulls/3/merge answered 405: {"message": "Base branch was modified. '
+        'Review and try again.", "documentation_url": "https://docs.github.com/rest"}',
+        "Could not merge. Try again. PUT /repos/o/r/pulls/3/merge answered 405",
+    ],
+)
+def test_a_raw_error_placed_last_is_scrubbed_like_the_rest(detail: str) -> None:
+    """The last sentence stays whole only when it holds no internals: a raw error is not a remedy."""
+    scrubbed = said.scrub_detail(detail)
+    assert said.leaks(scrubbed) == [], scrubbed
+    assert scrubbed.startswith("Could not merge.")
+
+
+def test_a_plain_remedy_stays_whole_and_the_rest_is_scrubbed() -> None:
+    assert said.scrub_detail("Could not merge at 0123456789abcdef. Try again.") == "Could not merge. Try again."
+    assert said.scrub_detail("Could not save. Open {goal} and try e.g. a smaller budget.") == (
+        "Could not save. Open {goal} and try e.g. a smaller budget."
+    )
+
+
+def test_a_uuid_in_an_error_stays_whole() -> None:
+    detail = "no run 3f2b8c1a-1234-4abc-9def-0123456789ab. Try again."
+    assert said.scrub_detail(detail) == detail
+
+
+def test_an_error_that_is_all_internals_answers_the_plain_fallback_not_the_raw_text() -> None:
+    from meta_harness import errors
+
+    assert said.scrub_detail('{"message": "boom"}') == errors.NO_TEXT
+    assert said.scrub_detail("GET /repos/o/r/pulls/1") == errors.NO_TEXT
 
 
 def test_detail_with_exception_class_answers_without_it_and_keeps_remedy():
@@ -110,6 +168,57 @@ def test_checked_leaves_out_sentences_that_break_the_rule_and_keeps_the_rest() -
     text = "Fixed in 0123456789abcdef0123. The save works. It lands shortly.\n\n```\nsoon_x = {}\n```\nUse `a_b` here."
 
     assert said.checked(text) == "The save works.\n\n```\nsoon_x = {}\n```\nUse `a_b` here."
+
+
+def test_sentences_keeps_a_list_marker_and_an_abbreviation_with_their_sentence() -> None:
+    assert said.sentences("1. Call plan_task_id here. Then go on.") == ["1. Call plan_task_id here.", "Then go on."]
+    assert said.sentences("  - First. Second.") == ["- First.", "Second."]
+    assert said.sentences("See e.g. plan_task_id. Then go on.") == ["See e.g. plan_task_id.", "Then go on."]
+    assert said.sentences("E.g. this, i.e. that, A vs. B, and so on etc. All one.") == [
+        "E.g. this, i.e. that, A vs. B, and so on etc. All one."
+    ]
+    # A stop inside a code span, or inside a number, ends no sentence; an ellipsis, a question and a shout do.
+    assert said.sentences("Run `a. b` now. It costs 1.25 more… Why? Because!") == [
+        "Run `a. b` now.",
+        "It costs 1.25 more…",
+        "Why?",
+        "Because!",
+    ]
+
+
+def test_sentences_drops_a_line_left_with_only_its_marker() -> None:
+    assert said.sentences("1.") == []
+    assert said.sentences("- ") == []
+    assert said.sentences("   ") == []
+
+
+def test_checked_leaves_no_lone_list_marker() -> None:
+    assert said.checked("1. Call plan_task_id here.\n2. Then go on.") == "2. Then go on."
+    # The marker stays with what is left of its line, so the list still numbers it.
+    assert said.checked("1. Call plan_task_id here. Then go on.") == "1. Then go on."
+    assert said.checked("  - Uses max_tokens. Kept.") == "  - Kept."
+
+
+def test_checked_leaves_out_a_sentence_with_an_abbreviation_whole() -> None:
+    assert said.checked("See e.g. plan_task_id. Then go on.") == "Then go on."
+
+
+def test_checked_does_not_read_indented_code() -> None:
+    text = "Run this:\n\n    indented_code = 1\n\tmore_code = 2\n\n    after_a_gap = 3\n\nDone."
+    assert said.checked(text) == text
+    # An indented line straight after prose goes on with that paragraph, so it is read.
+    assert said.checked("Some prose.\n    then plan_task_id here.") == "Some prose."
+
+
+def test_checked_does_not_read_a_table() -> None:
+    text = "The columns:\n\n| col_a | col_b |\n| --- | --- |\n| 1 | 2 |\n\nDone."
+    assert said.checked(text) == text
+
+
+def test_checked_keeps_a_line_it_drops_nothing_from_as_written() -> None:
+    """A hard line break (two trailing spaces) and the spacing between sentences stay."""
+    text = "First line.  \nSecond.  Third."
+    assert said.checked(text) == text
 
 
 def test_capped_reason_under_cap_comes_back_whole():
@@ -235,7 +344,7 @@ def test_every_wait_has_its_sentence_and_its_few_words_and_the_consoles_cases_ar
     served = _waits_cases()
     for name, one in served.items():
         assert said.breaks(one["text"]) == [], name
-        assert said.sentences(one["text"]) <= 2, name
+        assert len(said.sentences(one["text"])) <= 2, name
         assert one["kind"] == f"waits_{name}" and one["short"]
     listed = json.loads((Path(__file__).parent / "waits_cases.json").read_text())
     assert listed == served, "rewrite tests/waits_cases.json from said.waits_served (tests/test_said.py _waits_cases)"
@@ -260,7 +369,7 @@ def test_the_planner_panels_sentences_are_served_and_the_consoles_cases_are_the_
     assert set(served) == set(said.UPDATES)
     for name, one in served.items():
         assert said.breaks(one["text"]) == [], name
-        assert said.sentences(one["text"]) <= 2, name
+        assert len(said.sentences(one["text"])) <= 2, name
         assert (
             "I am" in one["wordings"]["formal.low"]
             or "I " not in one["text"]
