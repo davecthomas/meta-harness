@@ -73,6 +73,11 @@ export function rowsAre(kind: RowKind, described: (id: string) => Read<any>): vo
   alone[kind] = described;
 }
 
+// The newest row the store holds for a task or a goal, from whichever read brought it, or null when no read has.
+export function held(kind: RowKind, id: string): Row | null {
+  return rows.get(`${kind}:${id}`)?.row ?? null;
+}
+
 // How many reads the store keeps. Past it, the oldest that no part shows and no read is under way for go: a
 // tab left open for days would otherwise keep every task it ever read alone.
 const MOST_KEPT = 400;
@@ -290,7 +295,45 @@ export function changed(what: Change | readonly Change[], except: string | null 
     else for (const id of how) single.set(`${found.read.about.rows!.kind}:${id}`, alone[found.read.about.rows!.kind]!(id));
   }
   for (const described of single.values()) reads.push(readNow(described));
+  // Told after the store's own reads have begun, so a part that reads a row a change names shares that read.
+  if (!away) {
+    const rowsNamed = named(changes);
+    if (rowsNamed.task.length || rowsNamed.goal.length) for (const hear of hearing) hear(rowsNamed);
+  }
   return Promise.all(reads).then(() => undefined);
+}
+
+// The tasks and goals a batch of changes names, each by its id.
+export type Named = Record<RowKind, string[]>;
+
+// The parts that follow the rows each batch of changes names (useNamed).
+const hearing = new Set<(named: Named) => void>();
+
+// The task and goal rows a batch of changes touches: each one a change names, when the change is of a kind the
+// row's own read is on (`rowsAre`), by the same rule as every other read (`touches`).
+function named(changes: readonly Change[]): Named {
+  const found: Named = { task: [], goal: [] };
+  for (const kind of ["task", "goal"] as const) {
+    const one = alone[kind];
+    if (!one) continue;
+    const ids = new Set(changes.flatMap((change) => (change[kind] && touches(one(change[kind]!).about, [change]) ? [change[kind]!] : [])));
+    found[kind] = [...ids];
+  }
+  return found;
+}
+
+// Tells `hear` the tasks and goals each batch of changes names, while the part is shown: for a part that follows
+// each row a change names however long the list it would be in, such as the live region (components/Announcer.tsx).
+// It is told what the stream and each send tell the store, no second stream. A tab out of view tells it when it is
+// looked at again, when the store reads what it heard.
+export function useNamed(hear: (named: Named) => void): void {
+  const latest = useRef(hear);
+  latest.current = hear;
+  useEffect(() => {
+    const tell = (named: Named) => latest.current(named);
+    hearing.add(tell);
+    return () => void hearing.delete(tell);
+  }, []);
 }
 
 // Reads a described read now, whether or not a part shows it yet. Two calls at once make one read, and a call
@@ -300,8 +343,9 @@ export function readNow<T>(described: Read<T>): Promise<void> {
 }
 
 // Reads now and gives the answer: for a send built from the newest state, such as a whole document saved with
-// one field changed, or a read the person asked for with a press. A read that fails rejects with why, so no send
-// is built on an old copy: a service's refusal as the ApiError it answered, so the page says its words.
+// one field changed, a read the person asked for with a press, or a row a change names that a part compares with
+// what it saw before (the live region). A read that fails rejects with why, so no send is built on an old copy: a
+// service's refusal as the ApiError it answered, so the page says its words.
 export async function fresh<T>(described: Read<T>): Promise<T> {
   const found = entry(described);
   await read(found, true);
