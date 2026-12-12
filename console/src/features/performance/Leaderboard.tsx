@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMediaQuery } from "@mantine/hooks";
 import { Anchor, Card, Group, Modal, Stack, Table, Text } from "@mantine/core";
-import symbol from "../../brand/muxxy-symbol.svg";
+import symbol from "../../brand/muxxy-symbol-small.svg";
 import type { Board, BoardRow } from "./api";
 import { dollarHours } from "../../money";
 
