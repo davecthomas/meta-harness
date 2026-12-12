@@ -315,6 +315,8 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
   // Planning with no plan and no planning task yet: the task waits its turn (for a sandbox, say). The server
   // serves that as the decision's state, and the page looks again for the task.
   const waiting = shown?.decision?.state === "waiting";
+  // YOLO stopped on the plan, and it waits for its owner. Nothing is at work on it, so it is read on no pace.
+  const yoloStopped = shown?.decision?.state === "stopped";
   // The clock the planning times are told by, new each second.
   const now = useNow();
 
@@ -427,6 +429,9 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
   // Whether the plan may be approved is its decision's: it offers Approve, as a button or beside a running review.
   // Unsaved edits on this page are the one thing it cannot know.
   const asks = shown.decision;
+  // Whether the Plan tab's decision bar says the decision's sentence above this section: it does, except for a
+  // YOLO goal's quiet plan, which has no decision bar (yolo.for_page).
+  const barSays = embedded && !asks?.quiet;
   const offers = (action: string) => !!asks && (asks.buttons.some((b) => b.action === action) || asks.link?.action === action);
   const canApprove = !!plan && offers("approve_plan") && !dirty && !drafting;
   // Why the plan can't be approved, in a person's words. The plan's own `invalid` is written for the planning
@@ -480,11 +485,15 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
           <Text size="sm" c="dimmed">{goal.standing?.reason ? <Said raw={goal.standing.reason} /> : "Waiting for the planning task to start."}</Text>
         </Stack>
       )}
+      {/* Why YOLO stopped is the decision's sentence (planner/actions.py), said once: here only when no decision
+          bar above says it. */}
+      {yoloStopped && !barSays && (
+        <Text size="sm" mb="md" data-testid="plan-stopped">{shown.decision?.says}</Text>
+      )}
       {drafting && (
         // What the planner is doing is the decision's sentence (planner/actions.py): the run writing the plan, or
-        // the step Muxxy is on once it ended. On the Plan tab the decision bar above says it, except for a YOLO
-        // goal's quiet plan, which has no decision bar (yolo.for_page).
-        <Alert color="blue" mb="md" title={embedded && !shown.decision?.quiet ? undefined : shown.decision?.says} data-testid="plan-drafting">
+        // the step Muxxy is on once it ended. On the Plan tab the decision bar above says it (barSays).
+        <Alert color="blue" mb="md" title={barSays ? undefined : shown.decision?.says} data-testid="plan-drafting">
           <Group gap="xs">
             <Loader size="xs" />
             <Text size="sm">
