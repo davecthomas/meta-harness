@@ -1218,7 +1218,7 @@ characters), or with a note on Plan again. Both go through `goal_changes.add` (`
 `plan_version` stays null until a plan takes the change in. A met or canceled goal refuses a change with "reopen it
 first" (409). `GET /v1/goals/{id}` returns `changes`, oldest first.
 
-**Watch columns.** Three nullable columns hold the label watch (`docs/specs/watch-a-label.md`). `planner.goal.watch`
+**Watch columns.** Three nullable columns hold the label watch. `planner.goal.watch`
 is JSON, `{"repos", "since", "stopped_at"}`. `planner.goal.intake_at` is when the goal's open intake started.
 `planner.issue_link.repo_reason` is why the planner chose the issue's repo. `store.set_watch`, `store.set_intake`
 and `store.set_link_repo_reason` save them, and `store.place_link` gives an issue held for its repo the repo and

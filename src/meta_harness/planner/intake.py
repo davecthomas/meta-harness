@@ -1,6 +1,6 @@
 # Created by the meta-harness in run t-0a58c4559386:run-1 on harness:pi-careful/claude:claude-opus-5-5.
 
-"""A watching goal's intake: its new issues planned while the goal stays active (docs/specs/watch-a-label.md, 3).
+"""A watching goal's intake: its new issues planned while the goal stays active (the design, "The intake").
 
 A watching goal (watch.py) takes in issues while it works. An issue no plan decided on never becomes a task
 (store.plan_covers), so each new one needs a plan. An intake is that planning run, and the plan it writes,

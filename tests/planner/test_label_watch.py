@@ -1,6 +1,6 @@
 # Created by the meta-harness in run t-343872899a1c:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-"""The label watch (docs/specs/watch-a-label.md, part 2; planner/label_watch.py)."""
+"""The label watch (docs/technical-design.md, "The label watch"; planner/label_watch.py)."""
 
 import dataclasses
 import logging

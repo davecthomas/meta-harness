@@ -8,7 +8,7 @@ Production shows the problem is real. Runs have compacted 30 times, and some of 
 
 ## What happens today
 
-- The harness server tells the agent that every model has a context window of 200,000 tokens and answers of 8,192 tokens (`images/harness-pi/server/harness.ts`). The real limits differ by model.
+- The harness server tells the agent that every model has a context window of 200,000 tokens (`images/harness-pi/server/harness.ts`). The real windows differ by model. A run's largest answer is its model's own, from `config/output_limits.json` (`run_service/routing.py`, `output_limit`).
 - The agent compacts with its own defaults: it starts when 16,384 tokens are left and keeps the most recent 20,000.
 - The run's own model writes the summary, and that is the most expensive model the run uses.
 - Nothing fixes what a summary must hold. The task's text, its acceptance checks and the agent's plan survive only when the summarizing model happens to keep them.
@@ -16,9 +16,9 @@ Production shows the problem is real. Runs have compacted 30 times, and some of 
 
 ## What we want
 
-### Each model's real limits
+### Each model's real context window
 
-The context window and the largest answer come from configuration, for each model a run can be given. The harness server uses the limits of its run's model. A model with no limits configured stops the service at startup, by name, like any other bad setting.
+The context window comes from configuration, for each model a run can be given, as the largest answer does. The harness server uses the window of its run's model. A model with no window configured stops the service at startup, by name, like any other bad setting.
 
 ### Compaction starts before a call fails
 

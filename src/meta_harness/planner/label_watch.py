@@ -1,6 +1,6 @@
 # Created by the meta-harness in run t-343872899a1c:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-"""The label watch (docs/specs/watch-a-label.md, part 2): the one reader of a watching goal's label.
+"""The label watch (docs/technical-design.md, "The label watch"): the one reader of a watching goal's label.
 
 A repeating pass of the planner, every MH_LABEL_WATCH_SECONDS (300). Each turn takes the goals that watch and
 have not stopped, oldest watch first, and looks at each (`look`), as that goal's work and in a part of its own
