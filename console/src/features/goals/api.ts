@@ -7,6 +7,8 @@ import { sourceQuery, type IssueSource } from "../trackers/api";
 import type { Diagnosis, Goal, IssueLink, MhEvent, Page } from "../../api";
 import type { Served } from "../../said";
 import type { PlannerUpdate, PlannerUpdatesRead } from "./PlannerUpdates";
+import type { DescriptionsFound, FoundKey, IssueList } from "./issueFinder";
+import type { SimilarAnswer, SimilarGoal } from "./SimilarGoals";
 
 // An issue an ended goal created and left open: why the goal did not finish it, served for Said, and the choice
 // that fits it, where one does (planner/cancel_issues.py left_why).
@@ -423,6 +425,9 @@ export interface UnstickResult { done: UnstickMove[]; failed: (UnstickMove & { w
 // standing counts the issues the planner refused.
 const GOAL_ROW: Kind[] = ["goal", "task", "issue", "plan", "spend"];
 
+// The repos and tracker an issue-picker read asks of (planner/issue_finder.py).
+const pickFrom = (repos: string[], source?: IssueSource) => ({ repos: repos.join(","), ...sourceQuery(source) });
+
 // A goal's next steps as the planner serves them (planner/next_steps.py): what it would do next if it carried
 // the work on, each with the statement of a new goal, and the goal started from it when one was.
 export interface NextStep {
@@ -497,6 +502,20 @@ export const goalsApi = {
     send<Goal & { issues: IssueLink[]; said?: string[] }>(`/v1/goals/${goalId}/changes`, { method: "POST", body: JSON.stringify({ text }) }, { changes: [{ kinds: ["goal", "issue", "plan", "needs"], goal: goalId }] }),
   labelIssues: (repo: string, label: string, source?: IssueSource) =>
     read<LabelIssue[]>(`/v1/repos/${repo}/issues` + query({ label, ...sourceQuery(source) }), { on: ["issue"] }, (r: unknown) => listed(r, "issues")),
+  // The issue picker's reads: a tracker's open issues to pick from, the ones whose description has the typed words,
+  // and issues by key, each with why it cannot be picked. An issue that joins or leaves a goal changes which goal
+  // holds it.
+  openIssues: (repos: string[], source?: IssueSource) => read<IssueList>("/v1/trackers/issues/list" + query(pickFrom(repos, source)), { on: ["issue"] }),
+  issueSearch: (text: string, repos: string[], source?: IssueSource) =>
+    read<DescriptionsFound>("/v1/trackers/issues/search" + query({ q: text.slice(0, 200), ...pickFrom(repos, source) }), { on: ["issue"] }),
+  issuesByKey: (keys: string[], repos: string[], source?: IssueSource) =>
+    read<{ found: FoundKey[] }>("/v1/trackers/issues/find" + query({ keys: keys.join(","), ...pickFrom(repos, source) }), { on: ["issue"] }),
+  // The open goals a new goal's description is close to, sent as the person types; and what they said of one shown.
+  // Each records what was shown or said: the cut-off is set from those records.
+  similarGoals: (description: string) =>
+    send<{ goals: SimilarGoal[]; checked: boolean }>("/v1/goals/similar", { method: "POST", body: JSON.stringify({ description }) }, {}),
+  answerSimilar: (goal: SimilarGoal, answer: SimilarAnswer, newGoalId = "") =>
+    send<{ recorded: string }>("/v1/goals/similar/answer", { method: "POST", body: JSON.stringify({ goal_id: goal.goal_id, score: goal.score, answer, new_goal_id: newGoalId }) }, {}),
   // The title a goal with this description would get, saved nowhere: the New goal page shows it as its title.
   goalTitle: (statement: string) => send<{ title: string }>("/v1/goals/title", { method: "POST", body: JSON.stringify({ statement }), headers: SAVES_NOTHING }, {}),
   // The GitHub permission the goal's issues need before it starts, from their Paths: Need objects, none when it is there.

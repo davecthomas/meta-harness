@@ -1,10 +1,12 @@
 // The issue picker's reads: the open issues it keeps, issues by key, and a search of descriptions
-// (planner/issue_finder.py).
+// (planner/issue_finder.py). Each is described in the goals feature's api.ts, and the store holds one copy of each
+// (data.ts), so every part showing the same repos' issues shares it and hears what changes it.
 
 import { useEffect, useState } from "react";
-import { call, query } from "../../client";
+import { api } from "../../api";
 import { errorText } from "../../components/ReadFailed";
-import { sourceQuery, type IssueSource } from "../trackers/api";
+import { fresh, readNow, useData } from "../../data";
+import type { IssueSource } from "../trackers/api";
 import { holderName } from "./holder";
 
 export interface FoundIssue {
@@ -26,6 +28,15 @@ export interface IssueList {
   error: string;
 }
 
+// The issues whose description has the typed words. more: there are others. superseded: a newer search of the
+// same person's ended this one. error: why descriptions were not searched.
+export interface DescriptionsFound {
+  issues: FoundIssue[];
+  more: boolean;
+  superseded: boolean;
+  error: string;
+}
+
 export interface FoundKey {
   key: string;
   issue: FoundIssue | null;
@@ -33,15 +44,11 @@ export interface FoundKey {
   why: string;
 }
 
-const BASE = "/v1/trackers/issues";
-const of = (repos: string[], source?: IssueSource) => ({ repos: repos.join(","), ...sourceQuery(source) });
-
+// Issues by key, read now through the store: for a key the person typed whole or pasted. links: the links the
+// keys were read from, by key. The service is sent the link, which tells it the site.
 export const finder = {
-  list: (repos: string[], source?: IssueSource) => call<IssueList>(`${BASE}/list` + query(of(repos, source))),
-  search: (q: string, repos: string[], source?: IssueSource) =>
-    call<{ issues: FoundIssue[]; more: boolean; superseded: boolean; error: string }>(`${BASE}/search` + query({ q: q.slice(0, 200), ...of(repos, source) })),
-  find: (keys: string[], repos: string[], source?: IssueSource) =>
-    call<{ found: FoundKey[] }>(`${BASE}/find` + query({ keys: keys.join(","), ...of(repos, source) })),
+  find: (keys: string[], repos: string[], source?: IssueSource, links: Record<string, { link: string }> = {}) =>
+    fresh(api.issuesByKey(keys.map((key) => links[key]?.link ?? key), repos, source)),
 };
 
 // What a paste of keys comes to, checked as the picker checks one: the issues a goal can take, by the key they
@@ -53,10 +60,9 @@ export interface ReadKeys {
   why: string[];
 }
 
-// links: the links the keys were read from, by key. The service is sent the link, which tells it the site.
 export async function readKeys(keys: string[], repos: string[], source?: IssueSource, goalId?: string, links: Record<string, { link: string }> = {}): Promise<ReadKeys> {
   try {
-    const { found } = await finder.find(keys.map((key) => links[key]?.link ?? key), repos, source);
+    const { found } = await finder.find(keys, repos, source, links);
     const taken: ReadKeys["taken"] = [];
     const why: string[] = [];
     for (const { key, issue, why: reason } of found) {
@@ -70,65 +76,36 @@ export async function readKeys(keys: string[], repos: string[], source?: IssueSo
   }
 }
 
-// The lists read since the page loaded, so opening the picker again shows one at once and reads it again
-// behind it. At most KEPT_MOST are kept.
-const kept = new Map<string, IssueList>();
-const KEPT_MOST = 10;
-export const forgetIssueLists = () => kept.clear();
-window.addEventListener("mh:signed-out", forgetIssueLists);
-
-// The open issues to pick from, read when the picker opens. null until the first read. failed: why the newest
-// read failed, whether or not older issues are still shown. again: read them once more.
+// The open issues to pick from, read when the picker opens. Opening it again shows the store's copy at once and
+// reads it again behind it. null until the first read. failed: why the newest read failed, whether or not older
+// issues are still shown. again: read them once more.
 export function useOpenIssues(opened: boolean, repos: string[], source?: IssueSource) {
-  const key = JSON.stringify(of(repos, source));
-  const [read, setRead] = useState<{ key: string; list: IssueList | null; failed: string }>({ key: "", list: null, failed: "" });
-  const [tries, setTries] = useState(0);
-  useEffect(() => {
-    if (!opened || !repos.length) return;
-    let stale = false;
-    setRead({ key, list: kept.get(key) ?? null, failed: "" });
-    finder.list(repos, source).then(
-      (list) => {
-        if (!kept.has(key) && kept.size >= KEPT_MOST) kept.delete(kept.keys().next().value!);
-        kept.set(key, list);
-        if (!stale) setRead({ key, list, failed: list.error });
-      },
-      (err) => !stale && setRead({ key, list: kept.get(key) ?? null, failed: errorText(err) }),
-    );
-    return () => {
-      stale = true;
-    };
-    // The repos and source by what they say.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [opened, key, tries]);
-  const now = read.key === key ? read : { list: null, failed: "" };
-  return { list: now.list, failed: now.failed, again: () => setTries((n) => n + 1) };
+  const described = opened && repos.length ? api.openIssues(repos, source) : null;
+  const { data, error } = useData(described);
+  return { list: data, failed: error ?? data?.error ?? "", again: () => void (described && readNow(described)) };
 }
 
 export const PAUSE_MS = 300;
 
-// The issues whose description has the typed words, asked for once the typing pauses. An answer for older text
-// is dropped, and the service ends a person's older search when their newer one arrives.
+const SUPERSEDED = "another search took its place. Change the text to search again";
+
+// The issues whose description has the typed words, asked for once the typing pauses. Only the answer for the
+// text in the field shows, and the service ends a person's older search when their newer one arrives.
 export function useDescriptions(opened: boolean, text: string, repos: string[], source?: IssueSource) {
-  const key = JSON.stringify([text, of(repos, source)]);
-  const none = { key: "", issues: [] as FoundIssue[], more: false, failed: "" };
-  const [found, setFound] = useState(none);
-  const wanted = opened && repos.length > 0 && text.length > 1;
+  const described = opened && repos.length > 0 && text.length > 1 ? api.issueSearch(text, repos, source) : null;
+  const path = described?.path ?? null;
+  // The search the typing paused on.
+  const [paused, setPaused] = useState<string | null>(null);
   useEffect(() => {
-    if (!wanted) return;
-    let stale = false;
-    const pause = setTimeout(() => {
-      finder.search(text, repos, source).then(
-        (r) => !stale && setFound({ key, issues: r.issues, more: r.more, failed: r.superseded ? "another search took its place. Change the text to search again" : r.error }),
-        (err) => !stale && setFound({ ...none, key, failed: errorText(err) }),
-      );
-    }, PAUSE_MS);
-    return () => {
-      stale = true;
-      clearTimeout(pause);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wanted, key]);
-  const now = wanted && found.key === key ? found : none;
-  return { ...now, searching: wanted && found.key !== key };
+    if (!path) return;
+    const pause = setTimeout(() => setPaused(path), PAUSE_MS);
+    return () => clearTimeout(pause);
+  }, [path]);
+  const asked = path !== null && paused === path;
+  const { data, error, loading, refreshing } = useData(asked ? described : null);
+  // A search a newer one ended, shown again while the store reads it once more, is still being searched.
+  const ended = !!data?.superseded;
+  const searching = described !== null && (!asked || loading || (ended && refreshing));
+  if (!asked || searching) return { issues: [] as FoundIssue[], more: false, failed: "", searching };
+  return { issues: data?.issues ?? [], more: !!data?.more, failed: error ?? (ended ? SUPERSEDED : data?.error ?? ""), searching };
 }
