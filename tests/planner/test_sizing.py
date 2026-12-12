@@ -257,6 +257,12 @@ def _payloads(events, event_type: str) -> list[dict]:
     return [p for t, p in events.events if t == event_type]
 
 
+def _sized(events, ref: str) -> list[tuple[str, str]]:
+    """The goal and cost of each issue_sized the event service kept for the issue, in the order recorded."""
+    kept = [e["payload"] for e in events.stored.values() if e["event_type"] == "issue_sized"]
+    return [(p["goal_id"], p["usd_cost"]) for p in kept if p["ref"] == ref]
+
+
 def test_a_large_issue_is_held_with_its_split_until_an_operator_runs_it_anyway(world):
     client, events, tracker, tasks, sizer = world
     goal = _goal(client)
@@ -421,7 +427,7 @@ def test_an_issue_another_goal_takes_while_the_sweep_sizes_it_stays_that_goals(w
     swept = _sweep(client, goal)
 
     assert swept["joined"] == [] and swept["held"] == [] and _task(tasks, ref) is None
-    assert _payloads(events, "issue_sized") == []
+    assert _sized(events, ref) == [(goal["id"], "0.0002")], "the goal that paid for the sizing records its cost"
     with db.connect(autocommit=True) as conn:
         link = store.link(conn, ref)
     assert (link["goal_id"], link["size"]) == (other["id"], None), "the other goal's link is left as it was"
@@ -450,8 +456,9 @@ def test_an_issue_removed_while_the_sweep_sizes_it_makes_no_task(world):
 
     assert sizer.calls == [ref, ref]
     assert swept["joined"] == [] and _task(tasks, ref) is None, "a removed issue makes no task"
+    assert _sized(events, ref) == [(goal["id"], "0.0002")] * 2, "the sizing paid for as it was removed is recorded"
     with db.connect(autocommit=True) as conn:
-        assert store.link(conn, ref)["size"] == "large", "its sizing is not recorded after it was removed"
+        assert store.link(conn, ref)["size"] == "large", "its sizing is not saved after it was removed"
 
 
 def test_an_issue_is_released_for_a_task_only_to_the_goal_that_holds_it(world):
@@ -498,7 +505,9 @@ def test_an_issue_whose_repo_is_removed_while_the_sweep_sizes_it_makes_no_task(w
         assert store.link(conn, ref) is None, "the removed issue is not put back on the goal"
 
 
-def test_an_issue_whose_repo_is_removed_while_the_model_sizes_it_makes_no_task(world):
+def test_an_issue_whose_repo_is_removed_while_the_model_sizes_it_makes_no_task_and_records_its_cost(world):
+    """The sizing was paid for, but the sweep returned before it recorded issue_sized, so the Costs page never
+    counted it."""
     from meta_harness import db
     from meta_harness.planner import store
 
@@ -516,9 +525,24 @@ def test_an_issue_whose_repo_is_removed_while_the_model_sizes_it_makes_no_task(w
 
     assert sizer.calls == [ref]
     assert swept["joined"] == [] and _task(tasks, ref) is None, "an issue whose repo was removed makes no task"
-    assert _payloads(events, "issue_sized") == [], "its sizing is not recorded"
+    assert _sized(events, ref) == [(goal["id"], "0.0002")], "its sizing and its cost are recorded"
     with db.connect(autocommit=True) as conn:
         assert store.link(conn, ref) is None, "the sizing does not put the removed repo's issue back on the goal"
+
+
+async def test_a_sizing_whose_save_fails_still_records_its_cost(monkeypatch):
+    from meta_harness.planner import sweep
+
+    def broken(*args) -> bool:
+        raise RuntimeError("the database went away")
+
+    monkeypatch.setattr(sweep, "_save_sizing", broken)
+    events, sizer = Events(), FakeSizer()
+
+    with pytest.raises(RuntimeError, match="went away"):
+        await sweep._size({"id": "g-save"}, _issue(f"Fix it.\n\n{CHECKS}"), None, sizer, events, "Fix it", [])
+
+    assert _sized(events, f"github:{REPO}#1") == [("g-save", "0.0002")], "the paid sizing is recorded all the same"
 
 
 def test_an_issue_taken_in_again_after_its_repo_came_back_records_its_new_sizing_and_its_cost(world):

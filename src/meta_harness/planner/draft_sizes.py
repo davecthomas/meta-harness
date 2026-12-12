@@ -17,7 +17,6 @@ from collections.abc import Callable
 from typing import Any
 
 from meta_harness import goal_repos
-from meta_harness.events.client import stable_event_id
 from meta_harness.planner import copies, sizing
 from meta_harness.planner.tracker import Issue, acceptance_checks, issue_paths
 
@@ -26,7 +25,8 @@ log = logging.getLogger("meta_harness.planner")
 # How many times the planner is sent back to resize a plan's tasks, unless the planning configuration says.
 DEFAULT_ROUNDS = 2
 # A goal's tasks as last sized, by a hash of each one's text: a task the planner kept as it was through a
-# resize round is not sized again. Kept in the planner's memory, so a restart sizes a plan's tasks once more.
+# resize round is not sized again. Kept in the planner's memory, so a restart sizes a plan's tasks once more,
+# and that sizing is paid for and recorded too.
 _sized: dict[str, dict[str, sizing.Sized]] = {}
 MAX_GOALS_REMEMBERED = 200
 # How many of a plan's tasks are sized at once. The sizing pace (sizing.py) still spaces their starts, so a plan
@@ -136,26 +136,8 @@ async def findings(
             continue
         kept[text] = sized
         if fresh:
-            events.emit(
-                "issue_sized",
-                {
-                    "ref": issue.ref,
-                    "goal_id": goal["id"],
-                    "size": sized.size,
-                    "reasons": sized.reasons,
-                    "missing": sized.missing,
-                    "split": sized.split,
-                    "model": sized.model,
-                    "usd_cost": sized.usd_cost,
-                },
-                actor="planner",
-                task_id=task_id,
-                tags={"goal_id": goal["id"]},
-                # Once for each planning task: a later run's sizing of the same task is that run's to show.
-                event_id=stable_event_id(
-                    "issue_sized", issue.ref, goal["id"], str(len(issue.body)), sized.size, task_id or ""
-                ),
-            )
+            # Each sizing paid for is recorded, even one paid again because a restart forgot the sizes above.
+            sizing.emit_sized(events, issue.ref, goal["id"], sized, task_id)
         # What a task lacks stops it only in a goal that is strict about its issues, as it does an issue the
         # sweep takes in. Too large stops it in any goal.
         missing = sized.missing if goal.get("strict_issues") else []

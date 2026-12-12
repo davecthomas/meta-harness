@@ -938,8 +938,9 @@ async def _size(
 ) -> tuple[str | None, dict | None] | None:
     """The issue's size and its sizing record: the one its link holds, or a new one from the sizer for an issue
     not sized yet, or held and edited since it was sized. None when another goal, or an operator's removal, took
-    the link while the sizer ran. A sizer that fails leaves the issue with the size it had, or none: its goal's
-    approved plan already judged what one task can do."""
+    the link while the sizer ran; the sizing is recorded as `issue_sized` all the same, since it was paid for. A
+    sizer that fails leaves the issue with the size it had, or none: its goal's approved plan already judged
+    what one task can do."""
     size = (existing or {}).get("size")
     recorded = (existing or {}).get("sizing")
     edited = bool(
@@ -965,30 +966,18 @@ async def _size(
         "updated_at": issue.updated_at,
         "text_hash": copies.text_hash(issue.title, issue.body),
     }
-    taken_in = await asyncio.to_thread(
-        _save_sizing, issue.ref, goal["id"], issue.repo, issue.depends_on, sized.size, record, title, labels
-    )
-    if taken_in is None:
+    try:
+        saved = await asyncio.to_thread(
+            _save_sizing, issue.ref, goal["id"], issue.repo, issue.depends_on, sized.size, record, title, labels
+        )
+    finally:
+        # The goal paid for the sizing whether or not it still holds the issue, or the save failed, so its cost
+        # is recorded either way. After the save, so a page the event sends to read again finds the new size.
+        sizing.emit_sized(events, issue.ref, goal["id"], sized)
+    if not saved:
         # Another goal holds the issue now, or an operator removed it or its repo: this goal neither holds nor
         # runs it.
         return None
-    events.emit(
-        "issue_sized",
-        {
-            "ref": issue.ref,
-            "goal_id": goal["id"],
-            "size": sized.size,
-            "reasons": sized.reasons,
-            "missing": sized.missing,
-            "split": sized.split,
-            "model": sized.model,
-            "usd_cost": sized.usd_cost,
-        },
-        actor="planner",
-        tags={"goal_id": goal["id"]},
-        # When the goal took the issue in: one removed with its repo and taken in again is sized, and paid for, again.
-        event_id=stable_event_id("issue_sized", issue.ref, goal["id"], issue.updated_at, since=taken_in),
-    )
     return sized.size, record
 
 
@@ -1345,13 +1334,11 @@ def _save_sizing(
     record: dict[str, Any],
     title: str | None,
     labels: list[str] | None,
-) -> str | None:
-    """Saves the issue's sizing on the goal's link. Returns when the goal took the issue in ("" when its link is
-    gone since), or None when nothing was saved: another goal holds the issue, or an operator removed it."""
+) -> bool:
+    """Saves the issue's sizing on the goal's link. False when nothing was saved: another goal holds the issue,
+    or an operator removed it."""
     with db.session(autocommit=True) as conn:
-        if not store.save_sizing(conn, ref, goal_id, repo, depends_on, size, record, title, labels):
-            return None
-        return str((store.link(conn, ref) or {}).get("first_seen_at") or "")
+        return store.save_sizing(conn, ref, goal_id, repo, depends_on, size, record, title, labels)
 
 
 def _set_content(ref: str, goal_id: str, content: str) -> None:

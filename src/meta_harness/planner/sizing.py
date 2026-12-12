@@ -44,6 +44,7 @@ import logging
 import re
 import time
 from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from functools import cache
 from typing import Any, Awaitable, Callable
@@ -51,6 +52,7 @@ from typing import Any, Awaitable, Callable
 import httpx
 
 from meta_harness import charter, outbound, retrying
+from meta_harness.events.client import Events, stable_event_id
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import split_rule
 from meta_harness.planner.tracker import Issue
@@ -156,6 +158,34 @@ class Sized:
 
 
 Sizer = Callable[[Issue], Awaitable[Sized | None]]
+
+
+def emit_sized(events: Events, ref: str, goal_id: str, sized: Sized, task_id: str | None = None) -> None:
+    """Records a sizing the model answered as `issue_sized`, the event the cost harvest counts its cost from
+    (costs/model_source.py). The sweep, a plan's drafts and Fix with AI each call it once the sizer answers,
+    whether or not the issue is still the goal's: the call was paid for either way.
+
+    Each paid sizing is an event of its own. Its id holds when it was recorded (stable_event_id's since), so a
+    sizing done again, after a planner restart or once the issue was taken in again, is not dropped as a copy
+    of the first. A retry of the same send keeps the id, so it stays one event. task_id: the planning task whose
+    drafts were sized, so its page shows the sizing."""
+    events.emit(
+        "issue_sized",
+        {
+            "ref": ref,
+            "goal_id": goal_id,
+            "size": sized.size,
+            "reasons": sized.reasons,
+            "missing": sized.missing,
+            "split": sized.split,
+            "model": sized.model,
+            "usd_cost": sized.usd_cost,
+        },
+        actor="planner",
+        task_id=task_id,
+        tags={"goal_id": goal_id},
+        event_id=stable_event_id("issue_sized", ref, goal_id, since=datetime.now(UTC).isoformat()),
+    )
 
 
 @cache
