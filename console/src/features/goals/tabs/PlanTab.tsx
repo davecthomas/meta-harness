@@ -9,8 +9,9 @@ import { openText } from "../../../components/ReadFailed";
 import type { GoalTabProps } from "./types";
 import { useData } from "../../../data";
 
-// The plan: laid out for its decision while the goal is planned, and as approved after that. A need about the
-// plan opens here (goal-plan).
+// The plan: laid out for its decision while the goal is planned, and as approved after that. A plan nobody
+// approved, of a goal canceled or paused while it planned, shows under the decision's sentence that says so. A
+// need about the plan opens here (goal-plan).
 export function PlanTab(props: GoalTabProps) {
   return (
     <div id="goal-plan">
@@ -19,8 +20,8 @@ export function PlanTab(props: GoalTabProps) {
   );
 }
 
-// Which part shows is the plan's decision's (planner/actions.py): whether the plan is still being decided, and
-// whether an approved one may be planned again. It is read again whenever the goal changes.
+// Which part shows is the plan's decision's (planner/actions.py): whether the plan is still being decided or was
+// never approved, and whether an approved one may be planned again. It is read again whenever the goal changes.
 function PlanParts({ goal, load, loadProgress, reload }: GoalTabProps) {
   const { data: read, error: unread } = useData(api.goalPlan(goal.id));
   const shown: Plan | null | undefined = read ?? (unread ? null : undefined);
@@ -29,7 +30,7 @@ function PlanParts({ goal, load, loadProgress, reload }: GoalTabProps) {
   if (shown === undefined) {
     return <Group gap="xs" role="status"><Loader size="xs" /><Text size="sm">Reading the plan.</Text></Group>;
   }
-  if (shown?.decision?.planning) {
+  if (shown?.decision?.planning || shown?.decision?.state === "not_approved") {
     return (
       <PlanBody
         goal={goal}

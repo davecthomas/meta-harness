@@ -296,11 +296,13 @@ def costs_of(proposal: Proposal, goal: dict | None, repos: list[str], who: str) 
 
 
 def record_costs(found: list[costs_store.Cost]) -> None:
-    """Save a proposal's costs. A failure is logged: the operator has the proposal, and the log has the cost."""
+    """Save a proposal's costs, as the deployment's own work: the cost store adds a cost to the row it sums into,
+    which the person who asked may not read, such as one of no goal (row_rules.py). Each row still names its
+    operator. A failure is logged: the operator has the proposal, and the log has the cost."""
     if not found:
         return
     try:
-        with db.session(autocommit=True) as conn:
+        with db.session(work.Work.for_deployment("a goal proposal's cost"), autocommit=True) as conn:
             costs_store.record(conn, found)
     except Exception as err:  # noqa: BLE001 - the proposal stands; the log keeps what it cost
         spent = ", ".join(f"{c.item} {c.usd} USD" for c in found)

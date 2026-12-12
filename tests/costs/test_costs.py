@@ -825,6 +825,36 @@ def test_a_regular_user_sees_only_the_model_cost_of_their_own_work(api, goals_th
     assert {g["goal_id"] for g in by_goal} == {"g-a", "g-b"}
 
 
+def test_an_admins_harvest_now_saves_every_users_costs_and_those_of_no_goal(clean, goals_there, monkeypatch):
+    """An admin reads their own goals and a sysadmin's (row_rules.py), and the harvest an admin asks for saves
+    the costs of every user's goals and of none, as the harvest's own pass does."""
+    bill = [store.Cost(day=date(2026, 11, 10), source="cloud", item="Compute Engine", usd=Decimal("4.20"))]
+
+    def read(conn, today) -> int:
+        store.replace(conn, "cloud", date(2026, 11, 1), date(2026, 11, 30), bill)
+        return len(bill)
+
+    monkeypatch.setattr(costs_api.cloud_source, "harvest", read)
+    app = create_app(
+        _events(), None, Tasks(TASKS), operator_keys={}, service_keys={"svc-key": "edge"}, sweep_seconds=0
+    )  # fmt: skip
+    admin = {**SERVICE, "X-MH-Actor": "dave@example.com", "X-MH-Role": "admin"}
+    with TestClient(app) as client:
+        harvested = client.post("/v1/costs/harvest", headers=admin)
+
+    assert harvested.status_code == 200, harvested.text
+    assert harvested.json()["harvested"] == {"model": 4, "model_hours": 4, "runs": 0, "cloud": 1}
+    with db.connect(autocommit=True) as conn:
+        rows = conn.execute(
+            "SELECT source, goal_id, operator, sum(usd) FROM costs.daily_cost GROUP BY 1, 2, 3 ORDER BY 1, 2"
+        ).fetchall()
+    assert rows == [
+        ("cloud", "", "", Decimal("4.20")),
+        ("model", "g-a", "dave@example.com", Decimal("3.26")),
+        ("model", "g-b", "pat@example.com", Decimal("1.25")),
+    ]
+
+
 def test_a_bad_harvest_setting_falls_back_to_the_default_and_says_so(monkeypatch):
     from meta_harness import fallback
 
