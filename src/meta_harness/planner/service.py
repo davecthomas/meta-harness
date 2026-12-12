@@ -19,6 +19,7 @@
     GET, PUT   /v1/me/settings                the signed-in user's own settings
     GET        /v1/activity                   every pull request opened lately, by repo, for the Repos page's Activity
     GET        /v1/overview/report            the planner's report on all running goals (overview.py)
+    GET        /v1/overview/spend-today       what every task spent today (UTC), and the five that cost the most
     POST       /v1/overview/ask               answer the operator's question about the work from the same record
     GET        /health
 

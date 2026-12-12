@@ -10,15 +10,16 @@ moving and which are not, what the operator needs first and why, where spend sta
 finished. The model is told to say only what the facts say, and its words go through the writing pass.
 
 The facts carry two spend figures: what the running goals spent against their budgets, and what every task spent
-today (UTC), the figure the Overview page's Spent today shows beside the report. While either is above 0, no line
-of the report may say nothing is spent (`spend_true`): such a line is replaced with words from the facts, and each
-replacement is logged.
+today (UTC). `GET /v1/overview/spend-today` serves the second, with the tasks that cost the most, to the Overview
+page's Spent today beside the report: one function (`tasks_spent_today`) makes both. While either is above 0, no
+line of the report may say nothing is spent (`spend_true`): such a line is replaced with words from the facts, and
+each replacement is logged.
 
 `digest` reduces the facts to what matters, so a report is written only when something that matters changed
-in some goal. `GET /v1/overview/report` returns the latest; with `since`, when the operator last looked, it
-writes a new one first when the facts changed. Once the operator has opened the Overview, the planner's sweep
-runs `Overview.refresh` too, so a goal that changes gets a new report before the operator next looks. No
-report is written before the operator first opens the Overview.
+in some goal, the UTC day turned, or the day's first spend came. `GET /v1/overview/report` returns the latest;
+with `since`, when the operator last looked, it writes a new one first when the facts changed. Once the operator
+has opened the Overview, the planner's sweep runs `Overview.refresh` too, so a goal that changes gets a new
+report before the operator next looks. No report is written before the operator first opens the Overview.
 
 `POST /v1/overview/ask` answers the operator's question about the work from the same record: the facts
 `gather` reads, plus the events of any goal or issue the question names. One model call answers from them
@@ -82,6 +83,8 @@ TASK_EVENTS = "task_status_changed,pull_request_opened,pull_request_merged,pull_
 LAST = 2**62
 # How many earlier reports are read at startup, for the latest and the day's spend.
 LOAD_LIMIT = 500
+# How many of the tasks that cost the most today the Overview page's Spent today names.
+TOP_TASKS = 5
 
 _ITEM = {"type": "string", "description": "The goal's goal_id, exactly as given."}
 SCHEMA = {
@@ -357,15 +360,44 @@ def goal_facts(
     }
 
 
+@dataclass(frozen=True)
+class SpentToday:
+    """What every task's runs spent in one UTC day, by task. The report's facts and the Overview page's Spent today
+    both come from it (tasks_spent_today), so the two cannot show different sums."""
+
+    # The UTC day, as YYYY-MM-DD.
+    day: str
+    # Each task's sum that day, by task id.
+    tasks: dict[str, Decimal] = field(default_factory=dict)
+
+    @property
+    def total(self) -> Decimal:
+        """What every task spent that day."""
+        return sum(self.tasks.values(), Decimal(0))
+
+    def top(self, most: int = TOP_TASKS) -> list[tuple[str, Decimal]]:
+        """The tasks that cost the most, most first. A tie goes by task id, so every read gives the same order."""
+        return sorted(self.tasks.items(), key=lambda item: (-item[1], item[0]))[:most]
+
+    def served(self) -> dict[str, Any]:
+        """What GET /v1/overview/spend-today answers."""
+        return {
+            "day": self.day,
+            "spent_usd": str(self.total),
+            "top": [{"task_id": task, "spent_usd": str(usd)} for task, usd in self.top()],
+        }
+
+
 def facts(
     goals: list[dict[str, Any]],
     finished: list[dict],
     since: datetime | None,
     newest: int = 0,
-    today: Decimal = Decimal(0),
+    today: SpentToday | None = None,
 ) -> dict[str, Any]:
     """The facts a report is written from: each running goal's, the spend across them, and what finished.
     today: what every task spent today (tasks_spent_today), the figure the page shows beside the report."""
+    today = today or SpentToday(day="")
     spent = sum((Decimal(str(g["spend"]["spent_usd"] or 0)) for g in goals), Decimal(0))
     budgets = [Decimal(str(g["spend"]["budget_usd"])) for g in goals if g["spend"]["budget_usd"] is not None]
     unseen = goals[MAX_GOALS:]
@@ -379,10 +411,14 @@ def facts(
         "_digest_rows": [_digest_row(g) for g in goals],
         # The newest task event position read. It moves only when a new event arrives.
         "_digest_position": newest,
+        # The UTC day, and whether anything is spent in it: a new day and the day's first spend each make a new
+        # report, so a report never says yesterday's figure or nothing spent for long. The figure itself is left
+        # out, or each finished run would write a report.
+        "_digest_day": [today.day, today.total > 0],
         "spend": {
             "spent_usd": str(spent),
             "budget_usd": str(sum(budgets, Decimal(0))) if budgets else None,
-            "spent_today_usd": str(today),
+            "spent_today_usd": str(today.total),
         },
         "operator_last_looked": since.isoformat() if since else None,
         "finished_since_operator_looked": finished[:MAX_FINISHED],
@@ -408,10 +444,11 @@ def _digest_row(g: dict[str, Any]) -> list[Any]:
 def digest(found: dict[str, Any]) -> str:
     """The facts reduced to what a report is worth writing for: for every running goal, its status, where each
     of its tasks is, what waits on the operator, where it stands against its budget, its latest update, and the
-    changes and remedies since the last report. Spend within a budget band, the words of a reason and when the
-    operator last looked change without any goal moving, and are left out."""
+    changes and remedies since the last report; and the UTC day, and whether anything is spent in it. Spend within
+    a budget band, today's figure once above 0, the words of a reason and when the operator last looked change
+    without any goal moving, and are left out."""
     rows = sorted(found["_digest_rows"], key=lambda row: str(row[0]))
-    key = [rows, found.get("_digest_position", 0)]
+    key = [rows, found.get("_digest_position", 0), found.get("_digest_day")]
     return hashlib.sha256(json.dumps(key, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
@@ -432,16 +469,18 @@ def finished_goals(since: datetime | None) -> list[dict]:
         return [g for g in store.list_goals(conn, ["met"]) if _after(g.get("closed_at"), since)]
 
 
-def tasks_spent_today(events: Any, now: datetime | None = None) -> Decimal:
-    """What every task's runs spent since the UTC day began: the sum of spent_usd on today's attempt_finished
-    events, which the Overview page's Spent today adds up too. A paused, met or canceled goal's task counts, and
-    so does a task with no goal. The events client reads as whoever asks, so a user's figure covers their own
-    tasks, as their page's does."""
-    since = spend.day(now or datetime.now(UTC)).isoformat()
-    ended = pages.every(events.read, event_type="attempt_finished", since=since)
-    return sum(
-        (Decimal(str((e.get("payload") or {}).get("spent_usd") or 0)) for e in ended if e.get("task_id")), Decimal(0)
-    )
+def tasks_spent_today(events: Any, now: datetime | None = None) -> SpentToday:
+    """What each task's runs spent since the UTC day began: the sum of spent_usd on today's attempt_finished
+    events, by task. A paused, met or canceled goal's task counts. A run with no task counts for no task. The
+    events client reads as whoever asks, so a user's figure covers their own tasks."""
+    start = spend.day(now or datetime.now(UTC))
+    ended = pages.every(events.read, event_type="attempt_finished", since=start.isoformat())
+    tasks: dict[str, Decimal] = {}
+    for event in ended:
+        if task := event.get("task_id"):
+            usd = Decimal(str((event.get("payload") or {}).get("spent_usd") or 0))
+            tasks[task] = tasks.get(task, Decimal(0)) + usd
+    return SpentToday(start.date().isoformat(), tasks)
 
 
 def _changes(events: Any, tasks: list[dict], position: int) -> tuple[list[dict], int]:
@@ -1257,8 +1296,15 @@ def register(app: FastAPI, operator: Callable[..., str], overview: "Overview | O
     """The Overview's routes, registered by the planner service's create_app.
 
     GET  /v1/overview/report[?since=<when the operator last looked>]
+    GET  /v1/overview/spend-today
     POST /v1/overview/ask {question, since?}
     """
+
+    @app.get("/v1/overview/spend-today")
+    async def overview_spend_today(who: str = Depends(operator)) -> dict:
+        """What every task the asker can see spent today (UTC), and the TOP_TASKS that cost the most: the figure
+        the report's facts carry, from the same function, so the page and the report agree."""
+        return (await asyncio.to_thread(tasks_spent_today, overview.events)).served()
 
     @app.get("/v1/overview/report")
     async def overview_report(
