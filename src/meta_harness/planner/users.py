@@ -153,12 +153,14 @@ def set_role(conn: psycopg.Connection, email: str, role: str) -> tuple[dict, str
         return _user(cur.fetchone()), row["role"]
 
 
-def end_work(email: str) -> dict:
+def end_work(email: str, events: Any, who: str) -> dict:
     """Stops what a deprovisioned user's account was still doing: pauses their goals that plan or run, and
     removes their model keys and their GitHub connection. Tasks already running finish their run; no new one
-    starts for a paused goal. Returns what was ended: {paused, keys, github}."""
+    starts for a paused goal. Each pause is recorded as it is made, with who asked (who, the sysadmin) and why,
+    so the goal's history and its running time miss none even when a later step fails. Returns what was ended:
+    {paused, keys, github}."""
     from meta_harness import db, user_keys
-    from meta_harness.planner import store
+    from meta_harness.planner import goal_moves, store
 
     email = email.strip().lower()
     paused: list[str] = []
@@ -170,7 +172,8 @@ def end_work(email: str) -> dict:
         ).fetchall()
         for (goal_id,) in rows:
             try:
-                store.update(conn, goal_id, status="paused")
+                goal, changed = store.update(conn, goal_id, status="paused")
+                goal_moves.record_change(events, goal, changed, who, owner_deprovisioned=True)
                 paused.append(goal_id)
             except (store.GoalError, store.NotFound) as err:
                 log.error(
@@ -312,7 +315,7 @@ def register(app: FastAPI, operator: Callable[..., str], events: Any) -> None:
         # Ending sign-in alone left their goals running and merging as them, with their keys and GitHub token
         # still stored. A failure here is logged with what to do and does not undo the deprovision.
         try:
-            ended = end_work(user["email"])
+            ended = end_work(user["email"], events, who)
             log.info(
                 "%s was deprovisioned: %d of their goals paused, %d model keys removed, GitHub connection %s",
                 user["email"], len(ended["paused"]), len(ended["keys"]), "removed" if ended["github"] else "not set",
