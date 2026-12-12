@@ -123,6 +123,48 @@ test("a missing GitHub permission has a button that opens GitHub's approval page
   vi.unstubAllGlobals();
 });
 
+const WORKFLOW = "Muxxy needs one more GitHub permission: to change workflow files";
+const held = (n: number) => Array.from({ length: n }, (_, i) => `github:o/r#${i + 1}`);
+
+test("the GitHub permission need links each issue it holds beside its button", () => {
+  show({ what: WORKFLOW, ref: "", action: "grant_github", scope: "workflow", issues: held(2) }, "g-1", true);
+  const waiting = screen.getByTestId("grant-issues");
+  expect(within(waiting).getByRole("link", { name: "o/r#1" }).getAttribute("href")).toBe("https://github.com/o/r/issues/1");
+  expect(within(waiting).getByRole("link", { name: "o/r#2" }).getAttribute("href")).toBe("https://github.com/o/r/issues/2");
+  expect(screen.getByRole("button", { name: "Give the permission" })).toBeTruthy();
+});
+
+test("past five issues the GitHub permission need shows their count, with the list one click away", () => {
+  show({ what: WORKFLOW, ref: "", action: "grant_github", scope: "workflow", issues: held(7) }, "g-1", true);
+  const waiting = screen.getByTestId("grant-issues");
+  const fold = waiting.querySelector("details")!;
+  expect(fold.open).toBe(false);
+  expect(within(fold).getByText("Waiting: 7 issues")).toBeTruthy();
+  // Every issue is in the fold, and none is drawn outside it.
+  expect(within(fold).getAllByRole("link").map((a) => a.textContent)).toEqual(held(7).map((r) => r.replace("github:", "")));
+  expect(within(waiting).getAllByRole("link").length).toBe(7);
+  fireEvent.click(within(fold).getByText("Waiting: 7 issues"));
+  expect(fold.open).toBe(true);
+});
+
+test("a GitHub permission need that holds no issue draws only its button", () => {
+  show({ what: "Muxxy needs one more GitHub permission: to read your organization", ref: "", action: "grant_github", scope: "read:org", issues: [] }, "g-1", true);
+  expect(screen.getByRole("button", { name: "Give the permission" })).toBeTruthy();
+  expect(screen.queryByTestId("grant-issues")).toBeNull();
+});
+
+test("on one of its own issues the GitHub permission need lists none of them", () => {
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <NeedButton need={{ what: WORKFLOW, ref: "", action: "grant_github", scope: "workflow", issues: held(2) }} planning={false} goalId="g-1" label={null} onDone={() => undefined} onIssue />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  expect(screen.getByRole("button", { name: "Give the permission" })).toBeTruthy();
+  expect(screen.queryByTestId("grant-issues")).toBeNull();
+});
+
 test("Start now starts a waiting goal, then reads the needs again", async () => {
   const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {

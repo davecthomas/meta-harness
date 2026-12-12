@@ -614,6 +614,8 @@ test("a goal whose issues change a workflow file draws the GitHub permission nee
 
   const alert = await screen.findByTestId("goal-permission");
   expect(within(alert).getByRole("button", { name: "Give the permission" })).toBeTruthy();
+  // Beside it, the issues that wait for it, before the goal is saved.
+  expect(within(alert).getByTestId("grant-issues").textContent).toBe("Waiting: o/a#1");
   expect(asked).toContain("POST /v1/goals/scope-need");
 });
 
