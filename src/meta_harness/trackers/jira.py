@@ -869,19 +869,7 @@ class JiraTracker:
                 made = await self._call("POST", "/issue", json={"fields": fields})
         else:
             made = await self._call("POST", "/issue", json={"fields": fields})
-        self._open.clear()
-        self.marked.refs.add((ref_for(made["key"]), self.label()))
-        try:
-            return await self.read(ref_for(made["key"]))
-        except TrackerError as err:
-            # The issue exists; raising would leave it unrecorded, so build it from what was sent.
-            log.warning(
-                "Jira issue %s was created but not read back, so it is built from the request: %s",
-                made["key"],
-                err,
-                extra={"problem": "outside"},
-            )
-            return self._issue({"key": made["key"], "fields": fields})
+        return await self._made(made["key"], fields)
 
     async def create_epic(self, repo: str, title: str, body: str, labels: list[str]) -> Issue:
         """Creates an epic in the goal's project, for the plan's issues to be created under. It carries the
@@ -907,9 +895,23 @@ class JiraTracker:
                 "to an existing issue, then approve again",
                 fix_at="config:trackers",
             ) from err
+        return await self._made(made["key"], fields)
+
+    async def _made(self, key: str, fields: dict[str, Any]) -> Issue:
+        """The issue Jira just created, read back. When the read fails, it is built from the fields that were
+        sent: Jira made it, so a failed read must not undo the work, such as the approval that asked for it."""
         self._open.clear()
-        self.marked.refs.add((ref_for(made["key"]), self.label()))
-        return await self.read(ref_for(made["key"]))
+        self.marked.refs.add((ref_for(key), self.label()))
+        try:
+            return await self.read(ref_for(key))
+        except TrackerError as err:
+            log.warning(
+                "Jira issue %s was created but not read back, so it is built from the request: %s",
+                key,
+                err,
+                extra={"problem": "outside"},
+            )
+            return self._issue({"key": key, "fields": fields})
 
     async def comment(self, ref: str, body: str) -> str:
         outbound.require(body, "a comment on an issue", outbound.JIRA)
