@@ -37,15 +37,14 @@ WORDS = {"low": 30, "medium": 50, "high": 120}
 # rest of the record beside the reason), so the cap leaves a wide margin and cuts only a runaway reason.
 REASON_CAP = 20_000
 
-_SENTENCE_END = re.compile(r"[.?!\u2026](?=\s|$)")
-
-
-# Words whose own stop ends no sentence (`sentences`).
+# Words whose own stop ends no sentence (`sentences`, `capped`).
 ABBREVIATIONS = ("e.g.", "i.e.", "etc.", "vs.")
+# Placed just past a stop, it matches when the stop is no abbreviation's.
+_NOT_ABBREVIATION = "".join(rf"(?<!\b{re.escape(word)})" for word in ABBREVIATIONS)
 # Where one sentence ends and the next starts: the space after a stop, unless the stop is an abbreviation's.
-_SENTENCE_BREAK = re.compile(
-    r"(?<=[.?!…])" + "".join(rf"(?<!\b{re.escape(word)})" for word in ABBREVIATIONS) + r"\s+", re.I
-)
+_SENTENCE_BREAK = re.compile(r"(?<=[.?!…])" + _NOT_ABBREVIATION + r"\s+", re.I)
+# The stop that ends a sentence, at a space or the end of the text, by the same rule.
+_SENTENCE_END = re.compile(r"[.?!…]" + _NOT_ABBREVIATION + r"(?=\s|$)", re.I)
 # What leads a line and is no sentence of its own: its indent, a quote's marks and a list item's marker.
 _LINE_MARKER = re.compile(r"^\s*(?:>\s?)*(?:(?:\d{1,9}[.)]|[-*+])(?:\s+|$))?")
 _CODE_SPAN = re.compile(r"`[^`\n]+`")
@@ -99,33 +98,58 @@ KNOWN: list[tuple[re.Pattern[str], Callable[[re.Match[str]], str]]] = [
     ),
 ]
 
-# Pieces of a log reason a person never needs, each with what takes its place.
-_SCRUB: list[tuple[re.Pattern[str], str]] = [
+_METHOD = r"(?:GET|PUT|POST|PATCH|DELETE)"
+_MODEL = r"[\w.-]+:[\w.-]+/[\w.-]+:"
+_HASH = r"\b[0-9a-f]{12,40}\b"
+
+
+@dataclass(frozen=True)
+class Internal:
+    """A piece of a log reason or an error's text that a person never needs. A scrub finds it with `takes` and puts
+    `put` in its place. `shows`, when set, is how `leaks` finds that kind of piece in text written for a person, so
+    each kind `leaks` looks for is one a scrub takes out. `in_errors` is False for what an error's text keeps
+    (`scrub_detail`): a 422 names the request's own fields."""
+
+    takes: re.Pattern[str]
+    put: str | Callable[[re.Match[str]], str] = ""
+    shows: re.Pattern[str] | None = None
+    in_errors: bool = True
+
+
+# The one list of internals, in the order a scrub takes them out. LEAKS is read from it.
+INTERNALS: list[Internal] = [
     # A code host's answer: "GitHub PUT /repos/o/r/pulls/9/merge answered 405: {...}".
-    (
-        re.compile(r"GitHub (?:GET|PUT|POST|PATCH|DELETE) /\S+ answered \d{3}:?\s*(?:\{.*\})?", re.S),
-        "GitHub refused it",
-    ),
+    Internal(re.compile("GitHub " + _METHOD + r" /\S+ answered \d{3}:?\s*(?:\{.*\})?", re.S), "GitHub refused it"),
     # JSON bodies.
-    (re.compile(r"\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}", re.S), ""),
+    Internal(re.compile(r"\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}", re.S), shows=re.compile(r"[{}]")),
     # "(mergeable_state blocked)", "(max_tokens)" and the like.
-    (re.compile(r"\(\s*[a-z]+(?:_[a-z]+)+(?: [\w-]+)?\s*\)"), ""),
-    # A bare request line: "GET /repos/o/r/pulls/9".
-    (re.compile(r"\b(?:GET|PUT|POST|PATCH|DELETE) /\S+"), ""),
+    Internal(re.compile(r"\(\s*[a-z]+(?:_[a-z]+)+(?: [\w-]+)?\s*\)")),
+    # A request line, with the status any system answered it with: "PUT /rest/api/2/issue/X-1 answered 405".
+    Internal(re.compile(r"\b" + _METHOD + r" /\S+(?: answered \d{3}\b:?)?"), shows=re.compile(r"\b" + _METHOD + " /")),
     # A harness profile and model, with the word that leads to it: "by harness:pi-review/claude:claude-opus-5-5".
-    (re.compile(r"\s*\b(?:by|on|with|from) [\w.-]+:[\w.-]+/[\w.-]+:[\w.:-]+"), ""),
-    (re.compile(r"\s*\b[\w.-]+:[\w.-]+/[\w.-]+:[\w.:-]+"), ""),
+    Internal(re.compile(r"\s*\b(?:by|on|with|from) " + _MODEL + r"[\w.:-]+")),
+    Internal(re.compile(r"\s*\b" + _MODEL + r"[\w.:-]+"), shows=re.compile(r"\b" + _MODEL)),
     # Commit hashes, with the "at" before them.
-    (re.compile(r",?\s*\b(?:at|on|from|to) (?:commit )?[0-9a-f]{7,40}\b"), ""),
-    (re.compile(r"\b[0-9a-f]{12,40}\b"), ""),
+    Internal(re.compile(r",?\s*\b(?:at|on|from|to) (?:commit )?[0-9a-f]{7,40}\b")),
+    Internal(re.compile(_HASH), shows=re.compile(_HASH)),
     # API paths.
-    (re.compile(r"\s/(?:repos|v1|api)/\S+"), ""),
-    # Exception class names.
-    (re.compile(r"\b[A-Z][A-Za-z]+(?:Error|Exception)\b:?\s*"), ""),
+    Internal(re.compile(r"\s/(?:repos|v1|api)/\S+"), shows=re.compile(r"/repos/")),
+    # Exception class names, and the line a traceback starts with.
+    Internal(
+        re.compile(r"\b(?:[A-Z][A-Za-z]+(?:Error|Exception)\b|Traceback\b(?: \(most recent call last\))?):?\s*"),
+        shows=re.compile(r"Error\b|Exception\b|Traceback"),
+    ),
     # Task ids.
-    (re.compile(r"\bt-[0-9a-f]{8,}\b"), "this task"),
+    Internal(re.compile(r"\bt-[0-9a-f]{8,}\b"), "this task"),
+    # Field names: "mergeable_state" reads "mergeable state".
+    Internal(
+        re.compile(r"\b[a-z]+(?:_[a-z]+)+\b"),
+        lambda m: m.group(0).replace("_", " "),
+        shows=re.compile(r"\b[a-z]+_[a-z_]+\b"),
+        in_errors=False,
+    ),
 ]
-_SNAKE = re.compile(r"\b[a-z]+(?:_[a-z]+)+\b")
+
 _CASUAL = [
     ("does not", "doesn't"),
     ("do not", "don't"),
@@ -674,10 +698,9 @@ _KNOWN: dict[str, Kind] = {**KINDS, **HEALTH_KINDS}
 
 
 def _scrub(text: str) -> str:
-    """The reason with every piece a person never needs taken out."""
-    for pattern, put in _SCRUB:
-        text = pattern.sub(put, text)
-    text = _SNAKE.sub(lambda m: m.group(0).replace("_", " "), text)
+    """The reason with every piece a person never needs taken out (`INTERNALS`)."""
+    for internal in INTERNALS:
+        text = internal.takes.sub(internal.put, text)
     text = re.sub(r"\(\s*\)", "", text)
     text = re.sub(r"\s+([,.;:])", r"\1", text)
     text = re.sub(r"\b(?:at|on|by|with|from)\s*(?=[;.,]|$)", "", text)
@@ -688,7 +711,7 @@ def _scrub(text: str) -> str:
 _log = logging.getLogger(__name__)
 
 
-# Ids and issue refs a caller needs, held out of the _SCRUB patterns: a UUID (whose last part the hex pattern would
+# Ids and issue refs a caller needs, held out of a scrub (`INTERNALS`): a UUID (whose last part the hex pattern would
 # take), an issue ref, a one-letter-prefixed id and a template's placeholder.
 _KEEP = re.compile(
     r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"
@@ -703,7 +726,8 @@ def _needed_out(text: str) -> str:
 
 
 def _internals_out(text: str) -> str:
-    """The _SCRUB patterns applied, with what a caller needs (`_needed_out`) held out of them."""
+    """The text with the internals an error's text drops taken out (`INTERNALS`), and what a caller needs
+    (`_needed_out`) held out of the scrub."""
     kept: list[str] = []
 
     def hold(m: re.Match[str]) -> str:
@@ -711,9 +735,12 @@ def _internals_out(text: str) -> str:
         return f"\x00{len(kept) - 1}\x00"
 
     text = _KEEP.sub(hold, _CODE_SPAN.sub(hold, text))
-    for pattern, put in _SCRUB:
-        text = pattern.sub(put, text)
+    for internal in INTERNALS:
+        if internal.in_errors:
+            text = internal.takes.sub(internal.put, text)
     text = re.sub(r"\s+([,.;:])", r"\1", text)
+    # The colon that led to a request line taken out: "refused: PUT /x answered 405." reads "refused."
+    text = re.sub(r"[,:]\s*(?=[;.]|$)", "", text)
     text = re.sub(r"\s{2,}", " ", text).strip(" ;,:")
     return re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], text)
 
@@ -1081,16 +1108,9 @@ def inline(raw: str | None, voice: dict[str, Any] | None = None) -> str:
     return line
 
 
-# What a reason shown to a person may never hold, whatever its voice: the test of `say` and of every path.
-LEAKS = [
-    re.compile(r"\b[0-9a-f]{12,40}\b"),
-    re.compile(r"/repos/"),
-    re.compile(r"[{}]"),
-    re.compile(r"\b[a-z]+_[a-z_]+\b"),
-    re.compile(r"\b[\w.-]+:[\w.-]+/[\w.-]+:"),
-    re.compile(r"\b(?:GET|PUT|POST|PATCH|DELETE) /"),
-    re.compile(r"Error\b|Exception\b|Traceback"),
-]
+# What a reason shown to a person may never hold, whatever its voice: the test of `say` and of every path. Read
+# from the one list of internals, so each kind is one a scrub takes out.
+LEAKS = [internal.shows for internal in INTERNALS if internal.shows]
 
 
 def leaks(text: str) -> list[str]:
@@ -1261,8 +1281,8 @@ SAYS_WHAT = frozenset(
 
 
 def _first(text: str) -> str:
-    """The first sentence of a text."""
-    return next((part for part in re.split(r"(?<=[.?!…])\s+", text.strip()) if part), "")
+    """The first sentence of a text (`sentences`)."""
+    return next(iter(sentences(text)), "")
 
 
 def brief(
