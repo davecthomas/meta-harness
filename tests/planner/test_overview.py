@@ -704,20 +704,71 @@ def test_load_adds_up_the_whole_utc_day_past_one_page_and_leaves_out_the_day_bef
         asyncio.run(board.ask("What is moving?", "tester"))
 
 
+def _over(n: int, state: str) -> dict:
+    """A goal's facts with its budget in this state."""
+    found = _goal(n)
+    return {**found, "spend": {**found["spend"], "budget_state": state}}
+
+
 @pytest.mark.parametrize(
     "line", ["No spend yet.", "Nothing is spent yet.", "Nothing has been spent.", "$0 spent so far."]
 )
 def test_a_spend_line_that_says_nothing_is_spent_is_not_shown_when_money_is_spent(line):
     found = overview.facts([_goal(1)], [], None)
-    shown = overview.agreed_spend(line, found)
-    assert not overview.NO_SPEND.search(shown) and "$1" in shown and "$10" in shown
+    written = overview.Written(headline="One goal is moving.", spend=line)
+    assert overview.spend_true(written, found) == [line]
+    assert not overview.NO_SPEND.search(written.spend) and "$1" in written.spend and "$10" in written.spend
 
 
 def test_a_spend_line_that_agrees_stands_and_zero_spend_may_say_none():
     found = overview.facts([_goal(1)], [], None)
-    assert overview.agreed_spend("$1 of $10 spent.", found) == "$1 of $10 spent."
-    zero = {"spend": {"spent_usd": "0", "budget_usd": None}}
-    assert overview.agreed_spend("No spend yet.", zero) == "No spend yet."
+    agrees = overview.Written(headline="One goal is moving.", spend="$1 of $10 spent.")
+    assert overview.spend_true(agrees, found) == [] and agrees.spend == "$1 of $10 spent."
+    zero = {"spend": {"spent_usd": "0", "spent_today_usd": "0", "budget_usd": None}}
+    none = overview.Written(headline="Nothing is spent yet.", spend="No spend yet.")
+    assert overview.spend_true(none, zero) == [] and none.spend == "No spend yet."
+
+
+def test_spend_today_on_any_task_counts_when_the_running_goals_spent_nothing():
+    found = overview.facts([{**_goal(1), "spend": {**_goal(1)["spend"], "spent_usd": "0"}}], [], None, 0, Decimal(2))
+    written = overview.Written(headline="One goal is moving.", spend="No spend yet.")
+    overview.spend_true(written, found)
+    assert "$2" in written.spend and not overview.NO_SPEND.search(written.spend)
+
+
+def test_a_headline_that_says_nothing_is_spent_loses_those_words_and_keeps_the_rest():
+    found = overview.facts([_goal(1), _goal(2)], [], None)
+    two = overview.Written(headline="Two goals are planning. No money is spent yet.", spend="$2 of $20 spent.")
+    assert overview.spend_true(two, found) == ["Two goals are planning. No money is spent yet."]
+    assert two.headline == "Two goals are planning." and two.spend == "$2 of $20 spent."
+    one = overview.Written(headline="Nothing is spent yet.", spend="$2 of $20 spent.")
+    overview.spend_true(one, found)
+    assert one.headline == "2 goals are running.", "a headline with nothing left says what the facts say"
+    row = overview.Written(headline="Two goals.", moving=[{"goal_id": "g", "what": "Planning, and no cost yet."}])
+    overview.spend_true(row, found)
+    assert not overview.NO_SPEND.search(row.moving[0]["what"]), "every line a person reads is checked"
+
+
+def test_the_line_put_in_place_names_every_goal_over_or_stopped_at_its_budget():
+    found = overview.facts([_over(1, "over"), _goal(2), _over(3, "blocked")], [], None, 0, Decimal("0.5"))
+    written = overview.Written(headline="Three goals.", spend="No spend yet, but Goal 1 is over its budget.")
+    overview.spend_true(written, found)
+    assert "Goal 1" in written.spend and "Goal 3" in written.spend and "Goal 2" not in written.spend
+    assert "Spent today: $0.5." in written.spend and "$3 of $30 in budgets" in written.spend
+    assert not overview.NO_SPEND.search(written.spend)
+
+
+def test_each_line_replaced_is_logged_once_with_the_models_words(caplog):
+    found = overview.facts([_goal(1)], [], None)
+    written = overview.Written(headline="One goal is moving.", spend="Nothing is spent yet.")
+    with caplog.at_level("WARNING", logger="meta_harness.planner"):
+        overview.spend_true(written, found)
+    warned = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warned) == 1 and "Nothing is spent yet." in warned[0].getMessage()
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="meta_harness.planner"):
+        overview.spend_true(overview.Written(headline="One goal is moving.", spend="$1 spent."), found)
+    assert not caplog.records, "a line that agrees is not logged"
 
 
 def test_the_report_prompt_carries_the_spend_and_the_shown_line_agrees(world, monkeypatch):
@@ -729,8 +780,26 @@ def test_the_report_prompt_carries_the_spend_and_the_shown_line_agrees(world, mo
     monkeypatch.setattr(overview, "running_goals", lambda: [{**g, "spent_usd": "2.5"} for g in real()])
     report = client.get("/v1/overview/report", params=SINCE, headers=OPERATOR).json()["report"]
     assert '"spent_usd": "2.5"' in gateway.calls[0]["prompt"]
-    assert "spent_usd is above 0" in gateway.calls[0]["system_prompt"]
+    assert "When either is above 0, never say nothing is spent" in gateway.calls[0]["system_prompt"]
     assert "$2.5" in report["spend"] and "nothing" not in report["spend"].lower()
+
+
+def test_a_paused_goals_spend_today_is_named_when_the_running_goals_spent_nothing(world, monkeypatch):
+    client, events, tasks, gateway = world
+    goal = _feature(client, statement="Add exports")
+    gateway.goal_ids = [goal["id"]]
+    _only(monkeypatch, gateway.goal_ids)
+    now = datetime.now(UTC)
+    yesterday = (now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(seconds=1)).isoformat()
+    # A paused goal's task spent $2 today and $5 yesterday. A report covers no paused goal.
+    events.emit("attempt_finished", {"spent_usd": "5"}, task_id="t-paused", time_utc=yesterday)
+    events.emit("attempt_finished", {"spent_usd": "2"}, task_id="t-paused", time_utc=now.isoformat())
+
+    report = client.get("/v1/overview/report", params=SINCE, headers=OPERATOR).json()["report"]
+
+    assert '"spent_today_usd": "2"' in gateway.calls[0]["prompt"], "the model is told today's spend"
+    assert "Spent today: $2." in report["spend"] and "$7" not in report["spend"]
+    assert not overview.NO_SPEND.search(report["spend"]), "the model's 'Nothing is spent yet.' is not shown"
 
 
 def test_a_report_error_is_served_as_a_sentence_with_the_error_marked_as_an_outside_systems():
