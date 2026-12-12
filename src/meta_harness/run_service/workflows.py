@@ -89,8 +89,10 @@ history prints one line saying it replayed.
 """
 
 import asyncio
+import itertools
 import json
 import re
+from collections.abc import Iterator
 from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
@@ -313,8 +315,9 @@ class RunTask:
         # The task's goal, for the publish activity's provenance headers.
         self._goal_id = ""
         self._route_no = 0
-        # Operators' messages to the run in progress, in the order they came, until each is handed over.
-        self._messages: list[OperatorMessage] = []
+        # Operators' messages to the runs in progress, in the order they came, until each is handed over, with the
+        # run each is for: a pause's stop names its run, and "" goes to the runs in progress when it is handed over.
+        self._messages: list[tuple[OperatorMessage, str]] = []
         # The attempt an operator picked, when the task made several at once.
         self._chosen: int | None = None
         # An operator's answer to a budget hold: "raise", "raise:<new spend limit>" or "end".
@@ -347,16 +350,18 @@ class RunTask:
         # The goal is paused (operator_message "pause", until "resume"): no coding or fix run starts, and one
         # running stops after its current turn and holds (VL-15196). Data only until a pause signal arrives.
         self._goal_paused = False
-        # The kind of the run in progress, while one runs: only a coding (task) or fix run pauses.
-        self._run_kind = ""
-        # The run asked to stop because its goal was paused, so its stop holds instead of publishing.
-        self._pause_stopping = ""
-        # That stop, until the run's harness server takes it or it is dropped: a resume before then withdraws it.
-        self._pause_stop: OperatorMessage | None = None
-        # Each run from when it is named until _try returns, and whether its run_harness has started. A message for
-        # one of them waits for its harness server to take it; a message for any other run is for one that ended.
-        # Data only: set where the run starts and ends.
-        self._live: dict[str, bool] = {}
+        # The runs asked to stop because their goal was paused, so each one's stop holds instead of publishing.
+        self._pause_stopping: set[str] = set()
+        # Each such stop, by the run it is handed to, until that run's harness server takes it or it is dropped: a
+        # resume before then withdraws it. Under "" before every-run-in-progress, which handed it to the run named
+        # when its turn came.
+        self._pause_stops: dict[str, OperatorMessage] = {}
+        # Whether a run waits out its paused goal and says so on the task, so parallel attempts hold once.
+        self._holding = False
+        # Each run from when it is named until _try returns: "" until its run_harness starts, then its kind (only a
+        # coding or fix run pauses). A message for one of them waits for its harness server to take it; a message
+        # for any other run is for one that ended. Data only: set where the run starts and ends.
+        self._live: dict[str, str] = {}
         # The runs whose cancel was counted (_record_canceled), so a run is counted once wherever its cancel came.
         self._canceled_runs: set[str] = set()
         # The run a retried task's first run goes on from, and that run's pair, when the task was sent back after a
@@ -365,8 +370,8 @@ class RunTask:
 
     @workflow.signal
     def operator_message(self, message: OperatorMessage) -> None:
-        """An operator's message for the run in progress, or stop, or the pick among parallel attempts. The scheduler
-        sends it from the task service."""
+        """An operator's message for the runs in progress, or stop, or the pick among parallel attempts. The
+        scheduler sends it from the task service."""
         if message.when == "choose":
             self._chosen = int(message.text)
             return
@@ -377,12 +382,16 @@ class RunTask:
             self._workflow_approved = True
             return
         if message.when == "pause":
-            # The goal was paused: a coding or fix run in progress stops after its current turn and holds.
+            # The goal was paused: each coding or fix run in progress stops after its current turn and holds, the
+            # task's one run or each of its parallel attempts. Behind a patch: before it, the stop went only to the
+            # run the task named, and parallel attempts name none, so a pause stopped none of them.
             self._goal_paused = True
-            if self._run_kind in PAUSES and self._current_run_id and not self._pause_stopping:
-                self._pause_stopping = self._current_run_id
-                self._pause_stop = OperatorMessage(message.message_id, "", "stop")
-                self._messages.append(self._pause_stop)
+            if workflow.patched("every-run-in-progress"):
+                for run_id, kind in self._live.items():
+                    if kind in PAUSES and run_id not in self._pause_stopping:
+                        self._stop_for_pause(message.message_id, run_id, run_id)
+            elif self._current_run_id and self._live.get(self._current_run_id) in PAUSES and not self._pause_stopping:
+                self._stop_for_pause(message.message_id, self._current_run_id, "")
             return
         if message.when == "resume":
             self._goal_paused = False
@@ -399,20 +408,39 @@ class RunTask:
             else:
                 self._review_words.append(message.text)
             return
-        self._messages.append(message)
+        self._messages.append((message, ""))
+
+    def _stop_for_pause(self, message_id: int, run_id: str, to: str) -> None:
+        """Asks a run to stop after its turn because its goal was paused, so its stop holds instead of publishing.
+        to: the run the stop is handed to, or "" for the run the task names when the stop's turn comes."""
+        stop = OperatorMessage(message_id, "", "stop")
+        self._pause_stopping.add(run_id)
+        self._pause_stops[to] = stop
+        self._messages.append((stop, to))
+
+    def _in_progress(self) -> list[str]:
+        """The runs a message goes to: every run in progress, which is several while parallel attempts run. Behind
+        a patch: before it, a message went only to the run the task named, and parallel attempts name none."""
+        if workflow.patched("every-run-in-progress"):
+            return list(self._live)
+        return [self._current_run_id] if self._current_run_id else []
 
     async def _deliver_messages(self) -> None:
-        """Hands each operator message to the run in progress, as it comes and in order, for the life of the
-        workflow."""
+        """Hands each operator message to the runs in progress, as it comes and in order, for the life of the
+        workflow. Parallel attempts each take it at once, so none waits for another's sandbox to start."""
         while True:
             await workflow.wait_condition(lambda: bool(self._messages))
-            message = self._messages.pop(0)
-            if not self._current_run_id:
+            message, to = self._messages.pop(0)
+            runs = [to] if to else self._in_progress()
+            if not runs:
                 workflow.logger.info("operator message %s: no run in progress", message.message_id)
                 continue
-            await self._deliver(message, self._current_run_id)
-            if message is self._pause_stop:
-                self._pause_stop = None
+            if len(runs) == 1:
+                await self._deliver(message, runs[0])
+            else:
+                await asyncio.gather(*(self._deliver(message, run_id) for run_id in runs))
+            if self._pause_stops.get(to) is message:
+                del self._pause_stops[to]
 
     async def _deliver(self, message: OperatorMessage, run_id: str) -> None:
         """Hands one message to the run's harness server. A server that did not take it (NOT_TAKEN), because the
@@ -451,7 +479,7 @@ class RunTask:
                 told = True
             if not self._live[run_id]:
                 # The run is named and has not started: its prompt is being recorded, or it holds for its paused goal.
-                await workflow.wait_condition(lambda: self._live.get(run_id) is not False)
+                await workflow.wait_condition(lambda: self._live.get(run_id) != "")
                 continue
             offers += 1
             if offers > MESSAGE_OFFERS:
@@ -470,16 +498,21 @@ class RunTask:
     def _withdrawn(self, message: OperatorMessage) -> bool:
         """Whether the message is a pause's stop that the run did not take before its goal resumed. The run then
         goes on, so the stop is not sent. Behind _deliver's patch, asked for only then."""
-        if message is not self._pause_stop or self._goal_paused or not workflow.patched("message-waits-for-run"):
+        to = next((run_id for run_id, stop in self._pause_stops.items() if stop is message), None)
+        if to is None or self._goal_paused or not workflow.patched("message-waits-for-run"):
             return False
-        self._pause_stopping = ""
+        if to:
+            self._pause_stopping.discard(to)
+        else:
+            self._pause_stopping.clear()
         workflow.logger.info("operator message %s: the goal resumed before the run took its stop", message.message_id)
         return True
 
     @workflow.query
     def current_run_id(self) -> str | None:
-        """The run the task is on now, so `make watch` and `make status` find its per-run sandbox."""
-        return self._current_run_id
+        """The run the task is on now, so `make watch` and `make status` find its per-run sandbox: while parallel
+        attempts run, which name no run, the first still going."""
+        return self._current_run_id or next(iter(self._live), None)
 
     @workflow.run
     async def run(self, request: RunTaskInput) -> RunTaskResult:
@@ -736,10 +769,21 @@ class RunTask:
         )
 
     async def _hold_paused(self, pr_url: str = "") -> None:
-        """Waits while the task's goal is paused, saying so on the task, and that it goes on once it resumes."""
-        await self._task_status("running", "its goal is paused, so it waits to go on", pr_url, kind="paused_with_goal")
-        await workflow.wait_condition(lambda: not self._goal_paused)
-        await self._task_status("running", "its goal resumed, so it goes on", pr_url, kind="resumed_with_goal")
+        """Waits while the task's goal is paused, saying so on the task, and that it goes on once it resumes.
+        Parallel attempts that wait at once share one hold, so the task says it once. Behind a patch, asked for
+        only when a second attempt waits, so a workflow that never met that replays as it ran."""
+        if self._holding and workflow.patched("every-run-in-progress"):
+            await workflow.wait_condition(lambda: not self._goal_paused)
+            return
+        self._holding = True
+        try:
+            await self._task_status(
+                "running", "its goal is paused, so it waits to go on", pr_url, kind="paused_with_goal"
+            )
+            await workflow.wait_condition(lambda: not self._goal_paused)
+            await self._task_status("running", "its goal resumed, so it goes on", pr_url, kind="resumed_with_goal")
+        finally:
+            self._holding = False
 
     async def _keep(self, run_id: str) -> str:
         """Keeps a run's work as a commit that is never pushed, and returns the run the next one goes on from:
@@ -1172,7 +1216,8 @@ class RunTask:
         """Several attempts at once, each on one of the tier's candidates with an equal share of the spend limit,
         each in its own sandbox and workspace. The finished ones wait for an operator to pick one, whose changes
         publish as the pull request; the others are never pushed. earlier: the task's runs before it was sent back,
-        which these are numbered after, so no run takes an earlier run's id, its record or its events."""
+        which these are numbered after, so no run takes an earlier run's id, its record or its events. An attempt
+        its paused goal stopped holds, and goes on from its own work once the goal resumes (_attempt)."""
         info = workflow.info()
         # Behind a patch: numbered from 1 again, a sent-back task's attempts took its earlier runs' ids, and the
         # run table and the event service kept the earlier runs and dropped these.
@@ -1192,27 +1237,20 @@ class RunTask:
             # patch: a workflow from before it kept the limit it started with, and could hold again for it.
             if raised != limit and workflow.patched("parallel-raise-kept"):
                 limit = raised
+        # The numbers an attempt that goes on after a pause takes, after every attempt's first run.
+        numbers = itertools.count(first + len(picked))
+        before = len(attempts)
         runs = await asyncio.gather(
             *(
-                self._try(
-                    prepared.prompt,
-                    run_id_for(info.workflow_id, number),
-                    candidate,
-                    share,
-                    prepared.repo,
-                    route_result.thinking,
-                    kind="task",
-                    template=prepared.template,
-                    tier=route_result.tier,
-                    attempt=number,
-                )
+                self._attempt(prepared, route_result, candidate, share, number, attempts, numbers)
                 for number, candidate in enumerate(picked, start=first)
             )
         )
-        spent = Decimal(0)
         finished: dict[int, tuple[Candidate, HarnessResult]] = {}
-        for number, (candidate, (harness, decision, detail, run_spent)) in enumerate(zip(picked, runs), start=first):
-            spent += run_spent
+        for candidate, last in zip(picked, runs):
+            if last is None:
+                continue
+            number, harness, decision, detail, run_spent = last
             attempts.append(
                 Attempt(
                     attempt=number,
@@ -1228,6 +1266,7 @@ class RunTask:
                 await self._record_attempt(AttemptRecord(self._task_id, attempts[-1], candidate, harness))
             if decision == "finished" and harness is not None:
                 finished[number] = (candidate, harness)
+        spent = sum((Decimal(a.spent_usd) for a in attempts[before:]), Decimal(0))
         if not finished:
             self._because("no_attempt_finished", count=len(picked))
             raise _failed(f"none of the {len(picked)} attempts finished", attempts)
@@ -1248,6 +1287,73 @@ class RunTask:
         candidate, harness = finished[number]
         self._current_run_id = harness.run_id
         return await self._finish(request, prepared, route_result, candidate, harness, number, attempts, limit, spent)
+
+    async def _attempt(
+        self,
+        prepared: PreparedRun,
+        route_result: RouteResult,
+        candidate: Candidate,
+        share: Decimal,
+        number: int,
+        attempts: list[Attempt],
+        numbers: Iterator[int],
+    ) -> tuple[int, HarnessResult | None, str, str, Decimal] | None:
+        """One of a task's parallel attempts: a run on its candidate with its share of the spend limit. A run its
+        paused goal stopped after its turn is recorded with its spend and its work kept, and the attempt holds.
+        Once the goal resumes, the attempt goes on from that work in a new run, numbered after every other, told it
+        was paused, with what is left of its share. Returns its last run's number, result, decision, why and spend
+        for its caller to record, or None when its last run was paused and recorded and too little of its share is
+        left to go on. Behind a patch, asked for only when a run was paused, which only that patch's stop does."""
+        info = workflow.info()
+        prompt, from_run, follows, left = prepared.prompt, "", "", share
+        while True:
+            run_id = run_id_for(info.workflow_id, number)
+            harness, decision, detail, run_spent = await self._try(
+                prompt,
+                run_id,
+                candidate,
+                left,
+                prepared.repo,
+                route_result.thinking,
+                kind="task",
+                template=prepared.template,
+                tier=route_result.tier,
+                follows=follows,
+                from_run=from_run,
+                attempt=number,
+            )
+            if decision != "paused" or not workflow.patched("every-run-in-progress"):
+                return number, harness, decision, detail, run_spent
+            attempts.append(
+                Attempt(
+                    attempt=number,
+                    tier=route_result.tier,
+                    candidate=candidate.label,
+                    run_id=run_id,
+                    decision=decision,
+                    detail=detail,
+                    spent_usd=str(run_spent),
+                )
+            )
+            if self._task_id:
+                await self._record_attempt(AttemptRecord(self._task_id, attempts[-1], candidate, harness))
+            workflow.logger.info("%s: attempt %d on %s: %s", info.workflow_id, number, candidate.label, detail)
+            # Its goal was paused: the work is kept, and the attempt goes on from it on resume, as a single run does.
+            kept = await self._keep_paused(run_id)
+            if kept:
+                from_run = kept
+                prompt = prompt if prompt.startswith(RESUMED) else RESUMED + prompt
+            follows, left = run_id, left - run_spent
+            if left < MIN_RUN_USD:
+                workflow.logger.info(
+                    "%s: attempt %d on %s has $%s of its share left, too little to go on",
+                    info.workflow_id,
+                    number,
+                    candidate.label,
+                    left,
+                )
+                return None
+            number = next(numbers)
 
     async def _route(self, prompt: str, floor: str, ceiling: str) -> RouteResult:
         info = workflow.info()
@@ -2782,7 +2888,7 @@ class RunTask:
         attempt_tier = tier if kind == "task" else kind
         run_kind = kind
         # Set before anything is awaited, so a message for the run waits for it from the moment it is named.
-        self._live[run_id] = False
+        self._live[run_id] = ""
         # A coding or fix run does not start while its goal is paused. Asked for only when one is, so a workflow
         # that never meets a pause replays as it ran.
         if run_kind in PAUSES and self._goal_paused and workflow.patched("goal-pause"):
@@ -2805,8 +2911,7 @@ class RunTask:
         # when the goal is paused here, so a workflow that never meets that replays as it ran.
         while run_kind in PAUSES and self._goal_paused and workflow.patched("goal-pause-before-run"):
             await self._hold_paused()
-        self._run_kind = run_kind
-        self._live[run_id] = True
+        self._live[run_id] = run_kind
         self._outside = ""
         # The run's result when it stopped after its turn on an operator's word, kept where the result is in hand.
         stopped: HarnessResult | None = None
@@ -2902,7 +3007,6 @@ class RunTask:
                 failed = err
                 break
         if failed is not None:
-            self._run_kind = ""
             self._live.pop(run_id, None)
             err = failed
             cleanup = await self._activity(
@@ -2913,12 +3017,11 @@ class RunTask:
             self._cause = kind
             answer = failures.of_run(kind, "", str(err.cause or err))
             return None, self._decide(answer, failures.earlier_step(kind, "")), detail, run_spent
-        self._run_kind = ""
         self._live.pop(run_id, None)
         run_spent = self._run_cost(run_id, harness.grant_spent_usd, left)
         detail = f"ended {harness.status} ({harness.end_reason})"
-        paused = self._pause_stopping == run_id
-        self._pause_stopping = "" if paused else self._pause_stopping
+        paused = run_id in self._pause_stopping
+        self._pause_stopping.discard(run_id)
         # Stopped after its turn because its goal was paused: its work holds for the resume, unpublished.
         if paused and stopped is not None and workflow.patched("goal-pause"):
             return stopped, "paused", f"{detail}: its goal was paused", run_spent
