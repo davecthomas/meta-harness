@@ -4,7 +4,9 @@ A planning task reads the goal and the issues it already has, and records a plan
 
 - drafts: the new tasks the planner wrote (create_issue). They exist only in the plan until it is approved.
 - items: the planner's decision on each issue the goal already had (plan_issue): keep it, split it into
-  drafts that replace it, or leave it out, with the reason, and what it waits on.
+  drafts that replace it, or leave it out, with the reason, and what it waits on. An issue left out for a
+  reason code acts on also has that reason's kind (a person's step, work already done, or the same work as
+  another issue). The kind is read once from the reason's fixed opening, so the writing pass may reword the rest.
 - summary and gaps: how the plan reaches the goal, and what it does not cover (plan_summary).
 - issues: the issues it was made over, as they were then, so the plan reads the same later.
 
@@ -43,6 +45,12 @@ MANUAL_ONLY = "This task asks for a step only a person can do. Leave it out of t
 # What a plan decides for an issue the goal already had.
 KEEP, SPLIT, LEAVE_OUT = "keep", "split", "leave_out"
 DECISIONS = (KEEP, SPLIT, LEAVE_OUT)
+# The kinds of reason code acts on, each with the opening the planning prompt tells the model to start it with
+# (config/prompts/plan-goal.txt): a step only a person can take (person_steps.py), work the repository already
+# has, and the same work as another of the goal's issues. An item keeps its kind in a field of its own and the
+# rest of the reason as its words, so the writing pass can reword them and nothing that reads the kind breaks.
+PERSON_STEP, ALREADY_DONE, SAME_WORK = "person", "already_done", "same_work"
+OPENINGS = {PERSON_STEP: person_steps.PREFIX, ALREADY_DONE: "Already done:", SAME_WORK: "Same work as"}
 
 
 # The sizes a plan's task may have been given (sizing.py); any other value is dropped.
@@ -70,13 +78,42 @@ def _names(values: Any) -> list[str]:
     return list(dict.fromkeys(str(v).strip() for v in values or [] if str(v).strip()))
 
 
+def opening(text: str | None) -> tuple[str, str]:
+    """The kind a text's fixed opening names (OPENINGS), however it was cased, and the words after it. An empty
+    kind and the whole text when it starts with none."""
+    said = (text or "").strip()
+    for kind, words in OPENINGS.items():
+        if said.lower().startswith(words.lower()):
+            return kind, said[len(words) :].strip()
+    return "", said
+
+
+def kind_of(item: dict[str, Any]) -> str:
+    """The kind of an item's reason: its own field, or the opening of its reason for a decision that has no field.
+    A saved plan's decisions all have it (_plan), so this is the one place a reader falls back to the words."""
+    if "kind" in item:
+        given = str(item["kind"] or "")
+        return given if given in OPENINGS else ""
+    return opening(item.get("reason"))[0]
+
+
+def left_for_person(item: dict[str, Any]) -> bool:
+    """Whether the plan leaves the issue out because only a person can take its step (person_steps.py)."""
+    return item.get("decision") == LEAVE_OUT and kind_of(item) == PERSON_STEP
+
+
 def clean_item(item: dict[str, Any]) -> dict[str, Any]:
     """A decision on an existing issue with exactly the fields a plan keeps. An unknown decision is kept as
-    given, for validate to name."""
+    given, for validate to name. kind: the one given, or else the one the reason's opening names, with the
+    opening taken off the reason. That reason may be a planning run's, an older plan's, or one a person typed."""
+    given = str(item.get("kind") or "")
+    reason = str(item.get("reason") or "").strip()
+    kind, reason = (given, reason) if given in OPENINGS else opening(reason)
     return {
         "ref": str(item.get("ref") or "").strip(),
         "decision": str(item.get("decision") or KEEP).strip(),
-        "reason": str(item.get("reason") or "").strip(),
+        "kind": kind,
+        "reason": reason,
         "depends_on": _names(item.get("depends_on")),
         "replaced_by": _names(item.get("replaced_by")),
     }
@@ -112,6 +149,12 @@ MAX_GAP_OPTIONS = 4
 MAX_OPTION_CHARS = 60
 
 
+def options(answers: list[str]) -> list[str]:
+    """A gap's answers as the plan's page can draw them: each cut to a button's length, once each, four at most.
+    The first is what the plan does now."""
+    return list(dict.fromkeys(a[:MAX_OPTION_CHARS] for a in _names(answers)))[:MAX_GAP_OPTIONS]
+
+
 def latest_choices(events: list[dict[str, Any]], gaps: list[str]) -> dict[str, list[str]]:
     """The answers a planning run offered for its gaps, from its last plan_summarized event, by the gap's text:
     only for a gap the plan has, with two to four answers that differ. The first is what the plan does now."""
@@ -121,10 +164,9 @@ def latest_choices(events: list[dict[str, Any]], gaps: list[str]) -> dict[str, l
         if not isinstance(choice, dict):
             continue
         gap = str(choice.get("gap") or "").strip()
-        options = list(dict.fromkeys(_names(choice.get("options"))))
-        options = [o[:MAX_OPTION_CHARS] for o in options][:MAX_GAP_OPTIONS]
-        if gap in gaps and len(options) >= 2:
-            found[gap] = options
+        offered = options(choice.get("options") or [])
+        if gap in gaps and len(offered) >= 2:
+            found[gap] = offered
     return found
 
 
@@ -383,9 +425,7 @@ def problems(
     items, issues = items or [], issues or []
     refs = {issue["ref"] for issue in issues}
     kept = [item for item in items if item["decision"] == KEEP and item["ref"] in refs]
-    for_person = [
-        i for i in items if i["decision"] == LEAVE_OUT and i["ref"] in refs and person_steps.wanted(i["reason"])
-    ]
+    for_person = [i for i in items if i["ref"] in refs and left_for_person(i)]
     if not drafts and not kept and not for_person and not (intake and issues):
         if issues:
             return [
@@ -397,11 +437,7 @@ def problems(
         return [("the plan has no drafts", "The plan has no tasks.")]
     found: list[tuple[str, str]] = []
     for item in items:
-        if (
-            item["decision"] == LEAVE_OUT
-            and person_steps.wanted(item["reason"])
-            and not person_steps.step(item["reason"])[0]
-        ):
+        if left_for_person(item) and not person_steps.step(item["reason"])[0]:
             found.append(
                 (
                     f"{item['ref']}: its reason says a person does its work but not the step: say the step",
@@ -646,6 +682,9 @@ def ordered(drafts: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _plan(row: dict) -> dict:
     row["created_at"] = row["created_at"].isoformat()
+    # Every decision as a plan holds one now, whenever it was saved: one saved before items had a kind gets it
+    # from its reason's opening here, so no reader, the console's included, reads the words for it.
+    row["items"] = [clean_item(i) for i in row.get("items") or []]
     return row
 
 

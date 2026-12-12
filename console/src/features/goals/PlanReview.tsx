@@ -4,6 +4,7 @@ import { IconArrowRight } from "@tabler/icons-react";
 import type { PlanDecision, PlanDraft, PlanItem } from "../../api";
 import { Said } from "../../components/Said";
 import { refLabel } from "../trackers/refs";
+import { opening, reasonShown } from "./planReasons";
 
 // The parts of a goal's plan that are about the whole of it: what the planner says of it, the order its tasks
 // can be worked in, and its decisions on the issues the goal already had. GoalPlan puts them on the page with
@@ -126,9 +127,9 @@ export function IssueDecisions(props: {
                 )}
               </Group>
               {onChange ? (
-                <TextInput size="xs" aria-label={`Why, for ${refLabel(issue.ref)}`} placeholder="Why" value={item.reason} onChange={(e) => set(issue.ref, { reason: e.currentTarget.value })} />
+                <TextInput size="xs" label={opening(item) || undefined} aria-label={`Why, for ${refLabel(issue.ref)}`} placeholder="Why" value={item.reason} onChange={(e) => set(issue.ref, { reason: e.currentTarget.value })} />
               ) : (
-                item.reason && <Text size="sm" c="dimmed"><Said raw={item.reason} /></Text>
+                reasonShown(item) && <Text size="sm" c="dimmed"><Said raw={reasonShown(item)} /></Text>
               )}
               {item.decision === "split" && (
                 <MultiSelect

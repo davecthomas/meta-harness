@@ -76,11 +76,15 @@ export interface PlanDraft {
 
 // A plan's decision on an issue the goal already had: run it as it is, replace it with new tasks, or leave it
 // out, with the planner's reason. depends_on names what a kept issue waits on: other issues' refs, or new
-// tasks' draft_id. replaced_by names the new tasks a split issue is replaced by.
+// tasks' draft_id. replaced_by names the new tasks a split issue is replaced by. kind: what Muxxy does with an
+// issue left out, apart from the reason's words: a step only a person can take, work already done, or the same
+// work as another issue; empty for none (planner/plans.py OPENINGS). The planner serves it on every plan.
 export type PlanDecision = "keep" | "split" | "leave_out";
+export type PlanReasonKind = "person" | "already_done" | "same_work" | "";
 export interface PlanItem {
   ref: string;
   decision: PlanDecision;
+  kind?: PlanReasonKind;
   reason: string;
   depends_on: string[];
   replaced_by: string[];

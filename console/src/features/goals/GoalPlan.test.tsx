@@ -432,7 +432,11 @@ const ISSUES = [
   { ref: "jira:VL-3", repo: "o/a", title: "Duplicate of the first" },
 ];
 const item = (ref: string, decision: PlanItem["decision"], more: Partial<PlanItem> = {}): PlanItem => ({ ref, decision, reason: "Because.", depends_on: [], replaced_by: [], ...more });
-const DECIDED = [item("jira:VL-1", "keep", { depends_on: ["api"] }), item("jira:VL-2", "split", { replaced_by: ["store", "api"], reason: "Two changes." }), item("jira:VL-3", "leave_out")];
+const DECIDED = [
+  item("jira:VL-1", "keep", { depends_on: ["api"] }),
+  item("jira:VL-2", "split", { replaced_by: ["store", "api"], reason: "Two changes." }),
+  item("jira:VL-3", "leave_out", { kind: "same_work", reason: "VL-1, which the plan keeps." }),
+];
 const OVER_ISSUES = () =>
   planned({ drafts: [draft("store"), draft("api", ["store"])], items: DECIDED, issues: ISSUES, summary: "Store first, then the API, then the crash.", gaps: ["Nothing covers export."] });
 const JIRA_GOAL = { ...GOAL, tracker: "jira" } as Goal;
@@ -453,7 +457,11 @@ test("the plan shows the order across issues and new tasks, then each decision; 
   expect(big.textContent).toContain("Too big");
   expect((within(big).getByRole("radio", { name: "Split" }) as HTMLInputElement).checked).toBe(true);
   expect((within(big).getByRole("textbox", { name: "Why, for VL-2" }) as HTMLInputElement).value).toBe("Two changes.");
-  expect((within(screen.getByTestId("plan-issue-jira:VL-3")).getByRole("radio", { name: "Leave out" }) as HTMLInputElement).checked).toBe(true);
+  const dup = screen.getByTestId("plan-issue-jira:VL-3");
+  expect((within(dup).getByRole("radio", { name: "Leave out" }) as HTMLInputElement).checked).toBe(true);
+  // The reason's kind is shown before its words, which are what the operator edits.
+  expect(within(dup).getByText("Same work as")).toBeTruthy();
+  expect((within(dup).getByRole("textbox", { name: "Why, for VL-3" }) as HTMLInputElement).value).toBe("VL-1, which the plan keeps.");
   // The heading says what they are: no line under it explains them.
   expect(screen.queryByText("Written by the planner. Created when you approve.")).toBeNull();
 });
@@ -471,6 +479,8 @@ test("an operator changes a decision, which is saved with the plan as its next v
   await waitFor(() => expect(asked.some((a) => a.method === "PUT")).toBe(true));
   const put = asked.find((a) => a.method === "PUT")!;
   expect(put.body.items.map((i: PlanItem) => [i.ref, i.decision])).toEqual([["jira:VL-1", "keep"], ["jira:VL-2", "split"], ["jira:VL-3", "keep"]]);
+  // Each decision goes back with its kind, so the planner never reads the words for it.
+  expect(put.body.items[2].kind).toBe("same_work");
   expect(put.body.drafts).toHaveLength(2);
 });
 
