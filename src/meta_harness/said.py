@@ -691,15 +691,21 @@ _KEEP = re.compile(
 )
 
 
+def _needed_out(text: str) -> str:
+    """The text less what a caller needs and is no internal: the ids and refs `_KEEP` holds, and a value in a code
+    span, such as the call a remedy names. tests/conftest.py reads an error's text the same way."""
+    return _CODE_SPAN.sub("", _KEEP.sub("", text))
+
+
 def _internals_out(text: str) -> str:
-    """The _SCRUB patterns applied, with the ids and issue refs a caller needs held out of them."""
+    """The _SCRUB patterns applied, with what a caller needs (`_needed_out`) held out of them."""
     kept: list[str] = []
 
     def hold(m: re.Match[str]) -> str:
         kept.append(m.group(0))
         return f"\x00{len(kept) - 1}\x00"
 
-    text = _KEEP.sub(hold, text)
+    text = _KEEP.sub(hold, _CODE_SPAN.sub(hold, text))
     for pattern, put in _SCRUB:
         text = pattern.sub(put, text)
     text = re.sub(r"\s+([,.;:])", r"\1", text)
@@ -709,10 +715,11 @@ def _internals_out(text: str) -> str:
 
 def scrub_detail(detail: str) -> str:
     """An HTTPException's detail with the internals taken out. The last sentence is the remedy, kept whole when it
-    holds none (`leaks`): many raise sites put the raw error last, and that is scrubbed like the rest. A detail
-    that is all internals answers the family's plain words (errors.NO_TEXT), never as it was raised."""
+    holds none (`leaks`, past what a caller needs): many raise sites put the raw error last, and that is scrubbed
+    like the rest. A detail that is all internals answers the family's plain words (errors.NO_TEXT), never as it
+    was raised."""
     parts = sentences(detail)
-    remedy = parts[-1] if len(parts) > 1 and not leaks(parts[-1]) else ""
+    remedy = parts[-1] if len(parts) > 1 and not leaks(_needed_out(parts[-1])) else ""
     head = _internals_out(" ".join(parts[:-1] if remedy else parts))
     if head and head[-1] not in ".!?" and remedy:
         head += "."

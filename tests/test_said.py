@@ -133,6 +133,17 @@ def test_a_plain_remedy_stays_whole_and_the_rest_is_scrubbed() -> None:
     )
 
 
+def test_a_value_in_a_code_span_is_no_internal_and_stays_whole() -> None:
+    """A remedy that names the call to make, in a code span, is what the caller needs (as tests/conftest.py and
+    said.checked read it), and a code span in the rest is held out of the scrub."""
+    detail = (
+        "retry is a person's move, and 'supervisor' is a service. Send the task back with `POST /v1/tasks/{id}/drive`"
+    )
+    assert said.scrub_detail(detail) == detail
+    scrubbed = said.scrub_detail("Could not merge with `GET /repos/o/r`. ConnectionError: refused")
+    assert "`GET /repos/o/r`" in scrubbed and "ConnectionError" not in scrubbed
+
+
 def test_a_uuid_in_an_error_stays_whole() -> None:
     detail = "no run 3f2b8c1a-1234-4abc-9def-0123456789ab. Try again."
     assert said.scrub_detail(detail) == detail
