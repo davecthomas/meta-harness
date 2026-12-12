@@ -30,7 +30,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import db, outbound, outside
-from meta_harness.planner import aside, filings, store
+from meta_harness.planner import aside, filings, goal_moves, store
 from meta_harness.said import capped
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.run_service import base_repair, provenance
@@ -495,13 +495,7 @@ def register(app: FastAPI, operator: Any, load: Any, tracker: Any, events: Any) 
                     return store.update(conn, goal_id, only_if="met", status=store.started(goal))
 
             reopened, changed = await asyncio.to_thread(reopen)
-            if changed:
-                events.emit(
-                    "goal_changed",
-                    {"goal_id": goal_id, "changes": {"status": {"from": "met", "to": reopened["status"]}}},
-                    actor=who,
-                    tags={"goal_id": goal_id},
-                )
+            goal_moves.record_change(events, reopened, changed, who)
         return {"goal_id": goal_id, "started": refs}
 
     @app.post("/v1/goals/{goal_id}/base-rerun")

@@ -9,12 +9,15 @@ No step here is one Muxxy takes by itself at any level of autonomy: pausing, sta
 canceling a goal are its owner's, and so is its budget, which is a hard cap that only the owner raises (yolo.py
 stops at it). So the moves do not change with autonomy. An outside system that holds the goal's work holds no
 goal control: the owner can still pause or cancel it.
+
+Every change to a goal that store.update makes is recorded the same way, by `record_change`, whoever makes it:
+a person, the sweep, the budget or a deprovisioned owner's pause.
 """
 
 from decimal import Decimal
 from typing import Any
 
-from meta_harness.planner.sweep import LEFT_WITH_PULL_REQUEST, UNSTARTED_OR_RUNNING
+from meta_harness.events.client import Events
 
 # Every move a goal can offer, with what its button does. The console holds each one's label.
 MOVES = {
@@ -28,6 +31,30 @@ MOVES = {
     "cancel": "Cancel the goal and end the work it has not finished.",
 }
 ENDED = ("met", "canceled")
+
+
+def _text(value: Any) -> str | None:
+    """A changed field's value as goal_changed records it: text, or null for a field left empty, so a budget
+    cleared reads as no budget and not the text "None"."""
+    return None if value is None else str(value)
+
+
+def record_change(events: Events, goal: dict, changed: dict, who: str, **extra: Any) -> None:
+    """Records goal_changed for a change store.update made: each changed field with its old and new value, and
+    extra in the payload, such as why. goal: the goal as store.update returned it. changed: the fields that
+    changed with their old values. Nothing is recorded when nothing changed.
+
+    A status change left off the record breaks the goal's history and its running time (running_time.py), so
+    every caller of store.update records through here."""
+    if not changed:
+        return
+    changes = {k: {"from": _text(v), "to": _text(goal[k])} for k, v in changed.items()}
+    events.emit(
+        "goal_changed",
+        {"goal_id": goal["id"], "changes": changes, **extra},
+        actor=who,
+        tags={"goal_id": goal["id"]},
+    )
 
 
 def _usd(value: Any) -> str:
@@ -127,6 +154,9 @@ def cancel_effect(tasks: list[dict]) -> dict[str, list[str]]:
     """What canceling the goal does to each of its tasks, by the rule the cancel applies (sweep.cancel_goal_tasks):
     canceled (not started), stopped (running, pull request or not), left (finished with a pull request open, left
     as it is on the code host). Task ids, by what happens to them."""
+    # Imported here: the sweep records its goal changes through this module.
+    from meta_harness.planner.sweep import LEFT_WITH_PULL_REQUEST, UNSTARTED_OR_RUNNING
+
     effect: dict[str, list[str]] = {"canceled": [], "stopped": [], "left": []}
     for task in tasks:
         status = task.get("status")

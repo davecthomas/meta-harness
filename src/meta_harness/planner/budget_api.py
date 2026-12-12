@@ -24,7 +24,7 @@ from meta_harness import db
 from meta_harness.config import store as config_store
 from meta_harness.events.client import stable_event_id
 from meta_harness.money import usd
-from meta_harness.planner import budget, store
+from meta_harness.planner import budget, goal_moves, store
 from meta_harness.tasks import spend
 from meta_harness.run_service.shared import DEFAULT_SPEND_LIMIT_USD
 
@@ -95,12 +95,7 @@ async def check(goal: dict, tasks: Any, events: Any) -> None:
     moved, changed = await asyncio.to_thread(_move, goal["id"], origin, status)
     if not changed:
         return
-    events.emit(
-        "goal_changed",
-        {"goal_id": goal["id"], "changes": {"status": {"from": origin, "to": status}}},
-        actor="planner",
-        tags={"goal_id": goal["id"]},
-    )
+    goal_moves.record_change(events, moved, changed, "planner")
     goal["status"] = moved["status"]
 
 
