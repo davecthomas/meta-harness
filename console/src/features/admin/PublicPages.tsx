@@ -1,14 +1,14 @@
 import { useEffect, useState } from "react";
-import { Anchor, Button, Group, Paper, SimpleGrid, Stack, Tabs, Text, Textarea } from "@mantine/core";
+import { Anchor, Button, Group, Loader, Paper, SimpleGrid, Stack, Tabs, Text, Textarea } from "@mantine/core";
 import { useSearchParams } from "react-router-dom";
-import { call } from "../../client";
 import { api, type PublicPage } from "../../api";
 import { useData } from "../../data";
 import { Refreshing } from "../../components/Refreshing";
 import { ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
-import { errorText } from "../../components/ReadFailed";
+import { errorOpen } from "../../components/ReadFailed";
 import { ActionButton } from "../../components/ActionButton";
 import { useAction } from "../../action";
+import { useLatestAction } from "../goals/useLatestAction";
 
 // The privacy policy and the terms of service: the two pages anyone can read without signing in, at /privacy
 // and /terms. Google's sign-in screen links to them. The sysadmin writes each one here, in Markdown, with the
@@ -16,10 +16,6 @@ import { useAction } from "../../action";
 // alike, so the two cannot differ.
 
 export type { PublicPage };
-
-// The page as a visitor would see it, for text not saved yet. It saves nothing and no event changes it, so it is
-// drawn as the sysadmin types (PageEditor) and kept by nobody.
-const preview = (name: string, body: string) => call<{ html: string }>(`/v1/admin/pages/${name}/preview`, { method: "POST", body: JSON.stringify({ body }) });
 
 // How long the sysadmin stops typing before the preview is drawn again.
 export const PREVIEW_WAIT_MS = 400;
@@ -53,30 +49,40 @@ function PageEditor({ page, limit }: { page: PublicPage; limit: number }) {
   const [draft, setBody] = useState<string | null>(null);
   const body = draft ?? page.body;
   const [html, setHtml] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  // Why the newest preview could not be drawn, said beside the preview until one is drawn.
+  const [unpreviewed, setUnpreviewed] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   // While one send is out, nothing else on the form changes: the draft stays as it was sent.
   const saving = useAction();
   const restoring = useAction();
   const sending = saving.busy || restoring.busy;
+  // The preview is sent as the sysadmin types, so a send may start while an older one is out.
+  const { busy: drawing, start: draw } = useLatestAction();
   // The preview follows the text, a moment after the typing stops. An answer to older text is dropped.
   useEffect(() => {
     if (!body.trim()) {
       setHtml("");
+      setUnpreviewed(null);
       return;
     }
     let current = true;
     const waiting = setTimeout(() => {
-      preview(page.name, body).then(
-        (drawn) => current && setHtml(drawn.html),
-        (err) => current && setError(`The preview could not be drawn: ${errorText(err)}. Keep typing, or reload the page.`),
+      draw((run) =>
+        run(api.previewPublicPage(page.name, body)).then(
+          (drawn) => {
+            if (!current) return;
+            setHtml(drawn.html);
+            setUnpreviewed(null);
+          },
+          (err) => current && setUnpreviewed(`Muxxy could not draw the preview: ${errorOpen(err)}. Keep typing to try again.`),
+        ),
       );
     }, PREVIEW_WAIT_MS);
     return () => {
       current = false;
       clearTimeout(waiting);
     };
-  }, [page.name, body]);
+  }, [page.name, body, draw]);
   const changed = body !== page.body;
   // Each send's answer is the page as it now stands, which the page shows before the draft goes.
   const settle = (said: string) => {
@@ -86,7 +92,6 @@ function PageEditor({ page, limit }: { page: PublicPage; limit: number }) {
   const address = `${window.location.origin}${page.path}`;
   return (
     <Paper p="md" withBorder data-testid="public-page-editor">
-      <ErrorAlert error={error} />
       <SimpleGrid cols={{ base: 1, md: 2 }} spacing="lg">
         <Stack gap="sm">
           <Textarea
@@ -137,7 +142,16 @@ function PageEditor({ page, limit }: { page: PublicPage; limit: number }) {
           </Text>
         </Stack>
         <Stack gap={4}>
-          <Text size="sm" fw={600}>Preview</Text>
+          <Group gap={6}>
+            <Text size="sm" fw={600}>Preview</Text>
+            {drawing && (
+              <Group gap={4} data-testid="public-page-drawing">
+                <Loader size={12} />
+                <Text size="xs" c="dimmed">Drawing…</Text>
+              </Group>
+            )}
+          </Group>
+          {unpreviewed && <Text size="xs" c="red" role="alert" data-testid="public-page-preview-failed">{unpreviewed}</Text>}
           <Text size="xs" c="dimmed">
             Anyone can read this page at <Anchor href={page.path} target="_blank" rel="noreferrer" size="xs" data-testid="public-page-address">{address}</Anchor>
           </Text>

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { CHECK_FIRST, NOTHING_CHANGED, useAction, type Run } from "./action";
-import { afterFailedChange, call, read, retries, send, type Read, type Rows, type Send } from "./client";
+import { afterFailedChange, call, read, retries, send, shows, type Read, type Rows, type Send } from "./client";
 import { forget, rowsAre, useData } from "./data";
 
 // What the service answers to each method and path, and every request, in order.
@@ -182,6 +182,19 @@ test("a send with no answer reads again all it would change, then says to check 
   await waitFor(() => expect(screen.getByTestId("failed").textContent).toContain(CHECK_FIRST));
   expect(text("one")).toBe(JSON.stringify({ id: "t-1", status: "closed" }));
   expect(screen.getByTestId("failed").textContent).not.toMatch(/reload/i);
+});
+
+test("a send with no answer reads again the read its answer would show, though it names no change", async () => {
+  answers.set("GET /settings", () => "before");
+  answers.set("PUT /settings", () => status(502, "The service did not answer."));
+  const shown = send<string>("/settings", { method: "PUT", body: "{}" }, { shows: shows(SETTINGS, (now: string) => now) });
+  render(<><Press handler={(run) => run(shown)} /><Shows name="s" of={SETTINGS} /></>);
+  await waitFor(() => expect(text("s")).toBe('"before"'));
+  answers.set("GET /settings", () => "after");
+  press();
+  await waitFor(() => expect(screen.getByTestId("failed").textContent).toContain(CHECK_FIRST));
+  expect(text("s")).toBe('"after"');
+  expect(times("GET /settings")).toBe(2);
 });
 
 test("a press is carried out until a list the row joins has been read again with it", async () => {

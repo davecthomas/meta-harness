@@ -416,12 +416,16 @@ export function sent(about: SendAbout, answer: unknown): Promise<void> {
   return Promise.all([joined, about.changes?.length ? changed(about.changes, showing) : undefined]).then(() => undefined);
 }
 
-// A send that got no answer may have been done: everything it would change is read again, its row included, so
-// the page shows which happened.
+// A send that got no answer may have been done: everything it would change is read again, its row and the read
+// its answer would show included, so the page shows which happened.
 export function unanswered(about: SendAbout): Promise<void> {
   const own = about.row ?? about.gone;
   const row: Change[] = own ? [own.id ? { kinds: [own.kind], [own.kind]: own.id } : { kinds: [own.kind] }] : [];
-  return changed([...row, ...(about.changes ?? [])]);
+  const reads = [changed([...row, ...(about.changes ?? [])])];
+  const showing = about.shows && kept.get(about.shows.read.path);
+  if (showing?.watching.size) reads.push(read(showing, true));
+  else if (showing) drop(showing.read.path, showing);
+  return Promise.all(reads).then(() => undefined);
 }
 
 // What the store holds for a read now, or null before its first read.
