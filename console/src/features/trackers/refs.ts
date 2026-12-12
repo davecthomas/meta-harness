@@ -46,6 +46,13 @@ export function trackerTitle(scheme: string): string {
   return known?.trackers.find((t) => t.scheme === scheme)?.title ?? (scheme === "github" ? "GitHub" : scheme);
 }
 
+// A ref as the end of a request path, the one way the console puts a ref in a path. Each part is encoded, so a
+// `#`, `?` or `%` in it reaches the service as itself. The slash between owner and repo stays a slash, since the
+// routes take the rest of the path as the ref.
+export function refInPath(ref: string): string {
+  return ref.split("/").map(encodeURIComponent).join("/");
+}
+
 // Where a person reads the issue, or null when the ref's tracker gives no address.
 export function issueUrl(ref: string): string | null {
   const github = ref.match(/^github:([\w.-]+\/[\w.-]+)#(\d+)$/);
