@@ -10,7 +10,8 @@ carries it.
 An issue Muxxy files on its own, with no goal to take it in, goes to its project's pick-up status through `settle`,
 so a person or a goal can pick it up: System health's issues, the security alerts' and a review's follow-ups alike.
 A project that names no pick-up status leaves such an issue where the tracker put it, so `settle` lists that
-project once in what needs the operator (fallback.unset) until an issue filed there moves again.
+project once in what needs the operator (fallback.unset) until an issue filed there moves again, or a trackers save
+or rollback names the project's pick-up status (`pickup_saved`).
 
 A key can also name a part of what an issue holds, such as one finding of a review's follow-ups. `hold` records
 the keys against the issue, and `holding` finds the open issue that holds each one, so the same thing raised again
@@ -154,6 +155,26 @@ def _listed(ready: Ready) -> str:
     if ready.outcome in (MOVED, THERE) and ready.setting:
         fallback.clear(ready.setting)
     return ""
+
+
+def pickup_saved(kind: str, document: dict[str, Any]) -> None:
+    """Drops each project `settle` listed for naming no pick-up status once the trackers configuration made active
+    names one, so what needs the operator stops listing it at the save, not at the next issue filed there or the
+    next restart. The configuration API calls it after each save and rollback of any kind (config/api.py)."""
+    if kind != "trackers":
+        return
+    for name, entry in list(fallback.DEFAULTED.items()):
+        if entry.get("default") == fallback.NOT_SET and _filled(document, name):
+            fallback.clear(name)
+
+
+def _filled(document: dict[str, Any], setting: str) -> bool:
+    """Whether the document gives the setting a value, reading its name as its place in the trackers
+    configuration, as `make_ready` names it (Ready.setting: `trackers.jira.projects.VL.pickup_status`)."""
+    found: Any = document
+    for part in setting.split("."):
+        found = found.get(part) if isinstance(found, dict) else None
+    return isinstance(found, str) and bool(found.strip())
 
 
 async def holding(reader: Any, keys: Sequence[str]) -> dict[str, str]:

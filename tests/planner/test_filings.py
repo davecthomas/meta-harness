@@ -12,7 +12,7 @@ from meta_harness.run_service import provenance
 from meta_harness.trackers import TrackerError
 from meta_harness.trackers.base import MOVED, NO_STATUS, THERE, UNSET, Ready
 
-from .test_planner import migrated  # noqa: F401
+from .test_planner import OPERATOR, api, migrated, parts, registry  # noqa: F401
 from .test_planning import WritingTracker
 
 REPO = "o/filings"
@@ -213,3 +213,86 @@ def test_a_tracker_with_no_statuses_is_no_problem(listed):
     settled = asyncio.run(filings.settle(Settling({"o/r#1": Ready(NO_STATUS)}), "github:o/r#1"))
 
     assert settled == filings.Settled() and fallback.DEFAULTED == {} and listed == []
+
+
+def test_a_save_of_another_kind_or_of_a_project_left_empty_keeps_what_needs_the_operator(listed):
+    tracker = Settling({"VL": UNSET_VL})
+    asyncio.run(filings.settle(tracker, "jira:VL-1"))
+    fallback.DEFAULTED["MH_A_SECONDS"] = {"setting": "MH_A_SECONDS", "value": "x", "default": "3.0", "fix": "Set it"}
+    filled = _trackers({"VL": {"pickup_status": "Ready"}})
+
+    filings.pickup_saved("repos", filled)
+    filings.pickup_saved("trackers", _trackers({"VL": {}, "OPS": {"pickup_status": "Ready"}}))
+    assert set(fallback.DEFAULTED) == {UNSET_VL.setting, "MH_A_SECONDS"} and listed == [1]
+
+    filings.pickup_saved("trackers", filled)
+    assert set(fallback.DEFAULTED) == {"MH_A_SECONDS"} and listed == [1, 1], "only the filled project leaves"
+
+
+UNSET_OPS = Ready(UNSET, "trackers.jira.projects.OPS.pickup_status", "The Jira project OPS has no pick-up status")
+
+
+def _trackers(projects: dict) -> dict:
+    """A trackers configuration with Jira set up over these projects."""
+    jira = {"site": "https://example.atlassian.net", "default_project": "VL", "projects": projects}
+    return {"default": "github", "trackers": {"github": {}, "jira": jira}}
+
+
+@pytest.fixture
+def reported(monkeypatch, api, parts):  # noqa: F811
+    """The planner, sending its settings report to its events each time it changes, as it does once started
+    (cli._report_settings), and its trackers configuration as it was once the test ends."""
+    events = parts[0]
+    monkeypatch.setattr(fallback, "DEFAULTED", {})
+    monkeypatch.setattr(fallback, "_resend", lambda: events.emit("settings_checked", fallback.checked("planner")))
+    before = api.get("/v1/config/trackers", headers=OPERATOR).json()["version"]
+    yield api
+    api.post("/v1/config/trackers/rollback", json={"version": before}, headers=OPERATOR)
+
+
+def _unset_listed(client) -> set[str]:
+    """The settings Needs you lists, by name."""
+    needs = client.get("/v1/needs", headers=OPERATOR).json()["needs"]
+    return {n["title"] for n in needs if n["action"] == "fix_setting"}
+
+
+def _settle_unset(*refs: str) -> None:
+    tracker = Settling({"VL": UNSET_VL, "OPS": UNSET_OPS})
+    for ref in refs:
+        asyncio.run(filings.settle(tracker, ref))
+
+
+def test_a_trackers_save_that_names_a_projects_pickup_status_drops_it_from_needs_you_at_once(reported):
+    """An admin set the pick-up status, and Needs you kept saying it was not set until an issue filed there moved
+    or the planner restarted. They could not tell whether the save worked."""
+    _settle_unset("jira:VL-1", "jira:OPS-1")
+    assert _unset_listed(reported) >= {UNSET_VL.setting, UNSET_OPS.setting}
+
+    saved = reported.put(
+        "/v1/config/trackers",
+        json={"document": _trackers({"VL": {"pickup_status": "Ready"}, "OPS": {}})},
+        headers=OPERATOR,
+    )
+
+    assert saved.status_code == 200, saved.text
+    listed = _unset_listed(reported)
+    assert UNSET_VL.setting not in listed, "the project the save filled leaves Needs you"
+    assert UNSET_OPS.setting in listed, "the project the save left empty stays"
+
+
+def test_a_rollback_to_a_version_that_names_a_projects_pickup_status_drops_it_from_needs_you(reported):
+    def save(projects: dict) -> int:
+        saved = reported.put("/v1/config/trackers", json={"document": _trackers(projects)}, headers=OPERATOR)
+        assert saved.status_code == 200, saved.text
+        return saved.json()["version"]
+
+    named = save({"VL": {"pickup_status": "Ready"}, "OPS": {}})
+    save({"VL": {}, "OPS": {}})
+    _settle_unset("jira:VL-2", "jira:OPS-2")
+    assert _unset_listed(reported) >= {UNSET_VL.setting, UNSET_OPS.setting}
+
+    rolled = reported.post("/v1/config/trackers/rollback", json={"version": named}, headers=OPERATOR)
+
+    assert rolled.status_code == 200, rolled.text
+    listed = _unset_listed(reported)
+    assert UNSET_VL.setting not in listed and UNSET_OPS.setting in listed
