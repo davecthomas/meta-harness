@@ -82,7 +82,7 @@ test("the issue key sits on its own line under a title that is a link", () => {
 test("a task shows the status its read served, and a refused issue keeps its reason", () => {
   show([row({ status: "queued" }, { shown: "waits_outside" }), { key: "r", title: "Refused", issueRef: "github:o/r#2", refusedReason: "too big" }]);
   const table = within(screen.getByTestId("rows-table"));
-  expect(table.getByText("too big")).toBeTruthy();
+  expect(table.getByText("Too big.")).toBeTruthy();
 });
 
 test("a split row with no task shows the status its read served", () => {

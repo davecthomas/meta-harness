@@ -398,7 +398,7 @@ test("an issue the planner serves no buttons for shows none, with or without a t
   expect(within(card).queryByRole("button", { name: "Split" })).toBeNull();
 });
 
-test("an issue held for the workflow permission offers no Split and no Run anyway, and says its hold once with the reason under Details", () => {
+test("an issue held for the workflow permission offers no Split and no Run anyway, and says its hold once with the reason one click away", async () => {
   const reason = "it changes .github/workflows/ci.yml, and Muxxy may not change a workflow file: dave@example.com's GitHub connection was made without that permission";
   const text = "This issue changes a workflow file, and Muxxy may not change one in its repo. It starts once Muxxy has the GitHub permission to change workflow files.";
   const access = issue(4, {
@@ -419,10 +419,10 @@ test("an issue held for the workflow permission offers no Split and no Run anywa
   expect(within(card).queryByRole("button", { name: "Run anyway" })).toBeNull();
   const held = within(card).getByTestId("held-reason");
   expect(held.textContent).toContain(text);
-  // The owner's email and the file list are only in the fold.
-  const details = within(held).getByTestId("said-details");
-  expect(details.textContent).toContain("dave@example.com");
-  expect(held.textContent!.replace(details.textContent!, "")).not.toContain("@");
+  // The owner's email and the file list are only in the fold, which opens from the button after the sentence.
+  expect(held.textContent).not.toContain("@");
+  fireEvent.click(within(held).getByRole("button", { name: "See the text as written" }));
+  expect((await screen.findByTestId("said-details")).textContent).toContain("dave@example.com");
 });
 
 test("each hold draws only the buttons the planner lists for it", () => {

@@ -29,7 +29,7 @@ test("a sysadmin goal's page shows the problem it fixes: what was logged, how of
   const panel = screen.getByTestId("goal-health-problem");
   expect(panel.textContent).toContain("The problem this goal fixes");
   expect(panel.textContent).toContain("High priority defect");
-  expect(panel.textContent).toContain("the repo registry could not be read");
+  expect(panel.textContent).toContain("The repo registry could not be read.");
   expect(panel.textContent).toContain("The planner logged it 7 times this week");
   expect(panel.textContent).toContain("It is being fixed.");
 });

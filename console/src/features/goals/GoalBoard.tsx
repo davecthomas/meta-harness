@@ -19,7 +19,7 @@ import { NeedButton } from "./needActions";
 import type { ServerNeed } from "../overview/needsYou";
 import { originals } from "./splits";
 import { heldBy, systemName, useOutside, waitsWords, WaitsOnOutside } from "../../components/Outside";
-import { Said, SaidDetails } from "../../components/Said";
+import { Said } from "../../components/Said";
 import { SetAsideWhy } from "./SetAside";
 import { SetAsideButton } from "./SetAsideButton";
 
@@ -215,10 +215,10 @@ function IssueCard(props: {
             </Text>
           </Stack>
         ) : held ? (
-          // The hold in its one served sentence. The reason as recorded, with its author and its files, is under Details.
+          // The hold in its one served sentence. The reason as recorded, with its author and its files, opens from
+          // the button after it.
           <div data-testid="held-reason">
             <Text size="xs" c="orange"><Said served={issue.held_said} raw={held} inline /></Text>
-            <SaidDetails served={issue.held_said} raw={held} />
           </div>
         ) : null}
         {issue.set_aside && !props.system && !props.need && (

@@ -99,6 +99,11 @@ function toned(text: string, tone: Tone): string {
   return out;
 }
 
+// The text with its contractions written out, so two texts that differ only in tone read as the same words.
+export function formal(text: string): string {
+  return toned(text, "formal");
+}
+
 function sentence(text: string): string {
   if (!text) return text;
   const capped = cap(text);
