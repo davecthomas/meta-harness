@@ -566,25 +566,29 @@ async def plain_plan(
     events: Events,
     task_id: str | None = None,
 ) -> tuple[list[dict[str, Any]], str, list[str], dict[str, list[str]]]:
-    """What a planning run wrote, after the writing pass: each task's title and body, the plan's summary and
-    the gaps it wrote, with each gap's choices kept under its new words. The Plan tab shows them, and the tasks
+    """What a planning run wrote, after the writing pass: each task's title and body, the plan's summary, the
+    gaps it wrote and each gap's answers, kept under the gap's new words. The Plan tab shows them, and the tasks
     become issues: the operator approves the words that are filed. A text the pass leaves nothing of stays as
-    the run wrote it, so the plan keeps every task. A question about a guard is matched by its fixed opening
-    and stays as it is; the gaps this code writes about broad paths are written again from the new titles.
+    the run wrote it, so the plan keeps every task and every answer. A question about a guard is matched by its
+    fixed opening and stays as it is, but its answers go through the pass like any other; the gaps this code
+    writes about broad paths are written again from the new titles.
 
     task_id: the planning task that wrote the plan, named on the writing_checked event, so its page shows the pass."""
     broad = set(plans.broad_path_gaps(drafts))
     own = [g for g in gaps if g not in broad and not g.startswith(plans.GUARD_GAP)]
-    if not drafts and not summary and not own:
+    # Once each: gaps can offer the same answer, and it reads the same under each of them.
+    answers = list(dict.fromkeys(answer for listed in choices.values() for answer in listed))
+    if not drafts and not summary and not own and not answers:
         return drafts, summary, gaps, choices
-    # A task's words become an issue, which an engineer or an agent works from. The summary and the gaps are
-    # for the operator, on the Plan tab.
-    titles, bodies, shown = await asyncio.gather(
+    # A task's words become an issue, which an engineer or an agent works from. The summary, the gaps and their
+    # answers are for the operator, on the Plan tab: an answer is a button that plans again.
+    titles, bodies, shown, offered = await asyncio.gather(
         outbound.plain([d["title"] for d in drafts], outbound.TITLE),
         outbound.plain([d["body"] for d in drafts], outbound.BODY, outbound.ENGINEER),
         outbound.plain([summary, *own], outbound.BODY),
+        outbound.plain(answers),
     )
-    made = [*titles, *bodies, *shown]
+    made = [*titles, *bodies, *shown, *offered]
     # Recorded as an issue's texts: the event's kinds are fixed, and a plan's tasks become issues.
     looked = outbound.writing_outcomes([m for m in made if isinstance(m, outbound.Checked)])
     if payload := writing.record("issue", looked, goal_id=goal_id):
@@ -594,11 +598,12 @@ async def plain_plan(
     titled = [{**d, "title": said[i] or d["title"], "body": said[n + i] or d["body"]} for i, d in enumerate(drafts)]
     renamed = {gap: said[2 * n + 1 + i] or gap for i, gap in enumerate(own)}
     kept = [renamed.get(g, g) for g in gaps if g not in broad]
+    worded = dict(zip(answers, said[len(made) - len(answers) :], strict=True))
     return (
         titled,
         said[2 * n] or summary,
         [*kept, *plans.broad_path_gaps(titled)],
-        {renamed.get(gap, gap): listed for gap, listed in choices.items()},
+        {renamed.get(gap, gap): [worded[a] or a for a in listed] for gap, listed in choices.items()},
     )
 
 

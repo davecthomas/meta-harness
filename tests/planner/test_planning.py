@@ -654,7 +654,9 @@ def test_the_plan_tab_shows_the_planning_runs_words_after_the_writing_pass(world
     assert record["kind"] == "issue" and record["kept"] == 2 and record["goal_id"] == goal["id"]
 
 
-def test_a_rewritten_gap_keeps_its_choices_and_a_guard_question_and_a_path_gap_keep_their_words(monkeypatch):
+def test_a_rewritten_gap_keeps_its_rewritten_answers_and_a_guard_question_and_a_path_gap_keep_their_words(
+    monkeypatch,
+):
     from meta_harness.planner import planning, plans
     from meta_harness.run_service import writing
 
@@ -666,13 +668,84 @@ def test_a_rewritten_gap_keeps_its_choices_and_a_guard_question_and_a_path_gap_k
     guard = f"{plans.GUARD_GAP} the robust store skips a check"
     broad = plans.broad_path_gaps(drafts)
     gaps = ["Which robust format?", guard, *broad]
-    choices = {"Which robust format?": ["CSV", "JSON"], guard: ["Keep the check"]}
+    choices = {"Which robust format?": ["CSV", "JSON"], guard: ["Keep the robust check", "Drop it"]}
 
     made, _, said, chose = asyncio.run(planning.plain_plan("g-1", drafts, "", gaps, choices, Events()))
 
     assert made[0]["title"] == "Build a store"
     assert said == ["Which format?", guard, *plans.broad_path_gaps(made)] and "Build a store names" in said[2]
-    assert chose == {"Which format?": ["CSV", "JSON"], guard: ["Keep the check"]}
+    # A guard question is matched by its opening, so it keeps its words; its answers are only buttons.
+    assert chose == {"Which format?": ["CSV", "JSON"], guard: ["Keep the check", "Drop it"]}
+
+
+def test_a_gaps_answers_go_through_the_writing_pass_and_one_it_empties_stays_as_the_model_wrote_it(monkeypatch):
+    """A gap's answers are the buttons an operator presses to plan again: the pass reads them as it reads the
+    gap, and the plan's one writing_checked record counts them. An answer it leaves nothing of keeps its words."""
+    from meta_harness.planner import planning
+    from meta_harness.run_service import writing
+
+    reworded = {"Which format should I write?": "Which format do you want?", "I write CSV": "Write CSV"}
+
+    async def check_all(texts, transport=None, **how):
+        return [
+            writing.Outcome(text="", before=t, kept=True, emptied=True)
+            if t == "Set plan_task_id first"
+            else writing.Outcome(text=reworded.get(t, t), before=t, rewritten=t in reworded, kept=t in reworded)
+            for t in texts
+        ]
+
+    monkeypatch.setattr(writing, "check_all", check_all)
+    gap = "Which format should I write?"
+    events = Events()
+
+    _, summary, said, chose = asyncio.run(
+        planning.plain_plan(
+            "g-1", [], "Store first.", [gap], {gap: ["I write CSV", "Set plan_task_id first"]}, events, "t-1"
+        )
+    )
+
+    assert summary == "Store first." and said == ["Which format do you want?"]
+    assert chose == {"Which format do you want?": ["Write CSV", "Set plan_task_id first"]}
+    [record] = [p for t, p in events.events if t == "writing_checked"]
+    # The summary, the gap and the answer it rewrote; the emptied answer was not sent, as for any text.
+    assert record["texts"] == 3 and record["kept"] == 2 and record["goal_id"] == "g-1"
+    assert {"before": "I write CSV", "after": "Write CSV"} in record["changes"]
+
+
+def test_the_saved_plan_holds_each_gaps_rewritten_answers_under_its_rewritten_words(world, monkeypatch):
+    from meta_harness.run_service import writing
+
+    client, events, _, tasks = world
+    goal = _feature(client)
+    gap = "Which format should I write?"
+    reworded = {gap: "Which format do you want?", "I write CSV": "Write CSV", "I write JSON": "Write JSON"}
+
+    async def check_all(texts, transport=None, **how):
+        return [writing.Outcome(text=reworded.get(t, t), before=t, kept=t in reworded) for t in texts]
+
+    monkeypatch.setattr(writing, "check_all", check_all)
+
+    shown = _plan(
+        client,
+        events,
+        tasks,
+        goal,
+        [
+            ("issue_drafted", draft("store")),
+            (
+                "plan_summarized",
+                {
+                    "summary": "Store first.",
+                    "gaps": [gap],
+                    "choices": [{"gap": gap, "options": ["I write CSV", "I write JSON"]}],
+                },
+            ),
+        ],
+    )
+
+    plan = shown["plan"]
+    assert plan["gaps"] == ["Which format do you want?"]
+    assert plan["gap_choices"] == {"Which format do you want?": ["Write CSV", "Write JSON"]}
 
 
 def test_a_drafts_paths_line_comes_through_the_writing_pass_and_the_plan_stays_complete(monkeypatch):
