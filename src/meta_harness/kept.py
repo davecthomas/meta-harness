@@ -274,7 +274,8 @@ def recorded(event_type: str) -> None:
     """Drop at once what every set holds for the kinds of change an event this process records names. The stream
     brings the event back seconds later (`follow`); until then, the read a page makes just after its own send would
     get the answer from before the change, and the page would hear of nothing more to read it again."""
-    drop(*CHANGES.get(event_type, ()))
+    if kinds := CHANGES.get(event_type):
+        drop(*kinds)
 
 
 def forget_everything() -> None:
