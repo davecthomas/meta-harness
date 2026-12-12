@@ -2,7 +2,9 @@
 
 """Each job keeps its own allowed models: the conversion of the old list, and what the check refuses."""
 
+import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -125,3 +127,108 @@ def test_the_console_names_the_classifiers_and_every_job_as_the_service_does():
     assert _console("CLASSIFIERS") == '"the classifiers"'
     jobs = re.findall(r'\["(\w+)", "([^"]+)"\]', _console("JOBS"))
     assert jobs == [(job.key, job.name) for job in ai_models.JOBS]
+
+
+def test_a_tier_model_with_no_second_reviewer_of_its_provider_is_refused_on_review_a_pull_request():
+    document = made()
+    document["jobs"]["pr_review"]["models"] = ["openai-responses:gpt-6-sol"]
+
+    assert ai_models.check(document, OTHERS) == [
+        "Review a pull request has no other Anthropic model to review claude:claude-sonnet-5-5. A user with only "
+        "Anthropic's key gets no review of tier standard's work. Add a second Anthropic model to it"
+    ]
+
+
+def _deep_tier(document: dict) -> None:
+    """A second tier of OpenAI's model alone: one Anthropic and one OpenAI user would each lack something."""
+    model = "openai-responses:gpt-6-sol"
+    document["router"]["tiers"].append(
+        {"name": "deep", "description": "Hard work", "models": [f"harness:pi-lean/{model}"], "allowed": [model]}
+    )
+
+
+def _set(path: str, value: object) -> Callable[[dict], None]:
+    """A change to the first version: the value at a dotted path set, or removed when the value is None."""
+
+    def change(document: dict) -> None:
+        *parents, last = path.split(".")
+        at = document
+        for key in parents:
+            at = at[int(key)] if isinstance(at, list) else at[key]
+        if value is None:
+            at.pop(last)
+        else:
+            at[last] = value
+
+    return change
+
+
+# Each way a models document can be wrong in one value, as a change to the first version. A reason about the whole
+# document (no router or jobs section, a router the library cannot read) shows above the page, and none is here.
+# Nor is a key that is not a job: it has no row to show beside.
+BROKEN = {
+    "a job with no models list": _set("jobs.plan.models", "claude:claude-opus-5-5"),
+    "a job with no model": _set("jobs.write.models", []),
+    "a job naming a model twice": _set("jobs.write.models", ["claude:claude-haiku-4-5"] * 2),
+    "two embedding models": _set("jobs.similar_goals.models", ["openai:text-embedding-3-small"] * 2),
+    "a job's profile that does not exist": _set("jobs.plan.profile", "pi-gone"),
+    "a job's model outside its allowed list": _set("jobs.size.models", ["claude:claude-haiku-4-5"]),
+    "a job's allowed list the library does not know": _set("jobs.plan.allowed", ["claude:gone"]),
+    "a tier's model that is not a harness pair": _set("router.tiers.0.models", ["claude:claude-sonnet-5-5"]),
+    "a tier's model whose profile does not exist": _set(
+        "router.tiers.0.models", ["harness:pi-gone/claude:claude-sonnet-5-5"]
+    ),
+    "a tier's model on a replaced engine": _set("router.tiers.0.models", ["harness:pi-lean/openai:gpt-6-sol"]),
+    "a tier's allowed list missing": _set("router.tiers.0.allowed", None),
+    "the classifiers' allowed list missing": _set("router.allowed", None),
+    "no default tier": _set("router.default_tier", None),
+    "one reviewer of a tier's provider": _set("jobs.pr_review.models", ["openai-responses:gpt-6-sol"]),
+    "a tier with no model of a provider": _deep_tier,
+}
+
+
+@pytest.mark.parametrize("change", BROKEN.values(), ids=BROKEN.keys())
+def test_every_reason_the_check_gives_starts_with_a_label_the_console_places(change):
+    """The console shows a refused save's reason beside what it is about, found by its first words
+    (reasonTarget in staging.ts). A reason that starts with none of them shows above the page, far from the
+    value it asks the admin to change."""
+    document = made()
+    change(document)
+    names = [job.name for job in ai_models.JOBS] + [f"tier {t['name']}" for t in document["router"]["tiers"]]
+    # The labels as reasonTarget reads them: a job's name, a tier or the classifiers then a space or ":", a job's
+    # key as "jobs.<key>" then a space or ".", and the router's own fields.
+    labels = (
+        [f"{name}{after}" for name in [*names, "the classifiers"] for after in " :"]
+        + [f"jobs.{key}{after}" for key in ai_models.JOB_KEYS for after in " ."]
+        + ["default_tier", "classifier", "on_exhausted"]
+    )
+
+    reasons = ai_models.check(document, OTHERS)
+
+    assert reasons, "the change breaks the document"
+    for reason in reasons:
+        assert reason.startswith(tuple(labels)), f"the console places this reason above the page: {reason}"
+
+
+# The console's word for what follows a tier's model in a reason about one part of it, with a model that breaks
+# that part.
+PARTS = {
+    "NAMES_PROFILE": "harness:pi-gone/claude:claude-sonnet-5-5",
+    "NAMES_ENGINE": "harness:pi-lean/openai:gpt-6-sol",
+}
+
+
+@pytest.mark.parametrize("constant", PARTS)
+def test_the_console_reads_a_tier_models_profile_and_engine_reasons_as_the_service_words_them(constant):
+    """A reason about one model of a tier goes beside that model's profile or engine, found by the words after the
+    model (reasonTarget in staging.ts)."""
+    model = PARTS[constant]
+    document = made()
+    document["router"]["tiers"][0]["models"] = [model]
+    about = f"tier standard: {model} "
+
+    reasons = [r.removeprefix(about) for r in ai_models.check(document, OTHERS) if r.startswith(about)]
+
+    assert reasons, f"no reason about {model}"
+    for reason in reasons:
+        assert reason.startswith(json.loads(_console(constant))), reason

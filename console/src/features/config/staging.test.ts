@@ -9,6 +9,14 @@ test("a refused save's reason that names a job lands on that job's row", () => {
   expect(reasonTarget("ai_models", doc, "default_tier is required")).toBe("default_tier");
 });
 
+// The service words the one-provider reviewer reason with the job first (`one_provider` in config/ai_models.py),
+// so it shows on the job it asks the admin to change rather than above the page.
+test("a refused save that finds no second reviewer of a provider lands on Review a pull request", () => {
+  const doc = { router: { tiers: [{ name: "standard", models: ["harness:pi-lean/claude:claude-sonnet-5-5"] }] }, jobs: { pr_review: {} } };
+  const reason = "Review a pull request has no other Anthropic model to review claude:claude-sonnet-5-5. A user with only Anthropic's key gets no review of tier standard's work. Add a second Anthropic model to it";
+  expect(reasonTarget("ai_models", doc, reason)).toBe("job:pr_review");
+});
+
 // The three ways the service refuses an allowed list (`_check_allowed`), for a job, a tier and the classifiers.
 test("each refusal of an allowed list goes under that list, for a job, a tier and the classifiers", () => {
   const doc = { router: { tiers: [{ name: "standard", models: ["harness:pi-lean/claude:claude-sonnet-5-5"] }] }, jobs: { plan: {} } };
@@ -79,7 +87,7 @@ test("a refused save's reasons go to the tier, profile, repo or field they name"
   expect(reasonTarget("tiers", tiers, "default_tier is required: the router needs a tier")).toBe("default_tier");
   expect(reasonTarget("tiers", tiers, "the router does not parse: bad")).toBeNull();
   const named = { tiers: [{ name: "standard", models: ["harness:pi-lean/claude:opus", "harness:pi-gone/openai:gpt"] }] };
-  expect(reasonTarget("tiers", named, "tier standard: harness:pi-gone/openai:gpt names harness profile pi-gone, which the profiles lack")).toBe("tier:standard:candidate:1:profile");
+  expect(reasonTarget("tiers", named, "tier standard: harness:pi-gone/openai:gpt names the profile pi-gone, which does not exist. Pick a saved profile")).toBe("tier:standard:candidate:1:profile");
   expect(reasonTarget("tiers", named, "tier standard: harness:pi-gone/openai:gpt names engine openai, which sends ...")).toBe("tier:standard:candidate:1:model");
   expect(reasonTarget("tiers", named, "tier standard: harness:pi-lean/claude:opus is not harness:<profile>/<engine>:<model>")).toBe("tier:standard:candidate:0");
   expect(reasonTarget("profiles", { profiles: { "pi-lean": {} } }, "pi-lean: max_turns must be a positive number")).toBe("profile:pi-lean:max_turns");
