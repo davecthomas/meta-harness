@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { Alert, Button, Group, Modal, Stack, Text } from "@mantine/core";
+import { Button, Group, Modal, Stack, Text } from "@mantine/core";
 import { IconArrowBackUp } from "@tabler/icons-react";
 import { api, refLabel, type IssueProgress } from "../../api";
-import { errorText } from "../../components/ReadFailed";
+import { Failed } from "../../components/Failed";
 import { IssueLink } from "../../components/ui";
 import { useAction } from "../../action";
 
@@ -11,8 +11,8 @@ import { useAction } from "../../action";
 // the planner's to say (splits.undo_offer); this draws it.
 export function UndoSplit({ goalId, issue, onChanged }: { goalId: string; issue: IssueProgress; onChanged: () => void }) {
   const [asking, setAsking] = useState(false);
-  const { busy, act } = useAction();
-  const [error, setError] = useState<string | null>(null);
+  // A failed undo is said above the dialog's buttons, with what to do next (action.ts).
+  const { busy, failed, act, clear } = useAction();
   // What the tracker would not close, once the undo itself is done.
   const [left, setLeft] = useState<string[]>([]);
   const offer = issue.undo_split;
@@ -20,7 +20,7 @@ export function UndoSplit({ goalId, issue, onChanged }: { goalId: string; issue:
   const name = refLabel(issue.ref);
   function dismiss() {
     setAsking(false);
-    setError(null);
+    clear();
     if (left.length) {
       setLeft([]);
       onChanged();
@@ -28,16 +28,11 @@ export function UndoSplit({ goalId, issue, onChanged }: { goalId: string; issue:
   }
   const undo = () =>
     act(async (run) => {
-      setError(null);
-      try {
-        const answer = await run(api.undoSplit(goalId, issue.ref));
-        if (answer.errors.length) setLeft(answer.errors);
-        else {
-          setAsking(false);
-          onChanged();
-        }
-      } catch (err) {
-        setError(errorText(err));
+      const answer = await run(api.undoSplit(goalId, issue.ref));
+      if (answer.errors.length) setLeft(answer.errors);
+      else {
+        setAsking(false);
+        onChanged();
       }
     });
   // The card around it opens the issue, which a press here must not.
@@ -64,7 +59,7 @@ export function UndoSplit({ goalId, issue, onChanged }: { goalId: string; issue:
               <Text size="sm">
                 The parts not done yet close in the tracker and leave the goal. Parts already done stay done, and <IssueLink issueRef={issue.ref} /> runs as one task that leaves their work as it is.
               </Text>
-              {error && <Alert color="red" variant="light">{error}</Alert>}
+              {failed && <Failed failure={failed} />}
               <Group justify="flex-end">
                 <Button variant="default" onClick={dismiss}>Not now</Button>
                 <Button loading={busy} onClick={() => void undo()}>Undo split</Button>

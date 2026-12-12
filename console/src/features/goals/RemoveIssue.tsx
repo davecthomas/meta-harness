@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { Anchor, Button, Checkbox, Group, Modal, Stack, Text } from "@mantine/core";
 import { api, type IssueProgress } from "../../api";
-import { errorText } from "../../components/ReadFailed";
-import { useAction } from "../../action";
+import { Failed } from "../../components/Failed";
+import { PartlyDone, useAction } from "../../action";
 
 // Remove an issue from its goal, after saying what that stops. The goal lets the issue go for good: it is not
 // taken in again by the goal's label, it no longer counts toward the goal being met, and another goal may
@@ -14,14 +14,21 @@ type Effect = NonNullable<IssueProgress["remove_effect"]>;
 // Before the goal's issues are read: nothing is said of a task, and no pull request is left open on purpose.
 const UNREAD: Effect = { text: "", leaves_pull_request: false };
 
+// What to do next when the close failed after this press removed the issue.
+const LEFT_OPEN = "The issue has left the goal. If it is still open in its tracker, press Close it to try again.";
+
 export function RemoveIssue({ goalId, issueRef, effect = UNREAD, onRemoved }: { goalId: string; issueRef: string; effect?: Effect; onRemoved: () => void }) {
   const [asking, setAsking] = useState(false);
-  const { busy, act } = useAction();
-  const [error, setError] = useState<string | null>(null);
+  // A failed press is said above the dialog's buttons, with what to do next (action.ts).
+  const { busy, failed, act, clear } = useAction();
   const [close, setClose] = useState(false);
   // Removed already: a close that failed is tried again on its own, and the issue is not removed twice.
   const [removed, setRemoved] = useState(false);
   const name = issueRef.replace(/^[a-z]+:/, "");
+  function open() {
+    clear();
+    setAsking(true);
+  }
   // Closing the dialog after the issue was removed, and its close failed, still shows it gone.
   function dismiss() {
     setAsking(false);
@@ -29,22 +36,24 @@ export function RemoveIssue({ goalId, issueRef, effect = UNREAD, onRemoved }: { 
   }
   const remove = () =>
     act(async (run) => {
-    setError(null);
-    try {
+      // Whether this press removed the issue: a close that fails after that leaves the removal done.
+      let removedNow = false;
       if (!removed) {
         await run(api.removeIssue(goalId, issueRef, effect.leaves_pull_request));
         setRemoved(true);
+        removedNow = true;
       }
-      if (close) await run(api.closeRemovedIssue(goalId, issueRef));
+      try {
+        if (close) await run(api.closeRemovedIssue(goalId, issueRef));
+      } catch (err) {
+        throw removedNow ? new PartlyDone(err, LEFT_OPEN) : err;
+      }
       setAsking(false);
       onRemoved();
-    } catch (err) {
-      setError(errorText(err));
-    }
     });
   return (
     <span role="presentation" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-      <Anchor component="button" type="button" size="xs" c="dimmed" onClick={() => setAsking(true)} aria-label={`Remove ${name} from the goal`}>
+      <Anchor component="button" type="button" size="xs" c="dimmed" onClick={open} aria-label={`Remove ${name} from the goal`}>
         Remove from goal
       </Anchor>
       <Modal opened={asking} onClose={dismiss} title={`Remove ${name} from the goal`}>
@@ -54,7 +63,7 @@ export function RemoveIssue({ goalId, issueRef, effect = UNREAD, onRemoved }: { 
           </Text>
           {effect.text && <Text size="sm">{effect.text}</Text>}
           <Checkbox label="Close it as won't do" checked={close} disabled={busy} onChange={(e) => setClose(e.currentTarget.checked)} />
-          {error && <Text size="sm" c="red">{error}</Text>}
+          {failed && <Failed failure={failed} />}
           <Group justify="flex-end">
             <Button variant="default" onClick={dismiss}>Not now</Button>
             <Button color="red" loading={busy} onClick={() => void remove()}>{removed ? "Close it" : "Remove from goal"}</Button>
