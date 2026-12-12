@@ -3,7 +3,8 @@
 A goal planned from a specification creates its tasks as issues in its tracker when its plan is approved.
 Canceling the goal ended its tasks and left those issues open, with the goal's label, for nobody. With
 `close_issues`, a cancel also closes them, as work that will not be done: "Won't Do" in Jira, closed as not
-planned on GitHub. Each gets a comment that says why first.
+planned on GitHub. Each gets a comment that says why first (closing.py), and a close the tracker refused is
+tried again without it.
 
 Only issues the goal itself created are closed: those its plans created, by the record each plan keeps of
 them; the parts it split one of its issues into; and any other that says so itself, in the provenance line
@@ -24,15 +25,16 @@ its issues open in the tracker with no way from the console to close them.
 
 from meta_harness import errors
 import asyncio
+from functools import partial
 from typing import Any, Callable
 
 from fastapi import Depends, FastAPI
 
 from meta_harness import db, outbound
-from meta_harness.planner import plans, store
+from meta_harness.planner import closing, plans, store
 from meta_harness.run_service.provenance import COMMENT, ISSUE, Provenance
 from meta_harness.run_service.provenance import parse as parse_provenance
-from meta_harness.trackers.base import Tracker, TrackerError, post_decision
+from meta_harness.trackers.base import Tracker, TrackerError
 
 
 def reason(who: str, status: str = "canceled", duplicate_of: str | None = None) -> str:
@@ -173,23 +175,13 @@ async def close_created(goal: dict, tracker: Tracker, who: str, left: list[str])
         if close is None:
             done["errors"].append(f"{ref}: its tracker has no way to close an issue as not planned. Close it there")
             continue
+        said = reason(who, goal.get("status", "canceled"), duplicate_of(link, every))
+        signed = Provenance(COMMENT, goal=goal["id"])
+        body = partial(outbound.for_tracker, said, ref, outbound.COMMENT, outbound.FIXED, provenance=signed)
         try:
-            signed = Provenance(COMMENT, goal=goal["id"])
-            posted = await post_decision(
-                tracker,
-                ref,
-                await outbound.for_tracker(
-                    reason(who, goal.get("status", "canceled"), duplicate_of(link, every)),
-                    ref,
-                    outbound.COMMENT,
-                    outbound.FIXED,
-                    provenance=signed,
-                ),
-            )
-            if not posted:
+            if not await closing.close_with_reason(tracker, link, said, body, partial(close, ref)):
                 done["errors"].append(f"{ref}: its tracker skipped the comment that says why, so the issue stays open")
                 continue
-            await close(ref)
         except (TrackerError, ValueError) as err:
             done["errors"].append(f"{ref}: {err}")
             continue

@@ -172,6 +172,36 @@ def test_a_running_task_with_a_pull_request_is_stopped_and_its_issue_stays_open(
     assert done.json() == {"closed": [published], "errors": []}
 
 
+def test_a_close_refused_after_the_comment_is_tried_again_without_a_second_comment(api, parts):
+    """The cancel's tracker took the comment that says why and refused the close. Close left open then only
+    closes the issue (closing.py)."""
+    _, tracker, tasks = parts
+    refuse = [True]
+
+    async def close_unplanned(ref):
+        if refuse[0]:
+            raise TrackerError("the tracker is busy", retryable=False)
+        tracker.issues[ref].state = "closed"
+        return True
+
+    tracker.close_unplanned = close_unplanned
+    label = _label()
+    goal = _goal(api, label)
+    signed = f"Provenance: meta-harness 0.138.0; kind issue; goal {goal['id']}; task t-1; by dave"
+    ref = tracker.add(REPO, _number(), body=f"Do one thing.\n\n{signed}", labels=[label], title="One")
+    _sweep(api, goal)
+
+    canceled = api.post(f"/v1/goals/{goal['id']}/cancel", json={"close_issues": True}, headers=OPERATOR).json()
+    assert canceled["issues"] == {"closed": [], "errors": [f"{ref}: the tracker is busy"]}
+
+    refuse[0] = False
+    done = api.post(f"/v1/goals/{goal['id']}/close-left-open", headers=OPERATOR)
+
+    assert done.json() == {"closed": [ref], "errors": []}
+    said = [body for r, body in getattr(tracker, "comments", []) if r == ref]
+    assert len(said) == 1, "the comment is posted once"
+
+
 def test_pausing_a_goal_cancels_nothing(api, parts):
     _, tracker, tasks = parts
     label = _label()
