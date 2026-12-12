@@ -14,6 +14,7 @@ a spend limit, and one named no payer, which refused every Muxxy Health summary 
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import Any
 
@@ -154,8 +155,7 @@ async def ask(
     except remote.Unreachable as err:
         raise AiError("The HTTP Gateway did not answer, so the model was not asked.") from err
     except remote.Refused as err:
-        told = f": {err.detail.rstrip('. ')}" if err.detail else ""
-        raise AiError(f"The HTTP Gateway answered {err.status}{told}.") from err
+        raise _refused(err) from err
     cost = str(result.get("usd_cost") or "0") if isinstance(result, dict) else "0"
     spend.record(
         work,
@@ -173,6 +173,28 @@ async def ask(
 
 def _text(given: str | prompts.Prompt) -> str:
     return given.text if isinstance(given, prompts.Prompt) else given
+
+
+def _code(body: str) -> str:
+    """The gateway's own error code in its failed answer, such as `provider_error`; empty when it holds none."""
+    try:
+        found = json.loads(body)
+    except ValueError:
+        return ""
+    code = found.get("error") if isinstance(found, dict) else None
+    return code if isinstance(code, str) and code.isidentifier() else ""
+
+
+def _refused(err: remote.Refused, told: bool = True) -> AiError:
+    """The error for an answer the gateway gave with a failure. Its text names the gateway's code after its status,
+    so outside.classify tells a provider's failure from the gateway's own, then its reason unless `told` is False
+    for a caller that words the reason itself. `status` and `detail` are the answer's."""
+    code = _code(err.body)
+    named = f" ({code})" if code else ""
+    reason = f": {err.detail.rstrip('. ')}" if told and err.detail and err.detail != code else ""
+    failed = AiError(f"The HTTP Gateway answered {err.status}{named}{reason}.", status=err.status)
+    failed.detail = err.detail
+    return failed
 
 
 # The gateway's route for speech to text.
@@ -221,8 +243,7 @@ async def embed(
     except remote.Unreachable as err:
         raise AiError("The HTTP Gateway did not answer, so nothing was embedded.") from err
     except remote.Refused as err:
-        told = f": {err.detail.rstrip('. ')}" if err.detail else ""
-        raise AiError(f"The HTTP Gateway answered {err.status}{told}.") from err
+        raise _refused(err) from err
     return found
 
 
@@ -246,9 +267,7 @@ async def hear(work: Work, audio: bytes, mime_type: str, *, transport: httpx.Asy
     except remote.Unreachable as err:
         raise AiError("The HTTP Gateway did not answer, so nothing was written.") from err
     except remote.Refused as err:
-        failed = AiError(f"The HTTP Gateway answered {err.status}.", status=err.status)
-        failed.detail = err.detail
-        raise failed from err
+        raise _refused(err, told=False) from err
     result = result if isinstance(result, dict) else {}
     spend.record(work, "speech", str(result.get("usd_cost") or "0"), str(result.get("engine") or ""))
     return str(result.get("text") or "").strip()

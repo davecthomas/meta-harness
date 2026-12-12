@@ -542,8 +542,9 @@ class Supervisor:
             return NO_KEY
         except diagnose.DiagnoseError as err:
             # The model that reads failures did not answer. That says nothing about the task: it is read again
-            # next pass, and a gateway that keeps failing is counted as down (outside.py).
-            outside.gave_up("model_gateway", str(err))
+            # next pass, and the system that keeps failing is counted as down (outside.py): the provider when the
+            # gateway's answer names a provider's failure, else the gateway.
+            outside.gave_up(outside.classify(err) or "model_gateway", str(err))
             log.info("task %s: its failure could not be read yet, and is read again next pass: %s", task["id"], err)
             return UNREAD
         system = kind == failures.TRANSIENT

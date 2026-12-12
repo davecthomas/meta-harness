@@ -125,26 +125,35 @@ function gatewayError(body: unknown): string | undefined {
 }
 
 /**
- * Whether a 502 or 503 came from something in front of the gateway, so the
- * gateway never saw the turn and sending it again is safe.
+ * The gateway's 503 codes for a store of its own that is down. It turned the
+ * turn away before it called any provider, so sending the turn again is
+ * harmless, and a store that restarts is back within the retry budget.
+ */
+export const STORE_DOWN_ERRORS: ReadonlySet<string> = new Set(["run_grant_store_unavailable", "secret_store_unavailable"]);
+
+/**
+ * Why a 502 or 503 may be sent again, or undefined when the answer stands.
  *
  * The gateway (ai-api-unified-http, `errors.py`) answers every failure with a
- * JSON body that holds an `error` code. A provider's failure is a 502:
- * `provider_unavailable`, `provider_auth_failed` or `provider_error`, after its
- * fallback chain has run. Its 503s are its own stores or settings:
- * `run_grant_store_unavailable`, `secret_store_unavailable`,
- * `secret_store_not_configured` and `provider_not_configured`. Either way the
- * gateway answered, so the turn fails now with the gateway's own reason.
- * Without that code, the 502 or 503 came from something in front of the
- * gateway, such as a proxy.
+ * JSON body that holds an `error` code. Without that code, the 502 or 503 came
+ * from something in front of the gateway, such as a proxy, and the gateway
+ * never saw the turn. With it, the gateway answered. A provider's failure is a
+ * 502: `provider_unavailable`, `provider_auth_failed` or `provider_error`,
+ * after its fallback chain has run, so the turn fails now. Its 503s are its
+ * own stores (STORE_DOWN_ERRORS), sent again, or its settings
+ * (`secret_store_not_configured`, `provider_not_configured`), which waiting
+ * will not fix, so the turn fails now.
  */
-async function neverReachedGateway(response: Response): Promise<boolean> {
-	if (response.status !== 502 && response.status !== 503) return false;
+async function sendAgain(response: Response): Promise<string | undefined> {
+	if (response.status !== 502 && response.status !== 503) return undefined;
 	const body = await response
 		.clone()
 		.json()
 		.catch(() => undefined);
-	return gatewayError(body) === undefined;
+	const code = gatewayError(body);
+	if (code === undefined) return `HTTP ${response.status}`;
+	if (response.status === 503 && STORE_DOWN_ERRORS.has(code)) return `HTTP 503 ${code}`;
+	return undefined;
 }
 
 /** Codes of a connection that failed before the gateway answered. */
@@ -175,13 +184,15 @@ function fetchFailure(error: unknown): { reason: string; retry: boolean } {
 }
 
 /**
- * Sends the turn, retrying only while the gateway never saw it: the connection
- * failed, or something in front of the gateway answered 502 or 503. Every
- * attempt sends the same body. A turn the gateway answered, provider failures
- * included, returns at once, and so does an error that waiting will not clear,
- * so the run fails now and counts toward that system's outage
- * (src/meta_harness/outside.py). A gateway that stays unreachable fails the
- * turn as "HTTP Gateway unavailable", which names the gateway there.
+ * Sends the turn, retrying only while no provider was called: the connection
+ * failed, something in front of the gateway answered 502 or 503, or the
+ * gateway turned the turn away because a store of its own is down. Every
+ * attempt sends the same body. Any other answer of the gateway, provider
+ * failures included, returns at once, and so does an error that waiting will
+ * not clear, so the run fails now and counts toward that system's outage
+ * (src/meta_harness/outside.py). A gateway that stays unreachable or a store
+ * that stays down fails the turn as "HTTP Gateway unavailable", which names the
+ * gateway there.
  */
 async function fetchTurn(
 	clientOptions: ModelClientOptions,
@@ -198,9 +209,10 @@ async function fetchTurn(
 		let reason: string;
 		try {
 			const response = await fetch(url, init);
-			if (!(await neverReachedGateway(response))) return response;
+			const again = await sendAgain(response);
+			if (again === undefined) return response;
 			await response.body?.cancel().catch(() => {});
-			reason = `HTTP ${response.status}`;
+			reason = again;
 		} catch (error) {
 			if (signal?.aborted) throw error;
 			const failure = fetchFailure(error);
@@ -325,7 +337,9 @@ export function createModelClientStream(clientOptions: ModelClientOptions) {
 					const failure = json as { detail?: unknown; error?: unknown };
 					call.errorCode = gatewayError(failure);
 					const detail = failure.detail ?? failure.error;
-					throw new Error(`HTTP Gateway answered ${response.status}: ${JSON.stringify(detail ?? json)}`);
+					// The code tells a provider's failure from the gateway's own (src/meta_harness/outside.py).
+					const code = call.errorCode === undefined ? "" : ` (${call.errorCode})`;
+					throw new Error(`HTTP Gateway answered ${response.status}${code}: ${JSON.stringify(detail ?? json)}`);
 				}
 				// The gateway answers each turn with one JSON body, so this is the turn's only provider event.
 				await options?.onProviderStreamEvent?.(json, model);
