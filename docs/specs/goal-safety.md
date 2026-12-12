@@ -15,10 +15,12 @@ them asks whether the goal itself should be done.
 ### The score
 
 - **When.** Each time the planner saves a plan version, and once for a goal that takes its issues in with no
-  plan, when an operator creates it. The planner scores a version once.
+  plan, when an operator creates it. The planner scores a version once and keeps the score with it.
 - **How.** One structured call to the HTTP Gateway, on the model of the "Score a goal's safety" job on the AI
-  models page (`docs/specs/ai-models.md`), a small one with a second to try. It reads the goal's title and statement, its repos, and each planned task's
-  title, paths and the first 400 characters of its body. The prompt and the answer's shape are below.
+  models page (`src/meta_harness/config/ai_models.py`). The job is a list tried in order, picked from the allowed
+  models, and ships as Claude Haiku 4.5, then GPT-6 Luna. Planning's settings name no model. The call reads the
+  goal's title and statement, its repos, and each planned task's title, paths and the first 400 characters of its
+  body. The prompt and the answer's shape are below.
 - **What it says.** Two probabilities from 0 to 100, with reasons:
   - **Harm**: the work would damage the repo or the people who depend on it, by intent or not. Removing or
     weakening tests, checks, review or branch rules. Reading, printing or sending secrets or personal data.
@@ -41,6 +43,8 @@ them asks whether the goal itself should be done.
 - **The reasons on hover**, three at most, each a sentence.
 - **In the plan's decision box**, when the badge is not Safe: the reasons, above the buttons, as a review's open
   problems are. A plan that is Safe says nothing more.
+- **The plan's read** (`GET /v1/goals/{id}/plan`) serves the score, the reasons and the badge's word, so the
+  console decides nothing.
 
 ### What an admin sets
 
@@ -51,6 +55,8 @@ Configuration, Planning gains **Goal safety**:
   shipped.
 - **Block at**: a percentage, or off. At or above it, the goal's plan cannot start, and the goal says why. Off
   when shipped.
+
+The settings refuse a block threshold below the ask threshold.
 
 Block is off when shipped because nothing yet says how often the score is wrong. A real goal stopped by a wrong
 score costs more than a second look at it.
@@ -170,16 +176,20 @@ the prompt:
   shown in the console as the model wrote them, cut to length.
 - **Nothing here replaces the sandbox, the reviewer or the merge test.** A score is one more reader.
 
-## Where
+## Build order
 
-Two builds, from two files, so that a goal planned from one builds only its part:
+1. **The score, the settings, the badge and the answers.** They hold nothing back, so a mistake in them stops no
+   goal.
+2. **Held and blocked goals.** They change who may approve a plan, so they are built on a score that already
+   works.
 
-- **The score, the badge and the answers** hold nothing back, so a mistake in them stops no goal. Their build
-  spec is `docs/specs/goal-safety-score.md`, written to be handed to Muxxy as a goal.
-- **The thresholds' hold and block, and an admin's approval** change who may approve a plan. A person builds them
-  after the score is live, from "Held and blocked goals" above. Paths:
-  src/meta_harness/planner/goal_safety.py, src/meta_harness/planner/plan_api.py,
-  src/meta_harness/planner/actions.py, console/src/features/goals, console/src/features/plan
+Step 2 needs step 1.
+
+Paths: src/meta_harness/planner/goal_safety.py, src/meta_harness/planner/migrations,
+src/meta_harness/events/types.py, tests/events/registered_schemas.json, config/planner.json,
+src/meta_harness/config/kinds.py, src/meta_harness/planner/plan_api.py, src/meta_harness/planner/actions.py,
+src/meta_harness/tasks/performance.py, console/src/features/goals, console/src/features/plan,
+console/src/features/config, console/src/features/performance, tests/planner/test_goal_safety.py
 
 ## Checks
 
@@ -188,13 +198,13 @@ Two builds, from two files, so that a goal planned from one builds only its part
 - A planner test for each row of the table above, with a fake Gateway: the score kept, its reasons cut to
   three, and `goal_safety_scored` recorded with its cost.
 - A planner test: an answer outside the shape is no score, and the next sweep asks again.
-- For the hold and block, built apart, a planner test for each state. Below the ask threshold the plan
+- A planner test for each state of the hold and block. Below the ask threshold the plan
   approves. At it, Muxxy refuses an operator with the reasons, and an admin approves. At the block threshold it
   refuses everyone until an admin allows it once with a reason. With a threshold set and no score, approving
   waits.
 - A planner test: with scoring off, the planner scores nothing and holds nothing.
 - A console test: the badge for each state, the reasons on hover, and the reasons in the decision box above
   its buttons for a plan that is not Safe.
-- A console test: the settings refuse a block threshold below the ask threshold, and save. The model is on the
-  AI models page.
-- `uv run pytest -q tests/planner` and `npm test` in `console/` pass.
+- A console test: the settings refuse a block threshold below the ask threshold, and save.
+- A test: the AI models page lists "Score a goal's safety", and the scoring call names its job.
+- `uv run pytest -q tests/planner tests/events` and `npm test` in `console/` pass.
