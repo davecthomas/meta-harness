@@ -8,6 +8,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from meta_harness import db, migrations, said
+from meta_harness.config import kinds
+from meta_harness.config import store as config_store
 from meta_harness.costs import machine, scale, store
 
 
@@ -25,9 +27,21 @@ def clean(monkeypatch):
     with db.connect(autocommit=True) as conn:
         for table in ("daily_cost", "machine_size", "run_span"):
             conn.execute(f"DELETE FROM costs.{table}")
-    # A sandbox of 6 GB and its database of 2: 8 GB a run. System health keeps 2 slots.
+    # A sandbox of 6 GB and its database of 2: 8 GB a run. The task policy names no system_parallel, so System
+    # health keeps the scheduler's default of 2 slots.
     monkeypatch.setattr(scale, "_profiles", lambda: {"lean": {"resources": {"memory_gb": 6}}})
-    monkeypatch.setattr(scale, "_system_slots", lambda: 2)
+    _policy(monkeypatch, {})
+
+
+def _policy(monkeypatch, named: dict) -> None:
+    """The task policy the page reads, with what it names for System health's slots. Every other kind is read as
+    the store has it."""
+    read = config_store.current_document
+
+    def current(kind: str) -> dict:
+        return {"max_parallel": 10, **named} if kind == "task_policy" else read(kind)
+
+    monkeypatch.setattr(config_store, "current_document", current)
 
 
 class Events:
@@ -88,6 +102,25 @@ def test_each_size_costs_the_weeks_other_spending_and_its_own_machine(clean):
     assert found["current"] == {"machine_type": "n2-standard-48", "slots": 14} and sizes["n2-standard-48"]["current"]
     assert [s["slots"] for s in found["sizes"]] == sorted(s["slots"] for s in found["sizes"])
     assert found["compute_engine_usd"] == 350.0 and found["ai_usd"] == 420.0 and found["delivered"] == 4
+
+
+def test_a_task_policy_that_names_no_system_parallel_keeps_the_schedulers_slots_on_every_size(clean):
+    with db.connect(autocommit=True) as conn:
+        _week(conn)
+        found = scale.model(conn, date(2026, 12, 9), lambda first, last: 4)
+
+    assert found["system_slots"] == kinds.system_parallel({}) == 2
+    assert all(s["user_slots"] == max(s["slots"] - 2, 0) for s in found["sizes"])
+
+
+def test_a_task_policy_that_names_its_system_parallel_keeps_that_many(clean, monkeypatch):
+    _policy(monkeypatch, {"system_parallel": 0})
+    with db.connect(autocommit=True) as conn:
+        _week(conn)
+        found = scale.model(conn, date(2026, 12, 9), lambda first, last: 4)
+
+    assert found["system_slots"] == 0
+    assert all(s["user_slots"] == s["slots"] for s in found["sizes"])
 
 
 def test_with_no_task_delivered_there_is_no_cost_per_task(clean):

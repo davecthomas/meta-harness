@@ -1,6 +1,7 @@
 """The configuration part of the REST API.
 
-    GET  /v1/config                       every kind: its title, description and active version; max_sandboxes
+    GET  /v1/config                       every kind: its title, description and active version; max_sandboxes;
+                                          default_system_parallel
     GET  /v1/config/models                the models a tier candidate can name, for the tier form
     GET  /v1/config/classifiers           the router classifier's engines, each with its models, for the tier form
     GET  /v1/config/images                the harness images the deployment builds, for a profile's image; 422
@@ -33,7 +34,7 @@ from pydantic import BaseModel, Field
 from meta_harness import auth
 from meta_harness.config import ai_models, images, programs, skills, store
 from meta_harness.config.classifiers import classifier_engines
-from meta_harness.config.kinds import KINDS, KNOWN_TOOLS, ConfigError, sandbox_ceiling
+from meta_harness.config.kinds import KINDS, KNOWN_TOOLS, ConfigError, sandbox_ceiling, system_parallel
 from meta_harness.config.models import catalog, embedding_catalog
 from meta_harness import inbound
 
@@ -121,7 +122,14 @@ def router(
             ceiling = sandbox_ceiling()
         except ConfigError:
             ceiling = None
-        return {"kinds": items, "source": "db" if store.from_database() else "file", "max_sandboxes": ceiling}
+        return {
+            "kinds": items,
+            "source": "db" if store.from_database() else "file",
+            "max_sandboxes": ceiling,
+            # The slots a task policy that names no system_parallel keeps for System health, by the scheduler's
+            # rule. The console shows it for such a policy and keeps no default of its own.
+            "default_system_parallel": system_parallel({}),
+        }
 
     @api.get("/v1/config/models")
     def models(who: str = Depends(operator)) -> dict:
