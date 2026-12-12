@@ -396,6 +396,9 @@ export function answer(world: World, url: URL): unknown {
       : { days: 91, total: 1, left_out: 0, repos: [{ repo: "o/r", contributed_at: NOW, total: 1, left_out: 0 }], prs: [{ task_id: "t-2", latest_run_id: null, title: "Held unresolved task", repo: "o/r", pr_url: "https://github.com/o/r/pull/8", opened_at: NOW, state: "blocked", state_at: NOW, fix_rounds: 3 }] };
   }
   if (path === "/v1/supervisor") return { every_seconds: 60, last_pass: { at: new Date().toISOString(), looked_at: 2, errors: [] } };
+  if (path === "/v1/overview/spend-today") {
+    return world === "empty" ? { day: NOW.slice(0, 10), spent_usd: "0", top: [] } : { day: NOW.slice(0, 10), spent_usd: "6.50", top: [{ task_id: "t-1", spent_usd: "4.00" }, { task_id: "t-2", spent_usd: "2.50" }] };
+  }
   if (path === "/v1/overview/report") {
     return world === "empty"
       ? { report: null, written: false }
