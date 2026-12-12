@@ -162,10 +162,14 @@ class DriveIn(BaseModel):
     # What the supervisor found, which the task's reason carries.
     why: str = Field(min_length=1, max_length=500)
     spent_usd: Decimal = Field(default=Decimal(0), ge=0)
-    # False: not one of the task's three tries, for a retry after the worker's own restart.
+    # False: not one of the task's three tries, as for a retry after the worker's own restart or after an outside
+    # system came back.
     counted: bool = True
     # high: the task's next runs route at least to the complex tier, for a remedy that tries a stronger model.
     complexity: Literal["high"] | None = None
+    # True: a retry after the worker's own restart, which counts against the task's restart retries. False: any
+    # other drive. Left out by a supervisor from before it, as during a deploy: every uncounted retry counts there.
+    after_restart: bool | None = None
 
 
 class DismissIn(BaseModel):
@@ -1014,7 +1018,7 @@ def create_app(
         in any other status, one with no pull request, or one already sent back as often as allowed."""
         with app.state.pool.connection() as conn:
             task, previous = store.drive(
-                conn, task_id, body.action, body.why, body.spent_usd, body.counted, body.complexity
+                conn, task_id, body.action, body.why, body.spent_usd, body.counted, body.complexity, body.after_restart
             )
         emit_status(task, previous, who.actor)
         events.emit(

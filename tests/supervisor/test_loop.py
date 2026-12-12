@@ -67,14 +67,17 @@ class Tasks:
         task["status"] = "canceled" if task.get("cancel_requested") else "queued"
         return task
 
-    def drive(self, task_id, action, why, spent_usd="0", counted=True, complexity=None):
+    def drive(self, task_id, action, why, spent_usd="0", counted=True, complexity=None, after_restart=None):
         self.driven.append((task_id, action, why, spent_usd))
         self.uncounted += [] if counted else [task_id]
         task = self.tasks[task_id]
+        # As the Task API counts it (tasks.store.drive): only a retry after the worker's own restart is a restart
+        # retry. A drive that does not say counts every uncounted retry as one, as before.
+        restarted = (not counted and action == "retry") if after_restart is None else after_restart
         task.update(
             status="queued",
             drives=int(task.get("drives") or 0) + (1 if counted else 0),
-            restart_retries=int(task.get("restart_retries") or 0) + (0 if counted or action != "retry" else 1),
+            restart_retries=int(task.get("restart_retries") or 0) + (1 if restarted else 0),
         )
         if complexity:
             task["complexity"] = complexity
@@ -782,7 +785,7 @@ async def test_a_manual_retry_sent_as_the_remedy_runs_leaves_one_retry(world):
     )
     sent: list[str] = []
 
-    def manual_first(task_id, action, why, spent_usd="0", counted=True, complexity=None):
+    def manual_first(task_id, action, why, spent_usd="0", counted=True, complexity=None, after_restart=None):
         # The operator's retry reaches the Task API between the supervisor's read and its drive.
         sent.append("operator")
         tasks.tasks[task_id].update(status="queued", drives=0, retries=1)
