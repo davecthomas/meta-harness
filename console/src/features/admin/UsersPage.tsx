@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { InviteDialog, InviteEmailEditor } from "./InviteEmail";
-import { Badge, Button, Group, Loader, Modal, NativeSelect, Paper, Stack, Table, Tabs, Text, TextInput } from "@mantine/core";
+import { Badge, Button, Group, Modal, NativeSelect, Paper, Stack, Table, Tabs, Text, TextInput } from "@mantine/core";
 import { useSearchParams } from "react-router-dom";
 import { IconUserPlus } from "@tabler/icons-react";
 import { api, type ConsoleUser } from "../../api";
@@ -29,8 +29,9 @@ export function UsersPage() {
   const [role, setRole] = useState("user");
   // The user whose Deprovision was clicked once: a second click does it.
   const [confirming, setConfirming] = useState<string | null>(null);
-  // The user a pick of Admin is waiting on: the role changes only when the admin confirms.
-  const [promoting, setPromoting] = useState<string | null>(null);
+  // The role a pick of the select is waiting on, either way: it changes only when the admin confirms.
+  const [changing, setChanging] = useState<{ email: string; role: string } | null>(null);
+  const asking = changing && roleChange(changing.email, changing.role, me);
   const [params, setParams] = useSearchParams();
   const tab = params.get("tab") === "email" ? "email" : "users";
 
@@ -39,10 +40,10 @@ export function UsersPage() {
   const saved = savedDomains ?? [];
   const domains = typed ?? saved.join(", ");
   const typedDomains = domains.split(/[\s,]+/).map((d) => d.trim().toLowerCase().replace(/^@/, "")).filter(Boolean);
-  // The two forms submit by their button or by Enter, and making a user an admin waits on the dialog's button.
+  // The two forms submit by their button or by Enter, and a change of role waits on the dialog's button.
   const invite = useAction();
   const saveDomains = useAction();
-  const promote = useAction();
+  const change = useAction();
 
   const [inviting, setInviting] = useState<ConsoleUser | null>(null);
   const admins = (users ?? []).filter((u) => u.role === "admin" && u.status !== "deprovisioned").length;
@@ -57,13 +58,16 @@ export function UsersPage() {
         <Text size="sm" c="dimmed">{u.role === "admin" ? "Admin" : "Regular user"}</Text>
       ) : (
         <Stack gap={2}>
-          <RoleSelect
-            user={u}
-            label={`Role of ${u.email}${suffix}`}
+          <NativeSelect
+            aria-label={`Role of ${u.email}${suffix}`}
+            size="xs"
+            w={150}
+            data={ROLES}
+            value={u.role}
             disabled={lastAdmin}
-            onAdmin={() => {
-              promote.clear();
-              setPromoting(u.email);
+            onChange={(e) => {
+              change.clear();
+              setChanging({ email: u.email, role: e.currentTarget.value });
             }}
           />
           {lastAdmin && <Text size="sm" c="dimmed">The only admin: make someone else an admin first.</Text>}
@@ -111,21 +115,22 @@ export function UsersPage() {
       {tab === "email" && <InviteEmailEditor />}
       {tab === "users" && <ErrorAlert error={error} />}
       {inviting && <InviteDialog email={inviting.email} by={inviting.invited_by} byName={(users ?? []).find((u) => u.email === inviting.invited_by)?.first_name} onClose={() => setInviting(null)} />}
-      <Modal opened={promoting !== null} onClose={() => !promote.busy && setPromoting(null)} title="Make this user an admin?" centered>
+      <Modal opened={changing !== null} onClose={() => !change.busy && setChanging(null)} title={asking?.title} centered>
         <Stack>
-          <Text size="sm">{promoting} will be able to change the configuration, use the kill switch and open the sysadmin pages.</Text>
-          {promote.failed && <Failed failure={promote.failed} />}
+          <Text size="sm">{asking?.says}</Text>
+          {change.failed && <Failed failure={change.failed} />}
           <Group justify="flex-end">
-            <Button variant="default" disabled={promote.busy} onClick={() => setPromoting(null)}>Cancel</Button>
+            <Button variant="default" disabled={change.busy} onClick={() => setChanging(null)}>Cancel</Button>
             <Button
-              loading={promote.busy}
-              aria-busy={promote.busy || undefined}
+              color={changing?.role === "admin" ? undefined : "red"}
+              loading={change.busy}
+              aria-busy={change.busy || undefined}
               onClick={async () => {
-                const target = promoting;
-                if (target && (await promote.act((run) => run(api.setUserRole(target, "admin"))))) setPromoting(null);
+                const target = changing;
+                if (target && (await change.act((run) => run(api.setUserRole(target.email, target.role))))) setChanging(null);
               }}
             >
-              Make admin
+              {asking?.confirm}
             </Button>
           </Group>
         </Stack>
@@ -220,30 +225,23 @@ export function UsersPage() {
   );
 }
 
-// A user's role. Picking Admin asks first (`onAdmin`); picking Regular user sends at once. The select is busy
-// from the pick until the list shows the new role, and a failure shows under it.
-function RoleSelect({ user, label, disabled, onAdmin }: { user: ConsoleUser; label: string; disabled: boolean; onAdmin: () => void }) {
-  const { busy, failed, act } = useAction();
-  return (
-    <Stack gap={2}>
-      <Group gap={6} wrap="nowrap">
-        <NativeSelect
-          aria-label={label}
-          aria-busy={busy || undefined}
-          size="xs"
-          w={150}
-          data={ROLES}
-          value={user.role}
-          disabled={busy || disabled}
-          onChange={(e) => {
-            const next = e.currentTarget.value;
-            if (next === "admin") onAdmin();
-            else void act((run) => run(api.setUserRole(user.email, next)));
-          }}
-        />
-        {busy && <Loader size={14} aria-label="Saving" />}
-      </Group>
-      {failed && <Failed failure={failed} />}
-    </Stack>
-  );
+// What the dialog asks before a role changes: what the user gains or loses. Either way a slip of the select
+// changes nothing until the admin confirms, and an admin who takes their own role away is told they lose this page.
+function roleChange(email: string, role: string, me: string): { title: string; says: string; confirm: string } {
+  if (role === "admin") {
+    return {
+      title: "Make this user an admin?",
+      says: `${email} will be able to change the configuration, use the kill switch and open the sysadmin pages.`,
+      confirm: "Make admin",
+    };
+  }
+  const loses = "no longer be able to change the configuration, use the kill switch or open the sysadmin pages.";
+  if (email === me) {
+    return {
+      title: "Make yourself a regular user?",
+      says: `You will ${loses} You lose this page, and only another admin can make you an admin again.`,
+      confirm: "Make regular user",
+    };
+  }
+  return { title: "Make this user a regular user?", says: `${email} will ${loses}`, confirm: "Make regular user" };
 }

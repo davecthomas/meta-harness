@@ -36,9 +36,11 @@ const MODELS = ["claude:claude-sonnet-5-5", "claude:claude-opus-5-5", "openai-re
 
 afterEach(() => vi.unstubAllGlobals());
 
-function Shown({ readOnly }: { readOnly?: boolean }) {
+// reasons: a refused save's reasons, each placed as the page places it.
+function Shown({ readOnly, reasons = [] }: { readOnly?: boolean; reasons?: string[] }) {
   const [document, setDocument] = useState<Record<string, any>>(DOC);
-  const staging: Staging = { document, original: DOC, stage: (path, value) => setDocument(setIn(document, path, value)), reasons: () => [], readOnly };
+  const placed = (target: string) => reasons.filter((r) => reasonTarget("ai_models", document, r) === target);
+  const staging: Staging = { document, original: DOC, stage: (path, value) => setDocument(setIn(document, path, value)), reasons: placed, readOnly };
   return (
     <MantineProvider theme={theme}>
       <AiModelsView staging={staging} profileTools={TOOLS} models={MODELS} classifiers={{ engines: [{ engine: "openai-decisions", models: ["gpt-6-luna"] }, { engine: "jev", models: ["jev-latest", "jev-1.14.0"] }], error: null }} />
@@ -147,6 +149,38 @@ test("find similar goals is offered the embedding models, and no completion mode
   await screen.findByTestId("allowed-similar_goals");
   await waitFor(() => expect(offered("Allowed models of Find similar goals")).toEqual(["openai:text-embedding-3-small", "openai:text-embedding-3-large"]));
   expect(offered("Allowed models of Plan a goal")).toEqual(MODELS);
+  // The page holds the embedding models, and a coding tier and the classifiers are offered none of them.
+  expect(offered("Allowed models of standard")).toEqual(MODELS);
+  expect(offered("Allowed classifier models")).not.toContain("openai:text-embedding-3-large");
+});
+
+test("when the jobs cannot be listed, a refused save's reasons about jobs show under that line", async () => {
+  vi.stubGlobal("fetch", (url: string) =>
+    Promise.resolve(
+      url === "/v1/config/ai-models"
+        ? new Response(JSON.stringify({ detail: "Forbidden" }), { status: 403, headers: { "Content-Type": "application/json" } })
+        : new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } }),
+    ),
+  );
+  const reasons = [
+    "Size an issue: the library does not know claude:gone for this job. Remove it, or pick one of the models listed",
+    "Plan a goal has no model. Add at least one",
+  ];
+  render(<Shown reasons={reasons} />);
+  const line = await screen.findByText(/The jobs could not be listed/);
+  expect(screen.queryByTestId("job-size")).toBeNull();
+  for (const reason of reasons) expect(Boolean(line.compareDocumentPosition(screen.getByText(reason)) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+});
+
+test("with the jobs listed, a job's reason shows once, on its own row", async () => {
+  const reason = "Size an issue: the library does not know claude:gone for this job. Remove it, or pick one of the models listed";
+  vi.stubGlobal("fetch", (url: string) =>
+    Promise.resolve(new Response(JSON.stringify(url === "/v1/config/ai-models" ? PAGE : {}), { status: 200, headers: { "Content-Type": "application/json" } })),
+  );
+  render(<Shown reasons={[reason]} />);
+  const allowed = await screen.findByTestId("allowed-size");
+  expect(within(allowed).getByText(reason)).toBeTruthy();
+  expect(screen.getAllByText(reason)).toHaveLength(1);
 });
 
 test("a job's ordered model is picked from its own allowed list only", async () => {

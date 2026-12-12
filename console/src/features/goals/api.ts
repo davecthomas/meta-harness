@@ -491,9 +491,10 @@ export const goalsApi = {
   addIssues: (goalId: string, refs: string[]) =>
     // said: what happened to each issue another goal had (moved here, or left out).
     send<{ added: string[]; said?: string[] }>(`/v1/goals/${goalId}/issues`, { method: "POST", body: JSON.stringify({ refs }) }, { changes: [{ kinds: ["issue", "plan", "goal", "needs"], goal: goalId }] }),
-  // Save a described change on the goal; the answer is the goal with its changes.
+  // Save a described change on the goal; the answer is the goal with its changes. said: why no planning run
+  // started, when its start was refused: the change stays saved.
   changeGoal: (goalId: string, text: string) =>
-    send<Goal & { issues: IssueLink[] }>(`/v1/goals/${goalId}/changes`, { method: "POST", body: JSON.stringify({ text }) }, { changes: [{ kinds: ["goal", "issue", "plan", "needs"], goal: goalId }] }),
+    send<Goal & { issues: IssueLink[]; said?: string[] }>(`/v1/goals/${goalId}/changes`, { method: "POST", body: JSON.stringify({ text }) }, { changes: [{ kinds: ["goal", "issue", "plan", "needs"], goal: goalId }] }),
   labelIssues: (repo: string, label: string, source?: IssueSource) =>
     read<LabelIssue[]>(`/v1/repos/${repo}/issues` + query({ label, ...sourceQuery(source) }), { on: ["issue"] }, (r: unknown) => listed(r, "issues")),
   // The title a goal with this description would get, saved nowhere: the New goal page shows it as its title.
@@ -589,8 +590,9 @@ export const goalsApi = {
   dismissFix: (id: string) => send<unknown>(`/v1/goals/${id}/suggestion/dismiss`, { method: "POST" }, { changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
   // Put back the plan the planner's applied fix replaced.
   undoFix: (id: string) => send<GoalPlan>(`/v1/goals/${id}/plan/undo-fix`, { method: "POST" }, { changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
+  // said: why no planning run started, when its start was refused after the note was saved as a change.
   replan: (id: string, note: string) =>
-    send<GoalPlan>(`/v1/goals/${id}/replan`, { method: "POST", body: JSON.stringify({ note }) }, { changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
+    send<GoalPlan & { said?: string[] }>(`/v1/goals/${id}/replan`, { method: "POST", body: JSON.stringify({ note }) }, { changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
   // track: whether the plan's new tasks become issues in the goal's tracker, or are kept in the meta-harness.
   approvePlan: (id: string, track = true) => send<GoalPlan>(`/v1/goals/${id}/approve`, { method: "POST", body: JSON.stringify({ track }) }, { changes: [{ kinds: ["plan", "goal", "task", "issue", "needs"], goal: id }] }),
   // A held issue: make it a task whatever its size and gaps, or create the smaller issues it splits into.

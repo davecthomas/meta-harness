@@ -7,7 +7,7 @@ import { Facts, SectionTitle } from "../../components/ui";
 import type { AiModelJob } from "./api";
 import type { ClassifierList } from "./ClassifierFields";
 import { changed, Reasons, type Staging } from "./ConfigViews";
-import { move } from "./staging";
+import { jobReasonTargets, move } from "./staging";
 import { TiersView } from "./TiersView";
 import { useData } from "../../data";
 
@@ -153,6 +153,8 @@ export function AiModelsView({ staging: s, profileTools, models, classifiers }: 
   return (
     <Stack gap="lg">
       {failed && <Text size="sm" c="dimmed">The jobs could not be listed ({failed}). Reload the page to try again.</Text>}
+      {/* With no job rows, a refused save's reasons about jobs would show nowhere: they show here instead. */}
+      {!page && <Reasons reasons={jobReasonTargets().flatMap((target) => s.reasons(target))} />}
       <div>
         <SectionTitle>Models for each job</SectionTitle>
         <TiersView staging={router} profiles={profiles} models={models} classifiers={classifiers} />

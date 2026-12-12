@@ -145,6 +145,7 @@ export function TiersView({ staging: s, profiles, models, classifiers }: { stagi
                 nothingFoundMessage="No classifier by that name"
                 data-testid="classifier-allowed"
               />
+              <Reasons reasons={s.reasons("classifier:allowed")} />
               <Reasons reasons={s.reasons("classifier")} />
             </Stack>,
             // What the row is for: these models decide which models run every task, and nothing on the page said so.
