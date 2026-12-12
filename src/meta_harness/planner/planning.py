@@ -35,6 +35,7 @@ from meta_harness.planner import (
     filings,
     goal_changes,
     follow_on,
+    later_work,
     planning_spend,
     plans,
     ready,
@@ -97,12 +98,21 @@ PROMPTS = (
     "plan-goal-spec",
     "plan-goal-spec-cut",
     "plan-goal-stuck",
+    "plan-goal-later",
+    "plan-goal-later-named",
+    "plan-goal-later-built",
+    "plan-goal-later-note",
 )
 
 
 def continue_note() -> str:
     """The note a planning task that carries on from a plan whose run ended at a limit is asked with."""
     return prompts.render("plan-continue", plan_summary=PLAN_SUMMARY).text
+
+
+def later_note() -> str:
+    """The note the run that plans a goal's later work is asked with (later_work.start)."""
+    return prompts.render("plan-goal-later-note", plan_summary=PLAN_SUMMARY).text
 
 
 def withheld() -> str:
@@ -189,6 +199,11 @@ def check_prompts(config: dict[str, Any]) -> None:
         # Parts no code fills yet: the goal-changes and follow-on tasks do. Fill them here so a drifted name stops startup.
         prompts.render("plan-goal-changes", changes="c")
         prompts.render("plan-goal-continues", title="t", statement="s", record="r")
+        # What a goal built a few tasks at a time is told (later_work.py).
+        filled(config, "track", goal, None, None, [], later=later_work.rule(config))
+        prompts.render("plan-goal-later-named", later="l", opening=later_work.OPENING)
+        prompts.render("plan-goal-later-built", built="b")
+        later_note()
     except prompts.PromptError as err:
         raise RuntimeError(f"the planning prompt: {err}") from err
 
@@ -208,11 +223,15 @@ def prompt(
     stuck: list[tuple[str, str, str]] | None = None,
     changes: list[dict[str, Any]] | None = None,
     earlier: prompts.Prompt | None = None,
+    later: prompts.Prompt | None = None,
 ) -> str:
     """What the planning task is asked (config/prompts/plan-goal.txt): the goal, its repos, the specification it
     was created with if it has one, the issues it already has, and the rules for the plan. A replan adds the
-    operator's note and the plan it replaces."""
-    return filled(settings(), config_store.budget_policy(), goal, note, previous, issues, spec, stuck, changes, earlier)
+    operator's note and the plan it replaces. later: what a goal built a few tasks at a time is told
+    (later_work.told)."""
+    return filled(
+        settings(), config_store.budget_policy(), goal, note, previous, issues, spec, stuck, changes, earlier, later
+    )
 
 
 def filled(
@@ -226,10 +245,14 @@ def filled(
     stuck: list[tuple[str, str, str]] | None = None,
     changes: list[dict[str, Any]] | None = None,
     earlier: prompts.Prompt | None = None,
+    later: prompts.Prompt | None = None,
 ) -> str:
     """The planning prompt for a planning configuration and a budget policy (prompt). changes: the goal's
-    changes, oldest first, which every run keeps."""
+    changes, oldest first, which every run keeps. later: the rule for later work and what the goal has built
+    (later_work.told), None for a goal planned whole."""
     after = ""
+    if later:
+        after += "\n\n" + later.text
     if changes:
         listed = "\n".join(f"- {c['text']} (asked by {c['by']}, {c['at']})" for c in changes)
         after += "\n\n" + prompts.render("plan-goal-changes", changes=listed).text
@@ -407,6 +430,7 @@ async def start(
     record: bool = True,
     *,
     unasked: bool,
+    later: bool = False,
 ) -> dict:
     """Starts the goal's planning task and records it on the goal, with the issues it was given to plan over
     (issues: those the goal already has). Returns the task. A suggested fix's planning task (suggestions.py)
@@ -414,7 +438,8 @@ async def start(
     it. unasked: the planner starts this run itself, so it is refused once planning has spent what it may on
     the goal without asking (planning_spend.py). Every caller says which it is: a run the planner started was
     once recorded as its owner's, and no limit counted it. Whoever asked, no run starts for a goal that has
-    started more planning runs in the last hour than any goal should (planning_spend.runaway).
+    started more planning runs in the last hour than any goal should (planning_spend.runaway). later: the run
+    plans the goal's later work (later_work.start), which starts the count of what planning spends unasked again.
 
     Raises:
         PlanError: The task could not be started, or no planning run may start for the goal now.
@@ -427,7 +452,7 @@ async def start(
         log.error("goal %s: no planning run was started: %s", goal["id"], why, extra={"problem": "defect"})
         raise PlanError(why)
     if unasked:
-        why = await asyncio.to_thread(planning_spend.refusal, goal, config, tasks, events)
+        why = await asyncio.to_thread(planning_spend.refusal, goal, config, tasks, events, later)
         if why:
             raise PlanError(why)
 
@@ -436,12 +461,15 @@ async def start(
             return plans.latest(conn, goal["id"])
 
     latest = await asyncio.to_thread(previous)
+    # A run that plans later work revises nothing: the plan before it is built, and the run is told what its
+    # issues built (later_work.told) in place of that plan's tasks in full.
     before = (
         await asyncio.to_thread(with_states, goal["id"], latest)
-        if latest is not None and latest.get("drafts")
+        if latest is not None and latest.get("drafts") and not later
         else None
     )
     changes = await asyncio.to_thread(goal_changes.changes_of, goal["id"])
+    told = await asyncio.to_thread(later_work.told, goal, config, latest)
     number = (latest["version"] if latest else 0) + 1
     try:
         task = await asyncio.to_thread(
@@ -462,6 +490,7 @@ async def start(
                 await asyncio.to_thread(stuck_causes.recent, list(goal["repos"])),
                 changes,
                 await asyncio.to_thread(follow_on.block, goal, tasks, events),
+                told,
             ),
             acceptance_checks=[],
             goal_id=goal["id"],
@@ -682,8 +711,22 @@ async def _collect(
         with db.session(autocommit=True) as conn:
             return plans.at(conn, goal["id"], goal["plan_base_version"])
 
+    def newest() -> dict | None:
+        with db.session(autocommit=True) as conn:
+            return plans.latest(conn, goal["id"])
+
     issues = await asyncio.to_thread(issues_given)
-    found = await gather(goal, task, events, issues, base=await asyncio.to_thread(revises))
+    before = await asyncio.to_thread(newest)
+    found = await gather(
+        goal,
+        task,
+        events,
+        issues,
+        base=await asyncio.to_thread(revises),
+        newest=before,
+        # A plan holds a few new tasks, and names the rest as later work (later_work.py).
+        limit=later_work.most(settings()) if later_work.applies(goal) else None,
+    )
     drafts, items, summary, gaps, invalid = (found[k] for k in ("drafts", "items", "summary", "gaps", "invalid"))
     invalid_facts = dict(found.get("invalid_facts") or {})
     gap_choices = found.get("gap_choices") or {}
@@ -704,6 +747,7 @@ async def _collect(
     drafts, summary, gaps, gap_choices, items = await plain_plan(
         goal["id"], drafts, summary, gaps, gap_choices, events, task_id, items
     )
+    later = await later_work.plain(found["later"], list((before or {}).get("later") or []))
 
     def save() -> dict | None:
         # One commit: the plan, the changes it took in and the goal's cleared planning task show together.
@@ -727,6 +771,7 @@ async def _collect(
                 issues=issues,
                 stopped_at=stopped,
                 invalid_facts=invalid_facts,
+                later=later,
             )
             goal_changes.mark(conn, goal["id"], taken, plan["version"])
             plans.set_plan_task(conn, goal["id"], None)
@@ -829,12 +874,22 @@ async def revise_for_waiting(goal: dict, plan: dict, tasks: TaskClient, events: 
 
 
 async def gather(
-    goal: dict, task: dict, events: Events, issues: list[dict[str, Any]], base: dict | None = None
+    goal: dict,
+    task: dict,
+    events: Events,
+    issues: list[dict[str, Any]],
+    base: dict | None = None,
+    newest: dict | None = None,
+    limit: int | None = None,
 ) -> dict[str, Any]:
     """What an ended planning task recorded, as a plan: its drafts, its decisions on the issues it was given,
-    its summary and gaps, and why the plan cannot be approved, if it cannot. base: the plan the run revised,
-    when it revised one; the result is then that plan with the run's changes over it (plans.merge), and what
-    the run did not record again (a decision, the summary, the gaps) is the base's."""
+    its summary and gaps, the work it leaves for later, and why the plan cannot be approved, if it cannot. base:
+    the plan the run revised, when it revised one; the result is then that plan with the run's changes over it
+    (plans.merge), and what the run did not record again (a decision, the summary, the gaps) is the base's.
+
+    newest: the goal's newest plan, whose later work stands when the run says nothing of it (later_work.kept).
+    limit: the most new tasks the plan holds. The first stay, and the others are named as later work
+    (later_work.cut). None holds the plan to no limit, as a fix to a plan's gaps is held to none."""
 
     def read() -> list[dict[str, Any]]:
         return events.read(0, 5000, task_id=task["id"], event_type=",".join(PLAN_EVENTS))["events"]
@@ -847,7 +902,14 @@ async def gather(
     drafts = plans.latest_drafts(of("issue_drafted"))
     decided = plans.latest_items(of("issue_planned"))
     summary, gaps = plans.latest_summary(of("plan_summarized"))
+    # The later work the run named is the plan's own, kept apart from its gaps: it asks the operator nothing.
+    wrote, gaps = later_work.lines(gaps) if later_work.applies(goal) else ([], gaps)
     choices = plans.latest_choices(of("plan_summarized"), gaps)
+    later_run = later_work.is_run(task)
+    # A later run that ended well and said what it found: its word on what is left is the goal's.
+    finished = later_run and task["status"] == "closed" and bool(of("plan_summarized"))
+    if later_run and not base and newest and newest.get("created"):
+        drafts = later_work.after_ended(drafts, {d["draft_id"] for d in newest.get("drafts") or []})
     if base:
         removed = plans.replaced(list(base.get("drafts") or []), drafts, decided)
         drafts, decided = plans.merge(list(base.get("drafts") or []), drafts, decided)
@@ -859,6 +921,13 @@ async def gather(
             summary, gaps = str(base.get("summary") or ""), list(base.get("gaps") or [])
             choices = dict(base.get("gap_choices") or {})
     items = plans.complete(decided, issues)
+    later = later_work.kept(wrote, list((newest or {}).get("later") or []), finished)
+    if limit is not None:
+        drafts, left = later_work.cut(drafts, items, limit)
+        later = list(dict.fromkeys([*later, *left]))
+    if finished and not drafts and not any(i["decision"] == plans.KEEP for i in items):
+        # A later run that planned nothing ends the chain: what it still named is said, and is planned by no run.
+        gaps, later = [*gaps, *later_work.not_planned(later)], []
     # A draft that names a whole top-level directory would make every task touching it wait for this one: a
     # gap the planner's suggested fix can settle by naming the files.
     gaps = [*gaps, *plans.broad_path_gaps(drafts)]
@@ -878,12 +947,20 @@ async def gather(
         )
     else:
         invalid = plans.validate(
-            drafts, goal["repos"], items, issues, split_rule.max_parts(settings()), bool(goal.get("intake_at"))
+            drafts,
+            goal["repos"],
+            items,
+            issues,
+            split_rule.max_parts(settings()),
+            bool(goal.get("intake_at")),
+            # A later run that finds nothing left to build writes no task (later_work.nothing_left).
+            may_be_empty=finished,
         )
     return {
         "drafts": drafts,
         "items": items,
         "summary": summary,
+        "later": later,
         "gaps": gaps,
         "gap_choices": choices,
         "invalid": invalid,

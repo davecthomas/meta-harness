@@ -1,0 +1,4 @@
+The plan so far leaves this work for later:
+$later
+When you call the summary tool, name again each of these that still holds, as a gap that starts
+'$opening'. Leave one out only when a task of this plan now covers it or the repository already has it.

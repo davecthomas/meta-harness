@@ -1,0 +1,6 @@
+This goal is partly built. Its issues so far, each with how it ended:
+$built
+Read the repository to see what they built before you plan: an issue marked done may have built more or
+less than its title says, and one marked not finished may have left part of its work. Plan only what the
+goal still needs. When it needs nothing more, write no task and name no later work, and say so in the
+summary.

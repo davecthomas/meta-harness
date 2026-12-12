@@ -74,6 +74,7 @@ from meta_harness.run_service.provenance import COMMENT, Provenance, payload
 from meta_harness import environment
 from meta_harness.planner import (
     label_watch,
+    later_work,
     person_steps,
     aside,
     goals,
@@ -510,6 +511,19 @@ def create_app(
                     await app.state.press_plan(goal["id"], "replan", plan_review.PLANNER)
                 except (errors.NotNow, planning.PlanError, TrackerError, TaskApiError) as err:
                     result.errors.append(f"the goal could not be planned again for its new issues: {err}")
+            # The goal's tasks have ended and its plan names later work: the planner plans that now, at every
+            # autonomy level, in place of ending the goal (later_work.py).
+            if result.later_due:
+                try:
+                    await later_work.start(
+                        await asyncio.to_thread(load, goal["id"]),
+                        plan_again=plan_again,
+                        tasks=tasks,
+                        events=events,
+                        issues_of=issues_to_plan,
+                    )
+                except (errors.NotNow, planning.PlanError, TrackerError, TaskApiError, store.GoalError) as err:
+                    result.errors.append(f"the goal's later work could not be planned: {err}")
             return result
 
     name = titler or drafting.title_goal
@@ -848,6 +862,8 @@ def create_app(
         await planning.collect(goal, tasks, events, sizer=size, issues_of=issues_to_plan, complete_of=must_be_complete)
         if await cancel_empty(goal):
             return
+        if await back_to_work(goal):
+            return
         await suggest(goal)
         await review(goal)
         if goal.get("autonomy") == yolo.YOLO:
@@ -861,6 +877,26 @@ def create_app(
                 events,
                 lambda plan: app.state.plan_has_sound(fresh["id"], plan),
             )
+
+    async def back_to_work(goal: dict) -> bool:
+        """Sends a goal back to work when the run that planned its later work found nothing left to build
+        (later_work.nothing_left). Nobody is asked to approve a plan with no task: the goal's sweep then ends
+        it, as it ends any goal whose work is done. Returns whether the goal went back."""
+
+        def read() -> tuple[dict, dict | None]:
+            with app.state.pool.connection() as conn:
+                return store.get(conn, goal["id"]), plans.latest(conn, goal["id"])
+
+        fresh, latest = await asyncio.to_thread(read)
+        if not later_work.nothing_left(fresh, latest):
+            return False
+        try:
+            await activate(goal["id"], plan_review.PLANNER)
+        except errors.NotNow:
+            # Its status changed since the read: a person moved it, and the move is theirs.
+            return False
+        log.info("goal %s: its later work is built, so it goes back to work to end", goal["id"])
+        return True
 
     async def cancel_empty(goal: dict) -> bool:
         """Cancels a System health goal whose plan would do nothing, so no need asks for Plan again. Its problem
@@ -1886,6 +1922,7 @@ def create_app(
             },
             # How many tasks one issue may become (split_rule.py), shown with the rule beside it.
             "max_split_parts": split_rule.max_parts(planning_document),
+            "max_new_tasks": later_work.most(planning_document),
             "max_task_usd": f"{ceiling:.2f}",
             # The levels of autonomy the sysadmin offers, least to most: the only ones a goal may take.
             "autonomy_modes": kinds.autonomy_modes(policy),

@@ -187,9 +187,17 @@ def prompt(goal: dict, plan: dict, spec: dict | None, earlier: list[dict[str, An
         summary=_block(prompts.render("review-plan-summary", summary=str(plan["summary"])).text)
         if plan.get("summary")
         else "",
-        gaps=_block(prompts.render("review-plan-gaps", gaps="\n".join(f"- {gap}" for gap in plan["gaps"])).text)
-        if plan.get("gaps")
-        else "",
+        gaps=(
+            _block(prompts.render("review-plan-gaps", gaps="\n".join(f"- {gap}" for gap in plan["gaps"])).text)
+            if plan.get("gaps")
+            else ""
+        )
+        # The work the plan leaves for a later plan (later_work.py): a requirement named there is no missing step.
+        + (
+            _block(prompts.render("review-plan-later", later="\n".join(f"- {line}" for line in plan["later"])).text)
+            if plan.get("later")
+            else ""
+        ),
         earlier=prompts.render("review-plan-earlier", findings=findings).text if earlier else "",
     ).text
 

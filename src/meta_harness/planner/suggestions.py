@@ -284,7 +284,8 @@ async def collect(goal: dict, tasks: Any, events: Any) -> dict | None:
             )
             found |= dict(zip(("drafts", "summary", "gaps", "gap_choices", "items"), worded, strict=True))
         # The facts beside each reason are the saved plan's (plans.save), which a suggestion has no column for.
-        kept = {key: value for key, value in found.items() if key != "invalid_facts"}
+        # A fix says nothing of the plan's later work either: accepted, it keeps what the plan names (plans.save).
+        kept = {key: value for key, value in found.items() if key not in ("invalid_facts", "later")}
         await asyncio.to_thread(_set, goal["id"], row["for_version"], status=status, issues=issues, **kept)
         if status == "failed":
             log.warning(

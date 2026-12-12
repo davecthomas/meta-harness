@@ -904,6 +904,9 @@ Each rule prevents a known way for work to stop or be wasted:
 - **Make each planned task one run's work.** New tasks are sized before the plan is shown. Large ones go back twice at
   most by default, then to an operator (`planner/draft_sizes.py`). A change and its tests are one task. After a limit,
   the next planning run keeps the full tasks and writes only what is missing (`plans.merge`).
+- **Plan a large goal a few tasks at a time.** A plan holds five new tasks by default and names the rest as later work.
+  Muxxy plans that work when those tasks have ended, from the repository as it then is (`planner/later_work.py`). A
+  plan of 20 to 53 tasks went through eight versions without becoming one a person could approve.
 - **Keep up with the base.** A mergeable pull request merges however many tries its task has used. One whose review or
   conflict stays unresolved can start over, once by default, before anyone is asked
   (`supervisor/remedies/start_over.py`). Checks that fail on the base get fixed, and runs and reviews are told which
@@ -1211,6 +1214,26 @@ sizing them, the writing pass), and the Plan tab's decision says it in place of 
 `plans.said` instead, served as `invalid_said`: tasks by title, issues by key. The Plan page, the decision bar and
 Needs you show only that. While a new version is being written, the last version's reasons are hidden. The planner gets at most `resize_rounds` runs (two by default) to fix sizing problems. Asking for a
 new plan returns an `active` goal to `planning`, so no coding task starts until it's approved.
+
+**Later work.** A plan holds at most `max_new_tasks` new tasks (planning configuration, 5 by default): the ones that
+come first. The planning run names the rest among its gaps, one line each, starting `Later:`. `planning.gather` moves
+those lines to the nullable column `planner.plan.later`, so they ask the operator nothing, and
+`GET /v1/goals/{id}/plan` returns them as `plan.later`. A run that writes more tasks than a plan holds keeps the first
+in dependency order, and the titles of the others become later lines (`later_work.cut`). A task that replaces a split
+issue always stays and isn't counted. The plan's reviewer reads the lines, so a requirement they cover is no missing
+step. An edit, a suggested fix, a resize and Plan again keep the lines unless they name new ones.
+
+When the goal's tasks have ended and its newest plan names later work, the sweep leaves the goal `active` and
+`later_work.start` starts a planning run with the external ref `plan:<goal>:<version>:later`, at every autonomy level.
+The goal goes back to `planning`. That run is told the lines and how each of the goal's issues ended, and reads the
+repository as it then is. Its plan is sized, reviewed and approved like any plan. A later run that writes no task ends
+the chain: the planner sends the goal back to work without asking, and the next sweep ends it. Lines such a run still
+named become gaps that start `Not planned:`. A goal that only plans and a watching goal are planned whole
+(`planner/later_work.py`).
+
+Each later run counts against the goal's budget and the 20 runs an hour one goal may start. For a goal with a budget,
+a later run also starts the count of what planning spends unasked again (`planning_spend.refusal`). A goal with no
+budget keeps one count.
 
 **Goal changes.** A person describes a change to a goal with `POST /v1/goals/{id}/changes` (`{"text"}`, up to 4000
 characters), or with a note on Plan again. Both go through `goal_changes.add` (`planner/goal_changes.py`), which appends
@@ -1583,7 +1606,8 @@ A sweep with no errors makes an `active` goal `met` when all of these are true:
 - No task is queued, blocked, running, taken over, ready or unresolved.
 
 Set-aside issues and their stopped tasks don't count, nor do issues left out for their status. But a goal that got
-nothing done isn't met automatically.
+nothing done isn't met automatically. A goal whose newest plan names later work is planned again in place of being met
+(Planning, Later work).
 
 Canceling takes the goal's sweep lock, so no later sweep makes a task. It asks running tasks to stop, and cancels
 `queued` and `blocked` tasks with no pull request. Pull requests stay open, and other tasks with one are left for the

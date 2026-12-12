@@ -63,6 +63,7 @@
     "max_usd": "4.00",
     "max_unasked_usd": "12.00",
     "max_split_parts": 8,
+    "max_new_tasks": 5,
     "goals": "all",
     "max_issues": 60,
     "issue_chars": 4000,
