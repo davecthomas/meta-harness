@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from functools import cache
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 
 import httpx
 from fastapi import Depends, FastAPI
@@ -354,8 +354,15 @@ def known_of(body: EnrichIn, goal: dict | None) -> Known:
     )
 
 
-def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], dict], events: Any) -> None:
-    """Adds the enrichment routes, after checking goal_enrich's settings: a bad one stops the service."""
+def register(
+    app: FastAPI,
+    operator: Callable[..., str],
+    load: Callable[[str], dict],
+    events: Any,
+    served: Callable[[str], Awaitable[dict]],
+) -> None:
+    """Adds the enrichment routes, after checking goal_enrich's settings: a bad one stops the service.
+    served(goal_id): the goal as its own read serves it (service.py), which Accept answers."""
     check_settings()
 
     @app.post("/v1/goals/enrich")
@@ -380,18 +387,23 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
         }
 
     @app.post("/v1/goals/{goal_id}/enrich/accept")
-    def accept(goal_id: str, body: AcceptIn, who: str = Depends(operator)) -> dict:
-        """Save the statement the operator accepted and edited, and record goal_changed by them. 409 for a met
-        or canceled goal, or one whose status moved while the statement was saved."""
-        goal = load(goal_id)
-        if goal["status"] in ENDED:
-            raise errors.NotNow(f"the goal is {goal['status']}: reopen it to change it")
-        statement = body.statement.strip()
-        if not statement:
-            raise errors.YoursToFix("the statement is empty. Write the goal's statement, then accept")
-        with db.session(autocommit=True) as conn:
-            saved, changed = store.update(conn, goal_id, only_if=goal["status"], statement=statement)
-        if not changed and saved.get("statement") != statement:
-            raise errors.NotNow(f"the goal became {saved['status']} meanwhile: look at it, then accept again")
-        goal_moves.record_change(events, saved, changed, who, enriched=True)
-        return saved
+    async def accept(goal_id: str, body: AcceptIn, who: str = Depends(operator)) -> dict:
+        """Save the statement the operator accepted and edited, and record goal_changed by them. Answers the goal
+        as its own read serves it, so a page shows it at once in every list. 409 for a met or canceled goal, or
+        one whose status moved while the statement was saved."""
+
+        def save() -> None:
+            goal = load(goal_id)
+            if goal["status"] in ENDED:
+                raise errors.NotNow(f"the goal is {goal['status']}: reopen it to change it")
+            statement = body.statement.strip()
+            if not statement:
+                raise errors.YoursToFix("the statement is empty. Write the goal's statement, then accept")
+            with db.session(autocommit=True) as conn:
+                saved, changed = store.update(conn, goal_id, only_if=goal["status"], statement=statement)
+            if not changed and saved.get("statement") != statement:
+                raise errors.NotNow(f"the goal became {saved['status']} meanwhile: look at it, then accept again")
+            goal_moves.record_change(events, saved, changed, who, enriched=True)
+
+        await asyncio.to_thread(save)
+        return await served(goal_id)

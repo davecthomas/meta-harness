@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -253,20 +253,23 @@ def register(
     load: Callable[[str], dict],
     events: Any,
     look: Callable[[dict], None],
+    served: Callable[[str], Awaitable[dict]],
 ) -> None:
-    """look: looks at a watching goal's label now, behind the request (label_watch.look)."""
+    """look: looks at a watching goal's label now, behind the request (label_watch.look). served(goal_id): the
+    goal as its own read serves it (service.py), which the route answers."""
 
     @app.post("/v1/goals/{goal_id}/watch")
     async def set_watch(goal_id: str, body: WatchSet, who: str = Depends(operator)) -> dict:
         """Stops the goal's watch, or starts it again while the goal is open, and records goal_watch_set. A
         watch that starts again looks at its label at once. 409 for a goal that ended, or when another open
-        goal watches the label in the same place."""
+        goal watches the label in the same place. Answers the goal as its own read serves it, so a page shows it
+        at once in every list."""
         goal = await asyncio.to_thread(load, goal_id)
         watch = goal.get("watch")
         if not watch:
             raise errors.YoursToFix(NOT_WATCHING)
         if watching(goal) == body.on:
-            return goal
+            return await served(goal_id)
         if body.on:
             if goal["status"] not in store.OPEN_GOAL_STATUSES:
                 raise errors.NotNow(ENDED)
@@ -287,7 +290,6 @@ def register(
             actor=who,
             tags={"goal_id": goal_id},
         )
-        goal = await asyncio.to_thread(load, goal_id)
         if body.on:
-            look(goal)
-        return goal
+            look(await asyncio.to_thread(load, goal_id))
+        return await served(goal_id)

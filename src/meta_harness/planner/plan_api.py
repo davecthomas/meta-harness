@@ -16,7 +16,7 @@ from meta_harness import passes
 import asyncio
 import logging
 from decimal import Decimal
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
@@ -138,15 +138,17 @@ def register(
     activate: Callable[[str, str], Any],
     issues_of: Callable[[dict], Any],
     plan_again: Callable[..., Any],
+    served: Callable[[str], Awaitable[dict]],
     sizer: Any = None,
     complete_of: Any = None,
 ) -> None:
     """Adds the plan routes. activate(goal_id, who) makes a planning goal active and sweeps it. issues_of(goal)
     reads the issues the goal has that no task has started on, for its planning task to plan over.
     plan_again(goal_id, who) sends a planned goal that is under way back to planning, and with back=True puts
-    it back to work. complete_of(goal) says whether its new issues must
+    it back to work. served(goal_id) is the goal as its own read serves it (service.py), which a send that
+    changes the goal's own settings answers. complete_of(goal) says whether its new issues must
     be complete (ready.py)."""
-    enrich.register(app, operator, load, events)
+    enrich.register(app, operator, load, events, served)
     # The collectings a read started and did not wait out, kept so they are not dropped half done.
     pending: set[asyncio.Task] = set()
 
@@ -268,6 +270,12 @@ def register(
             "applied_fix": suggestions.applied(goal["id"]),
         }
 
+    def shown_now(goal_id: str) -> dict:
+        """The plan as it stands now, with the goal read again: what every plan send answers once its change is
+        made. It is what GET /v1/goals/{id}/plan gives right after, so the console shows it with no second read,
+        though the goal changed while the send ran."""
+        return shown(load(goal_id))
+
     @app.get("/v1/goals/{goal_id}/plan/versions")
     def plan_versions(goal_id: str, who: str = Depends(operator)) -> dict:
         """The plan's versions, oldest first: who or what made each, when, and how many tasks it had."""
@@ -312,7 +320,7 @@ def register(
         planning.edit(goal, [d.model_dump() for d in body.drafts], who, events, items)
         # The review read the version before the edit: its findings are kept, and it stops spending.
         stop_review(goal_id, who, "the operator edited the plan")
-        return shown(goal)
+        return shown_now(goal_id)
 
     @app.post("/v1/goals/{goal_id}/replan", status_code=202)
     async def replan(goal_id: str, body: ReplanIn | None = None, who: str = Depends(operator)) -> dict:
@@ -361,7 +369,7 @@ def register(
             issues_of=issues_of,
             before_start=before_start,
         )
-        answer = await asyncio.to_thread(shown, load(goal_id))
+        answer = await asyncio.to_thread(shown_now, goal_id)
         return {**answer, "said": said} if said else answer
 
     @app.post("/v1/goals/{goal_id}/suggestion/accept")
@@ -371,7 +379,7 @@ def register(
         if goal.get("plan_task_id"):
             raise errors.NotNow("a planning task is drafting a new plan: wait for it, then look again")
         suggestions.accept(goal, who, events)
-        return shown(load(goal_id))
+        return shown_now(goal_id)
 
     @app.post("/v1/goals/{goal_id}/plan/review")
     async def review_again(goal_id: str, who: str = Depends(operator)) -> dict:
@@ -386,7 +394,7 @@ def register(
                 "this version of the plan cannot be reviewed now: it is being written, it cannot be "
                 "approved yet, or it was reviewed already. Change the plan, or plan again, and ask then"
             )
-        return shown(load(goal_id))
+        return await asyncio.to_thread(shown_now, goal_id)
 
     @app.post("/v1/goals/{goal_id}/plan/review/fix")
     async def fix_findings(goal_id: str, who: str = Depends(operator)) -> dict:
@@ -416,12 +424,12 @@ def register(
             actor=who,
             tags={"goal_id": goal_id},
         )
-        return await asyncio.to_thread(shown, load(goal_id))
+        return await asyncio.to_thread(shown_now, goal_id)
 
     @app.post("/v1/goals/{goal_id}/plan/review/findings/{finding_id}/dismiss")
     def dismiss_finding(goal_id: str, finding_id: str, who: str = Depends(operator)) -> dict:
         """Say a review's finding is not a problem: it stops asking, and the plan's history keeps who said so."""
-        goal = planning_goal(goal_id)
+        planning_goal(goal_id)
         if not plan_review.settle(goal_id, [finding_id], plan_review.DISMISSED):
             raise errors.NotThere(f"the plan's review has no open finding {finding_id}. Reload the plan")
         events.emit(
@@ -430,13 +438,13 @@ def register(
             actor=who,
             tags={"goal_id": goal_id},
         )
-        return shown(goal)
+        return shown_now(goal_id)
 
     @app.post("/v1/goals/{goal_id}/plan/gaps/dismiss")
     def dismiss_gap(goal_id: str, body: GapDismissIn, who: str = Depends(operator)) -> dict:
         """Say one of the plan's open questions is not a problem: it leaves the newest version's gaps, and the
         version keeps who dismissed it. A fix the planner suggested only for dismissed questions goes with them."""
-        goal = planning_goal(goal_id)
+        planning_goal(goal_id)
         with db.session(autocommit=True) as conn:
             latest = plans.latest(conn, goal_id)
         if latest is None or latest["version"] != body.version:
@@ -453,21 +461,26 @@ def register(
         if fix_left:
             # The planner's fix was only for questions now dismissed: it goes with them, on the record.
             events.emit("plan_fix_dismissed", {"goal_id": goal_id}, actor=who, tags={"goal_id": goal_id})
-        return shown(goal)
+        return shown_now(goal_id)
 
     class ReviewSettingIn(BaseModel):
         on: bool
 
     @app.put("/v1/goals/{goal_id}/plan/review-setting")
-    def review_setting(goal_id: str, body: ReviewSettingIn, who: str = Depends(operator)) -> dict:
+    async def review_setting(goal_id: str, body: ReviewSettingIn, who: str = Depends(operator)) -> dict:
         """Turn the goal's adversarial plan review on or off. On, a plan waiting for approval is reviewed at the
-        planner's next pass."""
-        goal = load(goal_id)
-        was = bool(goal.get("adversarial_review"))
-        plan_review.set_enabled(goal["id"], body.on)
-        changed = {"adversarial_review": was} if was != body.on else {}
-        goal_moves.record_change(events, {**goal, "adversarial_review": body.on}, changed, who)
-        return load(goal_id)
+        planner's next pass. Answers the goal as its own read serves it, so a page shows it at once in every
+        list."""
+
+        def turn() -> None:
+            goal = load(goal_id)
+            was = bool(goal.get("adversarial_review"))
+            plan_review.set_enabled(goal["id"], body.on)
+            changed = {"adversarial_review": was} if was != body.on else {}
+            goal_moves.record_change(events, {**goal, "adversarial_review": body.on}, changed, who)
+
+        await asyncio.to_thread(turn)
+        return await served(goal_id)
 
     @app.post("/v1/goals/{goal_id}/plan/undo-fix")
     def undo_fix(goal_id: str, who: str = Depends(operator)) -> dict:
@@ -477,7 +490,7 @@ def register(
             raise errors.NotNow("a planning task is drafting a new plan: wait for it, then look again")
         plan = suggestions.undo(goal, who)
         planning.emit_saved(events, plan, who)
-        return shown(load(goal_id))
+        return shown_now(goal_id)
 
     @app.post("/v1/goals/{goal_id}/suggestion/dismiss")
     def dismiss_suggestion(goal_id: str, who: str = Depends(operator)) -> dict:
@@ -485,7 +498,7 @@ def register(
         goal = planning_goal(goal_id)
         suggestions.dismiss(goal)
         events.emit("plan_fix_dismissed", {"goal_id": goal_id}, actor=who, tags={"goal_id": goal_id})
-        return shown(goal)
+        return shown_now(goal_id)
 
     @app.post("/v1/goals/{goal_id}/approve")
     async def approve(goal_id: str, body: ApproveIn | None = None, who: str = Depends(operator)) -> dict:
@@ -646,7 +659,7 @@ def register(
         finally:
             renewing.cancel()
         await asyncio.to_thread(end)
-        return await asyncio.to_thread(shown, load(goal_id))
+        return await asyncio.to_thread(shown_now, goal_id)
 
     async def resume_approvals() -> list[str]:
         """Carries on each approval a stopped planner left, as the person who approved it: a deploy restarts the
@@ -698,7 +711,7 @@ def register(
         with db.session(autocommit=True) as conn:
             sound.keep(conn, goal_id, found.left_out)
         planning.edit(goal, found.drafts, who, events, found.items)
-        return shown(goal)
+        return shown_now(goal_id)
 
     async def press(goal_id: str, action: str, who: str) -> Any:
         """Does what a button of the plan's decision does, as `who`: the planner's own way to take a step for a
