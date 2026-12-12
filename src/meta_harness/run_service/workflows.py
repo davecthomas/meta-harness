@@ -888,9 +888,7 @@ class RunTask:
             # ones too. Numbered from 1 again, each run found the directory, the clone and the record of the
             # failed run with its number: it worked in that run's leftovers, and a review run read an old
             # tree, not the pull request.
-            state = await self._activity(
-                resume_state, self._task_id, start_to_close_timeout=CODE_HOST_TIMEOUT, retry_policy=CODE_HOST_RETRY
-            )
+            state = await self._earlier_work()
             attempts = list(state.attempts)
         route_result: RouteResult | None = None
         floor = request.floor
@@ -1614,6 +1612,18 @@ class RunTask:
             return ""
         return harness.run_id
 
+    async def _earlier_work(self) -> ResumeState:
+        """What a sent-back task did before this workflow: its pull request, its runs and its routes. This workflow's
+        routes are numbered after the task's, as its runs are. Numbered from 1 again, a retried task's first route
+        took the first workflow's number: the store kept the old row, the event service dropped the new event, and
+        what reads the task's tier read the old one. Behind a patch, since a workflow from before it numbered from 1."""
+        state = await self._activity(
+            resume_state, self._task_id, start_to_close_timeout=CODE_HOST_TIMEOUT, retry_policy=CODE_HOST_RETRY
+        )
+        if workflow.patched("retried-routes-number-on"):
+            self._route_no = state.route_no
+        return state
+
     async def _resume(
         self, request: RunTaskInput, prepared: PreparedRun, limit: Decimal
     ) -> tuple[RunTaskResult | None, list[Attempt]]:
@@ -1627,9 +1637,7 @@ class RunTask:
         merged since ends the task merged.
         """
         info = workflow.info()
-        state = await self._activity(
-            resume_state, self._task_id, start_to_close_timeout=CODE_HOST_TIMEOUT, retry_policy=CODE_HOST_RETRY
-        )
+        state = await self._earlier_work()
         attempts = list(state.attempts)
 
         def result(outcome: str, reason: str, published: PublishResult | None, spent: Decimal) -> RunTaskResult:
@@ -1646,7 +1654,8 @@ class RunTask:
                 outcome_reason=reason,
             )
 
-        if state.pr_state == "merged":
+        # resume_state names the pull request whenever it says how it stands.
+        if state.pr_state == "merged" and state.published is not None:
             merged = f"its pull request {state.published.pr_url} had merged"
             self._because("merged_before")
             return result("merged", merged, state.published, Decimal(0)), attempts
