@@ -28,7 +28,7 @@ function show(plan: unknown, did?: unknown) {
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <UnstickGoal goalId="g-1" watch="t-1:ready" onChanged={changed} />
+        <UnstickGoal goalId="g-1" onChanged={changed} />
       </MemoryRouter>
     </MantineProvider>,
   );

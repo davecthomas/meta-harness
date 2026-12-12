@@ -138,7 +138,7 @@ export function WorkTab(props: GoalTabProps) {
           <Group gap="sm"><Text size="sm">{`Until Muxxy can read that list, no issue shows under Needs attention: ${needsError}`}</Text><Button size="xs" variant="default" onClick={readNeedsAgain}>Try again</Button></Group>
         </Alert>
       )}
-      {open && !heldBy(goal) && <UnstickGoal goalId={goal.id} watch={Object.values(tasks).map((t) => `${t.id}:${t.status}:${t.waiting_on ?? ""}`).join(",")} onChanged={() => reload()} />}
+      {open && !heldBy(goal) && <UnstickGoal goalId={goal.id} onChanged={() => reload()} />}
       {progress && <GoalFailures issues={progress} tasks={tasks} need={needOf(goalNeeds)} ended={!open} onChanged={() => reload()} />}
       {progress && <NotReadyIssues goalId={goal.id} issues={progress} readOnly={!open} onChanged={() => reload()} />}
       {working.length > 0 && <GoalProgress issues={working} all={progress ?? undefined} spend={spend} budget={goal.max_usd} goal={goal} onSpend={() => showSpend()} />}
