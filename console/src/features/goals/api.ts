@@ -241,7 +241,8 @@ export interface IssueProgress {
   diagnosis?: Diagnosis | null;
   pr_url: string | null;
   pr_state: "open" | "merged" | "closed" | null;
-  checks: { head_sha: string | null; state: "passed" | "failed" | "pending" | "none"; failed: string[] } | null;
+  // inherited: the failed checks that fail on the default branch too, which are not the change's to fix.
+  checks: { head_sha: string | null; state: "passed" | "failed" | "pending" | "none"; failed: string[]; inherited?: string[] } | null;
   // Whose words the pull request description's opening summary is: the run's own, or a fallback the
   // meta-harness wrote from its record of the run or from the branch's files. Null when none was recorded.
   summary_source?: "run" | "recorded" | "files" | null;

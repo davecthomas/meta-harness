@@ -92,6 +92,24 @@ export const STEP_EVENTS = [
   "plan_updated",
 ];
 
+// The failed checks that fail on the default branch too, as a clause: "lint fails on the default branch too".
+// "" when there are none. They are not the change's to fix (run_service/base_failures.py), so each place that
+// shows a commit's checks names them apart from the change's own: the Checks tab, the path, the run log and a
+// goal's board.
+export function onBaseToo(names: readonly string[] | undefined): string {
+  const list = names ?? [];
+  if (!list.length) return "";
+  const named = list.length === 1 ? list[0] : `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
+  return `${named} ${list.length === 1 ? "fails" : "fail"} on the default branch too`;
+}
+
+// What a commit's checks found, with the default branch's failures in a sentence after the change's own. A
+// sentence and not a "; " clause: the writer (said.ts) keeps only the last clause at low detail, which would drop
+// the change's own failures.
+export function withBaseFailures(found: string, inherited: readonly string[] | undefined): string {
+  return [found, onBaseToo(inherited)].filter(Boolean).join(". ");
+}
+
 // What a pull request's checks say, as a person would.
 const CHECKS: Record<string, string> = { passed: "Checks passed", failed: "Checks failed", pending: "Checks running", none: "Checks haven't started", missing: "Checks haven't started" };
 
@@ -413,7 +431,7 @@ export function steps(events: MhEvent[]): Step[] {
         break;
       case "pull_request_checks":
         add({
-          key: `p${e.position}`, kind: "checks", column: 2, title: CHECKS[String(p.state)] ?? "Checks", detail: (p.failed ?? []).join(", "),
+          key: `p${e.position}`, kind: "checks", column: 2, title: CHECKS[String(p.state)] ?? "Checks", detail: withBaseFailures((p.failed ?? []).join(", "), p.inherited),
           tone: p.state === "passed" ? "ok" : p.state === "failed" ? "bad" : "plain", start: lastEnd(time), end: time, url: pull ? `${pull}/checks` : undefined,
         });
         break;
@@ -545,7 +563,7 @@ export function steps(events: MhEvent[]): Step[] {
         break;
       case "merge_checks":
         checked.set(String(p.merge_sha ?? ""), add({
-          key: `p${e.position}`, kind: "merge_checks", column: 4, title: mergeChecksTitle(p), detail: p.live === true ? `${p.deploy_check} passed` : (p.failed ?? []).join(", "),
+          key: `p${e.position}`, kind: "merge_checks", column: 4, title: mergeChecksTitle(p), detail: withBaseFailures(p.live === true ? `${p.deploy_check} passed` : (p.failed ?? []).join(", "), p.inherited),
           tone: p.state === "passed" ? "ok" : p.state === "failed" ? "bad" : "plain", start: lastEnd(time), end: time,
         }));
         break;

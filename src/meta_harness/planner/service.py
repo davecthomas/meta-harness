@@ -68,6 +68,7 @@ from meta_harness.config import store as config_store
 from meta_harness.config.kinds import ConfigError, sandbox_ceiling
 from meta_harness.github_app import GitHubApps
 from meta_harness import code_hosts
+from meta_harness.run_service import base_failures
 from meta_harness.run_service.provenance import COMMENT, Provenance, payload
 from meta_harness import environment
 from meta_harness.planner import (
@@ -1616,6 +1617,27 @@ def create_app(
     # drops them, and a running check shortens how long they stand.
     checks = kept.Answers()
 
+    def kept_for() -> str:
+        """Who may be served a kept read of the code host: the caller's audience, and whose access read it."""
+        seen = work.current()
+        return f"{kept.audience(seen.is_admin, seen.for_user or '')}:{seen.acts_as}"
+
+    async def whose_failures(repo: str, base: str, head: str, failed: list[str]) -> base_failures.Whose:
+        """Whose the failed checks on a pull request's head are, as the run's own wait judges them
+        (run_service/base_failures.py). Kept as briefly as a running check's read: the Checks tab reads every few
+        seconds while a check runs, and the base's failures change far less often."""
+
+        async def read() -> tuple[base_failures.Whose, bool]:
+            return await base_failures.of_head(repo, base, head, failed), True
+
+        return await checks.answer_async(
+            ("whose", repo, base, head, *sorted(failed)),
+            kept_for(),
+            read,
+            kinds=("repo",),
+            seconds=RUNNING_CHECKS_SECONDS,
+        )
+
     async def head_checks(repo: str) -> tuple[dict[str, int], list[dict], dict[str, str]]:
         async def read() -> tuple[tuple[dict[str, int], list[dict], dict[str, str]], bool]:
             found = await code_hosts.of().check_details(repo, "HEAD")
@@ -1628,11 +1650,10 @@ def create_app(
             usual = {check["name"]: check["seconds"] for check in found if check["seconds"] is not None}
             return (usual, found, commit), True
 
-        seen = work.current()
         try:
             return await checks.answer_async(
                 (repo,),
-                f"{kept.audience(seen.is_admin, seen.for_user or '')}:{seen.acts_as}",
+                kept_for(),
                 read,
                 kinds=("repo",),
                 seconds=lambda value: checks_kept_for(value[1]),
@@ -1672,8 +1693,11 @@ def create_app(
         """The code host's checks on the commit the task waits on, for an operator to watch: its pull request's
         head, or its merge commit once merged (`of`). Each check has its state, times and log, and `usual_seconds`,
         how long it took on the default branch's newest commit. `state` is how they stand together, and
-        `usual_seconds` how long the wait usually is: the slowest of these checks'. 404 for a task with no pull request,
-        502 when the code host cannot be read."""
+        `usual_seconds` how long the wait usually is: the slowest of these checks'. On a pull request's head, a
+        failed check the base fails too is the base's (first principle 2): it is listed in `inherited`, apart from
+        `failed`, and a head whose every failure is the base's has passed, as the task's own wait judges it. A
+        merge commit's checks stand as the code host reports them. 404 for a task with no pull request, 502 when
+        the code host cannot be read."""
         _, repo, number = await task_pull(task_id)
         pull = await code_hosts.of().read_pull_request(repo, number)
         sha = pull.merge_sha or pull.head_sha
@@ -1687,6 +1711,11 @@ def create_app(
             check["usual_seconds"] = usual.get(check["name"])
         done = [c for c in checks if c["status"] == "completed"]
         failed = [c["name"] for c in done if c["conclusion"] not in code_hosts.PASSING_CONCLUSIONS]
+        inherited: list[str] = []
+        if failed and not pull.merge_sha:
+            whose = await whose_failures(repo, pull.base, sha, failed)
+            inherited = [name for name in failed if name in whose.inherited]
+            failed = [name for name in failed if name not in whose.inherited]
         # Workflows GitHub has queued and not started have no checks yet, so every check listed can have ended
         # while more are to come: on 2026-12-01 a page said "2 of 2 passed" before the main checks had started.
         waiting = False
@@ -1712,8 +1741,10 @@ def create_app(
             "sha": sha,
             "of": "merge" if pull.merge_sha else "pull_request",
             "state": state,
-            "passed": len(done) - len(failed),
+            "passed": len(done) - len(failed) - len(inherited),
             "failed": failed,
+            # The failed checks that fail on the base too, which are not the change's to fix.
+            "inherited": inherited,
             "total": len(checks),
             # GitHub has workflows for this commit that have not started, so more checks are coming.
             "waiting_to_start": waiting,

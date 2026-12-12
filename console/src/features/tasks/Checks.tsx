@@ -5,7 +5,7 @@ import { ReadFailed } from "../../components/ReadFailed";
 import { readNow, useData } from "../../data";
 import { useNow } from "../../clock";
 import { DataTable, Empty } from "../../components/ui";
-import { span } from "./path";
+import { span, withBaseFailures } from "./path";
 import { WaitsOnOutside } from "../../components/Outside";
 
 // How often the checks are read again while any is still going, and once they have all ended.
@@ -19,9 +19,14 @@ export function ran(check: PullCheck, now: number): number | null {
   return check.started_at && !ended(check) ? Math.max(0, now - Date.parse(check.started_at)) : null;
 }
 
-// The checks in a line, for a step or a card: "4 of 6 passed, sandbox running 2m 10s, usually about 4m".
+// The checks in a line, for a step or a card: "4 of 6 passed, sandbox running 2m 10s, usually about 4m". The
+// checks that fail on the default branch too are named after it, apart from the change's own failures.
 export function checksLine(checks: PullChecks | null, now: number): string {
   if (!checks) return "";
+  return withBaseFailures(counted(checks, now), checks.inherited);
+}
+
+function counted(checks: PullChecks, now: number): string {
   if (!checks.total) return "Waiting for GitHub to start the checks";
   // Every check listed has ended, and GitHub has more to start: a count here would look complete.
   if (checks.waiting_to_start) return `Waiting for GitHub to start the checks. ${checks.passed} passed so far`;
@@ -61,10 +66,12 @@ export function useChecks(taskId: string, active: boolean, again?: unknown): { c
 }
 
 // held: an outside system holds the task. A check that did not pass then is shown plainly, with no alarm: it
-// runs again once the system is back.
-function StateBadge({ check, held }: { check: PullCheck; held: boolean }) {
+// runs again once the system is back. onBase: the check fails on the default branch too, so it is not the
+// change's to fix, and is shown with no alarm either.
+function StateBadge({ check, held, onBase }: { check: PullCheck; held: boolean; onBase: boolean }) {
   if (!ended(check)) return <Badge variant="light" color={check.status === "queued" ? "gray" : "blue"} tt="none">{check.status === "queued" ? "Waiting to start" : "Running"}</Badge>;
   const passed = PASSING.has(check.conclusion ?? "");
+  if (onBase && !passed) return <Badge variant="light" color="gray" tt="none">Fails on the default branch too</Badge>;
   if (held && !passed) return <Badge variant="light" color="gray" tt="none">Did not pass</Badge>;
   return <Badge variant="light" color={passed ? "teal" : "red"} tt="none">{check.conclusion === "skipped" ? "Skipped" : passed ? "Passed" : `Failed${check.conclusion && check.conclusion !== "failure" ? ` (${check.conclusion})` : ""}`}</Badge>;
 }
@@ -76,6 +83,7 @@ export function Checks({ checks, error, system = null }: { checks: PullChecks | 
   const now = useNow(going);
   if (!checks) return error ? <ReadFailed what="this task's checks" error={error} retries="It tries again every few seconds." /> : <Empty>Reading the checks…</Empty>;
   const where = checks.of === "merge" ? "the merge commit" : `pull request #${checks.number}'s newest commit`;
+  const onBase = new Set(checks.inherited ?? []);
   return (
     <Stack gap="sm">
       {system && <WaitsOnOutside system={system} />}
@@ -87,6 +95,7 @@ export function Checks({ checks, error, system = null }: { checks: PullChecks | 
         {checks.of === "merge"
           ? "The task closes when all of these checks pass. If a newer merge replaced one of these runs, the newer run's result counts."
           : "The review starts when all of these checks pass. If one fails, the task goes to a fix run."}
+        {onBase.size > 0 && " A check that fails on the default branch too doesn't hold up the review. Fixing it is separate work."}
       </Text>
       {error && <Text size="xs" c="orange">The last read failed, so this may be out of date: {error}</Text>}
       {checks.total > 0 && (
@@ -103,7 +112,7 @@ export function Checks({ checks, error, system = null }: { checks: PullChecks | 
                     </Text>
                   )}
                 </Table.Td>
-                <Table.Td><StateBadge check={check} held={!!system} /></Table.Td>
+                <Table.Td><StateBadge check={check} held={!!system} onBase={onBase.has(check.name)} /></Table.Td>
                 <Table.Td><Text size="sm" ff="monospace">{took === null ? "" : `${span(took)}${ended(check) ? "" : " so far"}`}</Text></Table.Td>
                 <Table.Td><Text size="sm" c="dimmed" ff="monospace">{check.usual_seconds === null ? "" : span(check.usual_seconds * 1000)}</Text></Table.Td>
                 <Table.Td>{check.url && <Group justify="flex-end"><Anchor href={check.url} target="_blank" size="sm">Log</Anchor></Group>}</Table.Td>

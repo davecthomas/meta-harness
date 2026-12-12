@@ -188,6 +188,9 @@ class PullRequest:
     merge_sha: str
     # When it merged or closed, as the code host's ISO time; empty while it is open, or when the host does not say.
     ended_at: str = ""
+    # The branch it merges into; empty when the host does not say. Whose a failed check is reads it
+    # (run_service/base_failures.py).
+    base: str = ""
 
 
 @dataclass(frozen=True)

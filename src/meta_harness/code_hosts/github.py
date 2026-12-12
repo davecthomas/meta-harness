@@ -1381,7 +1381,7 @@ class GitHub:
                 await asyncio.sleep(REOPEN_WAIT_SECONDS * 2**attempt)
 
     async def read_pull_request(self, repo: str, number: int) -> PullRequest:
-        """A pull request's state and head commit. Reads only, with `pull_requests: read`."""
+        """A pull request's state, head commit and base branch. Reads only, with `pull_requests: read`."""
         pull = await self._github(repo, READ_PULL_REQUEST, "GET", f"/repos/{repo}/pulls/{number}")
         if pull.get("merged") or pull.get("merged_at"):
             state = "merged"
@@ -1397,6 +1397,7 @@ class GitHub:
             head_sha=str((pull.get("head") or {}).get("sha") or ""),
             merge_sha=str(pull.get("merge_commit_sha") or "") if state == "merged" else "",
             ended_at=str(pull.get("merged_at") or pull.get("closed_at") or "") if state in ("merged", "closed") else "",
+            base=str((pull.get("base") or {}).get("ref") or ""),
         )
 
     async def head_commit(self, repo: str) -> dict[str, str]:

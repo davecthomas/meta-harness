@@ -1212,17 +1212,6 @@ async def _watch_canceled_pull_requests(
         result.ended.append(task["id"])
 
 
-async def _base_of(host: code_hosts.CodeHost, pull: PullRequest) -> str:
-    """The branch the pull request merges into. "" when the code host does not say: every failed check is then
-    the change's."""
-    try:
-        raw = await host.pull_request(pull.repo, pull.number)
-    except CodeHostError as err:
-        log.warning("the base of %s could not be read: %s", pull.url, err, extra={"problem": "outside"})
-        return ""
-    return str((raw.get("base") or {}).get("ref") or "")
-
-
 async def _record_checks(goal: dict, task: dict, pull: PullRequest, host: code_hosts.CodeHost, events: Events) -> None:
     """Record the head commit's checks once they settle: pending checks are recorded when they end. A failure the
     base has too is recorded beside the change's, as the run's own wait records it (run_service/base_failures.py)."""
@@ -1233,7 +1222,8 @@ async def _record_checks(goal: dict, task: dict, pull: PullRequest, host: code_h
         return
     failed, inherited = checks.failed, []
     if failed:
-        whose = await base_failures.of_head(pull.repo, await _base_of(host, pull), pull.head_sha, failed, host=host)
+        # A pull request whose base the code host did not name leaves every failure the change's.
+        whose = await base_failures.of_head(pull.repo, pull.base, pull.head_sha, failed, host=host)
         failed, inherited = whose.caused, whose.inherited
     events.emit(
         "pull_request_checks",
