@@ -138,15 +138,14 @@ export function PerformancePage() {
         fixed="ai"
         // Everyone, since it explains the figures they see: a regular user's first record is their own.
         beside={(span) => <RecordsStart from={span.from} to={span.to} />}
-        // Under the filters, so the time in view is plainly theirs too.
-        between={(span, own) =>
-          !own && (
-            <>
-              <KeyNumbers from={span.from} to={span.to} />
-              <GoalCosts from={span.from} to={span.to} />
-            </>
-          )
-        }
+        // Under the filters, so the time in view is plainly theirs too. Everyone sees them: the two reads hold a
+        // regular user to their own goals, and `own` only changes the words.
+        between={(span, own) => (
+          <>
+            <KeyNumbers from={span.from} to={span.to} own={own} />
+            <GoalCosts from={span.from} to={span.to} />
+          </>
+        )}
       />
       <SimilarShown />
     </>
@@ -242,7 +241,7 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
       )}
       {own && (
         <Alert color="blue" mb="md" data-testid="own-scope">
-          This page shows what the model calls cost for the goals you created. An admin sees every goal&apos;s cost.
+          This page shows the goals you created: what their model calls cost and how their tasks went. An admin sees every goal&apos;s cost.
         </Alert>
       )}
       <Paper p="sm" mb="lg" withBorder>

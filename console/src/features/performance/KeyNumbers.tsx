@@ -68,8 +68,9 @@ function FigureCard(props: { label: string; testid: string; onOpen: () => void; 
   );
 }
 
-// from, to: the days in view, the page's own time filter.
-export function KeyNumbers({ from, to }: { from: string; to: string }) {
+// from, to: the days in view, the page's own time filter. own: the answer is of the person's own goals alone (the
+// costs answer's scope), so the words say the figures are theirs. GET /v1/performance decides which tasks count.
+export function KeyNumbers({ from, to, own = false }: { from: string; to: string; own?: boolean }) {
   const { data: found, error } = useData(api.performance({ from, to }), { keep: true });
   const money = (value: number | null) => (value === null ? "none" : usd(value));
   const tries = (value: number | null) => (value === null ? "none" : value.toFixed(value % 1 ? 1 : 0));
@@ -90,7 +91,7 @@ export function KeyNumbers({ from, to }: { from: string; to: string }) {
       {/* Seven numbers: four and three across on a wide page, so none sits alone on a row. */}
       <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} mb="xs" data-testid="key-numbers">
         <Big testid="dollar-hours" label="Dollar-hours per successful task" both={found.dollar_hours_per_completed_task} show={dh} of="merged tasks" help={DOLLAR_HOURS} onOpen={() => setOpen(FIGURES.dollar_hours_per_completed_task)} />
-        {found.leaderboard && <RankCard board={found.leaderboard} />}
+        {found.leaderboard && <RankCard board={found.leaderboard} own={own} />}
         <Big testid="tries-to-green" label="Tries until merged" both={found.tries_to_green ?? NONE} show={tries} of="merged tasks" help={TRIES} onOpen={() => setOpen(FIGURES.tries_to_green)} />
         <FigureCard label="Merged on the first try" testid="first-try-green" onOpen={() => setOpen(FIGURES.first_try_green)}>
           <Tooltip label="The share of merged tasks whose first run's pull request merged with no fix run." multiline maw={360}>
@@ -103,11 +104,12 @@ export function KeyNumbers({ from, to }: { from: string; to: string }) {
         <Big testid="cost-per-pr" label="Cost per pull request" both={found.cost_per_pull_request} show={money} of="pull requests" onOpen={() => setOpen(FIGURES.cost_per_pull_request)} />
         <Big testid="cost-per-goal" label="Cost per goal" both={found.cost_per_goal} show={money} of="goals" onOpen={() => setOpen(FIGURES.cost_per_goal)} />
       </SimpleGrid>
-      {found.leaderboard && <BoardChart board={found.leaderboard} />}
+      {found.leaderboard && <BoardChart board={found.leaderboard} own={own} />}
+      {/* A deploy's test tasks belong to no goal, so they are never among a person's own. */}
       <Text size="sm" c="dimmed" mb="lg" data-testid="key-numbers-note">
-        {found.tasks} tasks finished in this range, {found.merged} merged. {usd(Number(found.total_usd))} spent: {usd(Number(found.review_loop_usd))} in
-        review and fix runs, {usd(Number(found.planning_usd ?? 0))} on planning, and {usd(Number(found.wasted_usd))} on tasks that did not merge. These numbers leave out
-        the test tasks a deploy runs.
+        {found.tasks} tasks{own ? " of your goals" : ""} finished in this range, {found.merged} merged. {usd(Number(found.total_usd))} spent:{" "}
+        {usd(Number(found.review_loop_usd))} in review and fix runs, {usd(Number(found.planning_usd ?? 0))} on planning, and {usd(Number(found.wasted_usd))} on
+        tasks that did not merge.{own ? "" : " These numbers leave out the test tasks a deploy runs."}
       </Text>
       {open && <MetricDialog figure={open} from={from} to={to} onClose={() => setOpen(null)} />}
     </>
