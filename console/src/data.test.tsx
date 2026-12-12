@@ -550,9 +550,9 @@ test("a stream that opens reads everything shown once, and while it is down ever
   expect(asked).toHaveLength(12);
 });
 
-// A timer that only draws a clock is no read: clock.ts is the hook for one, and these two keep a clock of
-// their own. Every read is in data.ts.
-const CLOCKS = new Set(["clock.ts", "features/goals/RunningTimer.tsx", "features/goals/planClock.ts"]);
+// A timer that only draws a clock is no read: clock.ts is the hook for one, and no other file keeps a clock of
+// its own. Every read is in data.ts.
+const CLOCKS = new Set(["clock.ts"]);
 
 const sources = import.meta.glob("/src/**/*.{ts,tsx}", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 
