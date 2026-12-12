@@ -244,7 +244,7 @@ test("an approval shows its tasks being created, and an answer that never comes 
   status = "active";
   await waitFor(() => expect(approved).toEqual([1]), { timeout: 5000 });
   await waitFor(() => expect(screen.queryByTestId("approve-progress")).toBeNull());
-}, 15000);
+});
 
 test("an approval that stops says why in the dialog, with what approving again does", async () => {
   let failed = false;
@@ -270,7 +270,7 @@ test("an approval that stops says why in the dialog, with what approving again d
   expect(error.textContent).toContain("the issue tracker refused after creating 1 of 3 issues: 403");
   expect(error.textContent).toContain("Approve again to continue: Muxxy skips the tasks it already created.");
   expect(screen.getByRole("button", { name: "Approve and start" })).toBeTruthy();
-}, 15000);
+});
 
 test("Replan takes a note and starts a new planning task", async () => {
   const { asked } = show(planned());
