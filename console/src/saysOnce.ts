@@ -2,6 +2,8 @@
 
 // A test helper: fails when a page draws one fact twice. Each page's test calls it on what it renders.
 
+import { sentences, unmarked } from "./said";
+
 const BREAKS = new Set(["ADDRESS", "ARTICLE", "ASIDE", "BR", "DETAILS", "DIV", "H1", "H2", "H3", "H4", "H5", "H6", "LI", "OL", "P", "SECTION", "SUMMARY", "TABLE", "TD", "TH", "TR", "UL"]);
 
 export interface SaysOnceOptions {
@@ -42,8 +44,10 @@ function count(text: string, fact: string | RegExp): number {
 export function saysOnce(element: Element, options: SaysOnceOptions = {}): void {
   const text = linesOf(element);
   const seen = new Set<string>();
-  for (const sentence of text.split(/[\n]+|(?<=[.!?])\s+/)) {
-    const key = plain(sentence);
+  // Each line's sentences by said.ts' one rule, so "e.g." or a list item's number never cuts one in two, and a
+  // sentence compares the same with or without the number that leads its line.
+  for (const sentence of text.split(/\n+/).flatMap(sentences)) {
+    const key = plain(unmarked(sentence));
     if (!key) continue;
     if (seen.has(key)) throw new Error(`The text says one sentence twice: "${sentence.trim()}"`);
     seen.add(key);

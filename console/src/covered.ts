@@ -18,5 +18,5 @@ export function covered(text: string, others: (string | null | undefined)[]): bo
   return mine.filter((w) => known.has(w)).length / mine.length >= 0.75;
 }
 
-// The sentences of a text.
-export const sentences = (text: string): string[] => text.split(/(?<=[.!?])\s+/).filter((s) => s.trim());
+// The sentences of a text, split by the one rule in said.ts, for the pages that compare them with `covered`.
+export { sentences } from "./said";

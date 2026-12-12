@@ -1,0 +1,20 @@
+[
+  {"text": "1. Call plan_task_id here. Then go on.", "sentences": ["1. Call plan_task_id here.", "Then go on."]},
+  {"text": "2. Then go on.", "sentences": ["2. Then go on."]},
+  {"text": "  - First. Second.", "sentences": ["- First.", "Second."]},
+  {"text": "> Quoted. Then more.", "sentences": ["> Quoted.", "Then more."]},
+  {"text": "See e.g. plan_task_id. Then go on.", "sentences": ["See e.g. plan_task_id.", "Then go on."]},
+  {"text": "Use e.g. a cache. Then go.", "sentences": ["Use e.g. a cache.", "Then go."]},
+  {
+    "text": "E.g. this, i.e. that, A vs. B, and so on etc. All one.",
+    "sentences": ["E.g. this, i.e. that, A vs. B, and so on etc. All one."]
+  },
+  {
+    "text": "Run `a. b` now. It costs 1.25 more… Why? Because!",
+    "sentences": ["Run `a. b` now.", "It costs 1.25 more…", "Why?", "Because!"]
+  },
+  {"text": "One.\nTwo.", "sentences": ["One.", "Two."]},
+  {"text": "1.", "sentences": []},
+  {"text": "- ", "sentences": []},
+  {"text": "   ", "sentences": []}
+]
