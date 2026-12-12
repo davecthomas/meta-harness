@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useData } from "../data";
 import { Link, useNavigate } from "react-router-dom";
-import { ActionIcon, Anchor, Button, Divider, Group, Indicator, Popover, Stack, Text, Tooltip } from "@mantine/core";
+import { ActionIcon, Anchor, Button, Divider, Group, Indicator, Loader, Popover, Stack, Text, Tooltip } from "@mantine/core";
 import { IconInbox } from "@tabler/icons-react";
 import { api, goalTitle, type Task } from "../api";
+import { useAction } from "../action";
 import { goalsApi } from "../features/goals/api";
 import { mayNotify, newlyMet, showNotice } from "./browserNotice";
-import { readInforms, useNeedsYou, type InformItem, type NeedsYouItem } from "../features/overview/needsYou";
+import { useNeedsYou, type InformItem, type NeedsYouItem } from "../features/overview/needsYou";
 import { ActionButton } from "./ActionButton";
+import { Failed } from "./Failed";
 import { AwayNeedButton } from "../features/goals/needActions";
 import { Said } from "./Said";
 import { reviewLink, useReviewsInProgress, type ReviewRun } from "../features/tasks/reviewing";
@@ -39,8 +41,7 @@ export function Inbox() {
   notify.current = useData(api.settings()).data?.notifications ?? false;
   const met = useData(goalsApi.goalsMet()).data;
   const seen = useRef<Set<string> | null>(null);
-  // Every informing item already told of, kept for the session: an item listed again after a failed read mark,
-  // or after a read that crossed it, is never told twice.
+  // Every informing item already told of, kept for the session, so none is told twice.
   const told = useRef<Set<string> | null>(null);
   const [allInforms, setAllInforms] = useState(false);
   const metSeen = useRef<Set<string> | null>(null);
@@ -121,7 +122,7 @@ export function Inbox() {
                     Show all {informs.length}
                   </Button>
                 )}
-                <ActionButton size="compact-sm" variant="default" doing="Marking…" run={() => readInforms(informs.map((i) => i.key))}>
+                <ActionButton size="compact-sm" variant="default" doing="Marking…" run={(run) => run(api.markInformsRead(informs.map((i) => i.key)))}>
                   Mark all read
                 </ActionButton>
               </Group>
@@ -175,17 +176,23 @@ function Item({ item }: { item: NeedsYouItem }) {
 }
 
 // An item that informs: a link to what it is about, and no button. Opening it, in this tab or another (a middle
-// click), marks it read.
+// click), marks it read. It shows that it is being marked until the list drops it, and a mark that failed says
+// why under it.
 function Inform({ item }: { item: InformItem }) {
-  const opened = () => void readInforms([item.key]);
+  const marking = useAction();
+  const opened = () => void marking.act((run) => run(api.markInformsRead([item.key])));
   return (
-    <Stack gap={2} data-testid={`inbox-informs-${item.key}`}>
-      {item.href ? (
-        <Anchor href={item.href} target="_blank" rel="noopener noreferrer" size="sm" onClick={opened} onAuxClick={opened}>{item.title}</Anchor>
-      ) : (
-        <Anchor component={Link} to={item.to} size="sm" onClick={opened} onAuxClick={opened}>{item.title}</Anchor>
-      )}
+    <Stack gap={2} data-testid={`inbox-informs-${item.key}`} aria-busy={marking.busy || undefined}>
+      <Group gap={6} wrap="nowrap">
+        {item.href ? (
+          <Anchor href={item.href} target="_blank" rel="noopener noreferrer" size="sm" onClick={opened} onAuxClick={opened}>{item.title}</Anchor>
+        ) : (
+          <Anchor component={Link} to={item.to} size="sm" onClick={opened} onAuxClick={opened}>{item.title}</Anchor>
+        )}
+        {marking.busy && <Loader size={12} aria-label="Marking it read" />}
+      </Group>
       <Text size="sm" c="dimmed"><Said served={item.said} raw={item.what} /></Text>
+      {marking.failed && <Failed failure={marking.failed} />}
     </Stack>
   );
 }

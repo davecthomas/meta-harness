@@ -1,6 +1,7 @@
 import type { Need } from "../goals/needActions";
-import { query, read, send } from "../../client";
+import { listed, query, read, send, shows } from "../../client";
 import type { Served } from "../../said";
+import type { InformItem, ServerNeed } from "./needsYou";
 
 // One line of the Overview report: a goal and what is said of it.
 export interface ReportItem {
@@ -65,8 +66,33 @@ export interface SuggestedAction extends Omit<GoalAction, "action"> {
   says?: "plan" | "goal" | "next_steps";
 }
 
+// GET /v1/needs: what needs the operator, what an outside system holds, and, for a sysadmin, what Muxxy did on
+// its own (informs). needsYou.ts draws it.
+export type NeedsServed = { needs: ServerNeed[]; waiting?: ServerNeed[]; informs?: InformItem[] };
+
+// The planner serves what needs the operator and, apart, what an outside system holds (needs.py): the console
+// sorts nothing itself. Read in view or not, since a new item notifies the person. Every change to the list is an
+// event that names the needs, or a change of configuration, which System health's needs read. So it has no pace.
+const NEEDS = read<NeedsServed>(
+  "/v1/needs",
+  { on: ["needs", "config"], always: true },
+  (r: NeedsServed) => ({ needs: listed<ServerNeed>(r, "needs"), waiting: r.waiting ?? [], informs: r.informs ?? [] }),
+);
+
+// The items of `served` whose keys are not in `keys`.
+const without = (served: NeedsServed, keys: string[]): NeedsServed => ({ ...served, informs: (served.informs ?? []).filter((i) => !keys.includes(i.key)) });
+
 // The overview feature's calls; src/api.ts spreads them into `api`.
 export const overviewApi = {
+  needs: () => NEEDS,
+  // Marks informing items read, so they leave the Inbox. The planner keeps the mark before it answers, so the
+  // answer takes them out of the list at once, and a read that left before the answer is not shown.
+  markInformsRead: (keys: string[]) =>
+    send<{ read: number }>(
+      "/v1/sysadmin/informs/read",
+      { method: "POST", body: JSON.stringify({ keys }) },
+      { shows: shows(NEEDS, (_marked: { read: number }, now: NeedsServed | null) => (now ? without(now, keys) : null)) },
+    ),
   // Read again when a new report is written, and when the work moves: a read is what asks the planner for a
   // newer report once the goals have changed.
   overviewReport: (since?: string | null) =>

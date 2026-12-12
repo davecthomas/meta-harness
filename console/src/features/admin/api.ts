@@ -1,4 +1,4 @@
-import { listed, query, read, send, shows } from "../../client";
+import { SAVES_NOTHING, listed, query, read, send, shows } from "../../client";
 import type { SizeMark } from "../performance/api";
 
 // One log entry, as the Logs page shows it, with the whole Cloud Logging entry.
@@ -379,6 +379,10 @@ export const adminApi = {
     send<PublicPage>(`/v1/admin/pages/${name}`, { method: "PUT", body: JSON.stringify({ body }) }, { changes: [{ kinds: ["config"] }], shows: shows(adminApi.publicPages(), withPage) }),
   resetPublicPage: (name: string) =>
     send<PublicPage>(`/v1/admin/pages/${name}`, { method: "DELETE" }, { changes: [{ kinds: ["config"] }], shows: shows(adminApi.publicPages(), withPage) }),
+  // The page as a visitor would see it, for text not saved yet. It saves nothing and changes nothing, so the edge
+  // may send it again after a restart, and no read shows its answer: the editor draws it as the sysadmin types.
+  previewPublicPage: (name: string, body: string) =>
+    send<{ html: string }>(`/v1/admin/pages/${name}/preview`, { method: "POST", body: JSON.stringify({ body }), headers: SAVES_NOTHING }, {}),
   // The page says how issues are filed and why System health is off, which a save of its settings changes.
   health: () => read<HealthList>("/v1/sysadmin/health", { on: ["health", "config"] }),
   // Which of the week's defects these lines for a high defect would make high, saving nothing.

@@ -120,7 +120,7 @@ test("past the first few, Show all lists every item, and Mark all read marks eve
   expect(marked).toEqual([many.map((i) => i.key)]);
 });
 
-test("an item whose read mark failed is listed again, and is not told of twice", async () => {
+test("an item whose read mark failed stays listed, says why under it, and is not told of twice", async () => {
   const shown: string[] = [];
   vi.stubGlobal(
     "Notification",
@@ -145,10 +145,85 @@ test("an item whose read mark failed is listed again, and is not told of twice",
   await act(() => changed({ kinds: ["needs"] }));
   await waitFor(() => expect(shown).toEqual(["could not write the update"]));
   fireEvent.click(await screen.findByRole("link", { name: "could not write the update" }));
-  // The write failed: the item is back after the next read, and no second notification is shown.
-  await screen.findByRole("link", { name: "could not write the update" });
+  // The write failed: the item stays, with why under it, and no second notification is shown.
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain("the planner is restarting Nothing changed.");
+  expect(screen.getByTestId("inbox-informs-health_issue_filed:7").contains(failed)).toBe(true);
+  expect(screen.getByRole("link", { name: "could not write the update" })).toBeTruthy();
   await act(() => changed({ kinds: ["needs"] }));
   expect(shown).toEqual(["could not write the update"]);
+});
+
+// An answer the test holds until it gives it.
+function held(): { promise: Promise<Response>; give: (body: unknown, status?: number) => void } {
+  let done!: (response: Response) => void;
+  const promise = new Promise<Response>((resolve) => (done = resolve));
+  return { promise, give: (body, status = 200) => done(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })) };
+}
+
+test("Mark all read is busy until the list drops the items, and a refusal shows beside it", async () => {
+  let informs = [started, filed];
+  const marks: ReturnType<typeof held>[] = [];
+  serve((url) => {
+    if (url === "/v1/needs") return respond({ needs: [], count: 0, waiting: [], informs });
+    if (url === "/v1/sysadmin/informs/read") {
+      marks.push(held());
+      return marks[marks.length - 1].promise;
+    }
+    if (url === "/v1/me/settings") return respond({ notifications: false });
+  });
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Needs you, 0 items" }));
+  const button = await screen.findByRole("button", { name: "Mark all read" });
+
+  // A refusal: the items stay, and why shows beside the button.
+  fireEvent.click(button);
+  expect(button.getAttribute("aria-busy")).toBe("true");
+  expect(button.textContent).toBe("Marking…");
+  await waitFor(() => expect(marks).toHaveLength(1));
+  marks[0].give({ detail: "only a sysadmin may mark these read" }, 403);
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain("only a sysadmin may mark these read Nothing changed.");
+  expect(button.parentElement?.contains(failed)).toBe(true);
+  expect(screen.getByRole("link", { name: "the sweep stopped" })).toBeTruthy();
+
+  // Kept: busy, with the items listed, until the answer takes them out of the list.
+  fireEvent.click(button);
+  expect(button.textContent).toBe("Marking…");
+  await waitFor(() => expect(marks).toHaveLength(2));
+  expect(screen.getByRole("link", { name: "the sweep stopped" })).toBeTruthy();
+  informs = [];
+  marks[1].give({ read: 2 });
+  await waitFor(() => expect(screen.queryByRole("link", { name: "the sweep stopped" })).toBeNull());
+  expect(screen.queryByRole("link", { name: "could not write the update" })).toBeNull();
+  expect(screen.queryByTestId("action-failed")).toBeNull();
+});
+
+test("an opened item shows it is being marked until the answer drops it, and a read that left before the answer does not bring it back", async () => {
+  let reads: ReturnType<typeof held>[] = [];
+  const mark = held();
+  serve((url) => {
+    if (url === "/v1/needs") {
+      if (!reads.length) return respond({ needs: [], count: 0, waiting: [], informs: [started, filed] });
+      return reads[reads.length - 1].promise;
+    }
+    if (url === "/v1/sysadmin/informs/read") return mark.promise;
+    if (url === "/v1/me/settings") return respond({ notifications: false });
+  });
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Needs you, 0 items" }));
+  fireEvent.click(await screen.findByRole("link", { name: "the sweep stopped" }));
+  const row = screen.getByTestId("inbox-informs-health_goal_started:8");
+  expect(row.getAttribute("aria-busy")).toBe("true");
+
+  // A read of the list leaves before the answer, and lands after it with the item still in it.
+  reads = [held()];
+  act(() => void changed({ kinds: ["needs"] }));
+  await act(async () => mark.give({ read: 1 }));
+  await waitFor(() => expect(screen.queryByTestId("inbox-informs-health_goal_started:8")).toBeNull());
+  await act(async () => reads[0].give({ needs: [], count: 0, waiting: [], informs: [started, filed] }));
+  expect(screen.queryByTestId("inbox-informs-health_goal_started:8")).toBeNull();
+  expect(screen.getByRole("link", { name: "could not write the update" })).toBeTruthy();
 });
 
 test("a new item that informs shows a browser notification, as a new need does", async () => {

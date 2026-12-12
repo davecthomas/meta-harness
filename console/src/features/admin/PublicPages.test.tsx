@@ -150,3 +150,53 @@ test("while Save is out, Undo and Use Muxxy's own text wait, and a refused save 
   expect(undo.disabled).toBe(false);
   expect(restore.disabled).toBe(false);
 });
+
+// The preview is sent as the sysadmin types: each answer waits here until the test gives it.
+function heldPreviews(): { asked: string[]; give: (n: number, status?: number, body?: unknown) => void } {
+  const asked: string[] = [];
+  const answers: ((response: Response) => void)[] = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/preview")) {
+      asked.push(JSON.parse(String(init?.body)).body);
+      return new Promise<Response>((resolve) => answers.push(resolve));
+    }
+    return json({ pages: [PRIVACY, TERMS], max_chars: 20000 });
+  });
+  return { asked, give: (n, status = 200, body) => answers[n](json(body ?? { html: `<p>${asked[n]}</p>` }, status)) };
+}
+
+test("the preview's older answer does not replace a newer one", async () => {
+  const previews = heldPreviews();
+  show();
+  const text = await screen.findByLabelText("Text of the privacy policy");
+  await waitFor(() => expect(previews.asked).toEqual([PRIVACY.body]));
+  expect(screen.getByTestId("public-page-drawing").textContent).toBe("Drawing…");
+  fireEvent.change(text, { target: { value: "# Older\n" } });
+  await waitFor(() => expect(previews.asked).toHaveLength(2));
+  fireEvent.change(text, { target: { value: "# Newer\n" } });
+  await waitFor(() => expect(previews.asked).toEqual([PRIVACY.body, "# Older\n", "# Newer\n"]));
+
+  const frame = screen.getByTitle("The privacy policy page") as HTMLIFrameElement;
+  previews.give(2);
+  await waitFor(() => expect(frame.getAttribute("srcdoc")).toBe("<p># Newer\n</p>"));
+  previews.give(1);
+  previews.give(0);
+  await waitFor(() => expect(screen.queryByTestId("public-page-drawing")).toBeNull());
+  expect(frame.getAttribute("srcdoc")).toBe("<p># Newer\n</p>");
+});
+
+test("a preview that fails says why beside it and to keep typing, and the next one drawn clears it", async () => {
+  const previews = heldPreviews();
+  show();
+  const text = await screen.findByLabelText("Text of the privacy policy");
+  await waitFor(() => expect(previews.asked).toHaveLength(1));
+  previews.give(0, 422, { detail: "The text is too long." });
+  const failed = await screen.findByTestId("public-page-preview-failed");
+  expect(failed.textContent).toBe("Muxxy could not draw the preview: The text is too long. Keep typing to try again.");
+
+  fireEvent.change(text, { target: { value: "# Again\n" } });
+  await waitFor(() => expect(previews.asked).toHaveLength(2));
+  previews.give(1);
+  await waitFor(() => expect(screen.queryByTestId("public-page-preview-failed")).toBeNull());
+  expect((screen.getByTitle("The privacy policy page") as HTMLIFrameElement).getAttribute("srcdoc")).toBe("<p># Again\n</p>");
+});
