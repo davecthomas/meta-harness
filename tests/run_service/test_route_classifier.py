@@ -8,6 +8,7 @@ from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 
+from ai_api_unified.classification.ai_openai_decisions_classifier import DECISIONS_DEFAULT_MODEL
 from ai_api_unified.routing.route_decision import AIRouteDecision
 from temporalio.testing import ActivityEnvironment
 
@@ -126,3 +127,18 @@ def test_the_shipped_router_falls_back_to_gemini_decisions_then_claude_and_build
         ("google-gemini-decisions", "gemini-decision-1"),
         ("claude", "claude-haiku-5-5"),
     ], "each fallback is on its own provider, so one provider's outage leaves the next to answer"
+
+
+def test_a_classifier_that_names_no_model_runs_its_own_engines_default_model(monkeypatch):
+    """The shipped chain's first classifier names no model. It runs OpenAI Decisions' own default model, never the
+    model the process names for completions, which belongs to another engine (ai-api-unified 4.12.0)."""
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setenv("COMPLETIONS_ENGINE", "claude")
+    monkeypatch.setenv("COMPLETIONS_MODEL_NAME", "claude-haiku-5-5")
+    document = json.loads((ROOT / "config" / "models.json").read_text())["router"]
+    document["classifier"] = {**document["classifier"], "engine": "openai-decisions"}
+    document["classifier"].pop("model", None)
+
+    router = routing._versioned_router(-2, json.dumps(document, sort_keys=True))
+
+    assert router.classifiers[0] == f"openai-decisions:{DECISIONS_DEFAULT_MODEL}"
