@@ -29,8 +29,9 @@ export function BudgetHold({ task }: { task: Task }) {
   // What the hold asks for, when the service could say: enough for the run that cannot start.
   const asked = task.budget_request?.for === "task" && task.budget_request.to_usd ? task.budget_request : null;
   // The Task Manager is about to raise the limit itself: the raise buttons and the field are hidden. Once it has
-  // not within 2 minutes, they come back with the reason: the service works out which, and serves the hold's
-  // answers among the task's moves from the same answer (moves.claim_passed).
+  // not within 2 minutes, they come back: the service works out which, serves the hold's answers among the task's
+  // moves from the same answer (moves.claim_passed), and serves the task as the person's, so the Task Manager's
+  // panel below says the reason (moves.has_it).
   const manager = task.budget_request?.manager ?? null;
   const [limit, setLimit] = useState<number | string>(asked ? Number(asked.to_usd) : Math.ceil(current * 1.5) || 10);
   const checking = useAction();
@@ -177,7 +178,6 @@ export function BudgetHold({ task }: { task: Task }) {
           </Stack>
         ) : (
           <Group gap="sm" align="flex-end">
-            {manager && <Text size="sm" w="100%" data-testid="manager-not-raised">{manager.says}</Text>}
             {asked && (
               // The request itself, granted in one click: enough for the run that cannot start, in whole dollars.
               <ActionButton action={granting} disabled={busy} data-testid="grant-request" doing="Adding…" run={answer("raise", Number(asked.to_usd))}>

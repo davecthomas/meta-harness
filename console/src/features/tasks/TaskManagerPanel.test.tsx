@@ -71,6 +71,18 @@ test("a task that waits on a person says so under the Task Manager's mark, with 
   expect(panel.textContent).not.toContain("4 of its 12 reviews passed");
 });
 
+test("a retry the Task Manager did not make within 2 minutes is the person's: the panel says so once, with Retry", () => {
+  // Its record still names the Task Manager. The Task API serves the task as the person's, with the page's sentence
+  // (moves.has_it), so the badge, the steps and this panel name one owner.
+  const late = "The Task Manager did not retry this task within 2 minutes, so it is up to you now.";
+  show({ owner: "operator", situation: "retry_due", reason: late, ask: "", moves: ["retry"], step: { name: "Waiting for a person", owner: "operator" } }, "failed");
+  const panel = screen.getByTestId("task-manager-panel");
+  expect(screen.getByText(PANEL.opens.operator).getAttribute("data-owner")).toBe("operator");
+  expect(panel.textContent?.split(sayServed({ raw: late })).length).toBe(2);
+  expect(within(panel).getByRole("button", { name: /Retry/ })).toBeTruthy();
+  expect(panel.textContent).not.toContain("Muxxy retries it now.");
+});
+
 test("a task nobody has is said to be over, not to be the Goal Planner's", () => {
   // A canceled goal's task: its record names the planner, and "the Goal Planner has it" would be false.
   show({ owner: "planner", situation: "canceled", reason: "the task and its goal were canceled, and its pull request stays open on the code host", over: true }, "canceled");
