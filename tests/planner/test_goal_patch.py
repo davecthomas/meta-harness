@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness.planner import service as planner_service
-from meta_harness.planner import store, sweep
+from meta_harness.planner import goal_changes, specs, start_after, store, sweep
 from meta_harness.planner.service import create_app
 from meta_harness.planner.tracker import Issue
 
@@ -22,6 +22,18 @@ class Events:
 
     def emit(self, event_type, payload=None, **fields):
         self.events.append((event_type, payload or {}))
+
+    def read(self, **query):
+        return {"events": [], "next_position": None}
+
+
+def read_without_a_database(monkeypatch) -> None:
+    """The goal's own read, which a send that changes the goal answers, over no database: what only Postgres
+    holds reads as empty."""
+    monkeypatch.setattr(store, "links", lambda conn, goal_id: [])
+    monkeypatch.setattr(goal_changes, "changes_of", lambda goal_id: [])
+    monkeypatch.setattr(start_after, "standing", lambda conn, goal: [])
+    monkeypatch.setattr(specs, "summary", lambda conn, goal_id: None)
 
 
 class Conn:
@@ -57,7 +69,15 @@ def registry(monkeypatch):
 def patched(monkeypatch):
     """The planner over a store whose update records the fields it is given and changes them all."""
     sent: list[dict] = []
-    goal = {"id": "g-1", "label": "bug", "repos": [REPO], "max_usd": Decimal("10"), "max_parallel": 2, "priority": 0}
+    goal = {
+        "id": "g-1",
+        "status": "active",
+        "label": "bug",
+        "repos": [REPO],
+        "max_usd": Decimal("10"),
+        "max_parallel": 2,
+        "priority": 0,
+    }
 
     def update(conn, goal_id, only_if=None, dropped=None, **fields):
         sent.append(fields)
@@ -73,6 +93,7 @@ def patched(monkeypatch):
     # Read by the look for another goal that watches a new label (watch.refuse_change): this goal watches none.
     monkeypatch.setattr(store, "get", lambda conn, goal_id: dict(goal))
     monkeypatch.setattr(planner_service, "system_max_parallel", lambda: 4)
+    read_without_a_database(monkeypatch)
     events = Events()
     app = create_app(events, None, None, operator_keys={"op-key": "dave"}, service_keys={}, sweep_seconds=0)
     with TestClient(app) as client:
