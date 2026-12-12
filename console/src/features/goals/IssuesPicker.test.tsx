@@ -288,6 +288,32 @@ test("a link to an issue the list lacks is read by itself, as the link", async (
   expect(sentToFind(asked)).toEqual([link]);
 });
 
+test("pasted keys show the picker searching until they are picked, and a read that fails says why", async () => {
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((done) => (release = done));
+  let refuse = true;
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.includes("/issues/list")) return respond({ issues: [], age_seconds: 0, error: "" });
+    if (!url.includes("/issues/find")) return respond({ repos: [], labels: [] });
+    if (refuse) return Promise.resolve(new Response(JSON.stringify({ detail: "Jira is not signed in" }), { status: 400, headers: { "Content-Type": "application/json" } }));
+    return held.then(() => respond({ found: [{ key: "VL-1", issue: VL(1, "One"), why: "" }, { key: "VL-2", issue: VL(2, "Two"), why: "" }] }));
+  });
+  const field = open();
+  await waitFor(() => expect(screen.queryByLabelText("Searching")).toBeNull());
+
+  paste(field, "VL-1 VL-2");
+  expect(await screen.findByText("VL-1, VL-2 could not be read: Jira is not signed in. Paste them again.")).toBeTruthy();
+  expect(screen.queryByLabelText("Searching")).toBeNull();
+
+  refuse = false;
+  paste(field, "VL-1 VL-2");
+  expect(screen.getByLabelText("Searching")).toBeTruthy();
+  release();
+  expect(await screen.findByText("2 selected")).toBeTruthy();
+  expect(screen.queryByLabelText("Searching")).toBeNull();
+  expect(screen.queryByText(/could not be read/)).toBeNull();
+});
+
 test("pasted links are each added", async () => {
   const asked = serve({
     list: { issues: [], age_seconds: 0, error: "" },

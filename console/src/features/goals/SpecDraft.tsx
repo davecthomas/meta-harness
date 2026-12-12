@@ -28,8 +28,9 @@ export function useSpecDraft({ spec, repos, tracker, trackerSettings, title, sta
   setTitle: (next: string) => void;
   setStatement: (next: string) => void;
 }) {
-  const [writing, setWriting] = useState(false);
   const drafting = useLatestAction();
+  // Writing from the spec chosen now: a draft for one taken away is dropped when it comes.
+  const writing = !!spec && drafting.busy;
   const [error, setError] = useState<string | null>(null);
   // What the model wrote for the spec now chosen, and which of it is in the form.
   const [made, setMade] = useState<Made | null>(null);
@@ -48,12 +49,8 @@ export function useSpecDraft({ spec, repos, tracker, trackerSettings, title, sta
     filled.current = {};
     setMade(null);
     setError(null);
-    if (!spec) {
-      setWriting(false);
-      return;
-    }
+    if (!spec) return;
     let stale = false;
-    setWriting(true);
     const form = now.current;
     drafting.start((run) => run(api
       .draftFromSpec({
@@ -78,8 +75,7 @@ export function useSpecDraft({ spec, repos, tracker, trackerSettings, title, sta
           setMade({ title: found.title, statement: found.statement });
         },
         (err) => !stale && setError(errorText(err)),
-      )
-      .finally(() => !stale && setWriting(false)));
+      ));
     return () => {
       stale = true;
     };

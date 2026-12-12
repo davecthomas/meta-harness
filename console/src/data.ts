@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useSyncExternalStore } from "react";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ApiError, run, type About, type Change as Told, type Read, type Row, type RowKind, type SendAbout } from "./client";
 import { errorMore, errorText } from "./errorText";
 
@@ -536,6 +536,29 @@ export function useData<T>(described: Read<T> | null): Data<T> {
     };
   }, [found, id, every]);
   return useSyncExternalStore(found ? subscribe(found) : idle, () => (found ? found.shown : NOT_ASKED)) as Data<T>;
+}
+
+// What a read the person asked for holds: a file they picked, or keys they pasted. `asked` names the ask, such as
+// when it was made, and changes with each one: the store reads it then, even when it holds a copy. `data` is the
+// answer of a read made since, and `error` why one made since failed, with `more` for Details as useData gives it:
+// a copy from before, or the failure of an earlier read, is not what was asked for. Until one of them comes, the
+// read is out: the part says so from its own ask, with no flag of its own, until it has put the answer where it goes.
+export function useAsked<T>(described: Read<T> | null, asked: number): { data: T | null; error: string | null; more?: string } {
+  const shown = useData(described);
+  const path = described?.path ?? null;
+  // What the store showed when the ask was first drawn. The read starts after that (below), so what it brings is
+  // always another state: a read that lands or fails puts a new one in its place (`land`, `read`).
+  const [first, setFirst] = useState<{ path: string | null; asked: number; shown: Data<T> } | null>(null);
+  const current = first !== null && first.path === path && first.asked === asked;
+  if (path !== null && !current) setFirst({ path, asked, shown });
+  useEffect(() => {
+    if (described) void readNow(described);
+    // The path and the ask decide: a new description of the same read reads nothing again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [path, asked]);
+  const since = path !== null && current && shown !== first.shown && !shown.loading && !shown.refreshing;
+  if (!since) return { data: null, error: null };
+  return { data: shown.error === null ? shown.data : null, error: shown.error, more: shown.more };
 }
 
 // What each of several described reads holds, in their order: for a part that shows a number of reads it learns

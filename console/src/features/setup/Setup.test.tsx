@@ -206,14 +206,16 @@ function holdSaves(): ((status: number, body: unknown) => void)[] {
   return answers;
 }
 
-test("the repositories are busy from the pick, and a refusal shows under them with the saved ones back", async () => {
+test("the repositories are busy from the pick, show what is saved, and a refusal shows under them", async () => {
   serve({ github: true, keys: ["anthropic", "openai"] });
   const answers = holdSaves();
   open("/setup");
   const web = (await screen.findByRole("checkbox", { name: "o/web" })) as HTMLInputElement;
   fireEvent.click(web);
+  // The field shows the saved repositories, and says the pick is being saved until the answer shows.
   expect(web.disabled).toBe(true);
-  expect(web.checked).toBe(true);
+  expect(web.checked).toBe(false);
+  expect(screen.getByTestId("repos-saving").textContent).toBe("Saving your repositories.");
   await waitFor(() => expect(answers).toHaveLength(1));
   answers[0](400, { detail: "o/web is not a repository you can push to." });
   const failed = await screen.findByTestId("action-failed");
@@ -221,6 +223,14 @@ test("the repositories are busy from the pick, and a refusal shows under them wi
   expect(failed.parentElement?.contains(web)).toBe(true);
   expect(web.disabled).toBe(false);
   expect(web.checked).toBe(false);
+  expect(screen.queryByTestId("repos-saving")).toBeNull();
+
+  // A pick that is saved shows at once from the save's answer.
+  fireEvent.click(web);
+  await waitFor(() => expect(answers).toHaveLength(2));
+  answers[1](200, { planner: { repos: ["o/web"], modality: "fix", max_usd: "25", autonomy: "standard", auto_merge: false, tracker_settings: {} }, overrides: {}, appearance: "dark", notifications: true });
+  await waitFor(() => expect(web.checked).toBe(true));
+  expect(web.disabled).toBe(false);
 });
 
 test("Use this account in setup is busy from the press, and a refusal shows under it", async () => {

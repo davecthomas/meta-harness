@@ -7,6 +7,7 @@ import { theme } from "../../theme";
 import { GoalBoard } from "./GoalBoard";
 import type { ServerNeed } from "../overview/needsYou";
 import { HeldActions, MUXXY_CLAIMING, NOT_SAVED, StrictIssuesEdit, doubtText, gapText, splitDrafts } from "./sizing";
+import { CHECK_FIRST, NOTHING_CHANGED } from "../../action";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -264,7 +265,9 @@ test("an open Split window keeps its edited drafts when a refresh says Muxxy is 
 
   // Muxxy's split went first: Create is refused, says so, and the drafts stay.
   fireEvent.click(within(still).getByRole("button", { name: "Create 1 issue" }));
-  expect(await within(still).findByText(`${LARGE.ref} was split already. ${NOT_SAVED}`)).toBeTruthy();
+  const failed = await within(still).findByTestId("split-failed");
+  expect(failed.textContent).toContain(`${LARGE.ref} was split already ${NOTHING_CHANGED}`);
+  expect(failed.textContent).toContain(NOT_SAVED);
   expect((within(still).getByLabelText("Issue 1") as HTMLInputElement).value).toBe("My own title");
 
   // Muxxy's split lands: the issue is split, and the window still waits for the operator to close it.
@@ -309,6 +312,59 @@ test("on the Board, an open Split window keeps its edited drafts when Muxxy's ne
   // Closing it is the operator's choice.
   fireEvent.click(within(still).getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+// The Split window over drafts the planner wrote, with Create answered as the test says.
+async function createSplit(answer: () => Promise<Response>) {
+  let draft: () => void = () => undefined;
+  const drafted = new Promise<void>((done) => (draft = done));
+  vi.stubGlobal("fetch", (url: string) =>
+    url.endsWith("/split-drafts")
+      ? drafted.then(() => new Response(JSON.stringify({ ref: LARGE.ref, drafts: [PART("Edit titles", "console/src/features/goals")] }), { status: 200, headers: { "Content-Type": "application/json" } }))
+      : answer(),
+  );
+  const changed: number[] = [];
+  renderIn(<HeldActions goalId="g-1" label={LABEL} issue={{ ...LARGE, split: ["Edit titles"] }} onChanged={() => changed.push(1)} />);
+  fireEvent.click(screen.getByRole("button", { name: "Split" }));
+  const dialog = await screen.findByRole("dialog");
+  // Create waits for the planner's drafts: it is never ready before them, though the outline it starts from is.
+  expect(within(dialog).getByText("AI is drafting each part")).toBeTruthy();
+  expect((within(dialog).getByRole("button", { name: "Create 1 issue" }) as HTMLButtonElement).disabled).toBe(true);
+  draft();
+  await waitFor(() => expect(within(dialog).queryByText("AI is drafting each part")).toBeNull());
+  const create = within(dialog).getByRole("button", { name: "Create 1 issue" });
+  await waitFor(() => expect((create as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(create);
+  return { dialog, changed };
+}
+
+test("a refused split says nothing changed and keeps the drafts", async () => {
+  const { dialog, changed } = await createSplit(() =>
+    Promise.resolve(new Response(JSON.stringify({ detail: "the goal is met: reopen it to split its issues" }), { status: 409, headers: { "Content-Type": "application/json" } })),
+  );
+  const failed = await within(dialog).findByTestId("split-failed");
+  expect(failed.textContent).toContain(`the goal is met: reopen it to split its issues ${NOTHING_CHANGED}`);
+  expect(failed.textContent).toContain(NOT_SAVED);
+  expect((within(dialog).getByLabelText("Issue 1") as HTMLInputElement).value).toBe("Edit titles");
+  expect(changed).toEqual([]);
+});
+
+test("a split that gets no answer says Muxxy may have made it, with what went wrong under Details", async () => {
+  const { dialog, changed } = await createSplit(() => Promise.reject(new TypeError("Failed to fetch")));
+  const failed = await within(dialog).findByTestId("split-failed");
+  expect(failed.textContent).toContain(CHECK_FIRST);
+  expect(failed.textContent).not.toContain(NOTHING_CHANGED);
+  expect(within(failed).getByTestId("said-details").textContent).toContain("Failed to fetch");
+  expect(changed).toEqual([]);
+});
+
+test("Run anyway refused says nothing changed beside the button", async () => {
+  vi.stubGlobal("fetch", () =>
+    Promise.resolve(new Response(JSON.stringify({ detail: "the goal is met" }), { status: 409, headers: { "Content-Type": "application/json" } })),
+  );
+  renderIn(<HeldActions goalId="g-1" label={LABEL} issue={LARGE} onChanged={() => {}} />);
+  fireEvent.click(screen.getByRole("button", { name: "Run anyway" }));
+  expect((await screen.findByTestId("action-failed")).textContent).toBe(`the goal is met ${NOTHING_CHANGED}`);
 });
 
 test("an issue with no suggested split starts from one draft of itself", () => {

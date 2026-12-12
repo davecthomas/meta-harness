@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import { Anchor, Checkbox, FileInput, Group, Loader, NativeSelect, Paper, SegmentedControl, Select, Stack, Text, TextInput, Title, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronRight } from "@tabler/icons-react";
 import { api } from "../../api";
-import { errorText } from "../../components/ReadFailed";
 import { ChoiceField } from "../trackers/GoalTrackerFields";
-import { fresh, useData } from "../../data";
+import { ReadFailed } from "../../components/ReadFailed";
+import { useAsked, useData } from "../../data";
 
 // The most a specification holds, as the planner accepts it (planner/specs.py).
 export const SPEC_MAX_CHARS = 200_000;
@@ -32,8 +32,8 @@ type From = "repo" | "issue" | "upload";
 function RepoFile({ repos, onLoaded }: { repos: string[]; onLoaded: (spec: GoalSpec) => void }) {
   const [repo, setRepo] = useState(repos[0] ?? "");
   const [typed, setTyped] = useState("");
-  const [reading, setReading] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // The file picked, and when: it is the specification once a read of it made since then lands.
+  const [picked, setPicked] = useState<{ repo: string; path: string; at: number } | null>(null);
   const names = repos.join(",");
 
   // A repo the goal no longer names is no longer where its specification is picked.
@@ -47,21 +47,22 @@ function RepoFile({ repos, onLoaded }: { repos: string[]; onLoaded: (spec: GoalS
   const complete = listed.data?.complete ?? true;
   const listError = files ? null : listed.error;
 
-  // A file that could not be read is the old repo's.
-  useEffect(() => setError(null), [repo]);
+  // The file picked, read through the store, now and again at each pick. One picked in another repo is that
+  // repo's, and is not read here.
+  const asking = picked && picked.repo === repo ? picked : null;
+  const file = useAsked(asking ? api.specFileText(asking.repo, asking.path) : null, asking?.at ?? 0);
+  // Reading until the file is the specification, which is a render after the answer lands.
+  const reading = asking && !file.error ? asking.path : null;
+  useEffect(() => {
+    if (!file.data) return;
+    setPicked(null);
+    onLoaded({ name: file.data.path, text: file.data.text });
+    // The answer alone decides: the form's own changes load nothing again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [file.data]);
 
-  async function read(path: string) {
-    if (!path.trim()) return;
-    setError(null);
-    setReading(path);
-    try {
-      const found = await fresh(api.specFileText(repo, path.trim()));
-      onLoaded({ name: found.path, text: found.text });
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setReading(null);
-    }
+  function read(path: string) {
+    if (path.trim()) setPicked({ repo, path: path.trim(), at: Date.now() });
   }
 
   if (!repos.length) return <Text size="sm" c="dimmed" data-testid="spec-needs-repo">Choose the goal's repository first.</Text>;
@@ -107,7 +108,7 @@ function RepoFile({ repos, onLoaded }: { repos: string[]; onLoaded: (spec: GoalS
       )}
       {!listError && files !== null && !complete && typedPath}
       {reading && <Group gap="xs"><Loader size="xs" /><Text size="sm" c="dimmed">Reading {reading}.</Text></Group>}
-      {error && <Text size="sm" c="red" role="alert">{error}</Text>}
+      {asking && file.error && <ReadFailed what={asking.path} error={file.error} more={file.more} />}
     </Stack>
   );
 }

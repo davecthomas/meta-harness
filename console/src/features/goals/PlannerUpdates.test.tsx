@@ -5,6 +5,7 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
 import { PlannerUpdates, since } from "./PlannerUpdates";
+import { CHECK_FIRST } from "../../action";
 
 function respond(body: unknown, status = 200) {
   return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
@@ -107,8 +108,30 @@ test("an update that could not be written says why and what to do, and keeps the
   expect(await screen.findByText(/could not write its latest update\. It tries again every minute/)).toBeTruthy();
   expect(screen.getByTestId("planner-headline")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Ask for an update" }));
-  expect((await screen.findByTestId("planner-update-refused", {}, { timeout: 60000 })).textContent).toContain("Ask again in a moment");
+  const refused = await screen.findByTestId("planner-update-refused", {}, { timeout: 60000 });
+  expect(refused.textContent).toContain("Ask again in a moment");
+  // A gateway's 502 may come after the work was done: the next step is to check, not to press again.
+  expect(refused.textContent).toContain(CHECK_FIRST);
 }, 70000);
+
+test("an action taken from the panel says the new update is on its way until the planner has the ask", async () => {
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((done) => (release = done));
+  let sends = 0;
+  show([{ updates: [{ ...LATEST, needs_you: [{ what: "Build the plan.", ref: "", action: "build_plan" }] }], enabled: true, error: null }], true, () =>
+    sends++ === 0 ? respond({}) : held.then(() => respond({ update: LATEST })),
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "Build this plan" }));
+  expect(await screen.findByTestId("planner-acted")).toBeTruthy();
+  // The panel's own button waits, and does not say it is the one asking.
+  const ask = screen.getByRole("button", { name: "Ask for an update" }) as HTMLButtonElement;
+  expect(ask.disabled).toBe(true);
+  expect(ask.hasAttribute("data-loading")).toBe(false);
+  release();
+  await waitFor(() => expect(screen.queryByTestId("planner-acted")).toBeNull());
+  expect(ask.disabled).toBe(false);
+});
 
 test("every need comes with the button that resolves it, from the action it carries", async () => {
   const needs = [

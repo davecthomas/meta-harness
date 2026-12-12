@@ -72,6 +72,30 @@ test("when the repo's files cannot be listed, the reason is said and the path is
   await waitFor(() => expect(seen.spec).toEqual({ name: "docs/a.md", text: "Build it." }));
 });
 
+test("a picked file says it is being read, a file that cannot be read says why, and picking it again reads it again", async () => {
+  let readable = false;
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((done) => (release = done));
+  const { asked, seen } = show({}, (url) => {
+    if (url === "/v1/repos/o/a/spec-files") return respond({ files: [{ path: "docs/a.md" }], complete: true });
+    if (!url.startsWith("/v1/repos/o/a/spec-files/text")) return undefined;
+    return readable ? held.then(() => respond({ path: "docs/a.md", name: "a.md", text: "Build it." })) : respond({ detail: "docs/a.md is not in o/a" }, 404);
+  });
+
+  fireEvent.click(await screen.findByRole("option", { name: "docs/a.md", hidden: true }));
+  expect((await screen.findByRole("alert")).textContent).toContain("Could not read docs/a.md: docs/a.md is not in o/a.");
+  expect(seen.spec).toBeNull();
+
+  readable = true;
+  fireEvent.click(screen.getByRole("option", { name: "docs/a.md", hidden: true }));
+  expect(await screen.findByText("Reading docs/a.md.")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+  release();
+  await waitFor(() => expect(seen.spec).toEqual({ name: "docs/a.md", text: "Build it." }));
+  expect(screen.queryByText("Reading docs/a.md.")).toBeNull();
+  expect(asked.filter((url) => url.includes("/spec-files/text"))).toHaveLength(2);
+});
+
 test("with no repository chosen, the panel says to choose one first", () => {
   show({ repos: [] }, () => undefined);
   expect(screen.getByTestId("spec-needs-repo").textContent).toContain("Choose the goal's repository first");
