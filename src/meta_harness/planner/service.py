@@ -152,6 +152,7 @@ from meta_harness.planner import (
     users,
     splits,
     shipped,
+    filings,
 )
 from meta_harness.planner.watch import WatchIn
 from meta_harness.planner.sweep import (
@@ -1560,7 +1561,7 @@ def create_app(
                     )
         return reasons
 
-    app.include_router(config_api.router(lambda: app.state.pool, operator, events, in_use))
+    app.include_router(config_api.router(lambda: app.state.pool, operator, events, in_use, filings.pickup_saved))
 
     @app.get("/health")
     def health() -> dict[str, str]:
