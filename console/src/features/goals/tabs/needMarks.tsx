@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Badge } from "@mantine/core";
 import { needsOfGoal, useNeedsYou } from "../../overview/needsYou";
-import { NEED_PARAM, OPEN_NEED, type Need } from "../needActions";
+import { NEED_KEY_PARAM, NEED_PARAM, OPEN_NEED, type Need } from "../needActions";
 import { GOAL_TABS } from ".";
 import type { GoalTab } from "./types";
 
@@ -44,46 +44,92 @@ export function NeedMark({ count }: { count: number | undefined }) {
   );
 }
 
-// Scrolls to what the tab holds for a need, once its tab has shown.
-function scrollSoon(tab: GoalTab | undefined): ReturnType<typeof setTimeout> | undefined {
-  if (!tab?.needAt) return undefined;
-  const id = tab.needAt;
-  return setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+// How long a need's card may take to appear after its tab shows and still be scrolled to. The Board draws its cards
+// once the goal's issues are read, which can come after the tab on a link from another page.
+const CARD_WAIT_MS = 3000;
+
+// What the person does to move on: once they scroll or press a key, a late card leaves the page where it is.
+const MOVES = ["wheel", "touchmove", "keydown", "pointerdown"] as const;
+
+// The card or line that shows the need with this key (GoalBoard.tsx marks each with data-need-key). Matched by
+// value, so a key needs no escaping.
+function cardOf(key: string): HTMLElement | undefined {
+  return Array.from(document.querySelectorAll<HTMLElement>("[data-need-key]")).find((el) => el.dataset.needKey === key);
+}
+
+// A card is centered, so the page's fixed header never hides its title. A section starts at the top, as it always did.
+function showCard(card: HTMLElement): void {
+  card.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+// Scrolls to what the tab holds for a need, once its tab has shown: the need's own card when the tab draws one with
+// its key, else the top of the tab's section. A card drawn after a slow read is scrolled to when it appears, within
+// CARD_WAIT_MS, unless the person moved first. Returns what stops it, for a page that goes or a newer scroll.
+function scrollSoon(tab: GoalTab | undefined, key?: string | null): () => void {
+  if (!tab?.needAt) return () => undefined;
+  const section = tab.needAt;
+  let watch: MutationObserver | undefined;
+  let wait: ReturnType<typeof setTimeout> | undefined;
+  const stop = (): void => {
+    clearTimeout(shown);
+    clearTimeout(wait);
+    watch?.disconnect();
+    for (const move of MOVES) window.removeEventListener(move, stop);
+  };
+  const shown = setTimeout(() => {
+    const card = key ? cardOf(key) : undefined;
+    if (card) return showCard(card);
+    document.getElementById(section)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (!key) return;
+    watch = new MutationObserver(() => {
+      const late = cardOf(key);
+      if (!late) return;
+      stop();
+      showCard(late);
+    });
+    // A card is drawn, or is marked once the needs are read: either says it is there.
+    watch.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-need-key"] });
+    wait = setTimeout(stop, CARD_WAIT_MS);
+    for (const move of MOVES) window.addEventListener(move, stop, { passive: true });
+  }, 50);
+  return stop;
 }
 
 // For the goal's page: how many of the goal's needs are in each tab, read again with the page's live updates
 // (a change to the needs reads the list again, data.ts). It also opens a need where it is: a button on the
-// page sends OPEN_NEED, and a link from another page has `?need=<action>`, which is taken off the address once
-// the tab is open, as `?do=` is. goTab: shows a tab. arrived: the goal is shown.
+// page sends OPEN_NEED, and a link from another page has `?need=<action>&key=<key>`, which is taken off the
+// address once the tab is open, as `?do=` is. Either opens at the card of the need with that key, when the tab
+// draws one. goTab: shows a tab. arrived: the goal is shown.
 export function useTabNeeds(goalId: string, goTab: (id: string) => void, arrived: boolean): Record<string, number> {
   const { items } = useNeedsYou();
   const counts = useMemo(() => tabNeedCounts(needsOfGoal(items, goalId)), [items, goalId]);
 
   useEffect(() => {
-    let scrolling: ReturnType<typeof setTimeout> | undefined;
+    let scrolling: (() => void) | undefined;
     const open = (event: Event) => {
-      const detail = (event as CustomEvent<{ goalId?: string; action?: string }>).detail ?? {};
+      const detail = (event as CustomEvent<{ goalId?: string; action?: string; key?: string }>).detail ?? {};
       if (detail.goalId && detail.goalId !== goalId) return;
       const tab = needTab(detail.action);
       if (!tab) return;
       goTab(tab.id);
-      clearTimeout(scrolling);
-      scrolling = scrollSoon(tab);
+      scrolling?.();
+      scrolling = scrollSoon(tab, detail.key);
     };
     window.addEventListener(OPEN_NEED, open);
     return () => {
       window.removeEventListener(OPEN_NEED, open);
-      clearTimeout(scrolling);
+      scrolling?.();
     };
   }, [goalId, goTab]);
 
   const [search, setSearch] = useSearchParams();
   const setSearchRef = useRef(setSearch);
   setSearchRef.current = setSearch;
-  // The scroll outlives the address's change that ends the wait for it, and is cleared only if the page goes.
-  const arriving = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(arriving.current), []);
+  // The scroll outlives the address's change that ends the wait for it, and is stopped only if the page goes.
+  const arriving = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => arriving.current?.(), []);
   const asked = search.get(NEED_PARAM);
+  const askedKey = search.get(NEED_KEY_PARAM);
   useEffect(() => {
     if (!asked || !arrived) return;
     const tab = needTab(asked);
@@ -92,14 +138,15 @@ export function useTabNeeds(goalId: string, goTab: (id: string) => void, arrived
       setSearchRef.current((now) => {
         const next = new URLSearchParams(now);
         next.delete(NEED_PARAM);
+        next.delete(NEED_KEY_PARAM);
         if (tab) next.set("tab", tab.id);
         return next;
       }, { replace: true });
-      clearTimeout(arriving.current);
-      arriving.current = scrollSoon(tab);
+      arriving.current?.();
+      arriving.current = scrollSoon(tab, askedKey);
     }, 300);
     return () => clearTimeout(timer);
-  }, [asked, arrived]);
+  }, [asked, askedKey, arrived]);
 
   return counts;
 }
