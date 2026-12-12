@@ -54,26 +54,25 @@ describe.each(FILES)("$name", ({ text, limit }) => {
 });
 
 // The artwork's own cyan rim is about 10 of its 1193 units: under half a pixel at a header's size and a sixth of
-// one in a tab, so on a dark background a small octopus had no edge. Each small drawing is built for the size it
-// is shown at, with its cyan base outlined in the same cyan so the rim is about 1.75 pixels wide there.
+// one in a tab, so on a dark background a small octopus had no edge. The build outlines the cyan base in the same
+// cyan, RIM pixels past it. The outline's width is in screen pixels, so it stays thin at any size the browser
+// draws the file, and the gaps between the arms stay open on a large one.
+const RIM = 1.5;
 describe.each([
-  { name: "the header's symbol", text: symbol, pixels: LOGO_HEIGHT },
-  { name: "the header's and the footer's lockup", text: lockup, pixels: LOGO_HEIGHT },
-  { name: "the small symbol beside a line of text", text: small, pixels: SMALL_LOGO_HEIGHT },
-  { name: "the tab's icon", text: favicon ?? "", pixels: 16 },
-])("$name", ({ text, pixels }) => {
-  test("has a rounded cyan outline that shows at the size it is drawn", () => {
-    const svg = parse(text);
-    const base = svg.querySelector("#muxxy-symbol-base")!;
+  { name: "the header's symbol", text: symbol },
+  { name: "the header's and the footer's lockup", text: lockup },
+  { name: "the small symbol beside a line of text", text: small },
+  { name: "the tab's icon", text: favicon ?? "" },
+])("$name", ({ text }) => {
+  test("has a rounded cyan outline the same width in pixels at every size", () => {
+    const base = parse(text).querySelector("#muxxy-symbol-base")!;
     expect(base.getAttribute("stroke")).toBe(base.getAttribute("fill"));
     expect(base.getAttribute("stroke")).toBe("#08e7f5");
+    expect(base.getAttribute("vector-effect")).toBe("non-scaling-stroke");
+    // Half the outline lies under the body, so it reaches half its width past the artwork.
+    expect(Number(base.getAttribute("stroke-width"))).toBe(2 * RIM);
     expect(base.getAttribute("stroke-linejoin")).toBe("round");
     expect(base.getAttribute("stroke-linecap")).toBe("round");
-    // How far the outline reaches past the artwork, in pixels: half its width, at the drawing's scale.
-    const [, , , height] = svg.getAttribute("viewBox")!.split(" ").map(Number);
-    const outline = (Number(base.getAttribute("stroke-width")) / 2) * (pixels / height);
-    expect(outline).toBeGreaterThan(1.25);
-    expect(outline).toBeLessThan(2);
   });
 
   test("keeps the body and its detail lines as the artwork draws them", () => {
@@ -82,6 +81,16 @@ describe.each([
     expect(svg.querySelector("#muxxy-symbol-purple")?.getAttribute("fill")).toBe("#670fdc");
     expect(svg.querySelector("#muxxy-symbol-dark [stroke], #muxxy-symbol-purple [stroke]")).toBeNull();
   });
+});
+
+// A canvas must hold the outline at the least height its file is drawn at, or the edge is cut off. Both symbols
+// draw the same octopus, each with room for RIM pixels on each side at its own height (sizes.ts): take that room
+// away and the two are the same height. The lockup is drawn at the header's height, as the symbol is.
+test("each canvas holds the outline at the least height the file is drawn at", () => {
+  const height = (text: string) => Number(parse(text).getAttribute("viewBox")!.split(" ")[3]);
+  const octopus = (text: string, pixels: number) => (height(text) * (pixels - 2 * RIM)) / pixels;
+  expect(Math.abs(octopus(symbol, LOGO_HEIGHT) - octopus(small, SMALL_LOGO_HEIGHT))).toBeLessThan(1);
+  expect(Math.abs(height(lockup) - height(symbol))).toBeLessThan(1);
 });
 
 test("the lockup holds the symbol and the Quiet Tentacle wordmark: the name in the octopus's purple alone", () => {
@@ -114,8 +123,8 @@ test("the splash's name and tagline are built from the same artwork, each on a c
 // the octopus's height. Shipped that way, a header-sized logo was an octopus of 25 pixels beside letters of 7.
 test("the shipped artwork fills its canvas, and the lockup's name is most of the octopus's height", () => {
   const box = (text: string) => parse(text).getAttribute("viewBox")!.split(" ").map(Number);
-  // The cyan outline reaches this far past the artwork, and the canvas holds it.
-  const reach = (text: string) => Number(parse(text).querySelector("#muxxy-symbol-base")!.getAttribute("stroke-width") ?? 0) / 2;
+  // The canvas holds the outline, RIM pixels each side at the header's height: this many units.
+  const reach = (text: string) => (RIM * box(text)[3]) / LOGO_HEIGHT;
   const [x, y, width, height] = box(symbol);
   expect(x + reach(symbol)).toBeGreaterThan(100);
   expect(y + reach(symbol)).toBeGreaterThan(100);

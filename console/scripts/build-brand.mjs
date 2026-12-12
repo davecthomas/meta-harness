@@ -15,9 +15,8 @@
 //
 // Path precision 2 and the size limits come from docs/technical-design.md (Console, Brand). Artwork is
 // never redrawn or recolored: the optimizer only rewrites numbers and merges same-color paths, and the
-// lockup only places and scales the two drawings. The one thing added is the cyan rim: each drawing is
-// built for the size it is shown at, and where the artwork's own rim is under RIM pixels there, its cyan
-// base is outlined in its own cyan until the rim is that wide (`rimmed`).
+// lockup only places and scales the two drawings. The one thing added is a cyan outline around the cyan base,
+// RIM pixels wide at any size it is drawn, so a small octopus has an edge on a dark background (`outlined`).
 // It also writes the splash's own two files: src/brand/wordmark.svg, the name alone, and
 // src/brand/tagline.svg, the divider cut from muxxy-full-lockup.svg with the tagline's words as text under it.
 
@@ -63,10 +62,11 @@ const PAD = 8;
 // The near-black behind the icons that cannot be transparent, and the browser's theme color.
 const BACKDROP = "#0a0a14";
 const THEME = "#670fdc";
-// The least width of the cyan rim around the octopus, in pixels at the size it is drawn. The artwork's own rim
-// is about 10 of its 1193 units: under a pixel at any size below about 120 pixels, so on a dark ground a small
-// octopus was a dark purple shape with no edge.
-const RIM = 1.75;
+// How far the cyan outline reaches past the artwork's cyan base, in pixels at whatever size it is drawn. The
+// artwork's own rim is about 10 of its 1193 units: under a pixel at any size below about 120 pixels, so on a
+// dark ground a small octopus was a dark purple shape with no edge. With the outline the edge is about 1.5
+// pixels at 16 and about 2 from 32 to 64; the gaps between the arms stay open from about 64 pixels up.
+const RIM = 1.5;
 // The symbol's cyan base, under everything else: the part outlined to make the rim wider.
 const BASE = /<path id="muxxy-symbol-base" fill="(#[0-9a-f]{6})"[^>]*\/>/;
 // How wide a browser draws a tab's icon, in pixels: favicon.svg is built for it.
@@ -76,7 +76,7 @@ const TAB = 16;
  * The bitmaps in public/. `margin` is the share of each side left empty around the octopus, and
  * `backdrop` fills the square behind it when the icon cannot be transparent. The maskable icon keeps the
  * octopus inside the middle 80 percent, the part every launcher's mask leaves visible. `shown` is how wide the
- * image is drawn on a page when that is less than its own size, so its rim is built for that width.
+ * image is drawn on a page when that is less than its own size, so its outline is built for that width.
  * logo-44.png is the mark beside the name on the Privacy and Terms pages and in the invite email: drawn 44
  * pixels square, at twice that so it stays sharp on a sharp screen.
  */
@@ -153,76 +153,66 @@ function drawnBox(svg) {
 }
 
 /**
- * The symbol with no empty canvas around the octopus. The source leaves a tenth of the canvas empty on each
- * side, so an image 32 pixels tall drew an octopus of 25.
+ * How far the outline reaches past the artwork, in the symbol's units, when a frame of `extent` units around the
+ * artwork is drawn `pixels` across. The frame grows by the reach on each side, so the reach is solved for the
+ * frame it makes.
  */
-function tightSymbol(symbol) {
-  const box = drawnBox(symbol);
-  const view = `viewBox="${round(box.x - PAD)} ${round(box.y - PAD)} ${round(box.width + 2 * PAD)} ${round(box.height + 2 * PAD)}"`;
-  const framed = symbol.replace(/\bviewBox="[^"]*"/, view);
-  if (framed === symbol) throw new Error("the optimized symbol has no viewBox to reframe");
+const reach = (extent, pixels) => (RIM * extent) / (pixels - 2 * RIM);
+
+/** The box `by` units bigger on each side. */
+const grown = (box, by) => ({
+  x: round(box.x - by),
+  y: round(box.y - by),
+  width: round(box.width + 2 * by),
+  height: round(box.height + 2 * by),
+});
+
+/**
+ * The symbol with its cyan base outlined in the same cyan, reaching RIM pixels past it, so the octopus has an edge
+ * on a dark background. The body and its detail lines are drawn over the base, so they stay as they are. With no
+ * `unitsPerPixel`, the outline's width is in screen pixels (non-scaling-stroke), the same at every size a browser
+ * draws the SVG, so it never grows into a blob. resvg ignores that, so a bitmap passes its own units per pixel and
+ * gets the width for its one size.
+ */
+function outlined(symbol, unitsPerPixel) {
+  const match = BASE.exec(symbol);
+  if (!match) throw new Error('the symbol has no cyan path "muxxy-symbol-base": the artwork\'s layout changed');
+  const [path, color] = match;
+  const width = unitsPerPixel
+    ? `stroke-width="${round(2 * RIM * unitsPerPixel)}"`
+    : `stroke-width="${2 * RIM}" vector-effect="non-scaling-stroke"`;
+  // Round caps as well as round joins: the base path returns to its start without closing, and square ends
+  // there cut a notch into the outline at the top of the head.
+  const drawn = path.replace(
+    `fill="${color}"`,
+    `fill="${color}" stroke="${color}" ${width} stroke-linejoin="round" stroke-linecap="round"`,
+  );
+  return symbol.replace(path, () => drawn);
+}
+
+/**
+ * The outlined symbol with no empty canvas around the octopus, and room for the outline when it is drawn
+ * `pixels` tall or taller. The source leaves a tenth of the canvas empty on each side, so an image 32 pixels tall
+ * drew an octopus of 25.
+ */
+function tightSymbol(symbol, pixels) {
+  const art = drawnBox(symbol);
+  const box = grown(art, PAD + reach(art.height + 2 * PAD, pixels));
+  const shown = outlined(symbol);
+  const framed = shown.replace(/\bviewBox="[^"]*"/, `viewBox="${box.x} ${box.y} ${box.width} ${box.height}"`);
+  if (framed === shown) throw new Error("the optimized symbol has no viewBox to reframe");
   return framed;
 }
 
-/** How tall the tight symbol and the lockup are, in the symbol's units: the octopus and the PAD around it. */
-const tallness = (symbol) => drawnBox(symbol).height + 2 * PAD;
-
-/** How wide the icons' square is, in the symbol's units. */
-const squareSide = (symbol) => octopusSquare(symbol).side;
-
-/** The symbol's cyan base path, and its color. */
-function basePath(symbol) {
-  const match = BASE.exec(symbol);
-  if (!match) throw new Error('the symbol has no cyan path "muxxy-symbol-base": the artwork\'s layout changed');
-  return { path: match[0], color: match[1] };
-}
-
 /**
- * The width of the artwork's own cyan rim, in its units: how far the cyan base reaches past everything drawn
- * over it, on its narrowest side.
- */
-function artworkRim(symbol) {
-  const { path } = basePath(symbol);
-  const root = /^<svg\b[^>]*>/.exec(symbol)[0];
-  const outer = drawnBox(`${root}${path}</svg>`);
-  const inner = drawnBox(symbol.replace(path, ""));
-  return Math.min(
-    inner.x - outer.x,
-    inner.y - outer.y,
-    outer.x + outer.width - (inner.x + inner.width),
-    outer.y + outer.height - (inner.y + inner.height),
-  );
-}
-
-/**
- * The symbol as it must be built to be shown `pixels` across its frame, which is `frame(symbol)` units, so its
- * cyan rim is at least RIM pixels wide there. Where the artwork's own rim is narrower, the cyan base gets a
- * rounded outline in its own cyan: the rim grows outward, and the body and its detail lines stay as they are.
- * Large drawings, whose own rim is wide enough, come back unchanged.
- */
-function rimmed(symbol, pixels, frame) {
-  const { path, color } = basePath(symbol);
-  const own = artworkRim(symbol);
-  // An outline reaching `out` units past the base makes the frame frame + 2 * out units, shown `pixels` across,
-  // and the rim own + out units. Solved for a rim of RIM pixels:
-  const out = ((RIM * frame(symbol)) / pixels - own) / (1 - (2 * RIM) / pixels);
-  if (out <= 0) return symbol;
-  // Round caps as well as round joins: the base path returns to its start without closing, and square ends
-  // there cut a notch into the outline at the top of the head.
-  const outlined = path.replace(
-    `fill="${color}"`,
-    `fill="${color}" stroke="${color}" stroke-width="${round(2 * out)}" stroke-linejoin="round" stroke-linecap="round"`,
-  );
-  return symbol.replace(path, () => outlined);
-}
-
-/**
- * The octopus with the wordmark to its right, on a canvas with no empty space around them. The wordmark is
- * scaled to WORDMARK_SHARE of the octopus's height and centered on it, so the name reads at a header's size.
+ * The outlined octopus with the wordmark to its right, on a canvas with no empty space around them but room for
+ * the outline when it is drawn `pixels` tall or taller. The wordmark is scaled to WORDMARK_SHARE of the octopus's
+ * height and centered on it, so the name reads at a header's size.
  * Its title is a plain `<title>`, with no id, and the root names itself with aria-label.
  */
-function lockup(symbol, wordmark) {
-  const s = drawnBox(symbol);
+function lockup(symbol, wordmark, pixels) {
+  const art = drawnBox(symbol);
+  const s = grown(art, reach(art.height + 2 * PAD, pixels));
   const w = drawnBox(wordmark);
   const scale = round((s.height * WORDMARK_SHARE) / w.height);
   const wordWidth = w.width * scale;
@@ -236,7 +226,7 @@ function lockup(symbol, wordmark) {
     ` shape-rendering="geometricPrecision" viewBox="0 0 ${width} ${height}">` +
     `<title>${TITLE}</title>` +
     `<desc>${DESC}</desc>` +
-    `<g id="muxxy-lockup-symbol" transform="translate(${round(PAD - s.x)} ${round(PAD - s.y)})">${drawing(symbol)}</g>` +
+    `<g id="muxxy-lockup-symbol" transform="translate(${round(PAD - s.x)} ${round(PAD - s.y)})">${drawing(outlined(symbol))}</g>` +
     `<g id="muxxy-lockup-wordmark" transform="translate(${wordX} ${wordY}) scale(${scale})">${drawing(wordmark)}</g>` +
     `</svg>\n`
   );
@@ -419,19 +409,25 @@ function manifest() {
   return `${JSON.stringify(body, null, 2)}\n`;
 }
 
-/** One bitmap icon's PNG bytes: the octopus built for the pixels it fills where it is shown, so its rim shows there. */
+/** The icons' square with room for the outline when the octopus fills `pixels` of it. */
+function outlinedSquare(symbol, pixels) {
+  const square = octopusSquare(symbol);
+  const by = reach(square.side, pixels);
+  return { x: round(square.x - by), y: round(square.y - by), side: round(square.side + 2 * by) };
+}
+
+/** One bitmap icon's PNG bytes, its outline RIM pixels wide at the size it is shown. */
 function iconPng(symbol, bitmap) {
-  const built = rimmed(symbol, (bitmap.shown ?? bitmap.size) * (1 - 2 * bitmap.margin), squareSide);
-  return renderPng(iconSvg(built, octopusSquare(built), bitmap));
+  const pixels = (bitmap.shown ?? bitmap.size) * (1 - 2 * bitmap.margin);
+  const square = outlinedSquare(symbol, pixels);
+  return renderPng(iconSvg(outlined(symbol, square.side / pixels), square, bitmap));
 }
 
 /** Writes the browser icons and the manifest into public/. */
 async function writePublic(symbol) {
-  const tab = rimmed(symbol, TAB, squareSide);
-
   const faviconPath = join(publicDir, "favicon.svg");
   const oldFavicon = await readFile(faviconPath, "utf8").catch(() => null);
-  const favicon = leadingComments(oldFavicon) + reframe(tab, octopusSquare(tab));
+  const favicon = leadingComments(oldFavicon) + reframe(outlined(symbol), outlinedSquare(symbol, TAB));
   const faviconBytes = check("favicon.svg", favicon, SYMBOL_LIMIT);
   const faviconState = await writeIfChanged(faviconPath, favicon, oldFavicon);
   console.log(`${relative(consoleDir, faviconPath)}: ${faviconBytes} bytes, ${faviconState}`);
@@ -461,12 +457,11 @@ async function main() {
   const stacked = await optimizeSource("muxxy-full-lockup.svg");
   const tagline = taglineDrawing(fromGroup(stacked, "tagline-divider"));
   // The header and the footer show the symbol and the lockup LOGO_HEIGHT tall; the small symbol sits beside
-  // a line of text.
-  const logo = rimmed(symbol, LOGO_HEIGHT, tallness);
+  // a line of text, SMALL_LOGO_HEIGHT tall or taller. Each canvas has room for the outline at that height.
   const outputs = [
-    ["muxxy-symbol.svg", tightSymbol(logo), SYMBOL_LIMIT],
-    ["muxxy-symbol-small.svg", tightSymbol(rimmed(symbol, SMALL_LOGO_HEIGHT, tallness)), SYMBOL_LIMIT],
-    ["muxxy-lockup.svg", lockup(logo, wordmark), LOCKUP_LIMIT],
+    ["muxxy-symbol.svg", tightSymbol(symbol, LOGO_HEIGHT), SYMBOL_LIMIT],
+    ["muxxy-symbol-small.svg", tightSymbol(symbol, SMALL_LOGO_HEIGHT), SYMBOL_LIMIT],
+    ["muxxy-lockup.svg", lockup(symbol, wordmark, LOGO_HEIGHT), LOCKUP_LIMIT],
     // The splash's name keeps each letter its own path, so the splash can bring them in one by one.
     ["wordmark.svg", alone(drawing(letters), viewBoxOf(letters), TITLE), SPLASH_LIMIT],
     ["tagline.svg", tagline, SPLASH_LIMIT, TAGLINE, TAGLINE_FILLS],
