@@ -132,7 +132,7 @@ function PageEditor({ page, limit }: { page: PublicPage; limit: number }) {
             )}
           </Group>
           {done && <Text size="sm" data-testid="public-page-saved">{done}</Text>}
-          <Text size="xs" c="dimmed" className="mh-wrap-phone" data-testid="public-page-source">
+          <Text size="xs" c="dimmed" data-testid="public-page-source">
             {page.shipped ? "This is the text Muxxy came with." : `Last saved by ${page.saved_by}${page.saved_at ? ` on ${new Date(page.saved_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}` : ""}.`}
           </Text>
         </Stack>

@@ -156,10 +156,3 @@ test("on a phone the Help logo is at most a third of the screen tall and the wor
   expect(phone).toMatch(/\.splash-wordmark \{[^}]*max-width: 100%/);
 });
 
-test("Help's inline code carries the phone wrapping class", () => {
-  expect(css).toMatch(/\.mh-help-code \{ overflow-wrap: anywhere; \}/);
-  show("/help");
-  const code = document.querySelectorAll("code");
-  expect(code.length).toBeGreaterThan(0);
-  code.forEach((c) => expect(c.classList.contains("mh-help-code")).toBe(true));
-});

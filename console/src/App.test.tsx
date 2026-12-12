@@ -411,9 +411,9 @@ test("an admin page opened by someone who is not an admin says so, and offers a 
   expect(within(viewing).getByRole("button", { name: "Back to sysadmin view" })).toBeTruthy();
 });
 
-test("at 360 px wide every header control is in the header, and the touch ones carry the 44 px class", async () => {
-  const width = window.innerWidth;
-  Object.defineProperty(window, "innerWidth", { configurable: true, value: 360 });
+// jsdom applies no media query and lays nothing out, so this checks class names only. Whether the header and the
+// page fit a 360 px screen is the browser test's to prove (e2e/accessibility.e2e.ts).
+test("class names only: every header control is in the header, Stop everything has the phone class, and the touch ones the 44 px class", async () => {
   vi.stubGlobal("fetch", (url: string) => {
     if (url === "/v1/me") return respond({ identity: "operator@example.com", roles: ["admin"] });
     if (url.startsWith("/v1/kill-switch")) return respond({ engaged: false, draining: false, running: 1 });
@@ -430,7 +430,6 @@ test("at 360 px wide every header control is in the header, and the touch ones c
     const control = within(header).getByRole("button", { name });
     expect(control.className).toContain("header-touch");
   }
-  Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
 });
 
 // An answer the test gives when it chooses, for a send held back.
