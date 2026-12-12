@@ -83,6 +83,8 @@ export const configApi = {
   // A 422 says why they cannot be listed.
   configImagePrograms: (image?: string) =>
     read<{ image: string; programs: string[] }>(`/v1/config/images/programs${query({ image })}`, { on: ["config"] }),
+  // The tools a harness profile may name: the ones a save of the profiles takes. Only a deploy changes them.
+  configTools: () => read<{ tools: string[] }>("/v1/config/tools", { on: [] }),
   configEmbeddingModels: () =>
     read<{ name: string }[]>("/v1/config/embedding-models", { on: ["config"] }, (r: unknown) => listed(r, "models")),
   aiModels: () => read<AiModelsPage>("/v1/config/ai-models", { on: ["config"] }),

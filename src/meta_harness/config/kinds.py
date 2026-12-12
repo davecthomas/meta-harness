@@ -21,6 +21,7 @@ VM holds.
 """
 
 import json
+import math
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any, Callable
@@ -35,6 +36,8 @@ from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import errors
 from meta_harness import environment
 
+# The tools a harness profile may name: exactly the harness server's BUILT_IN_TOOLS and OWNED_TOOLS
+# (images/harness-pi), which tests/config/test_known_tools.py holds it to.
 KNOWN_TOOLS = {
     "read",
     "write",
@@ -49,6 +52,10 @@ KNOWN_TOOLS = {
     # The rest of a planning run's tools. A profile that names create_issue gets them without naming them.
     "plan_issue",
     "plan_summary",
+    # The tools that end a run as blocked, or as needing another change merged first. A profile that names write
+    # gets blocked without naming it, and needs_work too when the run's request reads that outcome.
+    "blocked",
+    "needs_work",
 }
 THINKING_LEVELS = {"off", "minimal", "low", "medium", "high", "max"}
 TRACKERS = {"github"}
@@ -294,6 +301,18 @@ REMEDY_TRIES = {
 }
 
 
+# The days the run folder sweep keeps an ended task's run folder when the task policy names none, by policy key
+# (run_service/run_folders.py).
+DEFAULT_RUN_DAYS = {"closed_run_days": 2, "failed_run_days": 7, "egress_check_run_days": 2}
+
+
+def bad_run_days(value: Any) -> bool:
+    """Whether a task policy's run folder days are unusable: not a number, or not a finite number above 0. The save
+    (check_task_policy) and the run folder sweep (run_folders.days) both ask this, so the sweep never falls back
+    from a value the save took."""
+    return isinstance(value, bool) or not isinstance(value, int | float) or not 0 < value < math.inf
+
+
 # The task slots kept for sysadmin goals' tasks when the task policy names none (docs/technical-design.md).
 DEFAULT_SYSTEM_PARALLEL = 2
 
@@ -469,9 +488,9 @@ def check_task_policy(
         reasons.append(
             "merge_wait_minutes must be a whole number of minutes, 0 or more (0: the default branch is not repaired)"
         )
-    for key in ("closed_run_days", "failed_run_days", "egress_check_run_days"):
+    for key in DEFAULT_RUN_DAYS:
         value = document.get(key)
-        if value is not None and (isinstance(value, bool) or not isinstance(value, int | float) or not value > 0):
+        if value is not None and bad_run_days(value):
             reasons.append(f"{key} must be a number of days above 0: how long an ended run folder is kept")
     reasons += check_size_limits(document.get("max_usd_by_size"), task_ceiling)
     reasons += check_turn_limits(document.get("max_turns_by_size"))
