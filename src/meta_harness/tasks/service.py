@@ -229,11 +229,12 @@ def _goal_of(task: dict) -> dict | None:
         return goal_store.get(conn, task["goal_id"])
 
 
-def retry_coming(task: dict, now: datetime | None = None) -> dict:
-    """Whether the Task Manager is about to retry the failed task (rules.retry_coming), and the line to show.
+def retry_coming(task: dict, standing: dict | None, now: datetime | None = None) -> dict:
+    """Whether the Task Manager is about to retry the failed task (rules.retry_coming), and the line to show. It is
+    read only where the Task Manager's record (`standing`, as stored) may claim a retry (moves.may_claim_retry).
     Nothing is coming when what the rule needs cannot be read: the page then shows Retry."""
     off = {"coming": False, "says": "", "until": None, "reason": ""}
-    if task.get("status") != "failed":
+    if not moves.may_claim_retry(standing, task):
         return off
     return _page_read(
         task,
@@ -512,8 +513,11 @@ def create_app(
                 task["held"] = held.get(task["id"])
                 task["starts"] = _starts(task)
                 _at_level(task, level[task["id"]])
-                task["standing"] = moves.served(standings.get(task["id"]), task, level[task["id"]])
+                # What the Task Manager says it is about to do comes first. Once such a step is 2 minutes late, the
+                # moves read these same answers and give the step back to the person (moves.claim_passed).
                 task["budget_request"] = requested(task)
+                task["retry"] = retry_coming(task, standings.get(task["id"]))
+                task["standing"] = moves.served(standings.get(task["id"]), task, level[task["id"]])
                 # Its run ended at its pull request, so Clear takes it off the lists (the route's own rule).
                 task["clearable"] = task["status"] in CLEARABLE
             # The one status each shows on every page (shown.py), from the fields above and its goal's status.
@@ -579,12 +583,10 @@ def create_app(
 
     @app.get("/v1/tasks/{task_id}")
     def read(task_id: str, who: Caller = Depends(caller)) -> dict:
-        """The task as every list shows it (rows), and beside that what only its own page shows: `retry`, the
-        retry Muxxy will make by itself."""
+        """The task as every list shows it (rows), with `retry`, the retry Muxxy will make by itself."""
         with app.state.pool.connection() as conn:
             found = visible(store.get(conn, task_id), who)
         [task] = rows([found])
-        task["retry"] = retry_coming(task)
         return task
 
     @app.post("/v1/tasks/{task_id}/cancel")

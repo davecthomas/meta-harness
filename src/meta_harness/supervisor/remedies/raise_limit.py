@@ -11,7 +11,7 @@ remedy.
 """
 
 import asyncio
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from meta_harness import budget_request
@@ -19,7 +19,7 @@ from meta_harness.config.kinds import remedy_tries
 from meta_harness.money import usd
 from meta_harness.planner.store import MERGES_ITSELF, autonomy_of
 from meta_harness.run_service import routing
-from meta_harness.supervisor import ledger
+from meta_harness.supervisor import ledger, moves
 from meta_harness.supervisor.remedies import Context, Outcome, Remedy
 from meta_harness.tasks.client import TaskApiError
 
@@ -74,8 +74,9 @@ def raise_to(task: dict, goal: dict | None) -> Decimal | None:
     return max(needs, most)
 
 
-# How long the Task Manager may take to raise a limit before the budget hold's buttons come back.
-RAISES_WITHIN = timedelta(minutes=2)
+# How long the Task Manager may take to raise a limit before the budget hold's buttons come back: the window of
+# every step it says it is taking (moves.CLAIMED_FOR).
+RAISES_WITHIN = moves.CLAIMED_FOR
 RAISING = "The Task Manager is raising this task's limit."
 NOT_RAISED = "The Task Manager did not raise this task's limit within 2 minutes, so it is up to you now."
 
@@ -97,17 +98,18 @@ def will_raise(task: dict, goal: dict | None) -> bool:
 def for_page(task: dict, goal: dict | None, now: datetime | None = None) -> dict | None:
     """What the budget hold shows about the Task Manager's raise, served with the task; None when it will not
     raise this task's limit. While it is about to, `raising` is true and `says` names it and `until` is when the
-    window ends, so the page reads the task again then: the hold shows no buttons that raise or choose. Once the hold is older than RAISES_WITHIN with no raise, `raising` is false
-    and `says` gives the reason the buttons are back."""
+    window ends, so the page reads the task again then: the hold shows no buttons that raise or choose. Once the
+    hold is older than RAISES_WITHIN with no raise (moves.claim_holds), `raising` is false and `says` gives the
+    reason the buttons are back: the task's served moves then offer the hold's answers (moves.claim_passed)."""
     if task.get("waiting_on") != "budget" or not will_raise(task, goal):
         return None
     since = task.get("updated_at")
     started = datetime.fromisoformat(str(since)) if since else None
     if started is not None and started.tzinfo is None:
         started = started.replace(tzinfo=UTC)
-    if started is None or (now or datetime.now(UTC)) - started < RAISES_WITHIN:
-        until = (started + RAISES_WITHIN).isoformat() if started is not None else None
-        return {"raising": True, "says": RAISING, "until": until}
+    if moves.claim_holds(started, now or datetime.now(UTC)):
+        ends = moves.claim_ends(started)
+        return {"raising": True, "says": RAISING, "until": ends.isoformat() if ends is not None else None}
     return {"raising": False, "says": NOT_RAISED}
 
 

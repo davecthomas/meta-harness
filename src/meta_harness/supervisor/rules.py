@@ -370,8 +370,9 @@ RETRY_WAITS = (timedelta(minutes=5), timedelta(minutes=30), timedelta(hours=2))
 # How long after a failure the supervisor still retries it by itself. An older failure is an operator's: the
 # supervisor does not start work again that failed days ago and that no one has asked for since.
 RETRY_WINDOW = timedelta(hours=24)
-# How long a retry the Task Manager says it is taking may go untaken before the Retry button comes back.
-STARTS_WITHIN = timedelta(minutes=2)
+# How long a retry the Task Manager says it is taking may go untaken before the Retry button comes back: the window
+# of every step it says it is taking (moves.CLAIMED_FOR).
+STARTS_WITHIN = moves.CLAIMED_FOR
 RETRYING = "The Task Manager is retrying this task."
 NOT_RETRIED = "The Task Manager did not retry this task within 2 minutes, so it is up to you now."
 
@@ -414,8 +415,9 @@ def retry_coming(
     wait has passed (retry_due) and it failed on the system's side within RETRY_WINDOW. enabled: whether the task
     policy leaves the `Retry` remedy on (Facts.retry_left). failure: failures.kind of its reason. Returns `coming`,
     `says` (the line to show), `until` (when the claim stops: STARTS_WITHIN after the retry came due) and `reason`,
-    the sentence for a retry that did not happen within STARTS_WITHIN. Before the wait has passed, and for any other
-    task, nothing is coming and the page shows its buttons as it did.
+    the sentence for a retry that did not happen within STARTS_WITHIN (moves.claim_holds): the task's served moves
+    then offer Retry (moves.claim_passed). Before the wait has passed, and for any other task, nothing is coming and
+    the page shows its buttons as it did.
     """
     none: dict[str, Any] = {"coming": False, "says": "", "until": None, "reason": ""}
     changed = task.get("status_changed_at")
@@ -442,10 +444,10 @@ def retry_coming(
     decision = decide(facts)
     if decision.action != "retry" or decision.owner != "supervisor" or not changed:
         return none
-    until = datetime.fromisoformat(str(changed)) + wait + STARTS_WITHIN
-    if now >= until:
+    due = datetime.fromisoformat(str(changed)) + wait
+    if not moves.claim_holds(due, now):
         return {**none, "reason": NOT_RETRIED}
-    return {"coming": True, "says": RETRYING, "until": until.isoformat(), "reason": ""}
+    return {"coming": True, "says": RETRYING, "until": (due + STARTS_WITHIN).isoformat(), "reason": ""}
 
 
 @dataclass(frozen=True)

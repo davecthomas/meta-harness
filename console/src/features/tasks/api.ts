@@ -147,9 +147,9 @@ export interface SupervisorState {
 // How often a task is read while an answer to its budget hold waits for its workflow: the scheduler's pass is a
 // few seconds.
 export const BUDGET_ANSWER_MS = 3_000;
-// How often a task is read while the Task Manager is about to raise its limit: the buttons come back this long,
-// at most, after its 2 minutes end with no raise.
-export const MANAGER_RAISING_MS = 10_000;
+// How often a task is read while the Task Manager is about to raise its limit or retry it: the buttons come back
+// this long, at most, after its 2 minutes end with neither done.
+export const MANAGER_CLAIM_MS = 10_000;
 
 // The tasks feature's calls; src/api.ts spreads them into `api`.
 // How often a pull request's checks are read again: while one still runs, and once all have ended.
@@ -206,14 +206,15 @@ export const tasksApi = {
       always: true,
       every: { ms: BUDGET_ANSWER_MS, why: "the workflow takes a budget answer at the scheduler's next pass, and no event says when" },
     }),
-  // The same task while the Task Manager is about to raise its limit (budget_request.manager.raising). Once its 2
-  // minutes end with no raise, the Task API serves the hold's buttons again: it works that out on each read.
-  taskRaising: (id: string) =>
+  // The same task while the Task Manager is about to raise its limit (budget_request.manager.raising) or retry it
+  // (retry.coming). Once its 2 minutes end with neither done, the Task API serves the person's buttons again with
+  // the reason: it works that out on each read (moves.claim_passed).
+  taskClaimed: (id: string) =>
     read<Task>(`/v1/tasks/${id}`, {
       on: ["task"],
       task: id,
       row: "task",
-      every: { ms: MANAGER_RAISING_MS, why: "the Task Manager's 2 minutes to raise the limit end with no event when it does not raise" },
+      every: { ms: MANAGER_CLAIM_MS, why: "the Task Manager's 2 minutes to raise a limit or retry end with no event when it does neither" },
     }),
   // One run's events, oldest first: its turns, for the run's step on the task's path.
   runEvents: (runId: string) =>

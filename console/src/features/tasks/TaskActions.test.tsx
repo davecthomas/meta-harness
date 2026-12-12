@@ -1,9 +1,11 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
-import type { Task } from "../../api";
+import { api, type Task } from "../../api";
+import { useData } from "../../data";
 import { theme } from "../../theme";
 import { fakeTime, pass } from "../../testClock";
+import { MANAGER_CLAIM_MS } from "./api";
 import { describe, TaskActions } from "./TaskActions";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -81,14 +83,40 @@ test("after a retry that never happens, the reason shows", () => {
   expect(screen.queryByText(SAYS)).toBeNull();
 });
 
-test("the claim's line gives way to the reason when it runs out in the browser", async () => {
+// The task's page as far as its retry line goes: it shows the task as the store holds it.
+function Page({ first }: { first: Task }) {
+  const task = useData(api.task(first.id)).data ?? first;
+  return <TaskActions task={task} merged={false} />;
+}
+
+test("while the Task Manager retries, the store reads the task on a pace, and the reason comes once its 2 minutes end", async () => {
   // On a fake clock: a real one made this pass or fail by how busy the machine was (main, 2026-12-02).
-  fakeTime();
-  failed({ coming: true, says: SAYS, until: new Date(Date.now() + 60_000).toISOString(), reason: "" });
+  fakeTime("2026-12-11T10:00:00Z");
+  const until = "2026-12-11T10:01:00Z";
+  const coming = { ...FAILED, retry: { coming: true, says: SAYS, until, reason: "" } } as unknown as Task;
+  // Once the 2 minutes end with no retry, the Task API serves the reason and Retry together (moves.claim_passed).
+  const late = { ...FAILED, standing: { owner: "supervisor", situation: "retry_due", moves: ["retry"], recommended: "retry" }, retry: { coming: false, says: "", until: null, reason: NOT } } as unknown as Task;
+  const urls: string[] = [];
+  vi.stubGlobal("fetch", (url: string) => {
+    urls.push(url);
+    const body = Date.now() < Date.parse(until) ? coming : late;
+    return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
+  });
+  render(
+    <MantineProvider theme={theme}>
+      <Page first={coming} />
+    </MantineProvider>,
+  );
   expect(screen.getByText(SAYS)).toBeTruthy();
-  await pass(61_000);
+  await pass(59_000);
+  expect(screen.getByText(SAYS)).toBeTruthy();
+  await pass(MANAGER_CLAIM_MS);
   expect(screen.queryByText(SAYS)).toBeNull();
   expect(screen.getByText(NOT)).toBeTruthy();
+  // Nothing is coming now, so the pace ends.
+  const read = urls.length;
+  await pass(5 * MANAGER_CLAIM_MS);
+  expect(urls.length).toBe(read);
 });
 
 test("Merge shows only when the server offers it: a task Muxxy merges itself is served no merge", () => {
