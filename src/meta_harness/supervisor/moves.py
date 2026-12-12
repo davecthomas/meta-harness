@@ -121,6 +121,24 @@ def claim_passed(task: dict) -> str | None:
     return "retry" if not retry.get("coming") and retry.get("reason") else None
 
 
+def claim_says(task: dict, passed: str) -> str:
+    """Why a claim that ran out (claim_passed) is a person's now, as the task's page says it: the budget hold's
+    sentence for the raise, the retry's reason for the retry."""
+    if passed == "raise_limit":
+        return str(((task.get("budget_request") or {}).get("manager") or {}).get("says") or "")
+    return str((task.get("retry") or {}).get("reason") or "")
+
+
+def has_it(standing: dict, task: dict) -> str:
+    """Who has the task, as its page says: a person once a step the Task Manager claimed ran out untaken
+    (claim_passed), whoever its record names, since the page says "it is up to you now". An outside system holds its
+    task whatever a claim says. Otherwise the record's owner. The served standing (`_served`) and the Task API's
+    lists by owner read this one rule, so Needs you, the goal's standing and the task's page never disagree about who
+    has a task."""
+    owner = str(standing.get("owner") or "")
+    return "operator" if owner != "outside" and claim_passed(task) else owner
+
+
 def ranked(situation: str, facts: "Facts") -> tuple[str, ...]:
     """The moves for an operator's task in this situation, best first. A budget hold, a review hold, a review a
     person took and a workflow change offer the moves their own panel on the task's page draws (ON_THE_PAGE)."""
@@ -242,7 +260,11 @@ def asks(owner: str, situation: str, standing: dict, task: dict) -> bool:
 
 
 def behind(standing: dict, task: dict) -> bool:
-    """Whether the task's status changed after the Task Manager last looked at it (its standing's checked_at)."""
+    """Whether the task's status changed after the Task Manager last looked at it (its standing's checked_at). A
+    standing served for a claim that ran out (`claim_passed`) is never behind: who has the task was read from the
+    task as it stands, so nothing waits for the Task Manager's next pass, which may never come."""
+    if standing.get("claim_passed"):
+        return False
     changed, checked = str(task.get("status_changed_at") or ""), str(standing.get("checked_at") or "")
     if not changed or not checked:
         return False
@@ -285,10 +307,13 @@ def step_of(owner: str, situation: str) -> dict:
 
 def served(standing: dict | None, task: dict, autonomy: str | None = None) -> dict | None:
     """The task's standing as a page reads it (`_served`), with the Task Manager's panel within its one voice
-    budget (said.panel). A running task's panel says the task's own status sentence, as the page always has."""
+    budget (said.panel). A running task's panel says the task's own status sentence, as the page always has. A
+    claim that ran out says the page's sentence for it, the same words at every level."""
     from meta_harness import said
 
     out = _served(standing, task, autonomy)
+    if out is not None and out.get("claim_passed"):
+        out["said"] = said.fixed(str(out.get("reason") or ""))
     if out is None or "said" not in out:
         return out
     owner = str(out.get("owner") or "")
@@ -313,11 +338,13 @@ def _served(standing: dict | None, task: dict, autonomy: str | None = None) -> d
 
     The supervisor's record is a pass behind the task: a move whose form answers a wait is kept only while the
     task still waits on it. A step the Task Manager said it was taking and did not take within CLAIMED_FOR gives a
-    person its moves (claim_passed), whoever the record says has the task. Work an outside system holds offers
-    nothing. A person may always stop work that has not ended (cancel), give back a review they took over, and run
-    again a canceled task nothing else runs again: none of those is a step Muxxy takes itself, at any autonomy, so
-    each is offered whoever has the task. A person may take over a running review too, except at Assertive and YOLO
-    (autonomy: the goal's), whose owner left the review to the agent: there the moves hold only the person's."""
+    person its moves (claim_passed), whoever the record says has the task, and the task is served as the person's
+    (has_it), with the page's sentence for the claim as its reason and `claim_passed` naming the step. Work an
+    outside system holds offers nothing. A person may always stop work that has not ended (cancel), give back a
+    review they took over, and run again a canceled task nothing else runs again: none of those is a step Muxxy
+    takes itself, at any autonomy, so each is offered whoever has the task. A person may take over a running review
+    too, except at Assertive and YOLO (autonomy: the goal's), whose owner left the review to the agent: there the
+    moves hold only the person's."""
     from meta_harness.supervisor import explain
 
     status = str(task.get("status") or "")
@@ -377,4 +404,11 @@ def _served(standing: dict | None, task: dict, autonomy: str | None = None) -> d
     if autonomy in ASKS_NOBODY:
         offered = [move for move in offered if move not in MUXXYS_AT_ASKS_NOBODY]
     offered = list(dict.fromkeys(offered))
-    return {**standing, "moves": offered, "recommended": recommended, "diagnosis": diagnosis}
+    out = {**standing, "moves": offered, "recommended": recommended, "diagnosis": diagnosis}
+    person = has_it(standing, task)
+    if passed and person != owner:
+        # Its record still names the Task Manager, or is from a pass before the task changed. Every reader of who has
+        # the task reads this owner (Needs you, the goal's standing, the panel, the step), as the page's sentence says.
+        step = step_of(person, situation)
+        out |= {"owner": person, "step": step, "reason": claim_says(task, passed), "ask": None, "claim_passed": passed}
+    return out

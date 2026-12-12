@@ -407,6 +407,7 @@ def list_tasks(
     smoke: bool = False,
     has_it: str | None = None,
     stages: list[str] | None = None,
+    claimed: list[str] | None = None,
 ) -> tuple[list[dict], int]:
     """One page of tasks, highest priority then oldest first, and how many match in all.
 
@@ -417,6 +418,8 @@ def list_tasks(
     has_it: only tasks the supervisor found this owner to have (operator, supervisor, workflow, scheduler or
     planner), longest in their situation first. A closed task is nobody's.
     stages: only tasks in these stages (shown.STAGES), as every page that shows tasks by stage reads them.
+    claimed: the tasks a person has though their record names another owner, since a step the Task Manager claimed
+    ran out untaken (moves.has_it): has_it counts them as the operator's and as no one else's.
     """
     clauses, params = [], []
     if mine := owners.goal_clause():
@@ -447,11 +450,11 @@ def list_tasks(
         # A goal that is paused or planning holds its tasks on purpose: that is the goal's to show, not a
         # list of every one of its tasks. A closed task is nobody's, whatever record the supervisor still holds
         # until its next pass forgets it (moves.served).
-        clauses.append(
-            "status <> 'closed' AND "
-            "id IN (SELECT task_id FROM supervisor.standing WHERE owner = %s AND situation <> 'goal_not_active')"
-        )
-        params.append(has_it)
+        record = "id IN (SELECT task_id FROM supervisor.standing WHERE owner = %s AND situation <> 'goal_not_active')"
+        # A task whose claimed step ran out is the operator's, whatever its record says (moves.has_it).
+        holder = f"({record} OR id = ANY(%s))" if has_it == "operator" else f"{record} AND NOT id = ANY(%s)"
+        clauses.append(f"status <> 'closed' AND {holder}")
+        params += [has_it, claimed or []]
         order = "(SELECT since FROM supervisor.standing WHERE task_id = tasks.task.id), id"
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     with conn.cursor(row_factory=dict_row) as cur:
@@ -462,6 +465,22 @@ def list_tasks(
         rows = [_jsonable(row) for row in cur.fetchall()]
         cur.execute(f"SELECT count(*) AS n FROM tasks.task {where}", params)
         return rows, cur.fetchone()["n"]
+
+
+def claimable(conn: psycopg.Connection) -> list[dict]:
+    """The tasks a step the Task Manager claims may be on, as their page reads it (moves.claim_passed): a running task
+    held for budget, whose limit it may raise, and a failed task whose record may claim its retry (the record names
+    the Task Manager, or is from before the task failed: moves.may_claim_retry). A record that names a person or an
+    outside system leaves its task out: a person has it already, and an outside system holds it whatever a claim
+    says. More than the claims that ran out: whether each did is read from the task."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            f"SELECT {COLUMNS} FROM tasks.task t WHERE EXISTS ("
+            "SELECT 1 FROM supervisor.standing s WHERE s.task_id = t.id AND s.owner NOT IN ('operator', 'outside') "
+            "AND ((t.status = 'running' AND t.waiting_on = 'budget') OR (t.status = 'failed' "
+            "AND (s.owner = 'supervisor' OR s.checked_at < t.status_changed_at))))"
+        )
+        return [_jsonable(row) for row in cur.fetchall()]
 
 
 def seen(conn: psycopg.Connection, task_ids: list[str]) -> set[str]:

@@ -21,7 +21,7 @@ take it (`splittable`).
 
 import asyncio
 import logging
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 
 from meta_harness.config.kinds import remedy_tries
@@ -29,7 +29,7 @@ from meta_harness.planner import splits, store
 from meta_harness.planner.split_issue import SplitRefused, close_replaced, split_issue
 from meta_harness.planner.sweep import goal_tracker, still_as_read
 from meta_harness.run_service import routing
-from meta_harness.supervisor import failures, ledger
+from meta_harness.supervisor import failures, ledger, moves
 from meta_harness.supervisor.too_large import larger_than_a_run, too_large, tries_left
 from meta_harness.tasks.client import TaskApiError
 from meta_harness.trackers.base import TrackerError
@@ -58,8 +58,9 @@ def _held_large(goal_id: str, claimed: bool = False) -> list[dict]:
     ]
 
 
-# How long a split Muxxy says it is making may go unmade before the card's Split and Run anyway come back.
-SPLITS_WITHIN = timedelta(minutes=2)
+# How long a split Muxxy says it is making may go unmade before the card's Split and Run anyway come back: the
+# window of every step Muxxy says it is taking (moves.CLAIMED_FOR).
+SPLITS_WITHIN = moves.CLAIMED_FOR
 # What a held issue's card says in place of its buttons while Muxxy splits it, and with them once it did not.
 SPLITTING = "Muxxy is splitting this issue."
 NOT_SPLIT = "Muxxy did not split this issue within 2 minutes, so it is up to you now."
@@ -94,7 +95,7 @@ def promises(goal: dict) -> dict[str, dict]:
         tried = ledger.tries_for_issue(link["ref"], REMEDY)
         if tried >= most:
             continue
-        late = datetime.now(UTC) - promised_at(link["ref"], tried + 1) >= SPLITS_WITHIN
+        late = not moves.claim_holds(promised_at(link["ref"], tried + 1), datetime.now(UTC))
         found[link["ref"]] = {"splitting": not late, "says": NOT_SPLIT if late else SPLITTING}
     return found
 
