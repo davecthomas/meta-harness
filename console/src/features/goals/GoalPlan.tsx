@@ -20,6 +20,7 @@ import { Said } from "../../components/Said";
 import { ErrorAlert, ScrollFold, SectionTitle, SubTitle, when } from "../../components/ui";
 import { ActionButton } from "../../components/ActionButton";
 import { useAction, type Run } from "../../action";
+import { sayEach } from "./sayEach";
 
 const CHECKS = /^##\s+acceptance checks\s*$/im;
 // While the planner drafts, how often the plan is read again for its draft.
@@ -689,7 +690,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
           <Textarea label="Note for the planner" placeholder="What to do differently" autosize minRows={3} value={note} onChange={(e) => setNote(e.currentTarget.value)} {...speaking(note, setNote)} />
           <Group justify="flex-end">
             <Button variant="default" onClick={() => setAsking(null)}>Cancel</Button>
-            <Button loading={busy} onClick={() => void run((send) => send(api.replan(goal.id, note.trim())))}>Plan again</Button>
+            <Button loading={busy} onClick={() => void run((send) => replanSaying(send, goal.id, note.trim()))}>Plan again</Button>
           </Group>
         </Stack>
       </Modal>
@@ -713,7 +714,7 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
     act(async (send) => {
       setError(null);
       try {
-        await send(api.replan(goal.id, note.trim()));
+        await replanSaying(send, goal.id, note.trim());
         setAsking(false);
         onPlanAgain?.();
       } catch (err) {
@@ -769,4 +770,12 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
       )}
     </Stack>
   );
+}
+
+// Plan again with a note, saying why no planning run started when its start was refused: the note is saved as a
+// change all the same, so the dialog closes.
+export async function replanSaying(send: Run, goalId: string, note: string): Promise<Plan> {
+  const answer = await send(api.replan(goalId, note));
+  sayEach(answer.said);
+  return answer;
 }
