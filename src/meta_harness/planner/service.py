@@ -1128,6 +1128,8 @@ def create_app(
         app.state.pool = db.pool(database_url)
         if config_store.from_database():
             await asyncio.to_thread(add_shipped_configuration, app.state.pool, events)
+        # When this planner started, by the database's clock: an intake opened before then may be stranded.
+        await asyncio.to_thread(intake.begin)
         await asyncio.to_thread(end_orphaned_approvals)
         await resume_approvals()
         # The planner's own passes, off wherever the sweeps are (tests). Each is named, and a turn that fails is

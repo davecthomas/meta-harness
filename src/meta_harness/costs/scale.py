@@ -11,7 +11,8 @@ each day, after any discount Google gave, so the price list prices every size al
 moves nothing.
 
 A size's run slots come from the one rule, capacity.slots, at the memory the kernel gives of the machine's.
-System health keeps the task policy's system_parallel of them, and the rest are for users. The busiest moment of
+System health keeps the slots the scheduler keeps for it (kinds.system_parallel: the task policy's
+system_parallel, or the default when it names none), and the rest are for users. The busiest moment of
 the 7 days, the most user tasks that ran at once, says how many would have waited at each size.
 """
 
@@ -120,11 +121,13 @@ def _profiles() -> dict[str, Any]:
 
 
 def _system_slots() -> int:
-    """The run slots the task policy keeps for System health's goals."""
+    """The run slots the task policy keeps for System health's goals, by the scheduler's own rule
+    (kinds.system_parallel), so a policy that names none keeps the default here as it does there. Not capped at
+    this VM's sandboxes as config_store.system_parallel is: the page prices other machine sizes."""
+    from meta_harness.config import kinds
     from meta_harness.config import store as config
 
-    kept = config.current_document("task_policy").get("system_parallel", 0)
-    return kept if isinstance(kept, int) and not isinstance(kept, bool) and kept >= 0 else 0
+    return kinds.system_parallel(config.current_document("task_policy"))
 
 
 def busiest(conn: psycopg.Connection, first: date, last: date) -> dict[str, Any] | None:

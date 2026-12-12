@@ -19,6 +19,7 @@ as on any other minute. `planner.goal.intake_at` holds when the open intake star
 """
 
 import asyncio
+import logging
 from datetime import UTC, datetime
 from typing import Any
 
@@ -29,6 +30,8 @@ from meta_harness import db, errors
 # planning.py is imported where it is used: the sweep reads HELD and takes_in, and planning.py imports the sweep.
 from meta_harness.planner import person_steps, planning_spend, plans, store
 
+log = logging.getLogger("meta_harness.planner")
+
 # Why an issue waits while its goal's intake plans it, or until the next intake does. Written to the issue's
 # tracker too (tracker_replies.py).
 HELD = "Muxxy is planning it."
@@ -36,8 +39,26 @@ HELD = "Muxxy is planning it."
 # When this planner process started. An intake opens before its planning task is recorded, so one opened before
 # this process with no task and no plan of its own was being started by a planner that stopped. The planner is one
 # process, and its sweep lock keeps two starts of one goal apart (service.sweep_one), so no start of this
-# process is in flight for it.
+# process is in flight for it. intake_at comes from the database's clock (db.now), as an issue's first_seen_at
+# and a plan's created_at do, so `begin` reads this one from it too as the planner starts. The process's own
+# clock stands in until then, and when the database cannot be read.
 SINCE = datetime.now(UTC)
+
+
+def begin() -> None:
+    """Reads SINCE from the database as the planner starts (service.create_app), so `stranded` compares intake_at
+    with a time from the same clock."""
+    global SINCE
+    try:
+        with db.session(autocommit=True) as conn:
+            SINCE = db.now(conn)
+    except Exception as err:  # noqa: BLE001 - the process's own start time still finds a stranded intake
+        log.error(
+            "could not read the database's time as the planner started: %s. The planner uses its own clock for "
+            "its start time until it restarts",
+            err,
+            extra={"problem": "outside"},
+        )
 
 
 def takes_in(goal: dict[str, Any]) -> bool:
@@ -120,14 +141,18 @@ def most() -> int:
     return int(planning.settings().get("max_issues", planning.MAX_ISSUES))
 
 
-def _open(goal_id: str, at: datetime | None) -> None:
-    with db.session(autocommit=True) as conn:
+def _open(goal_id: str) -> datetime:
+    """Opens an intake for the goal now, by the database's time, and returns that time."""
+    with db.session(autocommit=True) as conn, conn.transaction():
+        at = db.now(conn)
         store.set_intake(conn, goal_id, at)
+    return at
 
 
 def close(goal_id: str) -> None:
     """Ends the goal's open intake, once its plan is approved or its run did not start."""
-    _open(goal_id, None)
+    with db.session(autocommit=True) as conn:
+        store.set_intake(conn, goal_id, None)
 
 
 def _close_unless_recorded(goal_id: str) -> None:
@@ -155,10 +180,7 @@ async def start(goal: dict[str, Any], tasks: Any, events: Any, issues_of: Any) -
     """
     from meta_harness.planner import plan_review, planning
 
-    at = opened_at(goal)
-    if at is None:
-        at = datetime.now(UTC)
-        _open(goal["id"], at)
+    at = opened_at(goal) or _open(goal["id"])
     opened = {**goal, "intake_at": at.isoformat()}
     try:
         issues = await issues_of(opened)
@@ -186,7 +208,7 @@ def again(goal_id: str) -> dict:
     """
     with db.session(autocommit=True) as conn:
         goal = store.get(conn, goal_id)
-        opened = goal if opened_at(goal) else {**goal, "intake_at": datetime.now(UTC).isoformat()}
+        opened = goal if opened_at(goal) else {**goal, "intake_at": db.now(conn).isoformat()}
         if not refs(conn, opened, most()):
             raise errors.NotNow("No new issue waits for a plan, so there is nothing to plan again.")
         if opened is not goal:
