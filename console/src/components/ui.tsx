@@ -126,12 +126,13 @@ export function StatusBadge({ status }: { status: string }) {
 // A lost session is known only by an ApiError with status 401, never by an error's words: a setting error can say
 // "not signed in" too. It offers Sign in again alone, since neither the page's next step nor Reload can work until
 // then.
-export function ErrorAlert({ error: given, next, retry = true }: { error: string | Error | null; next?: ReactNode; retry?: boolean }) {
+// more: what the error of a failed read said of itself (the read's `more`), under Details as ReadFailed shows it.
+export function ErrorAlert({ error: given, more, next, retry = true }: { error: string | Error | null; more?: string; next?: ReactNode; retry?: boolean }) {
   const admin = useAdmin();
   if (!given) return null;
   // An error object is said by errorText; another type than ApiError keeps its message under Details.
   const error = typeof given === "string" ? given : errorText(given);
-  const message = typeof given !== "string" && !(given instanceof ApiError) ? given.message : "";
+  const message = more || (typeof given !== "string" && !(given instanceof ApiError) ? given.message : "");
   const signedOut = sessionEnded(given);
   return (
     <Alert color="red" mb="md" title={signedOut ? "Your session ended" : "Something failed"} data-testid="error-alert">

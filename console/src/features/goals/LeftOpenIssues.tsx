@@ -18,7 +18,7 @@ export function LeftOpenIssues({ goalId, tracker, onClosed }: { goalId: string; 
   const failed = read.error;
   const [kept, setKept] = useState<string[]>([]);
 
-  if (failed) return <ReadFailed what="the issues this goal left open" error={failed} />;
+  if (failed) return <ReadFailed what="the issues this goal left open" error={failed} more={read.more} />;
   if (!issues?.length) return null;
   const count = issues.length;
   const many = count !== 1;

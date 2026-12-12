@@ -133,8 +133,9 @@ export function forgetNeeds(): void {
 
 // The list as it is now: the one shared copy. The store reads it again when a change to the needs or to the
 // configuration is told, in view or not, since a new item notifies the person. A read that fails keeps the
-// list it had and says why. reload reads it again now, for a Try again button.
-export function useNeedsYou(): { items: NeedsYouItem[] | null; waiting: NeedsYouItem[]; informs: InformItem[]; error: string | null; reload: () => void } {
+// list it had and says why, with what the error said of itself as `more`, for Details. reload reads it again now,
+// for a Try again button.
+export function useNeedsYou(): { items: NeedsYouItem[] | null; waiting: NeedsYouItem[]; informs: InformItem[]; error: string | null; more?: string; reload: () => void } {
   const now = useData(api.needs());
   const tasks = useData(needTasks());
   const goals = useData(needGoals());
@@ -145,7 +146,7 @@ export function useNeedsYou(): { items: NeedsYouItem[] | null; waiting: NeedsYou
     const of = (needs: ServerNeed[]) => needsYouItems(needs, tasks.data?.items ?? [], goals.data?.items ?? []);
     return { items: of(now.data.needs), waiting: of(now.data.waiting ?? []), informs: now.data.informs ?? [] };
   }, [now.data, ready, tasks.data, goals.data]);
-  return { items: held?.items ?? null, waiting: held?.waiting ?? [], informs: held?.informs ?? [], error: now.error, reload: () => void readNow(api.needs()) };
+  return { items: held?.items ?? null, waiting: held?.waiting ?? [], informs: held?.informs ?? [], error: now.error, more: now.more, reload: () => void readNow(api.needs()) };
 }
 
 // The outside system that holds what a need is about, for a page that got the need another way (a goal's own

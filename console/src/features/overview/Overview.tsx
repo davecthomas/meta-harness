@@ -16,17 +16,17 @@ import { needsYouNote, useNeedsYou, type NeedsYouItem } from "./needsYou";
 import { WorkReport } from "./WorkReport";
 import { GettingStarted } from "./GettingStarted";
 import { SupervisorHealth } from "./SupervisorHealth";
-import { ReadFailed } from "../../components/ReadFailed";
+import { openText, ReadFailed } from "../../components/ReadFailed";
 import { Said } from "../../components/Said";
 import { StatGrid, StatTile } from "../../components/StatTile";
 import { Refreshing } from "../../components/Refreshing";
-import { useData } from "../../data";
+import { READS_AGAIN, useData } from "../../data";
 
 export function Overview() {
   usePageTitle("Overview");
   // What needs the operator: the one list, which the header's inbox counts too (needsYou.ts). Each button that
   // acts on a need says what its send changes, so the list reads again by itself.
-  const { items, waiting, error } = useNeedsYou();
+  const { items, waiting, error, more } = useNeedsYou();
   // The counts: the open goals are the one read every part that shows them shares, and each count of tasks is read
   // as one row and the total. The store reads them again when the work changes.
   const goals = useData(api.openGoals());
@@ -71,8 +71,9 @@ export function Overview() {
       <SupervisorHealth />
       {error && (
         <ErrorAlert
-          error={`Could not read what needs you: ${error}`}
-          next="It tries again in 30 seconds. Until then, what shows below may be out of date."
+          error={`Could not read what needs you: ${openText(error)}.`}
+          more={more}
+          next={`${READS_AGAIN} Until then, what shows below may be out of date.`}
         />
       )}
       {failed.length > 0 && (
@@ -148,8 +149,8 @@ function NeedsYouRow({ item }: { item: NeedsYouItem }) {
 // Today's spend across every task, and the five tasks that cost the most today: the planner's one figure, which its
 // report's facts carry too (overview.py `tasks_spent_today`).
 export function TodaySpend() {
-  const { data: today, error: failed } = useData(api.spendToday());
-  if (failed && !today) return <ReadFailed what="today's spend" error={failed} />;
+  const { data: today, error: failed, more } = useData(api.spendToday());
+  if (failed && !today) return <ReadFailed what="today's spend" error={failed} more={more} />;
   if (!today) return null;
   const top = today.top;
   return (

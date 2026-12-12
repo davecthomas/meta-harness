@@ -53,7 +53,7 @@ export function SetAsideIssues({ goalId, issues, onChanged }: { goalId: string; 
   const plan = left?.plan ?? [];
   const bases = left?.bases ?? [];
   const count = aside.length + plan.length + bases.length;
-  if (!count) return failed ? <ReadFailed what="what this goal set aside" error={failed} /> : null;
+  if (!count) return failed ? <ReadFailed what="what this goal set aside" error={failed} more={read.more} /> : null;
   return (
     <Paper withBorder p="md" radius="md" mt="md" data-testid="set-aside">
       <UnstyledButton onClick={() => setOpen((now) => !now)} aria-expanded={open}>
@@ -64,7 +64,7 @@ export function SetAsideIssues({ goalId, issues, onChanged }: { goalId: string; 
       </UnstyledButton>
       {open && (
         <Stack gap="sm" mt="xs">
-          {failed && <ReadFailed what="the rest of what this goal set aside" error={failed} />}
+          {failed && <ReadFailed what="the rest of what this goal set aside" error={failed} more={read.more} />}
           {bases.map((base) => (
             <Group key={base.what} justify="space-between" wrap="nowrap" align="flex-start">
               <Text size="sm">{base.what}</Text>

@@ -22,9 +22,9 @@ const ANSWERS: Record<string, { label: string; color: string }> = {
 export const ROWS_SHOWN = 25;
 
 export function SimilarShown() {
-  const { data: found, error } = useData(api.similarShown());
+  const { data: found, error, more } = useData(api.similarShown());
   // A failed read says so, and never passes for a table with nothing in it.
-  if (!found && error) return <ReadFailed what="the similar goals shown" error={error} />;
+  if (!found && error) return <ReadFailed what="the similar goals shown" error={error} more={more} />;
   // A page with nothing recorded yet says nothing: the table is for tuning, once there is something to tune by.
   if (!found || !Array.isArray(found.shown) || found.shown.length === 0) return null;
   const rows = found.shown.slice(0, ROWS_SHOWN);

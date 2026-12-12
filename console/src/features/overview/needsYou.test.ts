@@ -94,6 +94,24 @@ test("every page shares one read of the list, and a read that fails keeps the li
   expect([last("a")?.items, last("b")?.items, last("b")?.error]).toEqual([["Add exports"], ["Add exports"], "the planner is restarting"]);
 });
 
+test("a read of the list that got no answer hands on what its error said, for Details", async () => {
+  vi.stubGlobal("fetch", (url: string) =>
+    url.startsWith("/v1/needs")
+      ? Promise.reject(new TypeError("socket hang up"))
+      : Promise.resolve(new Response(JSON.stringify({ tasks: [], goals: [], total: 0 }), { status: 200, headers: { "Content-Type": "application/json" } })),
+  );
+  let seen: { error: string | null; more?: string } | null = null;
+  const Probe = () => {
+    const { error, more } = useNeedsYou();
+    seen = { error, more };
+    return null;
+  };
+  const { render, waitFor } = await import("@testing-library/react");
+  const { createElement } = await import("react");
+  render(createElement(Probe));
+  await waitFor(() => expect(seen).toEqual({ error: "Muxxy could not be reached. Try again.", more: "socket hang up" }));
+});
+
 test("with the stream up and nothing changing, the list is read once in an hour", async () => {
   // Every change to the list is an event that names the needs or the configuration, so it has no pace.
   vi.useFakeTimers();
