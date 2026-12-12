@@ -240,6 +240,34 @@ def test_a_plans_tasks_are_sized_a_few_at_once_and_kept_in_the_drafts_order():
     assert sized == [f"draft:g-at-once:t{n}" for n in range(15)]
 
 
+def test_a_plans_task_sized_again_after_a_restart_records_each_sizing_and_its_cost():
+    """The sizes a plan's tasks were given are kept in the planner's memory. A restart before the plan was saved
+    sized them again, and paid again, but the second sizing's event had the first one's id: the event service
+    dropped it, and the Costs page never counted that spend."""
+    goal = {"id": "g-restart", "repos": ["o/web"]}
+    drafts = [{"draft_id": "store", "title": "Build store", "body": "Build it."}]
+    asked: list[str] = []
+
+    async def sizer(issue):
+        asked.append(issue.title)
+        return Sized("small", model="m", usd_cost="0.003")
+
+    events = Events()
+    asyncio.run(draft_sizes.findings(goal, drafts, sizer, events, task_id="t-plan"))
+    asyncio.run(draft_sizes.findings(goal, drafts, sizer, events, task_id="t-plan"))
+    assert asked == ["Build store"], "a task kept as it was is not sized again while the planner runs"
+    # What a restart forgets.
+    draft_sizes._sized.pop(goal["id"])
+    asyncio.run(draft_sizes.findings(goal, drafts, sizer, events, task_id="t-plan"))
+
+    assert asked == ["Build store", "Build store"]
+    stored = [e for e in events.stored.values() if e["event_type"] == "issue_sized"]
+    assert [(e["payload"]["ref"], e["payload"]["usd_cost"]) for e in stored] == [
+        ("draft:g-restart:store", "0.003"),
+        ("draft:g-restart:store", "0.003"),
+    ], "each paid sizing is its own event"
+
+
 def test_while_muxxy_sizes_an_ended_runs_tasks_the_plan_says_how_many_it_has_sized(world, monkeypatch):
     """The Plan tab said the planner task was writing the plan for ten minutes after its run had ended."""
     client, events, tasks, sizer = world
