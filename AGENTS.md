@@ -224,7 +224,9 @@ from colliding:
   names the kinds of change that make its answer out of date, the goal or task it is about, and whether it is a
   task's or a goal's row or a list of them. A pace (`every`) is only for what no event says, with why. A page
   shows it with `useData(api.member())` (`console/src/data.ts`): every part showing a path shares one copy and
-  one read, and a failed read keeps what was shown and gives the reason. The console's one stream of changes
+  one read, and a failed read keeps what was shown and gives the reason. A part whose range or filter is in the
+  path asks for `useData(read, { keep: true })`: the store shows its last answer until the new one lands, and no
+  page keeps a copy of an answer to do that itself. The console's one stream of changes
   (`console/src/changes.ts`) tells the store what each event changes, and the store reads again only what that
   touches. A row that arrives shows in every list that holds it. A line that counts time uses `useNow`
   (`console/src/clock.ts`). No page calls `setInterval`, runs a described read outside the store, reads again when the

@@ -8,10 +8,12 @@ import { errorMore, errorText } from "./errorText";
 // every part showing the same path shares one copy and one read. The description says what makes the answer out
 // of date, and `changed` reads again exactly the reads a change touches, for every part at once. A task or a
 // goal is one row: when one arrives, every list holding it shows it. A read that fails keeps what was shown and
-// gives the reason. No page writes its own effect, timer or loading flag for this.
+// gives the reason. A part whose range or filter is in the path keeps what it showed while the new read is out
+// (`keep`). No page writes its own effect, timer, loading flag or copy of an answer for this.
 
 export interface Data<T> {
-  // What was last read, or null before the first read ends.
+  // What was last read, or null before the first read ends. A part that keeps (useData's `keep`) shows the read
+  // before's answer until this read's first answer lands.
   data: T | null;
   // Why the last read failed, or null. The data it had stays.
   error: string | null;
@@ -25,7 +27,7 @@ export interface Data<T> {
   loading: boolean;
   // When the data shown was read, so a reading that could not be refreshed can say how old it is.
   readAt: number | null;
-  // Whether what is shown is being read again.
+  // Whether what is shown is being read again, or, when a part keeps, a new read that will replace it is out.
   refreshing: boolean;
 }
 
@@ -518,11 +520,20 @@ function retime(found: Kept): void {
 const NOT_ASKED: Data<unknown> = { data: null, error: null, loading: false, readAt: null, refreshing: false };
 const idle = (): (() => void) => () => undefined;
 
+// How a part shows a read (useData).
+export interface Showing {
+  // While this read has no answer of its own, the part shows the answer it showed last, from the read before. It is
+  // for a part whose range or filter is in the read's path, so a new pick does not swap the page for a loader.
+  // `refreshing` is true while the new read is out. If it fails, the last answer stays and `error` says why, as for
+  // any read that fails. The store holds that answer: the part keeps no copy.
+  keep?: boolean;
+}
+
 // What a described read holds: read when the first part shows it, once for all parts, and again when a change
 // touches it. A read whose description gives a pace is also read on that pace while a part shows it; parts
 // asking for one path at different paces get the fastest. Null reads nothing: for data a part shows only some
 // of the time.
-export function useData<T>(described: Read<T> | null): Data<T> {
+export function useData<T>(described: Read<T> | null, { keep = false }: Showing = {}): Data<T> {
   const id = useId();
   const found = described === null ? null : entry(described);
   const every = described?.about.every?.ms ?? 0;
@@ -535,7 +546,17 @@ export function useData<T>(described: Read<T> | null): Data<T> {
       retime(found);
     };
   }, [found, id, every]);
-  return useSyncExternalStore(found ? subscribe(found) : idle, () => (found ? found.shown : NOT_ASKED)) as Data<T>;
+  const now = useSyncExternalStore(found ? subscribe(found) : idle, () => (found ? found.shown : NOT_ASKED)) as Data<T>;
+  // keep: the read this part shows, and the one whose answer it showed last. A new read takes over when its path
+  // does; the one before stays in `before` only when it had an answer.
+  const [shows, setShows] = useState<{ now: Kept | null; before: Kept | null }>({ now: found, before: null });
+  const before = shows.now === found ? shows.before : shows.now?.shown.data != null ? shows.now : shows.before;
+  if (keep && shows.now !== found) setShows({ now: found, before });
+  const last = keep && now.data === null ? (before?.shown as Data<T> | undefined) : undefined;
+  return useMemo(
+    () => (last && last.data !== null ? { ...last, error: now.error, more: now.more, status: now.status, loading: false, refreshing: now.loading } : now),
+    [last, now],
+  );
 }
 
 // What a read the person asked for holds: a file they picked, or keys they pasted. `asked` names the ask, such as

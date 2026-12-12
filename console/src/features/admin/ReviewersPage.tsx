@@ -31,7 +31,7 @@ function fixedShare(row: ReviewerRow): string {
 export function ReviewersPage() {
   usePageTitle("Reviewer findings");
   const [days, setDays] = useState("30");
-  const { data: found, error, refreshing } = useData(api.reviewers(Number(days)));
+  const { data: found, error, refreshing } = useData(api.reviewers(Number(days)), { keep: true });
   const rows = found?.reviewers ?? null;
   return (
     <>
