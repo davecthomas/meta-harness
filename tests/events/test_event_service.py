@@ -2,12 +2,14 @@ import socket
 import threading
 import time
 import uuid
+from collections.abc import Callable, Iterator
+from typing import Any
 
 import pytest
 import uvicorn
 from fastapi.testclient import TestClient
 
-from meta_harness import db, migrations, remote
+from meta_harness import cli, db, migrations, remote
 from meta_harness.events import store
 from meta_harness.events.client import EventClient, new_event
 from meta_harness.events.service import create_app
@@ -114,97 +116,162 @@ def test_the_outbox_drops_only_the_rejected_event(run_id):
 def test_a_late_commit_reaches_the_tail(run_id):
     """A row that commits after a higher position is re-read from the window, not lost."""
     with _Server() as server:
-        received: list[int] = []
-        _tail_into(received, server.url, run_id)
+        reader = server.tail(run_id)
         with db.connect() as early, db.connect() as late:
             early_tx = early.transaction()
             early_tx.__enter__()
             store.append(early, [store.NewEvent(**_parsed(_ping(run_id, 1)))])
             store.append(late, [store.NewEvent(**_parsed(_ping(run_id, 2)))])
             late.commit()
-            _wait_for(lambda: received == [2])
+            _wait_for(lambda: reader.received == [2])
             early_tx.__exit__(None, None, None)
             early.commit()
-        _wait_for(lambda: sorted(received) == [1, 2])
+        _wait_for(lambda: sorted(reader.received) == [1, 2])
 
 
 def test_tail_keeps_going_across_an_event_service_restart(run_id):
     port = _free_port()
-    received: list[int] = []
     with _Server(port) as server:
-        _tail_into(received, server.url, run_id)
+        # Not this server's reader: it outlives this server, and the next one stops it.
+        reader = _Tail(server.url, run_id)
         producer = EventClient(server.url, source="test")
         for n in range(1, 4):
             producer.emit("debug_ping", {"n": n}, run_id=run_id)
         assert producer.flush(10)
-        _wait_for(lambda: received == [1, 2, 3])
-    # The event service is down; the outbox holds these until it is back.
+        _wait_for(lambda: reader.received == [1, 2, 3])
+    # The event service has stopped and ended the reader's stream. The outbox holds these until it is back.
     for n in range(4, 7):
         producer.emit("debug_ping", {"n": n}, run_id=run_id)
     time.sleep(1)
-    with _Server(port):
+    with _Server(port) as again:
+        again.readers.append(reader)
         assert producer.flush(30)
-        _wait_for(lambda: received == [1, 2, 3, 4, 5, 6], timeout=30)
-    producer.close()
+        _wait_for(lambda: reader.received == [1, 2, 3, 4, 5, 6], timeout=30)
+        producer.close()
+    assert reader.streams == 2, "4 to 6 came on a second stream, so the reader reconnected"
 
 
 def test_a_stream_asked_for_what_changed_sends_only_that_and_one_not_asked_is_as_before(run_id):
     """`shown=true` on the tail: the events that change something a page shows, each with its kinds."""
     with _Server() as server:
-        told: list[dict] = []
-        every: list[str] = []
-
-        def follow(into: list, pick, **asked: str) -> None:
-            for event in EventClient(server.url).tail(run_id=run_id, **asked):
-                into.append(pick(event))
-
-        threading.Thread(target=follow, args=(told, lambda e: e), kwargs={"shown": "true"}, daemon=True).start()
-        threading.Thread(target=follow, args=(every, lambda e: e["event_type"]), daemon=True).start()
-        time.sleep(0.5)
+        told = server.tail(run_id, pick=lambda e: e, shown="true")
+        every = server.tail(run_id, pick=lambda e: e["event_type"])
         producer = EventClient(server.url, source="test")
         producer.emit("debug_ping", {"n": 1}, run_id=run_id)
         producer.emit("kill_switch_changed", {"engaged": True, "reason": "a test"}, run_id=run_id)
         producer.emit("tool_call", {}, run_id=run_id)
         assert producer.flush(10)
-        _wait_for(lambda: len(every) == 3 and len(told) == 1)
+        _wait_for(lambda: len(every.received) == 3 and len(told.received) == 1)
         producer.close()
-    assert every == ["debug_ping", "kill_switch_changed", "tool_call"]
-    assert told[0]["event_type"] == "kill_switch_changed" and told[0]["changes"] == ["config"]
-    assert "payload" not in told[0] and "payload" in store.COLUMNS
+    assert every.received == ["debug_ping", "kill_switch_changed", "tool_call"]
+    [changed] = told.received
+    assert changed["event_type"] == "kill_switch_changed" and changed["changes"] == ["config"]
+    assert "payload" not in changed and "payload" in store.COLUMNS
 
 
 # Helpers
 
 
 class _Server:
-    """The event service on a real port, in a thread, so a test can stop and restart it."""
+    """The event service on a real port, in a thread, so a test can stop and restart it. It is served as production
+    serves it (cli.SERVE). It stops at once: it stops its readers, ends every open stream as a restart does, and
+    waits for its thread to end."""
 
     def __init__(self, port: int | None = None) -> None:
         self.port = port or _free_port()
         self.url = f"http://127.0.0.1:{self.port}"
         self.server = uvicorn.Server(
-            uvicorn.Config(create_app(service_keys=KEYS), host="127.0.0.1", port=self.port, log_level="warning")
+            uvicorn.Config(
+                create_app(service_keys=KEYS), host="127.0.0.1", port=self.port, log_level="warning", **cli.SERVE
+            )
         )
         self.thread = threading.Thread(target=self.server.run, daemon=True)
+        # The readers this server stops when it stops.
+        self.readers: list[_Tail] = []
 
-    def __enter__(self):
+    def __enter__(self) -> "_Server":
         self.thread.start()
         _wait_for(lambda: self.server.started, timeout=10)
         return self
 
-    def __exit__(self, *exc):
+    def tail(self, run_id: str, pick: Callable[[dict[str, Any]], Any] | None = None, **asked: str) -> "_Tail":
+        """A reader of this server's tail, which the server stops when it stops."""
+        reader = _Tail(self.url, run_id, pick, **asked)
+        self.readers.append(reader)
+        return reader
+
+    def __exit__(self, *exc: object) -> None:
+        for reader in self.readers:
+            reader.stop()
+        self._end_streams()
         self.server.should_exit = True
-        self.server.force_exit = True
         self.thread.join(10)
+        ended = [reader.join() for reader in self.readers]
+        if exc[0] is None:
+            assert not self.thread.is_alive(), "the event service did not stop"
+            assert all(ended), "a tail reader did not stop"
+
+    def _end_streams(self) -> None:
+        """Closes every open connection now, as a restart or a lost network ends a stream. Without this the
+        server waits for each stream to end, for as long as cli.SERVE lets it."""
+        ended = threading.Event()
+
+        def end() -> None:
+            for connection in list(self.server.server_state.connections):
+                connection.transport.close()
+            ended.set()
+
+        # On the server's own loop: its connections are not safe to touch from this thread.
+        self.server.servers[0].get_loop().call_soon_threadsafe(end)
+        assert ended.wait(5), "the event service did not end its streams"
 
 
-def _tail_into(received: list[int], url: str, run_id: str) -> None:
-    def follow():
-        for event in EventClient(url).tail(run_id=run_id):
-            received.append(event["payload"]["n"])
+class _Stopped(Exception):
+    """The reader was stopped, so it opens no stream again."""
 
-    threading.Thread(target=follow, daemon=True).start()
-    time.sleep(0.5)
+
+class _Tail:
+    """A reader of the event service's tail in a thread, as a page or a service keeps one open. Each event it reads
+    goes into `received` through pick (the payload's n by default). `streams` counts the streams it opened."""
+
+    def __init__(
+        self, url: str, run_id: str, pick: Callable[[dict[str, Any]], Any] | None = None, **asked: str
+    ) -> None:
+        self.client = EventClient(url)
+        self.received: list[Any] = []
+        self.streams = 0
+        self.stopped = threading.Event()
+        self.pick = pick or (lambda event: event["payload"]["n"])
+        opened = self.client.http.lines
+
+        def lines(path: str, **kwargs: Any) -> Iterator[str]:
+            if self.stopped.is_set():
+                raise _Stopped
+            for n, line in enumerate(opened(path, **kwargs)):
+                self.streams += n == 0
+                yield line
+
+        self.client.http.lines = lines
+        self.thread = threading.Thread(target=self._follow, args=(run_id, asked), daemon=True)
+        self.thread.start()
+        _wait_for(lambda: self.streams == 1)
+
+    def _follow(self, run_id: str, asked: dict[str, str]) -> None:
+        try:
+            for event in self.client.tail(run_id=run_id, **asked):
+                self.received.append(self.pick(event))
+        except _Stopped:
+            return
+
+    def stop(self) -> None:
+        """Opens no stream again: the reader ends when its open stream does."""
+        self.stopped.set()
+
+    def join(self) -> bool:
+        """Waits for the reader to end, then closes its client. True when it ended."""
+        self.thread.join(5)
+        self.client.close()
+        return not self.thread.is_alive()
 
 
 def _parsed(event: dict) -> dict:
