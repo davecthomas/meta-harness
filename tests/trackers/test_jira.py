@@ -710,6 +710,37 @@ async def test_a_created_issue_is_returned_when_the_read_back_fails():
     assert made.labels == ["mh", "ai:muxxy"]
 
 
+async def test_an_issue_created_under_a_parent_keeps_it_when_the_read_back_fails():
+    jira = Jira(
+        {
+            ("POST", "/rest/api/2/issue"): httpx.Response(201, json={"key": "VL-9"}),
+            ("GET", "/rest/api/2/issue/VL-9"): httpx.Response(500, json={"errorMessages": ["down"]}),
+        }
+    )
+
+    made = await tracker(jira).create_issue("o/r", "Split 1", "Body.", ["mh"], parent="jira:VL-100")
+
+    assert (made.ref, made.parent) == ("jira:VL-9", "jira:VL-100"), "the parent Jira took is still reported"
+
+
+async def test_a_created_epic_is_returned_when_the_read_back_fails(caplog):
+    """Jira made the epic, so a failed read must not fail the approval that asked for it."""
+    jira = Jira(
+        {
+            ("POST", "/rest/api/2/issue"): httpx.Response(201, json={"key": "VL-9"}),
+            ("GET", "/rest/api/2/issue/VL-9"): httpx.Response(500, json={"errorMessages": ["down"]}),
+        }
+    )
+
+    with caplog.at_level("WARNING"):
+        made = await tracker(jira).create_epic("o/r", "Export", "Body.", ["mh"])
+
+    assert (made.ref, made.title, made.number) == ("jira:VL-9", "Export", 9)
+    assert made.labels == ["mh", "ai:muxxy"]
+    [said] = [r for r in caplog.records if "was created but not read back" in r.getMessage()]
+    assert problems.mark(said) == "outside"
+
+
 def _adapter(jira: Jira, issue_type: str = "Task", named: str = "Done") -> JiraTracker:
     spec = {"issue_type": issue_type, "statuses": {"done": named}}
     site = Site(site=SITE, projects={"VL": spec})
