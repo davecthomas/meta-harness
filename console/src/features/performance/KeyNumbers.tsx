@@ -3,7 +3,7 @@ import { Card, Group, SimpleGrid, Text, Tooltip } from "@mantine/core";
 import { api } from "../../api";
 import { ErrorAlert } from "../../components/ui";
 import { pressKeys } from "../../components/press";
-import { usd } from "../../money";
+import { dollarHours, usd } from "../../money";
 import type { Both } from "./api";
 import { BoardChart, RankCard } from "./Leaderboard";
 import { MetricDialog, type ChartedFigure } from "./MetricChart";
@@ -20,10 +20,7 @@ const DOLLAR_HOURS =
 
 const NONE: Both = { average: null, median: null, count: 0 };
 
-function dh(value: number | null): string {
-  if (value === null) return "none";
-  return value >= 100 ? value.toFixed(0) : value >= 10 ? value.toFixed(1) : value.toFixed(2);
-}
+const dh = (value: number | null): string => (value === null ? "none" : dollarHours(value));
 
 // A big figure. Pressing it opens the figure over the days in view (MetricDialog).
 function Big(props: { label: string; both: Both; show: (value: number | null) => string; of: string; help?: string; testid: string; onOpen: () => void }) {

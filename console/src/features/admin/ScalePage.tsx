@@ -7,7 +7,8 @@ import { ActionButton } from "../../components/ActionButton";
 import { ErrorAlert, PageHeader, usePageTitle, when } from "../../components/ui";
 import { Refreshing } from "../../components/Refreshing";
 import { StatGrid, StatTile } from "../../components/StatTile";
-import { bucketLabel, usd } from "../performance/CostChart";
+import { bucketLabel } from "../performance/CostChart";
+import { usd, usdWhole } from "../../money";
 
 // Scale and cost: what Muxxy would cost per month and per task on each machine type its VM can run on, and how many
 // runs each holds (GET /v1/costs/scale, costs/scale.py). The slider and the rows pick a size to model, and only
@@ -16,8 +17,6 @@ import { bucketLabel, usd } from "../performance/CostChart";
 const VM_COLOR = "var(--series-1)";
 const OTHER_COLOR = "var(--series-2)";
 const MONTH = 30.4;
-
-const dollars = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
 
 // The change from now, in words: "$833 less per month than now".
 function fromNow(picked: number, now: number, said: (n: number) => string, unit: string): string {
@@ -93,8 +92,8 @@ export function ScalePage() {
           <StatGrid data-testid="scale-figures">
             <StatTile
               label="Per month at this size"
-              value={dollars(size.per_month)}
-              note={now ? fromNow(size.per_month, now.per_month, dollars, "per month") : undefined}
+              value={usdWhole(size.per_month)}
+              note={now ? fromNow(size.per_month, now.per_month, usdWhole, "per month") : undefined}
               info="The last 7 full days' AI and Google Cloud cost per day apart from Compute Engine, plus this machine's price for a day, times 30.4."
             />
             <StatTile
@@ -154,11 +153,11 @@ export function ScalePage() {
                     <Text size="sm" c="dimmed">{s.machine_type}</Text>
                   </span>
                   <span style={{ display: "flex", gap: 2, height: 22 }}>
-                    <span title={`VM ${dollars(s.vm_per_day * MONTH)} per month`} style={{ width: `${((s.vm_per_day * MONTH) / widest) * 100}%`, background: VM_COLOR }} />
-                    <span title={`AI and other cloud ${dollars(other)} per month`} style={{ width: `${(other / widest) * 100}%`, background: OTHER_COLOR, borderRadius: "0 4px 4px 0" }} />
+                    <span title={`VM ${usdWhole(s.vm_per_day * MONTH)} per month`} style={{ width: `${((s.vm_per_day * MONTH) / widest) * 100}%`, background: VM_COLOR }} />
+                    <span title={`AI and other cloud ${usdWhole(other)} per month`} style={{ width: `${(other / widest) * 100}%`, background: OTHER_COLOR, borderRadius: "0 4px 4px 0" }} />
                   </span>
                   <span style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
-                    <Text>{dollars(s.per_month)} per month</Text>
+                    <Text>{usdWhole(s.per_month)} per month</Text>
                     <Text size="sm" c="dimmed">{s.per_task === null ? "No cost per task" : `${usd(s.per_task)} per task`}</Text>
                   </span>
                 </UnstyledButton>

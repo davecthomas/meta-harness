@@ -43,13 +43,13 @@ export function SpendReport({ taskId }: { taskId: string }) {
       <Group gap="xl" align="flex-end" data-testid="spend-totals">
         <Stack gap={2} w={260}>
           <Text size="sm">
-            <Text span fw={650}>${total.toFixed(2)}</Text> spent{limit !== null ? ` of $${limit.toFixed(2)}` : ""}, in {spend.totals.runs} runs and {spend.totals.turns} turns
+            <Text span fw={650}>{money(total)}</Text> spent{limit !== null ? ` of ${money(limit)}` : ""}, in {spend.totals.runs} runs and {spend.totals.turns} turns
           </Text>
           {limit !== null && <Progress aria-label="Budget used" value={Math.min(100, (100 * total) / limit)} color={total >= limit ? "red" : total >= 0.8 * limit ? "orange" : "blue"} />}
         </Stack>
         {Object.entries(spend.totals.by_kind).filter(([, usd]) => Number(usd) > 0).map(([kind, usd]) => (
           <Text key={kind} size="sm" c="dimmed">
-            {KIND_NAMES[kind] ?? kind}: ${Number(usd).toFixed(2)}
+            {KIND_NAMES[kind] ?? kind}: {money(usd)}
           </Text>
         ))}
         {writing > 0 && (
@@ -77,7 +77,7 @@ export function SpendReport({ taskId }: { taskId: string }) {
               <Table.Td><Text size="sm">{tokens(run.output_tokens)}</Text></Table.Td>
               <Table.Td>
                 <Group gap="xs" wrap="nowrap">
-                  <Text size="sm" fw={usd === costliest ? 700 : 400}>${usd.toFixed(2)}</Text>
+                  <Text size="sm" fw={usd === costliest ? 700 : 400}>{money(usd)}</Text>
                   {usd === costliest && spend.runs.length > 1 && <Badge size="xs" color="red" variant="light" tt="none">most expensive</Badge>}
                 </Group>
                 <Progress aria-label="Cost against the costliest run" value={costliest ? (100 * usd) / costliest : 0} size="xs" mt={4} />
@@ -94,7 +94,7 @@ export function SpendReport({ taskId }: { taskId: string }) {
           <Table.Td><Text size="sm" fw={650}>{tokens(spend.totals.input_tokens)}</Text></Table.Td>
           <Table.Td><Text size="sm" fw={650}>{cachedShare(spend.totals.input_tokens, spend.totals.cached_input_tokens)}</Text></Table.Td>
           <Table.Td><Text size="sm" fw={650}>{tokens(spend.totals.output_tokens)}</Text></Table.Td>
-          <Table.Td><Text size="sm" fw={650}>${total.toFixed(2)}</Text></Table.Td>
+          <Table.Td><Text size="sm" fw={650}>{money(total)}</Text></Table.Td>
           <Table.Td />
         </Table.Tr>
       </DataTable>

@@ -200,6 +200,10 @@ from colliding:
   its name, its labels and the fields it reads, and update each copy. Merge
   the copies when that is small; otherwise the summary names them as a
   follow-up.
+- Money reads the same everywhere. The console writes every dollar amount
+  with `console/src/money.ts`, and a new way to write one goes there.
+  `console/src/money.test.ts` fails a file that writes a dollar sign before
+  a value of its own.
 
 ## Style
 

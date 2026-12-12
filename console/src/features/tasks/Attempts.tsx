@@ -7,6 +7,7 @@ import { ErrorAlert } from "../../components/ui";
 import { CandidateName, DecisionBadge } from "./words";
 import { ActionButton } from "../../components/ActionButton";
 import { useData } from "../../data";
+import { usd } from "../../money";
 
 // On a task that has not started: run it as several attempts at once, for an operator to compare and pick one.
 // Run attempts is busy until the page shows the task with its new count, with a failure beside it (action.ts).
@@ -91,7 +92,7 @@ export function CompareAttempts({ taskId }: { taskId: string }) {
                 </Group>
                 <CandidateName pair={a.candidate} />
                 <Text size="xs" c="dimmed">
-                  ${Number(a.spent_usd ?? 0).toFixed(2)} spent · {a.files.length} {a.files.length === 1 ? "file" : "files"} changed · {added} {added === 1 ? "line" : "lines"} added, {removed} removed
+                  {usd(a.spent_usd)} spent · {a.files.length} {a.files.length === 1 ? "file" : "files"} changed · {added} {added === 1 ? "line" : "lines"} added, {removed} removed
                 </Text>
                 {a.decision !== "finished" && a.detail && <WhyNot detail={a.detail} why={a.why} />}
                 {a.patch && <PatchView patch={a.patch} />}

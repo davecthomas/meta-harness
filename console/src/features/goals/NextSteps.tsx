@@ -10,6 +10,7 @@ import { useData } from "../../data";
 import { beingWritten } from "../narratives/api";
 import { AUTONOMY, approvesItself, type Autonomy } from "./autonomy";
 import type { NextStep } from "./api";
+import { usd } from "../../money";
 
 export type { NextStep, NextStepsRead } from "./api";
 
@@ -143,7 +144,7 @@ export function NextSteps({ goalId, ended, planning = false, autonomy = "standar
         {steps.map((step) => <Step key={step.id} step={step} goalId={goalId} onStarted={(id) => navigate(`/goals/${id}`)} />)}
         {steps.length > 0 && (
           <Text size="sm" c="dimmed" data-testid="next-steps-says">
-            A goal you start here uses this goal's repos and settings, with a budget of ${Number(read?.budget_usd ?? 0).toFixed(2)}. Muxxy plans it first, which costs money. {approvesItself(autonomy) ? `At ${AUTONOMY[autonomy].label} it approves the plan itself and starts the tasks.` : "No task runs until you approve the plan."}
+            A goal you start here uses this goal's repos and settings, with a budget of {usd(read?.budget_usd)}. Muxxy plans it first, which costs money. {approvesItself(autonomy) ? `At ${AUTONOMY[autonomy].label} it approves the plan itself and starts the tasks.` : "No task runs until you approve the plan."}
           </Text>
         )}
         {!steps.length && !writing && written && !error && (

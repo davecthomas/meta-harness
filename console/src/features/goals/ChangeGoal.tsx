@@ -9,17 +9,12 @@ import { speaking } from "../speech/SpeakButton";
 import { useData } from "../../data";
 import { useAction } from "../../action";
 import { sayEach } from "./sayEach";
+import { usdShort } from "../../money";
 
 // The most a described change may hold, as the planner takes it (planner/goal_changes.py MAX_TEXT).
 const MAX_TEXT = 4000;
 const ADD = "Add issues";
 const DESCRIBE = "Describe a change";
-
-// What the button says it may spend, worded as Plan again words a limit: "$4", or "$4.50".
-function dollars(amount: string): string {
-  const n = Number(amount);
-  return `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
-}
 
 // The goal page's one way to change a goal that has not ended: pick issues by hand, or describe a change in words
 // for the planner. It offers no epic, specification, repos or autonomy: those are set when the goal is made.
@@ -80,7 +75,7 @@ export function ChangeGoal({ goalId, onAddIssues, onSaved }: { goalId: string; o
               <Group justify="flex-end">
                 <Button variant="default" onClick={() => setOpened(false)}>Cancel</Button>
                 <Button loading={busy} disabled={!text.trim()} onClick={() => void send()}>
-                  {limit ? `Plan the change (up to ${dollars(limit)})` : "Plan the change"}
+                  {limit ? `Plan the change (up to ${usdShort(limit)})` : "Plan the change"}
                 </Button>
               </Group>
             </>

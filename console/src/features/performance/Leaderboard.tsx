@@ -3,12 +3,12 @@ import { useMediaQuery } from "@mantine/hooks";
 import { Anchor, Card, Group, Modal, Stack, Table, Text } from "@mantine/core";
 import symbol from "../../brand/muxxy-symbol.svg";
 import type { Board, BoardRow } from "./api";
+import { dollarHours } from "../../money";
 
 // Where Muxxy's dollar-hours per successful task stands among measured harness and model pairs: its rank as a
 // big number, the whole board in a dialog with Muxxy in its place, and every figure on one line, on a
 // logarithmic scale, since they span from under 1 to several hundred. Lower is better.
 
-const figure = (value: number) => (value >= 100 ? value.toFixed(0) : value >= 10 ? value.toFixed(1) : value.toFixed(2));
 // What a row's skills are called: a reader does not know the skill packages by name.
 const SKILLS: Record<string, string> = { none: "no skills", small: "small", heavy: "Heavy" };
 const nameOf = (row: BoardRow) =>
@@ -74,7 +74,7 @@ export function BoardChart({ board }: { board: Board }) {
                     }}
                   />
                 </div>
-                <Text size="xs" w={52} fw={row.muxxy ? 700 : 400} style={{ flex: "none", fontVariantNumeric: "tabular-nums" }}>{figure(row.value)}</Text>
+                <Text size="xs" w={52} fw={row.muxxy ? 700 : 400} style={{ flex: "none", fontVariantNumeric: "tabular-nums" }}>{dollarHours(row.value)}</Text>
               </Group>
             </Stack>
           );
@@ -110,8 +110,8 @@ export function RankCard({ board }: { board: Board }) {
       <Text size="xs" c="dimmed" mt={6}>
         {mine && board.multiple_of_best !== null
           ? board.rank === 1
-            ? `The cheapest, at ${figure(mine.value)}`
-            : `${figure(mine.value)}, ${board.multiple_of_best >= 10 ? Math.round(board.multiple_of_best) : board.multiple_of_best.toFixed(1)} times the cheapest`
+            ? `The cheapest, at ${dollarHours(mine.value)}`
+            : `${dollarHours(mine.value)}, ${board.multiple_of_best >= 10 ? Math.round(board.multiple_of_best) : board.multiple_of_best.toFixed(1)} times the cheapest`
           : "No task finished in this range, so there is nothing to rank"}
         {" · "}
         <Anchor component="button" type="button" size="xs" onClick={() => setOpen(true)}>Show the leaderboard</Anchor>
@@ -131,7 +131,7 @@ export function RankCard({ board }: { board: Board }) {
                 <Table.Tr key={row.rank} data-testid={row.muxxy ? "board-row-muxxy" : "board-row"} style={row.muxxy ? { background: "var(--mantine-color-violet-light)" } : undefined}>
                   <Table.Td fw={row.muxxy ? 700 : 400}>{row.rank}</Table.Td>
                   <Table.Td fw={row.muxxy ? 700 : 400}><Name row={row} size={20} /></Table.Td>
-                  <Table.Td ta="right" fw={row.muxxy ? 700 : 400} style={{ fontVariantNumeric: "tabular-nums" }}>{figure(row.value)}</Table.Td>
+                  <Table.Td ta="right" fw={row.muxxy ? 700 : 400} style={{ fontVariantNumeric: "tabular-nums" }}>{dollarHours(row.value)}</Table.Td>
                 </Table.Tr>
               ))}
             </Table.Tbody>
