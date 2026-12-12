@@ -744,7 +744,7 @@ def test_a_running_task_takes_an_operator_message_and_the_scheduler_reads_it_onc
     task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
     assert api.post(f"/v1/tasks/{task['id']}/messages", json={"text": "Hi"}, headers=_as(CALLER_KEY)).status_code == 409
     api.post(f"/v1/tasks/{task['id']}/status", json={"status": "running"}, headers=_as(SERVICE_KEY))
-    events.emit("run_prompt", {"run_id": "r-1"}, task_id=task["id"], run_id="r-1")
+    events.emit("run_prompt", {"run_id": "r-1", "kind": "task"}, task_id=task["id"], run_id="r-1")
 
     sent = api.post(
         f"/v1/tasks/{task['id']}/messages",
@@ -1216,7 +1216,7 @@ def test_a_message_for_a_run_that_ended_is_dropped_and_never_reaches_a_later_run
     would be handed to the next run of the same task."""
     task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
     api.post(f"/v1/tasks/{task['id']}/status", json={"status": "running"}, headers=_as(SERVICE_KEY))
-    events.emit("run_prompt", {"run_id": "r-1"}, task_id=task["id"], run_id="r-1")
+    events.emit("run_prompt", {"run_id": "r-1", "kind": "task"}, task_id=task["id"], run_id="r-1")
     assert (
         api.post(f"/v1/tasks/{task['id']}/messages", json={"when": "stop"}, headers=_as(CALLER_KEY)).status_code == 202
     )
@@ -1511,7 +1511,7 @@ def test_a_steer_message_is_refused_once_the_run_ended_and_names_what_the_task_w
         json={"status": "running", "reason": "waiting for the pull request's checks"},
         headers=_as(SERVICE_KEY),
     )
-    events.emit("run_prompt", {"run_id": "r-1"}, task_id=task["id"], run_id="r-1")
+    events.emit("run_prompt", {"run_id": "r-1", "kind": "task"}, task_id=task["id"], run_id="r-1")
     events.emit("attempt_finished", {}, task_id=task["id"], run_id="r-1")
     url = f"/v1/tasks/{task['id']}/messages"
 
@@ -1525,11 +1525,29 @@ def test_a_steer_message_is_refused_once_the_run_ended_and_names_what_the_task_w
 def test_a_steer_message_is_taken_while_a_run_is_in_progress(api, events):
     task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
     api.post(f"/v1/tasks/{task['id']}/status", json={"status": "running"}, headers=_as(SERVICE_KEY))
-    events.emit("run_prompt", {"run_id": "r-1"}, task_id=task["id"], run_id="r-1")
+    events.emit("run_prompt", {"run_id": "r-1", "kind": "task"}, task_id=task["id"], run_id="r-1")
     sent = api.post(
         f"/v1/tasks/{task['id']}/messages", json={"text": "Hi", "when": "next_turn"}, headers=_as(CALLER_KEY)
     )
     assert sent.status_code == 202
+
+
+def test_a_steer_message_is_refused_while_only_a_review_runs_and_says_so(api, events):
+    """A reviewer's agent does not change the work, so a steer to it would change nothing. The console's Steer box
+    shows only while a coding or fix run is going, and the API takes a steer only then too."""
+    task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
+    api.post(f"/v1/tasks/{task['id']}/status", json={"status": "running"}, headers=_as(SERVICE_KEY))
+    events.emit("run_prompt", {"run_id": "r-1", "kind": "task"}, task_id=task["id"], run_id="r-1")
+    events.emit("attempt_finished", {}, task_id=task["id"], run_id="r-1")
+    events.emit("run_prompt", {"run_id": "r-2", "kind": "review"}, task_id=task["id"], run_id="r-2")
+    url = f"/v1/tasks/{task['id']}/messages"
+
+    refused = api.post(url, json={"text": "Hi", "when": "next_turn"}, headers=_as(CALLER_KEY))
+    assert refused.status_code == 422 and "Only a review is running" in refused.text
+
+    events.emit("attempt_finished", {}, task_id=task["id"], run_id="r-2")
+    events.emit("run_prompt", {"run_id": "r-3", "kind": "fix"}, task_id=task["id"], run_id="r-3")
+    assert api.post(url, json={"text": "Hi", "when": "next_turn"}, headers=_as(CALLER_KEY)).status_code == 202
 
 
 def _reopen_body(ref: str) -> dict:
