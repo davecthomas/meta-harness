@@ -447,6 +447,14 @@ def test_a_goal_with_no_repo_found_asks_its_owner_to_choose_them():
     assert _kinds({**goal, "repos": ["o/r"], "repo_reasons": {"o/r": "why"}}, [], []) == []
 
 
+def test_a_health_needs_title_is_its_summarys_first_sentence_whole_and_its_what_goes_on_from_there():
+    """The summary splits as said.sentences splits it: an abbreviation ends no sentence."""
+    problem = {"summary": "The planner, e.g. its sweep, stopped. The task waits for a person.", "service": "planner"}
+    for need in (actions.file_need(problem), actions.fix_need(problem)):
+        assert need["title"] == "The planner, e.g. its sweep, stopped"
+        assert need["what"].startswith("The task waits for a person. ")
+
+
 def test_a_need_is_served_as_one_sentence_and_a_trackers_error_is_its_raw():
     sentence = "The planner logged a problem."
     plain = actions.said_of({"what": f"{sentence} Start a goal to fix it."})
