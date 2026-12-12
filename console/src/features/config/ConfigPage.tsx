@@ -87,6 +87,9 @@ export function KindPanel({ summary, maxSandboxes }: { summary: ConfigSummary; m
   const [reviewing, setReviewing] = useState(false);
   // When the review was opened by the unsaved-changes prompt: answers it once the review saves or closes.
   const reviewDone = useRef<((saved: boolean) => void) | null>(null);
+  // The error of the review's last save, when that save failed. Closing the review then answers the prompt with
+  // it, so the prompt says what the save may have done, never that nothing was sent.
+  const reviewFailed = useRef<unknown>(null);
   const [editingJson, setEditingJson] = useState(false);
   const [viewing, setViewing] = useState<ConfigVersion | null>(null);
   const profilesData = useData(["ai_models", "profiles", "skills"].includes(summary.kind) ? api.config("profiles") : null).data;
@@ -116,10 +119,12 @@ export function KindPanel({ summary, maxSandboxes }: { summary: ConfigSummary; m
   async function save(run: Run, note: string): Promise<void> {
     if (!current || !staged) return;
     setReasons([]);
+    reviewFailed.current = null;
     let saved: ConfigVersion;
     try {
       saved = await run(api.saveConfig(summary.kind, staged, note));
     } catch (err) {
+      reviewFailed.current = err;
       if (err instanceof ApiError && err.reasons.length) return setReasons(err.reasons);
       throw err;
     }
@@ -134,11 +139,18 @@ export function KindPanel({ summary, maxSandboxes }: { summary: ConfigSummary; m
     setReasons([]);
   }
 
-  // Opens the review; resolves true once a reviewed save succeeds, false when it is refused or closed.
+  // Opens the review for the prompt's Save. Resolves true once a reviewed save succeeds. Closed with no save sent,
+  // it resolves false, and the prompt says nothing was sent. Closed after a save that failed, it throws that
+  // save's error, and the prompt says what the failure means.
   function review(): Promise<boolean> {
     reviewDone.current?.(false);
-    return new Promise<boolean>((resolve) => {
-      reviewDone.current = resolve;
+    reviewFailed.current = null;
+    return new Promise<boolean>((resolve, reject) => {
+      reviewDone.current = (saved) => {
+        const failed = reviewFailed.current;
+        if (!saved && failed) reject(failed);
+        else resolve(saved);
+      };
       setReviewing(true);
     });
   }

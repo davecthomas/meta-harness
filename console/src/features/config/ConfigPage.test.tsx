@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { MemoryRouter } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
+import { CHECK_FIRST } from "../../action";
 import { AdminProvider } from "../../components/Role";
 import { ConfigPage, KindPanel } from "./ConfigPage";
 import { theme } from "../../theme";
@@ -182,9 +183,9 @@ test("Discard drops the staged changes, and Advanced: JSON opens the document wi
   expect(screen.getByText("Try the next tier up")).toBeTruthy();
 });
 
-// Version 2 is active and version 1 is older: a save and a rollback each make the next version active. `rollback`,
-// when given, answers the rollback instead.
-function stubTwoVersions(rollback?: () => Promise<Response>) {
+// Version 2 is active and version 1 is older: a save and a rollback each make the next version active. `rollback`
+// and `save`, when given, answer the rollback and the save instead.
+function stubTwoVersions(rollback?: () => Promise<Response>, save?: () => Promise<Response>) {
   const saved: any[] = [];
   const rolledBack: any[] = [];
   let active: any = { ...VERSION, version: 2, origin: "edit", edited_by: "dave" };
@@ -196,6 +197,7 @@ function stubTwoVersions(rollback?: () => Promise<Response>) {
       });
     }
     if (url === "/v1/config/ai_models" && init?.method === "PUT") {
+      if (save) return save();
       const body = JSON.parse(String(init.body));
       saved.push(body);
       active = { ...VERSION, version: active.version + 1, origin: "edit", document: body.document, note: body.note };
@@ -269,9 +271,11 @@ test("Save in the prompt before a rollback opens the review, and the rollback go
   await makeVersion1Active();
   fireEvent.click(within(await screen.findByRole("dialog", { name: "Save your changes?" })).getByRole("button", { name: "Save" }));
 
-  // Closing the review saves nothing and rolls nothing back: the prompt comes back, the changes stay staged.
+  // Closing the review saves nothing and rolls nothing back: the prompt comes back, says nothing was sent, and the
+  // changes stay staged.
   fireEvent.click(within(await screen.findByRole("dialog", { name: "Save version 3" })).getByRole("button", { name: "Back to editing" }));
   const prompt = await screen.findByRole("dialog", { name: "Save your changes?" });
+  expect((await within(prompt).findByTestId("action-failed")).textContent).toBe("Muxxy sent nothing, so it saved nothing. Keep editing, or press Save again.");
   expect(saved).toHaveLength(0);
   expect(rolledBack).toHaveLength(0);
   expect(screen.getByText("1 change not saved yet")).toBeTruthy();
@@ -284,6 +288,25 @@ test("Save in the prompt before a rollback opens the review, and the rollback go
   await waitFor(() => expect(saved).toHaveLength(1));
   expect(saved[0]).toMatchObject({ note: "fail, not escalate", document: { router: { on_exhausted: "fail" } } });
   await waitFor(() => expect(rolledBack).toEqual([{ version: 1 }]));
+});
+
+test("closing the review after a save that got no answer tells the prompt Muxxy may have saved, never that it sent nothing", async () => {
+  const { rolledBack } = stubTwoVersions(undefined, () => Promise.reject(new TypeError("Failed to fetch")));
+  renderPage();
+  await stageOneChange();
+
+  await makeVersion1Active();
+  fireEvent.click(within(await screen.findByRole("dialog", { name: "Save your changes?" })).getByRole("button", { name: "Save" }));
+  const review = await screen.findByRole("dialog", { name: "Save version 3" });
+  fireEvent.click(within(review).getByRole("button", { name: "Save as version 3" }));
+  expect((await within(review).findByTestId("action-failed")).textContent).toContain(CHECK_FIRST);
+
+  fireEvent.click(within(review).getByRole("button", { name: "Back to editing" }));
+  const prompt = await screen.findByRole("dialog", { name: "Save your changes?" });
+  const failed = await within(prompt).findByTestId("action-failed");
+  expect(failed.textContent).toContain(CHECK_FIRST);
+  expect(failed.textContent).not.toContain("sent nothing");
+  expect(rolledBack).toHaveLength(0);
 });
 
 test("saving shows busy in the same frame as the press", async () => {

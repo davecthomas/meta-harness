@@ -1,15 +1,18 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
-import { expect, test, vi } from "vitest";
-import { ApiError } from "../client";
+import { afterEach, expect, test, vi } from "vitest";
+import { CHECK_FIRST, type Run } from "../action";
+import { ApiError, send } from "../client";
 import { theme } from "../theme";
 import { useUnsavedChanges } from "./UnsavedChanges";
 
 // The leave dialog's Save runs the editor's own save through useAction: busy until the save ends, and a failure
 // keeps the dialog open with why beside Save.
 
-function Editor({ save, left }: { save: () => Promise<boolean>; left: () => void }) {
+afterEach(() => vi.unstubAllGlobals());
+
+function Editor({ save, left }: { save: (run: Run) => Promise<boolean>; left: () => void }) {
   const unsaved = useUnsavedChanges({ dirty: true, describe: "the draft", save, discard: () => undefined });
   return (
     <>
@@ -19,7 +22,7 @@ function Editor({ save, left }: { save: () => Promise<boolean>; left: () => void
   );
 }
 
-function show(save: () => Promise<boolean>) {
+function show(save: (run: Run) => Promise<boolean>) {
   const left = vi.fn();
   render(
     <MantineProvider theme={theme} env="test">
@@ -60,10 +63,26 @@ test("a save that fails keeps the dialog open with the reason beside Save", asyn
   expect(left).not.toHaveBeenCalled();
 });
 
-test("a save the editor turned down keeps the dialog open and says where to see why, until the dialog is asked again", async () => {
+test("a save that sends through the dialog and gets no answer says Muxxy may have saved, and to check the page", async () => {
+  vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Failed to fetch")));
+  const left = show(async (run) => {
+    await run(send("/v1/goals/g-1/plan", { method: "PUT", body: "{}" }));
+    return true;
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain(CHECK_FIRST);
+  expect(failed.textContent).not.toContain("saved nothing");
+  // What the browser said of the lost answer is one click away.
+  expect(within(failed).getByTestId("said-details").textContent).toContain("Failed to fetch");
+  expect(screen.getByText("Save your changes?")).toBeTruthy();
+  expect(left).not.toHaveBeenCalled();
+});
+
+test("a save that sent nothing keeps the dialog open and says so, until the dialog is asked again", async () => {
   const left = show(() => Promise.resolve(false));
   fireEvent.click(await screen.findByRole("button", { name: "Save" }));
-  expect((await screen.findByTestId("action-failed")).textContent).toBe("Muxxy saved nothing. Keep editing to see why.");
+  expect((await screen.findByTestId("action-failed")).textContent).toBe("Muxxy sent nothing, so it saved nothing. Keep editing, or press Save again.");
   expect(left).not.toHaveBeenCalled();
 
   fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
