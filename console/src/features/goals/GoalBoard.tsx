@@ -1,4 +1,3 @@
-import { HoldLine } from "../tasks/HoldLine";
 import { useState, type ReactNode } from "react";
 import { WaitLine } from "../tasks/WaitLine";
 import { Anchor, Badge, Group, Paper, Progress, SimpleGrid, Stack, Text, Tooltip } from "@mantine/core";
@@ -165,7 +164,8 @@ function IssueCard(props: {
           <SizeBadge issue={issue} />
           {props.usd !== undefined && props.usd > 0 && <Text size="xs" c="dimmed">${props.usd.toFixed(2)}</Text>}
         </Group>
-        {/* Why a task that has not started waits: which tasks are changing the same files, or what else. */}
+        {/* Why a task that has not started waits: which tasks are changing the same files, or what else. The card
+            says it here once, as every list of tasks does. */}
         {task && <WaitLine task={task} />}
         {/* What a running task is doing now, and for how long: "Working" alone does not say. */}
         {issue.at_work && props.events && <NowLine events={props.events} compact />}
@@ -231,8 +231,6 @@ function IssueCard(props: {
         {!split && <SizingDoubts issue={issue} />}
         {props.fix && !split && <FixIssue goalId={props.fix.goalId} issue={issue} onAccepted={props.fix.onFixed} />}
         {props.actions}
-        {/* Why a queued task has not started, from the scheduler. */}
-        {task?.held && <Text size="xs" lineClamp={3}><HoldLine held={task.held} /></Text>}
       </Stack>
     </Paper>
   );
