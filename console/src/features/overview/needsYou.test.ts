@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import type { Goal, Task } from "../../api";
 import { retries } from "../../client";
-import { changed } from "../../data";
+import { changed, streamIs } from "../../data";
 import { forgetNeeds, needsYouItems, needsYouNote, useNeedsYou, type ServerNeed } from "./needsYou";
 import { forgetRepoHealth } from "../repos/health";
 import { raisesGoalBudget } from "../goals/needActions";
@@ -92,6 +92,36 @@ test("every page shares one read of the list, and a read that fails keeps the li
   expect(asked.filter((u) => u.startsWith("/v1/needs")).length).toBeGreaterThan(1);
   await waitFor(() => expect(last("a")?.error).toBe("the planner is restarting"));
   expect([last("a")?.items, last("b")?.items, last("b")?.error]).toEqual([["Add exports"], ["Add exports"], "the planner is restarting"]);
+});
+
+test("with the stream up and nothing changing, the list is read once in an hour", async () => {
+  // Every change to the list is an event that names the needs or the configuration, so it has no pace.
+  vi.useFakeTimers();
+  try {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", (url: string) => {
+      asked.push(url);
+      const body = url.startsWith("/v1/needs") ? { needs: [], count: 0 } : { tasks: [], goals: [], total: 0 };
+      return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
+    });
+    const Probe = () => {
+      useNeedsYou();
+      return null;
+    };
+    const { act, render } = await import("@testing-library/react");
+    const { createElement } = await import("react");
+    act(() => streamIs(true));
+    render(createElement(Probe));
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    await act(() => vi.advanceTimersByTimeAsync(60 * 60 * 1000));
+    const reads = () => asked.filter((u) => u.startsWith("/v1/needs")).length;
+    expect(reads()).toBe(1);
+    // A save of System health's settings is a change of configuration, which its needs read.
+    await act(() => changed({ kinds: ["config"] }));
+    expect(reads()).toBe(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("a need is marked as waiting on an outside system only by the planner's own field", () => {

@@ -210,4 +210,7 @@ def test_an_admins_needs_read_system_health_once_between_two_health_events_and_a
     assert len(reads) == 2, "a user's needs hold no part of System health"
     _actions(edge, "root@example.com", "admin")
     assert len(reads) == 2, "a user's read dropped nothing of the admin's"
+    kept.drop("config")  # what a save of System health's settings or the task policy does
+    _actions(edge, "root@example.com", "admin")
+    assert len(reads) == 3
     kept.reset()
