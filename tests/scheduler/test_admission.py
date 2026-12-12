@@ -683,6 +683,23 @@ async def test_a_cancel_request_stops_that_running_task(repo):
     assert canceled == [task_id]
 
 
+async def test_a_cancel_request_stops_a_taken_over_task(repo):
+    """A taken-over task's workflow still runs, and a cancel flags it as it flags a running one. The scheduler read
+    only running and queued tasks, so the flag stayed and the run went on."""
+    tasks = Tasks()
+    task_id = tasks.add(repo, status="taken_over")
+    tasks.tasks[task_id]["cancel_requested"] = True
+    canceled = []
+
+    async def cancel(task_id):
+        canceled.append(task_id)
+
+    admission, _ = _admission(tasks)
+    admission.cancel = cancel
+    result = await admission.pass_once()
+    assert canceled == [task_id] and result.canceled == [task_id]
+
+
 async def test_a_task_stopped_then_retried_is_stopped_again_when_asked(repo):
     """The workflow id is the task's id, so a retried task runs under the id that was canceled before."""
     tasks = Tasks()

@@ -210,15 +210,38 @@ def test_cancel_ends_a_queued_task_and_flags_a_running_one(api, events):
     assert again["cancel_requested"] is True
 
 
+def test_cancel_flags_a_taken_over_task_for_the_scheduler_to_stop(api):
+    task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
+    for status in ("running", "taken_over"):
+        api.post(f"/v1/tasks/{task['id']}/status", json={"status": status}, headers=_as(SERVICE_KEY))
+    flagged = api.post(f"/v1/tasks/{task['id']}/cancel", headers=_as(CALLER_KEY)).json()
+    assert (flagged["status"], flagged["cancel_requested"]) == ("taken_over", True)
+
+
 def test_cancel_decides_on_the_status_read_under_the_lock(api):
+    """The task starts while the cancel is under way: a second connection holds the row as it moves the task to
+    running. A cancel that read the status without the lock saw queued and marked the task canceled, while its
+    workflow went on running. Under the lock it waits for the start and flags the running task."""
+    import threading
+
     from meta_harness.tasks import store
 
     task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
-    with db.connect() as conn:
-        # The task starts after any earlier read: the status under the lock is running.
-        conn.execute("UPDATE tasks.task SET status = 'running' WHERE id = %s", (task["id"],))
-        conn.commit()
-        flagged, previous = store.request_cancel(conn, task["id"], "stop")
+    done: list = []
+    with db.connect() as starting, db.connect() as canceling, db.connect(autocommit=True) as watching:
+        starting.execute("UPDATE tasks.task SET status = 'running' WHERE id = %s", (task["id"],))
+        pid = canceling.info.backend_pid
+        cancel = threading.Thread(target=lambda: done.append(store.request_cancel(canceling, task["id"], "stop")))
+        cancel.start()
+        for _ in range(500):
+            if watching.execute("SELECT cardinality(pg_blocking_pids(%s))", (pid,)).fetchone()[0]:
+                break
+            cancel.join(0.01)
+        else:
+            pytest.fail("the cancel never waited for the row the start holds")
+        starting.commit()
+        cancel.join(10)
+    [(flagged, previous)] = done
     assert (flagged["status"], flagged["cancel_requested"], previous) == ("running", True, "running")
 
 
