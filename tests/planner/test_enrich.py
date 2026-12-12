@@ -4,12 +4,13 @@
 
 import contextlib
 import json
+from decimal import Decimal
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import retrying
+from meta_harness import db, migrations, retrying
 from meta_harness.costs import store as costs_store
 from meta_harness.planner import enrich, store
 from meta_harness.planner import service as planner_service
@@ -19,6 +20,8 @@ from meta_harness.run_service import writing
 from .test_goal_patch import read_without_a_database
 
 OPERATOR = {"Authorization": "Bearer op-key"}
+# A regular console user, as the edge names them: held to their own goals by the row rules.
+PAT = {"Authorization": "Bearer svc-key", "X-MH-Actor": "pat@example.com", "X-MH-Role": "user"}
 REPO = "davecthomas/meta-harness"
 STATEMENT = "Make the goal page faster."
 ANSWER = {
@@ -26,6 +29,13 @@ ANSWER = {
     "added": [{"what": "A testable outcome", "why": "The statement named no check."}],
     "questions": ["Is one second the right target?"],
 }
+
+
+# What the world below replaces, for the tests that save costs in Postgres to put back.
+REAL_SESSION = db.session
+REAL_RECORD = costs_store.record
+REAL_RECORD_COSTS = enrich.record_costs
+COST_TABLES = ("costs.daily_cost", "costs.hourly_cost")
 
 
 class Events:
@@ -139,9 +149,37 @@ def world(monkeypatch):
     real = enrich.propose
     monkeypatch.setattr(enrich, "propose", lambda known: real(known, transport=httpx.MockTransport(gateway.handle)))
     events = Events()
-    app = create_app(events, None, None, operator_keys={"op-key": "dave"}, service_keys={}, sweep_seconds=0)
+    app = create_app(
+        events, None, None, operator_keys={"op-key": "dave"}, service_keys={"svc-key": "edge"}, sweep_seconds=0
+    )
     with TestClient(app) as client:
         yield client, goal, gateway, events, saved, costs
+
+
+@pytest.fixture
+def cost_tables(monkeypatch):
+    """The cost tables in Postgres under their row rules, emptied, with the real cost store put back. Answers a
+    read of each table's rows as the tables' owner. Skips when Postgres is not up."""
+    try:
+        with db.connect() as conn:
+            migrations.apply(conn)
+    except Exception as err:  # noqa: BLE001 - any failure to connect means no database for this run
+        pytest.skip(f"no Postgres at {db.database_url()}: {err}")
+    with db.connect(autocommit=True) as conn:
+        for table in COST_TABLES:
+            conn.execute(f"DELETE FROM {table}")
+    monkeypatch.setattr(db, "session", REAL_SESSION)
+    monkeypatch.setattr(costs_store, "record", REAL_RECORD)
+    monkeypatch.setattr(enrich, "record_costs", REAL_RECORD_COSTS)
+
+    def saved() -> dict[str, list[tuple]]:
+        with db.connect(autocommit=True) as conn:
+            return {
+                table: conn.execute(f"SELECT item, goal_id, operator, usd FROM {table} ORDER BY item").fetchall()
+                for table in COST_TABLES
+            }
+
+    return saved
 
 
 def test_a_proposal_answers_a_richer_statement_and_saves_nothing(world):
@@ -184,6 +222,21 @@ def test_a_proposal_for_no_goal_is_a_planning_cost_of_no_goal(world):
     assert answered.status_code == 200, answered.text
     assert saved == []
     assert [(c.item, c.goal_id, c.repo, c.operator) for c in costs] == [("planning", "", REPO, "dave")]
+
+
+@pytest.mark.db
+def test_a_regular_users_proposals_for_no_goal_each_save_their_cost(world, cost_tables, caplog):
+    client, _, gateway, _, _, _ = world
+    gateway.responses = [ok(usd="0.004")]
+
+    for _ in range(2):
+        answered = client.post("/v1/goals/enrich", json={"statement": STATEMENT, "repos": [REPO]}, headers=PAT)
+        assert answered.status_code == 200, answered.text
+
+    # The second sums into the first's row: the one the person may not read, as it is of no goal.
+    planning = [("planning", "", "pat@example.com", Decimal("0.008"))]
+    assert cost_tables() == {table: planning for table in COST_TABLES}
+    assert "could not record" not in caplog.text
 
 
 def test_a_proposal_for_an_unknown_goal_is_404_and_asks_no_model(world):

@@ -332,8 +332,11 @@ def register(
     restart.register(app, operator, admin)
 
     def harvest_now(force: bool = False) -> dict[str, Any]:
-        found = harvest_all(events, tasks, goal, force=force)
-        known_facts.renew()
+        """Harvest every source as the deployment's own work, an admin's harvest too: it reads every task and
+        goal a cost is of, and saves costs of other users' goals and of none, which an admin may not read."""
+        with Work.for_deployment("the cost harvest").run():
+            found = harvest_all(events, tasks, goal, force=force)
+            known_facts.renew()
         answers.clear()
         return found
 
