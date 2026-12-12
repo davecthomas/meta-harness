@@ -158,14 +158,18 @@ class TaskClient:
         spent_usd: str = "0",
         counted: bool = True,
         complexity: str | None = None,
+        after_restart: bool | None = None,
     ) -> dict:
         """Send a parked task back to the queue for its merge (action merge) or through its review loop
         (review), or a failed one to run again (retry), with what it has spent carried over. counted False:
-        not one of the task's tries. complexity high: its next runs route to the complex tier. The
-        supervisor's."""
-        body = {"action": action, "why": why, "spent_usd": spent_usd, "counted": counted}
+        not one of the task's tries. complexity high: its next runs route to the complex tier. after_restart:
+        whether the retry follows the worker's own restart, the only one that counts against the task's restart
+        retries. The supervisor's."""
+        body: dict[str, Any] = {"action": action, "why": why, "spent_usd": spent_usd, "counted": counted}
         if complexity:
             body["complexity"] = complexity
+        if after_restart is not None:
+            body["after_restart"] = after_restart
         return self._call("POST", f"/v1/tasks/{task_id}/drive", actor="supervisor", json=body)
 
     def budget(self, task_id: str, action: str, max_usd: str | None = None, actor: str | None = None) -> dict:

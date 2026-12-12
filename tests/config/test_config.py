@@ -818,6 +818,54 @@ def test_the_task_policys_remedy_tries_are_0_to_3_and_name_a_remedy(monkeypatch)
     assert "from 0 to 3" in many
 
 
+def test_restart_checks_is_on_or_off_and_a_policy_stored_with_more_still_reads_as_on(client, monkeypatch):
+    """The Task Manager restarts a pull request's checks once for each commit, whatever the number, so a save takes
+    only 0 or 1. A policy an earlier save took with more reads as on: it stops no service, its restart's ledger row
+    says "of 1", and what needs the operator names the setting until it is fixed."""
+    from meta_harness import fallback
+    from meta_harness.supervisor.remedies.restart_checks import RestartChecks
+
+    sent = []
+    monkeypatch.setenv("MH_CONFIG_SOURCE", "db")
+    monkeypatch.setenv("MH_MAX_SANDBOXES", "14")
+    monkeypatch.setattr(fallback, "DEFAULTED", {})
+    monkeypatch.setattr(fallback, "_resend", lambda: sent.append(dict(fallback.DEFAULTED)))
+    policy = client.get("/v1/config/task_policy").json()["document"]
+    for tries in (0, 1):
+        on_or_off = {**policy, "remedies": {**policy.get("remedies", {}), "restart_checks": tries}}
+        assert client.put("/v1/config/task_policy", json={"document": on_or_off}).status_code == 200
+        assert RestartChecks().of({}) == tries
+    assert fallback.DEFAULTED == {} and sent == []
+
+    refused = client.put("/v1/config/task_policy", json={"document": {**policy, "remedies": {"restart_checks": 2}}})
+    assert refused.status_code == 422
+    assert refused.json()["detail"]["reasons"] == [
+        "remedies.restart_checks must be 0 or 1: the Task Manager restarts a pull request's checks once for each "
+        "commit, or not at all (0)"
+    ]
+
+    stored = {**policy, "remedies": {"restart_checks": 3}}
+    with db.connect(autocommit=True) as conn:
+        store._insert(conn, "task_policy", stored, "op@example.com", "before the rule", "edit", None)
+    store._cache.clear()
+    assert store.max_parallel() == policy["max_parallel"], "the scheduler still reads the policy"
+    assert routing.review_policy_lines()[0] == f"tasks: up to {policy['max_parallel']} at once", "so does the worker"
+    assert RestartChecks().of({}) == 1
+    assert RestartChecks().of({}) == 1
+    assert fallback.DEFAULTED["task_policy.remedies.restart_checks"] == {
+        "setting": "task_policy.remedies.restart_checks",
+        "value": "3",
+        "default": "1",
+        "fix": "Set remedies.restart_checks in the task policy (Configuration) to 1, or to 0 to turn it off",
+    }
+    assert len(sent) == 1, "the report goes once, not on each read"
+
+    fixed = {**policy, "remedies": {"restart_checks": 1}}
+    assert client.put("/v1/config/task_policy", json={"document": fixed}).status_code == 200
+    assert RestartChecks().of({}) == 1
+    assert fallback.DEFAULTED == {} and sent[-1] == {}
+
+
 def test_only_a_sysadmin_reads_configuration_or_its_history(client):
     """Configuration names every repo, the trackers' site and who saved each version: a user reads none of it."""
     user, admin = {"X-MH-Role": "user"}, {"X-MH-Role": "admin"}

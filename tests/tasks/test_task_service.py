@@ -995,6 +995,48 @@ def test_a_retry_after_a_restart_is_counted_apart_from_drives_and_an_operators_r
     assert reset["restart_retries"] == 0
 
 
+def test_only_a_retry_after_the_workers_own_restart_counts_as_a_restart_retry(api, events):
+    """The Task Manager also sends a retry after an outside system came back as none of the task's tries. It says
+    which retry it sends, and only one after the worker's own restart adds to restart_retries. A supervisor from
+    before that says nothing, as during a deploy, and its uncounted retry counts there as it did."""
+    task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
+
+    def fail():
+        api.post(f"/v1/tasks/{task['id']}/status", json={"status": "running"}, headers=_as(SERVICE_KEY))
+        api.post(f"/v1/tasks/{task['id']}/status", json={"status": "failed"}, headers=_as(SERVICE_KEY))
+
+    def retry(**said):
+        body = {"action": "retry", "why": "the system it waited on is back", "counted": False, **said}
+        answer = api.post(f"/v1/tasks/{task['id']}/drive", json=body, headers=_as(SERVICE_KEY))
+        assert answer.status_code == 202, answer.text
+        return answer.json()
+
+    fail()
+    after_outage = retry(after_restart=False)
+    assert (after_outage["drives"], after_outage["restart_retries"]) == (0, 0)
+    assert after_outage["status_reason"].endswith("(not one of its tries)")
+    fail()
+    assert retry(after_restart=True)["restart_retries"] == 1
+    fail()
+    left_out = retry()
+    assert (left_out["drives"], left_out["restart_retries"]) == (0, 2)
+
+
+def test_the_client_says_whether_a_drive_follows_the_workers_restart_only_when_told(monkeypatch):
+    from meta_harness.tasks.client import TaskClient
+
+    sent = []
+    client = TaskClient("http://tasks.test", "key")
+    monkeypatch.setattr(client, "_call", lambda method, path, actor=None, **kw: sent.append(kw["json"]) or {})
+
+    client.drive("t-1", "retry", "why", "0", False, None, True)
+    client.drive("t-1", "retry", "why", "0", False, None, False)
+    client.drive("t-1", "merge", "why")
+
+    assert [body.get("after_restart") for body in sent] == [True, False, None]
+    assert "after_restart" not in sent[2], "a drive that does not say sends the body it sent before"
+
+
 def test_the_supervisor_starts_a_parked_task_over_with_its_tries_and_spend_counted_from_nothing(api, events):
     task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
     api.post(f"/v1/tasks/{task['id']}/status", json={"status": "running"}, headers=_as(SERVICE_KEY))
