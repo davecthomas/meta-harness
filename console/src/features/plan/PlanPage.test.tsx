@@ -6,6 +6,7 @@ import type { Goal, GoalPlan as Plan, PlanAsk } from "../../api";
 import { readNow } from "../../data";
 import { theme } from "../../theme";
 import { saysOnce } from "../../saysOnce";
+import { sentences } from "../../said";
 import { holdSends, isBusy, pressRefused } from "../../pressTest";
 import { planApi } from "./api";
 import { DecisionBar, Glance, History, ReviewPart, OpenQuestions, SHOWN_BEFORE_COUNTING, WhatChanged } from "./PlanPage";
@@ -55,7 +56,7 @@ test("no ask is more than two sentences and 280 characters, or a list, before it
       if (first.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_PRECEDING) before += node.textContent;
     }
     expect(before.length, ask.state).toBeLessThanOrEqual(280);
-    expect(before.split(/[.!?](?:\s|$)/).filter((part) => part.trim()).length, ask.state).toBeLessThanOrEqual(2);
+    expect(sentences(before).length, ask.state).toBeLessThanOrEqual(2);
     expect(bar.querySelectorAll("li").length, ask.state).toBe(0);
     unmount();
   }

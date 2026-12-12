@@ -16,6 +16,15 @@ test("a repeat that differs only in case, punctuation or a ref fails", () => {
   expect(() => saysOnce(html("<p>Muxxy waits. Muxxy waits.</p>"))).toThrow();
 });
 
+test("an abbreviation or a list item's number ends no sentence", () => {
+  // Two sentences that start alike are two sentences, not one said twice.
+  expect(() => saysOnce(html("<p>Use e.g. a cache.</p><p>Use e.g. a queue.</p>"))).not.toThrow();
+  expect(() => saysOnce(html("<p>1. Add the field.</p><p>1. Run the tests.</p>"))).not.toThrow();
+  // The check names the whole sentence said twice.
+  expect(() => saysOnce(html("<p>Use e.g. a cache. Use e.g. a cache.</p>"))).toThrow('"Use e.g. a cache."');
+  expect(() => saysOnce(html("<p>1. Run the tests.</p><p>Run the tests.</p>"))).toThrow('"Run the tests."');
+});
+
 test("a fact stated twice in different words fails, in sibling elements too", () => {
   const page = html("<p>Fix merged in #12</p><section><p>Pull request #12 merged</p></section>");
   expect(() => saysOnce(page)).not.toThrow();
