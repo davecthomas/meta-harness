@@ -6,7 +6,7 @@ import { api } from "../../api";
 import { useData } from "../../data";
 import { ErrorAlert, when } from "../../components/ui";
 import { openText } from "../../components/ReadFailed";
-import { Said, SaidDetails } from "../../components/Said";
+import { Said } from "../../components/Said";
 import { copyText } from "../../components/copyText";
 
 const CHOSEN = "mh:narrative-persona";
@@ -105,7 +105,6 @@ export function Narrative({ title, goalId = null }: {
                   {read.writing ? "" : read.stale ? <> It is out of date. <Said raw={read.why} inline /></> : " AI writes it again only when something changes."}
                 </Text>
               </Group>
-              {read.stale && !read.writing && <SaidDetails raw={read.why} />}
               {copiedNow === "no" && <Text size="xs" c="orange">This browser would not copy it. Select the text above and copy it by hand.</Text>}
             </>
           )}

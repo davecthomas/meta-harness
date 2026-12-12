@@ -43,14 +43,19 @@ function open(task: object | (() => object), events: object[] = [], other: (url:
 const retries = () => screen.queryAllByRole("button", { name: /^Retry/ });
 const times = (text: string) => (document.body.textContent ?? "").split(text).length - 1;
 
-test("a failed task's page draws its reason once, and Details holds the text as written", async () => {
-  open({ ...BASE, standing: standing({ recommended: null, said: { raw: REASON, voices: { manager: "Its deploy failed on the merge commit." }, refs: [] } }) });
-  await screen.findByTestId("task-manager-panel");
-  // The folded Details hold the text as written; nothing else on the page repeats it.
-  const details = screen.getAllByTestId("said-details");
-  expect(details.length).toBeGreaterThan(0);
-  expect(details.every((d) => d.textContent?.includes(REASON))).toBe(true);
-  expect(times(REASON)).toBe(details.length);
+test("a failed task's page draws its reason once, and the text as written is one click away", async () => {
+  // A reason the cleaning shortens, so its text as written says more than the sentence.
+  const raw = `${REASON} at 0123456789abcdef`;
+  open({ ...BASE, status_reason: raw, standing: standing({ recommended: null, reason: raw, said: { raw, voices: { manager: "Its deploy failed on the merge commit." }, refs: [] } }) });
+  const panel = await screen.findByTestId("task-manager-panel");
+  // Only a fold holds the text as written; nothing else on the page repeats it.
+  const folded = screen.queryAllByTestId("said-details");
+  expect(folded.every((d) => d.textContent?.includes(raw))).toBe(true);
+  expect(times(raw)).toBe(folded.length);
+  expect(within(panel).getByText(/Deploy failed on the merge commit\./)).toBeTruthy();
+  fireEvent.click(within(panel).getByRole("button", { name: "See the text as written" }));
+  await waitFor(() => expect(screen.getAllByTestId("said-details")).toHaveLength(folded.length + 1));
+  expect(times(raw)).toBe(folded.length + 1);
   expect(screen.queryByText(/What to do/)).toBeNull();
   expect(retries()).toHaveLength(1);
 });

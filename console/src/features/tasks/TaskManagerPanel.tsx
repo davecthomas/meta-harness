@@ -11,7 +11,7 @@ import { usd } from "../../money";
 import { retryLimit } from "./Remedies";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
 import { stepOwner } from "./owners";
-import { Said, SaidDetails } from "../../components/Said";
+import { Said } from "../../components/Said";
 import type { Run } from "../../action";
 
 // The Task Manager, at the head of a task's page: who has the task, what the Task Manager saw, and for a task
@@ -197,7 +197,6 @@ export function TaskManagerPanel({ task, status, children, onChanged }: {
       <VoicePanel who="manager" note={`last checked ${when(standing.checked_at)}`} testId="task-manager-panel">
         <WaitsOnOutside system={system} size="lg" />
         <Text size="sm" mt={2} data-owner={stepOwner(task)}><Said served={says} raw={written} inline /></Text>
-        <SaidDetails served={says} raw={written} />
       </VoicePanel>
     );
   }
@@ -208,7 +207,6 @@ export function TaskManagerPanel({ task, status, children, onChanged }: {
     <VoicePanel who="manager" note={`last checked ${when(standing.checked_at)}`} testId="task-manager-panel">
       <Text fw={650} size={yours || mine ? "lg" : "sm"} lh={1.3} data-owner={stepOwner(task)}>{standing.panel?.opening ?? ""}</Text>
       <Text size="sm" mt={2}><Said served={says} raw={written} inline /></Text>
-      <SaidDetails served={says} raw={written} />
       {moves.length > 0 && <TaskMoves task={task} moves={moves} onChanged={onChanged} />}
       {(yours || mine) && <Text size="xs" c="dimmed" mt={6}>It has been this way since {when(standing.since)}. <Anchor component={Link} to="/help#stuck-tasks" size="xs">How I decide</Anchor></Text>}
       {children && <div style={{ marginTop: 12 }}>{children}</div>}

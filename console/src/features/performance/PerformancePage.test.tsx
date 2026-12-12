@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
@@ -339,6 +339,19 @@ test("a cloud bill read before, whose last read failed, keeps its numbers", asyn
   showCloud({ configured: true, harvested_at: "2026-11-23T10:00:00Z", error: "the billing query did not finish in time", note: "The Google Cloud bill, by service." }, 8.71);
   expect(await screen.findByTestId("cost-stats")).toBeTruthy();
   expect(screen.queryByTestId("cost-unread")).toBeNull();
+});
+
+test.each([
+  ["the gateway answered 502 at the spend read; GatewayError: upstream reset", "The last read failed: Upstream reset."],
+  ['{"error": {"code": 502, "message": "upstream reset"}}', "See the text as written."],
+])("a cost source whose last read failed says why, or where the error as written is, with a button that opens it (%s)", async (error, reads) => {
+  show({ ...COSTS, sources: { ...COSTS.sources, model: { configured: true, harvested_at: "2026-11-23T10:00:00Z", error, note: "What model calls cost, from each run's grant." } } });
+  const sources = await screen.findByTestId("cost-sources");
+  const line = await within(sources).findByText(/The last read failed:/);
+  expect(line.textContent).toContain(reads);
+  expect(line.textContent).not.toMatch(/failed:\s*$/);
+  fireEvent.click(within(line).getByRole("button", { name: "See the text as written" }));
+  expect((await screen.findByTestId("said-details")).textContent).toBe(error);
 });
 
 test("a rate under half a cent either way reads flat, and no rate draws nothing", () => {

@@ -1,37 +1,48 @@
-import { Anchor, Text } from "@mantine/core";
-import { Fragment, type ReactElement, type ReactNode } from "react";
+import { Anchor, Popover, Text, UnstyledButton } from "@mantine/core";
+import { IconInfoCircle } from "@tabler/icons-react";
+import { Fragment, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { say, sayServed, type Ref, type Served } from "../said";
+import { formal, say, sayServed, type Ref, type Served } from "../said";
 import { TaskName } from "./TaskName";
 import { IssueLink, PrLink } from "./ui";
+
+// What a line says in place of a text the cleaning left nothing of, so it never ends at a colon. The text as written
+// is one click away, as for any other sentence.
+const SEE = "See the text as written";
+
+// How text as written reads in a fold: its own line breaks kept, and a long word broken at the edge.
+const WRITTEN: CSSProperties = { whiteSpace: "pre-wrap", overflowWrap: "anywhere" };
 
 // What a person reads for a status change or a decision: the sentence the server wrote at the reader's voice
 // (said.py `served`), with the text as written one click away. The one place a page draws server text about the
 // state of work: docs/technical-design.md, "What Muxxy says", and the console's test of new cases (saidRules.test.ts).
+// inline: the sentence sits inside a line of the page's own words, where a Details fold cannot go, so its fold is a
+// small button after its words.
 export function Said({ served, raw, inline = false }: { served?: Partial<Served> | null; raw?: string | null; inline?: boolean }) {
   const { text, refs, cause, rest } = chosen(served, raw);
-  if (!text) return null;
-  // Inside a sentence the page draws the fold once, after its paragraph (SaidDetails).
-  const drawn = withRefs(text, refs);
-  if (inline) return <>{drawn}</>;
+  const folded = !!(cause || rest);
+  if (!text && !folded) return null;
+  const drawn = text ? withRefs(text, refs) : `${SEE}.`;
+  if (inline) return <>{drawn}{folded && <InlineFold served={served} cause={cause} rest={rest} />}</>;
   return (
     <>
       <Text size="sm" span>{drawn}</Text>
-      <Fold served={served} cause={cause} rest={rest} />
+      {folded && <Details><Unfolded served={served} cause={cause} rest={rest} /></Details>}
     </>
   );
 }
 
-// The words with case, punctuation, refs and spacing taken out, to tell whether one sentence holds another.
+// The words with case, punctuation, contractions, refs and spacing taken out, to tell whether one text says more
+// than another.
 function plain(text: string, refs?: Ref[]): string {
   let out = text;
   for (const r of refs ?? []) if (r.label) out = out.split(r.label).join(" ");
-  return out.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  return formal(out).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
-// What Said and SaidDetails both draw: the one sentence shown, and what is left for the fold. A fuller sentence that
-// holds the shown one takes its place, so the two never repeat each other. Raw text Muxxy wrote is left out once a
-// sentence came from it; a record with no mark keeps the raw text unless it matches what is drawn.
+// What Said draws: the one sentence shown, and what is left for the fold. A fuller sentence that holds the shown one
+// takes its place, so the two never repeat each other. Raw text Muxxy wrote is left out once a sentence came from it;
+// a record with no mark keeps the raw text unless it says what is drawn.
 function chosen(served?: Partial<Served> | null, raw?: string | null): { text: string; refs?: Ref[]; cause: string; rest: string } {
   const written = (served?.raw ?? raw ?? "").trim();
   // A record from before the server sent a sentence is cleaned here, inside Said only.
@@ -46,21 +57,53 @@ function chosen(served?: Partial<Served> | null, raw?: string | null): { text: s
       text = full;
       refs = served?.details?.refs;
     } else if (wide !== shown) cause = full;
-  } else if (full) cause = full;
+  } else if (full) {
+    text = full;
+    refs = served?.details?.refs;
+  }
   const mine = served?.raw_by === "muxxy" && !!text;
-  const rest = written && !mine && written !== text && written !== cause ? written : "";
+  const said = plain(written);
+  const rest = said && !mine && said !== plain(text) && said !== plain(cause) ? written : "";
   return { text, refs, cause, rest };
 }
 
-// What sits under Details for a sentence: the full sentence where it says more than what is drawn, then the text
-// as written, each only when it says more than what is already drawn.
-function Fold({ served, cause, rest }: { served?: Partial<Served> | null; cause: string; rest: string }) {
-  if (!cause && !rest) return null;
+// What a fold holds for a sentence: the full sentence where it says more than what is drawn, then the text as
+// written, each only when it says more than what is already drawn.
+function Unfolded({ served, cause, rest }: { served?: Partial<Served> | null; cause: string; rest: string }) {
   return (
-    <Details>
+    <>
       {cause && <Text size="sm" component="div" data-testid="said-full">{withRefs(cause, served?.details?.refs)}</Text>}
       {rest}
-    </Details>
+    </>
+  );
+}
+
+// What a person presses. A button cannot go inside one (HTML's rule, and axe's nested-interactive), so a sentence
+// drawn inside one leaves the text as written to what that control opens: a step's own words, a log entry.
+const CONTROLS = "a, button, summary, label, [role=button], [role=link], [role=option], [role=menuitem], [role=tab]";
+
+// The fold for a sentence inside a line: a small button after its words that opens the text as written in a popover,
+// which fits inside a paragraph where a Details fold cannot. Whether it sits inside a control is read from the page
+// before the first paint, so no caller has to say so.
+function InlineFold({ served, cause, rest }: { served?: Partial<Served> | null; cause: string; rest: string }) {
+  const at = useRef<HTMLSpanElement>(null);
+  const [free, setFree] = useState(false);
+  useLayoutEffect(() => setFree(!at.current?.closest(CONTROLS)), []);
+  return (
+    <span ref={at}>
+      {free && (
+        <Popover position="bottom-start" withArrow shadow="md" width={360}>
+          <Popover.Target>
+            <UnstyledButton aria-label={SEE} data-testid="said-fold" style={{ display: "inline-flex", verticalAlign: "-2px", marginLeft: 4, color: "var(--mantine-color-dimmed)" }}>
+              <IconInfoCircle size={14} aria-hidden />
+            </UnstyledButton>
+          </Popover.Target>
+          <Popover.Dropdown maw="calc(100vw - 32px)">
+            <Text size="xs" c="dimmed" component="div" style={WRITTEN} data-testid="said-details"><Unfolded served={served} cause={cause} rest={rest} /></Text>
+          </Popover.Dropdown>
+        </Popover>
+      )}
+    </span>
   );
 }
 
@@ -107,18 +150,12 @@ function local(text: string, until?: string | null): string {
   return text.replace(utc, at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZoneName: "short" }));
 }
 
-// The fold for a sentence drawn inline: the text as written, when it says more than the sentence.
-export function SaidDetails({ served, raw }: { served?: Partial<Served> | null; raw?: string | null }) {
-  const { cause, rest } = chosen(served, raw);
-  return <Fold served={served} cause={cause} rest={rest} />;
-}
-
 // The one fold for text as written: a recorded reason, a model's id, an error's message. Closed until opened.
 export function Details({ children, label = "Details" }: { children: ReactNode; label?: string }) {
   return (
     <details data-testid="said-details" style={{ marginTop: 4 }}>
       <summary style={{ cursor: "pointer", fontSize: "var(--mantine-font-size-xs)", color: "var(--mantine-color-dimmed)" }}>{label}</summary>
-      <Text size="xs" c="dimmed" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{children}</Text>
+      <Text size="xs" c="dimmed" style={WRITTEN}>{children}</Text>
     </details>
   );
 }

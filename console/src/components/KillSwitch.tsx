@@ -3,7 +3,7 @@ import { Alert, Button, Group, Modal, Stack, Text, TextInput, Tooltip } from "@m
 import { IconAlertTriangle, IconHourglass, IconPlayerPlay, IconPlayerStop } from "@tabler/icons-react";
 import { api } from "../api";
 import { forget as forgetData, readNow, useData } from "../data";
-import { Said, SaidDetails } from "./Said";
+import { Said } from "./Said";
 import { when } from "./ui";
 import { useAction } from "../action";
 import { Failed } from "./Failed";
@@ -147,7 +147,6 @@ export function KillSwitchBanner({ admin }: { admin: boolean }) {
         <Group justify="space-between" wrap="wrap" gap="sm">
           <Stack gap={2}>
             <Text size="sm">{by}{state.reason ? <>: <Said raw={state.reason} inline /></> : null}</Text>
-            <SaidDetails raw={state.reason} />
             {error && (
               <Text size="xs" data-testid="kill-switch-stale">
                 Muxxy could not read this again{readAt ? ` (last read ${when(new Date(readAt).toISOString())})` : ""}, so it may have changed: {error.replace(/\.$/, "").replace(/\. Try again$/, "")}. It tries again every 15 seconds.
