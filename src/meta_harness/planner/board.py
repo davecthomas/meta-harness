@@ -426,9 +426,9 @@ def already_done(row: dict, task: dict | None) -> str | None:
 
 
 def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) -> list[dict]:
-    """Give each of the goal's issue rows (progress.issues_progress) its decisions: column, says, at_work,
-    split_in_place, held_by_system, fixable, fix_note, remove_effect, set_aside_retry, set_aside_button,
-    already_done and undo_split. needs:
+    """Give each of the goal's issue rows (progress.issues_progress) its decisions: column, says, need_ref,
+    need_key, at_work, split_in_place, held_by_system, fixable, fix_note, remove_effect, set_aside_retry,
+    set_aside_button, already_done and undo_split. needs:
     the goal's needs (needs.of_goal), so the Board's Needs attention and the list of needs are the same. A row
     in Needs attention loses its `set_aside`, so no page lists it as set aside too."""
     by_id = {task["id"]: task for task in tasks}
@@ -468,14 +468,19 @@ def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) ->
         open_split = row.get("state") != "closed" and row.get("pr_state") != "merged" and replaced(row)
         states = parts_of(row, by_ref, needed) if open_split else None
         fixable, note = fix_offer(row, system)
+        # The ref whose need this card offers: a split issue offers its part's.
+        need_ref = states["needs"][0] if states and states["needs"] else None
+        offered = asked[need_ref or row["ref"]]
         row.update(
             {
                 "column": where,
                 "says": split_says(states, paused)
                 if states
                 else says(row, where, by_ref, asked[row["ref"]], system, ended, task, needed, paused, planned),
-                # The ref whose need this card offers: a split issue offers its part's.
-                "need_ref": (states["needs"][0] if states and states["needs"] else None),
+                "need_ref": need_ref,
+                # That need's key, the one the list serves (needs.key_of): a page finds the card's need by it, and
+                # keeps no rule of its own for which need asks about which issue.
+                "need_key": all_needs.key_of(offered) if offered else None,
                 "shown": shown_of(
                     row,
                     where,
