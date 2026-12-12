@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { api } from "../api";
+import { useChanges } from "../changes";
 import { changed, forget, readNow } from "../data";
 import { forgetNeeds } from "../features/overview/needsYou";
 import { Announcer } from "./Announcer";
@@ -22,7 +23,7 @@ function respond(body: unknown, status = 200) {
 }
 
 const need = (key: string, what: string) => ({ key, what, ref: "", action: "merge", task_id: "", pr_url: "", asks: "Merge", title: "CSV export", since: "", goal_id: "", goal: "", label: "" });
-const task = (id: string, title: string, status: string, over: boolean) => ({ id, title, status, standing: { over } });
+const task = (id: string, title: string, status: string, over: boolean, updated_at?: string) => ({ id, title, status, standing: { over }, updated_at });
 const goal = (id: string, title: string, status: string) => ({ id, title, statement: "", status, ended: status === "met" || status === "canceled" });
 
 // Serves what the Announcer and the store ask for, from what `now` holds at the time, and lists each request.
@@ -30,6 +31,7 @@ function serve(now: () => { needs?: ReturnType<typeof need>[]; tasks?: ReturnTyp
   vi.stubGlobal("fetch", (url: string) => {
     asked.push(url);
     const { needs = [], tasks = [], goals = [] } = now();
+    if (url.includes("stream-ticket")) return respond({ base: "https://edge.test", ticket: "t1" });
     if (url === "/v1/needs") return respond({ needs, count: needs.length, waiting: [], informs: [] });
     const one = url.match(/^\/v1\/(tasks|goals)\/([^/?]+)$/);
     if (one) {
@@ -46,10 +48,17 @@ function serve(now: () => { needs?: ReturnType<typeof need>[]; tasks?: ReturnTyp
   });
 }
 
-async function show() {
+// The app's frame, which follows the stream of changes while someone is signed in.
+function Frame() {
+  useChanges(true);
+  return null;
+}
+
+async function show(following = false) {
   render(
     <MantineProvider theme={theme} env="test">
       <MemoryRouter>
+        {following && <Frame />}
         <Announcer />
       </MemoryRouter>
     </MantineProvider>,
@@ -168,4 +177,125 @@ test("a goal that leaves the open goals on a whole read is read alone, and said 
   await waitFor(() => expect(region.textContent).toContain("Goal Export: Met"));
   await waitFor(() => expect(asked).toContain("/v1/goals/g-2"));
   expect(region.textContent).not.toContain("Docs");
+});
+
+// The event service's stream of changes: opened from a position, it sends each event after it, then each new one
+// while it is open. From below 0 it starts at the newest event.
+class Stream {
+  static log: { position: number; task_id: string; changes: string[]; time_utc: string }[] = [];
+  static opened: Stream[] = [];
+  listeners: Record<string, (message: { data: string }) => void> = {};
+  onopen: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  closed = false;
+  from: number;
+  constructor(public url: string) {
+    const asked = Number(new URL(url).searchParams.get("from_position"));
+    this.from = asked < 0 ? Math.max(0, ...Stream.log.map((e) => e.position)) : asked;
+    Stream.opened.push(this);
+    setTimeout(() => {
+      this.onopen?.();
+      for (const e of Stream.log) if (e.position > this.from) this.hear(e);
+    }, 0);
+  }
+  addEventListener(name: string, heard: (message: { data: string }) => void) {
+    this.listeners[name] = heard;
+  }
+  close() {
+    this.closed = true;
+  }
+  hear(e: (typeof Stream.log)[number]) {
+    if (!this.closed) this.listeners.event?.({ data: JSON.stringify(e) });
+  }
+  // A change to a task is made: each open stream sends it.
+  static happen(task_id: string) {
+    const e = { position: Stream.log.length + 1, task_id, changes: ["task"], time_utc: new Date().toISOString() };
+    Stream.log.push(e);
+    for (const stream of Stream.opened) stream.hear(e);
+  }
+}
+
+test("a task that ends while the stream is down is said once the stream opens again", async () => {
+  Stream.log = [];
+  Stream.opened = [];
+  vi.stubGlobal("EventSource", Object.assign(Stream, { CLOSED: 2 }));
+  let row = task("t-1", "Add export", "running", false);
+  const asked: string[] = [];
+  serve(() => ({ tasks: [row] }), asked);
+  const region = await show(true);
+  await waitFor(() => expect(Stream.opened).toHaveLength(1));
+
+  // A change names the task while it runs: the region remembers it is going.
+  act(() => Stream.happen("t-1"));
+  await waitFor(() => expect(asked).toContain("/v1/tasks/t-1"));
+  expect(region.textContent).toBe("");
+
+  // The stream drops, and the task ends before it opens again.
+  act(() => {
+    Stream.opened[0].close();
+    Stream.opened[0].onerror?.();
+  });
+  row = task("t-1", "Add export", "closed", true, new Date().toISOString());
+  Stream.happen("t-1");
+  await waitFor(() => expect(region.textContent).toContain("Task Add export: Done"));
+  expect(Stream.opened[1].url).toContain("from_position=1");
+});
+
+test("a task that ends while the tab is hidden is said when the tab is shown, after more changes than the tab keeps", async () => {
+  let row = task("t-1", "Add export", "running", false);
+  const asked: string[] = [];
+  serve(() => ({ tasks: [row] }), asked);
+  const region = await show();
+  await act(async () => {
+    await changed({ kinds: ["task"], task: "t-1" });
+  });
+  await waitFor(() => expect(asked).toContain("/v1/tasks/t-1"));
+
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  row = task("t-1", "Add export", "closed", true, new Date().toISOString());
+  const config = Array.from({ length: 600 }, () => ({ kinds: ["config"] as const }));
+  await act(async () => {
+    await changed([{ kinds: ["task"], task: "t-1" }, ...config]);
+  });
+  expect(region.textContent).toBe("");
+  hidden.mockRestore();
+  act(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await waitFor(() => expect(region.textContent).toContain("Task Add export: Done"));
+});
+
+test("a task first named by the change that ends it is said once, and an old ended task named later is not", async () => {
+  const asked: string[] = [];
+  const now = new Date().toISOString();
+  const hourAgo = new Date(Date.now() - 3_600_000).toISOString();
+  serve(() => ({ tasks: [task("t-1", "Add export", "closed", true, now), task("t-2", "Old docs", "closed", true, hourAgo)] }), asked);
+  const region = await show();
+  await act(async () => {
+    await changed({ kinds: ["task"], task: "t-1", at: Date.now() });
+  });
+  await waitFor(() => expect(region.textContent).toContain("Task Add export: Done"));
+
+  await act(async () => {
+    await changed({ kinds: ["task"], task: "t-1", at: Date.now() });
+    await changed({ kinds: ["task"], task: "t-2", at: Date.now() });
+  });
+  await waitFor(() => expect(asked.filter((url) => url === "/v1/tasks/t-1")).toHaveLength(2));
+  await waitFor(() => expect(asked).toContain("/v1/tasks/t-2"));
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 50));
+  });
+  expect(region.textContent?.match(/Add export/g)).toHaveLength(1);
+  expect(region.textContent).not.toContain("Old docs");
+});
+
+test("a task first heard of in changes made over some minutes is said when it ended among them", async () => {
+  const minutes = (n: number) => Date.now() - n * 60_000;
+  serve(() => ({ tasks: [task("t-1", "Add export", "closed", true, new Date(minutes(5)).toISOString())] }));
+  const region = await show();
+  // A tab out of view heard the task named while it ran and again after it ended, and tells both at once.
+  await act(async () => {
+    await changed([{ kinds: ["task"], task: "t-1", at: minutes(10) }, { kinds: ["task"], task: "t-1", at: minutes(2) }]);
+  });
+  await waitFor(() => expect(region.textContent).toContain("Task Add export: Done"));
 });

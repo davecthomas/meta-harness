@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { VisuallyHidden } from "@mantine/core";
 import { api, goalTitle, type Goal, type Task } from "../api";
-import { fresh, held, shown, useNamed } from "../data";
+import { fresh, held, shown, useNamed, type Heard } from "../data";
 import { useOpenGoals } from "../features/goals/openGoals";
 import { useNeedsYou } from "../features/overview/needsYou";
 import { statusOf } from "../features/tasks/shownStatus";
@@ -17,11 +17,21 @@ import { statusLabel } from "./status";
 // - a goal: the open goals, the one read every part that shows them shares (goals/openGoals.ts). One that leaves
 //   them is said from its own row, which the store reads alone when a change names the goal;
 // - a task: each one a change names (data.ts `useNamed`), from its own row read through the store, against how it
-//   stood before. The server lists no tasks by whether they are over, so no list could hold every one going.
+//   stood before. The server lists no tasks by whether they are over, so no list could hold every one going. A task
+//   it first hears of is said when its row is over and last changed when the changes that named it were made.
 
 const KEPT = 10;
 // The most tasks whose standing the region keeps: the oldest go first.
 const MOST_TASKS = 500;
+// How near a task's last update must be to the changes that named it, for a task first heard of that is over to be
+// said: it ended with one of them, and is not an old ended task a later change named.
+const ENDED_WITHIN_MS = 60_000;
+
+// Whether a task's row last changed when the changes that named it were made, give or take ENDED_WITHIN_MS.
+function changedThen(task: Task, heard: Heard): boolean {
+  const at = Date.parse(task.updated_at);
+  return at >= heard.first - ENDED_WITHIN_MS && at <= heard.last + ENDED_WITHIN_MS;
+}
 
 export function Announcer() {
   const { items } = useNeedsYou();
@@ -59,8 +69,8 @@ export function Announcer() {
     }
   }, [goals, say]);
 
-  // Whether each task a change named was over when last read. A task first named takes its standing from the row
-  // the store holds, when a page read one; one the console never read is only remembered.
+  // Whether each task a change named was over when last read. A task first named is going when a page read it going.
+  // The store may hold one that is over from a read after it ended, so that row says nothing of how it stood before.
   const over = useRef(new Map<string, boolean>());
   const remember = (id: string, now: boolean) => {
     over.current.delete(id);
@@ -68,14 +78,15 @@ export function Announcer() {
     if (over.current.size > MOST_TASKS) over.current.delete(over.current.keys().next().value!);
   };
   useNamed(({ task }) => {
-    for (const id of task) {
+    for (const [id, heard] of task) {
       const row = held("task", id) as Task | null;
-      if (!over.current.has(id) && row) remember(id, !!row.standing?.over);
+      if (!over.current.has(id) && row && !row.standing?.over) remember(id, false);
       fresh(api.task(id)).then(
         (now) => {
           const was = over.current.get(id);
-          remember(id, !!now.standing?.over);
-          if (was === false && now.standing?.over) say(`Task ${now.title}: ${statusLabel(statusOf(now))}`);
+          const ended = !!now.standing?.over;
+          remember(id, ended);
+          if (ended && (was === false || (was === undefined && changedThen(now, heard)))) say(`Task ${now.title}: ${statusLabel(statusOf(now))}`);
         },
         () => undefined,
       );
