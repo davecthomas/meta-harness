@@ -128,6 +128,67 @@ async def test_wait_checks_still_fails_a_head_on_a_failure_of_its_own(monkeypatc
     assert result.inherited == ["lint"]
 
 
+# --- The checks' event ---------------------------------------------------------------------------------
+
+
+async def test_a_check_that_failed_then_passed_at_one_head_records_two_events(monkeypatch):
+    """The id was the task and the head, so a person who re-ran a failed job at the same head got a new outcome
+    the event service dropped: the task's path kept "checks failed", and what reads the checks read the old one."""
+    host = Host({"h1": [_run("tests", "failure"), _run("lint")]})
+    _on_github(monkeypatch, host)
+    # What the event service keeps: one event for each event id.
+    stored: dict[str, dict] = {}
+    monkeypatch.setattr(
+        activities.events, "emit", lambda kind, payload, **fields: stored.setdefault(fields["event_id"], payload)
+    )
+    request = ChecksRequest(repo=REPO, head_sha="h1", task_id="t-1", base="main")
+
+    await ActivityEnvironment().run(activities.wait_checks, request)
+    await ActivityEnvironment().run(activities.wait_checks, request)
+    # A person re-runs the failed job at the same head, and it passes.
+    host.runs["h1"] = [_run("tests"), _run("lint")]
+    await ActivityEnvironment().run(activities.wait_checks, request)
+
+    assert [p["state"] for p in stored.values()] == ["failed", "passed"], "one event for each outcome"
+
+
+async def test_the_sweep_and_the_runs_wait_that_see_one_outcome_record_one_event(monkeypatch):
+    from meta_harness.code_hosts import PullRequest
+    from meta_harness.planner import sweep
+
+    host = Host({"h1": [_run("tests", "failure"), _run("lint", "failure"), _run("docs")]})
+    _on_github(monkeypatch, host)
+    ids: list[str] = []
+    monkeypatch.setattr(activities.events, "emit", lambda kind, payload, **fields: ids.append(fields["event_id"]))
+
+    class Events:
+        def emit(self, kind, payload=None, **fields):
+            ids.append(fields["event_id"])
+
+    request = ChecksRequest(repo=REPO, head_sha="h1", task_id="t-1", base="main")
+    await ActivityEnvironment().run(activities.wait_checks, request)
+    pull = PullRequest(REPO, 7, f"https://github.com/{REPO}/pull/7", "open", "h1", "", base="main")
+    await sweep._record_checks({"id": "g-1"}, {"id": "t-1"}, pull, host, Events())
+
+    assert len(ids) == 2 and ids[0] == ids[1], "whoever sees it first, and in whatever order it lists the failures"
+
+
+async def test_a_rerun_after_a_persons_retry_at_the_same_head_records_its_own_event(monkeypatch):
+    """A person's retry gives each check a re-run again, and the ledger counts it. Its event had the id of the
+    re-run before the retry, so the event service dropped it."""
+    from meta_harness.supervisor import ledger
+
+    monkeypatch.setattr(ledger, "write", lambda record: None)
+    ids: list[str] = []
+    monkeypatch.setattr(activities.events, "emit", lambda kind, payload, **fields: ids.append(fields["event_id"]))
+
+    for retries in (0, 0, 1):
+        await activities._record_rerun("t-1", "h1", ["tests"], 2, "checks_failed", "a fix run", retries=retries)
+
+    assert ids[0] == ids[1] == activities.events.stable_id("t-1", "rerun_checks", "h1"), "the id it always had"
+    assert ids[2] != ids[0]
+
+
 # --- A merge GitHub refused ------------------------------------------------------------------------------
 
 

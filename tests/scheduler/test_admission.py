@@ -68,9 +68,12 @@ class Events:
     def __init__(self, spent=None):
         self.spent = spent or {}
         self.emitted = []
+        # What the event service keeps: one event for each event id.
+        self.stored: dict[str, tuple] = {}
 
     def emit(self, event_type, payload=None, **fields):
         self.emitted.append((event_type, payload, fields.get("task_id")))
+        self.stored.setdefault(fields.get("event_id") or str(uuid.uuid4()), (event_type, fields.get("task_id")))
 
     def read(self, from_position, limit, task_id=None, event_type=None):
         return {"events": [{"payload": {"spent_usd": str(s)}} for s in self.spent.get(task_id, [])]}
@@ -118,6 +121,26 @@ async def test_two_tasks_on_one_repo_area_run_in_turn(repo):
     result = await admission.pass_once()
     assert result.released == [first]
     assert result.started == [second]
+
+
+async def test_a_task_admitted_again_after_a_retry_records_a_second_admission(repo):
+    """Its id was the task alone, so the event service dropped every admission after the first, and a retried
+    task's path showed a wait for the scheduler that never ended."""
+    tasks, events = Tasks(), Events()
+    task_id = tasks.add(repo)
+    tasks.tasks[task_id]["status_changed_at"] = "2026-12-12T09:00:00+00:00"
+    admission, started = _admission(tasks, events=events)
+    await admission.pass_once()
+
+    # Its run fails, and a person retries it: it joins the queue again.
+    tasks.tasks[task_id]["status"] = "failed"
+    await admission.pass_once()
+    tasks.tasks[task_id].update(status="queued", status_changed_at="2026-12-12T10:00:00+00:00")
+    await admission.pass_once()
+
+    assert started == [task_id, task_id]
+    admitted = [kind for kind, _ in events.stored.values() if kind == "task_admitted"]
+    assert len(admitted) == 2, "the event service keeps both admissions"
 
 
 async def test_a_task_behind_several_holders_names_them_all_in_one_order_every_pass(repo):

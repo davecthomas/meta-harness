@@ -282,7 +282,9 @@ class Admission:
                 {"repo": task["repo"], "areas": areas_for(task)},
                 task_id=task["id"],
                 actor="scheduler",
-                event_id=stable_event_id("task_admitted", task["id"]),
+                # Once for each time the task joins the queue: a retried task is admitted again, and that admission
+                # is its own event, as task_unblocked's is.
+                event_id=stable_event_id("task_admitted", task["id"], since=task.get("status_changed_at")),
             )
             result.started.append(task["id"])
 

@@ -4,7 +4,7 @@ A task whose workflow ended review_unresolved, failed or canceled, or ended read
 a new RunTask workflow. Its pull request, when it is still open, already holds the earlier work, so the new
 workflow goes back into the review loop on it (or straight to the merge) rather than starting over. This
 activity reads what that takes: the pull request's state, branch and head from the code host, the pair that
-wrote it, and the task's earlier runs, so the new workflow's runs are numbered after them.
+wrote it, and the task's earlier runs and routes, so the new workflow's runs and routes are numbered after them.
 
 A task with no pull request that was sent back after a failure that was not the work's (failures.goes_on) goes on
 from its last coding run's work, the way a run paused with its goal does (pause_activities.py). So this activity
@@ -50,6 +50,8 @@ class ResumeState:
     # can no longer be resolved: the retry then starts from the base.
     last_run: str = ""
     last_by: Candidate | None = None
+    # The task's highest route number so far, which the new workflow's routes are numbered after (0 for none).
+    route_no: int = 0
 
 
 def _earlier_runs(task_id: str, began: str | None = None) -> tuple[list[Attempt], list[Attempt]]:
@@ -81,6 +83,17 @@ def _earlier_runs(task_id: str, began: str | None = None) -> tuple[list[Attempt]
         for row in rows
     ]
     return [attempt for attempt, _ in runs], [attempt for attempt, current in runs if current]
+
+
+def _last_route(task_id: str) -> int:
+    """The task's highest recorded route number, or 0 when it was never routed. Numbered from 1 again, a sent-back
+    task's first route took an earlier workflow's number: the store kept the old routing_decision row, the event
+    service dropped the new task_routed event, and what reads the task's tier read the old one."""
+    with db.session(autocommit=True) as conn:
+        row = conn.execute(
+            "SELECT coalesce(max(route_no), 0) FROM run_service.routing_decision WHERE task_id = %s", (task_id,)
+        ).fetchone()
+    return int(row[0]) if row else 0
 
 
 def last_clean_review(task_id: str) -> tuple[str, str]:
@@ -135,12 +148,13 @@ async def resume_state(task_id: str) -> ResumeState:
     except TaskApiError as err:
         raise _task_api_error(err) from err
     attempts, current = await asyncio.to_thread(_earlier_runs, task_id, task.get("work_began_at"))
+    route_no = await asyncio.to_thread(_last_route, task_id)
     pr_url = task.get("pr_url") or ""
     if not pr_url or code_hosts.is_local(task["repo"]):
         if task.get("resume") != failures.GOES_ON:
-            return ResumeState(attempts=attempts)
+            return ResumeState(attempts=attempts, route_no=route_no)
         last_run, last_by = last_coding_run(current)
-        return ResumeState(attempts=attempts, last_run=last_run, last_by=last_by)
+        return ResumeState(attempts=attempts, last_run=last_run, last_by=last_by, route_no=route_no)
     try:
         repo, number = code_hosts.pr_number(pr_url)
         pull = await code_hosts.of().pull_request(repo, number)
@@ -163,4 +177,5 @@ async def resume_state(task_id: str) -> ResumeState:
         attempts=attempts,
         clean_head=clean_head,
         clean=clean,
+        route_no=route_no,
     )

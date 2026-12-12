@@ -3,6 +3,7 @@
 
 import asyncio
 import json
+import uuid
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -60,6 +61,47 @@ def test_the_routing_record_and_the_event_name_the_classifier(monkeypatch):
 
     assert stored == ["claude:claude-haiku-5-5"]
     assert sent[0][0] == "task_routed" and sent[0][1]["classifier"] == "claude:claude-haiku-5-5"
+
+
+def _route() -> RouteResult:
+    return RouteResult(
+        tier="standard", method="classifier", confidence=0.8, candidates=[], tiers=["standard"],
+        on_exhausted="escalate", classifier_usd="0.0001", config_id=None, classifier="claude:claude-haiku-5-5",
+    )  # fmt: skip
+
+
+async def test_a_retried_tasks_first_route_records_a_second_row_and_a_second_event(conn, monkeypatch):
+    """Each workflow numbered its routes from 1, so after a retry the store kept the first workflow's row and the
+    event service dropped the new event: what read the task's tier read the first workflow's."""
+    from meta_harness import migrations
+    from meta_harness.run_service import resume_activities
+
+    migrations.apply(conn)
+    task_id = f"t-{uuid.uuid4().hex[:10]}"
+    # What the event service keeps: one event for each event id.
+    sent: dict[str, dict] = {}
+    monkeypatch.setattr(
+        task_activities.events, "emit", lambda kind, payload, **fields: sent.setdefault(fields["event_id"], payload)
+    )
+
+    class Tasks:
+        def get(self, asked: str) -> dict:
+            return {"id": asked, "repo": "owner/repo", "pr_url": None, "resume": None, "work_began_at": None}
+
+    monkeypatch.setattr(resume_activities, "_tasks", lambda: Tasks())
+
+    await ActivityEnvironment().run(task_activities.record_route, RouteRecord(task_id, 1, "", "", _route()))
+    # A person retries it: its new workflow numbers its routes after the ones the task has.
+    state = await ActivityEnvironment().run(resume_activities.resume_state, task_id)
+    await ActivityEnvironment().run(
+        task_activities.record_route, RouteRecord(task_id, state.route_no + 1, "", "", _route())
+    )
+
+    rows = conn.execute(
+        "SELECT route_no FROM run_service.routing_decision WHERE task_id = %s ORDER BY route_no", (task_id,)
+    ).fetchall()
+    assert state.route_no == 1 and [r[0] for r in rows] == [1, 2]
+    assert [p["route_no"] for p in sent.values()] == [1, 2], "the event service keeps both events"
 
 
 def test_a_route_from_before_the_field_reads_back_with_no_classifier():
