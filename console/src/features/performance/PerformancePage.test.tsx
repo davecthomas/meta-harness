@@ -180,23 +180,60 @@ test("the breakdown, bucket and filters are asked for from the URL", async () =>
 
 test("a regular user is told they see their own model costs, with no sources and no source breakdown", async () => {
   show({ ...COSTS, scope: "own", group_by: "kind", series: [{ key: "task", usd: [0, 1, 0.25], total: 1.25 }], sources: { model: COSTS.sources.model } }, "/costs?by=run");
-  expect((await screen.findByTestId("own-scope")).textContent).toContain("what the model calls cost for the goals you created");
+  expect((await screen.findByTestId("own-scope")).textContent).toContain("the goals you created");
   expect(screen.queryByTestId("cost-sources")).toBeNull();
   await waitFor(() => expect(screen.queryByRole("radio", { name: "Cloud" })).toBeNull());
   const options = [...(screen.getByLabelText("Break down by") as HTMLSelectElement).options].map((o) => o.value);
   expect(options).toEqual(["model", "run", "goal", "repo", "operator", "label", "outcome"]);
 });
 
-test("a regular user who picks another range reads no key numbers for it", async () => {
+test("a regular user sees the key numbers and the goal costs of their own goals, for the range they pick", async () => {
   const all: string[] = [];
-  const asked = show({ ...COSTS, scope: "own" }, "/performance", NUMBERS, all);
-  await screen.findByTestId("own-scope");
-  const month = rangeDays(30).from;
+  const board = {
+    metric: "dollar-hours per successful task", rank: 2, of: 2, multiple_of_best: 2, tasks: 9,
+    rows: [{ rank: 1, harness: "pi", model: "opus", skills: "small", value: 1.17, muxxy: false }, { rank: 2, harness: "Muxxy", model: "", skills: "", value: 2.345, muxxy: true }],
+  };
+  show({ ...COSTS, scope: "own" }, "/performance", { ...NUMBERS, leaderboard: board }, all);
+  expect((await screen.findByTestId("own-scope")).textContent).toBe(
+    "This page shows the goals you created: what their model calls cost and how their tasks went. An admin sees every goal's cost.",
+  );
+  // The API holds both reads to the person's own goals: the page shows what it serves.
+  expect((await screen.findByTestId("dollar-hours")).textContent).toContain("1.50median");
+  expect((await screen.findByTestId("goal-costs")).textContent).toContain("Goal Cost Composition");
+  // The words say the figures are theirs, not every user's.
+  expect(screen.getByTestId("key-numbers-note").textContent).toBe(
+    "12 tasks of your goals finished in this range, 9 merged. $68.00 spent: $20.00 in review and fix runs, $0.00 on planning, and $11.00 on tasks that did not merge.",
+  );
+  expect(screen.getByTestId("board-bar-muxxy").textContent).toContain("Muxxy on your goals");
+  const week = rangeDays(7);
+  expect(all).toContain(`/v1/performance?from=${week.from}&to=${week.to}`);
+  expect(all).toContain(`/v1/costs/goals?from=${week.from}&to=${week.to}`);
+
+  const month = rangeDays(30);
   fireEvent.click(screen.getByRole("radio", { name: "30 days" }));
-  await waitFor(() => expect(asked.some((url) => url.includes(`from=${month}`))).toBe(true));
+  await waitFor(() => expect(all).toContain(`/v1/performance?from=${month.from}&to=${month.to}`));
+  await waitFor(() => expect(all).toContain(`/v1/costs/goals?from=${month.from}&to=${month.to}`));
   expect(screen.getByTestId("own-scope")).toBeTruthy();
-  // The key numbers and goal costs are an admin's: no read of them starts for the new range.
-  expect(all.filter((url) => url.includes(`from=${month}`) && !url.startsWith("/v1/costs?"))).toEqual([]);
+});
+
+// A range of November, for the Records start note.
+const NOVEMBER = "/performance?range=custom&from=2026-11-01&to=2026-11-30";
+
+test("a range that starts before the first record says when the records start", async () => {
+  show(COSTS, NOVEMBER, { ...NUMBERS, first_record: "2026-11-10" });
+  expect((await screen.findByTestId("records-start")).textContent).toBe("Records start Nov 10");
+});
+
+test("a range that starts on or after the first record has no Records start note", async () => {
+  show(COSTS, NOVEMBER, { ...NUMBERS, first_record: "2026-10-20" });
+  await screen.findByTestId("key-numbers-note");
+  expect(screen.queryByTestId("records-start")).toBeNull();
+});
+
+test("a regular user is told when their own records start, since their figures start there too", async () => {
+  show({ ...COSTS, scope: "own" }, NOVEMBER, { ...NUMBERS, first_record: "2026-11-10" });
+  await screen.findByTestId("own-scope");
+  expect((await screen.findByTestId("records-start")).textContent).toBe("Records start Nov 10");
 });
 
 test("a new range keeps the totals, the key numbers and the goal costs on screen until its answers land", async () => {

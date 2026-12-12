@@ -69,6 +69,18 @@ test("with no figure to place, the rank says so and the board is still the measu
   expect(screen.getByTestId("board-rank").textContent).toContain("No task finished in this range, so there is nothing to rank");
 });
 
+test("for a person who sees only their own goals, Muxxy's row says the figure is of their goals", async () => {
+  show(<><RankCard board={BOARD} own /><BoardChart board={BOARD} own /></>);
+  expect(screen.getByTestId("board-bar-muxxy").textContent).toBe("Muxxy on your goals2.50");
+  fireEvent.click(screen.getByRole("button", { name: "Show the leaderboard" }));
+  expect((await screen.findByTestId("board-row-muxxy")).textContent).toBe("3Muxxy on your goals2.50");
+});
+
+test("for a person who sees only their own goals, no figure to place says none of their tasks finished", () => {
+  show(<RankCard board={{ ...BOARD, rank: null, of: 3, multiple_of_best: null, tasks: 0, rows: BOARD.rows.filter((r) => !r.muxxy) }} own />);
+  expect(screen.getByTestId("board-rank").textContent).toContain("None of your tasks finished in this range, so there is nothing to rank");
+});
+
 afterEach(() => vi.unstubAllGlobals());
 
 test("at phone width every model name shows in full above its bar", () => {

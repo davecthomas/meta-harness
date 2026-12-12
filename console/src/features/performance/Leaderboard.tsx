@@ -7,20 +7,21 @@ import { dollarHours } from "../../money";
 
 // Where Muxxy's dollar-hours per successful task stands among measured harness and model pairs: its rank as a
 // big number, the whole board in a dialog with Muxxy in its place, and every figure on one line, on a
-// logarithmic scale, since they span from under 1 to several hundred. Lower is better.
+// logarithmic scale, since they span from under 1 to several hundred. Lower is better. own: the figure is over
+// the person's own goals alone (the costs answer's scope), so Muxxy's row says so.
 
 // What a row's skills are called: a reader does not know the skill packages by name.
 const SKILLS: Record<string, string> = { none: "no skills", small: "small", heavy: "Heavy" };
-const nameOf = (row: BoardRow) =>
-  row.muxxy ? "Muxxy" : [row.harness, row.model, SKILLS[row.skills ?? ""]].filter(Boolean).join(" · ");
+const nameOf = (row: BoardRow, own: boolean) =>
+  row.muxxy ? (own ? "Muxxy on your goals" : "Muxxy") : [row.harness, row.model, SKILLS[row.skills ?? ""]].filter(Boolean).join(" · ");
 
 // The row that is Muxxy has its mark beside the name, at the height of the text, so a glance finds it.
-function Name({ row, size }: { row: BoardRow; size: number }) {
-  if (!row.muxxy) return <>{nameOf(row)}</>;
+function Name({ row, size, own }: { row: BoardRow; size: number; own: boolean }) {
+  if (!row.muxxy) return <>{nameOf(row, own)}</>;
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 6, verticalAlign: "middle" }}>
       <img src={symbol} alt="" height={size} data-testid="board-logo" style={{ display: "block" }} />
-      Muxxy
+      {nameOf(row, own)}
     </span>
   );
 }
@@ -39,7 +40,7 @@ export function along(value: number, ticks: number[]): number {
   return Math.min(1, Math.max(0, (Math.log10(value) - low) / (high - low)));
 }
 
-export function BoardChart({ board }: { board: Board }) {
+export function BoardChart({ board, own = false }: { board: Board; own?: boolean }) {
   // Below the sm breakpoint a name goes above its bar and wraps, so it shows in full.
   const phone = useMediaQuery("(max-width: 47.99em)") ?? false;
   if (board.rows.length === 0) return null;
@@ -54,7 +55,7 @@ export function BoardChart({ board }: { board: Board }) {
         {board.rows.map((row) => {
           const name = (
             <Text size="xs" w={phone ? undefined : 210} ta={phone ? "left" : "right"} fw={row.muxxy ? 700 : 400} c={row.muxxy ? undefined : "dimmed"} lineClamp={phone ? undefined : 1} style={{ flex: "none" }}>
-              <Name row={row} size={14} />
+              <Name row={row} size={14} own={own} />
             </Text>
           );
           return (
@@ -99,7 +100,7 @@ export function BoardChart({ board }: { board: Board }) {
 }
 
 // The rank, large, with the board one press away.
-export function RankCard({ board }: { board: Board }) {
+export function RankCard({ board, own = false }: { board: Board; own?: boolean }) {
   const [open, setOpen] = useState(false);
   const mine = board.rows.find((r) => r.muxxy);
   if (board.rows.length === 0) return null;
@@ -112,7 +113,9 @@ export function RankCard({ board }: { board: Board }) {
           ? board.rank === 1
             ? `The cheapest, at ${dollarHours(mine.value)}`
             : `${dollarHours(mine.value)}, ${board.multiple_of_best >= 10 ? Math.round(board.multiple_of_best) : board.multiple_of_best.toFixed(1)} times the cheapest`
-          : "No task finished in this range, so there is nothing to rank"}
+          : own
+            ? "None of your tasks finished in this range, so there is nothing to rank"
+            : "No task finished in this range, so there is nothing to rank"}
         {" · "}
         <Anchor component="button" type="button" size="xs" onClick={() => setOpen(true)}>Show the leaderboard</Anchor>
       </Text>
@@ -130,7 +133,7 @@ export function RankCard({ board }: { board: Board }) {
               {board.rows.map((row) => (
                 <Table.Tr key={row.rank} data-testid={row.muxxy ? "board-row-muxxy" : "board-row"} style={row.muxxy ? { background: "var(--mantine-color-violet-light)" } : undefined}>
                   <Table.Td fw={row.muxxy ? 700 : 400}>{row.rank}</Table.Td>
-                  <Table.Td fw={row.muxxy ? 700 : 400}><Name row={row} size={20} /></Table.Td>
+                  <Table.Td fw={row.muxxy ? 700 : 400}><Name row={row} size={20} own={own} /></Table.Td>
                   <Table.Td ta="right" fw={row.muxxy ? 700 : 400} style={{ fontVariantNumeric: "tabular-nums" }}>{dollarHours(row.value)}</Table.Td>
                 </Table.Tr>
               ))}
