@@ -167,6 +167,7 @@ from meta_harness.planner.sweep import (
     still_as_read,
 )
 from meta_harness.planner.tracker import Tracker, TrackerError, outside_author, parse_ref
+from meta_harness.trackers import jira as jira_tracker
 from meta_harness.trackers import registry as tracker_registry
 from meta_harness.trackers.base import ASSIGNEE, Source
 from meta_harness.supervisor import explain, ledger
@@ -1286,6 +1287,7 @@ def create_app(
     prompts.check_settings()
     health_settings.check_settings()
     themes.check_settings()
+    jira_tracker.check_allowed_hosts()
     draft = drafter or drafting.draft_goal
 
     # What a console user is told when they start a goal before connecting GitHub. The console draws the

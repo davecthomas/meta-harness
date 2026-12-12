@@ -5,7 +5,7 @@ import pytest
 from meta_harness.github_app import GitHubAppError
 from meta_harness.trackers import DONE, IN_PROGRESS, TODO, GitHubTracker, Tracker, TrackerError, Trackers
 from meta_harness.trackers import registry
-from meta_harness.trackers.base import scheme_of
+from meta_harness.trackers.base import NO_STATUS, Ready, scheme_of
 
 pytestmark = pytest.mark.usefixtures("unchecked_text")
 
@@ -353,3 +353,16 @@ def test_a_closed_github_issue_says_whether_it_was_completed_or_not_planned():
     ]
     assert closed == ["done", "wont_do", ""]
     assert github._issue("o/r", {**base, "state": "open", "state_reason": "reopened"}).closed_as == ""
+
+
+async def test_a_tracker_with_no_statuses_says_so_and_asks_nothing():
+    """Told apart from a Jira project that names no pick-up status, which needs a setting (filings.settle)."""
+    from meta_harness.trackers import OwnTracker
+
+    def no_database():
+        raise AssertionError("the own tracker read its issues")
+
+    apps = Apps({})
+
+    assert await GitHubTracker(apps).make_ready(REF) == Ready(NO_STATUS) and apps.calls == []
+    assert await OwnTracker(no_database).make_ready("mh:i-0123456789ab") == Ready(NO_STATUS)
