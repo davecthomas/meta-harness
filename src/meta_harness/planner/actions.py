@@ -1687,6 +1687,9 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         return f"{name} has not started{': ' + why if why else ''}."
     waiting = (task or {}).get("waiting_on")
     if action == "open_task" and waiting == "budget":
+        # The one budget the hold names, from the same request its button reads (asks).
+        if ((task or {}).get("budget_request") or {}).get("for") == "goal":
+            return f"{name} is paused: its goal has too little budget left."
         return f"{name} reached its spend limit."
     if action == "open_task" and waiting == "operator_review":
         return f"{name} waits for the review {task.get('review_claimed_by') or 'an operator'} took over."

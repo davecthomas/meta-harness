@@ -16,6 +16,8 @@ import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
+from meta_harness import budget_request
+
 if TYPE_CHECKING:
     from meta_harness.supervisor.failures import Read
 
@@ -46,6 +48,25 @@ CLEAN_CONFLICT = _said(
     "once that review is clean.",
     ["task", "retry"],
 )
+# A running task held for budget, for its own spend limit or for its goal's budget (budget_request.held_for).
+BUDGET_HOLD = {
+    "kind": "budget_hold",
+    **_said(
+        "Paused: the task reached its spend limit",
+        "Muxxy keeps the work so far, and the run goes on as soon as the task has more to spend.",
+        "Open the task and raise its spend limit to carry on, or end it there.",
+        ["task"],
+    ),
+}
+BUDGET_HOLD_GOAL = {
+    "kind": "budget_hold_goal",
+    **_said(
+        "Paused: the goal has too little budget left",
+        "Muxxy keeps the work so far, and the run goes on as soon as the goal has more to spend.",
+        "Open the task and raise the goal's budget to carry on, or end it there.",
+        ["task"],
+    ),
+}
 
 
 class _Found:
@@ -332,16 +353,9 @@ def diagnose(task: dict, situation: str = "") -> Diagnosis | None:
     status = str(task.get("status") or "")
     reason = task.get("status_reason")
     if status == "running" and task.get("waiting_on") == "budget":
-        return {
-            "kind": "budget_hold",
-            **_said(
-                "Paused: the task reached its spend limit",
-                "The run is paused and its work so far is kept. It continues as soon as it has more to spend.",
-                "Open the task and raise its spend limit to carry on, or end it there.",
-                ["task"],
-            ),
-            "detail": reason or "",
-        }
+        # Only the one budget that lifts the hold, as the supervisor's decision names it.
+        held = BUDGET_HOLD_GOAL if budget_request.held_for(reason) == "goal" else BUDGET_HOLD
+        return {**held, "detail": reason or ""}
     if status not in FAILED:
         return None
     found = of_reason(
