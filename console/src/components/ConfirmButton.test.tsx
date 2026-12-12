@@ -4,6 +4,7 @@ import { expect, test, vi } from "vitest";
 import { ConfirmButton } from "./ConfirmButton";
 import { theme } from "../theme";
 import { ApiError } from "../client";
+import { SHOWS_IF_MADE } from "../action";
 
 // An action that cannot be taken back asks first, and says what happened when it fails.
 
@@ -58,7 +59,7 @@ test("a change whose answer never came back is not said to have changed nothing"
     const failed = await screen.findByTestId("confirm-failed");
     expect(failed.textContent).not.toContain("Nothing changed");
     expect(failed.textContent).toContain("Muxxy may have made the change anyway");
-    expect(failed.textContent).toContain("Reload the page to check before you try again");
+    expect(failed.textContent).toContain(SHOWS_IF_MADE);
     shown.unmount();
   }
 });

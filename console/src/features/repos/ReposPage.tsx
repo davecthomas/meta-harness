@@ -12,7 +12,7 @@ import { BaseBadge } from "./RepoMarker";
 import { useReposHealth } from "./health";
 import { useRepoTabs } from "./tabs";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
-import { useData } from "../../data";
+import { READS_AGAIN, useData } from "../../data";
 
 // Everything about the repos Muxxy works in, in one place: how each one's own checks and deploy stand (Health),
 // the pull requests Muxxy opened in each (Activity), and the settings Muxxy keeps for it (Settings). Goals stay
@@ -161,7 +161,7 @@ function RepoBox({ repo }: { repo: RepoHealth }) {
 
 function Health() {
   const { health, error } = useReposHealth();
-  if (!health) return error ? <ErrorAlert error={error} /> : <Center h={200}><Loader /></Center>;
+  if (!health) return error ? <ErrorAlert error={error} next={READS_AGAIN} /> : <Center h={200}><Loader /></Center>;
   if (health.repos.length === 0) {
     return (
       <Paper withBorder p="lg" radius="md" data-testid="no-repo-health">
@@ -177,7 +177,7 @@ function Health() {
 function Settings() {
   const { data, error } = useData(api.configKinds());
   const summary = data?.kinds.find((k) => k.kind === "repos") ?? null;
-  if (error && !data) return <ErrorAlert error={error} />;
+  if (error && !data) return <ErrorAlert error={error} next={READS_AGAIN} />;
   if (!summary) return <Center h={200}><Loader /></Center>;
   return <KindPanel summary={summary} maxSandboxes={null} />;
 }

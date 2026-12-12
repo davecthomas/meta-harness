@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { CHECK_FIRST, NOTHING_CHANGED, PartlyDone, useAction, type Run } from "./action";
-import { afterFailedChange, call, read, retries, send, shows, type Read, type Rows, type Send } from "./client";
+import { CHECK_FIRST, NOTHING_CHANGED, PartlyDone, SHOWS_IF_MADE, useAction, type Run } from "./action";
+import { call, read, retries, send, shows, type Read, type Rows, type Send } from "./client";
 import { forget, rowsAre, useData } from "./data";
 
 // What the service answers to each method and path, and every request, in order.
@@ -223,10 +223,11 @@ test("a press is carried out until a list the row joins has been read again with
   expect(text("closed")).toBe(JSON.stringify({ items: [{ id: "t-1", status: "closed" }], total: 1 }));
 });
 
-test("a call the handler makes itself that gets no answer says to reload, since the store read nothing again", async () => {
+test("a failure from no described send says the page shows the change if Muxxy made it, since the store read nothing again", async () => {
   answers.set("PUT /settings", () => status(502, "The service did not answer."));
   render(<Press handler={() => call("/settings", { method: "PUT", body: "{}" })} />);
   press();
-  await waitFor(() => expect(screen.getByTestId("failed").textContent).toContain(afterFailedChange(new Error("no answer"))));
+  await waitFor(() => expect(screen.getByTestId("failed").textContent).toContain(SHOWS_IF_MADE));
   expect(screen.getByTestId("failed").textContent).not.toContain(CHECK_FIRST);
+  expect(screen.getByTestId("failed").textContent).not.toMatch(/reload/i);
 });

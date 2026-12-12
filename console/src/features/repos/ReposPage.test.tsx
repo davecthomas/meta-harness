@@ -8,6 +8,7 @@ import type { RepoHealth } from "../../api";
 import { ReposPage } from "./ReposPage";
 import { FailingCount, RepoMarker } from "./RepoMarker";
 import { forgetRepoHealth } from "./health";
+import { READS_AGAIN } from "../../data";
 
 const RED: RepoHealth = {
   repo: "acme/api", registered: false, default_checks: [], deploy_check: "",
@@ -140,12 +141,13 @@ test("with no repo it says when one shows here", async () => {
   expect((await screen.findByTestId("no-repo-health")).textContent).toContain("once a goal works in it, or once it has settings");
 });
 
-test("health that cannot be read says why once, and the alert's own button reloads", async () => {
+test("health that cannot be read says why once, and that the page tries again by itself", async () => {
   vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ detail: "The planner is restarting. Try again." }), { status: 503, headers: { "Content-Type": "application/json" } })));
   show();
   const alert = await screen.findByTestId("error-alert");
   expect(alert.textContent).toContain("The planner is restarting. Try again.");
   expect(alert.textContent).not.toContain("Reload the page");
+  expect(alert.textContent).toContain(READS_AGAIN);
   expect(alert.textContent).not.toContain("..");
   expect(within(alert).getByRole("button", { name: "Reload to try again" })).toBeTruthy();
 });
