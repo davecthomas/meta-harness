@@ -204,7 +204,7 @@ export function CostChart({ costs, order, label }: { costs: Costs; order: string
             data-testid="trend-line"
           />
         )}
-        {/* The whole column is the hit target, wider than its bar. */}
+        {/* The whole column is the hit target, wider than its bar. It reads its value as an image's name. */}
         {costs.buckets.map((b, i) => (
           <rect
             key={b}
@@ -213,6 +213,7 @@ export function CostChart({ costs, order, label }: { costs: Costs; order: string
             width={band}
             height={plotH}
             fill="transparent"
+            role="img"
             tabIndex={0}
             aria-label={`${bucketLabel(b, costs.bucket)}: ${usd(costs.totals[i])}`}
             onPointerEnter={() => setHover(i)}

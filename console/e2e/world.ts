@@ -1,7 +1,9 @@
 // Created by the meta-harness in run t-66c200a3fff9:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-// The fake world the browser test serves /v1 from. It is the one in src/everyRoute.test.tsx, copied because
-// that file is a vitest test and cannot be imported here. Keep the two alike when a page reads a new path.
+// The fake world the console's tests serve /v1 from: the browser tests here, and the page tests that draw every
+// route in jsdom (src/testWorld.ts). A page that reads a new path gets its answer here, with real-looking text.
+
+import type { Page, Route } from "@playwright/test";
 
 export type World = "empty" | "working" | "outage";
 
@@ -55,10 +57,18 @@ function issues(world: World) {
 
 // The one list, as the planner serves it. In the outage it still names the held work: the console, which also
 // reads each task's standing and each repo's health, is what must keep it from being asked of anyone.
+// With nothing down, the planner also drafted a fix for the goal's plan: its change lines are the planner's own
+// counts (plans.diff_lines), drawn as badges wherever the fix is asked about.
 function needs(world: World) {
   if (world === "empty") return [];
   const need = (action: string, asks: string, more: Record<string, unknown>) => ({ key: `${action}-${more.task_id ?? "g-1"}`, action, asks, title: "", what: "", ref: "", since: NOW, goal_id: "g-1", goal: "Held goal", label: "export", ...more });
+  const fix = need("accept_fix", "Update the plan", {
+    title: "Held goal", what: "The planner drafted a fix for gaps in this goal's plan. Accepting it makes a new plan version.",
+    fixes: [{ gap: "No task covers exporting a report with more than ten thousand rows.", change: "Add a task that streams large exports." }],
+    changes: ["1 task added", "2 tasks reworded", "1 existing issue decided differently"],
+  });
   return [
+    ...(world === "working" ? [fix] : []),
     need("retry", "Retry or fix", { task_id: "t-1", title: "Held failed task", what: "The task failed. Retry it, or fix what it names." }),
     need("settle_review", "Decide on the review", { task_id: "t-2", title: "Held unresolved task", what: "Its review left findings. Merge as it is, or try another fix.", pr_url: "https://github.com/o/r/pull/8" }),
     need("fix_base", "Fix the default branch", { title: "Held goal", what: "The default branch of o/r fails its checks.", rerun: true, link: "https://github.com/o/r/actions/runs/1" }),
@@ -81,6 +91,224 @@ function repos(world: World) {
 }
 
 const DOWN = { id: SYSTEM, name: "GitHub Actions", since: NOW, says: "GitHub Actions is down, so checks on pull requests are not starting.", url: "https://www.githubstatus.com", held: 3 };
+
+// The days from one date to another, both included, as a cost or performance read lists them.
+function daysOf(from: string | null, to: string | null): string[] {
+  const out: string[] = [];
+  const end = new Date(`${to ?? NOW.slice(0, 10)}T00:00:00Z`);
+  for (let day = new Date(`${from ?? NOW.slice(0, 10)}T00:00:00Z`); day <= end && out.length < 400; day.setUTCDate(day.getUTCDate() + 1)) out.push(day.toISOString().slice(0, 10));
+  return out;
+}
+
+// Configuration: the AI models are on version 2, saved by the operator, over the seed. The prompt test stages a
+// change on version 2 and makes version 1 active again.
+const OPUS = "claude:claude-opus-5-5";
+const SONNET = "claude:claude-sonnet-5-5";
+const HAIKU = "claude:claude-haiku-5-5";
+const EMBEDDING = "openai:text-embedding-3-small";
+const AI_MODELS = {
+  allowed: ["openai-decisions", OPUS, SONNET, HAIKU],
+  router: {
+    tiers: [
+      { name: "easy", description: "Config, copy, a one-file edit.", models: [`harness:pi-lean/${SONNET}`, `harness:pi-lean/${OPUS}`], allowed: [SONNET, OPUS], thinking: "medium" },
+      { name: "standard", description: "Most work: a feature or fix in one service or one part of the console, with clear acceptance checks.", models: [`harness:pi-lean/${OPUS}`, `harness:pi-lean/${SONNET}`], allowed: [OPUS, SONNET], thinking: "medium" },
+      { name: "complex", description: "Work that spans services, a database migration, a workflow change or security-sensitive code.", models: [`harness:pi-careful/${OPUS}`], allowed: [OPUS], thinking: "high" },
+    ],
+    classifier: { engine: "openai-decisions", min_confidence: 0.7, fallbacks: [{ engine: "claude", model: "claude-haiku-5-5" }] },
+    default_tier: "standard",
+    on_exhausted: "escalate",
+  },
+  jobs: {
+    plan: { profile: "pi-plan", allowed: [OPUS, SONNET], models: [OPUS] },
+    pr_review: { profile: "pi-review", allowed: [OPUS, SONNET], models: [OPUS, SONNET] },
+    report: { allowed: [HAIKU, SONNET], models: [HAIKU] },
+    similar_goals: { allowed: [EMBEDDING], models: [EMBEDDING] },
+  },
+};
+const AI_MODEL_JOBS = {
+  jobs: [
+    { key: "plan", name: "Plan a goal", does: "Reads the repos and writes the goal's plan as issues.", tool: "create_issue", fallback: true, optional: false, many: false },
+    { key: "pr_review", name: "Review a pull request", does: "Reads a task's pull request and gives a verdict with findings.", tool: "submit_review", fallback: true, optional: false, many: true },
+    { key: "report", name: "Report on work", does: "Writes the Overview's report and each goal's updates.", tool: "", fallback: true, optional: false, many: false },
+    { key: "similar_goals", name: "Find similar goals", does: "Compares a new goal with the open ones before it starts.", tool: "", fallback: false, optional: false, many: false },
+  ],
+  known: [OPUS, SONNET, HAIKU],
+  embedding: EMBEDDING,
+};
+const BASH_ALLOW = ["cd", "pwd", "ls", "cat", "head", "tail", "wc", "grep", "rg", "find", "git", "uv", "npm", "make"];
+const PROFILES = {
+  profiles: {
+    "pi-lean": { image: null, tools: ["read", "write", "edit", "ls", "find", "grep", "bash"], max_turns: 80, max_minutes: 45, resources: { cpu: 2, memory_gb: 6 }, skills: ["no-ai-slop2", "speak-simply"], bash_allow: BASH_ALLOW },
+    "pi-careful": { image: null, tools: ["read", "write", "edit", "ls", "find", "grep", "bash"], max_turns: 200, max_minutes: 120, resources: { cpu: 2, memory_gb: 6 }, skills: ["no-ai-slop2", "speak-simply"], bash_allow: BASH_ALLOW },
+    "pi-review": { image: null, tools: ["read", "ls", "find", "grep", "bash", "submit_review"], max_turns: 60, max_minutes: 30, resources: { cpu: 2, memory_gb: 6 }, skills: ["no-ai-slop2"], bash_allow: BASH_ALLOW },
+    "pi-plan": { image: null, tools: ["read", "ls", "find", "grep", "bash", "create_issue"], max_turns: 60, max_minutes: 30, resources: { cpu: 2, memory_gb: 6 }, skills: ["no-ai-slop2"], bash_allow: BASH_ALLOW },
+  },
+};
+const SKILLS = {
+  skills: {
+    "no-ai-slop2": { description: "Checks written text for filler and the patterns of machine writing.", source: { kind: "shipped", locked: true }, files: { "SKILL.md": "# no-ai-slop2\n" } },
+    "speak-simply": { description: "Rewrites text in short sentences and plain words.", source: { kind: "shipped", locked: true }, files: { "SKILL.md": "# speak-simply\n" } },
+  },
+};
+const KINDS: [string, string, string][] = [
+  ["ai_models", "AI models", "Every model Muxxy uses, by job, and the models it may use."],
+  ["tiers", "Router tiers", "Which profile and model a task runs on, by how hard it is."],
+  ["profiles", "Harness profiles", "What an agent may use and how long it may run."],
+  ["repos", "Repositories", "The repositories goals may change."],
+  ["trackers", "Issue trackers", "Where goals find their issues."],
+  ["skills", "Skills", "Instructions an agent loads for a kind of work."],
+  ["planning", "Planning", "How the planner plans a goal and talks to you."],
+  ["task_policy", "Task policy", "Limits on running tasks: how many at once, what they may spend, and who reviews them."],
+  ["system_health", "System health", "How Muxxy files and fixes its own defects, and what those fixes may spend."],
+  ["other_harnesses", "Other harnesses", "The coding harnesses the Costs page compares Muxxy with: the model each one runs and what its seats cost."],
+  ["machine_prices", "Machine prices", "The machine types Muxxy's VM can run on and what each costs per hour, for the Scale and cost page."],
+];
+const DOCUMENTS: Record<string, Record<string, unknown>> = { ai_models: AI_MODELS, profiles: PROFILES, skills: SKILLS };
+// A kind's versions, newest first: the AI models have an edit over the seed, every other kind only its seed.
+function configVersions(kind: string) {
+  const seed = { kind, version: 1, document: DOCUMENTS[kind] ?? {}, edited_by: "seed", note: null, origin: "seed", rolled_back_from: null, created_at: "2026-11-07T23:00:00Z" };
+  if (kind !== "ai_models") return [seed];
+  return [{ ...seed, version: 2, document: AI_MODELS, edited_by: "operator@example.com", note: "Review pull requests with a second model after the first", origin: "edit", created_at: NOW }, { ...seed, document: { ...AI_MODELS, jobs: { ...AI_MODELS.jobs, pr_review: { profile: "pi-review", allowed: [OPUS], models: [OPUS] } } } }];
+}
+
+// The sysadmin's pages: the console's users and how much each uses Muxxy, the invite, the public pages, the
+// deploy that runs, the problems the services logged, their log lines and the reviewers' record.
+const USERS = [
+  { email: "operator@example.com", role: "admin", status: "active", invited_by: "edge", first_name: "Olive", invited_at: "2026-11-01T10:00:00Z", last_sign_in_at: NOW },
+  { email: "pat.lee@example.com", role: "user", status: "active", invited_by: "operator@example.com", first_name: "Pat", invited_at: "2026-11-11T10:00:00Z", last_sign_in_at: "2026-12-01T16:30:00Z" },
+  { email: "sam.ortiz@example.com", role: "user", status: "invited", invited_by: "operator@example.com", first_name: null, invited_at: "2026-11-28T10:00:00Z", last_sign_in_at: null },
+];
+const USER_STATS = {
+  totals: { users: 3, signed_in: 2, open_goals: 2, running_tasks: 1, spent_usd: "48.20" },
+  capacity: { sandboxes_in_use: 3, sandboxes: 8, waiting_for_sandbox: 1 },
+  system: { goals: 2, open_goals: 1, tasks: 3, running_tasks: 0, spent_usd: "4.10" },
+  users: [
+    { email: "operator@example.com", role: "admin", status: "active", invited_at: "2026-11-01T10:00:00Z", last_sign_in_at: NOW, goals: 12, open_goals: 2, tasks: 31, running_tasks: 1, spent_usd: "44.10", key_providers: ["anthropic", "openai"], github_login: "operator" },
+    { email: "pat.lee@example.com", role: "user", status: "active", invited_at: "2026-11-11T10:00:00Z", last_sign_in_at: "2026-12-01T16:30:00Z", goals: 1, open_goals: 0, tasks: 4, running_tasks: 0, spent_usd: "4.10", key_providers: ["anthropic"], github_login: "patlee" },
+    { email: "sam.ortiz@example.com", role: "user", status: "invited", invited_at: "2026-11-28T10:00:00Z", last_sign_in_at: null, goals: 0, open_goals: 0, tasks: 0, running_tasks: 0, spent_usd: "0.00", key_providers: [], github_login: null },
+  ],
+};
+const INVITE = {
+  subject: "{inviter} invited you to Muxxy",
+  body: "## {inviter} invited you to Muxxy\n\nYou state a goal, and Muxxy turns it into pull requests on your repos.\n\n**After you sign in, open Settings:**\n\n1. **Connect GitHub.** So your goals work in your repos.\n2. **Add a model key.** Your keys pay for your work.\n\n{button}\n",
+  shipped: true, saved_by: null, saved_at: null, placeholders: ["inviter", "inviter-firstname", "email", "link", "button"],
+};
+const PUBLIC_PAGES = {
+  max_chars: 20000,
+  pages: [
+    { name: "privacy", title: "Privacy policy", path: "/privacy", body: "# Privacy policy\n\nMuxxy keeps your email address and the goals you write, and nothing else about you.\n", shipped: true, saved_by: null, saved_at: null },
+    { name: "terms", title: "Terms of service", path: "/terms", body: "# Terms of service\n\nYou are responsible for the repositories you connect and the work you merge.\n", shipped: false, saved_by: "operator@example.com", saved_at: NOW },
+  ],
+};
+const DEPLOYED = { version: "1.0.0", commit: "abc1234def5678", revision: "mh-edge-00042-xyz", project: "example-project", region: "us-central1", zone: "us-central1-a" };
+const problem = (more: Record<string, unknown>) => ({
+  signature: "sig-cap", service: "planner", logger: "meta_harness.planner", level: "ERROR", path: "src/meta_harness/planner/updates.py", line: 42,
+  message: "goal g-1 reached its cap of 60 updates", kind: "defect", kind_chosen: false, priority: "high", state: "suggested", applies: true, applies_reason: "",
+  first_seen: "2026-12-01T08:00:00Z", last_seen: NOW, counts: { hour: 2, day: 43, week: 43 }, tasks: [], tasks_usd: "0.00", goals: ["g-1"], under: "", dismissed: null,
+  search: "reached its cap of 60 updates", summary: "The planner stopped writing updates for one goal once it reached its cap, so its page shows an old update.", next_step: "File it as an issue, so a goal can raise the cap or end the updates sooner.",
+  attention: true, buttons: ["file_issue", "dismiss", "open_logs"], recommended: "file_issue", why_first: "It is a defect seen 43 times today.", standing: "Suggested for an issue",
+  trend: { points: [0, 0, 3, 8, 12, 20], fix_at: null, word: "rising", tone: "attention", rates: "20 in the last 6 hours, up from 12" },
+  fix_label: "File and fix it", fix_off: null, issue: null, filing_error: "", filing_waits: false, goal_id: "", auto_start: { state: "none", why: "" }, goal_ended: null, fix: null,
+  regressed: { count: 0, at: null, seen: 0 }, refiled: "", fix_error: "", ...more,
+});
+const HEALTH = {
+  repo: "o/r", suggestions: true, quiet: [], kinds: ["outage", "setup", "work", "defect"], dismiss_for: ["day", "week", "good"],
+  filing: { mode: "ask", off_because: "" }, auto_start: "off", titles: { "g-1": "Held goal", "t-1": "Held failed task" }, summaries_wait: { why: "", config: "" },
+  problems: [
+    problem({}),
+    problem({
+      signature: "sig-permission", kind: "setup", priority: "normal", state: "seen", message: "the GitHub App lacks the workflows permission on o/r", goals: [], attention: false,
+      buttons: ["open_fix", "open_logs"], recommended: "open_fix", standing: "", summary: "", next_step: "", trend: undefined,
+      cause: { key: "app-permission", title: "The GitHub App cannot change workflow files", remedy: "Give the GitHub App the workflows permission on the repo." },
+      open_fix: { label: "Open the GitHub App's settings", href: "https://github.com/settings/installations" },
+    }),
+  ],
+};
+const LOG_START = "2026-12-02T09:00:00Z";
+const LOGS = {
+  units: ["mh-planner", "mh-worker", "mh-edge"], next: null, start: LOG_START, end: null,
+  entries: [
+    { time: NOW, service: "mh-planner", severity: "ERROR", message: "goal g-1 reached its cap of 60 updates", entry: { insertId: "log-1", severity: "ERROR", jsonPayload: { message: "goal g-1 reached its cap of 60 updates" } } },
+    { time: "2026-12-02T09:40:00Z", service: "mh-worker", severity: "WARNING", message: "retrying the code host after a 502 from GitHub", entry: { insertId: "log-2", severity: "WARNING" } },
+  ],
+};
+const REVIEWERS = [
+  { reviewer: `harness:pi-review/${OPUS}`, rounds: 14, findings: 22, fixed: 15, not_fixed: 2, dismissed: 3, never_judged: 2, cost_usd: "18.40" },
+  { reviewer: `harness:pi-review/${SONNET}`, rounds: 9, findings: 11, fixed: 7, not_fixed: 1, dismissed: 2, never_judged: 1, cost_usd: "6.75" },
+];
+
+// What the work cost over the days asked, a series for each value of what it is grouped by.
+const SERIES: Record<string, string[]> = { model: [OPUS, SONNET], source: ["model", "cloud"], kind: ["task", "review", "planning"], goal: ["g-1", "g-2"], repo: ["o/r"] };
+function costs(q: URLSearchParams) {
+  const buckets = daysOf(q.get("from"), q.get("to"));
+  const groupBy = q.get("group_by") ?? "source";
+  const series = (SERIES[groupBy] ?? ["model"]).map((key, n) => {
+    const usd = buckets.map((_, day) => Math.round(((day % 3) + 1) * (n ? 1.15 : 3.4) * 100) / 100);
+    return { key, usd, total: Math.round(usd.reduce((a, b) => a + b, 0) * 100) / 100 };
+  });
+  const totals = buckets.map((_, day) => Math.round(series.reduce((sum, s) => sum + s.usd[day], 0) * 100) / 100);
+  const total = Math.round(totals.reduce((a, b) => a + b, 0) * 100) / 100;
+  return {
+    from: buckets[0], to: buckets[buckets.length - 1], bucket: "day", group_by: groupBy, buckets, series, totals,
+    trend: buckets.length > 1 ? { slope: 0.21, start: totals[0], end: totals[totals.length - 1] } : null,
+    total, daily_average: Math.round((total / Math.max(buckets.length, 1)) * 100) / 100, previous_total: Math.round(total * 0.8 * 100) / 100, change_percent: 25, projected_month: Math.round((total / Math.max(buckets.length, 1)) * 30), delivered: 3, per_delivered: Math.round((total / 3) * 100) / 100,
+    rates: { total: 0.21, daily_average: 0.03, projected_month: 0.9, per_delivered: -0.4 },
+    top_tasks: [{ task_id: "t-1", title: "Held failed task", usd: 6.8 }, { task_id: "t-2", title: "Held unresolved task", usd: 3.4 }],
+    labels: { "g-1": "Held goal", "g-2": "Held stalled goal" },
+    choices: { source: ["cloud", "model"], kind: ["planning", "review", "task"], goal: ["g-1", "g-2"], repo: ["o/r"], model: [OPUS, SONNET], operator: USERS.map((u) => u.email) },
+    sources: {
+      model: { configured: true, note: "What model calls cost, from each run's grant." },
+      cloud: { configured: true, harvested_at: NOW, note: "The Google Cloud bill, by service." },
+    },
+    scope: "all", marks: [], hourly: null,
+  };
+}
+function harnesses(q: URLSearchParams) {
+  const days = daysOf(q.get("from"), q.get("to"));
+  const daily = (per: number) => days.map((_, n) => Math.round(per * ((n % 2) + 1) * 100) / 100);
+  const sum = (list: number[]) => Math.round(list.reduce((a, b) => a + b, 0) * 100) / 100;
+  const muxxy = daily(4.5);
+  const harness = (name: string, plan: string, model: string, seats: number, seat: string, per: number) => {
+    const spent = daily(per);
+    return { name, plan, model, seats, seat_month_usd: seat, daily: spent, total: sum(spent), more: Math.round((sum(spent) / sum(muxxy) - 1) * 10000) / 10000 };
+  };
+  return {
+    from: days[0], to: days[days.length - 1], asked_to: days[days.length - 1], days, users: 3, cloud_connected: true, marks: [],
+    muxxy: { daily: muxxy, total: sum(muxxy), ai: Math.round(sum(muxxy) * 0.7 * 100) / 100, cloud: Math.round(sum(muxxy) * 0.3 * 100) / 100 },
+    harnesses: [
+      harness("Claude Code", "Claude Enterprise", OPUS, 20, "20.00", 13.2),
+      harness("Codex", "ChatGPT Enterprise", "openai-responses:gpt-6.1-sol", 2, "20.00", 3.1),
+    ],
+  };
+}
+const scaleSize = (machine_type: string, vcpus: number, memory_gib: number, usd_per_hour: number, slots: number, waits: number, current = false) => ({
+  machine_type, vcpus, memory_gib, usd_per_hour, slots, user_slots: Math.max(slots - 2, 0), vm_per_day: Math.round(usd_per_hour * 24 * 100) / 100,
+  per_day: Math.round((usd_per_hour * 24 + 6.2) * 100) / 100, per_month: Math.round((usd_per_hour * 24 + 6.2) * 30.4), per_task: Math.round(((usd_per_hour * 24 + 6.2) * 7 / 23) * 100) / 100, waits, current,
+});
+const SCALE = {
+  from: "2026-11-25", to: "2026-12-01", cloud_connected: true, ai_usd: 420, cloud_usd: 164, compute_engine_usd: 121, other_per_day: 6.2, delivered: 23,
+  busiest: { at: "2026-11-29T15:00:00Z", tasks: 7 }, system_slots: 2, current: { machine_type: "e2-highmem-16", slots: 8 }, region: "us-central1",
+  ask: null, max_tries: 3, deploys_url: "https://github.com/o/r/actions/workflows/deploy.yml",
+  sizes: [scaleSize("e2-highmem-8", 8, 64, 0.3616, 4, 3), scaleSize("e2-highmem-16", 16, 128, 0.7231, 8, 0, true), scaleSize("e2-standard-32", 32, 128, 1.072, 14, 0)],
+};
+
+// The Performance page's key numbers, each goal's cost, and the goals New goal showed as similar.
+function performance(q: URLSearchParams) {
+  const both = (average: number, median: number, count: number) => ({ average, median, count });
+  return {
+    since: q.get("from") ?? NOW.slice(0, 10), until: q.get("to") ?? NOW.slice(0, 10), first_record: "2026-11-01", tasks: 12, merged: 9,
+    cost_per_task: both(5.67, 4.5, 12), cost_per_pull_request: both(6.25, 5, 10), cost_per_goal: both(34, 30, 2), dollar_hours_per_completed_task: both(2.35, 1.5, 9),
+    tries_to_green: both(1.4, 1, 9), first_try_green: { rate: 0.6667, count: 6, of: 9 }, total_usd: "68.00", wasted_usd: "11.00", review_loop_usd: "20.00", planning_usd: "6.00", hours: 14.5,
+  };
+}
+const GOAL_COSTS = {
+  kinds: ["planning", "task", "review", "fix", "writing"],
+  goals: [
+    { goal_id: "g-1", title: "Held goal", status: "active", total: 40, parts: { planning: 3, task: 28, review: 6, fix: 3 } },
+    { goal_id: "g-2", title: "Held stalled goal", status: "stalled", total: 12, parts: { planning: 2, task: 10 } },
+  ],
+};
+const SIMILAR = { cutoff: 0.82, model: EMBEDDING, shown: [{ goal_id: "g-2", title: "Held stalled goal", score: 0.87, answer: "started anyway", new_goal_id: "g-1", by: "operator@example.com", at: NOW }] };
 
 // One GET's answer in a world; undefined for a path this test has no fixture for, which is answered 404.
 export function answer(world: World, url: URL): unknown {
@@ -118,9 +346,46 @@ export function answer(world: World, url: URL): unknown {
   if (path === "/v1/goals/g-1/spend") return { usd: "4.00", tasks: [] };
   if (path === "/v1/goals/g-1/unstick") return world === "working" ? { moves: [{ task_id: "t-1", name: "Held failed task", step: "retry", does: "retry it" }], left: [] } : { moves: [], left: [] };
   if (path === "/v1/goals/g-1/acts-as") return { acts_as: "operator@example.com", login: "operator", state: world === "empty" ? "connected" : "broken", mine: true, can_take: false };
-  if (path === "/v1/goals/g-1/updates") return { enabled: true, updates: [], needs: world === "outage" ? [] : needs(world), stale: false };
+  // The planner's latest update, under which the panel lists what the goal needs, the plan's fix with its change lines.
+  if (path === "/v1/goals/g-1/updates") {
+    const update = { number: 3, headline: "Two tasks wait on you, and the plan has a fix to accept.", body: "The export task failed because its checks never started. Its review loop used its three fix rounds.", needs_you: [], next: "Once you decide, the next task starts.", created_at: NOW, plan_version: null };
+    return { enabled: true, updates: world === "empty" ? [] : [update], needs: world === "outage" ? [] : needs(world), stale: false };
+  }
   if (path === "/v1/goals/g-1/next-steps") return { steps: [], written_at: null, started: [], continues: null, budget_usd: "40.00", enabled: true, stale: false, why: "", writing: false };
   if (path === "/v1/goals/g-1/plan") return { goal_id: "g-1", status: "stalled", planning_task_id: null, approved_at: null, plan: null };
+  if (path === "/v1/goals/g-1/plan/versions") return { versions: [] };
+  if (path === "/v1/goals/similar/shown") return SIMILAR;
+  if (path === "/v1/performance") return performance(q);
+  if (path === "/v1/costs") return costs(q);
+  if (path === "/v1/costs/goals") return { from: q.get("from"), to: q.get("to"), ...GOAL_COSTS };
+  if (path === "/v1/costs/harnesses") return harnesses(q);
+  if (path === "/v1/costs/scale") return SCALE;
+  if (path === "/v1/repos/available") return { repos: [{ name: "o/r", private: true }, { name: "o/docs", private: false }], install_urls: ["https://github.com/apps/muxxy/installations/new"] };
+  // A repo is named in the path, so a read about the long repo the phone pass serves is answered too.
+  if (/^\/v1\/repos\/[^/]+\/[^/]+\/checks$/.test(path)) return { repo: path.split("/").slice(3, 5).join("/"), checks: ["ci", "lint", "deploy"] };
+  if (path === "/v1/config") {
+    const kinds = KINDS.map(([kind, title, description]) => {
+      const [active] = configVersions(kind);
+      return { kind, title, description, version: active.version, edited_by: active.edited_by, created_at: active.created_at };
+    });
+    return { source: "db", max_sandboxes: 8, kinds };
+  }
+  if (path === "/v1/config/models") return { models: [OPUS, SONNET, HAIKU].map((name) => ({ name, engine: name.split(":")[0], model: name.split(":")[1], status: "priced" })) };
+  if (path === "/v1/config/embedding-models") return { models: [{ name: EMBEDDING }] };
+  if (path === "/v1/config/classifiers") return { engines: [{ engine: "openai-decisions", models: [] }, { engine: "claude", models: ["claude-haiku-5-5", "claude-sonnet-5-5"] }] };
+  if (path === "/v1/config/ai-models") return AI_MODEL_JOBS;
+  const kind = /^\/v1\/config\/(\w+)(\/versions)?$/.exec(path);
+  // Only the kinds the AI models tab reads have a document here: a tab drawn over an empty one would show nothing.
+  if (kind && DOCUMENTS[kind[1]]) return kind[2] ? { versions: configVersions(kind[1]) } : configVersions(kind[1])[0];
+  if (path === "/v1/sysadmin/users") return USER_STATS;
+  if (path === "/v1/admin/users") return { users: USERS };
+  if (path === "/v1/admin/invite-domains") return { domains: ["example.com"] };
+  if (path === "/v1/admin/invite-email") return INVITE;
+  if (path === "/v1/admin/pages") return PUBLIC_PAGES;
+  if (path === "/v1/admin/deploys") return DEPLOYED;
+  if (path === "/v1/admin/logs") return LOGS;
+  if (path === "/v1/sysadmin/health") return HEALTH;
+  if (path === "/v1/reviewers") return { since: "2026-11-02", until: NOW.slice(0, 10), reviewers: REVIEWERS };
   if (path === "/v1/goals/g-1/left-out") return { issues: [] };
   if (path === "/v1/limits") return { max_parallel: 4, max_sandboxes: 8 };
   if (path === "/v1/repos/health") return repos(world);
@@ -137,5 +402,43 @@ export function answer(world: World, url: URL): unknown {
       : { written: true, report: { headline: "One goal is open.", moving: [], not_moving: [], needs_you: [{ goal_id: "g-1", goal: "Held goal", what: "Retry the failed task." }], spend: "", finished: "", goals: 1, written_at: NOW } };
   }
   return undefined;
+}
+
+// The answer to a send a page makes by itself, which saves nothing: the ticket for its stream of events, which
+// this service has none of, and a public page's preview, drawn as the sysadmin types.
+export function sent(url: URL): unknown {
+  if (url.pathname === "/auth/stream-ticket") return { base: "", ticket: null };
+  if (/^\/v1\/admin\/pages\/\w+\/preview$/.test(url.pathname)) return { html: "<h1>Privacy policy</h1><p>Muxxy keeps your email address and the goals you write, and nothing else about you.</p>" };
+  return undefined;
+}
+
+// What a test adds to the fake service. shape: changes each answer to a read, as the phone pass lengthens its
+// text. take: answers or holds a send the test is about, and says whether it took it.
+export interface Serving {
+  shape?: (body: unknown) => unknown;
+  take?: (route: Route, url: URL) => boolean;
+}
+
+// Serves /v1 and /auth from the working world to a page, with the stream of events the pages open quiet. Returns
+// every request the page made, as "GET /v1/goals", and the ones the world had no answer for, answered 404.
+export async function serve(page: Page, serving: Serving = {}): Promise<{ asked: string[]; missing: Set<string> }> {
+  const asked: string[] = [];
+  const missing = new Set<string>();
+  await page.addInitScript(() => {
+    class Quiet { close() {} addEventListener() {} removeEventListener() {} }
+    (window as unknown as { EventSource: unknown }).EventSource = Quiet;
+  });
+  await page.route(/\/(v1|auth)\//, async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    asked.push(`${request.method()} ${url.pathname}`);
+    if (serving.take?.(route, url)) return;
+    const read = request.method() === "GET";
+    const found = read ? answer("working", url) : sent(url);
+    if (found === undefined) missing.add(`${request.method()} ${url.pathname}`);
+    const body = read && serving.shape ? serving.shape(found) : found;
+    await route.fulfill({ status: body === undefined ? 404 : 200, contentType: "application/json", body: JSON.stringify(body ?? { detail: "not stubbed" }) });
+  });
+  return { asked, missing };
 }
 
