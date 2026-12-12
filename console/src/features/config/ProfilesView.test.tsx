@@ -12,6 +12,9 @@ const IMAGES = {
   default: "harness-pi:dev",
 };
 
+// The tools a profile may name, as the service lists them (GET /v1/config/tools).
+const TOOLS = { tools: ["bash", "blocked", "needs_work", "read", "submit_review"] };
+
 function respond(body: unknown, status = 200) {
   return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
 }
@@ -23,7 +26,7 @@ afterEach(() => {
 
 const PROGRAMS = { image: "harness-pi:dev", programs: ["cat", "cd", "git", "ls", "python3", "rg"] };
 
-test("a read-only view reads no image's programs, which only an edit picks from", async () => {
+test("a read-only view reads no image's programs and no tools, which only an edit picks from", async () => {
   const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
     asked.push(url);
@@ -38,7 +41,7 @@ test("a read-only view reads no image's programs, which only an edit picks from"
 
   expect(await screen.findByText("default (harness-pi:dev)")).toBeTruthy();
   await new Promise((resolve) => setTimeout(resolve, 20));
-  expect(asked.filter((url) => url.startsWith("/v1/config/images/programs"))).toEqual([]);
+  expect(asked.filter((url) => url.startsWith("/v1/config/images/programs") || url === "/v1/config/tools")).toEqual([]);
   expect(screen.queryByText(/programs of/)).toBeNull();
 });
 
@@ -48,7 +51,13 @@ function show(
   programs: (url: string) => Promise<Response> = () => respond(PROGRAMS),
 ) {
   vi.stubGlobal("fetch", (url: string) =>
-    url === "/v1/config/images" ? images() : url.startsWith("/v1/config/images/programs") ? programs(url) : respond({ detail: "not stubbed" }, 404),
+    url === "/v1/config/images"
+      ? images()
+      : url.startsWith("/v1/config/images/programs")
+        ? programs(url)
+        : url === "/v1/config/tools"
+          ? respond(TOOLS)
+          : respond({ detail: "not stubbed" }, 404),
   );
   const document = { profiles: { "pi-lean": profile } };
   const staged: [unknown[], any][] = [];
@@ -96,6 +105,18 @@ test("when the images cannot be listed the field says why and still takes a type
   fireEvent.change(input, { target: { value: " harness-mine:dev " } });
   fireEvent.keyDown(input, { key: "Enter" });
   await waitFor(() => expect(staged).toEqual([[["profiles", "pi-lean", "image"], "harness-mine:dev"]]));
+});
+
+test("the tools offered are the ones the service lists, the ones that end a run included", async () => {
+  const staged = show(() => respond(IMAGES));
+  fireEvent.click(screen.getByRole("button", { name: "Edit Tools of pi-lean" }));
+  const input = screen.getAllByLabelText("Tools of pi-lean", { selector: "input" })[0];
+  fireEvent.focus(input);
+  fireEvent.change(input, { target: { value: "need" } });
+  expect(await screen.findByRole("option", { name: "needs_work", hidden: true })).toBeTruthy();
+  add(input, "blocked");
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(staged).toEqual([[["profiles", "pi-lean", "tools"], ["read", "blocked"]]]));
 });
 
 // The bash allowlist is picked from the programs the profile's image has (GET /v1/config/images/programs).

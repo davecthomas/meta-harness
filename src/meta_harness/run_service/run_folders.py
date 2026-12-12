@@ -37,13 +37,12 @@ from typing import Any
 import psycopg
 
 from meta_harness import db, fallback
+from meta_harness.config import kinds
 from meta_harness.run_service import sandbox
 
 log = logging.getLogger(__name__)
 
 DAY = 86400.0
-# Policy key -> default days.
-DEFAULT_DAYS = {"closed_run_days": 2, "failed_run_days": 7, "egress_check_run_days": 2}
 EGRESS_PREFIX = "egress-check-"
 # A folder about to be deleted is first moved aside under this prefix (`claim`): no run of a task reads it after that.
 GONE_PREFIX = ".gone-"
@@ -61,13 +60,14 @@ SWEEP_SECONDS = fallback.seconds("RUN_FOLDER_SWEEP_SECONDS", 3600.0)
 
 
 def days(policy: dict[str, Any]) -> dict[str, float]:
-    """The retention days from the task policy, each default when left out or bad (with the fallback recorded)."""
+    """The retention days from the task policy, each default when left out or bad (with the fallback recorded). Bad
+    is the save's own rule (kinds.bad_run_days), so only a value the save never checked falls back."""
     found: dict[str, float] = {}
-    for key, default in DEFAULT_DAYS.items():
+    for key, default in kinds.DEFAULT_RUN_DAYS.items():
         value = policy.get(key)
         if value is None:
             found[key] = float(default)
-        elif isinstance(value, bool) or not isinstance(value, int | float) or not value > 0 or value == float("inf"):
+        elif kinds.bad_run_days(value):
             found[key] = float(
                 fallback.defaulted(f"task_policy.{key}", str(value), default, "a number of days above 0")
             )

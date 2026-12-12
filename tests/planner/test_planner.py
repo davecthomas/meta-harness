@@ -1784,6 +1784,83 @@ def test_a_tasks_checks_are_listed_with_how_they_stand_and_how_long_they_usually
     assert api.get("/v1/pulls/t-pr/checks", headers=OPERATOR).status_code == 502
 
 
+def test_a_check_that_fails_on_the_base_too_is_served_apart_from_the_changes_own(api, parts, monkeypatch):
+    from meta_harness import code_hosts
+    from meta_harness.code_hosts import CheckRun, PullRequest
+
+    _, _, tasks = parts
+    tasks.tasks["t-pr"] = {
+        "id": "t-pr",
+        "status": "running",
+        "pr_url": "https://github.com/o/r/pull/7",
+        "goal_id": None,
+    }
+    pull = {"merge_sha": ""}
+    on_head = {"tests": "failure", "e2e": "failure", "lint": "success"}
+    base_reads = []
+
+    def check(name, conclusion):
+        times = {"started_at": "2026-11-18T23:35:00Z", "completed_at": "2026-11-18T23:36:40Z", "seconds": 100}
+        return {"name": name, "status": "completed", "conclusion": conclusion, **times, "url": ""}
+
+    async def read_pull_request(repo, number):
+        state = "merged" if pull["merge_sha"] else "open"
+        return PullRequest(repo, number, "", state, "abc", pull["merge_sha"], base="main")
+
+    async def check_details(repo, ref):
+        return [] if ref == "HEAD" else [check(name, conclusion) for name, conclusion in on_head.items()]
+
+    async def branch_head(repo, branch):
+        assert branch == "main"
+        return "b1"
+
+    async def check_runs(repo, sha):
+        # The base's newest commit fails tests too: that failure is main's, not the change's.
+        base_reads.append(sha)
+        return [CheckRun("tests", "completed", "failure", ""), CheckRun("e2e", "completed", "success", "")]
+
+    async def merge_base(repo, base, head):
+        return "b1"
+
+    async def pending_suites(repo, sha):
+        return 0
+
+    async def newest_containing(repo, base, sha):
+        return sha
+
+    monkeypatch.setattr(kept, "_heard", time.monotonic())
+    for name, fake in [
+        ("read_pull_request", read_pull_request),
+        ("check_details", check_details),
+        ("branch_head", branch_head),
+        ("check_runs", check_runs),
+        ("merge_base", merge_base),
+        ("pending_suites", pending_suites),
+        ("newest_containing", newest_containing),
+    ]:
+        monkeypatch.setattr(code_hosts.GitHub, name, staticmethod(fake))
+
+    # One failure is the change's and one is main's: the checks failed, for the change's one alone.
+    both = api.get("/v1/pulls/t-pr/checks", headers=OPERATOR).json()
+    assert (both["state"], both["failed"], both["inherited"]) == ("failed", ["e2e"], ["tests"])
+    assert (both["passed"], both["total"]) == (1, 3)
+
+    # The only failure is main's: the checks passed, as the run's own wait says, and the failure is named apart.
+    on_head["e2e"] = "success"
+    only = api.get("/v1/pulls/t-pr/checks", headers=OPERATOR).json()
+    assert (only["state"], only["failed"], only["inherited"]) == ("passed", [], ["tests"])
+    assert (only["passed"], only["total"]) == (2, 3)
+    # The base is read once for each head and set of failures while that answer is kept, not on every read.
+    reads = len(base_reads)
+    assert api.get("/v1/pulls/t-pr/checks", headers=OPERATOR).json()["inherited"] == ["tests"]
+    assert len(base_reads) == reads
+
+    # A merge commit's checks stay as the code host reports them.
+    pull["merge_sha"] = "m1"
+    merged = api.get("/v1/pulls/t-pr/checks", headers=OPERATOR).json()
+    assert (merged["of"], merged["state"], merged["failed"], merged["inherited"]) == ("merge", "failed", ["tests"], [])
+
+
 def test_a_tasks_diff_and_a_line_comment_that_names_the_operator(api, parts, monkeypatch):
     from meta_harness import code_hosts
     from meta_harness.code_hosts import PullRequest

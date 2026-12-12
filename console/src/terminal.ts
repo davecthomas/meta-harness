@@ -1,5 +1,6 @@
 import type { MhEvent } from "./api";
 import { moneyText, usd } from "./money";
+import { withBaseFailures } from "./features/tasks/path";
 
 export type LineKind =
   | "turn" | "model" | "tool" | "result" | "file" | "text" | "status" | "warn" | "error" | "info";
@@ -19,6 +20,12 @@ export interface Line {
 function short(value: unknown, n: number): string {
   const text = typeof value === "string" ? value : JSON.stringify(value);
   return text.length > n ? text.slice(0, n) + "…" : text;
+}
+
+// What a commit's checks found, after a colon: the change's failures, then those the default branch has too.
+function checksFound(p: Record<string, any>): string {
+  const found = withBaseFailures((p.failed ?? []).join(", "), p.inherited);
+  return found ? `: ${found}` : "";
 }
 
 // How many lines of a command's output show before the rest folds away.
@@ -119,11 +126,11 @@ export function describe(e: MhEvent): Line | null {
       return line("status", `attempt ${p.attempt} on ${p.candidate}: ${p.decision}, ${usd(p.spent_usd)}${pushed}`);
     }
     case "pull_request_opened": return line("status", `pull request ${p.pr_url} opened. Waiting for the code host's checks: several minutes with nothing to print`);
-    case "pull_request_checks": return line(p.state === "failed" ? "error" : "status", `checks ${p.state}${p.head_sha ? ` at ${String(p.head_sha).slice(0, 7)}` : ""}${(p.failed ?? []).length ? `: ${p.failed.join(", ")}` : ""}`);
+    case "pull_request_checks": return line(p.state === "failed" ? "error" : "status", `checks ${p.state}${p.head_sha ? ` at ${String(p.head_sha).slice(0, 7)}` : ""}${checksFound(p)}`);
     case "pull_request_reviewed": return line("status", `review round ${p.round}: ${p.verdict === "clean" ? "clean" : `${p.findings} finding${p.findings === 1 ? "" : "s"}, changes asked`}`);
     case "security_reviewed": return line(p.passed ? "status" : "error", `security review ${p.passed ? "passed" : "did not pass"}: ${p.summary ?? ""}`);
     case "pull_request_merged": return line("status", `merged as ${String(p.merge_sha ?? "").slice(0, 7)}. Waiting for the merge commit's checks`);
-    case "merge_checks": return line(p.state === "failed" ? "error" : "status", `merge commit's checks ${p.state}${(p.failed ?? []).length ? `: ${p.failed.join(", ")}` : ""}`);
+    case "merge_checks": return line(p.state === "failed" ? "error" : "status", `merge commit's checks ${p.state}${checksFound(p)}`);
     case "shipped_version": return line("status", `shipped in ${p.version}: ${p.url}`);
     case "task_cancel_requested": return line("warn", `cancel requested: ${p.reason}`);
     case "budget_hold": return line("warn", `held for budget: ${moneyText(String(p.reason ?? ""))}`);

@@ -9,9 +9,6 @@ import { changed, Reasons, stageOptional, type Staging } from "./ConfigViews";
 import { RemovedRows, removedEntries } from "./RemovedRows";
 import { useData } from "../../data";
 
-// The tools the harness server knows; a profile names some of them.
-const TOOLS = ["read", "write", "edit", "ls", "find", "grep", "bash", "submit_review", "update_plan"];
-
 // Each column's name and what it decides.
 export const PROFILE_HEAD: [string, string][] = [
   ["Profile", "The name a task uses to pick these settings."],
@@ -100,6 +97,9 @@ function AllowlistField({ s, name, value, list }: { s: Staging; name: string; va
 export function ProfilesView({ staging: s, skills = [] }: { staging: Staging; skills?: string[] }) {
   const profiles: Record<string, any> = s.document.profiles ?? {};
   const images = useImages();
+  // The tools a profile may name, as the save checks them; a tool is typed until they load. A read-only view reads
+  // none: only an edit picks from them.
+  const tools = useData(s.readOnly ? null : api.configTools()).data?.tools ?? [];
   // Resources are both or neither: a value emptied drops it, and resources left empty are dropped.
   const stageResource = (name: string, key: string, value: number | null) => {
     const next = { ...(profiles[name].resources ?? {}) };
@@ -122,7 +122,7 @@ export function ProfilesView({ staging: s, skills = [] }: { staging: Staging; sk
               <Reasons reasons={s.reasons(`profile:${name}`)} />
             </Table.Td>
             <Table.Td maw={260}>
-              <InlineField kind="tags" label={`Tools of ${name}`} value={p.tools ?? []} data={TOOLS} changed={changed(s, at("tools"))} reasons={s.reasons(`profile:${name}:tools`)} readOnly={s.readOnly} onCommit={(v) => s.stage(at("tools"), v)} />
+              <InlineField kind="tags" label={`Tools of ${name}`} value={p.tools ?? []} data={tools} changed={changed(s, at("tools"))} reasons={s.reasons(`profile:${name}:tools`)} readOnly={s.readOnly} onCommit={(v) => s.stage(at("tools"), v)} />
             </Table.Td>
             <Table.Td maw={220}>
               <InlineField

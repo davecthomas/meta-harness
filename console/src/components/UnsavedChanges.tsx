@@ -2,13 +2,16 @@ import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } 
 import { Button, getDefaultZIndex, Group, Modal, Text } from "@mantine/core";
 import { IconDeviceFloppy, IconTrash } from "@tabler/icons-react";
 import { UNSAFE_DataRouterContext, useBlocker } from "react-router-dom";
+import { NotSent, useAction } from "../action";
+import { ActionButton } from "./ActionButton";
 
 export interface UnsavedChangesOptions {
   // Whether anything differs from how the editor opened.
   dirty: boolean;
   // A line naming what is unsaved: "the new goal 'Fix the save bugs'".
   describe: string;
-  // The editor's own save. Resolves true when saved, false when refused (the editor shows why).
+  // The editor's own save. Resolves true when saved, false when refused (the editor shows why). A save that
+  // throws keeps the dialog open, with the reason beside Save.
   save: () => Promise<boolean>;
   // Drops the changes.
   discard: () => void;
@@ -52,7 +55,9 @@ export function useUnsavedChanges(options: UnsavedChangesOptions): UnsavedChange
   }, [options.dirty, self]);
   const released = useRef(false);
   const [pending, setPending] = useState<{ go: () => void; stay: () => void } | null>(null);
-  const [saving, setSaving] = useState(false);
+  // The dialog's Save: busy until the editor's save ends, and a failure said beside it.
+  const saving = useAction();
+  const { clear } = saving;
 
   // A new change after a release asks again.
   useEffect(() => {
@@ -70,7 +75,14 @@ export function useUnsavedChanges(options: UnsavedChangesOptions): UnsavedChange
     return () => window.removeEventListener("beforeunload", warn);
   }, [options.dirty]);
 
-  const ask = useCallback((go: () => void, stay: () => void) => setPending({ go, stay }), []);
+  // Each ask starts clean: why the last Save failed belongs to that one.
+  const ask = useCallback(
+    (go: () => void, stay: () => void) => {
+      clear();
+      setPending({ go, stay });
+    },
+    [clear],
+  );
   const shouldBlock = useCallback(() => latest.current.dirty && !released.current, []);
 
   const confirm = useCallback(
@@ -81,19 +93,14 @@ export function useUnsavedChanges(options: UnsavedChangesOptions): UnsavedChange
     [ask, shouldBlock],
   );
 
+  // Saves, then leaves. A save the editor turned down keeps the dialog open: the editor says why.
   async function save() {
     if (!pending) return;
-    setSaving(true);
-    try {
-      if (await latest.current.save()) {
-        released.current = true;
-        const { go } = pending;
-        setPending(null);
-        go();
-      }
-    } finally {
-      setSaving(false);
-    }
+    if (!(await latest.current.save())) throw new NotSent("Muxxy saved nothing.", "Keep editing to see why.");
+    released.current = true;
+    const { go } = pending;
+    setPending(null);
+    go();
   }
 
   function discard() {
@@ -114,12 +121,21 @@ export function useUnsavedChanges(options: UnsavedChangesOptions): UnsavedChange
     <>
       <RouteGuard shouldBlock={shouldBlock} ask={ask} ownsQuery={!!options.ownsQuery} />
       {/* Above any dialog open when it asks, such as the one whose action needs the changes saved first. */}
-      <Modal opened={pending !== null && !(saving && options.saveOpensDialog)} onClose={keepEditing} title="Save your changes?" centered zIndex={getDefaultZIndex("modal") + 1}>
+      {/* While Save is out, the dialog stays open, and Keep editing and Discard wait for it. */}
+      <Modal
+        opened={pending !== null && !(saving.busy && options.saveOpensDialog)}
+        onClose={() => !saving.busy && keepEditing()}
+        title="Save your changes?"
+        centered
+        zIndex={getDefaultZIndex("modal") + 1}
+      >
         <Text size="sm" mb="lg">You have unsaved changes to {options.describe}.</Text>
-        <Group justify="flex-end" gap="sm">
-          <Button variant="default" onClick={keepEditing}>Keep editing</Button>
-          <Button color="red" variant="light" leftSection={<IconTrash size={16} />} onClick={discard}>Discard</Button>
-          <Button leftSection={<IconDeviceFloppy size={16} />} loading={saving} onClick={() => void save()}>Save</Button>
+        <Group justify="flex-end" align="flex-start" gap="sm">
+          <Button variant="default" disabled={saving.busy} onClick={keepEditing}>Keep editing</Button>
+          <Button color="red" variant="light" leftSection={<IconTrash size={16} />} disabled={saving.busy} onClick={discard}>Discard</Button>
+          <ActionButton action={saving} doing="Saving…" leftSection={<IconDeviceFloppy size={16} />} run={save}>
+            Save
+          </ActionButton>
         </Group>
       </Modal>
     </>
