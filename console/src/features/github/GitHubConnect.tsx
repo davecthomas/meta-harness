@@ -13,14 +13,20 @@ import { anyUnsaved } from "../../components/UnsavedChanges";
 import { useAction, type Run } from "../../action";
 import { useData } from "../../data";
 
-// Where the operator was when they pressed Connect, kept across the trip to GitHub and back.
+// Where the operator was when they pressed Connect, kept in the tab's session storage across the trip to GitHub
+// and back: a path in this tab, or ANOTHER_TAB when the tab was opened for the trip and the work waits in the tab
+// that opened it.
 const RETURN_TO = "mh:github-return-to";
+const ANOTHER_TAB = "another-tab";
+// The page GitHub sends the browser back to (the route in index.tsx). It finishes a connection and is never a
+// place to go back to.
+const CONNECTED = "/github/connected";
 
 // Sends the browser to GitHub to sign in and consent, or to give a permission the connection lacks. GitHub sends
 // it back to /github/connected, which goes on to where the operator was. Every button that leaves for GitHub runs
 // this, so none throws away what a person typed: while an editor on the page holds something unsaved (a New goal
-// form), GitHub opens in a new tab and this page stays as it is. That tab lands on Settings once connected, and
-// this page hears of the new connection from the store (an "account" change).
+// form), GitHub opens in a new tab and this page stays as it is. Once connected, that tab says the work is in
+// this one, and this page hears of the new connection from the store (an "account" change).
 export async function startConnect(run: Run): Promise<void> {
   const tab = anyUnsaved() ? newTab() : null;
   let url: string;
@@ -34,11 +40,8 @@ export async function startConnect(run: Run): Promise<void> {
     tab.location.href = url;
     return;
   }
-  try {
-    window.sessionStorage.setItem(RETURN_TO, window.location.pathname + window.location.search);
-  } catch {
-    // With no session storage the operator lands on Settings after connecting.
-  }
+  // On the page that finishes a connection, where to go back to is kept already, from the try that led there.
+  if (window.location.pathname !== CONNECTED) keepReturn(window, window.location.pathname + window.location.search);
   window.location.assign(url);
 }
 
@@ -46,13 +49,26 @@ export async function startConnect(run: Run): Promise<void> {
 // is loaded into it once the address is known. Null when the browser blocks it all the same: the page then moves
 // to GitHub, and the browser's leave warning still asks first.
 function newTab(): Window | null {
-  // Some browsers copy this tab's session storage into the new one: with no place kept, it lands on Settings,
-  // which shows the connection.
+  // Some browsers copy this tab's session storage into the new one: with no place kept, a new tab that cannot
+  // be marked lands on Settings, which shows the connection.
   forgetReturn();
   const tab = window.open("", "_blank");
+  if (!tab) return null;
   // GitHub's page gets no hold on this one.
-  if (tab) tab.opener = null;
+  tab.opener = null;
+  // The empty tab has this page's origin, so this page may write in its session storage, which the tab keeps
+  // when GitHub sends it back.
+  keepReturn(tab, ANOTHER_TAB);
   return tab;
+}
+
+// Keeps in `tab`'s session storage where it goes once connected.
+function keepReturn(tab: Window, to: string): void {
+  try {
+    tab.sessionStorage.setItem(RETURN_TO, to);
+  } catch {
+    // The browser refuses: the tab lands on Settings after connecting, which shows the connection.
+  }
 }
 
 // The one button that connects the operator's GitHub account, wherever the console needs it. label: what it
@@ -141,7 +157,8 @@ function Owners({ chosen }: { chosen: string[] }) {
   );
 }
 
-// Where the operator was when they pressed Connect, or Settings when it was not kept.
+// Where the operator was when they pressed Connect, ANOTHER_TAB in a tab opened for the trip, or Settings when
+// nothing was kept.
 function returnAddress(): string {
   try {
     return window.sessionStorage.getItem(RETURN_TO) || "/settings";
@@ -161,7 +178,8 @@ function forgetReturn(): void {
 }
 
 // Where GitHub sends the browser back after the operator consents: the code and state are handed to the
-// service with the console's own session, so the connection is this operator's. Then on to where they were.
+// service with the console's own session, so the connection is this operator's. Then on to where they were. A tab
+// opened for the trip holds none of the operator's work: it stays, and says the work is in the tab that opened it.
 export function GitHubConnected() {
   usePageTitle("Connecting GitHub");
   const [search] = useSearchParams();
@@ -172,21 +190,25 @@ export function GitHubConnected() {
   const refused = search.get("error_description") ?? search.get("error");
   // Kept until the outcome is known, so a page that is reloaded still goes back to where the operator was.
   const [back] = useState(returnAddress);
+  // Set once the service saved the connection in a tab opened for the trip, which stays to say so.
+  const [savedHere, setSavedHere] = useState(false);
   // The page's one send, made as it opens: busy from then until the connection is saved.
   useEffect(() => {
     if (!code || !state) return;
     void action.act(async (run) => {
       await run(api.githubFinish(code, state));
       forgetReturn();
-      navigate(back, { replace: true });
+      if (back === ANOTHER_TAB) setSavedHere(true);
+      else navigate(back, { replace: true });
     });
   }, [code, state, navigate, action.act, back]);
   // With no answer the service may have saved the connection all the same: the page reads it before it offers
-  // another try.
+  // another try. Once saved, the read holds the service's answer and names the login.
   const failed = action.failed;
   const unanswered = failed !== null && !failed.answered;
-  const connection = useData(unanswered ? api.githubConnection() : null);
-  const found = unanswered ? connection.data : null;
+  const reads = unanswered || savedHere;
+  const connection = useData(reads ? api.githubConnection() : null);
+  const found = reads ? connection.data : null;
   const connected = found?.state === "connected";
   useEffect(() => {
     if (connected) forgetReturn();
@@ -195,23 +217,15 @@ export function GitHubConnected() {
   let shown;
   if (refused || !code || !state) {
     const why = refused ? `GitHub did not connect: ${refused}.` : "This link holds no GitHub connection to finish. Press Connect GitHub to start again.";
-    shown = <TryAgain why={why} />;
+    shown = <TryAgain why={why} back={back} />;
+  } else if (savedHere || (failed && connected)) {
+    shown = <Connected login={found?.login ?? null} back={back} />;
   } else if (failed && unanswered && connection.loading) {
     shown = <Group gap="sm" aria-busy="true"><Loader size="sm" /><Text size="sm">Checking whether GitHub connected.</Text></Group>;
-  } else if (failed && connected) {
-    shown = (
-      <Stack gap="sm" maw={720} data-testid="github-connected-anyway">
-        <Group gap="xs">
-          <Text size="sm">GitHub is connected as <b>{found.login}</b>.</Text>
-          <StateLabel state="good">Connected</StateLabel>
-        </Group>
-        <Anchor component={Link} to={back} replace size="sm">Go back to where you were</Anchor>
-      </Stack>
-    );
   } else if (failed) {
     const now = !unanswered ? null : found ? (found.state === "broken" ? "GitHub no longer accepts your connection." : "GitHub is not connected.") : "Muxxy could not check your GitHub connection. Open Settings to see it.";
     shown = (
-      <TryAgain why={failed.said}>
+      <TryAgain why={failed.said} back={back}>
         {failed.more && <Details>{failed.more}</Details>}
         <Text size="xs">{failed.next}</Text>
         {now && <Text size="xs">{now}</Text>}
@@ -228,14 +242,40 @@ export function GitHubConnected() {
   );
 }
 
+// What a tab opened for the trip to GitHub says of the work: it waits in the tab that opened this one.
+const WORK_IS_THERE = "Your work is still in the tab you came from.";
+
+// The connection is saved: who it is as, and where to go next. back: where the operator was, or ANOTHER_TAB.
+function Connected({ login, back }: { login: string | null; back: string }) {
+  return (
+    <Stack gap="sm" maw={720} data-testid="github-connected">
+      <Group gap="xs">
+        <Text size="sm">{login ? <>GitHub is connected as <b>{login}</b>.</> : "GitHub is connected."}</Text>
+        <StateLabel state="good">Connected</StateLabel>
+      </Group>
+      {back === ANOTHER_TAB ? (
+        <>
+          <Text size="sm">{WORK_IS_THERE} You can close this tab.</Text>
+          <Anchor component={Link} to="/settings" size="sm">Open Settings</Anchor>
+        </>
+      ) : (
+        <Anchor component={Link} to={back} replace size="sm">Go back to where you were</Anchor>
+      )}
+    </Stack>
+  );
+}
+
 // Why the connection was not made, what to do next, and the button that starts again. That button is how to try
-// again, so the alert draws no Reload and does not name it a second time.
-function TryAgain({ why, children }: { why: string; children?: ReactNode }) {
+// again, so the alert draws no Reload and does not name it a second time. A tab opened for the trip came from no
+// page, so it says where the work is and opens Settings in place of going back there.
+function TryAgain({ why, back, children }: { why: string; back: string; children?: ReactNode }) {
+  const elsewhere = back === ANOTHER_TAB;
   return (
     <Stack gap="sm" maw={720}>
       <ErrorAlert error={why} next={children ? <Stack gap={4}>{children}</Stack> : undefined} retry={false} />
       <ConnectButton label="Connect GitHub" />
-      <Anchor component={Link} to="/settings" size="sm">Back to Settings</Anchor>
+      {elsewhere && <Text size="sm">{WORK_IS_THERE}</Text>}
+      <Anchor component={Link} to="/settings" size="sm">{elsewhere ? "Open Settings" : "Back to Settings"}</Anchor>
     </Stack>
   );
 }

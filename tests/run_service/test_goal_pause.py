@@ -9,10 +9,12 @@ run starts, so a pause sent then found no run to stop."""
 import asyncio
 import dataclasses
 import os
+from decimal import Decimal
 
 from temporalio import activity
 from temporalio.activity import _Definition
 from temporalio.client import WorkflowHistory
+from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
@@ -22,13 +24,18 @@ from meta_harness.run_service.shared import (
     DeliverRequest,
     HarnessRequest,
     OperatorMessage,
+    RouteRequest,
+    RouteResult,
     RunTaskInput,
+    TaskSpec,
     TaskStatusRequest,
+    run_id_for,
 )
 from meta_harness.run_service.workflows import RESUMED, STOPPED_BY_OPERATOR, RunTask
 
+from . import waits
 from .test_replay import HISTORIES, _public, _task_activities
-from .test_review_loop import CHANGES, CLEAN, QUEUE, Script, env  # noqa: F401 - env is a fixture
+from .test_review_loop import AUTHOR, CHANGES, CLEAN, QUEUE, REVIEWER_B, Script, env  # noqa: F401 - env is a fixture
 from .waits import beating
 
 
@@ -367,3 +374,195 @@ async def test_a_message_to_a_run_that_holds_for_its_paused_goal_reaches_it_once
     assert [after for _, after in offers].count(False) == 1, "no offer is made again while the run holds"
     assert [(t.message.message_id, t.run_id) for t in taken] == [(5, prompts[0].run_id)]
     _record("patched-message-waits-for-run-held", history)
+
+
+def parallel(activities: list) -> list:
+    """A task's activities with its task asking for two attempts at once, on two candidates of its tier."""
+    by_name = {_Definition.from_callable(a).name: a for a in activities}
+
+    @activity.defn(name="load_task")
+    async def load_task(task_id: str) -> TaskSpec:
+        spec = await by_name["load_task"](task_id)
+        spec.attempts = 2
+        return spec
+
+    @activity.defn(name="route")
+    async def route(request: RouteRequest) -> RouteResult:
+        result = await by_name["route"](request)
+        result.candidates = [AUTHOR, REVIEWER_B]
+        return result
+
+    kept = [a for a in activities if _Definition.from_callable(a).name not in ("load_task", "route")]
+    return [*kept, load_task, route]
+
+
+async def test_a_pause_while_parallel_attempts_run_stops_each_and_each_goes_on_from_its_own_work(env):  # noqa: F811
+    """A task makes two attempts at once. The workflow named no run in progress while they ran, so a pause stopped
+    neither: each ran on and spent its share, and one that finished alone opened its pull request while the goal
+    was paused."""
+    name = "patched-every-run-in-progress"
+    first = [run_id_for(f"run-task-{name}", n) for n in (1, 2)]
+    script = Script(verdicts=[CLEAN])
+    runs: list[HarnessRequest] = []
+    stops: list[DeliverRequest] = []
+    kept: list[str] = []
+    statuses: list[TaskStatusRequest] = []
+    stopped = {run_id: asyncio.Event() for run_id in first}
+    both, held, to_pick = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    activities = parallel([*script.activities(), *_task_activities(True, "")])
+    by_name = {_Definition.from_callable(a).name: a for a in activities}
+
+    @activity.defn(name="run_harness")
+    async def run_harness(request: HarnessRequest):
+        runs.append(request)
+        result = await by_name["run_harness"](request)
+        if request.run_id not in stopped:
+            return result
+        if set(first) <= {r.run_id for r in runs}:
+            both.set()
+        if not await beating(stopped[request.run_id]):
+            # No stop reached the attempt, so it ran to its end.
+            return result
+        return dataclasses.replace(result, end_reason=STOPPED_BY_OPERATOR)
+
+    @activity.defn(name="deliver_message")
+    async def deliver_message(request: DeliverRequest) -> str:
+        stops.append(request)
+        if request.run_id in stopped:
+            stopped[request.run_id].set()
+        return "stopping after this turn"
+
+    @activity.defn(name="keep_paused_work")
+    async def keep_paused_work(run_id: str) -> bool:
+        kept.append(run_id)
+        return True
+
+    @activity.defn(name="set_task_status")
+    async def set_task_status(request: TaskStatusRequest) -> str:
+        statuses.append(request)
+        if request.reason_kind == "paused_with_goal":
+            held.set()
+        if request.reason_kind == "attempts_to_pick":
+            to_pick.set()
+        return request.status
+
+    replaced = {"run_harness", "deliver_message", "keep_paused_work", "set_task_status"}
+    activities = [a for a in activities if _Definition.from_callable(a).name not in replaced]
+    activities += [run_harness, deliver_message, keep_paused_work, set_task_status]
+    async with Worker(env.client, task_queue=QUEUE, workflows=[RunTask], activities=activities):
+        handle = await env.client.start_workflow(
+            RunTask.run, RunTaskInput(task="", repo="", task_id=f"t-{name}"), id=f"run-task-{name}", task_queue=QUEUE
+        )
+        await asyncio.wait_for(both.wait(), timeout=30)
+        await handle.signal(RunTask.operator_message, OperatorMessage(message_id=1, text="", when="pause"))
+        await asyncio.wait_for(held.wait(), timeout=30)
+        await waits.until(lambda: len(kept) == 2, "both attempts' work kept")
+        before, published = len(runs), len(script.publish_requests)
+        await handle.signal(RunTask.operator_message, OperatorMessage(message_id=2, text="", when="resume"))
+        await asyncio.wait_for(to_pick.wait(), timeout=30)
+        picking = next(s for s in statuses if s.reason_kind == "attempts_to_pick")
+        pick = picking.reason_facts["attempts"][-1]
+        await handle.signal(RunTask.operator_message, OperatorMessage(message_id=3, text=str(pick), when="choose"))
+        result = await handle.result()
+        history = await handle.fetch_history()
+
+    assert sorted((s.run_id, s.message.when) for s in stops) == [(run_id, "stop") for run_id in first]
+    assert sorted(kept) == first, "each attempt's work is kept"
+    assert before == 2 and published == 0, "no run starts and no pull request opens while the goal is paused"
+    kinds = [s.reason_kind for s in statuses]
+    assert kinds.count("paused_with_goal") == 1 and kinds.count("resumed_with_goal") == 1, "the task holds once"
+    # Each attempt goes on from its own work, on its own candidate, told it was paused, with what is left of its
+    # $5 share after its paused run spent $1.
+    by_run = {r.run_id: r for r in runs}
+    again = [by_run[run_id_for(f"run-task-{name}", n)] for n in (3, 4)]
+    assert sorted(r.from_run for r in again) == first
+    for run in again:
+        assert run.candidate == by_run[run.from_run].candidate and run.prompt.startswith(RESUMED)
+        assert Decimal(run.spend_limit_usd) == Decimal("4")
+    assert picking.reason_facts["attempts"] == [3, 4], "the attempts that went on are numbered after the first two"
+    decisions = {a.run_id: a.decision for a in result.attempts}
+    assert [decisions[run_id_for(f"run-task-{name}", n)] for n in (1, 2, 3, 4)] == ["paused"] * 2 + ["finished"] * 2
+    assert script.publish_requests[0].run_id == run_id_for(f"run-task-{name}", pick)
+    # Four coding runs and the review, $1 each: the paused runs' spend counts.
+    assert Decimal(result.spent_usd) == Decimal("5")
+    _record(name, history)
+
+
+async def test_a_pause_after_a_stopped_run_failed_still_stops_the_next_coding_run(env):  # noqa: F811
+    """A run asked to stop for a pause failed before it ended its turn. The workflow kept it as the run stopping,
+    and while it did, a later pause sent no stop at all: the next coding run went on and opened its pull request
+    while its goal was paused."""
+    name = "pause-after-failed-stop"
+    script = Script(verdicts=[CLEAN])
+    runs: list[HarnessRequest] = []
+    stops: list[DeliverRequest] = []
+    kept: list[str] = []
+    statuses: list[str] = []
+    started = {n: asyncio.Event() for n in (1, 2)}
+    stopped = {n: asyncio.Event() for n in (1, 2)}
+    held = [asyncio.Event(), asyncio.Event()]
+    activities = parallel([*script.activities(), *_task_activities(True, "")])
+    by_name = {_Definition.from_callable(a).name: a for a in activities}
+
+    @activity.defn(name="load_task")
+    async def load_task(task_id: str) -> TaskSpec:
+        # One run at a time, on the two candidates the route gives.
+        spec = await by_name["load_task"](task_id)
+        spec.attempts = 1
+        return spec
+
+    @activity.defn(name="run_harness")
+    async def run_harness(request: HarnessRequest):
+        runs.append(request)
+        result = await by_name["run_harness"](request)
+        n = len(runs)
+        if n not in started:
+            return result
+        started[n].set()
+        if not await beating(stopped[n]):
+            return result
+        if n == 1:
+            # The run lost a service it was given before its turn ended: the next candidate goes on.
+            raise ApplicationError("the run's model service went away", type="ServiceLost", non_retryable=True)
+        return dataclasses.replace(result, end_reason=STOPPED_BY_OPERATOR)
+
+    @activity.defn(name="deliver_message")
+    async def deliver_message(request: DeliverRequest) -> str:
+        stops.append(request)
+        stopped[len(runs)].set()
+        return "stopping after this turn"
+
+    @activity.defn(name="keep_paused_work")
+    async def keep_paused_work(run_id: str) -> bool:
+        kept.append(run_id)
+        return True
+
+    @activity.defn(name="set_task_status")
+    async def set_task_status(request: TaskStatusRequest) -> str:
+        statuses.append(request.reason_kind or "")
+        if request.reason_kind == "paused_with_goal":
+            held[statuses.count("paused_with_goal") - 1].set()
+        return request.status
+
+    replaced = {"load_task", "run_harness", "deliver_message", "keep_paused_work", "set_task_status"}
+    activities = [a for a in activities if _Definition.from_callable(a).name not in replaced]
+    activities += [load_task, run_harness, deliver_message, keep_paused_work, set_task_status]
+    async with Worker(env.client, task_queue=QUEUE, workflows=[RunTask], activities=activities):
+        handle = await env.client.start_workflow(
+            RunTask.run, RunTaskInput(task="", repo="", task_id=f"t-{name}"), id=f"run-task-{name}", task_queue=QUEUE
+        )
+        await asyncio.wait_for(started[1].wait(), timeout=30)
+        await handle.signal(RunTask.operator_message, OperatorMessage(message_id=1, text="", when="pause"))
+        # The next run holds for the paused goal, and starts once it resumes.
+        await asyncio.wait_for(held[0].wait(), timeout=30)
+        await handle.signal(RunTask.operator_message, OperatorMessage(message_id=2, text="", when="resume"))
+        await asyncio.wait_for(started[2].wait(), timeout=30)
+        await handle.signal(RunTask.operator_message, OperatorMessage(message_id=3, text="", when="pause"))
+        await asyncio.wait_for(held[1].wait(), timeout=30)
+        published = len(script.publish_requests)
+        await handle.signal(RunTask.operator_message, OperatorMessage(message_id=4, text="", when="resume"))
+        await handle.result()
+
+    assert [s.run_id for s in stops] == [runs[0].run_id, runs[1].run_id], "each pause stopped the run in progress"
+    assert kept == [runs[1].run_id] and published == 0, "the second run's work holds, and nothing is published"
+    assert runs[2].from_run == runs[1].run_id and runs[2].prompt.startswith(RESUMED)
