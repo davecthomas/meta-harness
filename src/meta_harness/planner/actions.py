@@ -1296,7 +1296,7 @@ def _problem_title(problem: dict) -> str:
     mid-word: the need's sentence holds the line, which the page cleans and keeps whole under Details."""
     summary = str(problem.get("summary") or "").strip()
     if summary:
-        return plain_words.capped(re.split(r"(?<=[.?!])\s+", summary)[0], 120).rstrip(".")
+        return plain_words.capped((plain_words.sentences(summary) or [summary])[0], 120).rstrip(".")
     return f"A problem the {problem.get('service') or 'a service'} logged"
 
 
@@ -1335,7 +1335,7 @@ def _what_broke(problem: dict) -> str:
     if summary := _summary(problem):
         # The need's title is the summary's first sentence (_problem_title): the sentence goes on from there, so
         # no row says the same thing twice.
-        return " ".join(re.split(r"(?<=[.?!])\s+", summary)[1:])
+        return " ".join(plain_words.sentences(summary)[1:])
     counts = problem.get("counts") or {}
     day, week = int(counts.get("day") or 0), int(counts.get("week") or 0)
     n, span = (day, "day") if day or not week else (week, "week")

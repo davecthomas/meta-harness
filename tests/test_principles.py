@@ -234,7 +234,7 @@ def test_every_kind_says_what_happened_and_what_comes_next_at_every_voice(kind: 
             assert text and "{" not in text, (kind, voice, text)
             assert said.leaks(text) == [], (kind, voice, text)
             if voice["detail"] == "low":
-                assert said.sentences(text) <= 2, (kind, text)
+                assert len(said.sentences(text)) <= 2, (kind, text)
     low = said.say("", {"detail": "low"}, kind, facts).text
     high = said.say("", {"detail": "high"}, kind, facts).text
     assert len(low) <= len(high)
@@ -404,7 +404,7 @@ def test_p9_no_step_spends_past_a_limit_and_a_budget_goes_to_its_owner():
 def test_p10_what_every_decision_says_fits_two_sentences():
     for _, decision in _walk():
         text = said.say(decision.reason, {"detail": "low"}, decision.kind, decision.facts).text
-        assert said.sentences(text) <= 2, (decision.kind, text)
+        assert len(said.sentences(text)) <= 2, (decision.kind, text)
         assert said.leaks(text) == [], (decision.kind, text)
 
 

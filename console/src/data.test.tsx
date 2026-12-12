@@ -415,6 +415,29 @@ test("a row read alone that fails reads the lists that hold it whole", async () 
   expect(asked.slice(1)).toEqual(["/tasks/t-1", "/tasks?status=queued"]);
 });
 
+// A test can end while one of its reads waits to try again. The next test's service then answered it, and the
+// next test's page missed the answer it was counting on.
+test("a read under way when the store forgets asks nothing more, and the next page's reads take their own answers", async () => {
+  vi.useFakeTimers();
+  // The first try fails, and the read waits to try again.
+  const waits = new Promise<void>((done) => vi.spyOn(console, "warn").mockImplementation(() => done()));
+  answers.set("/tasks/t-1", () => {
+    throw new TypeError("Failed to parse URL from /tasks/t-1");
+  });
+  const before = render(<Shows name="before" of={task("t-1")} />);
+  await waits;
+  // The test ends: its page goes, and the store forgets.
+  before.unmount();
+  forget();
+  // The next test serves the same task to its own page.
+  asked = [];
+  answers.set("/tasks/t-1", () => ({ ...T1, title: "The next test's" }));
+  render(<Shows name="after" of={task("t-1")} />);
+  await act(() => vi.advanceTimersByTimeAsync(READ_AGAIN_MS));
+  expect(asked).toEqual(["/tasks/t-1"]);
+  expect(text("after")).toContain("The next test's");
+});
+
 test("a read that left before a send's answer was put in does not replace it", async () => {
   const slow = held<string>();
   answers.set("/settings", () => "before");

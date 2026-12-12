@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { afterFailedChange, refused, transmit, type Send } from "./client";
 import { errorMore, errorText } from "./components/ReadFailed";
-import { sent, unanswered } from "./data";
+import { sent, unanswered, untilForgotten } from "./data";
 
 // How a control sends something (AGENTS.md). A page describes its send in its API module and runs it through a
 // control built on `useAction`: busy from the press until the page shows the result, and a failure said beside
@@ -56,19 +56,21 @@ function failure(err: unknown): Failure {
 }
 
 // Runs a send and shows its answer. With no answer, the store reads again all the send would change, so a part
-// that shows a store's read shows which happened.
+// that shows a store's read shows which happened. When the store forgets before the answer comes (a test that
+// ended), the answer changes nothing in the store that follows.
 async function carry<T>(described: Send<T>): Promise<T> {
+  const ends = untilForgotten();
   let answer: T;
   try {
-    answer = await transmit(described);
+    answer = await transmit(described, ends);
   } catch (err) {
-    if (!refused(err)) {
+    if (!refused(err) && !ends.aborted) {
       await unanswered(described.about);
       if (err && typeof err === "object") readAgain.add(err);
     }
     throw err;
   }
-  await sent(described.about, answer);
+  if (!ends.aborted) await sent(described.about, answer);
   return answer;
 }
 

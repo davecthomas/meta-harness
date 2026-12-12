@@ -1,6 +1,6 @@
 // Created by the meta-harness in run t-943fcbf9acea:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useEffect, useState } from "react";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, expect, test } from "vitest";
@@ -50,6 +50,6 @@ test("an h1 that appears after loading gets focus once it appears", async () => 
   render(<Shell />);
   fireEvent.click(screen.getByText("To late"));
   expect(document.activeElement).not.toBe(document.querySelector("h1"));
-  await act(() => new Promise((r) => setTimeout(r, 60)));
-  expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "Late page" }));
+  const late = await screen.findByRole("heading", { level: 1, name: "Late page" });
+  await waitFor(() => expect(document.activeElement).toBe(late));
 });
