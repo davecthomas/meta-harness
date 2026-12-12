@@ -158,6 +158,14 @@ test("a handler that stopped part way says the refusal's reason and what to pres
   await waitFor(() => expect(screen.getByTestId("failed").textContent).toBe("Another person is changing these settings. | 1 of 2 went through. Press Save again for the rest."));
 });
 
+// The send that stopped it may itself have gone through when no answer came back: the failure says that too.
+test("a handler that stopped part way on a send with no answer also says to check the page first", async () => {
+  answers.set("PUT /settings", () => status(502, "The service did not answer."));
+  render(<Press handler={async (run) => { await run(save).catch((err) => { throw new PartlyDone(err, "1 of 2 went through. Press Save again for the rest."); }); }} />);
+  press();
+  await waitFor(() => expect(screen.getByTestId("failed").textContent).toBe(`The service did not answer. | 1 of 2 went through. Press Save again for the rest. ${CHECK_FIRST}`));
+});
+
 // A test can end before its send is answered. The answer's changes then read the next test's page, which took
 // answers it was not counting on.
 test("a send answered after the store forgets reads nothing in the store that follows", async () => {
