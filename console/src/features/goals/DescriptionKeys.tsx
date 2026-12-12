@@ -21,6 +21,8 @@ export interface TakenKeys {
 
 export function useDescriptionKeys(props: { repos: string[]; source?: IssueSource; viaLabel: string[]; onTaken: (taken: TakenKeys) => void }) {
   const [why, setWhy] = useState<string[]>([]);
+  // From the paste until the keys are taken. The store reads them (readKeys), and its own loading ends when the
+  // answer lands, a moment before the keys move into the Issues field: the field would empty in between.
   const [reading, setReading] = useState(false);
   // The titles of the issues taken, for the Issues field to show.
   const [titles, setTitles] = useState<Record<string, string>>({});
