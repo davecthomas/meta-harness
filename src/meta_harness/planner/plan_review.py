@@ -7,7 +7,8 @@ its author's. A plan decides every pull request after it, and had none.
 For a goal with `adversarial_review` on, once a plan is settled (no planning run in flight, and it can be
 approved), a reviewer whose model family is not the planner's reads the goal, its specification, the code and
 the plan, and records findings. Its instructions are the locked skill `adversarial-plan-review`, put in its
-prompt: a pull request changes them, never a save. Its run is a planning task like any other (type `plan`, a
+prompt: a pull request changes them, never a save. Every reviewer of another family is pinned, in list order, so the run moves to the next when one cannot go on;
+the review records the first. Its run is a planning task like any other (type `plan`, a
 read-only run that opens no pull request), told apart by its external ref, and it records its findings with
 the review tool every review run has, `submit_review`.
 
@@ -89,10 +90,11 @@ def reviewers() -> list[str]:
         return []
 
 
-def pick(planner_candidate: str, candidates: list[str]) -> str | None:
-    """The first reviewer whose model family is not the planner's; None when there is none."""
+def pick(planner_candidate: str, candidates: list[str]) -> list[str]:
+    """Every reviewer whose model family is not the planner's, in list order; empty when there is none. The
+    review task pins them all, so the run moves to the next when one cannot go on."""
     family = engine_of(planner_candidate)
-    return next((c for c in candidates if engine_of(c) and engine_of(c) != family), None)
+    return [c for c in candidates if engine_of(c) and engine_of(c) != family]
 
 
 def review_limit(config: dict[str, Any]) -> Any:
@@ -481,13 +483,14 @@ async def maybe_start(
     if not asked_by and not owed(goal, plan, found):
         return None
     config = planning.settings()
-    reviewer = pick(str(config["candidate"]), reviewers())
-    if reviewer is None:
+    others = pick(str(config["candidate"]), reviewers())
+    if not others:
         raise ReviewError(
             "no reviewer of another model family than the planner's is configured, so the plan was not reviewed. "
             "Add one to the task policy's review.reviewers, or to the planning configuration's "
             "adversarial_review.reviewers"
         )
+    reviewer = others[0]
     round_no = row["round"] if row else len(found) + 1
     earlier = [f for r in found if r is not row for f in r["findings"] if f["status"] in (OPEN, REVISED)]
     limit = review_limit(config)
@@ -516,7 +519,7 @@ async def maybe_start(
             description=prompt(goal, plan, spec, earlier),
             acceptance_checks=[],
             goal_id=goal["id"],
-            pin=reviewer,
+            pin=",".join(others),
             max_usd=str(limit),
         )
     except Exception as err:  # noqa: BLE001 - said to the operator, and tried again at the next pass

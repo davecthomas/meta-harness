@@ -99,9 +99,45 @@ def test_a_review_task_reads_every_other_repo_of_the_goal(world):  # noqa: F811
 def test_the_reviewer_is_of_another_model_family_than_the_planner():
     pairs = ["harness:pi-review/claude:claude-opus-5-5", "harness:pi-review/openai-responses:gpt-6-sol"]
     assert plan_review.engine_of(pairs[1]) == "openai-responses"
-    assert plan_review.pick("harness:pi-plan/claude:claude-opus-5-5", pairs) == pairs[1]
-    assert plan_review.pick("harness:pi-plan/openai-responses:gpt-6-sol", pairs) == pairs[0]
-    assert plan_review.pick("harness:pi-plan/claude:claude-opus-5-5", pairs[:1]) is None
+    assert plan_review.pick("harness:pi-plan/claude:claude-opus-5-5", pairs) == [pairs[1]]
+    assert plan_review.pick("harness:pi-plan/openai-responses:gpt-6-sol", pairs) == [pairs[0]]
+    assert plan_review.pick("harness:pi-plan/claude:claude-opus-5-5", pairs[:1]) == []
+
+
+def test_every_reviewer_of_another_family_is_kept_in_order_and_the_planners_family_dropped():
+    a, b, c = "harness:r/openai-responses:gpt-6-sol", "harness:r/claude:claude-opus-5-5", "harness:r/gemini:g-3"
+    assert plan_review.pick("harness:pi-plan/claude:x", [a, b, c]) == [a, c]
+    assert plan_review.pick("harness:pi-plan/claude:x", [b]) == []
+
+
+def test_the_review_pins_every_reviewer_of_another_family_in_order(world, monkeypatch):  # noqa: F811
+    client, events, _, tasks = world
+    goal = _feature(client, autonomy="ask", adversarial_review=True)
+    _planned(client, events, tasks, goal, [draft("store")])
+    planner = plan_review.engine_of(str(planning.settings()["candidate"]))
+    same = next(
+        c for c in ("harness:r/claude:m", "harness:r/openai-responses:m") if plan_review.engine_of(c) == planner
+    )
+    other = [c for c in ("harness:r/claude:m2", "harness:r/openai-responses:m2", "harness:r/gemini:m2") if c != same]
+    other = [c for c in other if plan_review.engine_of(c) != planner][:2]
+    monkeypatch.setattr(plan_review, "reviewers", lambda: [other[0], same, other[1]])
+    _review(client, tasks, events, goal)
+    task = next(t for t in tasks.tasks.values() if plan_review.is_review(t))
+    assert task["pin"] == ",".join(other)
+
+
+def test_with_one_reviewer_of_another_family_the_pin_is_that_one_alone(world, monkeypatch):  # noqa: F811
+    client, events, _, tasks = world
+    goal = _feature(client, autonomy="ask", adversarial_review=True)
+    _planned(client, events, tasks, goal, [draft("store")])
+    planner = plan_review.engine_of(str(planning.settings()["candidate"]))
+    only = next(
+        c for c in ("harness:r/claude:m", "harness:r/openai-responses:m") if plan_review.engine_of(c) != planner
+    )
+    monkeypatch.setattr(plan_review, "reviewers", lambda: [only])
+    _review(client, tasks, events, goal)
+    task = next(t for t in tasks.tasks.values() if plan_review.is_review(t))
+    assert task["pin"] == only
 
 
 def test_a_reviews_findings_are_read_from_what_the_review_tool_records():
