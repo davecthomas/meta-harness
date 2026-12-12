@@ -120,6 +120,11 @@ export function jobReasonTargets(): string[] {
 // The label the service gives the classifiers' allowed list, as it gives a job its name and a tier "tier <name>".
 const CLASSIFIERS = "the classifiers";
 
+// What follows a tier's model in a reason about its profile or its engine (`check_tiers` in config/kinds.py).
+// tests/config/test_ai_models_allowed.py fails when the service says it another way.
+const NAMES_PROFILE = "names the profile";
+const NAMES_ENGINE = "names engine";
+
 // The ways the service refuses an allowed list (`_check_allowed` in config/ai_models.py), each as it follows the
 // list's label; <model> stands for the model it names. tests/config/test_ai_models_allowed.py fails when the
 // service says it another way.
@@ -182,8 +187,8 @@ export function reasonTarget(kind: ConfigKind, document: Record<string, any>, re
       const index = ((tier.models ?? []) as unknown[]).findIndex((m) => rest.startsWith(`${String(m)} `));
       if (index >= 0) {
         const after = rest.slice(String(tier.models[index]).length + 1);
-        if (after.startsWith("names harness profile")) return `${at}:candidate:${index}:profile`;
-        if (after.startsWith("names engine")) return `${at}:candidate:${index}:model`;
+        if (after.startsWith(NAMES_PROFILE)) return `${at}:candidate:${index}:profile`;
+        if (after.startsWith(NAMES_ENGINE)) return `${at}:candidate:${index}:model`;
         return `${at}:candidate:${index}`;
       }
       return at;
