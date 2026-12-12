@@ -121,7 +121,6 @@
 .mh-tab-scroll .mantine-Tabs-tab { flex: 0 0 auto; white-space: nowrap; }
 .mantine-Tabs-tab[data-variant="outline"] { color: var(--mantine-color-text); }
 .mantine-Tabs-tab[data-variant="outline"]:focus-visible { outline: 2px solid var(--mantine-primary-color-filled); outline-offset: -2px; }
-body { overflow-x: hidden; }
 
 /* A card a person presses to choose (New goal's sources): it has a control's edge, answers the pointer, and
    the chosen one is marked. */
@@ -163,13 +162,12 @@ button:focus-visible > .mh-choice { outline: 2px solid var(--mantine-primary-col
 .mh-card-link .mh-card-link-target:focus-visible { outline: none; }
 .mh-card-link:has(.mh-card-link-target:focus-visible) { outline: 2px solid var(--mantine-primary-color-filled); outline-offset: 2px; }
 
-/* Help on a phone (below Mantine's sm, 48em): the logo takes at most a third of the screen's height, its
-   wordmark stays within the screen's width, and inline code in the topics wraps at the screen edge. */
+/* Help on a phone (below Mantine's sm, 48em): the logo takes at most a third of the screen's height, and its
+   wordmark stays within the screen's width. */
 @media (max-width: 47.99em) {
   .splash[data-where="help"] .splash-octopus { max-height: 33.333vh; width: min(70vw, 33.333vh); }
   .splash[data-where="help"] .splash-name,
   .splash[data-where="help"] .splash-wordmark { max-width: 100%; }
-  .mh-help-code { overflow-wrap: anywhere; }
 }
 
 /* Header controls below the sm breakpoint (48em): 44 px touch targets, and Stop everything as an icon so the
@@ -179,7 +177,6 @@ button:focus-visible > .mh-choice { outline: 2px solid var(--mantine-primary-col
   .header-stop { min-width: 44px; width: 44px; height: 44px; padding: 0; }
   .header-stop .mantine-Button-label { display: none; }
   .header-stop .mantine-Button-section { margin: 0; }
-  body { overflow-x: hidden; }
 }
 
 /* Below sm (48em): each Facts label sits above its value at full width, and the autonomy choice wraps to two rows. */
@@ -195,8 +192,11 @@ button:focus-visible > .mh-choice { outline: 2px solid var(--mantine-primary-col
   .mh-autonomy .mantine-SegmentedControl-label[data-active] { background: var(--mantine-primary-color-filled); color: var(--mantine-color-white); }
 }
 
-/* Long unbroken text, such as an email in a "saved by" line or a repo name, breaks at the screen edge below
-   the sm breakpoint (48em). IDs, hashes and code elsewhere keep their own wrapping, and wider screens are as before. */
+/* On a phone (below sm, 48em) no page is wider than the screen. A long word, such as a path, a link, an email or
+   a repo name, breaks where it meets the screen edge, in a table cell or a row as anywhere else. Text set to stay
+   on one line keeps it, and a wide row scrolls inside its own box, as .mh-tab-scroll does. Nothing hides what is
+   too wide: the browser test (e2e/accessibility.e2e.ts) fails a page wider than 360 px. Wider screens are as
+   before. */
 @media (max-width: 47.99em) {
-  .mh-wrap-phone { overflow-wrap: anywhere; }
+  body { overflow-wrap: anywhere; }
 }

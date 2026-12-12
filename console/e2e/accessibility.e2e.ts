@@ -6,7 +6,8 @@ import { answer } from "./world";
 
 // What axe in jsdom cannot see: where things are drawn. Each route is opened in a real browser over the fake
 // world, tabbed through, and checked for focus hidden under the header, an open menu or a dialog (WCAG 2.4.11),
-// for a skip link that is first in the tab order, and for color contrast and target size in both themes.
+// for a skip link that is first in the tab order, and for color contrast and target size in both themes. On a
+// 360 px phone, with long text, no page is wider than the screen.
 
 // Every route in the route table, with a fixture for each parameter (the list in src/features/*/index.ts).
 const ROUTES = [
@@ -17,9 +18,29 @@ const ROUTES = [
 ];
 const THEMES = ["light", "dark"] as const;
 const MAX_TABS = 400;
+// A small phone held upright. A page as wide as this screen shows at full size, with no sideways scroll.
+const PHONE = { width: 360, height: 740 };
 
-// Answers /v1 from the fake world, and the stream the pages open with nothing in it.
-async function serve(page: Page): Promise<void> {
+// Real text is longer than the fake world's. A title is a sentence, a reason names a file or a link, and a repo
+// or an email can be long. The phone pass serves the world with such text, so a page that fits only short text
+// fails. What a need asks (`asks`) stays as it is: it is a short label from a fixed table, not written text.
+const LONG_REPO = "example-organization/a-rather-long-repository-name";
+const LONG_EMAIL = "firstname.a-rather-long-lastname@example-company.example.com";
+const LONG_TAIL = "in src/meta_harness/run_service/a_rather_long_module_name.py at https://example.com/a/rather/long/link/1234567890";
+function lengthened(value: unknown, key = ""): unknown {
+  if (typeof value === "string") {
+    if (key === "asks" || /^\d{4}-\d\d-\d\dT/.test(value)) return value;
+    if (/^[^\s@]+@[^\s@]+$/.test(value)) return LONG_EMAIL;
+    const named = value.replace(/(?<![\w-])o\/r(?![\w-])/g, LONG_REPO);
+    return named.includes(" ") ? `${named} ${LONG_TAIL}` : named;
+  }
+  if (Array.isArray(value)) return value.map((item) => lengthened(item, key));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, lengthened(item, name)]));
+  return value;
+}
+
+// Answers /v1 from the fake world, and the stream the pages open with nothing in it. `long` serves it with long text.
+async function serve(page: Page, long = false): Promise<void> {
   await page.addInitScript(() => {
     class Quiet { close() {} addEventListener() {} removeEventListener() {} }
     (window as unknown as { EventSource: unknown }).EventSource = Quiet;
@@ -27,14 +48,15 @@ async function serve(page: Page): Promise<void> {
   await page.route(/\/(v1|auth)\//, async (route) => {
     const request = route.request();
     const url = new URL(request.url());
-    const body = request.method() === "GET" ? answer("working", url) : url.pathname === "/auth/stream-ticket" ? { base: "", ticket: null } : undefined;
+    const found = request.method() === "GET" ? answer("working", url) : url.pathname === "/auth/stream-ticket" ? { base: "", ticket: null } : undefined;
+    const body = long && request.method() === "GET" ? lengthened(found) : found;
     await route.fulfill({ status: body === undefined ? 404 : 200, contentType: "application/json", body: JSON.stringify(body ?? { detail: "not stubbed" }) });
   });
 }
 
-async function open(page: Page, route: string, theme: (typeof THEMES)[number]): Promise<void> {
+async function open(page: Page, route: string, theme: (typeof THEMES)[number], long = false): Promise<void> {
   await page.emulateMedia({ colorScheme: theme });
-  await serve(page);
+  await serve(page, long);
   await page.goto(route);
   await page.locator("main").first().waitFor();
   await page.waitForLoadState("networkidle");
@@ -61,6 +83,48 @@ async function coveredBy(page: Page): Promise<string> {
       if (cover && !cover.contains(focused)) return `${cover.tagName.toLowerCase()}${cover.getAttribute("role") ? `[role=${cover.getAttribute("role")}]` : ""}`;
     }
     return "";
+  });
+}
+
+// Where a page gets wider than the screen: each element whose box or own text runs past the screen's right edge
+// while its parent's box does not, and that no box inside the screen clips. Each is named, with how far it
+// reaches, so it can be fixed in its own component.
+async function widest(page: Page): Promise<string[]> {
+  return page.evaluate((): string[] => {
+    const edge = document.documentElement.clientWidth + 0.5;
+    const boxRight = (el: Element): number => el.getBoundingClientRect().right;
+    // A long word runs out of its element's box, so the element's own text is measured too.
+    const reach = (el: Element): number => {
+      let right = boxRight(el);
+      for (const node of Array.from(el.childNodes)) {
+        if (node.nodeType !== Node.TEXT_NODE) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        right = Math.max(right, range.getBoundingClientRect().right);
+      }
+      return right;
+    };
+    // A box that scrolls or clips, and ends inside the screen, keeps what it holds from widening the page.
+    const held = (el: Element): boolean => {
+      for (let box: Element | null = el; box && box !== document.body; box = box.parentElement) {
+        if (getComputedStyle(box).overflowX !== "visible" && boxRight(box) <= edge) return true;
+      }
+      return false;
+    };
+    const named = (el: Element): string => {
+      const id = el.getAttribute("data-testid") ?? el.id;
+      // Mantine's hashed class names say nothing; its named ones (mantine-Badge-root) and ours (mh-) do.
+      const classes = typeof el.className === "string" ? el.className.split(/\s+/).filter((c) => /^(mantine-[A-Z]|mh-)/.test(c)) : [];
+      const text = (el.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 50);
+      return `${el.tagName.toLowerCase()}${id ? `#${id}` : ""}${classes.map((c) => `.${c}`).join("")} "${text}"`;
+    };
+    const found = Array.from(document.body.querySelectorAll("*"))
+      .filter((el) => reach(el) > edge && !(el.parentElement && el.parentElement !== document.body && boxRight(el.parentElement) > edge) && !held(el))
+      .map((el) => ({ right: reach(el), line: `${named(el)} reaches ${Math.round(reach(el))} px` }))
+      .sort((a, b) => b.right - a.right)
+      .slice(0, 5)
+      .map((f) => f.line);
+    return found.length ? found : ["no element's box or text reaches past the screen, yet the page scrolls sideways"];
   });
 }
 
@@ -106,6 +170,13 @@ for (const route of ROUTES) {
       await page.getByRole("button", { name: "Your account" }).click();
       await page.getByRole("menu").first().waitFor();
       expect(await tabThrough(page), `focus is hidden under the open menu on ${route}`).toEqual([]);
+    });
+
+    test("is no wider than a 360 px phone screen, with long titles, names and links", async ({ page }) => {
+      await page.setViewportSize(PHONE);
+      await open(page, route, "light", true);
+      const { width, screen } = await page.evaluate(() => ({ width: document.documentElement.scrollWidth, screen: document.documentElement.clientWidth }));
+      expect(width <= screen ? [] : await widest(page), `${route} is ${width} px wide on a ${screen} px screen`).toEqual([]);
     });
 
     for (const theme of THEMES) {

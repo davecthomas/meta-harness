@@ -17,6 +17,8 @@ export function BaseBadge({ repo, link = true }: { repo: RepoHealth | undefined;
   if (!repo?.base || !words) return null;
   const failing = repo.base.state === "failing";
   const fixing = failing && repo.fix && !repo.fix.asked && repo.fix.open;
+  // The words are a sentence, wider than a phone's card with a two-digit count. So the badge wraps inside its
+  // box, never narrower than its longest word, and still shows its whole label.
   const badge = (
     <Badge
       data-testid="repo-base"
@@ -25,6 +27,7 @@ export function BaseBadge({ repo, link = true }: { repo: RepoHealth | undefined;
       tt="none"
       radius="sm"
       leftSection={failing ? <IconAlertTriangle size={12} aria-hidden /> : <IconCheck size={12} aria-hidden />}
+      styles={{ root: { minWidth: "min-content", maxWidth: "100%", height: "auto" }, label: { whiteSpace: "normal", overflowWrap: "normal" } }}
       style={link && routed ? { cursor: "pointer" } : undefined}
     >
       {words}{fixing ? ", a fix is running" : ""}
