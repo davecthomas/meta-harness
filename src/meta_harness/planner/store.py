@@ -1,7 +1,7 @@
 """The planner's Postgres store: goals and issue links."""
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, cast
@@ -50,7 +50,8 @@ GOAL_COLUMNS = (
     "status, created_at, updated_at, started_at, closed_at, title, max_parallel, plan_task_id, plan_approved_at, "
     "budget_mode, budget_overage_percent, spent_usd, budget_reached_usd, budget_resume_to, strict_issues, tracker, "
     "tracker_settings, planned, provenance, autonomy, plan_base_version, adversarial_review, acts_as, owner, "
-    "create_epic, epic_ref, source, plan_only, audience, repo_reasons, start_after, start_after_refs, watch, intake_at"
+    "create_epic, epic_ref, source, plan_only, audience, repo_reasons, start_after, start_after_refs, watch, intake_at, "
+    "budget_reached_month"
 )
 # How much is done for a goal's tasks without asking. ask: the Task Manager asks before each of its own
 # actions. standard: it takes the clear next steps itself, and a clean pull request waits for the operator.
@@ -475,14 +476,17 @@ def record_spend(
     spent: Decimal,
     resume_to: Decimal | None,
     reached: Decimal | None = None,
+    reached_month: date | None = None,
 ) -> None:
     """Save what a look at the goal's spend found: the spend, and the budget a resume would set. reached, when
-    given, is the budget goal_budget_reached was just recorded for."""
+    given, is the budget goal_budget_reached was just recorded for, and reached_month the month it was recorded
+    in, for a goal whose budget is per month."""
     with conn.transaction():
         conn.execute(
             "UPDATE planner.goal SET spent_usd = %s, budget_resume_to = %s, "
-            "budget_reached_usd = COALESCE(%s, budget_reached_usd) WHERE id = %s",
-            (spent, resume_to, reached, goal_id),
+            "budget_reached_usd = COALESCE(%s, budget_reached_usd), "
+            "budget_reached_month = COALESCE(%s, budget_reached_month) WHERE id = %s",
+            (spent, resume_to, reached, reached_month, goal_id),
         )
 
 
@@ -1253,6 +1257,7 @@ def _goal(row: dict) -> dict:
     row["start_after_refs"] = [(p["ref"], p["repo"]) for p in row["start_after_refs"] or []]
     row["autonomy"] = autonomy_of(row)
     row["intake_at"] = row["intake_at"].isoformat() if row["intake_at"] else None
+    row["budget_reached_month"] = row["budget_reached_month"].isoformat() if row["budget_reached_month"] else None
     for key in ("created_at", "updated_at", "started_at", "closed_at", "plan_approved_at"):
         row[key] = row[key].isoformat() if row[key] else None
     row["latitude"] = float(row["latitude"])

@@ -3,10 +3,10 @@
     POST /v1/goals/{id}/resume-budget   raise a goal's budget so it can go on, by a worked-out amount or add_usd
 
 Each sweep of a goal with a budget adds up what its tasks' runs spent (`attempt_finished`), saves it on the goal
-for the API to show, records `goal_budget_reached` the first time the spend reaches the budget, and moves a
-`block` goal to `budget_exhausted` at its blocking line. A `budget_exhausted` goal is swept too, so its pull
-requests are still watched, and it goes back to `active` once its line is above what it has spent: an operator
-raised the budget, switched it to `warn`, or cleared it.
+for the API to show, records `goal_budget_reached` the first time the spend reaches the budget (each month, for a
+goal whose budget is per month), and moves a `block` goal to `budget_exhausted` at its blocking line. A
+`budget_exhausted` goal is swept too, so its pull requests are still watched, and it goes back to `active` once its
+line is above what it has spent: an operator raised the budget, switched it to `warn`, or cleared it.
 
 Registered by the planner service's create_app, which hands over what the routes share with the rest.
 """
@@ -14,6 +14,7 @@ Registered by the planner service's create_app, which hands over what the routes
 from meta_harness import inbound
 from meta_harness import errors
 import asyncio
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any, Callable
 
@@ -36,10 +37,12 @@ class ResumeIn(BaseModel):
     to_usd: Decimal | None = Field(default=None, gt=0)
 
 
-def figures(goal: dict, tasks: Any, events: Any) -> dict:
-    """What the goal's runs have spent, its tasks, and the budget a resume would set with how it was worked out."""
+def figures(goal: dict, tasks: Any, events: Any, now: datetime | None = None) -> dict:
+    """What the goal's runs have spent, its tasks, and the budget a resume would set with how it was worked out.
+    now: the moment whose month a watching goal's spend counts from, so a caller reads the spend and its month at
+    the same moment."""
     found = tasks.list(None, goal["id"], None)
-    costs = spend.goal_costs(goal["id"], goal, found, events.read)
+    costs = spend.goal_costs(goal["id"], goal, found, events.read, now)
     spent = sum(costs.values(), Decimal(0))
     with db.session(autocommit=True) as conn:
         links = store.links(conn, goal["id"])
@@ -47,9 +50,31 @@ def figures(goal: dict, tasks: Any, events: Any) -> dict:
     return {"spent": spent, "tasks": found, "resume": worked}
 
 
-def _save(goal_id: str, spent: Decimal, resume_to: Decimal | None, reached: Decimal | None = None) -> None:
+def _save(
+    goal_id: str,
+    spent: Decimal,
+    resume_to: Decimal | None,
+    reached: Decimal | None = None,
+    reached_month: date | None = None,
+) -> None:
     with db.session(autocommit=True) as conn:
-        store.record_spend(conn, goal_id, spent, resume_to, reached)
+        store.record_spend(conn, goal_id, spent, resume_to, reached, reached_month)
+
+
+def _recorded(goal: dict, max_usd: Decimal, month: date | None) -> bool:
+    """Whether goal_budget_reached was already recorded for this budget, and in this month when the budget is per
+    month (month given)."""
+    if Decimal(goal["budget_reached_usd"] or -1) != max_usd:
+        return False
+    return month is None or goal.get("budget_reached_month") == month.isoformat()
+
+
+def _reached_id(goal_id: str, max_usd: Decimal, month: date | None) -> str:
+    """The id of goal_budget_reached: one per budget, and one per month too when the budget is per month, so the
+    event service keeps each month's. A goal with no month keeps the id its events have always had."""
+    if month is None:
+        return stable_event_id("goal_budget_reached", goal_id, str(max_usd))
+    return stable_event_id("goal_budget_reached", goal_id, str(max_usd), month.isoformat())
 
 
 def _move(goal_id: str, origin: str, status: str) -> tuple[dict, dict]:
@@ -64,12 +89,15 @@ async def check(goal: dict, tasks: Any, events: Any) -> None:
         return
     line, spent = None, Decimal(0)
     if goal.get("max_usd") is not None:
-        found = await asyncio.to_thread(figures, goal, tasks, events)
+        now = datetime.now(UTC)
+        found = await asyncio.to_thread(figures, goal, tasks, events, now)
         spent, max_usd = found["spent"], Decimal(goal["max_usd"])
         mode = budget.mode_in_effect(goal)
         line = budget.block_at(max_usd, mode, goal["budget_overage_percent"])
+        # A watching goal's budget is per month, so reaching it is recorded once a month. Any other goal's, once.
+        month = spend.month_start(now).date() if spend.watching(goal) else None
         reached = None
-        if spent >= max_usd and Decimal(goal["budget_reached_usd"] or -1) != max_usd:
+        if spent >= max_usd and not _recorded(goal, max_usd, month):
             # Recorded before it is saved as recorded: a failed emit is tried again at the next sweep.
             events.emit(
                 "goal_budget_reached",
@@ -82,11 +110,11 @@ async def check(goal: dict, tasks: Any, events: Any) -> None:
                 },
                 actor="planner",
                 tags={"goal_id": goal["id"]},
-                event_id=stable_event_id("goal_budget_reached", goal["id"], str(max_usd)),
+                event_id=_reached_id(goal["id"], max_usd, month),
             )
             reached = max_usd
         resume_to = Decimal(found["resume"]["to"]) if spent >= max_usd else None
-        await asyncio.to_thread(_save, goal["id"], spent, resume_to, reached)
+        await asyncio.to_thread(_save, goal["id"], spent, resume_to, reached, month if reached else None)
     blocked = line is not None and spent >= line
     if blocked == (goal["status"] == "budget_exhausted"):
         return
