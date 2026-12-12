@@ -1,8 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, RouterProvider, createMemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
+import { CHECK_FIRST, NOTHING_CHANGED } from "../../action";
 import type { Goal, GoalPlan as Plan, PlanDraft, PlanItem } from "../../api";
 import { planSentence, tasksOf } from "./PlanReview";
 import { theme } from "../../theme";
@@ -56,14 +57,21 @@ function served(p: Plan, goal: Goal = GOAL): Plan {
   };
 }
 
-function show(first: Plan, goal: Goal = GOAL, issues?: { ref: string; title: string }[] | "fail") {
+const answer = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
+
+// A send a test makes fail: the answer to give it, or null to answer it as the planner does.
+type Fail = (url: string, method: string) => Promise<Response> | null;
+
+// Answers the page's reads and sends as the planner does, keeping each new version, and records what was asked.
+function serve(first: Plan, goal: Goal = GOAL, issues?: { ref: string; title: string }[] | "fail", fail?: Fail) {
   const asked: { url: string; method: string; body: any }[] = [];
-  const approved: number[] = [];
   let now = first;
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     const body = init?.body ? JSON.parse(String(init.body)) : null;
     asked.push({ url, method, body });
+    const failed = fail?.(url, method);
+    if (failed) return failed;
     if (issues && url.includes("/issues")) {
       if (issues === "fail") return Promise.resolve(new Response(JSON.stringify({ detail: "tracker down" }), { status: 502, headers: { "Content-Type": "application/json" } }));
       const list = issues.map((i, n) => ({ ...i, number: n + 1, labels: [], updated_at: "2026-11-10T10:00:00Z", held_by: null }));
@@ -75,6 +83,12 @@ function show(first: Plan, goal: Goal = GOAL, issues?: { ref: string; title: str
     const said = url.endsWith("/replan") && replanSaid ? { said: replanSaid } : {};
     return Promise.resolve(new Response(JSON.stringify({ ...served(now, goal), ...said }), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
+  return asked;
+}
+
+function show(first: Plan, goal: Goal = GOAL, issues?: { ref: string; title: string }[] | "fail", fail?: Fail) {
+  const asked = serve(first, goal, issues, fail);
+  const approved: number[] = [];
   render(
     <MantineProvider theme={theme}>
       <Notifications />
@@ -85,6 +99,35 @@ function show(first: Plan, goal: Goal = GOAL, issues?: { ref: string; title: str
   );
   return { asked, approved };
 }
+
+// The plan under a data router, as the console runs it, so leaving it with edits asks first.
+function showLeaving(first: Plan, fail?: Fail) {
+  const asked = serve(first, GOAL, undefined, fail);
+  const router = createMemoryRouter(
+    [
+      { path: "/goals/g-1/plan", element: <GoalPlan goal={GOAL} onApproved={() => undefined} /> },
+      { path: "/goals", element: <p>Goals list</p> },
+    ],
+    { initialEntries: ["/goals/g-1/plan"] },
+  );
+  render(
+    <MantineProvider theme={theme}>
+      <RouterProvider router={router} />
+    </MantineProvider>,
+  );
+  return { asked, router };
+}
+
+// Renames the store task, which leaves the plan with an edit not saved yet.
+async function editStore() {
+  fireEvent.click(await screen.findByRole("button", { name: "Edit store" }));
+  const dialog = await screen.findByRole("dialog", { name: "Edit store" });
+  fireEvent.change(within(dialog).getByLabelText("Title"), { target: { value: "Build the store, with indexes" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Keep the change" }));
+  await screen.findByText("Edits not saved yet");
+}
+
+const lostPut: Fail = (_url, method) => (method === "PUT" ? Promise.reject(new TypeError("Failed to fetch")) : null);
 
 test("while the planning task drafts, the page says so and links to its run", async () => {
   show({ ...planned(), plan: null, planning_task_id: "t-plan" });
@@ -175,6 +218,93 @@ test("an edit is held until saved as the next version, and the plan can't be app
   expect(put.body.drafts.map((d: PlanDraft) => [d.draft_id, d.title])).toEqual([["api", "Build api"], ["store", "Build the store, with indexes"]]);
   expect(await screen.findByText(/Version 2, edited by dave/)).toBeTruthy();
   expect((screen.getByRole("button", { name: "Approve the plan" }) as HTMLButtonElement).disabled).toBe(false);
+});
+
+test("a refused save says why beside Save and that nothing changed, and keeps the edits", async () => {
+  show(planned(), GOAL, undefined, (_url, method) => (method === "PUT" ? answer({ detail: "The plan changed since you opened it." }, 409) : null));
+  await editStore();
+  fireEvent.click(screen.getByRole("button", { name: "Save as version 2" }));
+
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain(`The plan changed since you opened it. ${NOTHING_CHANGED}`);
+  expect(screen.getByRole("button", { name: "Save as version 2" }).parentElement?.contains(failed)).toBe(true);
+  expect(screen.getByText("Edits not saved yet")).toBeTruthy();
+  expect(screen.getAllByText("Build the store, with indexes").length).toBeGreaterThan(0);
+});
+
+test("a save with no answer says Muxxy may have saved the plan, with Details, and keeps the edits", async () => {
+  show(planned(), GOAL, undefined, lostPut);
+  await editStore();
+  fireEvent.click(screen.getByRole("button", { name: "Save as version 2" }));
+
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain(CHECK_FIRST);
+  expect(within(failed).getByTestId("said-details").textContent).toContain("Failed to fetch");
+  expect(screen.getByText("Edits not saved yet")).toBeTruthy();
+});
+
+test("Save from the leave prompt when the plan's save gets no answer says Muxxy may have saved it, never that it saved nothing", async () => {
+  const { router } = showLeaving(planned(), lostPut);
+  await editStore();
+
+  await act(() => router.navigate("/goals"));
+  const prompt = await screen.findByRole("dialog", { name: "Save your changes?" });
+  fireEvent.click(within(prompt).getByRole("button", { name: "Save" }));
+
+  const failed = await within(prompt).findByTestId("action-failed");
+  expect(failed.textContent).toContain(CHECK_FIRST);
+  expect(failed.textContent).not.toContain("saved nothing");
+  expect(within(failed).getByTestId("said-details").textContent).toContain("Failed to fetch");
+  // The prompt stays, and the page with it: nothing left on a save that may not have happened.
+  expect(screen.queryByText("Goals list")).toBeNull();
+  expect(router.state.location.pathname).toBe("/goals/g-1/plan");
+});
+
+test("Save from the leave prompt saves the plan as its next version, then leaves", async () => {
+  const { asked, router } = showLeaving(planned());
+  await editStore();
+
+  await act(() => router.navigate("/goals"));
+  fireEvent.click(within(await screen.findByRole("dialog", { name: "Save your changes?" })).getByRole("button", { name: "Save" }));
+
+  expect(await screen.findByText("Goals list")).toBeTruthy();
+  const put = asked.find((a) => a.method === "PUT")!;
+  expect(put.body.drafts.find((d: PlanDraft) => d.draft_id === "store").title).toBe("Build the store, with indexes");
+});
+
+test("a refused Undo the fix says why beside it and that nothing changed", async () => {
+  const fix = { from_version: 1, fixes: [{ gap: "The api and the store edit the same file.", change: "Run api after store." }], changes: ["1 task reordered"] };
+  show(planned({ version: 2, source: "suggested" }, { applied_fix: fix }), GOAL, undefined, (url) => (url.endsWith("/undo-fix") ? answer({ detail: "The plan has a newer version." }, 409) : null));
+  const said = await screen.findByTestId("plan-applied-fix");
+  fireEvent.click(within(said).getByRole("button", { name: "Undo the fix" }));
+
+  const failed = await within(said).findByTestId("action-failed");
+  expect(failed.textContent).toContain(`The plan has a newer version. ${NOTHING_CHANGED}`);
+});
+
+test("a refused Plan again says why in its dialog, which stays open with the note", async () => {
+  show(planned(), GOAL, undefined, (url) => (url.endsWith("/replan") ? answer({ detail: "The goal is paused." }, 409) : null));
+  fireEvent.click(await screen.findByRole("button", { name: "Plan again" }));
+  const dialog = await screen.findByRole("dialog", { name: "Ask for a new plan" });
+  fireEvent.change(within(dialog).getByLabelText("Note for the planner"), { target: { value: "Smaller issues." } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Plan again" }));
+
+  const failed = await within(dialog).findByTestId("action-failed");
+  expect(failed.textContent).toContain(`The goal is paused. ${NOTHING_CHANGED}`);
+  expect((within(dialog).getByLabelText("Note for the planner") as HTMLTextAreaElement).value).toBe("Smaller issues.");
+});
+
+test("a refused approval says why in the dialog and that nothing changed, and offers it again", async () => {
+  const { approved } = show(planned(), GOAL, undefined, (url) => (url.endsWith("/approve") ? answer({ detail: "Only the goal's owner can approve its plan." }, 403) : null));
+  fireEvent.click(await screen.findByRole("button", { name: "Approve the plan" }));
+  fireEvent.click(within(await screen.findByRole("dialog", { name: "Approve the plan" })).getByRole("button", { name: "Approve and start" }));
+
+  const dialog = await screen.findByRole("dialog", { name: "The plan was not approved" });
+  const failed = await within(dialog).findByTestId("action-failed");
+  expect(failed.textContent).toContain(`Only the goal's owner can approve its plan. ${NOTHING_CHANGED}`);
+  expect(within(dialog).getByRole("button", { name: "Approve and start" })).toBeTruthy();
+  expect(screen.queryByTestId("approve-progress")).toBeNull();
+  expect(approved).toEqual([]);
 });
 
 test("Approve says what it will create, creates the issues and tells the page", async () => {
@@ -444,6 +574,29 @@ test("a goal under way is planned again from its page, with a note, and a goal t
   await screen.findByTestId("approved-plan");
   // The dialog's own button goes as it closes; the page's is not offered at all.
   await waitFor(() => expect(screen.queryByRole("button", { name: "Plan again" })).toBeNull());
+});
+
+test("a refused Plan again on an approved plan says why in its dialog and that nothing changed", async () => {
+  const approved = { ...OVER_ISSUES(), status: "active", approved_at: "2026-11-19T10:00:00Z" };
+  vi.stubGlobal("fetch", (url: string) =>
+    url.endsWith("/replan") ? answer({ detail: "The goal's budget is spent." }, 409) : answer(served(approved)),
+  );
+  const again: number[] = [];
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <ApprovedPlan goal={{ ...JIRA_GOAL, status: "active" } as Goal} onPlanAgain={() => again.push(1)} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "Plan again" }));
+  const dialog = await screen.findByRole("dialog", { name: "Plan the goal again" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Plan again" }));
+
+  const failed = await within(dialog).findByTestId("action-failed");
+  expect(failed.textContent).toContain(`The goal's budget is spent. ${NOTHING_CHANGED}`);
+  expect(again).toEqual([]);
 });
 
 test("an approved plan links the planner task that wrote it", async () => {

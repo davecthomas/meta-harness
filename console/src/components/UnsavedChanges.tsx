@@ -2,7 +2,7 @@ import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } 
 import { Button, getDefaultZIndex, Group, Modal, Text } from "@mantine/core";
 import { IconDeviceFloppy, IconTrash } from "@tabler/icons-react";
 import { UNSAFE_DataRouterContext, useBlocker } from "react-router-dom";
-import { NotSent, useAction } from "../action";
+import { NotSent, useAction, type Run } from "../action";
 import { ActionButton } from "./ActionButton";
 
 export interface UnsavedChangesOptions {
@@ -10,9 +10,11 @@ export interface UnsavedChangesOptions {
   dirty: boolean;
   // A line naming what is unsaved: "the new goal 'Fix the save bugs'".
   describe: string;
-  // The editor's own save. Resolves true when saved, false when refused (the editor shows why). A save that
-  // throws keeps the dialog open, with the reason beside Save.
-  save: () => Promise<boolean>;
+  // The editor's own save, each send through `run`, so the dialog's Save is busy until it ends. Resolves true
+  // when saved. A send that failed throws its error: the dialog stays open and says what the failure means
+  // beside Save, such as that nothing changed after a refusal, or to check the page after a lost answer.
+  // Resolves false only when it sent nothing (the person closed the editor's own review): the dialog says so.
+  save: (run: Run) => Promise<boolean>;
   // Drops the changes.
   discard: () => void;
   // Whether save opens the editor's own dialog (such as a review with a note): the prompt steps aside while
@@ -93,10 +95,10 @@ export function useUnsavedChanges(options: UnsavedChangesOptions): UnsavedChange
     [ask, shouldBlock],
   );
 
-  // Saves, then leaves. A save the editor turned down keeps the dialog open: the editor says why.
-  async function save() {
+  // Saves, then leaves. A save that failed or sent nothing keeps the dialog open, with why beside Save.
+  async function save(run: Run) {
     if (!pending) return;
-    if (!(await latest.current.save())) throw new NotSent("Muxxy saved nothing.", "Keep editing to see why.");
+    if (!(await latest.current.save(run))) throw new NotSent("Muxxy sent nothing, so it saved nothing.", "Keep editing, or press Save again.");
     released.current = true;
     const { go } = pending;
     setPending(null);

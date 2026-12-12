@@ -15,7 +15,6 @@ import { IssueDecisions, OrderOfWork, planSentence, tasksOf } from "./PlanReview
 import { APPROVE_PLAN, FixFacts, REPLAN } from "./PlannerUpdates";
 import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { AiTyping } from "../../components/AiWriting";
-import { errorText } from "../../components/ReadFailed";
 import { Said } from "../../components/Said";
 import { ErrorAlert, ScrollFold, SectionTitle, SubTitle, when } from "../../components/ui";
 import { ActionButton } from "../../components/ActionButton";
@@ -304,9 +303,12 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
   const [editing, setEditing] = useState<{ draft: PlanDraft; isNew: boolean } | null>(null);
   const [asking, setAsking] = useState<"approve" | "replan" | null>(null);
   const [note, setNote] = useState("");
-  const { busy, act } = useAction();
+  // The plan's changes (save a version, undo a fix, plan again): one press at a time, and the one pressed shows
+  // that it is busy and why it failed.
+  const changing = useAction();
   const approver = useAction();
-  const [error, setError] = useState<string | null>(null);
+  // Why an approval this page watched stopped, as the plan says it: the approval's own send was answered.
+  const [stopped, setStopped] = useState<string | null>(null);
 
   // Whether the planning task is drafting the plan.
   const drafting = !!shown?.planning_task_id;
@@ -329,54 +331,48 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
       onApproved();
     } else if (!shown.approving && shown.approve_error) {
       setWatching(false);
-      setError(`${shown.approve_error}. Approve again to continue: Muxxy skips the tasks it already created.`);
+      setStopped(`${shown.approve_error}. Approve again to continue: Muxxy skips the tasks it already created.`);
     }
   }, [watching, shown, onApproved]);
 
   const plan = shown?.plan ?? null;
   const drafts = useMemo(() => inOrder(edited ?? plan?.drafts ?? []), [edited, plan]);
 
-  const approve = (tracked: boolean) =>
-    approver.act(async (send) => {
-    setError(null);
+  // The approval's send. A refusal throws, so the approval's dialog opens again and says beside its button why,
+  // and that nothing changed.
+  const approval = (tracked: boolean) => async (send: Run) => {
+    setStopped(null);
     setWatching(true);
     try {
       await send(api.approvePlan(goal.id, tracked));
     } catch (err) {
       // No answer in time, or one saying an approval is already running: the approval goes on, and the count
-      // on this page is how it is followed. Any other refusal is the answer, and is shown here.
+      // on this page is how it is followed.
       const running = !(err instanceof ApiError) || err.status >= 500 || /being approved already/.test(err.detail);
       if (running) return void readNow(api.goalPlan(goal.id));
       setWatching(false);
-      setError(errorText(err));
-      // The refusal is said in the approval's dialog, which offers it again.
       setAsking("approve");
+      throw err;
     }
-    });
-  const approveNow = (tracked: boolean) => approve(tracked);
+  };
+  const approveNow = (tracked: boolean) => approver.act(approval(tracked));
 
-  async function run(job: (send: Run) => Promise<Plan>, after?: () => void): Promise<boolean> {
-    let ok = false;
-    await act(async (send) => {
-      setError(null);
-      try {
-        await job(send);
-        setEdited(null);
-        setEditedItems(null);
-        setAsking(null);
-        setNote("");
-        after?.();
-        ok = true;
-      } catch (err) {
-        setError(errorText(err));
-      }
-    });
-    return ok;
+  // After a send that made a new version of the plan: the edits are in it, and the dialog that asked for it closes.
+  function changed() {
+    setEdited(null);
+    setEditedItems(null);
+    setAsking(null);
+    setNote("");
   }
 
   const dirty = edited !== null || editedItems !== null;
-  const save = () =>
-    dirty ? run((send) => send(api.savePlan(goal.id, edited ?? plan?.drafts ?? [], editedItems ?? undefined))) : Promise.resolve(true);
+  // Saves the edits as the plan's next version. A failed save throws, and the control that ran it says why.
+  async function save(send: Run): Promise<boolean> {
+    if (!dirty) return true;
+    await send(api.savePlan(goal.id, edited ?? plan?.drafts ?? [], editedItems ?? undefined));
+    changed();
+    return true;
+  }
   const unsaved = useUnsavedChanges({
     dirty,
     describe: `the plan of ${goal.title ?? "this goal"}, edited from version ${plan?.version ?? 0}`,
@@ -415,8 +411,8 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
     return (
       <>
         <SectionTitle>The plan</SectionTitle>
-        {error ?? read.error ? (
-          <ErrorAlert error={error ?? read.error} />
+        {read.error ? (
+          <ErrorAlert error={read.error} />
         ) : (
           <Group gap="xs" mb="md" role="status" data-testid="plan-reading">
             <Loader size="xs" />
@@ -464,7 +460,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
         {embedded ? "Tasks" : "The plan"}
       </SectionTitle>
       {unsaved.element}
-      <ErrorAlert error={error ?? read.error} />
+      <ErrorAlert error={stopped ?? read.error} />
       {/* An approval in progress says so in the page, where the plan is: a popup over it asked for nothing. */}
       {approving && (
         <Alert color="blue" mb="md" title="Starting the goal" data-testid="approve-progress" role="status">
@@ -523,7 +519,16 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
             <Alert color="blue" variant="light" title={`The planner fixed ${shown.applied_fix.fixes.length === 1 ? "a gap" : `${shown.applied_fix.fixes.length} gaps`} in its plan`} data-testid="plan-applied-fix">
               <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
                 <div style={{ flex: "1 1 280px" }}><FixFacts need={shown.applied_fix} /></div>
-                <ActionButton size="xs" variant="default" disabled={busy} doing="Undoing…" run={() => run((send) => send(api.undoFix(goal.id)))}>
+                <ActionButton
+                  size="xs"
+                  variant="default"
+                  action={changing}
+                  doing="Undoing…"
+                  run={async (send) => {
+                    await send(api.undoFix(goal.id));
+                    changed();
+                  }}
+                >
                   Undo the fix
                 </ActionButton>
               </Group>
@@ -533,7 +538,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
             <Alert color="yellow" title="Edits not saved yet">
               <Group gap="sm">
                 <Text size="sm">Saving makes version {plan.version + 1}. You can approve the plan once it is saved.</Text>
-                <Button size="xs" loading={busy} onClick={() => void save()}>Save as version {plan.version + 1}</Button>
+                <ActionButton size="xs" action={changing} doing="Saving…" run={save}>Save as version {plan.version + 1}</ActionButton>
                 <Button
                   size="xs"
                   variant="default"
@@ -635,7 +640,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
         </Stack>
       </Modal>
       {/* Only for the main goal page's own Approve, or after a refusal: the decision bar approves at once. */}
-      <Modal opened={asking === "approve" && !approving && canApprove} onClose={() => setAsking(null)} title={error ? "The plan was not approved" : "Approve the plan"} size="lg">
+      <Modal opened={asking === "approve" && !approving && canApprove} onClose={() => setAsking(null)} title={stopped || approver.failed ? "The plan was not approved" : "Approve the plan"} size="lg">
         <Stack gap="md">
           <Text size="sm" data-testid="approve-says">
             {planSentence(base, items)} Then the goal starts, and each task produces a pull request, in the order shown.
@@ -656,10 +661,10 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
           {base.length > 0 && untracked && (
             <Text size="sm" c="dimmed">This goal has no issue tracker, so its tasks exist only in Muxxy.</Text>
           )}
-          {error && <Alert color="red" title="The plan was not approved" role="alert" data-testid="approve-error"><Text size="sm">{error}</Text></Alert>}
-          <Group justify="flex-end">
+          {stopped && <Alert color="red" title="The plan was not approved" role="alert" data-testid="approve-error"><Text size="sm">{stopped}</Text></Alert>}
+          <Group justify="flex-end" align="flex-start">
             <Button variant="default" onClick={() => setAsking(null)}>Not yet</Button>
-            <Button color="teal" onClick={() => void approve(untracked ? false : track)}>Approve and start</Button>
+            <ActionButton color="teal" action={approver} doing="Approving…" run={approval(untracked ? false : track)}>Approve and start</ActionButton>
           </Group>
         </Stack>
       </Modal>
@@ -667,9 +672,18 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
         <Stack gap="md">
           <Text size="sm">The new plan replaces this one.</Text>
           <Textarea label="Note for the planner" placeholder="What to do differently" autosize minRows={3} value={note} onChange={(e) => setNote(e.currentTarget.value)} {...speaking(note, setNote)} />
-          <Group justify="flex-end">
+          <Group justify="flex-end" align="flex-start">
             <Button variant="default" onClick={() => setAsking(null)}>Cancel</Button>
-            <Button loading={busy} onClick={() => void run((send) => replanSaying(send, goal.id, note.trim()))}>Plan again</Button>
+            <ActionButton
+              action={changing}
+              doing="Asking…"
+              run={async (send) => {
+                await replanSaying(send, goal.id, note.trim());
+                changed();
+              }}
+            >
+              Plan again
+            </ActionButton>
           </Group>
         </Stack>
       </Modal>
@@ -687,19 +701,12 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
   const [open, setOpen] = useState(true);
   const [asking, setAsking] = useState(false);
   const [note, setNote] = useState("");
-  const { busy, act } = useAction();
-  const [error, setError] = useState<string | null>(null);
-  const planAgain = () =>
-    act(async (send) => {
-      setError(null);
-      try {
-        await replanSaying(send, goal.id, note.trim());
-        setAsking(false);
-        onPlanAgain?.();
-      } catch (err) {
-        setError(errorText(err));
-      }
-    });
+  // Run by the dialog's Plan again: a failure throws, and the button says why beside it.
+  const planAgain = async (send: Run) => {
+    await replanSaying(send, goal.id, note.trim());
+    setAsking(false);
+    onPlanAgain?.();
+  };
   const replan = shown?.decision?.buttons.find((b) => b.action === "replan") ?? null;
   useEffect(() => {
     if (!replan) return;
@@ -733,10 +740,9 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
             Running tasks carry on. No new task starts until you approve the new plan.
           </Text>
           <Textarea label="Note for the planner" placeholder="What changed, or what to do differently" autosize minRows={3} value={note} onChange={(e) => setNote(e.currentTarget.value)} {...speaking(note, setNote)} />
-          {error && <Text size="sm" c="red" role="alert">{error}</Text>}
-          <Group justify="flex-end">
+          <Group justify="flex-end" align="flex-start">
             <Button variant="default" onClick={() => setAsking(false)}>Cancel</Button>
-            <Button loading={busy} onClick={() => void planAgain()}>Plan again</Button>
+            <ActionButton doing="Asking…" run={planAgain}>Plan again</ActionButton>
           </Group>
         </Stack>
       </Modal>
