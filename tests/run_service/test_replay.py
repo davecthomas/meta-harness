@@ -18,6 +18,7 @@ never rewritten: they are the workflows a deploy would find running.
 """
 
 import asyncio
+import base64
 import json
 import logging
 import re
@@ -33,7 +34,7 @@ from temporalio.client import WorkflowHistory
 from temporalio.worker import Replayer, Worker
 
 from meta_harness.events import store
-from meta_harness.run_service import task_activities
+from meta_harness.run_service import task_activities, workflows
 from meta_harness.run_service.activities import NOT_TAKEN
 from meta_harness.run_service.base_checks import FailedBaseCheck
 from meta_harness.run_service.budget_activities import BudgetHold, GoalBudget
@@ -561,6 +562,28 @@ async def test_a_recorded_history_replays_against_the_current_workflow(path):
 
 def test_there_are_histories_to_replay():
     assert _histories(), f"no recorded histories in {HISTORIES}: record them as the module docstring says"
+
+
+def _recorded_patches() -> set[str]:
+    """The patch ids the recorded histories hold. A history holds a patch's marker only when the workflow reached
+    `workflow.patched` and took the new path, and the marker's id is base64 in the file, so no grep finds it."""
+    found = set()
+    for path in _histories():
+        for event in json.loads(path.read_text())["events"]:
+            marker = event.get("markerRecordedEventAttributes") or {}
+            if marker.get("markerName") == "core_patch":
+                for payload in marker["details"]["patch-data"]["payloads"]:
+                    found.add(json.loads(base64.b64decode(payload["data"]))["id"])
+    return found
+
+
+def test_every_patched_path_has_a_recorded_history():
+    """AGENTS.md: a workflow change behind `workflow.patched` comes with a recorded history of its new path. A
+    history whose run never reached the patch replays only the old path, and the replay test cannot tell."""
+    source = Path(workflows.__file__).parent
+    patched = {p for f in source.glob("*.py") for p in re.findall(r'workflow\.patched\("([^"]+)"\)', f.read_text())}
+    missing = sorted(patched - _recorded_patches())
+    assert patched and not missing, f"no history takes these patched paths, record one as the docstring says: {missing}"
 
 
 async def test_an_operator_message_reaches_the_run_in_progress(env):  # noqa: F811 - env is the fixture imported above

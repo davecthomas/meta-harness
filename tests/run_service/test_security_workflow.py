@@ -55,6 +55,34 @@ async def test_the_review_is_a_run_under_the_tasks_spend_limit_on_the_default_br
     assert float(result.spent_usd) == 3.0, "each run's cost is the task's"
 
 
+async def test_a_security_review_before_the_push_is_saved_as_no_review_of_the_pull_request(env):  # noqa: F811
+    """It runs at the review tier but is no review round. The pull request's own review still takes round 1, and
+    a resumed task counts only the runs saved with pr_review (the pr-review-rounds patch)."""
+    script = Script(verdicts=[CLEAN], auto_merge=True, approvals=["d1"], security=[PASS])
+    task = Task(env, script)
+
+    result = await _run(task)
+
+    saved = [s.attempt for s in task.saved]
+    assert saved == result.attempts, "each run is saved as the workflow holds it"
+    assert saved[1].run_id == next(r.run_id for r in script.runs if r.prompt == "security")
+    assert [(a.tier, a.pr_review) for a in saved] == [("standard", True), ("review", False), ("review", True)]
+    assert [p.round_no for p in script.posted] == [1], "the security review takes no round number"
+
+
+async def test_a_security_review_before_a_merge_is_saved_as_no_review_of_the_pull_request(env):  # noqa: F811
+    script = Script(verdicts=[CLEAN, CLEAN], auto_merge=True, fix_commits=["c1"], security=[FAIL, PASS])
+    task = Task(env, script)
+
+    result = await _run(task)
+
+    saved = [s.attempt for s in task.saved]
+    security = {r.run_id for r in script.runs if r.prompt == "security"}
+    assert saved == result.attempts and len(security) == 2
+    assert [a.pr_review for a in saved if a.run_id in security] == [False, False]
+    assert [a.pr_review for a in saved if a.run_id not in security] == [True, True, True, True]
+
+
 async def test_a_change_the_review_fails_goes_to_a_fix_run_from_the_unpushed_commit(env):  # noqa: F811
     script = Script(verdicts=[CLEAN], auto_merge=True, approvals=["d1", "d2"], security=[FAIL, PASS])
     task = Task(env, script)
