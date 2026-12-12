@@ -181,6 +181,13 @@ def test_checked_leaves_out_sentences_that_break_the_rule_and_keeps_the_rest() -
     assert said.checked(text) == "The save works.\n\n```\nsoon_x = {}\n```\nUse `a_b` here."
 
 
+def test_checked_counted_says_how_many_sentences_checked_left_out() -> None:
+    text = "Fixed in 0123456789abcdef0123. The save works. It lands shortly.\n\n- Uses max_tokens.\n- Kept."
+
+    assert said.checked_counted(text) == (said.checked(text), 3)
+    assert said.checked_counted("The save works.") == ("The save works.", 0)
+
+
 def test_sentences_keeps_a_list_marker_and_an_abbreviation_with_their_sentence() -> None:
     assert said.sentences("1. Call plan_task_id here. Then go on.") == ["1. Call plan_task_id here.", "Then go on."]
     assert said.sentences("  - First. Second.") == ["- First.", "Second."]

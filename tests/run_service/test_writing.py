@@ -1,5 +1,6 @@
 """The writing pass: the shipped scanner run for real, and the HTTP Gateway faked. No test calls a model."""
 
+import asyncio
 import json
 
 import httpx
@@ -406,19 +407,57 @@ async def test_an_operators_text_ends_with_said_checked_on_a_rewrite_and_an_engi
 
     assert "0123456789abcdef0123" not in shown.text and "shortly" not in shown.text
     assert "It changed 3 files." in shown.text
+    assert shown.kept and shown.left_out == 2, "a kept rewrite and the sentences cut after it are counted apart"
     assert posted.text == answer.strip(), "an engineer's text keeps every sentence"
+    assert posted.left_out == 0
 
 
 async def test_an_operators_failed_rewrite_still_goes_through_said_checked(monkeypatch):
     text = SLOPPY + "It ships shortly.\n"
     seen = []
-    real = writing.said.checked
-    monkeypatch.setattr(writing.said, "checked", lambda t: seen.append(t) or real(t))
+    real = writing.said.checked_counted
+    monkeypatch.setattr(writing.said, "checked_counted", lambda t: seen.append(t) or real(t))
 
     outcome = await writing.check(text, transport=_gateway(None, status=500), reader=writing.OPERATOR)
 
     assert seen and "shortly" not in outcome.text
     assert "robust" in outcome.text
+
+
+async def test_a_failed_rewrite_then_a_cut_keeps_its_failure_reason_and_records_the_cut_apart():
+    text = PLAIN + "It ships shortly.\n"
+    failed = await writing.check(PLAIN, transport=_gateway(None, status=500), reader=writing.OPERATOR)
+
+    outcome = await writing.check(text, transport=_gateway(None, status=500), reader=writing.OPERATOR)
+
+    assert outcome.reason == failed.reason and outcome.reason, "the reason the rewrite failed is kept"
+    assert not outcome.kept and not outcome.rewritten and outcome.left_out == 1
+    assert "shortly" not in outcome.text and outcome.before == text
+    payload = writing.record("comment", [outcome])
+    assert payload["kept"] == 0 and payload["reasons"] == [failed.reason, "1 sentence left out"]
+    assert payload["changes"] == [{"before": text, "after": outcome.text}]
+    assert writing.worth_recording(payload)
+
+
+@pytest.mark.parametrize("reader", [writing.OPERATOR, writing.ENGINEER])
+async def test_a_text_the_pass_does_not_finish_in_time_goes_out_as_written_after_its_last_step(monkeypatch, reader):
+    async def stuck(*args, **kwargs):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(writing, "rewrite", stuck)
+    monkeypatch.setattr(writing, "limit_spent", lambda: False)
+    monkeypatch.setattr(writing, "PASS_SECONDS", 0.05)
+    text = SLOPPY + "It ships shortly.\n"
+
+    [outcome] = await writing.check_all([text], reader=reader)
+
+    assert outcome.reason == "the writing pass took over 0.05 seconds"
+    assert not outcome.kept and not outcome.rewritten
+    if reader == writing.OPERATOR:
+        assert outcome.text == said.checked(text) and "shortly" not in outcome.text and "robust" in outcome.text
+        assert outcome.left_out == 1 and outcome.before == text
+    else:
+        assert outcome.text == text and outcome.left_out == 0
 
 
 async def test_at_the_daily_limit_no_rewrite_is_called_and_an_operator_loses_breaking_sentences(monkeypatch):
@@ -431,7 +470,7 @@ async def test_at_the_daily_limit_no_rewrite_is_called_and_an_operator_loses_bre
     assert asked == [] and not outcome.rewritten
     assert "daily limit" in outcome.reason
     assert "soon" not in outcome.text and "robust" in outcome.text
-    assert outcome.kept and not outcome.emptied
+    assert not outcome.kept and outcome.left_out == 1 and not outcome.emptied
 
 
 async def test_under_the_daily_limit_the_rewrite_is_called(monkeypatch):
@@ -534,5 +573,17 @@ def test_a_pass_is_recorded_when_it_found_rewrote_or_failed_and_never_when_it_di
         "update", [writing.Outcome(text="b", before="a", rewritten=True, kept=True, skill="speak-simply")]
     )
     failed = writing.record("update", [writing.Outcome(text="a", before="a", rewritten=True, reason="answered 503")])
+    cut = writing.record("update", [writing.Outcome(text="b", before="a. b", left_out=1, skill="speak-simply")])
     assert not writing.worth_recording(None) and not writing.worth_recording(clean)
-    assert writing.worth_recording(plain) and writing.worth_recording(failed)
+    assert writing.worth_recording(plain) and writing.worth_recording(failed) and writing.worth_recording(cut)
+
+
+def test_a_record_counts_a_cut_apart_from_a_rewrite_and_lists_it_with_the_changes():
+    rewrite = writing.Outcome(text="b", before="a", rewritten=True, kept=True, left_out=1)
+    cut = writing.Outcome(text="d", before="c. d", left_out=1)
+
+    payload = writing.record("update", [rewrite, cut, writing.Outcome(text="e")])
+
+    assert (payload["texts"], payload["rewritten"], payload["kept"]) == (3, 1, 1)
+    assert payload["reasons"] == ["2 sentences left out"]
+    assert payload["changes"] == [{"before": "a", "after": "b"}, {"before": "c. d", "after": "d"}]
