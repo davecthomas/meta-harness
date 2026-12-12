@@ -534,6 +534,26 @@ async def test_a_sandbox_whose_removal_hangs_keeps_the_cost_cleanup_read(gateway
     assert "did not finish within" in cleaned.sandbox_left
 
 
+async def test_a_sandbox_removal_that_fails_with_no_message_says_so_and_only_the_log_names_the_class(
+    gateway, no_store, monkeypatch, caplog
+):
+    run_id = _run_id()
+    await _issued(gateway, run_id)
+
+    async def destroy(run_id: str, ref: str) -> bool:
+        raise OSError()
+
+    monkeypatch.setattr(activities, "_release", _RELEASE)
+    monkeypatch.setattr(activities.sandbox, "destroy", destroy)
+
+    with caplog.at_level(logging.ERROR):
+        cleaned = await ActivityEnvironment().run(activities.cleanup_run, run_id)
+
+    assert cleaned.sandbox_left == activities.RELEASE_FAILED
+    assert "OSError" not in cleaned.sandbox_left, "the class name is for the log, not the task's reason"
+    assert any(run_id in r.getMessage() and "OSError" in r.getMessage() for r in caplog.records)
+
+
 async def test_a_failed_run_whose_sandbox_removal_fails_records_the_cost_cleanup_read(
     env,  # noqa: F811 - the fixture
     gateway,

@@ -1110,6 +1110,9 @@ async def _lease(
 # How long removing a run's sandbox may take before it is left for an operator: well inside cleanup_run's own limit
 # (workflows.CLEANUP_TIMEOUT), so a Docker that hangs does not lose the cost cleanup_run read before it.
 RELEASE_SECONDS = 30.0
+# Why a run's sandbox was left, when removing it failed with an error that gave no message. The log line names the
+# error's class; the task's reason does not (tests/test_said_rules.py).
+RELEASE_FAILED = "removing it failed, and the error gave no reason"
 
 
 async def _release(tag: str, run_id: str, ref: str) -> str:
@@ -1125,12 +1128,13 @@ async def _release(tag: str, run_id: str, ref: str) -> str:
         why = (
             f"removing it did not finish within {RELEASE_SECONDS:g} seconds"
             if isinstance(err, TimeoutError)
-            else str(err) or type(err).__name__
+            else str(err) or RELEASE_FAILED
         )
         activity.logger.error(
-            "%s could not remove run %s's per-run sandbox, so it is left running: %s",
+            "%s could not remove run %s's per-run sandbox, so it is left running: %s: %s",
             tag,
             run_id,
+            type(err).__name__,
             why,
             extra={"problem": "outside"},
         )
