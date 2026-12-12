@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
+import { Notifications } from "@mantine/notifications";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Goal, GoalPlan as Plan, PlanDraft, PlanItem } from "../../api";
@@ -7,7 +8,13 @@ import { planSentence, tasksOf } from "./PlanReview";
 import { theme } from "../../theme";
 import { ApprovedPlan, GoalPlan, inOrder, splitBody, plannedIn, planningFor, stagesOf } from "./GoalPlan";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  replanSaid = undefined;
+});
+
+// What the planner says beside its answer to Plan again, when the run did not start (planner/plan_api.py replan).
+let replanSaid: string[] | undefined;
 
 const GOAL = { id: "g-1", title: "Add exports", statement: "Let users export.", repos: ["o/a"], label: "meta-harness:goal-g-1", status: "planning" } as Goal;
 
@@ -65,10 +72,12 @@ function show(first: Plan, goal: Goal = GOAL, issues?: { ref: string; title: str
     if (method === "PUT") now = planned({ ...now.plan, version: now.plan!.version + 1, drafts: body.drafts, items: body.items ?? now.plan!.items, source: "edited", created_by: "dave" });
     if (url.endsWith("/replan")) now = { ...now, planning_task_id: "t-plan-2" };
     if (url.endsWith("/approve")) now = { ...now, status: "active", approved_at: "2026-11-10T11:00:00Z" };
-    return Promise.resolve(new Response(JSON.stringify(served(now, goal)), { status: 200, headers: { "Content-Type": "application/json" } }));
+    const said = url.endsWith("/replan") && replanSaid ? { said: replanSaid } : {};
+    return Promise.resolve(new Response(JSON.stringify({ ...served(now, goal), ...said }), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
   render(
     <MantineProvider theme={theme}>
+      <Notifications />
       <MemoryRouter>
         <GoalPlan goal={goal} onApproved={() => approved.push(1)} />
       </MemoryRouter>
@@ -272,6 +281,16 @@ test("Replan takes a note and starts a new planning task", async () => {
   await waitFor(() => expect(asked.some((a) => a.url.endsWith("/replan"))).toBe(true));
   expect(asked.find((a) => a.url.endsWith("/replan"))!.body).toEqual({ note: "Smaller issues." });
   expect(await screen.findByText("The planner is revising the plan. It has 3 tasks so far.")).toBeTruthy();
+});
+
+test("Plan again whose run did not start says why, and the note is kept", async () => {
+  replanSaid = ["Muxxy saved the change, but no planning run started: too many runs. The next planning run includes it."];
+  show(planned());
+  fireEvent.click(await screen.findByRole("button", { name: "Plan again" }));
+  const dialog = await screen.findByRole("dialog", { name: "Ask for a new plan" });
+  fireEvent.change(within(dialog).getByLabelText("Note for the planner"), { target: { value: "Smaller issues." } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Plan again" }));
+  expect(await screen.findByText(replanSaid[0])).toBeTruthy();
 });
 
 // --- A plan over the issues a goal already has ---------------------------------------------------------

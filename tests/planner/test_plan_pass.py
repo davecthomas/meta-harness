@@ -382,9 +382,12 @@ def test_no_planning_run_starts_for_a_goal_that_started_too_many_in_an_hour(worl
 
     assert "planning the goal over and over" in planning_spend.runaway(goal["id"], tasks)
     assert planning_spend.refusal(_goal(client, goal), planning.settings(), tasks, events) is not None
-    # Whoever asks: a person's Plan again is refused too, with what to do.
+    # Whoever asks: a person's Plan again is refused too, with what to do. Its note is kept as a change, so that
+    # answer says why no run started, and the next run takes the note in.
     asked = client.post(f"/v1/goals/{goal['id']}/replan", json={"note": "again"}, headers=OPERATOR)
-    assert asked.status_code >= 400 and "cancel the goal if it goes on, and report it" in asked.text
+    assert asked.status_code == 202 and "cancel the goal if it goes on, and report it" in asked.json()["said"][0]
+    bare = client.post(f"/v1/goals/{goal['id']}/replan", headers=OPERATOR)
+    assert bare.status_code >= 400 and "cancel the goal if it goes on, and report it" in bare.text
     with pytest.raises(plan_review.ReviewError, match="the plan was not reviewed: this goal started"):
         asyncio.run(
             plan_review.maybe_start(_goal(client, goal), _plan(client, goal)["plan"], tasks, events, asked_by="dave")

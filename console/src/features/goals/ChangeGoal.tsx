@@ -8,6 +8,7 @@ import { errorText } from "../../components/ReadFailed";
 import { speaking } from "../speech/SpeakButton";
 import { useData } from "../../data";
 import { useAction } from "../../action";
+import { sayEach } from "./sayEach";
 
 // The most a described change may hold, as the planner takes it (planner/goal_changes.py MAX_TEXT).
 const MAX_TEXT = 4000;
@@ -45,6 +46,8 @@ export function ChangeGoal({ goalId, onAddIssues, onSaved }: { goalId: string; o
         const saved = await run(api.changeGoal(goalId, text.trim()));
         setOpened(false);
         setText("");
+        // The change is saved. When no planning run started, this says why.
+        sayEach(saved.said);
         onSaved?.(saved);
       } catch (err) {
         setError(errorText(err));
