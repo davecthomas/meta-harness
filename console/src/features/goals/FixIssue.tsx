@@ -9,15 +9,16 @@
 // The routes are src/meta_harness/planner/fix_issue.py.
 
 import { refLabel } from "../trackers/refs";
-import { errorText } from "../../components/ReadFailed";
 import { aiWriting } from "../../components/AiWriting";
+import { ActionButton } from "../../components/ActionButton";
+import { Failed } from "../../components/Failed";
 import { useState } from "react";
 import { Alert, Button, Group, Modal, SimpleGrid, Stack, Text, Textarea } from "@mantine/core";
 import { IconSparkles } from "@tabler/icons-react";
-import { api, ApiError, type FixDraft, type IssueGap, type IssueProgress } from "../../api";
+import { api, ApiError, type FixAccepted, type FixDraft, type IssueGap, type IssueProgress } from "../../api";
 import { doubtText } from "./sizing";
 import { conflicted } from "../../client";
-import { useAction } from "../../action";
+import { useAction, type Run } from "../../action";
 
 const PART_WORDS: Record<IssueGap, string> = {
   acceptance_checks: "Acceptance checks",
@@ -48,95 +49,86 @@ function busyNow(err: unknown): err is ApiError {
   return conflicted(err) && err.detail.includes("its run has the issue's text already");
 }
 
-function message(err: unknown): string {
-  return errorText(err);
-}
-
-
 // The Fix with AI button and its draft. An accept records the issue's new sizing, and the store reads the goal's
 // issues again before the button lets go, so every card and list shows it from that one copy. onAccepted is told
-// once that has happened.
+// once that has happened. A failed draft or accept is said beside the button pressed, with what to do next
+// (action.ts); only the running task's 409 is this control's own to say.
 export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepted?: () => void }) {
   const { issue } = props;
-  const { busy: drafting, act: drafter } = useAction();
+  // Fix with AI and Draft again: one draft at a time, and the button pressed shows why it failed.
+  const drafter = useAction();
   const [drafts, setDrafts] = useState<FixDraft[] | null>(null);
   // The draft shown is the one an accept kept while the issue's task ran, not a new one.
   const [kept, setKept] = useState(false);
   const [texts, setTexts] = useState<Record<string, string>>({});
-  const [failed, setFailed] = useState<string | null>(null);
   // A 409 for a draft: the issue's task is running, so there is nothing to draft for until it ends.
   const [later, setLater] = useState<string | null>(null);
-  const { busy: saving, act: accepter } = useAction();
+  const accepter = useAction();
   // A 409: the issue's task is running, so the draft waits until it ends.
   const [waiting, setWaiting] = useState<string | null>(null);
-  const [saveError, setSaveError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   if (!fixable(issue) && !drafts) return done ? <Text size="xs" c="teal" data-testid="fix-done">{done}</Text> : null;
 
   // fresh: draft with the model again, past a kept draft.
-  const draft = (fresh = false) =>
-    drafter(async (run) => {
-    setFailed(null);
+  const draft = (fresh: boolean) => async (run: Run) => {
     setLater(null);
     setDone(null);
+    let found: { kept?: boolean; drafts: FixDraft[] };
     try {
-      const found = await run(api.fixDraft(props.goalId, issue.ref, fresh));
-      setDrafts(found.drafts);
-      setKept(Boolean(found.kept));
-      setTexts(Object.fromEntries(found.drafts.map((d) => [d.part, d.text])));
-      setWaiting(null);
-      setSaveError(null);
+      found = await run(api.fixDraft(props.goalId, issue.ref, fresh));
     } catch (err) {
-      if (busyNow(err) && !drafts) setLater(err.detail);
-      else if (drafts) setSaveError(`Could not draft again: ${message(err)}. The draft shown is unchanged.`);
-      else setFailed(`Fix with AI failed: ${message(err)}. Nothing was changed. Try again.`);
+      // The issue's task is running and has read the issue: the card says when to come back.
+      if (busyNow(err) && !drafts) return void setLater(err.detail);
+      throw err;
     }
-    });
+    setDrafts(found.drafts);
+    setKept(Boolean(found.kept));
+    setTexts(Object.fromEntries(found.drafts.map((d) => [d.part, d.text])));
+    setWaiting(null);
+    accepter.clear();
+  };
 
   function discard() {
     setDrafts(null);
     setKept(false);
     setTexts({});
     setWaiting(null);
-    setSaveError(null);
+    accepter.clear();
   }
 
   // The parts the operator left text in; a part emptied is left out.
   const parts = (drafts ?? []).map((d) => ({ part: d.part, text: texts[d.part] ?? "" })).filter((p) => p.text.trim());
 
-  const accept = async () => {
-    if (!parts.length) return;
-    await accepter(async (run) => {
-    setWaiting(null);
-    setSaveError(null);
-    try {
-      const made = await run(api.fixAccept(props.goalId, issue.ref, parts));
+  const accept = () =>
+    accepter.act(async (run) => {
+      if (!parts.length) return;
+      setWaiting(null);
+      let made: FixAccepted;
+      try {
+        made = await run(api.fixAccept(props.goalId, issue.ref, parts));
+      } catch (err) {
+        // The issue's task is running: the planner keeps the draft, and the window says when it can be accepted.
+        if (busyNow(err)) return void setWaiting(err.detail);
+        throw err;
+      }
       setDrafts(null);
       setKept(false);
       setTexts({});
-      setDone(
-        `Added ${made.added.join(", ") || "nothing"} to the issue.` + (made.sizing_error ? ` ${made.sizing_error}.` : ""),
-      );
+      setDone(`Added ${made.added.join(", ") || "nothing"} to the issue.` + (made.sizing_error ? ` ${made.sizing_error}.` : ""));
       props.onAccepted?.();
-    } catch (err) {
-      if (busyNow(err)) setWaiting(err.detail);
-      else setSaveError(`Could not accept: ${message(err)}`);
-    }
     });
-  };
 
   return (
     // The card opens its task on a click or Enter; nothing here should, the draft's window included.
     <div role="presentation" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
       <Stack gap={4}>
         <Group gap={6}>
-          <Button size="compact-xs" variant="light" color="grape" leftSection={<IconSparkles size={12} />} loading={drafting} onClick={() => void draft()}>
+          <ActionButton size="compact-xs" variant="light" color="grape" leftSection={<IconSparkles size={12} />} action={drafter} doing="Drafting…" run={draft(false)}>
             Fix with AI
-          </Button>
+          </ActionButton>
         </Group>
         {issue.fix_note && !later && <Text size="xs" c="orange" data-testid="fix-running">{issue.fix_note}</Text>}
         {later && <Text size="xs" c="orange" data-testid="fix-later">{later.replace(/\.$/, "")}.</Text>}
-        {failed && <Text size="xs" c="red" data-testid="fix-failed">{failed}</Text>}
         {done && <Text size="xs" c="teal" data-testid="fix-done">{done}</Text>}
       </Stack>
       {drafts && (
@@ -145,9 +137,9 @@ export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepte
             {issue.title && <Text size="sm" fw={500}>{issue.title}</Text>}
             {kept && (
               <Alert color="blue" variant="light" data-testid="fix-kept">
-                <Group justify="space-between" gap="xs">
+                <Group justify="space-between" align="flex-start" gap="xs">
                   <Text size="sm">Muxxy saved this draft while the task ran. Accept it to add it to the issue before the next run.</Text>
-                  <Button size="compact-xs" variant="default" loading={drafting} onClick={() => void draft(true)}>Draft again</Button>
+                  <ActionButton size="compact-xs" variant="default" action={drafter} doing="Drafting…" run={draft(true)}>Draft again</ActionButton>
                 </Group>
               </Alert>
             )}
@@ -172,7 +164,7 @@ export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepte
                       minRows={3}
                       maxRows={12}
                       value={texts[d.part] ?? ""}
-                      {...aiWriting(drafting, texts[d.part] ?? "")}
+                      {...aiWriting(drafter.busy, texts[d.part] ?? "")}
                       onChange={(e) => {
                         const value = e.currentTarget.value;
                         setTexts((all) => ({ ...all, [d.part]: value }));
@@ -188,10 +180,10 @@ export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepte
                 {waiting.replace(/\.$/, "")}.
               </Alert>
             )}
-            {saveError && <Alert color="red" variant="light" data-testid="fix-save-error">{saveError}</Alert>}
+            {accepter.failed && <Failed failure={accepter.failed} />}
             <Group justify="flex-end" gap="xs">
               <Button variant="default" onClick={discard}>Discard</Button>
-              <Button disabled={!parts.length} loading={saving} onClick={() => void accept()}>Accept</Button>
+              <Button disabled={!parts.length} loading={accepter.busy} onClick={() => void accept()}>Accept</Button>
             </Group>
           </Stack>
         </Modal>
