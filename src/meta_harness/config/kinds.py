@@ -21,6 +21,7 @@ VM holds.
 """
 
 import json
+import logging
 import math
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -35,6 +36,9 @@ from meta_harness.run_service.routing import replaced_engine_reason
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import errors
 from meta_harness import environment
+from meta_harness import fallback
+
+log = logging.getLogger("meta_harness.settings")
 
 # The tools a harness profile may name: exactly the harness server's BUILT_IN_TOOLS and OWNED_TOOLS
 # (images/harness-pi), which tests/config/test_known_tools.py holds it to.
@@ -299,6 +303,11 @@ REMEDY_TRIES = {
     # Closing and reopening a pull request whose required checks never started, once per head commit.
     "restart_checks": 1,
 }
+# The most tries a remedy's setting may give it.
+MOST_TRIES = 3
+# The remedies the task policy turns on (1) or off (0), with how one runs when on: the rules run it once whatever the
+# number, so a higher one would show tries that never come.
+ON_OR_OFF = {"restart_checks": "the Task Manager restarts a pull request's checks once for each commit"}
 
 
 # The days the run folder sweep keeps an ended task's run folder when the task policy names none, by policy key
@@ -362,18 +371,48 @@ def max_turns_for(document: dict[str, Any], size: str | None) -> int | None:
 
 
 def remedy_tries(document: dict[str, Any], name: str) -> int:
-    """How many tries the task policy gives a remedy: its own setting, else the default."""
+    """How many tries the task policy gives a remedy: its own setting, else the default. A remedy that is on or off
+    (ON_OR_OFF) gives 1 when on, so its ledger rows count what the rules do."""
     found = (document.get("remedies") or {}).get(name)
-    return found if isinstance(found, int) and not isinstance(found, bool) else REMEDY_TRIES[name]
+    tries = found if isinstance(found, int) and not isinstance(found, bool) else REMEDY_TRIES[name]
+    return _on_or_off(name, tries) if name in ON_OR_OFF else tries
+
+
+def _on_or_off(name: str, tries: int) -> int:
+    """An on-or-off remedy's setting as the rules use it: 1 when on, 0 when off. A policy saved before the save
+    took only 0 or 1 may hold more: it reads as on, and the setting is logged and listed in what needs the operator
+    until it is fixed (fallback.note), since a refused read would stop the services that read the policy."""
+    setting = f"task_policy.remedies.{name}"
+    if tries <= 1:
+        fallback.clear(setting)
+        return max(tries, 0)
+    fix = f"Set remedies.{name} in the task policy (Configuration) to 1, or to 0 to turn it off"
+    if fallback.note(setting, {"setting": setting, "value": str(tries), "default": "1", "fix": fix}):
+        # A setting set wrong is the sysadmin's to fix, not a defect (docs/technical-design.md).
+        log.error(
+            "the task policy's remedies.%s is %d, but it is only on (1) or off (0): using 1. %s",
+            name,
+            tries,
+            fix,
+            extra={"problem": "setup", "fix_at": "config:task_policy"},
+        )
+    return 1
 
 
 def check_task_policy(
-    document: dict[str, Any], others: dict[str, dict[str, Any]] | None = None, *, fits_vm: bool = True
+    document: dict[str, Any],
+    others: dict[str, dict[str, Any]] | None = None,
+    *,
+    fits_vm: bool = True,
+    stored: bool = False,
 ) -> list[str]:
     """Problems with a task policy. Reviewer pairs are checked against the profiles when others holds them.
 
     fits_vm False leaves out whether max_parallel and system_parallel fit the VM: a save refuses a policy the VM
-    cannot hold, but one saved before the VM shrank runs at the room the VM has (store.max_parallel)."""
+    cannot hold, but one saved before the VM shrank runs at the room the VM has (store.max_parallel).
+
+    stored True, for a service that reads the saved policy: an on-or-off remedy (ON_OR_OFF) set above 1, which an
+    earlier save took, is no problem. It reads as on (remedy_tries), so it stops no service. A new save refuses it."""
     reasons = []
     parallel = document.get("max_parallel")
     # A policy from before the setting keeps the default slots, so it must leave room for them too.
@@ -479,10 +518,12 @@ def check_task_policy(
                     reasons.append(
                         f"remedies.{name} is no remedy; the remedies with tries are {', '.join(REMEDY_TRIES)}"
                     )
-                elif isinstance(tries, bool) or not isinstance(tries, int) or not 0 <= tries <= 3:
+                elif isinstance(tries, bool) or not isinstance(tries, int) or not 0 <= tries <= MOST_TRIES:
                     reasons.append(
                         f"remedies.{name} must be a whole number from 0 to 3: how many tries it makes (0 turns it off)"
                     )
+                elif name in ON_OR_OFF and tries > 1 and not stored:
+                    reasons.append(f"remedies.{name} must be 0 or 1: {ON_OR_OFF[name]}, or not at all (0)")
     wait = document.get("merge_wait_minutes")
     if wait is not None and (isinstance(wait, bool) or not isinstance(wait, int) or wait < 0):
         reasons.append(

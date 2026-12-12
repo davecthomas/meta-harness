@@ -18,6 +18,8 @@ class RestartChecks(Remedy):
     id = "restart_checks"
 
     def of(self, task: dict) -> int | None:
+        """1 when the task policy leaves the remedy on, 0 when it turns it off: it runs once per head commit, so its
+        ledger row never shows a try that will not come (kinds.ON_OR_OFF)."""
         return remedy_tries(routing.task_policy(), self.id)
 
     async def apply(self, ctx: Context) -> Outcome:
