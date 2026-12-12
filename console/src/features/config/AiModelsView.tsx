@@ -1,9 +1,9 @@
 import { type ReactNode } from "react";
 import { ActionIcon, Badge, Button, Code, Group, MultiSelect, Stack, Text, Tooltip } from "@mantine/core";
-import { IconArrowDown, IconArrowUp, IconInfoCircle, IconPlus, IconTrash } from "@tabler/icons-react";
+import { IconArrowDown, IconArrowUp, IconPlus, IconTrash } from "@tabler/icons-react";
 import { api } from "../../api";
 import { InlineField } from "../../components/InlineField";
-import { Facts, SectionTitle } from "../../components/ui";
+import { Facts, LabelTip, SectionTitle } from "../../components/ui";
 import type { AiModelJob } from "./api";
 import type { ClassifierList } from "./ClassifierFields";
 import { changed, Reasons, type Staging } from "./ConfigViews";
@@ -38,6 +38,9 @@ function AllowedList({ job, staging: s, offered, allowed }: { job: AiModelJob; s
   );
 }
 
+// Why the embedding model has no list to order.
+const NO_FALLBACK = "This job has no fallback: it always uses this embedding model.";
+
 // One job's models, numbered from the one tried first, each picked from the allowed models; and the harness
 // profile of a job that runs in a sandbox.
 function JobModels({ job, staging: s, offered, profiles, inUse }: { job: AiModelJob; staging: Staging; offered: string[]; profiles: string[]; inUse: string }) {
@@ -51,14 +54,7 @@ function JobModels({ job, staging: s, offered, profiles, inUse }: { job: AiModel
   if (!job.fallback) {
     return (
       <Stack gap={6} data-testid={`job-${job.key}`}>
-        <Group gap={6} wrap="nowrap">
-          <Code>{models[0] || inUse || "none"}</Code>
-          <Tooltip label="This job has no fallback: it always uses this embedding model.">
-            <ActionIcon variant="subtle" color="gray" size="sm" aria-label="This job has no fallback: it always uses this embedding model.">
-              <IconInfoCircle size={16} />
-            </ActionIcon>
-          </Tooltip>
-        </Group>
+        <LabelTip label={<Code>{models[0] || inUse || "none"}</Code>} info={NO_FALLBACK} named={NO_FALLBACK} />
         {list}
         <Reasons reasons={s.reasons(`job:${job.key}`)} />
       </Stack>

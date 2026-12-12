@@ -4,13 +4,13 @@ import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { api } from "../../api";
 import { InlineField } from "../../components/InlineField";
 import { PickedName, Unreadable } from "../../components/PickedName";
-import { TipTable } from "./InfoTip";
+import { DataTable } from "../../components/ui";
 import { changed, Reasons, stageOptional, type Staging } from "./ConfigViews";
 import { RemovedRows, removedEntries } from "./RemovedRows";
 import { useData } from "../../data";
 
 // Each column's name and what it decides.
-export const PROFILE_HEAD: [string, string][] = [
+export const PROFILE_HEAD: [label: string, info: string][] = [
   ["Profile", "The name a task uses to pick these settings."],
   ["Tools", "The tools a run on this profile may call."],
   ["Skills", "The skills a run on this profile can load."],
@@ -109,7 +109,7 @@ export function ProfilesView({ staging: s, skills = [] }: { staging: Staging; sk
   };
   return (
     <>
-    <TipTable head={PROFILE_HEAD} minWidth={1120}>
+    <DataTable head={PROFILE_HEAD} minWidth={1120}>
       {Object.entries(profiles).map(([name, p]) => {
         const at = (...keys: string[]) => ["profiles", name, ...keys];
         return (
@@ -179,7 +179,7 @@ export function ProfilesView({ staging: s, skills = [] }: { staging: Staging; sk
         );
       })}
       {!s.readOnly && <AddProfileRow names={Object.keys(profiles)} onAdd={(name) => s.stage(["profiles", name], NEW_PROFILE)} />}
-    </TipTable>
+    </DataTable>
     <Unreadable what="harness images" error={images.error} />
     {!s.readOnly && <RemovedRows what="profile" rows={removedEntries(s, "profiles")} />}
     </>
