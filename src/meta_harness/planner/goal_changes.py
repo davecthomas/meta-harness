@@ -111,19 +111,20 @@ def mark(conn: psycopg.Connection, goal_id: str, taken: list[dict], version: int
 def register(
     app: FastAPI,
     operator: Callable[..., str],
-    load: Callable[[str], dict],
+    served: Callable[[str], Awaitable[dict]],
     events: Any,
     apply: Callable[[str, str, str], Awaitable[list[str]]],
 ) -> None:
-    """Adds the route. load(goal_id) reads the goal. apply(goal_id, who, text) lets the saved change revise the plan
-    (goal_changes_apply.py), and returns why no run started when its start was refused."""
+    """Adds the route. served(goal_id) is the goal as its own read serves it, changes included (service.py).
+    apply(goal_id, who, text) lets the saved change revise the plan (goal_changes_apply.py), and returns why no run
+    started when its start was refused."""
 
     @app.post("/v1/goals/{goal_id}/changes")
     async def ask(goal_id: str, body: ChangeIn, who: str = Depends(operator)) -> dict:
-        """Save a described change on the goal, let it revise the plan, and return the goal, with its changes. A
-        start refused once the change is saved answers with `said`, why no run started: the change stays."""
+        """Save a described change on the goal, let it revise the plan, and return the goal as its own read serves
+        it, so a page shows it at once in every list. A start refused once the change is saved answers with
+        `said`, why no run started: the change stays."""
         change = await asyncio.to_thread(add, goal_id, body.text, who, events)
         said = await apply(goal_id, who, change["text"])
-        goal = await asyncio.to_thread(load, goal_id)
-        goal["changes"] = await asyncio.to_thread(changes_of, goal_id)
+        goal = await served(goal_id)
         return {**goal, "said": said} if said else goal

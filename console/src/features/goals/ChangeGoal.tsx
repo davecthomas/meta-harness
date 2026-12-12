@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Button, Group, Modal, SegmentedControl, Stack, Text, Textarea } from "@mantine/core";
 import { IconListCheck } from "@tabler/icons-react";
 import { api, type Goal, type IssueLink } from "../../api";
-import { errorText } from "../../components/ReadFailed";
+import { Failed } from "../../components/Failed";
 import { speaking } from "../speech/SpeakButton";
 import { useData } from "../../data";
 import { useAction } from "../../action";
@@ -31,27 +31,22 @@ export function ChangeGoal({ goalId, onAddIssues, onSaved }: { goalId: string; o
   const [text, setText] = useState("");
   // The limit is only for the button's words: a failed read leaves them plain.
   const limit = useData(opened ? api.goalPlan(goalId) : null).data?.planning_usd ?? null;
-  const { busy, act } = useAction();
-  const [error, setError] = useState<string | null>(null);
+  // A failed send is said above the dialog's buttons, with what to do next (action.ts).
+  const { busy, failed, act, clear } = useAction();
 
   function open() {
     setOpened(true);
-    setError(null);
+    clear();
   }
 
   const send = () =>
     act(async (run) => {
-      setError(null);
-      try {
-        const saved = await run(api.changeGoal(goalId, text.trim()));
-        setOpened(false);
-        setText("");
-        // The change is saved. When no planning run started, this says why.
-        sayEach(saved.said);
-        onSaved?.(saved);
-      } catch (err) {
-        setError(errorText(err));
-      }
+      const saved = await run(api.changeGoal(goalId, text.trim()));
+      setOpened(false);
+      setText("");
+      // The change is saved. When no planning run started, this says why.
+      sayEach(saved.said);
+      onSaved?.(saved);
     });
 
   return (
@@ -81,7 +76,7 @@ export function ChangeGoal({ goalId, onAddIssues, onSaved }: { goalId: string; o
                 onChange={(e) => setText(e.currentTarget.value)}
                 {...speaking(text, setText)}
               />
-              {error && <Text size="sm" c="red" role="alert">{error}</Text>}
+              {failed && <Failed failure={failed} />}
               <Group justify="flex-end">
                 <Button variant="default" onClick={() => setOpened(false)}>Cancel</Button>
                 <Button loading={busy} disabled={!text.trim()} onClick={() => void send()}>

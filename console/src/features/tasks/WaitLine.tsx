@@ -6,7 +6,8 @@ import { TaskName } from "../../components/TaskName";
 
 // Why a queued or blocked task waits, in one line, wherever a task is listed: a card on a goal's board, a
 // row of the task table. Waiting so two tasks never change the same files at once is a reason to wait, and
-// says which tasks it waits for. Nothing for a task that does not wait.
+// says which tasks it waits for. Nothing for a task that does not wait. Any other reason is cut at three lines, so
+// a long one keeps a card or a row short; the button to the reason as written stays after the cut words.
 export function WaitLine({ task }: { task: Pick<Task, "status" | "held" | "depends_on"> }) {
   if (task.status === "blocked") {
     const n = task.depends_on?.length ?? 0;
@@ -35,7 +36,7 @@ export function WaitLine({ task }: { task: Pick<Task, "status" | "held" | "depen
           , which {holders.length === 1 ? "is" : "are"} changing the same files
         </Text>
       ) : (
-        <Text size="xs" c="dimmed"><HoldLine held={task.held} /></Text>
+        <Text size="xs" c="dimmed"><HoldLine held={task.held} lines={3} /></Text>
       )}
     </Group>
   );

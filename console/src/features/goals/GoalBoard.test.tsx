@@ -6,6 +6,7 @@ import type { IssueProgress, Task } from "../../api";
 import { theme } from "../../theme";
 import { GoalBoard, GoalGraph, GoalProgress, columnOf, layout, needOf, standing, type Column } from "./GoalBoard";
 import type { ServerNeed } from "../overview/needsYou";
+import { hold } from "../tasks/holdFixture";
 import boardSource from "./GoalBoard.tsx?raw";
 import { BOX_BORDER_WIDTH, boxBackgrounds, boxBorderColors, contrast } from "../../components/boxBorder";
 
@@ -335,4 +336,13 @@ test("a card draws the one status the planner serves for its issue, and no label
   expect(within(cards[0]).getByText("Paused")).toBeTruthy();
   expect(within(cards[0]).queryByText("Blocked")).toBeNull();
   expect(within(cards[2]).getByText("Pausing")).toBeTruthy();
+});
+
+test("a held task's card says why it waits once, in its wait line, cut at three lines", () => {
+  const queued: Task = { ...task(1, "Queued one"), status: "queued", held: hold("start_failed", "sandbox did not answer") };
+  renderIn(<GoalBoard issues={[issue(1, { column: "queued" })]} tasks={{ "t-1": queued }} spend={{}} />);
+  const card = screen.getByTestId("issue-card");
+  expect(within(card).getAllByText("It failed to start. Muxxy starts it again by itself.")).toHaveLength(1);
+  const words = within(within(card).getByTestId("wait-line")).getByTestId("said-words");
+  expect(words.style.getPropertyValue("--text-line-clamp")).toBe("3");
 });

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
+import { CHECK_FIRST, NOTHING_CHANGED } from "../../action";
 import { api, type IssueProgress } from "../../api";
 import { changed, useData } from "../../data";
 import { theme } from "../../theme";
@@ -15,10 +16,12 @@ const issue = (ref: string, title: string, waits: boolean): IssueProgress =>
     tracker_status: waits ? "Draft" : "Ready for Development", awaits_status: waits ? "Ready for Development" : null, waits_for_status: waits }) as IssueProgress;
 const ISSUES = [issue("jira:X-1", "Ready one", false), issue("jira:X-2", "Draft two", true), issue("jira:X-3", "Draft three", true)];
 
-function serve(planned = true) {
+// save: how the choice's send is answered, when not as the planner saves it.
+function serve(planned = true, save?: () => Promise<Response>) {
   const sent: { url: string; body: unknown }[] = [];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     if (init?.method === "POST") sent.push({ url, body: JSON.parse(String(init.body)) });
+    if (save && url.endsWith("/issues/statuses")) return save();
     const body = url.endsWith("/issues/statuses") ? { planned } : url.endsWith("/issues") ? { issues: ISSUES } : { needs: [], goals: [], tasks: [], items: [] };
     return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
@@ -52,6 +55,28 @@ test("when leaving them all out leaves nothing to plan, the dialog says the goal
   fireEvent.click(screen.getByRole("button", { name: "Choose issues" }));
   fireEvent.click(await screen.findByRole("button", { name: "Leave out all 2" }));
   expect(await screen.findByText(/The goal has no issues left to plan, so it hasn't started\. Add issues to it, then start it\./)).toBeTruthy();
+  expect(screen.queryByTestId("action-failed")).toBeNull();
+});
+
+// Opens the dialog, leaves both issues out, and gives the failure shown in it.
+async function leaveOut(save: () => Promise<Response>) {
+  serve(true, save);
+  wrap(<NeedButton need={{ what: "", ref: "", action: "choose_issues" }} planning goalId="g-1" label={null} onDone={() => undefined} />);
+  fireEvent.click(screen.getByRole("button", { name: "Choose issues" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Leave out all 2" }));
+  return within(await screen.findByRole("dialog")).findByTestId("action-failed");
+}
+
+test("a refused choice says why and that nothing changed", async () => {
+  const failed = await leaveOut(() => Promise.resolve(new Response(JSON.stringify({ detail: "The goal has ended." }), { status: 409, headers: { "Content-Type": "application/json" } })));
+  expect(failed.textContent).toContain(`The goal has ended. ${NOTHING_CHANGED}`);
+});
+
+test("a choice with no answer says Muxxy may have saved it, with the error under Details", async () => {
+  const failed = await leaveOut(() => Promise.reject(new TypeError("Failed to fetch")));
+  expect(failed.textContent).toContain(CHECK_FIRST);
+  expect(failed.textContent).not.toContain(NOTHING_CHANGED);
+  expect(within(failed).getByTestId("said-details").textContent).toContain("Failed to fetch");
 });
 
 // The goal's page, which keeps the list of issues current while it shows: a dialog opened on it starts from the
@@ -115,6 +140,14 @@ test("when the dialog's own read fails it says why and offers nothing, and the s
   await act(() => changed({ kinds: ["issue"], goal: "g-1" }));
   expect(await dialog.findByRole("button", { name: "Leave it out" })).toBeTruthy();
   expect(dialog.queryByTestId("read-failed")).toBeNull();
+});
+
+test("when the dialog's read gets no answer it shows what the error said under Details", async () => {
+  vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Failed to fetch")));
+  wrap(<NeedButton need={{ what: "", ref: "", action: "choose_issues" }} planning goalId="g-1" label={null} onDone={() => undefined} />);
+  fireEvent.click(screen.getByRole("button", { name: "Choose issues" }));
+  const failed = await within(await screen.findByRole("dialog")).findByTestId("read-failed");
+  expect(within(failed).getByTestId("said-details").textContent).toContain("Failed to fetch");
 });
 
 test("the goal's page lists the issues that aren't ready, and nothing when every issue is ready", () => {
