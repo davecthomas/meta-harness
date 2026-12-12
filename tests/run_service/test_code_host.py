@@ -10,6 +10,7 @@ import asyncio
 import shutil
 import stat
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -361,22 +362,27 @@ async def test_a_workspace_diff_over_the_limit_reads_a_bounded_amount_and_stops_
     from meta_harness import code_hosts
     from meta_harness.code_hosts import github
 
-    _big_workspace(tmp_path, monkeypatch, {"huge.txt": "line of text\n" * 200_000})
-    processes, reads = [], []
+    huge = "line of text\n" * 200_000
+    _big_workspace(tmp_path, monkeypatch, {"huge.txt": huge})
+    processes, reads, dropped, stopped = [], [], [], []
     real = asyncio.create_subprocess_exec
 
     async def spy(*args, **kwargs):
         process = await real(*args, **kwargs)
         if "diff" in args and "--numstat" not in args:
             processes.append(process)
-            inner = process.stdout.read
+            inner, kill = process.stdout.read, process.kill
 
             async def counting(n):
                 data = await inner(n)
-                reads.append(len(data))
+                (dropped if stopped else reads).append(len(data))
                 return data
 
-            process.stdout.read = counting
+            def stopping():
+                stopped.append(True)
+                kill()
+
+            process.stdout.read, process.kill = counting, stopping
         return process
 
     monkeypatch.setattr(github.asyncio, "create_subprocess_exec", spy)
@@ -384,7 +390,9 @@ async def test_a_workspace_diff_over_the_limit_reads_a_bounded_amount_and_stops_
 
     assert diff["patch_cut"] is True and diff["files_cut"] is False
     assert len(diff["patch"]) == github.DIFF_CHARS
-    assert sum(reads) <= github.DIFF_CHARS + 1
+    assert stopped and sum(reads) <= github.DIFF_CHARS + 1
+    # What git had written before it was stopped is read from the pipe and dropped: a small part of the diff.
+    assert sum(reads) + sum(dropped) < len(huge) / 2
     assert processes and processes[0].returncode is not None
 
 
@@ -397,6 +405,102 @@ async def test_a_workspace_diff_caps_its_file_list(tmp_path, monkeypatch):
     diff = await code_hosts.github.workspace_diff("t-1", "t-1:run-2")
 
     assert len(diff["files"]) == 3 and diff["files_cut"] is True and diff["patch_cut"] is False
+
+
+def _spy_on_git(monkeypatch, read):
+    """Replaces how read_git starts git, so a test sees each process and reads its output through `read`."""
+    from meta_harness.code_hosts import github
+
+    processes = []
+    real = asyncio.create_subprocess_exec
+
+    async def spy(*args, **kwargs):
+        process = await real(*args, **kwargs)
+        processes.append(process)
+        inner = process.stdout.read
+
+        async def reading(n):
+            return await read(inner, n)
+
+        process.stdout.read = reading
+        return process
+
+    monkeypatch.setattr(github.asyncio, "create_subprocess_exec", spy)
+    return processes
+
+
+async def test_a_diff_read_canceled_in_the_middle_of_git_s_output_stops_git_at_once(tmp_path, monkeypatch):
+    """Git blocked on a full pipe nobody reads never exits on its own, so waiting for it only holds the caller."""
+    from meta_harness.code_hosts import github
+    from meta_harness.run_service import sandbox
+
+    _big_workspace(tmp_path, monkeypatch, {"base.txt": "line of text\n" * 200_000})
+    workspace, git_dir = sandbox.workspace_for("t-1", "t-1:run-2"), sandbox.git_dir_for("t-1", "t-1:run-2")
+    started, calls = asyncio.Event(), []
+
+    async def stalls(inner, n):
+        calls.append(n)
+        if len(calls) == 2:
+            started.set()
+            await asyncio.Event().wait()  # the caller stops reading here, until it is canceled
+        return await inner(n)
+
+    processes = _spy_on_git(monkeypatch, stalls)
+    read = asyncio.create_task(github.read_git(git_dir, workspace, "diff", "HEAD", limit=10_000_000))
+    await started.wait()
+    await asyncio.sleep(0.2)  # git fills the pipe and blocks on it
+    read.cancel()
+    began = time.monotonic()
+    done, _ = await asyncio.wait({read}, timeout=3)
+
+    assert done and read.cancelled()
+    assert time.monotonic() - began < 1
+    assert processes[0].returncode is not None
+
+
+async def test_a_diff_read_cut_at_its_limit_ends_when_git_has_filled_the_pipe(tmp_path, monkeypatch):
+    """A slow reader leaves git's output waiting in the pipe when the cut comes. The read still ends."""
+    from meta_harness.code_hosts import github
+    from meta_harness.run_service import sandbox
+
+    _big_workspace(tmp_path, monkeypatch, {"base.txt": "line of text\n" * 200_000})
+    workspace, git_dir = sandbox.workspace_for("t-1", "t-1:run-2"), sandbox.git_dir_for("t-1", "t-1:run-2")
+
+    async def slowly(inner, n):
+        await asyncio.sleep(0.05)
+        return await inner(n)
+
+    processes = _spy_on_git(monkeypatch, slowly)
+    out, cut = await asyncio.wait_for(github.read_git(git_dir, workspace, "diff", "HEAD", limit=200_000), 5)
+
+    assert cut is True and len(out) == 200_000
+    assert processes[0].returncode is not None
+
+
+async def test_a_failed_git_read_says_what_git_wrote_to_its_standard_error(tmp_path, monkeypatch):
+    from meta_harness.code_hosts import github
+    from meta_harness.run_service import sandbox
+
+    _big_workspace(tmp_path, monkeypatch, {})
+    workspace, git_dir = sandbox.workspace_for("t-1", "t-1:run-2"), sandbox.git_dir_for("t-1", "t-1:run-2")
+
+    with pytest.raises(code_hosts.CodeHostError, match="unknown revision"):
+        await github.read_git(git_dir, workspace, "diff", "no-such-commit", limit=1_000)
+
+
+async def test_a_git_read_keeps_only_the_start_of_a_flood_on_standard_error(tmp_path, monkeypatch):
+    """Standard error is read beside the output, so a full pipe never blocks git, and an error keeps a few KB."""
+    from meta_harness.code_hosts import github
+
+    async def floods(git_dir, workspace, args):
+        return ("sh", "-c", "head -c 1000000 /dev/zero | tr '\\0' e >&2; printf out; exit 3")
+
+    monkeypatch.setattr(github, "_git_command", floods)
+    with pytest.raises(code_hosts.CodeHostError) as raised:
+        await asyncio.wait_for(github.read_git(tmp_path, tmp_path, "diff", limit=1_000), 10)
+
+    assert "failed: eeee" in str(raised.value)
+    assert len(str(raised.value)) <= github.GIT_ERROR_BYTES + 100
 
 
 async def test_a_pull_request_s_description_is_read_from_github_or_from_a_local_record(monkeypatch, tmp_path):
