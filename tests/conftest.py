@@ -1,12 +1,15 @@
-"""Tests use their own database, mh_test, on the same Postgres as MH_DATABASE_URL.
+"""Tests use databases of their own on the same Postgres as MH_DATABASE_URL: mh_test_ and a short hash of the
+checkout's folder, then the xdist worker when the run has workers.
 
 Test tasks, goals and locks never land in the development database, where a
 running meta-harness scheduler would admit them. MH_TEST_DATABASE_URL names
-another test database.
+another test database; each worker of a `-n` run adds its name to it.
 """
 
+import hashlib
 import os
 from collections.abc import Iterator
+from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 import psycopg
@@ -16,15 +19,24 @@ from psycopg import sql
 from meta_harness import db, retrying
 
 
-def _test_database_url() -> str:
-    explicit = os.environ.get("MH_TEST_DATABASE_URL")
-    if explicit:
+# The checkout these tests are in.
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _test_database_url(base: str, *, explicit: str = "", root: Path = ROOT, worker: str = "") -> str:
+    """The database one run's tests use, so that no other run on the machine uses it too.
+
+    Tests empty shared tables and read whole ones, such as every goal with no title: each meets only the rows
+    its own run wrote. Run across cores (pytest -n), each worker has a database of its own. Two checkouts that
+    run at once against one Postgres, as builders in separate worktrees do, get databases of their own too. A
+    checkout keeps its databases from one run to the next, so migrations do not start from nothing each time.
+    """
+    if explicit and not worker:
         return explicit
-    parts = urlsplit(db.database_url())
-    # Run across cores (pytest -n), each worker has a database of its own: tests that read a whole table, such
-    # as every goal with no title, then meet only the rows their own worker wrote, as when the suite runs alone.
-    worker = os.environ.get("PYTEST_XDIST_WORKER", "")
-    return urlunsplit(parts._replace(path=f"/mh_test_{worker}" if worker else "/mh_test"))
+    parts = urlsplit(explicit or base)
+    checkout = hashlib.sha256(str(root).encode()).hexdigest()[:8]
+    name = parts.path.lstrip("/") if explicit else f"mh_test_{checkout}"
+    return urlunsplit(parts._replace(path=f"/{name}_{worker}" if worker else f"/{name}"))
 
 
 def _ensure_database(url: str) -> None:
@@ -35,7 +47,11 @@ def _ensure_database(url: str) -> None:
             conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
 
 
-TEST_DATABASE_URL = _test_database_url()
+TEST_DATABASE_URL = _test_database_url(
+    db.database_url(),
+    explicit=os.environ.get("MH_TEST_DATABASE_URL", ""),
+    worker=os.environ.get("PYTEST_XDIST_WORKER", ""),
+)
 # Set where a database was promised, as in a task's sandbox: the tests then stop when it cannot be reached.
 REQUIRED = os.environ.get("MH_REQUIRE_DATABASE") == "1"
 NO_DATABASE = (
