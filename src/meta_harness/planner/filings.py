@@ -9,6 +9,8 @@ carries it.
 
 An issue Muxxy files on its own, with no goal to take it in, goes to its project's pick-up status through `settle`,
 so a person or a goal can pick it up: System health's issues, the security alerts' and a review's follow-ups alike.
+A project that names no pick-up status leaves such an issue where the tracker put it, so `settle` lists that
+project once in what needs the operator (fallback.unset) until an issue filed there moves again.
 
 A key can also name a part of what an issue holds, such as one finding of a review's follow-ups. `hold` records
 the keys against the issue, and `holding` finds the open issue that holds each one, so the same thing raised again
@@ -24,9 +26,9 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
-from meta_harness import db, errors
+from meta_harness import db, errors, fallback
 from meta_harness.run_service import provenance
-from meta_harness.trackers.base import Issue, TrackerError
+from meta_harness.trackers.base import MOVED, THERE, UNSET, Issue, Ready, TrackerError
 
 
 class Unmarked(errors.Fault):
@@ -117,17 +119,23 @@ class Settled:
 
     moved: Exception | None = None
     assigned: Exception | None = None
+    # The issue's project names no pick-up status, so the issue stays where the tracker put it: what that leaves
+    # undone and where to set it, the first time this planner meets that project, for the caller to log once. ""
+    # otherwise.
+    unset: str = ""
 
 
 async def settle(writer: Any, ref: str, assignee: str = "") -> Settled:
     """Moves an issue Muxxy filed on its own to its project's pick-up status (the tracker's `make_ready`), and
     assigns it when an assignee is named. Never raises: the issue is filed, and a person can do the rest in the
-    tracker, so each refusal is returned for the caller to log in its own words."""
+    tracker, so each refusal is returned for the caller to log in its own words, and so is a project with no
+    pick-up status, the first time."""
     moved = assigned = None
+    unset = ""
     move = getattr(writer, "make_ready", None)
     if move is not None:
         try:
-            await move(ref)
+            unset = _listed(await move(ref))
         except (TrackerError, ValueError) as err:
             moved = err
     if assignee:
@@ -135,7 +143,17 @@ async def settle(writer: Any, ref: str, assignee: str = "") -> Settled:
             await writer.assign(ref, assignee)
         except (TrackerError, ValueError) as err:
             assigned = err
-    return Settled(moved, assigned)
+    return Settled(moved, assigned, unset)
+
+
+def _listed(ready: Ready) -> str:
+    """Lists a project that names no pick-up status in what needs the operator, one entry for each project, and
+    drops it once an issue there reaches its pick-up status. Returns what to log when it is newly listed."""
+    if ready.outcome == UNSET:
+        return ready.said if fallback.unset(ready.setting, ready.said) else ""
+    if ready.outcome in (MOVED, THERE) and ready.setting:
+        fallback.clear(ready.setting)
+    return ""
 
 
 async def holding(reader: Any, keys: Sequence[str]) -> dict[str, str]:

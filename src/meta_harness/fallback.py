@@ -38,6 +38,18 @@ def note(name: str, entry: dict[str, str]) -> bool:
     return True
 
 
+# What a setting reports as its default when it is empty and nothing stands in for it, such as a Jira project's
+# pick-up status: what needs the operator says what it leaves undone and what to set (planner/actions.py).
+NOT_SET = "not set"
+
+
+def unset(name: str, said: str) -> bool:
+    """Record a setting found empty while the service runs, with nothing to stand in for it, and send the report
+    again when that is new. said: what the empty setting leaves undone and where to set it. True when it is new,
+    so the caller logs it once."""
+    return note(name, {"setting": name, "value": "", "default": NOT_SET, "fix": said})
+
+
 def clear(name: str) -> None:
     """Drop a setting's record once it is fixed, and send the report again, so it leaves what needs the operator
     without a restart."""

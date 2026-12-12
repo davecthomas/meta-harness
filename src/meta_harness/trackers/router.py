@@ -5,7 +5,16 @@ from collections.abc import Callable, Sequence
 from typing import cast
 
 from meta_harness.trackers import registry
-from meta_harness.trackers.base import DONE, Issue, MakesEpics, Source, Tracker, TrackerSettingError, scheme_of
+from meta_harness.trackers.base import (
+    DONE,
+    Issue,
+    MakesEpics,
+    Ready,
+    Source,
+    Tracker,
+    TrackerSettingError,
+    scheme_of,
+)
 from meta_harness.trackers.own import SCHEME as OWN
 
 
@@ -99,7 +108,7 @@ class WithOwn:
     async def ready_status(self) -> str:
         return await self.primary.ready_status()
 
-    async def make_ready(self, ref: str) -> bool:
+    async def make_ready(self, ref: str) -> Ready:
         # What lets a goal take the issue in, not its progress: made whatever the tracker shows by itself.
         return await self._of(ref).make_ready(ref)
 
@@ -229,7 +238,7 @@ class Trackers:
     async def ready_status(self) -> str:
         return await self.named(self.default(), "the default").ready_status()
 
-    async def make_ready(self, ref: str) -> bool:
+    async def make_ready(self, ref: str) -> Ready:
         return await self.for_ref(ref).make_ready(ref)
 
     async def close_unplanned(self, ref: str) -> bool:

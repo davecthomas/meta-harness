@@ -17,7 +17,7 @@ from meta_harness import db, goal_repos
 from meta_harness.events.client import stable_event_id
 from meta_harness.planner import store, yolo
 from meta_harness.planner.tracker import acceptance_checks, issue_paths
-from meta_harness.trackers.base import Issue
+from meta_harness.trackers.base import MOVED, Issue
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -113,12 +113,16 @@ def incomplete(drafts: list[dict[str, Any]]) -> list[str]:
 
 async def make_ready(goal: dict[str, Any], tracker: Any, ref: str, events: Any) -> bool:
     """Moves an issue Muxxy created to the status its project asks for. Returns whether it moved. Never raises:
-    one the tracker will not move is reported, and it stays the goal's, with its work going on."""
+    one the tracker will not move is reported, and it stays the goal's, with its work going on.
+
+    A project that names no pick-up status is no problem here, unlike for an issue filed on its own
+    (filings.settle): the goal created the issue, and a goal whose project asks for no status takes in any open
+    issue."""
     move = getattr(tracker, "make_ready", None)
     if move is None:
         return False
     try:
-        return bool(await move(ref))
+        return (await move(ref)).outcome == MOVED
     except Exception as err:  # noqa: BLE001 - reported; the issue is made, and the goal works on it
         # Most often the issue's workflow has no move to the project's pick-up status, a tracker setting.
         log.warning(

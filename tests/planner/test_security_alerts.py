@@ -6,7 +6,8 @@ import uuid
 import pytest
 
 from meta_harness.planner import repos, security_alerts, themes
-from meta_harness import code_hosts, db, problems
+from meta_harness import code_hosts, db, fallback, problems
+from meta_harness.trackers.base import MOVED, UNSET, Ready
 from meta_harness.code_hosts import github as github_adapter
 from meta_harness.github_app import GitHubAppError
 
@@ -417,20 +418,23 @@ def _codeql(number: int, rule: str, where: str) -> dict:
 
 
 class ReadyTracker(WritingTracker):
-    """A tracker that moves an issue to its project's pick-up status, as Jira's does, or refuses to."""
+    """A tracker that moves an issue to its project's pick-up status, as Jira's does, or refuses to. unset: the
+    project names no pick-up status."""
 
-    def __init__(self, refuse: bool = False):
+    def __init__(self, refuse: bool = False, unset: bool = False):
         super().__init__()
         self.ready: list[str] = []
-        self.refuse = refuse
+        self.refuse, self.unset = refuse, unset
 
     async def make_ready(self, ref):
         if self.refuse:
             from meta_harness.trackers import TrackerSettingError
 
             raise TrackerSettingError("its workflow has no move to 'Ready for Development'", fix_at="config:trackers")
+        if self.unset:
+            return Ready(UNSET, "trackers.jira.projects.VL.pickup_status", "The Jira project VL has no pick-up status")
         self.ready.append(ref)
-        return True
+        return Ready(MOVED, "trackers.jira.projects.VL.pickup_status")
 
 
 def test_one_cve_found_in_many_places_is_one_issue_and_a_new_alert_for_it_is_a_comment(repo, monkeypatch):
@@ -534,6 +538,23 @@ def test_a_new_issue_the_tracker_will_not_move_is_still_filed_and_says_where_to_
     [record] = [r for r in caplog.records if "pick-up status" in r.getMessage()]
     assert ref in record.getMessage()
     assert (problems.mark(record), problems.fix_at(record)) == ("setup", "config:trackers")
+
+
+def test_a_project_with_no_pickup_status_is_logged_as_setup_once_however_many_issues_go_there(
+    repo, monkeypatch, caplog
+):
+    monkeypatch.setattr(fallback, "DEFAULTED", {})
+    tracker = ReadyTracker(unset=True)
+    _serve(monkeypatch, [_scan(1, "CVE-2026-4", "pkg-1"), _scan(2, "CVE-2026-5", "pkg-2")])
+
+    with caplog.at_level("WARNING"):
+        refs = asyncio.run(security_alerts.file_all(tracker, Events()))
+
+    assert len(refs) == 2 and tracker.ready == []
+    [record] = [r for r in caplog.records if "pick-up status" in r.getMessage()]
+    assert refs[0] in record.getMessage() and "The Jira project VL has no pick-up status" in record.getMessage()
+    assert (problems.mark(record), problems.fix_at(record)) == ("setup", "config:trackers")
+    assert list(fallback.DEFAULTED) == ["trackers.jira.projects.VL.pickup_status"], "listed in what needs you"
 
 
 def test_the_most_a_pass_files_counts_issues_and_the_rest_wait_for_the_next_read(repo, monkeypatch):

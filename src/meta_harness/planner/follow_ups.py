@@ -312,6 +312,14 @@ async def _file_theme(
             settled.moved,
             extra={"problem": "setup", "fix_at": "config:trackers"},
         )
+    if settled.unset:
+        log.warning(
+            "goal %s: the planner filed %s for follow-ups and could not move it to a pick-up status. %s",
+            goal["id"],
+            made.ref,
+            settled.unset,
+            extra={"problem": "setup", "fix_at": "config:trackers"},
+        )
     return made
 
 
