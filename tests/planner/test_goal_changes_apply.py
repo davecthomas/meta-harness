@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import db
-from meta_harness.planner import goal_changes_apply, planning, plans
+from meta_harness.planner import goal_changes, goal_changes_apply, planning, plans
 from meta_harness.planner.service import create_app
 
 from .test_planner import OPERATOR, Events, FakeTasks, _no_title, migrated, registry  # noqa: F401
@@ -136,6 +136,58 @@ def test_a_change_to_a_goal_that_only_planned_whose_run_cannot_start_leaves_it_w
     assert client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["moves"] == ["build", "cancel"]
     assert answer["said"] == [goal_changes_apply.unstarted("too many planning runs")]
     assert [c["text"] for c in answer["changes"]] == ["Add docs too."]
+    assert len(_plans(tasks, goal["id"])) == 1
+
+
+def test_plan_again_on_a_goal_that_only_planned_sends_it_back_to_planning_and_build_builds_the_new_plan(built):
+    """The Plan page offers Plan again on its approved plan, and the route takes it: the button shows exactly where
+    its route accepts it (goal_moves.replannable)."""
+    client, events, tasks, tracker = built
+    goal = _only_planned(client, events, tasks)
+    shown = client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR).json()
+    assert [b["action"] for b in shown["decision"]["buttons"]] == ["replan"]
+
+    answer = client.post(f"/v1/goals/{goal['id']}/replan", json={"note": "Add docs too."}, headers=OPERATOR)
+
+    assert answer.status_code == 202, answer.text
+    assert _status(client, goal["id"]) == "planning"
+    assert len(_plans(tasks, goal["id"])) == 2 and "Add docs too." in _plans(tasks, goal["id"])[-1]["description"]
+    _planned(client, events, tasks, goal, [draft("docs")])
+    assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
+    after = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
+    assert after["status"] == "paused" and after["moves"] == ["build", "cancel"]
+    assert "Build docs" in [i.title for i in tracker.created]
+
+
+def test_plan_again_on_a_goal_paused_by_its_owner_is_refused_and_offered_nowhere(world):
+    client, events, tasks = world
+    goal = _feature(client)
+    _planned(client, events, tasks, goal, [draft("api")])
+    assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
+    assert client.post(f"/v1/goals/{goal['id']}/pause", headers=OPERATOR).status_code == 200
+
+    shown = client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR).json()
+    answer = client.post(f"/v1/goals/{goal['id']}/replan", headers=OPERATOR)
+
+    assert shown["decision"]["buttons"] == []
+    assert answer.status_code == 409 and "it is paused" in answer.json()["detail"]
+    assert len(_plans(tasks, goal["id"])) == 1
+
+
+def test_a_paused_goal_starts_no_revising_run_for_its_waiting_changes(world):
+    """A goal that only planned and has a waiting change goes to planning at the planner's next pass first: a run
+    started while it stays paused writes a plan nobody can approve."""
+    client, events, tasks = world
+    goal = _only_planned(client, events, tasks)
+    goal_changes.add(goal["id"], "Add docs too.", "dave", events)
+    paused = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
+
+    async def issues_of(goal: dict) -> list:
+        return []
+
+    started = client.portal.call(planning.revise_for_waiting, paused, {"version": 1}, tasks, events, issues_of)
+
+    assert started is False
     assert len(_plans(tasks, goal["id"])) == 1
 
 

@@ -144,10 +144,10 @@ def register(
 ) -> None:
     """Adds the plan routes. activate(goal_id, who) makes a planning goal active and sweeps it. issues_of(goal)
     reads the issues the goal has that no task has started on, for its planning task to plan over.
-    plan_again(goal_id, who) sends a planned goal that is under way back to planning, and with back=True puts
-    it back to work. served(goal_id) is the goal as its own read serves it (service.py), which a send that
-    changes the goal's own settings answers. complete_of(goal) says whether its new issues must
-    be complete (ready.py)."""
+    plan_again(goal_id, who) sends a goal whose approved plan may be planned again back to planning
+    (goal_moves.replannable), and with back=True puts it back to work, or to waiting for Build this plan.
+    served(goal_id) is the goal as its own read serves it (service.py), which a send that changes the goal's own
+    settings answers. complete_of(goal) says whether its new issues must be complete (ready.py)."""
     enrich.register(app, operator, load, events, served)
     # The collectings a read started and did not wait out, kept so they are not dropped half done.
     pending: set[asyncio.Task] = set()
@@ -324,13 +324,15 @@ def register(
 
     @app.post("/v1/goals/{goal_id}/replan", status_code=202)
     async def replan(goal_id: str, body: ReplanIn | None = None, who: str = Depends(operator)) -> dict:
-        """Start a new planning task for the goal, with a note. For a goal in planning, its plan is made again.
-        For a planned goal that is under way, the goal goes back to planning first: the tasks already running
-        go on, the issues no task has started on are planned again, and nothing new starts until the new plan
-        is approved. A note is saved as a change: a start refused after that answers with `said`, why no run
-        started, and the note stays saved (goal_changes_apply.revise)."""
+        """Start a new planning task for the goal, with a note. For a goal whose plan is being made
+        (plan_pass.planning), its plan is made again. For a planned goal that is under way, the goal goes back to
+        planning first: the tasks already running go on, the issues no task has started on are planned again, and
+        nothing new starts until the new plan is approved. A goal that only planned goes back to planning too, and
+        its new plan's approval pauses it again for Build this plan. Any other goal is refused, by the rule that
+        offers Plan again (goal_moves.replannable). A note is saved as a change: a start refused after that answers
+        with `said`, why no run started, and the note stays saved (goal_changes_apply.revise)."""
         goal = load(goal_id)
-        if goal["status"] not in ("active", "stalled", "planning"):
+        if not plan_pass.planning(goal) and not goal_moves.replannable(goal):
             raise errors.NotNow(
                 f"this goal cannot be planned again: it is {goal['status']}. Reload the page to see what it can do now"
             )

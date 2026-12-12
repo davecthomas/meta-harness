@@ -3096,12 +3096,13 @@ def create_app(
         passes.once("start of a goal", start())
 
     async def plan_again(goal_id: str, who: str, back: bool = False) -> dict:
-        """A planned goal that is under way goes back to planning: its running tasks go on, and the scheduler
-        starts none of its others until the new plan is approved. So does a goal that only planned
-        (goal_moves.planned_only): approving its new plan pauses it again (activate), and Build this plan builds
-        that plan. back: its new planning run did not start, so it goes back to work under the plan it has, or
-        to waiting, paused, for Build this plan. A watching goal moves no status: its intake runs again
-        (intake.again), and ends when it has no plan of its own and its run did not start (intake.back)."""
+        """A goal whose approved plan may be planned again (goal_moves.replannable) goes back to planning. One
+        under way keeps its running tasks going, and the scheduler starts none of its others until the new plan is
+        approved. One that only planned is paused again by its new plan's approval (activate), and Build this plan
+        builds that plan. Any other goal is refused. back: its new planning run did not start, so it goes back to
+        work under the plan it has, or to waiting, paused, for Build this plan. A watching goal moves no status:
+        its intake runs again (intake.again), and ends when it has no plan of its own and its run did not start
+        (intake.back)."""
         goal = await asyncio.to_thread(load, goal_id)
         if intake.takes_in(goal):
             return await asyncio.to_thread(intake.back if back else intake.again, goal_id)
@@ -3109,7 +3110,8 @@ def create_app(
             to = "paused" if goal.get("plan_only") else "active"
             goal, _ = await asyncio.to_thread(move_with, goal_id, who, to, {"planning"})
         else:
-            origins = {"active", "stalled", *(("paused",) if goal_moves.planned_only(goal) else ())}
+            # move_with refuses a goal the rule does not take, or one whose status changed since this read.
+            origins = {goal["status"]} if goal_moves.replannable(goal) else set()
             goal, _ = await asyncio.to_thread(move_with, goal_id, who, "planning", origins)
         return goal
 
