@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { countChanges, describeChanges, getIn, isChanged, joinCandidate, lineDiff, reasonTarget, setIn, shapeProblems, splitCandidate } from "./staging";
+import { aboutAllowed, countChanges, describeChanges, getIn, isChanged, jobReasonTargets, joinCandidate, lineDiff, reasonTarget, setIn, shapeProblems, splitCandidate } from "./staging";
 
 test("a refused save's reason that names a job lands on that job's row", () => {
   const doc = { router: { tiers: [] }, jobs: { plan: {}, similar_goals: {} } };
@@ -7,6 +7,37 @@ test("a refused save's reason that names a job lands on that job's row", () => {
   expect(reasonTarget("ai_models", doc, "Find similar goals uses openai:x, which is not in its allowed models. Add it to the allowed models, or stop using it")).toBe("job:similar_goals:allowed");
   expect(reasonTarget("ai_models", doc, "jobs.report is not a job. The jobs are plan")).toBe("job:report");
   expect(reasonTarget("ai_models", doc, "default_tier is required")).toBe("default_tier");
+});
+
+// The three ways the service refuses an allowed list (`_check_allowed`), for a job, a tier and the classifiers.
+test("each refusal of an allowed list goes under that list, for a job, a tier and the classifiers", () => {
+  const doc = { router: { tiers: [{ name: "standard", models: ["harness:pi-lean/claude:claude-sonnet-5-5"] }] }, jobs: { plan: {} } };
+  const refusals = (label: string) => [
+    `${label} needs an allowed list of models, each <engine>:<model>. Add the models it may use`,
+    `${label}: the library does not know claude:gone for this job. Remove it, or pick one of the models listed`,
+    `${label} uses claude:claude-sonnet-5-5, which is not in its allowed models. Add it to the allowed models, or stop using it`,
+  ];
+  for (const reason of refusals("Plan a goal")) expect(reasonTarget("ai_models", doc, reason)).toBe("job:plan:allowed");
+  for (const reason of refusals("tier standard")) expect(reasonTarget("ai_models", doc, reason)).toBe("tier:standard:allowed");
+  for (const reason of refusals("the classifiers")) expect(reasonTarget("ai_models", doc, reason)).toBe("classifier:allowed");
+  // A reason about the tier or job itself stays on it, even when it holds the word "allowed".
+  expect(reasonTarget("ai_models", doc, "tier standard: thinking huge is not allowed. Use one of low")).toBe("tier:standard:thinking");
+  expect(reasonTarget("ai_models", doc, "Plan a goal has no model. Add at least one")).toBe("job:plan");
+});
+
+test("aboutAllowed knows each wording only at the start of what follows the list's label", () => {
+  expect(aboutAllowed("needs an allowed list of models, each <engine>:<model>")).toBe(true);
+  expect(aboutAllowed("the library does not know claude:gone for this job. Remove it")).toBe(true);
+  expect(aboutAllowed("uses claude:x, which is not in its allowed models. Add it")).toBe(true);
+  expect(aboutAllowed("thinking huge is not allowed")).toBe(false);
+  expect(aboutAllowed("has no candidates")).toBe(false);
+});
+
+test("the targets of every job's reasons: its row and its allowed list", () => {
+  const targets = jobReasonTargets();
+  expect(targets).toContain("job:plan");
+  expect(targets).toContain("job:plan:allowed");
+  expect(targets).toContain("job:similar_goals:allowed");
 });
 
 test("a candidate splits into its profile and model, and joins back", () => {
