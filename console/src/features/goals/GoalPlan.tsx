@@ -1,4 +1,5 @@
-import { planningElapsed, setPlanningStart, useClock } from "./planClock";
+import { draftingSince, planningElapsed } from "./planClock";
+import { useNow } from "../../clock";
 import { speaking } from "../speech/SpeakButton";
 import { spanWords } from "../tasks/path";
 import { useEffect, useMemo, useState, useRef } from "react";
@@ -330,12 +331,8 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
   // Planning with no plan and no planning task yet: the task waits its turn (for a sandbox, say). The server
   // serves that as the decision's state, and the page looks again for the task.
   const waiting = shown?.decision?.state === "waiting";
-  // The clock the planning times are told by: each second while the planner drafts, else each half minute.
-  const now = useClock();
-  const askedAt = shown?.planning_asked_at;
-  useEffect(() => {
-    setPlanningStart(goal.id, askedAt);
-  }, [goal.id, askedAt]);
+  // The clock the planning times are told by, new each second.
+  const now = useNow();
 
   // An approval writes each new task to the tracker, which can outlast the browser's wait for an answer. So
   // the page does not wait on the answer: it reads the plan again every two seconds, shows how many tasks
@@ -513,7 +510,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
           <Group gap="xs">
             <Loader size="xs" />
             <Text size="sm">
-              {planningFor(shown.planning_asked_at, now)}
+              {planningFor(draftingSince(shown), now)}
               {/* What happens next at the goal's autonomy, as its plan's decision says (planner/actions.py): a YOLO
                   goal plans again and approves its plan itself. */}
               {shown.decision?.note}
