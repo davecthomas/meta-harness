@@ -1,15 +1,16 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { retries } from "../../client";
+import { changed } from "../../data";
 import { theme } from "../../theme";
-import { SpeakButton, forgetSpeech, type Speech } from "./SpeakButton";
+import { SpeakButton } from "./SpeakButton";
+import type { Speech } from "./api";
 
 retries.baseMs = 0;
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
-  forgetSpeech();
 });
 
 const PROVIDERS = (set: string[]): Speech["providers"] => [
@@ -17,10 +18,12 @@ const PROVIDERS = (set: string[]): Speech["providers"] => [
   { provider: "google", name: "Google", set: set.includes("google") },
 ];
 
-function show(mine: Speech, heard: () => Response = () => new Response(JSON.stringify({ text: " Fix the login page. " }), { status: 200 })) {
+// mine: what each read of whether speech is offered answers, in order, and the last one again after that.
+function show(mine: Speech | Speech[], heard: () => Response = () => new Response(JSON.stringify({ text: " Fix the login page. " }), { status: 200 })) {
   const sent: { type: string | undefined; body: unknown }[] = [];
+  const answers = Array.isArray(mine) ? [...mine] : [mine];
   vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => {
-    if ((init?.method ?? "GET") === "GET") return Promise.resolve(new Response(JSON.stringify(mine), { status: 200 }));
+    if ((init?.method ?? "GET") === "GET") return Promise.resolve(new Response(JSON.stringify(answers.length > 1 ? answers.shift() : answers[0]), { status: 200 }));
     sent.push({ type: (init?.headers as Record<string, string>)["Content-Type"], body: init?.body });
     return Promise.resolve(heard());
   });
@@ -83,7 +86,7 @@ test("a press records, a second press sends the sound, and what was said goes to
   expect(sent[0].type).toBe("audio/webm");
   expect(sent[0].body).toBeInstanceOf(Blob);
   expect(mic.stop).toHaveBeenCalled();
-  expect(button.getAttribute("data-state")).toBe("idle");
+  await waitFor(() => expect(button.getAttribute("data-state")).toBe("idle"));
 });
 
 test("a refusal says why and how to go on, and writes nothing", async () => {
@@ -110,6 +113,28 @@ test("a microphone the browser refuses says how to allow it", async () => {
   fireEvent.click(await screen.findByTestId("speak"));
 
   expect((await screen.findByTestId("speak-said")).textContent).toContain("Allow it for this site");
+});
+
+test("a key set in any tab turns the microphone on, with no reload", async () => {
+  show([{ enabled: false, providers: PROVIDERS([]), max_seconds: 120 }, { enabled: true, providers: PROVIDERS(["openai"]), max_seconds: 120 }]);
+  expect((await screen.findByTestId("speak")).getAttribute("data-state")).toBe("off");
+
+  // The planner tells the person's own consoles that their account changed, and the store reads speech again.
+  await act(() => changed({ kinds: ["account"] }));
+
+  await waitFor(() => expect(screen.getByTestId("speak").getAttribute("data-state")).toBe("idle"));
+  expect(screen.getByTestId("speak").getAttribute("aria-disabled")).toBe("false");
+});
+
+test("every microphone on a page shows one read", async () => {
+  let reads = 0;
+  vi.stubGlobal("fetch", () => {
+    reads++;
+    return Promise.resolve(new Response(JSON.stringify({ enabled: true, providers: PROVIDERS(["openai"]), max_seconds: 120 }), { status: 200 }));
+  });
+  render(<MantineProvider theme={theme}><SpeakButton onText={() => undefined} /><SpeakButton onText={() => undefined} /></MantineProvider>);
+  await waitFor(() => expect(screen.getAllByTestId("speak")).toHaveLength(2));
+  expect(reads).toBe(1);
 });
 
 test("a deployment with no speech to text shows no microphone", async () => {

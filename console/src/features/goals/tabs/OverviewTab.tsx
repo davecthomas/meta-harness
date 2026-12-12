@@ -12,14 +12,13 @@ import { autonomyOf } from "../autonomy";
 import { planningOf } from "../watch";
 
 // The goal's introduction: where it was planned from, the planner's word, the story of its work and what comes next.
-export function OverviewTab({ goal, tasks, open, progress, reload }: GoalTabProps) {
+export function OverviewTab({ goal, open, progress, reload }: GoalTabProps) {
   const planning = planningOf(goal);
-  const watch = `${goal.status}:${Object.values(tasks).map((t) => t.status).join(",")}`;
   return (
     <>
       {goal.spec && <SpecView goalId={goal.id} spec={goal.spec} />}
       {/* A goal still being planned has no work to tell of, and its plan is in the Plan tab. */}
-      {!planning && <Narrative title="Narrative so far" path={`/v1/goals/${goal.id}/narrative`} watch={watch} />}
+      {!planning && <Narrative title="Narrative so far" goalId={goal.id} />}
       {!planning && <PlannerUpdates goalId={goal.id} open={open} label={goal.label ?? null} />}
       {/* What the planner would do next: by itself once the goal has ended, and when asked while it runs. */}
       <NextSteps goalId={goal.id} ended={!open} planning={planning} autonomy={autonomyOf(goal)} />
