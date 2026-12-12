@@ -47,10 +47,15 @@ interface Kept {
   // The pace each part showing this asked for. The fastest is the one kept.
   paces: Map<string, number>;
   subscribe?: (tell: () => void) => () => void;
+  // Ends when the store forgets what it read (`forget`). After that the entry reads nothing: a read of it that is
+  // under way sends no further try and shows nothing, and a part showing it does not put it back in the store.
+  ends: AbortSignal;
 }
 
 // Every read the store holds, by its path.
 const kept = new Map<string, Kept>();
+// Ended by `forget`, which then makes a new one: every entry made before it ends with it.
+let forgetting = new AbortController();
 const NOTHING: Data<unknown> = { data: null, error: null, loading: true, readAt: null, refreshing: false };
 
 // Reads are numbered as they begin, and so is an answer put straight in. A row is replaced only by one that
@@ -81,7 +86,7 @@ function entry(described: Read<any>): Kept {
         if (!old.watching.size && !old.reading) drop(path, old);
       }
     }
-    found = { read: described, shown: NOTHING, watching: new Set(), reading: null, next: null, fresh: false, timer: undefined, again: undefined, every: 0, paces: new Map(), subscribe: undefined };
+    found = { read: described, shown: NOTHING, watching: new Set(), reading: null, next: null, fresh: false, timer: undefined, again: undefined, every: 0, paces: new Map(), subscribe: undefined, ends: forgetting.signal };
     kept.set(described.path, found);
   }
   found.read = described;
@@ -183,6 +188,7 @@ function land(found: Kept, data: unknown, at: number): void {
 // may hold the old state: one more read follows it, however many changes are heard meanwhile, and the promise
 // ends with that one.
 function read(found: Kept, changed = false): Promise<void> {
+  if (found.ends.aborted) return Promise.resolve();
   if (found.reading && changed && !found.fresh) {
     found.next ??= found.reading.then(() => {
       found.next = null;
@@ -201,9 +207,13 @@ function read(found: Kept, changed = false): Promise<void> {
     for (const tell of found.watching) tell();
   }
   // An answer the store cannot hold fails the read as an answer that never came does: what was shown stays.
-  found.reading = run(found.read)
-    .then((data) => land(found, data, at))
+  // A read the store forgot meanwhile shows nothing, and neither its answer nor its failure starts another read.
+  found.reading = run(found.read, found.ends)
+    .then((data) => {
+      if (!found.ends.aborted) land(found, data, at);
+    })
     .catch((err: unknown) => {
+      if (found.ends.aborted) return;
       if (!(err instanceof ApiError)) console.error(`${found.read.path}: ${String(err)}`);
       found.shown = { ...found.shown, error: errorText(err), status: err instanceof ApiError ? err.status : undefined, loading: false, refreshing: false };
       clearTimeout(found.again);
@@ -380,8 +390,8 @@ export function shown<T>(described: Read<T>): T | null {
 function subscribe(found: Kept): (tell: () => void) => () => void {
   found.subscribe ??= (tell) => {
     found.watching.add(tell);
-    if (found.watching.size === 1) {
-      // An entry dropped while its part was away is kept again when the part comes back.
+    if (found.watching.size === 1 && !found.ends.aborted) {
+      // An entry dropped while its part was away is kept again when the part comes back. A forgotten one is not.
       kept.set(found.read.path, found);
       void read(found);
       retime(found);
@@ -406,7 +416,7 @@ function retime(found: Kept): void {
   if (found.timer !== undefined) clearInterval(found.timer);
   found.timer = undefined;
   // A tab out of view is not kept current: it reads again the moment it is looked at (below).
-  if (next > 0 && found.watching.size) found.timer = setInterval(() => void ((hidden() && !found.read.about.always) || read(found)), next);
+  if (next > 0 && found.watching.size && !found.ends.aborted) found.timer = setInterval(() => void ((hidden() && !found.read.about.always) || read(found)), next);
 }
 
 const NOT_ASKED: Data<unknown> = { data: null, error: null, loading: false, readAt: null, refreshing: false };
@@ -556,8 +566,17 @@ if (typeof document !== "undefined") {
   });
 }
 
-// Forgets everything read: between tests, which each start with their own data.
+// Ends when the store next forgets what it read: a send begun before then changes nothing in the store after it
+// (action.ts).
+export function untilForgotten(): AbortSignal {
+  return forgetting.signal;
+}
+
+// Forgets everything read: between tests, which each start with their own data. A read or a send still under way
+// stops with it, so a test that ends while one waits to try again leaves the next test's answers to the next test.
 export function forget(): void {
+  forgetting.abort();
+  forgetting = new AbortController();
   for (const found of kept.values()) {
     if (found.timer !== undefined) clearInterval(found.timer);
     clearTimeout(found.again);

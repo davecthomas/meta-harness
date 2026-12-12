@@ -74,10 +74,12 @@ function waitBefore(attempt: number, response?: Response): number {
 
 // A transient failure is tried again with backoff before the page hears of it. A read is repeated after any of
 // them; a change only when the edge marks it as never sent. Every retry is logged to the browser's console.
-async function exchange(path: string, init: RequestInit): Promise<Response> {
+// ends: once it ends, nothing waits for the answer any more (data.ts `forget`), so no further try is sent.
+async function exchange(path: string, init: RequestInit, ends?: AbortSignal): Promise<Response> {
   const method = (init.method ?? "GET").toUpperCase();
   const reads = method === "GET" || method === "HEAD";
   for (let attempt = 1; ; attempt++) {
+    ends?.throwIfAborted();
     let response: Response | undefined;
     let failure: unknown;
     try {
@@ -95,17 +97,17 @@ async function exchange(path: string, init: RequestInit): Promise<Response> {
       if (response) return response;
       throw failure;
     }
+    ends?.throwIfAborted();
     const wait = waitBefore(attempt, response);
     console.warn(`${method} ${path.split("?")[0]}: ${response ? response.status : String(failure)}; try ${attempt} of ${retries.attempts} failed, trying again in ${Math.round(wait)}ms`);
     await new Promise((done) => setTimeout(done, wait));
   }
 }
 
-export async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await exchange(path, {
-    ...init,
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
-  });
+// ends: stops the tries once it ends (`exchange`).
+export async function call<T>(path: string, init?: RequestInit, ends?: AbortSignal): Promise<T> {
+  const headers = { "Content-Type": "application/json", ...(init?.headers ?? {}) };
+  const response = await exchange(path, { ...init, headers }, ends);
   const text = await response.text();
   let body: any = null;
   try {
@@ -194,9 +196,9 @@ export function listed<T>(answer: unknown, name: string): T[] {
   return list as T[];
 }
 
-// Runs a described read, for the store and nothing else.
-export function run<T>(described: Read<T>): Promise<T> {
-  return call<unknown>(described.path).then((answer) => (described.shape ? described.shape(answer) : (answer as T)));
+// Runs a described read, for the store and nothing else. ends: the store forgot the read (data.ts `forget`).
+export function run<T>(described: Read<T>, ends?: AbortSignal): Promise<T> {
+  return call<unknown>(described.path, undefined, ends).then((answer) => (described.shape ? described.shape(answer) : (answer as T)));
 }
 
 // What a send's answer means (data.ts `sent`).
@@ -233,9 +235,9 @@ export function send<T>(path: string, init: RequestInit, about: SendAbout = {}, 
   return { path, init, about, shape };
 }
 
-// Runs a described send, for useAction and nothing else.
-export function transmit<T>(described: Send<T>): Promise<T> {
-  return call<unknown>(described.path, described.init).then((answer) => (described.shape ? described.shape(answer) : (answer as T)));
+// Runs a described send, for useAction and nothing else. ends: the store forgot what the send was for.
+export function transmit<T>(described: Send<T>, ends?: AbortSignal): Promise<T> {
+  return call<unknown>(described.path, described.init, ends).then((answer) => (described.shape ? described.shape(answer) : (answer as T)));
 }
 
 export function query(params: Record<string, string | number | undefined | null>): string {
