@@ -45,6 +45,7 @@ if TYPE_CHECKING:
         checks_state as checks_state,
         checkout as checkout,
         BROUGHT as BROUGHT,
+        LEFT_MERGED as LEFT_MERGED,
         recorded_head as recorded_head,
         merge_local as merge_local,
         run_git as run_git,

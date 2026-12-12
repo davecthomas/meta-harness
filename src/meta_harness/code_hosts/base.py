@@ -351,7 +351,7 @@ class CodeHost(Protocol):
 
     # Closes an open pull request with a comment saying why, and deletes its branch. Returns what was done. One
     # already closed gets no second comment, and a branch already gone is no error, so a repeat is harmless. A
-    # merged pull request is left alone: its work is on the base.
+    # merged pull request is left alone: its work is on the base, and the answer starts with LEFT_MERGED.
     async def close_pull_request(
         self, repo: str, number: int, body: str, branch: str, provenance: Provenance | None = None
     ) -> str: ...
