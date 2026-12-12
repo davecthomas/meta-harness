@@ -25,6 +25,7 @@ import { useData } from "../../data";
 const STATE_NAMES: Record<PlanAsk["state"], string> = {
   none: "No plan",
   waiting: "Waiting to start",
+  stopped: "Waiting for you",
   choosing: "Waiting for your choice",
   drafting: "Drafting",
   improving: "Being revised",
@@ -36,7 +37,7 @@ const STATE_NAMES: Record<PlanAsk["state"], string> = {
   approved: "Approved",
   not_approved: "Not approved",
 };
-const STATE_COLORS: Partial<Record<PlanAsk["state"], string>> = { ready: "teal", approved: "teal", cannot_approve: "red", asks: "orange", incomplete: "yellow", fix_waiting: "yellow", choosing: "yellow" };
+const STATE_COLORS: Partial<Record<PlanAsk["state"], string>> = { ready: "teal", approved: "teal", cannot_approve: "red", asks: "orange", incomplete: "yellow", fix_waiting: "yellow", choosing: "yellow", stopped: "yellow" };
 
 // What a review's state is called beside its title.
 const REVIEW_STATES: Record<string, { label: string; color: string }> = {

@@ -476,6 +476,10 @@ def _decision(
 
     step: what Muxxy is doing with the planning run once it ended, before the plan is saved (planning.step).
 
+    yolo_stop: why the planner may start no planning run of its own on a yolo goal now (planning_spend.refusal).
+    A plan that needs one is `stopped`: it waits for its owner, and nothing is at work on it. `waiting` is only a
+    planner task that has not started yet, which Muxxy is at work on.
+
     While a review runs the decision has a link (Approve now): a way through that is not the recommended
     course. The console draws it as a plain button beside the others, never the filled one."""
     if plan is not None and plan.get("approving") and plan_pass.planning(goal):
@@ -570,12 +574,9 @@ def _decision(
             ],
         }
     if yolo_stop and goal.get("autonomy") == "yolo" and (plan.get("invalid") or plan.get("stopped_at")):
-        return {
-            "state": "waiting",
-            "says": yolo_stop,
-            "buttons": [replan],
-            "yolo_stop": yolo_stop,
-        }
+        # The plan needs another planning run, and YOLO may start none: it waits for its owner.
+        stop = yolo.spend_stop(yolo_stop)
+        return {"state": "stopped", "says": stop, "buttons": [replan], "yolo_stop": stop}
     if plan.get("stopped_at"):
         return {
             "state": "incomplete",
@@ -609,7 +610,8 @@ def _decision(
         if yolo_stop and goal.get("autonomy") == "yolo":
             # YOLO may start no planning run, so it takes no step: Plan again leads, and it is bounded
             # (yolo.stopped). Approving with the problems open stays the owner's to choose, as at every autonomy.
-            return {"state": "waiting", "says": yolo_stop, "buttons": [replan, approve_open], "yolo_stop": yolo_stop}
+            stop = yolo.spend_stop(yolo_stop)
+            return {"state": "stopped", "says": stop, "buttons": [replan, approve_open], "yolo_stop": stop}
         # The review left problems the planner did not settle: the decision is about those, said in full only
         # when there is one. Having the planner fix them is the recommended step, and approving stays open.
         found = (review.get("counts") or {}).get("found") or len(still)
