@@ -217,6 +217,54 @@ def test_an_awaited_goal_stalled_or_out_of_budget_raises_the_start_now_need_as_a
     assert need["what"] == f"{second['statement']} waits for {first['statement']}, which is {said}."
 
 
+def _needs(client, goal: dict) -> list[dict]:
+    """Every need of one goal, as the served list has them."""
+    found = client.get("/v1/needs", headers=OPERATOR).json()["needs"]
+    return [n for n in found if n["goal_id"] == goal["id"]]
+
+
+def test_a_goal_that_waits_only_for_an_issue_a_paused_goal_holds_is_sent_to_that_goal_not_offered_start_now(
+    planned,  # noqa: F811
+):
+    """Start now claims only the issues of a goal that ended. With nothing else to plan, it always refused: the
+    button that ends the wait opens the goal that holds the issue instead."""
+    client, _, github, tasks, _ = planned
+    first, ref = _held(client, github)
+    second = _post(client, refs=[ref], start_after=[first["id"]], statement="Speed up the export").json()
+    assert client.post(f"/v1/goals/{first['id']}/pause", headers=OPERATOR).status_code == 200
+
+    [need] = _needs(client, second)
+
+    assert (need["action"], need["awaited_id"]) == ("awaited_stopped", first["id"])
+    assert need["asks"] == "Decide on the goal it waits for"
+    assert need["what"] == (
+        "Speed up the export waits to take issues that Fix the console holds, and Fix the console is paused. "
+        "Starting this goal now would find nothing to plan."
+    )
+    # The need it replaces, Start now, still refuses: the issue stays with the paused goal.
+    assert client.post(f"/v1/goals/{second['id']}/resume", headers=OPERATOR).status_code == 409
+    assert _holder(ref) == first["id"] and not _plans(tasks, second)
+
+
+@pytest.mark.parametrize("own", ["text", "label"], ids=["plans from text", "has a label"])
+def test_a_waiting_goal_with_its_own_text_or_label_is_still_offered_start_now_when_its_awaited_goal_stops(
+    planned,  # noqa: F811
+    own: str,
+):
+    """Its start plans from its own words, or from its label's issues, whoever holds the issue it waits for."""
+    client, _, github, tasks, _ = planned
+    first, ref = _held(client, github)
+    label = f"mh:{uuid.uuid4().hex[:8]}"
+    github.add(REPO, _number(), labels=[label], body="Do it.\n\n## Acceptance checks\n- make test", title="Labeled")
+    mine = {"modality": "feature"} if own == "text" else {"label": label}
+    second = _post(client, refs=[ref], start_after=[first["id"]], **mine).json()
+    assert client.post(f"/v1/goals/{first['id']}/pause", headers=OPERATOR).status_code == 200
+
+    assert [need["action"] for need in _needs(client, second)] == ["resume"]
+    assert client.post(f"/v1/goals/{second['id']}/resume", headers=OPERATOR).status_code == 200
+    assert _plans(tasks, second)
+
+
 def test_a_waiting_goal_whose_issue_a_third_goal_holds_stays_put_until_that_goal_lets_it_go(planned):  # noqa: F811
     client, events, github, tasks, _ = planned
     first, ref = _held(client, github)

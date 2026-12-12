@@ -140,9 +140,12 @@ def plans_approved_as_is(monkeypatch):
     _AS_IS.clear()
 
     def approved_as_is(goal: dict) -> bool:
-        if not missing(goal) or goal["modality"] in store.PLANNED_MODALITIES or specs.of(goal["id"]):
-            return missing(goal)
+        if not missing(goal):
+            return False
         with db.session(autocommit=True) as conn:
+            # Planned from its own words: the planner's one rule for that (specs.from_text).
+            if specs.from_text(conn, goal):
+                return True
             conn.execute(
                 "UPDATE planner.goal SET status = 'active', plan_approved_at = now(), "
                 "started_at = COALESCE(started_at, now()) WHERE id = %s AND status = 'planning'",

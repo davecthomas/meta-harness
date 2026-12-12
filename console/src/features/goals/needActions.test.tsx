@@ -140,6 +140,16 @@ test("Start now starts a waiting goal, then reads the needs again", async () => 
   vi.unstubAllGlobals();
 });
 
+test("a waiting goal whose start would find nothing to plan opens the goal that stopped, on its page and away", () => {
+  for (const away of [false, true]) {
+    show({ what: "It waits to take issues that g-2 holds, and g-2 is paused.", ref: "", action: "awaited_stopped", awaited_id: "g-2" }, "g-1", away);
+    expect(screen.queryByRole("button", { name: "Start now" })).toBeNull();
+    fireEvent.click(screen.getByRole("link", { name: "Open the goal it waits for" }));
+    expect(screen.getByTestId("where").textContent).toBe("/goals/g-2");
+    cleanup();
+  }
+});
+
 test("Retry says it is retrying from the press until the needs have been read again", async () => {
   const asked: string[] = [];
   let needsAnswered: (() => void) | undefined;
