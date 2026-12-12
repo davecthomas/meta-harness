@@ -52,19 +52,21 @@ function ceilingLine(maxSandboxes: number | null, system: number): string {
     : "This deployment sets no maximum (MH_MAX_SANDBOXES). A goal can set a lower number for itself.";
 }
 
-// The slots kept for system health's tasks. A policy that names none gets 2, or what the VM has room for beside
-// its parallel tasks (config/kinds.py, system_parallel).
-export function systemSlots(doc: Record<string, any>, maxSandboxes: number | null): number {
-  if (Number.isInteger(doc.system_parallel) && doc.system_parallel >= 0) return doc.system_parallel;
-  if (!maxSandboxes || !Number.isInteger(doc.max_parallel)) return 2;
-  return Math.max(0, Math.min(2, maxSandboxes - doc.max_parallel));
+// The slots kept for system health's tasks: the policy's system_parallel when it names one, else systemDefault,
+// what the server keeps for a policy that names none (GET /v1/config, default_system_parallel). The console keeps
+// no default of its own, so it shows what the scheduler keeps (config/kinds.py, system_parallel). null: the
+// server did not say, as an older one during a deploy.
+export function systemSlots(doc: Record<string, any>, systemDefault: number | null): number | null {
+  return Number.isInteger(doc.system_parallel) && doc.system_parallel >= 0 ? doc.system_parallel : systemDefault;
 }
 
 // The reviewers are under AI models.
-export function TaskPolicyView({ policy, maxSandboxes, staging }: { policy: Record<string, any>; maxSandboxes: number | null; staging?: Staging }) {
+export function TaskPolicyView({ policy, maxSandboxes, systemDefault = null, staging }: { policy: Record<string, any>; maxSandboxes: number | null; systemDefault?: number | null; staging?: Staging }) {
   const s = staging ?? viewOnly(policy);
   const doc = s.document;
-  const system = systemSlots(doc, maxSandboxes);
+  const kept = systemSlots(doc, systemDefault);
+  // The limits below count unknown slots as none: a save above the VM is still refused by the server.
+  const system = kept ?? 0;
   return (
     <Facts
       items={[
@@ -93,11 +95,11 @@ export function TaskPolicyView({ policy, maxSandboxes, staging }: { policy: Reco
           <InlineField
             kind="number"
             label="System health tasks"
-            value={system}
+            value={kept}
             min={0}
             max={maxSandboxes ? Math.max(maxSandboxes - (doc.max_parallel ?? 0), 0) : undefined}
             decimalScale={0}
-            display={<Text size="sm" fw={600}>{system ? `${system} at a time` : "None: system health starts no tasks"}</Text>}
+            display={<Text size="sm" fw={600}>{kept === null ? "Not known. Reload the page." : kept ? `${kept} at a time` : "None: system health starts no tasks"}</Text>}
             changed={changed(s, ["system_parallel"])}
             reasons={s.reasons("system_parallel")}
             readOnly={s.readOnly}
