@@ -11,7 +11,6 @@ import { api, type Goal, type GoalPlan as Plan, type PlanDraft, type PlanItem } 
 import { ApiError } from "../../client";
 import { OWN, goalSource, refLabel, trackerTitle } from "../trackers/refs";
 import { SIGNED_ISSUES } from "./provenance";
-import { finder } from "./issueFinder";
 import { IssueDecisions, OrderOfWork, planSentence, tasksOf } from "./PlanReview";
 import { APPROVE_PLAN, FixFacts, REPLAN } from "./PlannerUpdates";
 import { useUnsavedChanges } from "../../components/UnsavedChanges";
@@ -171,32 +170,15 @@ function DraftForm({ draft, isNew, repos, others, goal, onSave, onCancel }: {
   onCancel: () => void;
 }) {
   const [form, setForm] = useState(draft);
-  // The goal tracker's open issues, read as the New goal form's picker reads them: each repo's, newest first.
-  // null until read; unreadable holds why.
-  const [listed, setListed] = useState<{ ref: string; title: string }[] | null>(null);
-  const [unreadable, setUnreadable] = useState<string | null>(null);
+  // The goal tracker's open issues, the read the New goal form's picker shows: each repo's, newest first. null
+  // until read; unreadable holds why when none could be.
+  const open = useData(api.openIssues(goal.repos, goalSource(goal)));
+  const listed = useMemo(
+    () => (Array.isArray(open.data?.issues) ? [...open.data.issues].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).map((i) => ({ ref: i.ref, title: i.title })) : null),
+    [open.data],
+  );
+  const unreadable = listed ? null : open.data ? "the tracker sent no list of issues" : open.error;
   const [refused, setRefused] = useState<string | null>(null);
-  const goalRepos = goal.repos.join(",");
-  useEffect(() => {
-    let stale = false;
-    const source = goalSource(goal);
-    finder.list(goal.repos, source).then(
-      (found) => {
-        if (stale) return;
-        if (!Array.isArray(found?.issues)) {
-          setUnreadable("the tracker sent no list of issues");
-          return;
-        }
-        const all = [...found.issues].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-        setListed(all.map((i) => ({ ref: i.ref, title: i.title })));
-      },
-      (err) => !stale && setUnreadable(errorText(err)),
-    );
-    return () => {
-      stale = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [goalRepos, goal.tracker]);
   // The ref a typed entry names among the listed issues, written with or without its tracker.
   const listedAs = (entry: string) => (listed ?? []).find((i) => i.ref === entry || refLabel(i.ref) === refLabel(entry))?.ref;
   const known = (entry: string) => others.includes(entry) || listedAs(entry) !== undefined;
