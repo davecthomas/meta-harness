@@ -4,6 +4,7 @@ import { Button, Group, Loader, Paper, SegmentedControl, Stack, Text, Title, Uns
 import { IconCheck, IconChevronDown, IconChevronRight, IconCopy } from "@tabler/icons-react";
 import { api } from "../../api";
 import { useData } from "../../data";
+import { beingWritten } from "./api";
 import { ErrorAlert, when } from "../../components/ui";
 import { openText } from "../../components/ReadFailed";
 import { Said } from "../../components/Said";
@@ -37,9 +38,11 @@ export function Narrative({ title, goalId = null }: {
   // The reader picked, while the configuration still lists it; else the first one listed.
   const persona = personas ? (personas.some((p) => p.id === chosen) ? chosen : personas[0]?.id ?? "") : "";
   const shown = opened && persona ? api.narrative(goalId, persona) : null;
-  const { data: read, error, loading } = useData(shown);
+  const held = useData(shown);
+  const { data: read, error, loading } = held;
   // A narrative being written is read on a pace until it is there.
-  useData(shown && read?.writing ? api.narrative(goalId, persona, true) : null);
+  const writing = beingWritten(held);
+  useData(shown && writing ? api.narrative(goalId, persona, true) : null);
 
   function choose(next: string) {
     setChosen(next);
@@ -84,7 +87,7 @@ export function Narrative({ title, goalId = null }: {
           {/* Closing the section and opening it again lists them again. */}
           {!personas && readers.error && <ErrorAlert error={`The readers could not be listed: ${openText(readers.error)}.`} next="Close this and open it again." />}
           {shown && loading && <Group gap="xs"><Loader size="xs" /><Text size="sm" c="dimmed">Reading the narrative.</Text></Group>}
-          {read?.writing && (
+          {writing && read && (
             <Group gap="xs" data-testid="narrative-writing" role="status">
               <Loader size="xs" />
               <Text size="sm" c="dimmed">
@@ -92,7 +95,8 @@ export function Narrative({ title, goalId = null }: {
               </Text>
             </Group>
           )}
-          {!read && error && <ErrorAlert error={error} />}
+          {/* Why there is no narrative to show: none was read, or the read after one being written failed. */}
+          {error && (!read || read.writing) && <ErrorAlert error={error} />}
           {read && read.text && (
             <>
               <Text size="sm" style={{ whiteSpace: "pre-wrap" }} data-testid="narrative-text">{read.text}</Text>

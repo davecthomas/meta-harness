@@ -1,4 +1,5 @@
 import { query, read, type Kind } from "../../client";
+import type { Data } from "../../data";
 
 // A narrative as the planner serves it (planner/narratives.py): stored, and written again only when what it
 // is about has changed.
@@ -21,25 +22,33 @@ export interface Persona {
   label: string;
 }
 
-// How often a narrative is read while the planner writes it.
+// How often a read is made while the planner writes its answer in the background: a narrative, or a goal's next
+// steps (goals/api.ts).
 export const WRITING_MS = 2500;
+
+// The pace of such a read. A write that fails sends no event: only the next read says why, so without a pace the
+// page would say it is being written until something else changed.
+export const WRITING = { ms: WRITING_MS, why: "a write that fails sends no event, and only the next read says why" };
+
+// Whether the planner is still writing what a read shows: its last answer said so, and its last read did not fail.
+// A failed read shows why, and the store reads it again later by itself. A read on the pace would ask for a new
+// write, a model call, every few seconds.
+export function beingWritten(shown: Data<{ writing?: boolean }>): boolean {
+  return !!shown.data?.writing && !shown.error;
+}
 
 // What a narrative is written from: where the goals' tasks, issues and plans stand. A read after one of them
 // changes is what asks the planner to write it again. A narrative written is `narrative_written`, a report.
 const WORK: Kind[] = ["report", "task", "issue", "goal", "plan"];
 
-// While the planner writes a narrative, its read on a pace. A write that fails sends no event: only the next read
-// says why, so without a pace the page would say it is being written until something else changed.
-const writing = { ms: WRITING_MS, why: "a narrative whose write fails sends no event, and only the next read says why" };
-
 // The narratives feature's reads; src/api.ts spreads them into `api`.
 export const narrativesApi = {
   narrativePersonas: () => read<{ personas: Persona[]; enabled: boolean }>("/v1/overview/personas", { on: ["config"] }),
   // A goal's narrative for one reader, or, with no goal, the one across the running goals on the Overview.
-  // paced: the answer said it is being written.
+  // paced: it is being written (beingWritten).
   narrative: (goalId: string | null, persona: string, paced = false) =>
     read<NarrativeRead>(
       (goalId ? `/v1/goals/${goalId}/narrative` : "/v1/overview/narrative") + query({ persona }),
-      { on: WORK, goal: goalId ?? undefined, every: paced ? writing : undefined },
+      { on: WORK, goal: goalId ?? undefined, every: paced ? WRITING : undefined },
     ),
 };

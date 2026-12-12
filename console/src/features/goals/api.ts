@@ -4,6 +4,7 @@ import { rowsAre } from "../../data";
 import { pageWith } from "../tasks/api";
 import { OPEN_STATUSES, PAGE } from "./goalsToWaitFor";
 import { sourceQuery, type IssueSource } from "../trackers/api";
+import { WRITING } from "../narratives/api";
 import type { Diagnosis, Goal, IssueLink, MhEvent, Page } from "../../api";
 import type { Served } from "../../said";
 import type { PlannerUpdate, PlannerUpdatesRead } from "./PlannerUpdates";
@@ -669,7 +670,9 @@ export const goalsApi = {
   // status and when its issues' states were read from GitHub.
   // A goal's next steps. write: the planner writes them now if it has not (an ended goal, or one the operator asked
   // for); a running goal's page shows what is stored. A writing ends with next_steps_written, a change of the goal.
-  nextSteps: (id: string, write: boolean) => read<NextStepsRead>(`/v1/goals/${id}/next-steps${write ? "" : "?write=false"}`, { on: ["goal"], goal: id }),
+  // One that fails sends no event. paced: they are being written (beingWritten, narratives/api.ts), so read on a pace.
+  nextSteps: (id: string, write: boolean, paced = false) =>
+    read<NextStepsRead>(`/v1/goals/${id}/next-steps${write ? "" : "?write=false"}`, { on: ["goal"], goal: id, every: paced ? WRITING : undefined }),
   // Starts a goal from one of a goal's next steps. Its plan then waits for the operator, or approves itself.
   startNextStep: (id: string, step: string) => send<{ goal_id: string }>(`/v1/goals/${id}/next-steps/${encodeURIComponent(step)}/goal`, { method: "POST" }, { changes: [{ kinds: ["goal", "needs"] }] }),
   goalIssuesChecked: (id: string) => read<GoalIssues>(`/v1/goals/${id}/issues`, { on: ["issue", "task", "goal"], goal: id }),
