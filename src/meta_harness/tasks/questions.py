@@ -5,8 +5,8 @@
 Between agent runs nobody answers questions about a task. This route does, from the task's record alone: its
 issue, its status, the events and summaries of its runs and reviews, and its pull request. One model call
 answers (`ai.ask`, for the task's work, so its payer pays and the spend limits apply). The question and the
-answer are each a task event, so the terminal and the task's page show them. The model's name comes from the
-planner's updates settings in config/planner.json.
+answer are each a task event, recorded together once the answer exists, so the terminal and the task's page show
+them. The model's name comes from the planner's updates settings in config/planner.json.
 """
 
 import asyncio
@@ -135,12 +135,15 @@ def routes(app: FastAPI, events: Events, caller: Callable[..., Any], visible: Ca
 
     @app.post("/v1/tasks/{task_id}/questions")
     async def ask(task_id: str, body: QuestionIn, who: Caller = Depends(caller)) -> dict:
-        """Answers an operator's question about a task from its record, and records both as task events."""
+        """Answers an operator's question about a task from its record, and records both as task events.
+
+        The question is recorded only with its answer, just before it. A question the model never answered,
+        because of a spend limit or a failed call, leaves nothing in the task's history, which shows only what
+        happened. The caller gets the error."""
         question = body.question.strip()
         if not question:
             raise errors.YoursToFix("a question needs text. Write what you want to know about the task, then send it")
         task, recorded = await asyncio.to_thread(record, task_id, who)
-        events.emit("task_question_asked", {"question": question}, task_id=task_id, actor=who.actor)
         result, model = await answer(task, recorded, question)
         text = str(result.data.get("answer") or "").strip()
         [written] = await outbound.plain([text]) if text else [text]
@@ -151,5 +154,6 @@ def routes(app: FastAPI, events: Events, caller: Callable[..., Any], visible: Ca
             "model": model,
             "usd_cost": result.usd,
         }
+        events.emit("task_question_asked", {"question": question}, task_id=task_id, actor=who.actor)
         events.emit("task_question_answered", said, task_id=task_id, actor="muxxy")
         return said
