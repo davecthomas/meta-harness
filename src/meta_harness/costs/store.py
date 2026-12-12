@@ -143,13 +143,23 @@ def replace(conn: psycopg.Connection, source: str, first: date, last: date, cost
         _harvested(conn, source, 0, None)
 
 
-def failed(conn: psycopg.Connection, source: str, error: str) -> None:
+def failed(conn: psycopg.Connection, source: str, error: str, repeat_seconds: float = 0.0) -> bool:
+    """Record why a source's harvest failed, and return whether to warn of it.
+
+    A failure is warned of when its error differs from the last one recorded, or when the last warning is
+    repeat_seconds old or more. After a harvest that worked, the error recorded is none, so the next failure is
+    warned of at once. The time of the warning is kept with the error (`warned_at`), so a restart keeps the
+    pace, and of two planners side by side in a deploy only one warns.
+    """
     with conn.transaction():
-        conn.execute(
-            "INSERT INTO costs.harvest (source, error) VALUES (%s, %s) "
-            "ON CONFLICT (source) DO UPDATE SET error = EXCLUDED.error",
-            (source, error),
-        )
+        row = conn.execute(
+            "INSERT INTO costs.harvest AS h (source, error, warned_at) VALUES (%s, %s, now()) "
+            "ON CONFLICT (source) DO UPDATE SET error = EXCLUDED.error, warned_at = CASE "
+            "WHEN h.error = EXCLUDED.error AND h.warned_at > now() - make_interval(secs => %s) THEN h.warned_at "
+            "ELSE now() END RETURNING warned_at = now()",
+            (source, error, float(repeat_seconds)),
+        ).fetchone()
+    return bool(row and row[0])
 
 
 def _harvested(conn: psycopg.Connection, source: str, upto: int, error: str | None) -> None:
