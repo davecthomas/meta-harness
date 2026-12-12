@@ -12,21 +12,28 @@ import { changed, streamIs, type Change } from "./data";
 // Events that arrive together are told together: this long after the first of them.
 export const SETTLE_MS = 150;
 
-// Where the stream is opened, from the newest event on.
-export function changesUrl(base = "", ticket: string | null = null): string {
-  return `${base}/v1/events/tail${query({ shown: "true", from_position: -1, ticket })}`;
+// Where the stream is opened: just after the event at `from`, or from the newest event on when `from` is below 0.
+export function changesUrl(base = "", ticket: string | null = null, from = -1): string {
+  return `${base}/v1/events/tail${query({ shown: "true", from_position: from, ticket })}`;
 }
+
+// How long the stream may be down and still open again just after the last event it heard, so each change it
+// missed is told by name, as the live region needs (components/Announcer.tsx). A stream down longer opens from
+// the newest event: the store reads everything shown when it opens, and a long backlog would only read it again.
+export const RESUME_WITHIN_MS = 5 * 60_000;
 
 const isKind = (kind: unknown): kind is Kind => (KINDS as readonly unknown[]).includes(kind);
 
-// What one line of the stream says changed, or null for a line that does not say.
+// What one line of the stream says changed, and when, or null for a line that does not say.
 export function changeOf(line: unknown): Change | null {
-  const said = line as { changes?: unknown; task_id?: unknown; goal_id?: unknown } | null;
+  const said = line as { changes?: unknown; task_id?: unknown; goal_id?: unknown; time_utc?: unknown } | null;
   if (!said || !Array.isArray(said.changes)) return null;
+  const at = typeof said.time_utc === "string" ? Date.parse(said.time_utc) : NaN;
   return {
     kinds: said.changes.filter(isKind),
     task: typeof said.task_id === "string" && said.task_id ? said.task_id : null,
     goal: typeof said.goal_id === "string" && said.goal_id ? said.goal_id : null,
+    at: Number.isNaN(at) ? undefined : at,
   };
 }
 
@@ -38,8 +45,9 @@ export function reopenAfter(failures: number): number {
 
 // Opens the stream and keeps it open. A stream that fails is closed and opened again with a new ticket: the
 // browser would open it again with the old one, which lasts minutes, while the edge ends a stream after an hour.
-// The store is told when it opens and when it ends, so it reads everything shown once at each opening and on a
-// pace while it is down.
+// It opens again just after the last event it heard, within RESUME_WITHIN_MS of failing, so what changed meanwhile
+// is told as it happened. The store is told when it opens and when it ends, so it reads everything shown once at
+// each opening and on a pace while it is down.
 function follow(): () => void {
   let live = true;
   let stream: EventSource | null = null;
@@ -47,7 +55,11 @@ function follow(): () => void {
   let settle: ReturnType<typeof setTimeout> | undefined;
   let batch: Change[] = [];
   let failures = 0;
+  // The position of the last event heard, and when the stream last failed after it opened.
+  let last: number | null = null;
+  let downSince = 0;
   const reopen = () => {
+    if (failures === 0) downSince = Date.now();
     streamIs(false);
     if (live) retry = setTimeout(open, reopenAfter(++failures));
   };
@@ -55,20 +67,25 @@ function follow(): () => void {
     api.streamTicket().then(
       ({ base, ticket }) => {
         if (!live) return;
-        stream = new EventSource(changesUrl(base, ticket));
+        if (last !== null && Date.now() - downSince > RESUME_WITHIN_MS) last = null;
+        stream = new EventSource(changesUrl(base, ticket, last ?? -1));
         stream.onopen = () => {
           failures = 0;
           streamIs(true);
         };
         stream.addEventListener("event", (message) => {
+          let line: { position?: unknown } | null = null;
           let change: Change | null = null;
           try {
-            change = changeOf(JSON.parse((message as MessageEvent).data ?? "null"));
+            line = JSON.parse((message as MessageEvent).data ?? "null");
+            change = changeOf(line);
           } catch {
             // A line that cannot be read says nothing.
           }
           // An event service that does not say what changed is no stream of changes: the store keeps its pace.
           if (!change) return streamIs(false);
+          // The service may send a row that committed late, below one it sent: the stream goes on from the highest.
+          if (typeof line?.position === "number") last = Math.max(last ?? 0, line.position);
           batch.push(change);
           settle ??= setTimeout(() => {
             settle = undefined;
