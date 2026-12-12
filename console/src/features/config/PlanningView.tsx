@@ -166,7 +166,7 @@ export function PlanningView({ staging: s }: { staging: Staging }) {
           </Stack>,
           "The most one planning run may spend.",
         ],
-        ["Similar goals", <SimilarGoalsSettings staging={s} />, "Whether the planner looks for earlier goals like a new one, and how it matches them."],
+        ["Similar goals", <SimilarGoalsSettings staging={s} />, "Whether New goal shows open goals like the one you are writing, how alike they must be, and how many show."],
         [
           "Planner spending without asking",
           <Stack gap={4}>

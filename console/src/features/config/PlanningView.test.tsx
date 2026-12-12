@@ -67,6 +67,16 @@ test("a refused save's reason shows on the setting it is about", () => {
   expect(reasonTarget("planning", DOC, "goals must be one of all, from_description")).toBe("goals");
 });
 
+test("the Similar goals tip says what New goal shows, and does not name the planner", async () => {
+  show();
+  fireEvent.mouseEnter(screen.getByRole("button", { name: "What Similar goals is" }));
+  const tip = (await screen.findByRole("tooltip")).textContent ?? "";
+  // New goal shows the open goals while a person writes; the planner plays no part.
+  expect(tip).toMatch(/New goal/);
+  expect(tip).toMatch(/open goals/);
+  expect(tip).not.toMatch(/planner/i);
+});
+
 test("every name on the planning tab has an info tip with text", () => {
   show();
   const names = Array.from(document.querySelectorAll("th"));
