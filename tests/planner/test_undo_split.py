@@ -1,6 +1,8 @@
 """Undo split: an open split issue takes back its parts that are not done and runs as one (undo_split.py)."""
 
-from meta_harness.planner import splits
+from meta_harness import db
+from meta_harness.planner import splits, store
+from meta_harness.trackers.base import TrackerError
 
 from .test_planner import OPERATOR, _number, migrated, registry  # noqa: F401
 from .test_sizing import CHECKS, REPO, _goal, _payloads, _shown, _sweep, _task, world  # noqa: F401
@@ -94,6 +96,39 @@ def test_the_route_refuses_while_a_part_runs_and_names_it(world):  # noqa: F811
     assert refused.json()["detail"] == f"{parts[1]} is at work. Wait for {parts[1]} to finish, or cancel it."
     assert closed == [] and _shown(client, goal)[ref]["split_into"] == parts, "nothing changed"
     assert all(_task(tasks, part)["status"] != "canceled" for part in parts)
+
+
+def test_a_part_whose_close_is_refused_keeps_its_comment_and_is_never_told_it_twice(world):  # noqa: F811
+    """The tracker took a part's "Taken back" comment and refused the close: the part's link keeps the comment
+    (closing.py). Close removed then closes it with its own reason, and the first comment is not posted again."""
+    client, events, tracker, tasks, sizer = world
+    goal, ref, parts = _split(client, tracker, sizer, 2)
+    refuse = [True]
+
+    async def close_unplanned(part: str) -> bool:
+        if refuse[0]:
+            raise TrackerError("the tracker is busy", retryable=False)
+        tracker.issues[part].state = "closed"
+        return True
+
+    tracker.close_unplanned = close_unplanned
+
+    undone = client.post(f"/v1/goals/{goal['id']}/issues/undo-split", json={"ref": ref}, headers=OPERATOR)
+
+    assert undone.status_code == 200, undone.text
+    still = [f"{splits.short(part)} is still open: the tracker is busy. Close it by hand" for part in parts]
+    assert undone.json()["errors"] == still
+    with db.connect(autocommit=True) as conn:
+        kept = [store.link(conn, part)["closing_said"] for part in parts]
+    assert kept == [splits.taken_back(ref)] * 2
+
+    refuse[0] = False
+    part = parts[0]
+    closed = client.post(f"/v1/goals/{goal['id']}/issues/{part.replace('#', '%23')}/close", headers=OPERATOR)
+
+    assert closed.status_code == 200, closed.text
+    said = [body for r, body in tracker.comments if r == part]
+    assert len(said) == 2 and said[0].startswith("Taken back into") and said[1].startswith("Closed as won't do")
 
 
 def test_an_issue_not_split_is_not_undone(world):  # noqa: F811

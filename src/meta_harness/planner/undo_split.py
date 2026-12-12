@@ -4,10 +4,11 @@
 
 An issue split into many parts (before the cap on parts, say) could not be put back together. Undo split does
 that. A part already done stays done: its work is merged. A part not done is closed in its tracker as won't do,
-with a comment "Taken back into <original>", and leaves the goal (its task, if one waits, is canceled). The
-original loses its split, gets a comment naming the parts it took back, and the goal's next sweep makes it one
-task, whose brief names the parts done already (splits.with_done_parts) so it does not redo them. It runs as
-one whatever its size, and Muxxy does not split it again by itself (split_undone, auto_split.py).
+after a comment "Taken back into <original>" (closing.py), and leaves the goal (its task, if one waits, is
+canceled). The original loses its split, gets a comment naming the parts it took back, and the goal's next
+sweep makes it one task, whose brief names the parts done already (splits.with_done_parts) so it does not redo
+them. It runs as one whatever its size, and Muxxy does not split it again by itself (split_undone,
+auto_split.py).
 
 The undo is refused (409) while a part is at work, naming that part: taking it back would throw its run or its
 pull request away. The card says the same (splits.undo_offer, served with the goal's issues by board.py).
@@ -15,6 +16,7 @@ pull request away. The card says the same (splits.undo_offer, served with the go
 
 import asyncio
 import logging
+from functools import partial
 from typing import Any, Callable
 
 from fastapi import Depends, FastAPI
@@ -23,7 +25,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness import shown
 from meta_harness import db, errors, inbound, outbound, passes, work
-from meta_harness.planner import splits, store
+from meta_harness.planner import closing, splits, store
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.run_service.provenance import COMMENT, Provenance
 from meta_harness.tasks.client import TaskApiError
@@ -95,12 +97,11 @@ async def _part_rows(goal_id: str, parts: list[str], tasks: Any) -> list[dict]:
     return rows
 
 
-async def _comment(writer: Any, ref: str, said: str, goal_id: str, who: str) -> bool:
-    """Post a fixed comment to the issue, signed with the goal and who undid the split. False when skipped."""
-    body = await outbound.for_tracker(
+async def _body(ref: str, said: str, goal_id: str, who: str) -> str:
+    """A fixed comment as the tracker gets it, signed with the goal and who undid the split."""
+    return await outbound.for_tracker(
         said, ref, outbound.COMMENT, outbound.FIXED, provenance=Provenance(COMMENT, goal=goal_id, by=who)
     )
-    return await post_decision(writer, ref, body)
 
 
 async def undo(goal: dict, link: dict, tracker: Any, tasks: Any, events: Any, who: str) -> dict[str, Any]:
@@ -152,18 +153,22 @@ async def undo(goal: dict, link: dict, tracker: Any, tasks: Any, events: Any, wh
     )
     writer = goal_tracker(tracker, goal)
     refused: list[str] = []
-    for part in taken:
+    said = splits.taken_back(ref)
+    for row in back:
+        part = row["ref"]
+        body = partial(_body, part, said, goal_id, who)
         try:
-            if not await _comment(writer, part, splits.taken_back(ref), goal_id, who):
+            # The comment first, and the close only once the tracker took it (closing.py).
+            if not await closing.close_with_reason(writer, row, said, body, partial(writer.close_unplanned, part)):
                 refused.append(f"{splits.short(part)}: its comment was skipped, so it is still open. Close it by hand")
                 continue
-            await writer.close_unplanned(part)
         except (TrackerError, ValueError) as err:
             refused.append(f"{splits.short(part)} is still open: {err}. Close it by hand")
             continue
         await asyncio.to_thread(_closed, part)
     try:
-        await _comment(writer, ref, splits.undone(taken, [d["ref"] for d in done]), goal_id, who)
+        summary = splits.undone(taken, [d["ref"] for d in done])
+        await post_decision(writer, ref, await _body(ref, summary, goal_id, who))
     except (TrackerError, ValueError) as err:
         # The undo stands: the goal's page shows it, and the comment is only for the tracker's readers.
         # One goal's issue in its tracker: that goal's work, so Muxxy Health counts it as work, not a defect.
