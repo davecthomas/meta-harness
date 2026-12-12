@@ -365,6 +365,20 @@ def test_three_issues_held_for_the_missing_permission_point_to_one_need():
     other = [{**a, "goal_id": "g-2", "issues": ["mh:i-9"]} for a in found]
     both = needs.one_each([*found, *other])
     assert len(both) == 1 and both[0]["issues"] == ["mh:i-1", "mh:i-2", "mh:i-3", "mh:i-9"]
+    assert both[0]["what"] == f"{SAYS}. 4 issues change a workflow file and wait for it", "it counts both goals'"
+
+
+def test_the_permission_need_counts_its_held_issues_the_same_before_and_after_the_goal_is_saved():
+    """The New goal page counted the issues that wait for the permission, and the saved goal's need did not."""
+    one = actions.for_goal({"id": "g-1", **ACTIVE}, [_held_access("mh:i-1")], [], missing=["workflow"])
+    two = actions.for_goal(
+        {"id": "g-1", **ACTIVE}, [_held_access("mh:i-1"), _held_access("mh:i-2")], [], missing=["workflow"]
+    )
+    [new] = actions.for_new_goal({"a#1": [".github/workflows/ci.yml"]}, ["workflow"], "dave")
+
+    assert one[0]["what"] == new["what"] == f"{SAYS}. 1 issue changes a workflow file and waits for it"
+    assert two[0]["what"] == f"{SAYS}. 2 issues change a workflow file and wait for it"
+    assert actions.for_goal({"id": "g-1", **ACTIVE}, [], [], missing=["workflow"])[0]["what"] == SAYS
 
 
 def test_issues_held_for_the_missing_permission_are_tried_again_at_the_next_sweep_after_approval(world, monkeypatch):

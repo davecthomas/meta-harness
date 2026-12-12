@@ -440,8 +440,19 @@ def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) ->
     held = {row["ref"]: held_by_system(row, by_id.get(row.get("task_id") or "")) for row in rows}
 
     def need_of(row: dict) -> dict | None:
+        """The need that asks about the row, by its ref or its task. A need that lifts the hold of each issue it
+        names asks about those too (actions.SHARED_LIFTS): the one for the GitHub permission."""
         task_id = row.get("task_id")
-        return next((n for n in needs if n.get("ref") == row["ref"] or (task_id and n.get("task_id") == task_id)), None)
+        return next(
+            (
+                n
+                for n in needs
+                if n.get("ref") == row["ref"]
+                or (task_id and n.get("task_id") == task_id)
+                or (n.get("action") in all_actions.SHARED_LIFTS and row["ref"] in (n.get("issues") or []))
+            ),
+            None,
+        )
 
     asked = {row["ref"]: need_of(row) for row in rows}
     needed = {ref for ref, need in asked.items() if need and not held[ref]}

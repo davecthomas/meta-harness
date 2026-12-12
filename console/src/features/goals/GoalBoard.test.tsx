@@ -254,6 +254,15 @@ test("a split issue offers its part's need, and the progress figure counts its p
   expect(screen.getByText("1 of 2 tasks done")).toBeTruthy();
 });
 
+test("an issue held for the GitHub permission offers the one need that names it, and a stuck goal's need names none", () => {
+  const grant = { ...asked({}, "Give a GitHub permission"), action: "grant_github", issues: ["github:o/r#1"] } as ServerNeed;
+  const stuck = { ...asked({}, "Decide on stuck issues"), action: "stuck_goal", issues: ["github:o/r#2"] } as ServerNeed;
+  const held = issue(1, { task_id: null, task_status: null, column: "attention" });
+  expect(needOf([stuck, grant])(held)).toBe(grant);
+  expect(needOf([stuck, grant])(issue(2, { task_id: null, task_status: null }))).toBeUndefined();
+  expect(needOf([stuck, grant])(issue(3, { task_id: null, task_status: null }))).toBeUndefined();
+});
+
 test("a paused goal's board names its Running column Paused", () => {
   const { container } = render(
     <MantineProvider theme={theme}>
