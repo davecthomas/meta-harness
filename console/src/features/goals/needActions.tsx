@@ -1,11 +1,13 @@
 import { OpenHealthButton } from "../admin/OpenHealthButton";
-import { useState, type ReactNode } from "react";
-import { Button, Group, List, Stack, Text } from "@mantine/core";
+import { Fragment, useState, type ReactNode } from "react";
+import { Box, Button, Group, List, Stack, Text } from "@mantine/core";
 import { Link, useNavigate } from "react-router-dom";
 import { IconCheck, IconEyeOff, IconGitMerge, IconPlayerPlay, IconRefresh } from "@tabler/icons-react";
 import { api, type IssueProgress, type Task } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { errorText } from "../../components/ReadFailed";
+import { Details } from "../../components/Said";
+import { IssueLink } from "../../components/ui";
 import { startConnect } from "../github/GitHubConnect";
 import { tasksApi } from "../tasks/api";
 import { retryLimit } from "../tasks/Remedies";
@@ -25,10 +27,31 @@ import { useData } from "../../data";
 
 const findings = (taskId: string) => `/tasks/${taskId}?tab=reviews`;
 
+// More than five of anything is a count, with the list one click away (First principles 10).
+const SHOWN = 5;
+
 // A GitHub connection missing a permission Muxxy asks for: the button opens GitHub's approval page the way Connect
 // GitHub does (startConnect), so the person comes back to where they were, and a form they were filling in stays.
-export function GrantGitHub() {
-  return <ActionButton size="xs" color="teal" doing="Opening GitHub…" leftSection={<IconCheck size={14} />} run={startConnect}>Give the permission</ActionButton>;
+// issues: the refs of the issues held until the person gives it (actions.for_scopes). Each is a link beside the
+// button, so the person sees which work waits on it. None for a scope that holds no issue.
+export function GrantGitHub({ issues = [] }: { issues?: string[] }) {
+  const button = <ActionButton size="xs" color="teal" doing="Opening GitHub…" leftSection={<IconCheck size={14} />} run={startConnect}>Give the permission</ActionButton>;
+  if (!issues.length) return button;
+  const links = issues.map((ref, i) => (
+    <Fragment key={ref}>
+      {i > 0 && ", "}
+      <IssueLink issueRef={ref} size="xs" />
+    </Fragment>
+  ));
+  // Aligned on the text's baseline, so the button stays put when the list opens under its count.
+  return (
+    <Group gap="xs" wrap="wrap" align="baseline">
+      {button}
+      <Box data-testid="grant-issues">
+        {issues.length > SHOWN ? <Details label={`Waiting: ${issues.length} issues`}>{links}</Details> : <Text size="xs" c="dimmed">Waiting: {links}</Text>}
+      </Box>
+    </Group>
+  );
 }
 
 export function TaskNeedAction({ taskId, action, onDone }: { taskId: string; action: NeedAction | ""; onDone: () => void }) {
@@ -278,7 +301,9 @@ export function AwayNeedButton({ need, onDone }: { need: Need & { goal_id?: stri
 // place (its plan's approval, its Plan again, its budget, its issues) is then a link there that opens it.
 // heldShown: the page draws the buttons the planner serves for the need's issue beside this one (the Board's card),
 // so this draws only the rest.
-export function NeedButton({ need, planning, goalId, label, onDone, away = false, heldShown = false }: { need: Need; planning: boolean; goalId: string; label: string | null; onDone: () => void; away?: boolean; heldShown?: boolean }) {
+// onIssue: the button is drawn on one of the need's own issues (the Board's card, the graph's list of issues that
+// need attention). The place already names that issue, so the need lists none of the issues it holds.
+export function NeedButton({ need, planning, goalId, label, onDone, away = false, heldShown = false, onIssue = false }: { need: Need; planning: boolean; goalId: string; label: string | null; onDone: () => void; away?: boolean; heldShown?: boolean; onIssue?: boolean }) {
   const navigate = useNavigate();
   // On the goal's page a press sends its event; away from it, the same press opens the page with that event
   // sent on arrival (GoalPage reads `do`).
@@ -370,7 +395,7 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
     case "choose_issues":
       return <ChooseIssues goalId={goalId} onDone={onDone} />;
     case "grant_github":
-      return <GrantGitHub />;
+      return <GrantGitHub issues={onIssue ? [] : need.issues} />;
     // No repo fit the goal: its Repos field, on the Settings tab.
     case "no_repo_found":
       return <Button size="xs" variant="default" onClick={openNeed("no_repo_found")}>Choose the repos</Button>;
