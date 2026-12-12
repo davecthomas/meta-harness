@@ -41,6 +41,14 @@ export interface WorkReportAnswer {
   actions?: Record<string, GoalAction[]>;
 }
 
+// GET /v1/overview/spend-today: what every task spent today (UTC), and the five tasks that cost the most. The
+// report's facts carry the same figure, from the same function (overview.py `tasks_spent_today`).
+export interface SpendToday {
+  day: string;
+  spent_usd: string;
+  top: { task_id: string; spent_usd: string }[];
+}
+
 // One thing a goal needs from the operator, as the action a page offers (planner/actions.py).
 export interface GoalAction extends Need {
   // The need's sentence as served, so a row draws it once and keeps the rest under Details.
@@ -97,6 +105,12 @@ export const overviewApi = {
   // newer report once the goals have changed.
   overviewReport: (since?: string | null) =>
     read<WorkReportAnswer>("/v1/overview/report" + query({ since }), { on: ["report", "needs", "task", "issue", "goal", "plan"] }),
+  // A finished run is a change to spend, and reads it again.
+  spendToday: () =>
+    read<SpendToday>("/v1/overview/spend-today", {
+      on: ["spend"],
+      every: { ms: 5 * 60_000, why: "the UTC day turns with no event, and the figure starts again at 0" },
+    }),
   overviewAsk: (question: string, since?: string | null) =>
     send<WorkAnswer>("/v1/overview/ask", { method: "POST", body: JSON.stringify({ question, since: since ?? undefined }) }, {}),
 };

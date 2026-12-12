@@ -661,6 +661,27 @@ def test_digest_sees_every_goal_remedies_and_the_latest_update():
     assert _digest(goals, datetime.now(UTC)) == base, "the operator's last look does not"
 
 
+def _spent(day: str = "2026-12-12", **tasks: str) -> overview.SpentToday:
+    """What each task spent on a UTC day."""
+    return overview.SpentToday(day, {task: Decimal(usd) for task, usd in tasks.items()})
+
+
+def test_digest_changes_when_the_utc_day_turns_and_at_the_days_first_spend_but_not_as_spend_grows():
+    goals = [_goal(1)]
+
+    def of(today: overview.SpentToday) -> str:
+        return overview.digest(overview.facts(goals, [], None, 0, today))
+
+    nothing = of(_spent())
+    assert of(_spent()) == nothing
+    assert of(_spent("2026-12-13")) != nothing, "a new UTC day writes a new report"
+    first = of(_spent(t1="0.5"))
+    assert first != nothing, "the day's first spend writes a new report"
+    assert of(_spent(t1="0.5", t2="3")) == first, "more spend that day does not: each finished run would write one"
+    assert of(_spent(t1="0")) == nothing, "a run that spent nothing is no spend"
+    assert "_digest_day" not in overview._shown(overview.facts(goals, [], None, 0, _spent(t1="1")))
+
+
 class PagedEvents:
     """An event log that pages as the real one does: the last `limit` events before a position, oldest first."""
 
@@ -730,7 +751,9 @@ def test_a_spend_line_that_agrees_stands_and_zero_spend_may_say_none():
 
 
 def test_spend_today_on_any_task_counts_when_the_running_goals_spent_nothing():
-    found = overview.facts([{**_goal(1), "spend": {**_goal(1)["spend"], "spent_usd": "0"}}], [], None, 0, Decimal(2))
+    found = overview.facts(
+        [{**_goal(1), "spend": {**_goal(1)["spend"], "spent_usd": "0"}}], [], None, 0, _spent(t1="2")
+    )
     written = overview.Written(headline="One goal is moving.", spend="No spend yet.")
     overview.spend_true(written, found)
     assert "$2" in written.spend and not overview.NO_SPEND.search(written.spend)
@@ -754,7 +777,7 @@ def test_a_headline_that_says_nothing_is_spent_loses_those_words_and_keeps_the_r
 
 
 def test_the_line_put_in_place_names_every_goal_over_or_stopped_at_its_budget():
-    found = overview.facts([_over(1, "over"), _goal(2), _over(3, "blocked")], [], None, 0, Decimal("0.5"))
+    found = overview.facts([_over(1, "over"), _goal(2), _over(3, "blocked")], [], None, 0, _spent(t1="0.5"))
     written = overview.Written(headline="Three goals.", spend="No spend yet, but Goal 1 is over its budget.")
     overview.spend_true(written, found)
     assert "Goal 1" in written.spend and "Goal 3" in written.spend and "Goal 2" not in written.spend
@@ -814,3 +837,48 @@ def test_a_report_error_is_served_as_a_sentence_with_the_error_marked_as_an_outs
     assert view["said"]["raw"] == "the model is down" and view["said"]["raw_by"] == "outside"
     assert view["said"]["wordings"]["casual.low"] == overview.REPORT_UNWRITTEN
     assert overview.Overview(None, None, None).view()["said"] is None
+
+
+def test_the_days_first_spend_makes_the_sweep_write_a_new_report(world, monkeypatch):
+    client, events, tasks, _ = world
+    goal = _feature(client)
+    _only(monkeypatch, [goal["id"]])
+    _settings(monkeypatch, min_seconds=1)
+    writer = Writer()
+    kept = overview.Overview(events, tasks, writer)
+    asyncio.run(kept.report(datetime.now(UTC) - timedelta(hours=1)))
+    kept.latest["written_at"] = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
+    assert asyncio.run(kept.refresh())["written"] is False and writer.calls == 1, "nothing changed"
+
+    # A task of no running goal finishes a run: no goal moves, and the day's spend leaves 0.
+    events.emit("attempt_finished", {"spent_usd": "2"}, task_id="t-other", time_utc=datetime.now(UTC).isoformat())
+    kept.latest["written_at"] = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
+    assert asyncio.run(kept.refresh())["written"] is True and writer.calls == 2, "the day's first spend writes one"
+
+    events.emit("attempt_finished", {"spent_usd": "3"}, task_id="t-other", time_utc=datetime.now(UTC).isoformat())
+    kept.latest["written_at"] = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
+    assert asyncio.run(kept.refresh())["written"] is False and writer.calls == 2, "more spend that day writes none"
+
+
+def test_spend_today_serves_the_reports_figure_and_the_five_tasks_that_cost_the_most(world, monkeypatch):
+    client, events, tasks, gateway = world
+    goal = _feature(client, statement="Add exports")
+    gateway.goal_ids = [goal["id"]]
+    _only(monkeypatch, gateway.goal_ids)
+    now = datetime.now(UTC)
+    yesterday = (now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(seconds=1)).isoformat()
+    events.emit("attempt_finished", {"spent_usd": "9"}, task_id="t-old", time_utc=yesterday)
+    for n, usd in enumerate(["0.5", "3", "1", "1", "2", "0.25", "4"]):
+        events.emit("attempt_finished", {"spent_usd": usd}, task_id=f"t-{n}", time_utc=now.isoformat())
+    # t-0's second run, and a run of no task, which no task's figure counts.
+    events.emit("attempt_finished", {"spent_usd": "1.5"}, task_id="t-0", time_utc=now.isoformat())
+    events.emit("attempt_finished", {"spent_usd": "7"}, time_utc=now.isoformat())
+
+    served = client.get("/v1/overview/spend-today", headers=OPERATOR).json()
+    client.get("/v1/overview/report", params=SINCE, headers=OPERATOR)
+    facts = json.loads(gateway.calls[0]["prompt"].split("--- facts ---\n")[1].split("\n--- end of facts")[0])
+
+    assert served["day"] == now.date().isoformat()
+    assert Decimal(served["spent_usd"]) == Decimal(facts["spend"]["spent_today_usd"]) == Decimal("13.25")
+    assert [t["task_id"] for t in served["top"]] == ["t-6", "t-1", "t-0", "t-4", "t-2"], "most first, a tie by id"
+    assert sum(Decimal(t["spent_usd"]) for t in served["top"]) <= Decimal(served["spent_usd"])
