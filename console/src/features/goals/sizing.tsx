@@ -281,9 +281,10 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
     });
 
   // One shape whatever the issue's state, so an open window keeps its place in the tree and is never remounted.
-  // The window is portaled, but its clicks still bubble through React to the card: the Stack stops them.
+  // The window is portaled, but its clicks still bubble through React to the card: the Stack stops them, and is no
+  // control itself.
   return (
-    <Stack gap={4} onClick={(e) => e.stopPropagation()}>
+    <Stack gap={4} role="presentation" onClick={(e) => e.stopPropagation()}>
       {offers && sizing && muxxy?.splitting && <Text size="xs" c="dimmed" data-testid="muxxy-splitting">{muxxy.says}</Text>}
       {buttons && sizing && muxxy && <Text size="xs" c="dimmed" data-testid="muxxy-split-late">{muxxy.says}</Text>}
       {buttons && (
