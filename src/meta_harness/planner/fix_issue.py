@@ -19,10 +19,10 @@ under `More acceptance checks` or `More paths`, as the issue has the first headi
 through `outbound.prepare` as a person's words, with the goal and operator as its provenance. The issue is
 then labeled as the meta-harness's and sized again, so its card shows what it lacks now.
 
-An issue whose task has not ended is left as it is (409) by both routes: its run read the issue already, so a
-change would not reach it. An accept refused so keeps the operator's draft on the issue's link (issue_fix.py),
-and once the task ends fix-draft offers that draft again with no model call, for the next run. An accept that
-writes the issue clears it. A draft the model cannot give answers 502, and nothing changes.
+An issue whose task has not ended is left as it is (409, `IssueInRun`) by both routes: its run read the issue
+already, so a change would not reach it. An accept refused so keeps the operator's draft on the issue's link
+(issue_fix.py), and once the task ends fix-draft offers that draft again with no model call, for the next run. An
+accept that writes the issue clears it. A draft the model cannot give answers 502, and nothing changes.
 
 Environment: GATEWAY_URL and GATEWAY_API_KEY, the HTTP Gateway the meta-harness calls.
 """
@@ -53,6 +53,13 @@ from meta_harness import errors
 from meta_harness import ai, work
 
 log = logging.getLogger("meta_harness.planner")
+
+
+class IssueInRun(errors.NotNow):
+    """The issue's task has not ended, so the issue is left as it is: its run read the issue already. A caller
+    tells it from the routes' other 409s by its code (errors.code), never by its words, so the class keeps its
+    name."""
+
 
 PARTS = sizing.MISSING
 # The heading each part is written under: the one the planner reads when the part is missing, and another
@@ -346,7 +353,7 @@ def register(
             )
         if why := await running(link):
             later = "Its kept draft is offered once the task ends" if kept else "Fix with AI once the task ends"
-            raise errors.NotNow(f"{why}. {later}")
+            raise IssueInRun(f"{why}. {later}")
         issue = await open_issue(goal, body.ref)
         if kept and not body.fresh:
             return {
@@ -402,7 +409,7 @@ def register(
         if why := await running(link):
             parts = [{"part": p.part, "text": p.text} for p in body.parts]
             await asyncio.to_thread(issue_fix.keep, goal_id, body.ref, parts, who)
-            raise errors.NotNow(
+            raise IssueInRun(
                 f"{why}. The draft is kept: once the task ends, Fix with AI offers it again and you can accept it"
             )
         issue = await open_issue(goal, body.ref)
