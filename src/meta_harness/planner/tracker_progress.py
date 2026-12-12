@@ -21,7 +21,7 @@ from dataclasses import dataclass
 
 from meta_harness import said as plain_words
 from meta_harness import outbound
-from meta_harness import db
+from meta_harness import db, shown
 from meta_harness.planner import assignees, closing, store
 from meta_harness.run_service import run_provenance
 from meta_harness import code_hosts
@@ -32,20 +32,10 @@ from meta_harness.trackers.router import WithOwn
 
 log = logging.getLogger("meta_harness.planner.tracker_progress")
 
-# Every status a task may have: the sweep reads all the goal's tasks at once.
 # How a tracker's readers are written to: they are not the task's owner, so the owner's own voice is not used.
 TRACKER_VOICE = {"tone": "balanced", "detail": "medium"}
-TASK_STATUSES = [
-    "queued",
-    "blocked",
-    "running",
-    "taken_over",
-    "ready",
-    "review_unresolved",
-    "closed",
-    "failed",
-    "canceled",
-]
+# Every status a task may have: the sweep reads all the goal's tasks at once.
+TASK_STATUSES = [*shown.NOT_OVER, *shown.OVER]
 
 
 @dataclass(frozen=True)

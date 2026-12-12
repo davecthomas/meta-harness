@@ -24,6 +24,10 @@ AFTER_MERGE = ("merge_checks_waiting", "merge_checks_fixing")
 # Statuses of a task that is over: nothing moves it on by itself, a cancel has nothing to stop, and a change to its
 # issue reaches no run. Nothing else changes how it looks.
 OVER = ("closed", "canceled", "failed")
+# Statuses of a task that is not over: it has work left, or waits for it, and a person may cancel it. These are the
+# Task API's statuses that are not in OVER; tests/test_shown.py keeps the two in step, since this module cannot
+# import the Task API's store, which imports it.
+NOT_OVER = ("queued", "blocked", "running", "taken_over", "ready", "review_unresolved")
 # Statuses of a task whose workflow has ended: it is over, or it stopped at its pull request (ready, or its review
 # left unresolved), so nothing runs for it until someone acts.
 RUN_ENDED = (*OVER, "ready", "review_unresolved")
