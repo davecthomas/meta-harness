@@ -89,6 +89,27 @@ test("a sentence inside a line that say() left nothing of says where its words a
   expect((await screen.findByTestId("said-details")).textContent).toBe(raw);
 });
 
+test("a sentence cut at a number of lines cuts only its words, and its button comes after them, outside the cut", async () => {
+  show(<p data-testid="line">The merge failed: <Said raw={MERGE} inline lines={3} /></p>);
+  const line = screen.getByTestId("line");
+  expect(line.textContent).toBe("The merge failed: GitHub refused it.");
+  const words = screen.getByTestId("said-words");
+  expect(words.hasAttribute("data-line-clamp")).toBe(true);
+  expect(words.style.getPropertyValue("--text-line-clamp")).toBe("3");
+  const button = within(line).getByRole("button", SEE);
+  expect(words.contains(button)).toBe(false);
+  expect(words.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(button);
+  expect((await screen.findByTestId("said-details")).textContent).toBe(MERGE);
+});
+
+test("a sentence on its own line cut at a number of lines cuts its words and keeps the text as written under Details", () => {
+  show(<div data-testid="line"><Said raw={MERGE} lines={2} /></div>);
+  const words = screen.getByText("GitHub refused it.");
+  expect(words.style.getPropertyValue("--text-line-clamp")).toBe("2");
+  expect(words.contains(screen.getByTestId("said-details"))).toBe(false);
+});
+
 test("a sentence on its own line that say() left nothing of keeps the text as written under Details", () => {
   show(<div data-testid="line"><Said raw='{"message": "Bad credentials"}' /></div>);
   expect(screen.getByTestId("line").textContent).toContain("See the text as written.");
