@@ -320,6 +320,47 @@ test("what is shown says it is being read again until the read lands", async () 
   await waitFor(() => expect(text("a")).toBe('"t"'));
 });
 
+function Keeps({ name, of }: { name: string; of: Read<any> | null }) {
+  const { data, error, loading, refreshing } = useData(of, { keep: true });
+  return <p data-testid={name}>{loading ? "loading" : `${JSON.stringify(data)}${error ? ` (${error})` : ""}${refreshing ? " again" : ""}`}</p>;
+}
+
+const RANGE = (days: number) => read<string>(`/range?days=${days}`, { on: ["spend"] });
+
+test("a part that keeps shows its last answer while a new range is read, and one that does not shows nothing", async () => {
+  answers.set("/range?days=7", () => "week");
+  const page = render(<><Shows name="plain" of={RANGE(7)} /><Keeps name="kept" of={RANGE(7)} /></>);
+  await waitFor(() => expect(text("kept")).toBe('"week"'));
+  const month = held<string>();
+  answers.set("/range?days=30", () => month.promise);
+  page.rerender(<><Shows name="plain" of={RANGE(30)} /><Keeps name="kept" of={RANGE(30)} /></>);
+  expect(text("plain")).toBe("loading");
+  expect(text("kept")).toBe('"week" again');
+  await act(async () => month.give("month"));
+  expect(text("plain")).toBe('"month"');
+  expect(text("kept")).toBe('"month"');
+  expect(times("/range?days=30")).toBe(1);
+});
+
+test("a part that keeps shows its last answer with the reason a new range failed, and while it reads nothing", async () => {
+  answers.set("/range?days=7", () => "week");
+  const page = render(<Keeps name="kept" of={RANGE(7)} />);
+  await waitFor(() => expect(text("kept")).toBe('"week"'));
+  answers.set("/range?days=30", () => refuse("The costs could not be read."));
+  page.rerender(<Keeps name="kept" of={RANGE(30)} />);
+  await waitFor(() => expect(text("kept")).toBe('"week" (The costs could not be read.)'));
+  // A third range while the second has no answer: the answer shown is still the first's.
+  const quarter = held<string>();
+  answers.set("/range?days=90", () => quarter.promise);
+  page.rerender(<Keeps name="kept" of={RANGE(90)} />);
+  expect(text("kept")).toBe('"week" again');
+  page.rerender(<Keeps name="kept" of={null} />);
+  expect(text("kept")).toBe('"week"');
+  page.rerender(<Keeps name="kept" of={RANGE(90)} />);
+  await act(async () => quarter.give("quarter"));
+  expect(text("kept")).toBe('"quarter"');
+});
+
 test("with the stream up, an hour passes with no read", async () => {
   vi.useFakeTimers();
   answers.set("/settings", () => "s");

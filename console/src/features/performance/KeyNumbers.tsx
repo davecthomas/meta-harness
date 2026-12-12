@@ -70,7 +70,7 @@ function FigureCard(props: { label: string; testid: string; onOpen: () => void; 
 
 // from, to: the days in view, the page's own time filter.
 export function KeyNumbers({ from, to }: { from: string; to: string }) {
-  const { data: found, error } = useData(api.performance({ from, to }));
+  const { data: found, error } = useData(api.performance({ from, to }), { keep: true });
   const money = (value: number | null) => (value === null ? "none" : usd(value));
   const tries = (value: number | null) => (value === null ? "none" : value.toFixed(value % 1 ? 1 : 0));
   const first = found?.first_try_green;

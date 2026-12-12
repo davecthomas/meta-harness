@@ -187,6 +187,45 @@ test("a regular user is told they see their own model costs, with no sources and
   expect(options).toEqual(["model", "run", "goal", "repo", "operator", "label", "outcome"]);
 });
 
+test("a regular user who picks another range reads no key numbers for it", async () => {
+  const all: string[] = [];
+  const asked = show({ ...COSTS, scope: "own" }, "/performance", NUMBERS, all);
+  await screen.findByTestId("own-scope");
+  const month = rangeDays(30).from;
+  fireEvent.click(screen.getByRole("radio", { name: "30 days" }));
+  await waitFor(() => expect(asked.some((url) => url.includes(`from=${month}`))).toBe(true));
+  expect(screen.getByTestId("own-scope")).toBeTruthy();
+  // The key numbers and goal costs are an admin's: no read of them starts for the new range.
+  expect(all.filter((url) => url.includes(`from=${month}`) && !url.startsWith("/v1/costs?"))).toEqual([]);
+});
+
+test("a new range keeps the totals, the key numbers and the goal costs on screen until its answers land", async () => {
+  const month = rangeDays(30).from;
+  let release!: () => void;
+  const out = new Promise<void>((done) => (release = done));
+  const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (url === "/v1/outside") return json({ down: [], checked_at: "" });
+    if (url.includes(`from=${month}`)) await out;
+    if (url.startsWith("/v1/performance")) return json(url.includes(`from=${month}`) ? { ...NUMBERS, tasks: 40 } : NUMBERS);
+    if (url.startsWith("/v1/costs/goals")) return json(GOAL_COSTS);
+    if (url.startsWith("/v1/goals/similar")) return json({ shown: [], cutoff: 0.7, model: "m" });
+    return json(url.includes(`from=${month}`) ? { ...COSTS, total: 30.5 } : COSTS);
+  });
+  render(<MantineProvider theme={theme}><MemoryRouter initialEntries={["/performance"]}><PerformancePage /></MemoryRouter></MantineProvider>);
+  await screen.findByTestId("goal-costs");
+  await screen.findByTestId("key-numbers-note");
+  expect(screen.getByTestId("cost-stats").textContent).toContain("$8.71");
+
+  fireEvent.click(screen.getByRole("radio", { name: "30 days" }));
+  expect(screen.getByTestId("cost-stats").textContent).toContain("$8.71");
+  expect(screen.getByTestId("key-numbers-note").textContent).toContain("12 tasks finished");
+  expect(screen.getByTestId("goal-costs")).toBeTruthy();
+  release();
+  await waitFor(() => expect(screen.getByTestId("cost-stats").textContent).toContain("$30.50"));
+  await waitFor(() => expect(screen.getByTestId("key-numbers-note").textContent).toContain("40 tasks finished"));
+});
+
 test("AI costs are filtered and broken down by the issue's label and by what became of the pull request", async () => {
   const byOutcome = {
     ...COSTS,

@@ -92,19 +92,18 @@ export function CommandPalette({ admin }: { admin: boolean }) {
   }, [navigate]);
 
   // Goals and tasks matching the text, from the planner's search, once the typing pauses; pages and actions
-  // match by name. Each text is its own read, so a result never answers another text.
+  // match by name. Each text is its own read, so a result never answers another text. While the next text's read
+  // is under way, the store keeps what was last found on screen.
   const asked = useSettled(q.trim(), 200);
-  const search = useData(open && asked ? api.search(asked) : null);
-  // What was last found, kept on screen while the next text's read is under way.
-  const last = useRef<Command[]>([]);
+  const search = useData(open && asked ? api.search(asked) : null, { keep: true });
   const searchFailed = asked ? search.error : null;
-  if (!asked || searchFailed) last.current = [];
-  else if (search.data)
-    last.current = [
-      ...search.data.goals.map((g) => ({ group: "Goals" as const, label: g.title, detail: statusLabel(g.status), run: go(`/goals/${g.id}`) })),
-      ...search.data.tasks.map((t) => ({ group: "Tasks" as const, label: t.title, detail: statusLabel(t.shown ?? t.status), run: go(`/tasks/${t.id}`) })),
-    ];
-  const found = q.trim() ? last.current : [];
+  const results = q.trim() && asked && !searchFailed ? search.data : null;
+  const found: Command[] = results
+    ? [
+        ...results.goals.map((g) => ({ group: "Goals" as const, label: g.title, detail: statusLabel(g.status), run: go(`/goals/${g.id}`) })),
+        ...results.tasks.map((t) => ({ group: "Tasks" as const, label: t.title, detail: statusLabel(t.shown ?? t.status), run: go(`/tasks/${t.id}`) })),
+      ]
+    : [];
 
   const text = q.trim().toLowerCase();
   const shown = [...fixed.filter((c) => !text || c.label.toLowerCase().includes(text)), ...found];

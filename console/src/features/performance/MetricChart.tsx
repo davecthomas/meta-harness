@@ -148,7 +148,7 @@ export function MetricLines({ series, metric, show, bucket, buckets, label }: { 
 export function MetricDialog({ figure, from, to, onClose }: { figure: ChartedFigure; from: string; to: string; onClose: () => void }) {
   const days = Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1;
   const bucket: "day" | "week" = days > 35 ? "week" : "day";
-  const { data: found, error: failed } = useData(api.performanceSeries({ from, to, bucket }));
+  const { data: found, error: failed } = useData(api.performanceSeries({ from, to, bucket }), { keep: true });
   const error = failed && `${failed.replace(/\.$/, "")}. Close this and press the figure again.`;
   const series = found?.metrics[figure.metric];
   return (

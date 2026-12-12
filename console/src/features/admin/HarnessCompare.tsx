@@ -47,11 +47,13 @@ function formula(h: HarnessCost): string {
 }
 
 export function HarnessCompare({ from, to, withCloud }: { from: string; to: string; withCloud: boolean }) {
-  const { data: found, error } = useData(api.costsHarnesses({ from, to, ...(withCloud ? {} : { source: "model" as const }) }));
+  const { data: found, error } = useData(api.costsHarnesses({ from, to, ...(withCloud ? {} : { source: "model" as const }) }), { keep: true });
   const [params, setParams] = useSearchParams();
   const title = "Muxxy against other coding harnesses";
   const right = <Anchor component={Link} to="/config?kind=other_harnesses" size="sm">Change the harnesses</Anchor>;
-  if (!found) return error ? <ErrorAlert error={error} /> : null;
+  // A read that fails says why in place of the comparison. The answer kept from the last pick would be drawn as
+  // this pick's, since the Muxxy figure's note follows withCloud.
+  if (!found || error) return <ErrorAlert error={error} />;
   const picked = params.get("harnesses");
   const shown = picked === null ? found.harnesses.map((h) => h.name) : picked.split(",").filter(Boolean);
   const pick = (name: string, on: boolean) => {

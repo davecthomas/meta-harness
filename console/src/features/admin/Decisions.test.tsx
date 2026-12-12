@@ -51,3 +51,23 @@ test("the list holds decisions only, each in columns, and a kind picked reads on
   fireEvent.click(screen.getByText("Choosing a model"));
   await waitFor(() => expect(asked.at(-1)).toContain("event_type=task_routed&"));
 });
+
+test("another kind keeps the decisions shown until its answer lands", async () => {
+  let release!: () => void;
+  const out = new Promise<void>((done) => (release = done));
+  vi.stubGlobal("fetch", async (url: string) => {
+    const routing = decodeURIComponent(url).includes("event_type=task_routed&");
+    if (routing) await out;
+    const shown = routing
+      ? ev("task_routed", { tier: "simple", method: "default", candidates: [] })
+      : ev("pull_request_reviewed", { round: 2, verdict: "clean", findings: 0, reviewer: "harness:pi-review/claude:claude-opus-5-5" });
+    return new Response(JSON.stringify({ events: [shown] }), { status: 200, headers: { "Content-Type": "application/json" } });
+  });
+  render(<MantineProvider theme={theme}><MemoryRouter><Decisions /></MemoryRouter></MantineProvider>);
+
+  expect((await screen.findByTestId("decision")).textContent).toContain("Reviewing a pull request");
+  fireEvent.click(screen.getByText("Choosing a model"));
+  expect(screen.getByTestId("decision").textContent).toContain("Reviewing a pull request");
+  release();
+  await waitFor(() => expect(screen.getByTestId("decision").textContent).toContain("Muxxy's routing rules"));
+});
