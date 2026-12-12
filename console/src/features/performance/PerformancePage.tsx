@@ -136,7 +136,8 @@ export function PerformancePage() {
       <PageHeader title="Performance" />
       <CostExplorer
         fixed="ai"
-        beside={(span, own) => !own && <RecordsStart from={span.from} to={span.to} />}
+        // Everyone, since it explains the figures they see: a regular user's first record is their own.
+        beside={(span) => <RecordsStart from={span.from} to={span.to} />}
         // Under the filters, so the time in view is plainly theirs too.
         between={(span, own) =>
           !own && (

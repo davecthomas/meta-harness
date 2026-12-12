@@ -195,8 +195,31 @@ test("a regular user who picks another range reads no key numbers for it", async
   fireEvent.click(screen.getByRole("radio", { name: "30 days" }));
   await waitFor(() => expect(asked.some((url) => url.includes(`from=${month}`))).toBe(true));
   expect(screen.getByTestId("own-scope")).toBeTruthy();
-  // The key numbers and goal costs are an admin's: no read of them starts for the new range.
-  expect(all.filter((url) => url.includes(`from=${month}`) && !url.startsWith("/v1/costs?"))).toEqual([]);
+  // The key numbers and goal costs are an admin's: no read of the goal costs starts for the new range. The one
+  // read of GET /v1/performance is the Records start note's, which a regular user sees too.
+  expect(all.filter((url) => url.includes(`from=${month}`) && !url.startsWith("/v1/costs?"))).toEqual([`/v1/performance?from=${month}&to=${rangeDays(30).to}`]);
+  expect(screen.queryByTestId("key-numbers")).toBeNull();
+  expect(screen.queryByTestId("goal-costs")).toBeNull();
+});
+
+// A range of November, for the Records start note.
+const NOVEMBER = "/performance?range=custom&from=2026-11-01&to=2026-11-30";
+
+test("a range that starts before the first record says when the records start", async () => {
+  show(COSTS, NOVEMBER, { ...NUMBERS, first_record: "2026-11-10" });
+  expect((await screen.findByTestId("records-start")).textContent).toBe("Records start Nov 10");
+});
+
+test("a range that starts on or after the first record has no Records start note", async () => {
+  show(COSTS, NOVEMBER, { ...NUMBERS, first_record: "2026-10-20" });
+  await screen.findByTestId("key-numbers-note");
+  expect(screen.queryByTestId("records-start")).toBeNull();
+});
+
+test("a regular user is told when their own records start, since their figures start there too", async () => {
+  show({ ...COSTS, scope: "own" }, NOVEMBER, { ...NUMBERS, first_record: "2026-11-10" });
+  await screen.findByTestId("own-scope");
+  expect((await screen.findByTestId("records-start")).textContent).toBe("Records start Nov 10");
 });
 
 test("a new range keeps the totals, the key numbers and the goal costs on screen until its answers land", async () => {
