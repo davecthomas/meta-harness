@@ -9,7 +9,7 @@ import type { Run } from "../../action";
 import { FixIssue, fixable } from "./FixIssue";
 import { SizingDoubts, gapText } from "./sizing";
 import { close, index, keyOf, keysIn, linksIn, match } from "./findIssues";
-import { PAUSE_MS, finder, readKeys, useDescriptions, useOpenIssues, type FoundIssue, type FoundKey } from "./issueFinder";
+import { PAUSE_MS, finder, useDescriptions, useOpenIssues, useReadKeys, type FoundIssue, type FoundKey } from "./issueFinder";
 import { holderLabel, holderName, isSystemHolder } from "./holder";
 import { READS_AGAIN, useData } from "../../data";
 
@@ -69,7 +69,6 @@ export function IssuesPicker(props: {
   const [byKey, setByKey] = useState<Record<string, FoundIssue>>({});
   const [looked, setLooked] = useState<{ text: string; found: FoundKey[] } | null>(null);
   const [refused, setRefused] = useState<string[]>([]);
-  const [adding, setAdding] = useState(false);
   const [page, setPage] = useState(0);
   const [picked, setPicked] = useState<Set<string>>(new Set(props.chosen ?? []));
   const error = registered.error;
@@ -247,22 +246,20 @@ export function IssuesPicker(props: {
     }
   }
 
-  async function addKeys(pasted: string[], pastedLinks: Record<string, { link: string }>) {
-    setAdding(true);
+  // Keys pasted at once: each is read and picked, and each one that cannot be says why.
+  const adding = useReadKeys(({ found, taken, why }) => {
+    keep(found);
+    take(taken.filter(({ issue }) => !labeled.has(issue.ref)).map(({ issue }) => issue));
+    setRefused(why);
+  });
+  function addKeys(pasted: string[], pastedLinks: Record<string, { link: string }>) {
     setRefused([]);
-    try {
-      const { found, taken, why } = await readKeys(pasted, available, props.source, props.goalId, pastedLinks);
-      keep(found);
-      take(taken.filter(({ issue }) => !labeled.has(issue.ref)).map(({ issue }) => issue));
-      setRefused(why);
-    } finally {
-      setAdding(false);
-    }
+    adding.ask(pasted, available, props.source, props.goalId, pastedLinks);
   }
 
   const lookedWhy = looked?.text === sent ? looked.found.map((f) => f.why).filter(Boolean) : [];
   const loading = !list && !failed && available.length > 0;
-  const busyFinding = loading || adding || described.searching || lookUp;
+  const busyFinding = loading || adding.reading || described.searching || lookUp;
 
   async function pick(run: Run) {
     await props.onPick([...picked], run);
@@ -319,7 +316,7 @@ export function IssuesPicker(props: {
             pasted.current = found.length === 1;
             if (found.length < 2) return;
             e.preventDefault();
-            void addKeys(found, linksIn(clip));
+            addKeys(found, linksIn(clip));
           }}
           renderOption={({ option: { value } }) => {
             const row = byRef.get(value);
@@ -348,7 +345,7 @@ export function IssuesPicker(props: {
         <div role="status">
           {described.failed && <Text size="sm" c="dimmed">{`Descriptions were not searched: ${described.failed}`}</Text>}
           {described.more && <Text size="sm" c="dimmed">More descriptions match. Type another word to find them.</Text>}
-          {[...refused, ...lookedWhy].map((why) => <Text key={why} size="sm">{why}</Text>)}
+          {[...refused, ...(adding.failed ? [adding.failed] : []), ...lookedWhy].map((why) => <Text key={why} size="sm">{why}</Text>)}
           {near && rows.length > 0 && <Text size="sm" fw={500}>Close matches</Text>}
         </div>
         {shown.length > 0 && (

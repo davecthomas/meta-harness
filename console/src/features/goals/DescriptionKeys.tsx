@@ -4,7 +4,7 @@ import { IconX } from "@tabler/icons-react";
 import { IssueLink } from "../../components/ui";
 import type { IssueSource } from "../../api";
 import { keysIn, keysInText, linksIn } from "./findIssues";
-import { readKeys } from "./issueFinder";
+import { useReadKeys } from "./issueFinder";
 
 // Issue keys pasted into a new goal's description name the goal's issues: they move into its Issues field,
 // read and checked as a paste into Pick issues is. A key that can't be read stays in the description, and the
@@ -21,41 +21,39 @@ export interface TakenKeys {
 
 export function useDescriptionKeys(props: { repos: string[]; source?: IssueSource; viaLabel: string[]; onTaken: (taken: TakenKeys) => void }) {
   const [why, setWhy] = useState<string[]>([]);
-  // From the paste until the keys are taken. The store reads them (readKeys), and its own loading ends when the
-  // answer lands, a moment before the keys move into the Issues field: the field would empty in between.
-  const [reading, setReading] = useState(false);
   // The titles of the issues taken, for the Issues field to show.
   const [titles, setTitles] = useState<Record<string, string>>({});
   // Keys read already: leaving the field reads only new ones, and a paste reads them all again.
   const tried = useRef(new Set<string>());
   const pasted = useRef(false);
+  // Whether the text being read was nothing but keys.
+  const only = useRef(false);
   const latest = useRef(props);
   latest.current = props;
+  // From the paste until the keys are taken: the read hands them over before it stops reading.
+  const keys = useReadKeys((read) => {
+    setWhy(read.why);
+    setTitles((now) => ({ ...now, ...Object.fromEntries(read.taken.map(({ issue }) => [issue.ref, issue.title])) }));
+    const held = new Set(latest.current.viaLabel);
+    latest.current.onTaken({
+      keys: read.taken.map(({ key }) => key),
+      refs: read.taken.map(({ issue }) => issue.ref).filter((ref) => !held.has(ref)),
+      only: only.current,
+    });
+  });
 
-  async function take(text: string, again: boolean) {
+  function take(text: string, again: boolean) {
     const { repos, source } = latest.current;
-    const keys = keysInText(text).filter((key) => again || !tried.current.has(key));
-    if (!keys.length || !repos.length) return;
-    keys.forEach((key) => tried.current.add(key));
-    setReading(true);
-    try {
-      const read = await readKeys(keys, repos, source, undefined, linksIn(text));
-      setWhy(read.why);
-      setTitles((now) => ({ ...now, ...Object.fromEntries(read.taken.map(({ issue }) => [issue.ref, issue.title])) }));
-      const held = new Set(latest.current.viaLabel);
-      latest.current.onTaken({
-        keys: read.taken.map(({ key }) => key),
-        refs: read.taken.map(({ issue }) => issue.ref).filter((ref) => !held.has(ref)),
-        only: keysIn(text).length > 0,
-      });
-    } finally {
-      setReading(false);
-    }
+    const found = keysInText(text).filter((key) => again || !tried.current.has(key));
+    if (!found.length || !repos.length) return;
+    found.forEach((key) => tried.current.add(key));
+    only.current = keysIn(text).length > 0;
+    keys.ask(found, repos, source, undefined, linksIn(text));
   }
 
   return {
-    why,
-    reading,
+    why: keys.failed ? [...why, keys.failed] : why,
+    reading: keys.reading,
     titles,
     // The description field's own: a paste reads what it holds once the field has it.
     onPaste: () => {
@@ -64,9 +62,9 @@ export function useDescriptionKeys(props: { repos: string[]; source?: IssueSourc
     onChange: (text: string) => {
       if (!pasted.current) return;
       pasted.current = false;
-      void take(text, true);
+      take(text, true);
     },
-    onBlur: (text: string) => void take(text, false),
+    onBlur: (text: string) => take(text, false),
     // Another start for the goal: what was read for the last one goes.
     clear: () => {
       tried.current.clear();
