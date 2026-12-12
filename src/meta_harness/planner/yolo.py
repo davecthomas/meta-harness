@@ -308,12 +308,16 @@ async def step(
     who = "planner" if action in BOUNDED else owner
     if not who or not claim(goal["id"], action, int(plan["version"])):
         return ""
+    # Imported here: plan_api imports this module for its press.
+    from meta_harness.planner.plan_api import ApprovalRunning
+
     try:
         await press(goal["id"], action, who)
     except Exception as err:  # noqa: BLE001 - logged; the plan stays the owner's to act on
         # Refused for something that passes (an approval already running, which may have been left by a
-        # stopped planner): the step is not used up, and the next pass takes it again.
-        if getattr(err, "status_code", None) == 409 and "being approved already" in str(getattr(err, "detail", err)):
+        # stopped planner): the step is not used up, and the next pass takes it again. Told by its class, never
+        # by its words.
+        if isinstance(err, ApprovalRunning):
             unclaim(goal["id"], action, int(plan["version"]))
             log.warning(
                 "goal %s: YOLO waits for the approval already running; it tries again next pass",
@@ -322,7 +326,7 @@ async def step(
             )
             return ""
         system = infra(err)
-        if system is not None or getattr(err, "status_code", None) in (502, 503, 504):
+        if system is not None:
             # A system outside the plan failed under the step: the step is not used up and the plan is not
             # handed to its owner. The next pass takes it again, and waits while that system is down.
             unclaim(goal["id"], action, int(plan["version"]))

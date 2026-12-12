@@ -492,6 +492,7 @@ def test_a_second_approval_while_one_runs_is_refused_and_creates_nothing_more(wo
 
     assert during["approving"] is True, "the plan says an approval is running"
     assert again.status_code == 409 and "being approved already" in again.json()["detail"]
+    assert again.json()["error"] == "ApprovalRunning", "callers tell it from the route's other 409s by its code"
     assert "Nothing more is needed" in again.json()["detail"], "the refusal says what to do: nothing"
     go_on.set()
     first.join(20)
