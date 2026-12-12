@@ -158,6 +158,36 @@ def test_a_closed_task_gets_a_standing_with_its_step_in_the_past_tense():
     assert moves.served(None, {"status": "running"}) is None
 
 
+# The Task Manager keeps a task's record until its next pass forgets it: a task closed in between still has the
+# record of its last live step.
+STALE = {"owner": "operator", "situation": "failed", "moves": ["retry", "cancel"], "ask": "Retry it.", "attempts": 0}
+CLOSED = {"id": "t-1", "status": "closed", "pr_url": "https://github.com/o/r/pull/1"}
+
+
+def test_a_closed_task_stands_closed_whatever_record_the_task_manager_still_holds():
+    from meta_harness import said
+
+    stale = {**STALE, "said": said.served("the task failed")}
+
+    assert moves.served(stale, CLOSED) == moves.served(None, CLOSED)
+
+
+def test_a_closed_task_stands_closed_when_the_records_cannot_be_read():
+    from meta_harness.supervisor import standing
+
+    # An unreadable table gives every task a record that waits on the database.
+    assert moves.served(standing.unread(), CLOSED) == moves.served(None, CLOSED)
+
+
+def test_unstick_takes_no_step_for_a_closed_task_with_a_stale_record():
+    from meta_harness.planner import unstick_api
+
+    # The goal's Unstick reads every task's record, closed ones too, and would try a retry the Task API refuses.
+    task = CLOSED | {"standing": moves.served(STALE, CLOSED)}
+
+    assert unstick_api.plan([task]) == {"moves": [], "left": []}
+
+
 def test_the_standings_step_owner_is_the_owner_of_every_situation_the_rules_return():
     seen = set()
     for facts in _every():

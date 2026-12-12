@@ -404,7 +404,7 @@ def list_tasks(
     waiting True: only tasks waiting on an operator (waiting_on set); False: only those that are not.
     smoke: also list deploys' smoke tasks, which a list for a person leaves out.
     has_it: only tasks the supervisor found this owner to have (operator, supervisor, workflow, scheduler or
-    planner), longest in their situation first.
+    planner), longest in their situation first. A closed task is nobody's.
     stages: only tasks in these stages (shown.STAGES), as every page that shows tasks by stage reads them.
     """
     clauses, params = [], []
@@ -434,8 +434,10 @@ def list_tasks(
     order = "priority DESC, created_at, id"
     if has_it:
         # A goal that is paused or planning holds its tasks on purpose: that is the goal's to show, not a
-        # list of every one of its tasks.
+        # list of every one of its tasks. A closed task is nobody's, whatever record the supervisor still holds
+        # until its next pass forgets it (moves.served).
         clauses.append(
+            "status <> 'closed' AND "
             "id IN (SELECT task_id FROM supervisor.standing WHERE owner = %s AND situation <> 'goal_not_active')"
         )
         params.append(has_it)
