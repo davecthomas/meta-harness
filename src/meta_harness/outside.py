@@ -685,10 +685,10 @@ async def watch(now: float | None = None) -> Health:
     them on a pace of its own."""
     global _watched
     found = await health(now)
-    now = frozenset(state.system for state in found.values() if state.down and state.system in BY_ID)
+    down_now = frozenset(state.system for state in found.values() if state.down and state.system in BY_ID)
     with _lock:
-        before, _watched = _watched or frozenset(), now
-    for system in sorted(now ^ before):
+        before, _watched = _watched or frozenset(), down_now
+    for system in sorted(down_now ^ before):
         _tell(found.of(system))
     return found
 
