@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import uuid
+from collections.abc import Callable
 from datetime import timedelta
 from decimal import Decimal
 
@@ -26,13 +27,17 @@ from temporalio.worker import Worker
 
 from meta_harness import db, migrations
 from meta_harness import remote
-from meta_harness.run_service import activities, run_grants
+from meta_harness.run_service import activities, run_grants, sandbox
 from meta_harness.run_service.shared import (
     AttemptRecord,
     Candidate,
     CleanupResult,
     HarnessRequest,
+    HarnessResult,
+    RouteRequest,
+    RouteResult,
     RunTaskInput,
+    TaskSpec,
     TaskStatusRequest,
 )
 from meta_harness.run_service.workflows import RunTask
@@ -108,8 +113,8 @@ def gateway(monkeypatch):
 
     monkeypatch.setattr(run_grants, "_client", client)
 
-    async def released(tag: str, run_id: str, ref: str) -> None:
-        return None
+    async def released(tag: str, run_id: str, ref: str) -> str:
+        return ""
 
     monkeypatch.setattr(activities, "_release", released)
     return fake
@@ -479,3 +484,233 @@ async def test_a_runs_record_waits_out_a_long_outage_and_the_task_goes_on(env): 
         )
 
     assert recorded and recorded[0].attempt.run_id.endswith(":run-1"), "the task's own run is counted"
+
+
+# The real _release, which the gateway fixture replaces with one that does nothing.
+_RELEASE = activities._release
+
+
+@pytest.fixture
+def stuck_sandbox(monkeypatch):
+    """The real _release, with a Docker that cannot remove the run's sandbox."""
+
+    async def destroy(run_id: str, ref: str) -> bool:
+        raise sandbox.SandboxError("the docker command is not installed")
+
+    monkeypatch.setattr(activities, "_release", _RELEASE)
+    monkeypatch.setattr(activities.sandbox, "destroy", destroy)
+
+
+async def test_a_sandbox_that_cannot_be_removed_keeps_the_cost_cleanup_read(gateway, no_store, stuck_sandbox, caplog):
+    run_id = _run_id()
+    await _issued(gateway, run_id)
+    gateway.spend(run_id, "2.40")
+    await activities._revoke_grant("[test]", run_id)
+
+    with caplog.at_level(logging.ERROR):
+        cleaned = await ActivityEnvironment().run(activities.cleanup_run, run_id)
+
+    assert Decimal(cleaned.grant_spent_usd) == Decimal("2.40"), "the cost read before the sandbox's removal is kept"
+    assert "docker command is not installed" in cleaned.sandbox_left
+    assert any(run_id in r.getMessage() and "left running" in r.getMessage() for r in caplog.records)
+
+
+async def test_a_sandbox_whose_removal_hangs_keeps_the_cost_cleanup_read(gateway, no_store, monkeypatch):
+    run_id = _run_id()
+    await _issued(gateway, run_id)
+    gateway.spend(run_id, "1.10")
+
+    async def destroy(run_id: str, ref: str) -> bool:
+        await asyncio.sleep(60)
+        return True
+
+    monkeypatch.setattr(activities, "_release", _RELEASE)
+    monkeypatch.setattr(activities.sandbox, "destroy", destroy)
+    monkeypatch.setattr(activities, "RELEASE_SECONDS", 0.05)
+
+    cleaned = await ActivityEnvironment().run(activities.cleanup_run, run_id)
+
+    assert Decimal(cleaned.grant_spent_usd) == Decimal("1.10")
+    assert "did not finish within" in cleaned.sandbox_left
+
+
+async def test_a_failed_run_whose_sandbox_removal_fails_records_the_cost_cleanup_read(
+    env,  # noqa: F811 - the fixture
+    gateway,
+    no_store,
+    stuck_sandbox,
+):
+    # The real grant, revoke and cleanup_run: the first run spends $2.40, loses its database, and its sandbox cannot
+    # be removed. The task goes on to the next candidate as after any failed run.
+    first, second = test_workflow.TIERS["standard"]
+    script = test_workflow.Script(ends={second.label: ("FINISHED", "completed")})
+    by_name = {_Definition.from_callable(a).name: a for a in script.activities()}
+
+    @activity.defn(name="run_harness")
+    async def run_harness(request: HarnessRequest) -> HarnessResult:
+        if request.candidate.label != first.label:
+            return await by_name["run_harness"](request)
+        await activities._issue_grant("[test]", request, activity.info().workflow_id)
+        gateway.spend(request.run_id, "2.40")
+        await activities._revoke_grant("[test]", request.run_id)
+        raise ApplicationError("the run's database stopped", type="ServiceLost", non_retryable=True)
+
+    workers = [a for name, a in by_name.items() if name not in ("run_harness", "cleanup_run")]
+    async with Worker(
+        env.client,
+        task_queue=test_workflow.QUEUE,
+        workflows=[RunTask],
+        activities=[*workers, run_harness, activities.cleanup_run],
+    ):
+        result = await env.client.execute_workflow(
+            RunTask.run,
+            RunTaskInput(task="Fix the bug.", spend_limit_usd="5.00"),
+            id=f"run-task-test-{uuid.uuid4().hex[:8]}",
+            task_queue=test_workflow.QUEUE,
+        )
+
+    assert [(a.decision, a.spent_usd) for a in result.attempts] == [("next_candidate", "2.40"), ("finished", "1.00")]
+    assert "its sandbox was left" in result.attempts[0].detail
+
+
+async def _cleanup_fails(
+    env,  # noqa: F811 - the fixture
+    fails: Callable[[HarnessRequest], bool],
+    attempts: int = 1,
+    workflow_id: str = "",
+    unclosed: Callable[[str], bool] = lambda run_id: True,
+) -> tuple[list[AttemptRecord], list[TaskStatusRequest], list[str], WorkflowHistory, BaseException | None]:
+    """Runs a Task API task whose runs that `fails` picks lose their database. The cleanup of each run `unclosed`
+    picks fails every try, as when Docker does not answer; any other cleanup reads $0.50. attempts: how many attempts
+    run at once, on the author's and a reviewer's pair. Returns the attempts recorded, the statuses written, the runs
+    cleanup was tried on, the history and the workflow's failure (None when it ended well)."""
+    script = test_review_loop.Script(verdicts=[test_review_loop.CLEAN])
+    recorded: list[AttemptRecord] = []
+    statuses: list[TaskStatusRequest] = []
+    cleaned: list[str] = []
+    base = [*script.activities(), *_task_activities(True, "")]
+    by_name = {_Definition.from_callable(a).name: a for a in base}
+
+    @activity.defn(name="load_task")
+    async def load_task(task_id: str) -> TaskSpec:
+        spec = await by_name["load_task"](task_id)
+        spec.attempts = attempts
+        return spec
+
+    @activity.defn(name="route")
+    async def route(request: RouteRequest) -> RouteResult:
+        result = await by_name["route"](request)
+        result.candidates = [test_review_loop.AUTHOR, test_review_loop.REVIEWER_B][: max(attempts, 1)]
+        return result
+
+    @activity.defn(name="run_harness")
+    async def run_harness(request: HarnessRequest) -> HarnessResult:
+        if fails(request):
+            raise ApplicationError("the run's database stopped", type="ServiceLost", non_retryable=True)
+        return await by_name["run_harness"](request)
+
+    @activity.defn(name="cleanup_run")
+    async def cleanup_run(run_id: str) -> CleanupResult:
+        cleaned.append(run_id)
+        if unclosed(run_id):
+            raise ApplicationError("docker did not answer", type="SandboxError")
+        return CleanupResult(grant_spent_usd="0.50")
+
+    @activity.defn(name="record_attempt")
+    async def record_attempt(record: AttemptRecord) -> None:
+        recorded.append(record)
+
+    @activity.defn(name="set_task_status")
+    async def set_task_status(request: TaskStatusRequest) -> str:
+        statuses.append(request)
+        return request.status
+
+    replaced = [load_task, route, run_harness, cleanup_run, record_attempt, set_task_status]
+    names = {_Definition.from_callable(a).name for a in replaced}
+    failure: BaseException | None = None
+    async with Worker(
+        env.client,
+        task_queue=test_review_loop.QUEUE,
+        workflows=[RunTask],
+        activities=[*(a for name, a in by_name.items() if name not in names), *replaced],
+    ):
+        handle = await env.client.start_workflow(
+            RunTask.run,
+            RunTaskInput(task="", repo="", task_id="t-unclosed"),
+            id=workflow_id or f"run-task-unclosed-{uuid.uuid4().hex[:8]}",
+            task_queue=test_review_loop.QUEUE,
+        )
+        try:
+            await handle.result()
+        except WorkflowFailureError as err:
+            failure = err
+        history = await handle.fetch_history()
+    return recorded, statuses, cleaned, history, failure
+
+
+async def test_a_failed_run_whose_cleanup_fails_counts_its_whole_limit_and_names_the_cleanup(env, caplog):  # noqa: F811
+    path = HISTORIES / "patched-failed-cleanup-cost.json"
+    with caplog.at_level(logging.ERROR):
+        recorded, statuses, cleaned, history, failure = await _cleanup_fails(
+            env, lambda request: True, workflow_id="run-task-patched-failed-cleanup-cost"
+        )
+
+    assert failure is not None
+    assert [(r.attempt.attempt, r.attempt.spent_usd, r.attempt.decision) for r in recorded] == [(1, "10.00", "final")]
+    assert "docker did not answer" in recorded[0].attempt.detail
+    assert {run_id.rsplit(":", 1)[1] for run_id in cleaned} == {"run-1"}, "no other run starts into the used-up limit"
+    end = statuses[-1]
+    assert (end.status, end.reason_kind, end.reason_facts) == (
+        "failed",
+        "run_cleanup_failed",
+        {"run": 1, "usd": "$10.00"},
+    )
+    assert "whole $10.00 spend limit" in end.reason
+    assert any(":run-1" in r.getMessage() and "whole spend limit" in r.getMessage() for r in caplog.records)
+    if os.environ.get("MH_RECORD_HISTORIES") and not path.exists():
+        path.write_text(_public(history.to_json()))
+
+
+async def test_one_parallel_attempt_whose_cleanup_fails_leaves_the_others_result_in_place(env):  # noqa: F811
+    author = test_review_loop.AUTHOR.label
+    recorded, statuses, _, _, failure = await _cleanup_fails(
+        env, lambda request: request.candidate.label == author, attempts=2
+    )
+
+    assert failure is None, "the other attempt finished, and the task goes on with it"
+    first_two = sorted(recorded[:2], key=lambda r: r.attempt.attempt)
+    assert [(r.attempt.candidate, r.attempt.decision, Decimal(r.attempt.spent_usd)) for r in first_two] == [
+        (author, "final", Decimal("5.00")),
+        (test_review_loop.REVIEWER_B.label, "finished", Decimal("1.00")),
+    ]
+    assert all(s.reason_kind != "run_cleanup_failed" for s in statuses)
+
+
+async def test_parallel_attempts_that_all_fail_name_the_cleanup_that_failed(env):  # noqa: F811 - the fixture
+    recorded, statuses, _, _, failure = await _cleanup_fails(
+        env, lambda request: True, attempts=2, unclosed=lambda run_id: run_id.endswith(":run-2")
+    )
+
+    assert failure is not None
+    assert sorted((r.attempt.attempt, Decimal(r.attempt.spent_usd)) for r in recorded) == [
+        (1, Decimal("0.50")),
+        (2, Decimal("5.00")),
+    ]
+    end = statuses[-1]
+    assert (end.status, end.reason_kind, end.reason_facts["run"]) == ("failed", "run_cleanup_failed", 2)
+
+
+async def test_a_review_run_whose_cleanup_fails_ends_the_task_and_counts_its_whole_limit(env):  # noqa: F811
+    recorded, statuses, _, _, failure = await _cleanup_fails(env, lambda request: request.prompt == "review")
+
+    assert failure is not None
+    assert [(r.attempt.tier, r.attempt.spent_usd, r.attempt.decision) for r in recorded] == [
+        ("standard", "1.00", "finished"),
+        ("review", "9.00", "final"),
+    ]
+    end = statuses[-1]
+    assert (end.status, end.reason_kind, end.reason_facts) == (
+        "failed",
+        "run_cleanup_failed",
+        {"run": 2, "usd": "$9.00"},
+    )
