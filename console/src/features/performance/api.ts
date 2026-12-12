@@ -135,8 +135,22 @@ export interface GoalCosts {
   goals: { goal_id: string; title: string; status: string; total: number; parts: Record<string, number> }[];
 }
 
+// One goal New goal showed as similar to one being written (SimilarShown.tsx), with its score and what was said.
+export interface ShownRow {
+  goal_id: string;
+  title: string;
+  score: number | null;
+  answer: string;
+  new_goal_id: string;
+  by: string;
+  at: string;
+}
+
 // The performance feature's calls; src/api.ts spreads them into `api`.
 export const performanceApi = {
+  // The titles are the goals', and the cut-off is the planning configuration's. A goal shown and its answer are
+  // `goal_similarity_judged`, which names no kind of change: a goal saved reads the table again.
+  similarShown: () => read<{ shown: ShownRow[]; cutoff: number; model: string }>("/v1/goals/similar/shown", { on: ["goal", "config"] }),
   performance: (span: { from: string; to: string }) => read<Performance>("/v1/performance" + query(span), { on: ["task", "spend"] }),
   performanceSeries: (span: { from: string; to: string; bucket: "day" | "week" }) =>
     read<PerformanceSeries>("/v1/performance/series" + query(span), { on: ["task", "spend"] }),

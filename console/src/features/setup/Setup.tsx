@@ -12,7 +12,7 @@ import { RepoPick } from "../goals/RepoPick";
 import { ModelKeysSection } from "../keys/ModelKeys";
 import { AccountChoice, TrackerChoice } from "../settings/TrackerDefaults";
 import { finishLater, useSetup, type Place, type Setup as Found, type SetupStep, type StepKey } from "./state";
-import { fresh, readNow, useData } from "../../data";
+import { fresh, useData } from "../../data";
 import { NotSent, useAction, type Run } from "../../action";
 
 // What a goal can start from, each with the New goal address that has it chosen.
@@ -46,7 +46,7 @@ function names(list: string[]): string {
   return list.length < 2 ? list.join("") : `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
 }
 
-function KeyStep({ found, onChanged }: { found: Found; onChanged: () => void }) {
+function KeyStep({ found }: { found: Found }) {
   const needed = found.keys!.keys.filter((key) => key.needed).map((key) => key.name);
   return (
     <>
@@ -56,7 +56,7 @@ function KeyStep({ found, onChanged }: { found: Found; onChanged: () => void }) 
       ) : (
         <Text mb="md">{needed.length ? `Add a key for ${names(needed)}. Your keys pay for your work${needed.length > 1 ? ", and Muxxy's models need one from each" : ""}.` : "Add a key. Your keys pay for your work."}</Text>
       )}
-      <ModelKeysSection embedded onChanged={onChanged} />
+      <ModelKeysSection embedded />
     </>
   );
 }
@@ -181,8 +181,8 @@ export function SetupPage() {
   const go = (step: StepKey) => setParams({ step });
   const panels: Record<StepKey, () => ReactNode> = {
     github: () => <GitHubStep found={setup} />,
-    // The keys section saves by itself: the step reads the keys again to show whether it is done.
-    key: () => <KeyStep found={setup} onChanged={() => void readNow(api.modelKeys())} />,
+    // The keys section saves by itself, and its answer is the keys the step shows whether it is done from.
+    key: () => <KeyStep found={setup} />,
     workspace: () => <WorkspaceStep found={setup} place={setup.place} />,
     goal: () => <GoalStep />,
   };

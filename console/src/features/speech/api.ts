@@ -1,0 +1,21 @@
+import { read, send } from "../../client";
+
+// Whether a microphone records, and which keys turn it on (GET /v1/me/speech).
+export interface Speech {
+  // Whether a press records: the user has a key for a provider with speech to text.
+  enabled: boolean;
+  // The providers with speech to text, and whether the user has each one's key.
+  providers: { provider: string; name: string; set: boolean }[];
+  // The longest recording taken, in seconds.
+  max_seconds: number;
+}
+
+// The speech feature's reads and sends; src/api.ts spreads them into `api`.
+export const speechApi = {
+  // A key set or removed changes the person's account, in this tab or another. The providers with speech to text
+  // and the longest recording are the deployment's configuration.
+  speech: () => read<Speech>("/v1/me/speech", { on: ["account", "config"] }),
+  // What a recording says, as text. It changes nothing a page shows.
+  speechHeard: (audio: Blob) =>
+    send<{ text: string }>("/v1/me/speech", { method: "POST", body: audio, headers: { "Content-Type": audio.type || "audio/webm" } }),
+};
