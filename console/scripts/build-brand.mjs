@@ -2,19 +2,22 @@
 
 // Builds the console's brand artwork from console/brand/source: `npm run brand`.
 //
-// It writes src/brand/muxxy-symbol.svg, the symbol optimized for the web and cut to the octopus, and
+// It writes src/brand/muxxy-symbol.svg, the symbol optimized for the web and cut to the octopus,
+// src/brand/muxxy-symbol-small.svg, the same for the octopus drawn beside a line of text, and
 // src/brand/muxxy-lockup.svg, the octopus with the magenta wordmark to its right, scaled up to read
 // at a header's size, on a canvas with no empty space around them.
 // The outputs are committed. The build is deterministic, so a second run changes no file.
 //
 // It also writes the browser icons and the web app manifest into public/, each showing the whole octopus:
 // favicon.svg, favicon.ico (16, 32 and 48 pixels), favicon-32.png, apple-touch-icon.png, icon-192.png,
-// icon-512.png, icon-maskable-512.png and site.webmanifest. resvg's WebAssembly build turns SVG into
-// pixels, so the bitmaps come out byte for byte the same on every machine.
+// icon-512.png, icon-maskable-512.png, logo-44.png and site.webmanifest. resvg's WebAssembly build turns
+// SVG into pixels, so the bitmaps come out byte for byte the same on every machine.
 //
 // Path precision 2 and the size limits come from docs/technical-design.md (Console, Brand). Artwork is
 // never redrawn or recolored: the optimizer only rewrites numbers and merges same-color paths, and the
-// lockup only places and scales the two drawings.
+// lockup only places and scales the two drawings. The one thing added is the cyan rim: each drawing is
+// built for the size it is shown at, and where the artwork's own rim is under RIM pixels there, its cyan
+// base is outlined in its own cyan until the rim is that wide (`rimmed`).
 // It also writes the splash's own two files: src/brand/wordmark.svg, the name alone, and
 // src/brand/tagline.svg, the divider cut from muxxy-full-lockup.svg with the tagline's words as text under it.
 
@@ -24,6 +27,7 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { initWasm, Resvg } from "@resvg/resvg-wasm";
 import { optimize } from "svgo";
+import { LOGO_HEIGHT, SMALL_LOGO_HEIGHT } from "../src/brand/sizes.ts";
 
 const consoleDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 const sourceDir = join(consoleDir, "brand", "source");
@@ -59,11 +63,22 @@ const PAD = 8;
 // The near-black behind the icons that cannot be transparent, and the browser's theme color.
 const BACKDROP = "#0a0a14";
 const THEME = "#670fdc";
+// The least width of the cyan rim around the octopus, in pixels at the size it is drawn. The artwork's own rim
+// is about 10 of its 1193 units: under a pixel at any size below about 120 pixels, so on a dark ground a small
+// octopus was a dark purple shape with no edge.
+const RIM = 1.75;
+// The symbol's cyan base, under everything else: the part outlined to make the rim wider.
+const BASE = /<path id="muxxy-symbol-base" fill="(#[0-9a-f]{6})"[^>]*\/>/;
+// How wide a browser draws a tab's icon, in pixels: favicon.svg is built for it.
+const TAB = 16;
 
 /**
  * The bitmaps in public/. `margin` is the share of each side left empty around the octopus, and
  * `backdrop` fills the square behind it when the icon cannot be transparent. The maskable icon keeps the
- * octopus inside the middle 80 percent, the part every launcher's mask leaves visible.
+ * octopus inside the middle 80 percent, the part every launcher's mask leaves visible. `shown` is how wide the
+ * image is drawn on a page when that is less than its own size, so its rim is built for that width.
+ * logo-44.png is the mark beside the name on the Privacy and Terms pages and in the invite email: drawn 44
+ * pixels square, at twice that so it stays sharp on a sharp screen.
  */
 const BITMAPS = [
   { name: "favicon-32.png", size: 32, margin: 0 },
@@ -71,6 +86,7 @@ const BITMAPS = [
   { name: "icon-192.png", size: 192, margin: 0 },
   { name: "icon-512.png", size: 512, margin: 0 },
   { name: "icon-maskable-512.png", size: 512, margin: 0.1, backdrop: BACKDROP },
+  { name: "logo-44.png", size: 88, shown: 44, margin: 0 },
 ];
 const ICO_SIZES = [16, 32, 48];
 
@@ -146,6 +162,58 @@ function tightSymbol(symbol) {
   const framed = symbol.replace(/\bviewBox="[^"]*"/, view);
   if (framed === symbol) throw new Error("the optimized symbol has no viewBox to reframe");
   return framed;
+}
+
+/** How tall the tight symbol and the lockup are, in the symbol's units: the octopus and the PAD around it. */
+const tallness = (symbol) => drawnBox(symbol).height + 2 * PAD;
+
+/** How wide the icons' square is, in the symbol's units. */
+const squareSide = (symbol) => octopusSquare(symbol).side;
+
+/** The symbol's cyan base path, and its color. */
+function basePath(symbol) {
+  const match = BASE.exec(symbol);
+  if (!match) throw new Error('the symbol has no cyan path "muxxy-symbol-base": the artwork\'s layout changed');
+  return { path: match[0], color: match[1] };
+}
+
+/**
+ * The width of the artwork's own cyan rim, in its units: how far the cyan base reaches past everything drawn
+ * over it, on its narrowest side.
+ */
+function artworkRim(symbol) {
+  const { path } = basePath(symbol);
+  const root = /^<svg\b[^>]*>/.exec(symbol)[0];
+  const outer = drawnBox(`${root}${path}</svg>`);
+  const inner = drawnBox(symbol.replace(path, ""));
+  return Math.min(
+    inner.x - outer.x,
+    inner.y - outer.y,
+    outer.x + outer.width - (inner.x + inner.width),
+    outer.y + outer.height - (inner.y + inner.height),
+  );
+}
+
+/**
+ * The symbol as it must be built to be shown `pixels` across its frame, which is `frame(symbol)` units, so its
+ * cyan rim is at least RIM pixels wide there. Where the artwork's own rim is narrower, the cyan base gets a
+ * rounded outline in its own cyan: the rim grows outward, and the body and its detail lines stay as they are.
+ * Large drawings, whose own rim is wide enough, come back unchanged.
+ */
+function rimmed(symbol, pixels, frame) {
+  const { path, color } = basePath(symbol);
+  const own = artworkRim(symbol);
+  // An outline reaching `out` units past the base makes the frame frame + 2 * out units, shown `pixels` across,
+  // and the rim own + out units. Solved for a rim of RIM pixels:
+  const out = ((RIM * frame(symbol)) / pixels - own) / (1 - (2 * RIM) / pixels);
+  if (out <= 0) return symbol;
+  // Round caps as well as round joins: the base path returns to its start without closing, and square ends
+  // there cut a notch into the outline at the top of the head.
+  const outlined = path.replace(
+    `fill="${color}"`,
+    `fill="${color}" stroke="${color}" stroke-width="${round(2 * out)}" stroke-linejoin="round" stroke-linecap="round"`,
+  );
+  return symbol.replace(path, () => outlined);
 }
 
 /**
@@ -224,14 +292,14 @@ function fromGroup(svg, id) {
   return svg.slice(at, svg.lastIndexOf("</svg>"));
 }
 
-/** Refuses a file that lost its title, passed its limit or holds a fill outside the colors it may have. */
+/** Refuses a file that lost its title, passed its limit or paints a fill or an outline outside the colors it may have. */
 function check(name, svg, limit, title = TITLE, allowed = BRAND_FILLS) {
   const bytes = Buffer.byteLength(svg, "utf8");
   if (bytes >= limit) throw new Error(`${name} is ${bytes} bytes, over its limit of ${limit}`);
   if (!svg.includes(`>${title}</title>`)) throw new Error(`${name} lost its title "${title}"`);
-  const fills = [...svg.matchAll(/\bfill[=:]"?\s*([^";\s>]+)/g)].map((m) => m[1].toLowerCase()).filter((f) => f !== "none");
-  const stray = fills.filter((fill) => !allowed.includes(fill));
-  if (stray.length) throw new Error(`${name} has fills outside the brand's colors: ${[...new Set(stray)]}`);
+  const paints = [...svg.matchAll(/\b(?:fill|stroke)[=:]"?\s*([^";\s>]+)/g)].map((m) => m[1].toLowerCase()).filter((f) => f !== "none");
+  const stray = paints.filter((paint) => !allowed.includes(paint));
+  if (stray.length) throw new Error(`${name} has fills or outlines outside the brand's colors: ${[...new Set(stray)]}`);
   return bytes;
 }
 
@@ -351,19 +419,25 @@ function manifest() {
   return `${JSON.stringify(body, null, 2)}\n`;
 }
 
+/** One bitmap icon's PNG bytes: the octopus built for the pixels it fills where it is shown, so its rim shows there. */
+function iconPng(symbol, bitmap) {
+  const built = rimmed(symbol, (bitmap.shown ?? bitmap.size) * (1 - 2 * bitmap.margin), squareSide);
+  return renderPng(iconSvg(built, octopusSquare(built), bitmap));
+}
+
 /** Writes the browser icons and the manifest into public/. */
 async function writePublic(symbol) {
-  const square = octopusSquare(symbol);
+  const tab = rimmed(symbol, TAB, squareSide);
 
   const faviconPath = join(publicDir, "favicon.svg");
   const oldFavicon = await readFile(faviconPath, "utf8").catch(() => null);
-  const favicon = leadingComments(oldFavicon) + reframe(symbol, square);
+  const favicon = leadingComments(oldFavicon) + reframe(tab, octopusSquare(tab));
   const faviconBytes = check("favicon.svg", favicon, SYMBOL_LIMIT);
   const faviconState = await writeIfChanged(faviconPath, favicon, oldFavicon);
   console.log(`${relative(consoleDir, faviconPath)}: ${faviconBytes} bytes, ${faviconState}`);
 
-  const binaries = BITMAPS.map((bitmap) => [bitmap.name, renderPng(iconSvg(symbol, square, bitmap))]);
-  const entries = ICO_SIZES.map((size) => ({ size, png: renderPng(iconSvg(symbol, square, { size, margin: 0 })) }));
+  const binaries = BITMAPS.map((bitmap) => [bitmap.name, iconPng(symbol, bitmap)]);
+  const entries = ICO_SIZES.map((size) => ({ size, png: iconPng(symbol, { size, margin: 0 }) }));
   binaries.push(["favicon.ico", ico(entries)]);
   for (const [name, bytes] of binaries) {
     const path = join(publicDir, name);
@@ -386,9 +460,13 @@ async function main() {
   const letters = await optimizeSource("muxxy-wordmark.svg", true);
   const stacked = await optimizeSource("muxxy-full-lockup.svg");
   const tagline = taglineDrawing(fromGroup(stacked, "tagline-divider"));
+  // The header and the footer show the symbol and the lockup LOGO_HEIGHT tall; the small symbol sits beside
+  // a line of text.
+  const logo = rimmed(symbol, LOGO_HEIGHT, tallness);
   const outputs = [
-    ["muxxy-symbol.svg", tightSymbol(symbol), SYMBOL_LIMIT],
-    ["muxxy-lockup.svg", lockup(symbol, wordmark), LOCKUP_LIMIT],
+    ["muxxy-symbol.svg", tightSymbol(logo), SYMBOL_LIMIT],
+    ["muxxy-symbol-small.svg", tightSymbol(rimmed(symbol, SMALL_LOGO_HEIGHT, tallness)), SYMBOL_LIMIT],
+    ["muxxy-lockup.svg", lockup(logo, wordmark), LOCKUP_LIMIT],
     // The splash's name keeps each letter its own path, so the splash can bring them in one by one.
     ["wordmark.svg", alone(drawing(letters), viewBoxOf(letters), TITLE), SPLASH_LIMIT],
     ["tagline.svg", tagline, SPLASH_LIMIT, TAGLINE, TAGLINE_FILLS],

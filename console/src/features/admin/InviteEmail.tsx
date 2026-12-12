@@ -157,7 +157,7 @@ export function inviteHtml(words: InviteWords, invite: Invite): string {
     `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f1fb;padding:24px 0"><tr><td align="center">` +
     `<table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:12px;border:1px solid #e3dcf5">` +
     `<tr><td style="padding:28px 32px 8px 32px"><table role="presentation" cellpadding="0" cellspacing="0"><tr>` +
-    `<td valign="middle"><img src="${safe(invite.link)}/icon-192.png" width="44" height="44" alt="" style="display:block;border-radius:10px"></td>` +
+    `<td valign="middle"><img src="${safe(invite.link)}/logo-44.png" width="44" height="44" alt="" style="display:block;border-radius:10px"></td>` +
     `<td valign="middle" style="padding-left:12px;${FONT};font-size:28px;font-weight:800;letter-spacing:-0.5px;color:${PURPLE}">Muxxy</td>` +
     `</tr></table></td></tr>` +
     `<tr><td style="padding:2px 32px 0 32px;${FONT};font-size:12px;line-height:16px;font-weight:600;color:${SOFT}">${safe(TAGLINE)}</td></tr>` +

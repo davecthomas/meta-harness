@@ -39,6 +39,8 @@ test("the rank is a big number, and the board opens with Muxxy in its place amon
   expect(marks).toHaveLength(1);
   expect(within(table).getByTestId("board-row-muxxy").contains(marks[0])).toBe(true);
   expect(marks[0].getAttribute("height")).toBe("20");
+  // The small symbol, built with a cyan rim that shows at the height of text on a dark background.
+  expect(marks[0].getAttribute("src")).toContain("muxxy-symbol-small.svg");
   // No fine print under the board: the rows and the figures are the whole of it.
   expect(screen.queryByTestId("board-candid")).toBeNull();
   expect(screen.queryByText("Lower is better.")).toBeNull();

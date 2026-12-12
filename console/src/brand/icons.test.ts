@@ -66,3 +66,8 @@ describe("site.webmanifest", () => {
     expect(publicFiles).toContain(publicName(src));
   });
 });
+
+// The Privacy and Terms pages and the invite email draw the mark 44 pixels square, from the console's address.
+test("the mark built for 44 pixels is in public/", () => {
+  expect(publicFiles).toContain("logo-44.png");
+});
