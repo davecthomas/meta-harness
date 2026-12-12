@@ -154,6 +154,7 @@ from meta_harness.planner import (
     shipped,
     filings,
 )
+from meta_harness.planner import refs as ref_rule
 from meta_harness.planner.watch import WatchIn
 from meta_harness.planner.sweep import (
     FOLLOW_UP_SECONDS,
@@ -1436,38 +1437,12 @@ def create_app(
     def checked_refs(
         refs: list[str], goal_repos: list[str], scheme: str | None = None, settings: dict | None = None
     ) -> list[tuple[str, str]]:
-        """Each ref with its repo's registry name. 422 for a malformed ref, one outside the goal's repos, or one
-        of another tracker than the goal's (scheme): a goal's issues are all in one tracker. settings: what
-        the goal told its tracker, which says whether an issue is one of its (a Jira issue of its project)."""
-        allowed = {name.lower(): name for name in goal_repos}
-        source = bound_tracker(scheme, goal_repos, settings) if hasattr(tracker, "named") else tracker
-        pairs, wrong = [], []
-        for ref in dict.fromkeys(refs):
-            # A task kept in the meta-harness may join any goal, whatever its tracker.
-            kept = hasattr(tracker, "adapter") and ref.startswith(f"{tracker_registry.OWN.scheme}:")
-            if scheme and hasattr(tracker, "named") and not kept and not ref.startswith(f"{scheme}:"):
-                wrong.append(f"{ref} is not a {scheme} issue, and the goal's tracker is {scheme}")
-                continue
-            try:
-                # The tracker the ref names says which repo the issue's work is done in.
-                reader = tracker.named(tracker_registry.OWN.scheme) if kept else source
-                repo = reader.repo_of(ref) if hasattr(reader, "repo_of") else parse_ref(ref)[0]
-            except (ValueError, TrackerError) as err:
-                wrong.append(
-                    f"{ref} cannot be one of the goal's issues: {err}. A ref is github:<owner>/<repo>#<number>, "
-                    "or jira:<PROJECT>-<number>"
-                )
-                continue
-            if repo.lower() not in allowed:
-                wrong.append(f"{ref} is in {repo}, which is not one of the goal's repos")
-                continue
-            # The repo's name as the registry spells it, so one issue has one ref whatever case was typed.
-            if ref.startswith("github:"):
-                ref = f"github:{allowed[repo.lower()]}#{parse_ref(ref)[1]}"
-            pairs.append((ref, allowed[repo.lower()]))
-        if wrong:
+        """Each ref with its repo's registry name, by the rule Find issues also asks (planner/refs.py). 422 with
+        every reason when one is refused. scheme: the goal's tracker. settings: what the goal told its tracker."""
+        answered = ref_rule.answers(refs, goal_repos, tracker, bound_tracker, scheme, settings).values()
+        if wrong := [answer.why() for answer in answered if answer.refused]:
             raise errors.YoursToFix("; ".join(wrong))
-        return pairs
+        return [(answer.ref, answer.repo) for answer in answered]
 
     def add(goal: dict, who: str, refs: list[str], said: list[str]) -> list[str]:
         """Hold refs for the goal, and record each one held as issue_added. One an open goal holds is left out,
@@ -2209,7 +2184,7 @@ def create_app(
         # The issue is one of the goal's own: of its Jira project, or of a repo it names. Any other was read
         # with the deployment's account and saved as the goal's specification, whoever could see it.
         checked_refs([str(spec.ref)], names, scheme, body.tracker_settings)
-        reader = bound_tracker(scheme, names, body.tracker_settings) if hasattr(tracker, "named") else tracker
+        reader = ref_rule.reader(tracker, bound_tracker, scheme, names, body.tracker_settings)
         try:
             issue = await reader.read(spec.ref)
         except (TrackerError, ValueError) as err:
@@ -3154,7 +3129,7 @@ def create_app(
     close_removed.register(app, operator, load, tracker)
     goal_cleanup.register(app, operator)
     spec_files.register(app, operator, readable)
-    issue_finder.register(app, operator, readable, bound_tracker, goal_settings)
+    issue_finder.register(app, operator, readable, tracker, bound_tracker, goal_settings)
 
     async def spec_issue(
         ref: str, scheme: str | None, names: list[str], settings: dict[str, str], who: str = ""
@@ -3173,7 +3148,7 @@ def create_app(
                 await goal_repos([parse_ref(ref)[0]], owners.asking() or "")
             except ValueError as err:
                 raise errors.YoursToFix(f"{ref} is not an issue's ref: {err}") from err
-        reader = bound_tracker(scheme, spelled, settings) if hasattr(tracker, "named") else tracker
+        reader = ref_rule.reader(tracker, bound_tracker, scheme, spelled, settings)
         try:
             return await reader.read(ref)
         except (TrackerError, ValueError) as err:
