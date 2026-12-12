@@ -4,6 +4,10 @@ An operator starts a task over when its pull request is not worth finishing: it 
 work took a wrong turn. The task then runs fresh from the current base. Its old pull request is closed with a
 comment saying why, and its branch is deleted, so the new run's branch and pull request are the only ones.
 Only the control plane writes to the code host, so the workflow does this, never the task service.
+
+The close is recorded here too, as `pull_request_closed`. The planner's sweep records the end only of the pull
+request a task holds now. Once the new run publishes, the task holds the new one, so the sweep never reads the old
+one again.
 """
 
 from dataclasses import dataclass
@@ -12,7 +16,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from meta_harness import outbound
-from meta_harness.run_service import provenance
+from meta_harness.run_service import events, provenance
 from meta_harness import code_hosts
 
 SAID = (
@@ -31,9 +35,10 @@ class RestartRequest:
 
 @activity.defn
 async def close_for_restart(request: RestartRequest) -> str:
-    """Closes the task's open pull request with a comment, and deletes its branch. Returns what it did. A
-    local repo has no pull request on a code host: nothing is done. A pull request already closed, or a branch
-    already gone, is left as it is, so a retried activity repeats nothing."""
+    """Closes the task's open pull request with a comment, deletes its branch, and records the close. Returns
+    what it did. A local repo has no pull request on a code host: nothing is done. A pull request already closed,
+    or a branch already gone, is left as it is, so a retried activity repeats nothing. A pull request that had
+    merged did not close, so no close is recorded: its merge is its end."""
     if code_hosts.is_local(request.repo):
         return "a local repo has no pull request to close"
     signed = provenance.Provenance(provenance.COMMENT, task=request.task_id)
@@ -43,5 +48,14 @@ async def close_for_restart(request: RestartRequest) -> str:
         closed = await code_hosts.of().close_pull_request(repo, number, body, request.branch, provenance=signed)
     except code_hosts.CodeHostError as err:
         raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
+    if not closed.startswith(code_hosts.LEFT_MERGED):
+        events.emit(
+            "pull_request_closed",
+            {"pr_url": request.pr_url},
+            task_id=request.task_id,
+            # The id the goal sweep makes for the same close (planner/sweep.py _emit_end), so a retry, or a sweep
+            # that finds it, records it once.
+            event_id=events.stable_id(request.task_id, "pull_request_closed", request.pr_url),
+        )
     activity.logger.info("close_for_restart: %s: %s", request.pr_url, closed)
     return closed
