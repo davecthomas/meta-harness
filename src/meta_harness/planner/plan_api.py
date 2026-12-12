@@ -68,6 +68,8 @@ class DraftIn(BaseModel):
 class ItemIn(BaseModel):
     ref: str = Field(min_length=1, max_length=300)
     decision: str = Field(min_length=1, max_length=20)
+    # The reason's kind, sent back as it was read (plans.OPENINGS): left out, it is read from the reason's opening.
+    kind: str = Field(default="", max_length=20)
     reason: str = Field(default="", max_length=2000)
     depends_on: list[str] = []
     replaced_by: list[str] = []
