@@ -20,7 +20,7 @@
 
 The planner process serves it for every kind, until the run service has an
 HTTP API of its own. Every save and rollback is a `config_changed` event with
-the operator as actor.
+the operator as actor, and runs the owning service's on_change.
 """
 
 from meta_harness import errors
@@ -63,9 +63,12 @@ def router(
     operator: Callable[..., str],
     events: Any,
     extra_check: Callable[[str, dict[str, Any]], list[str]] | None = None,
+    on_change: Callable[[str, dict[str, Any]], None] | None = None,
 ) -> APIRouter:
     """The configuration API. extra_check adds the owning service's own reasons to refuse a document, such as
-    the planner's: a repo an open goal names cannot leave the registry."""
+    the planner's: a repo an open goal names cannot leave the registry. on_change is what the owning service does
+    once a version is active, with its kind and document, such as the planner's: a setting the save fixed leaves
+    what needs the operator at once."""
     api = APIRouter()
 
     def refuse_extra(kind: str, document: dict[str, Any]) -> None:
@@ -92,6 +95,8 @@ def router(
             },
             actor=who,
         )
+        if on_change:
+            on_change(kind, saved["document"])
 
     # Reading configuration is a sysadmin's, as changing it is: it names every repo, the trackers' site and
     # projects, and who saved each version. A user reads what they need from /v1/me/defaults, /v1/trackers
