@@ -1,10 +1,11 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
+import { CHECK_FIRST, NOTHING_CHANGED } from "../../action";
 import type { Goal } from "../../api";
 import { theme } from "../../theme";
-import { BudgetAlert, BudgetMark, BudgetRow, ResumeBudget } from "./budget";
+import { BudgetAlert, BudgetMark, BudgetRow, RaiseGoalBudget, ResumeBudget } from "./budget";
 import { GoalProgress } from "./GoalBoard";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -119,4 +120,77 @@ test("a watching goal's budget says per month, with the month's spend", () => {
   const issues = [{ ref: "github:o/r#1", repo: "o/r", state: "open", depends_on: [], refused_reason: null, task_id: "t-1", task_status: "running", task_status_reason: null, pr_url: null, pr_state: null, checks: null }];
   inPage(<GoalProgress issues={issues} spend={{ "t-1": 99 }} budget="10" goal={goal({ budget_period: "month", spent_usd: "3.5000", cost_usd: "99.00" })} />);
   expect(screen.getByTestId("goal-progress").textContent).toContain("$3.50 spent this month of $10.00 per month");
+});
+
+const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
+const lost = () => Promise.reject(new TypeError("Failed to fetch"));
+const REFUSED = "The goal is not stopped by its budget.";
+// A goal stopped by its budget, as its reads serve it.
+const STOPPED = goal({ status: "budget_exhausted", budget_alert: BLOCKED, moves: ["raise_budget", "cancel"], spent_usd: "26.7900", budget_resume_to: "45.0000" });
+
+// Serves the goal's reads, and answers its resume with `resume`.
+function serveResume(resume: () => Promise<Response>) {
+  vi.stubGlobal("fetch", (url: string) => (url.endsWith("/resume-budget") ? resume() : json({ ...STOPPED, issues: [] })));
+}
+
+async function pressResume() {
+  inPage(<BudgetAlert goal={STOPPED} onResumed={() => undefined} />);
+  fireEvent.click(screen.getByRole("button", { name: "Raise budget" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Raise to $45.00 and carry on" }));
+  return screen.findByTestId("action-failed");
+}
+
+test("a resume with no answer says Muxxy may have raised the budget, with the error under Details, and keeps the dialog open", async () => {
+  serveResume(lost);
+  const failed = await pressResume();
+  expect(failed.textContent).toContain(CHECK_FIRST);
+  expect(failed.textContent).not.toContain(NOTHING_CHANGED);
+  expect(within(failed).getByTestId("said-details").textContent).toContain("Failed to fetch");
+  expect(within(screen.getByRole("dialog")).getByTestId("action-failed")).toBe(failed);
+});
+
+test("a refused resume says why and that nothing changed", async () => {
+  serveResume(() => json({ detail: REFUSED }, 409));
+  const failed = await pressResume();
+  expect(failed.textContent).toContain(`${REFUSED} ${NOTHING_CHANGED}`);
+});
+
+test("reopening the dialog after a failed resume shows no failure", async () => {
+  serveResume(() => json({ detail: REFUSED }, 409));
+  await pressResume();
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "Raise budget" }));
+  await screen.findByRole("button", { name: "Raise to $45.00 and carry on" });
+  expect(screen.queryByTestId("action-failed")).toBeNull();
+});
+
+test("on a task's page, a raise with no answer says Muxxy may have raised the budget, and a refused one that nothing changed", async () => {
+  let answer: () => Promise<Response> = lost;
+  serveResume(() => answer());
+  // No onResumed: the raise is sent all the same.
+  inPage(<RaiseGoalBudget goalId="g-1" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Raise the goal's budget and carry on" }));
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain(CHECK_FIRST);
+  expect(within(failed).getByTestId("said-details").textContent).toContain("Failed to fetch");
+
+  answer = () => json({ detail: REFUSED }, 409);
+  fireEvent.click(screen.getByRole("button", { name: "Raise the goal's budget and carry on" }));
+  await waitFor(() => expect(screen.getByTestId("action-failed").textContent).toContain(`${REFUSED} ${NOTHING_CHANGED}`));
+});
+
+test("a failed read of the goal's budget shows what the error said under Details", async () => {
+  vi.stubGlobal("fetch", lost);
+  inPage(<RaiseGoalBudget goalId="g-1" />);
+  const failed = await screen.findByTestId("read-failed");
+  expect(within(failed).getByTestId("said-details").textContent).toContain("Failed to fetch");
+});
+
+test("the dialog given only the goal's id shows what a failed read of the goal said under Details", async () => {
+  vi.stubGlobal("fetch", lost);
+  inPage(<ResumeBudget goalId="g-1" />);
+  fireEvent.click(screen.getByRole("button", { name: "Raise budget" }));
+  const failed = await screen.findByTestId("read-failed");
+  expect(within(failed).getByTestId("said-details").textContent).toContain("Failed to fetch");
 });

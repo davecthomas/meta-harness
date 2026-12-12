@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
+import { CHECK_FIRST, NOTHING_CHANGED } from "../../action";
 import { api, type IssueProgress } from "../../api";
 import { useData } from "../../data";
 import { theme } from "../../theme";
@@ -59,8 +60,9 @@ const ISSUES_URL = "/v1/goals/g-1/issues";
 
 type Asked = { url: string; method: string; body: any };
 
-// fetch as the planner answers it: each route's answers in turn, the last one again after that.
-function stub(routes: Record<string, { status: number; body: unknown }[]>): Asked[] {
+// fetch as the planner answers it: each route's answers in turn, the last one again after that. "lost": no answer
+// comes back.
+function stub(routes: Record<string, ({ status: number; body: unknown } | "lost")[]>): Asked[] {
   const asked: Asked[] = [];
   const seen: Record<string, number> = {};
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
@@ -71,6 +73,7 @@ function stub(routes: Record<string, { status: number; body: unknown }[]>): Aske
     const n = seen[path] ?? 0;
     seen[path] = n + 1;
     const answer = answers[Math.min(n, answers.length - 1)];
+    if (answer === "lost") return Promise.reject(new TypeError("Failed to fetch"));
     return Promise.resolve(new Response(JSON.stringify(answer.body), { status: answer.status, headers: { "Content-Type": "application/json" } }));
   });
   return asked;
@@ -205,7 +208,7 @@ test("a running task's card says so, and a draft refused while it runs shows the
   fireEvent.click(within(card).getByRole("button", { name: "Fix with AI" }));
   const shown = await within(card).findByTestId("fix-later");
   expect(shown.textContent).toContain(later);
-  expect(within(card).queryByTestId("fix-failed")).toBeNull();
+  expect(within(card).queryByTestId("action-failed")).toBeNull();
   expect(screen.queryByTestId("fix-draft")).toBeNull();
   expect(accepts(asked)).toHaveLength(0);
 });
@@ -237,17 +240,80 @@ test("a draft kept while the task ran is offered for the next run, and Draft aga
   expect(accepts(asked)).toHaveLength(0);
 });
 
-test("a failed draft says so on the card, and nothing changes", async () => {
+test("a failed draft says the planner's reason on the card, and the card is as it was", async () => {
   const asked = stub({ [DRAFT_URL]: [{ status: 502, body: { detail: "the model did not finish (length). Try Fix with AI again" } }] });
   board();
 
   fireEvent.click(screen.getByRole("button", { name: "Fix with AI" }));
-  const failed = await screen.findByTestId("fix-failed");
-  expect(failed.textContent).toContain("Fix with AI failed: the model did not finish (length)");
-  expect(failed.textContent).toContain("Nothing was changed.");
+  const card = screen.getByTestId("column-queued");
+  const failed = await within(card).findByTestId("action-failed");
+  expect(failed.textContent).toContain("the model did not finish (length)");
   expect(screen.queryByTestId("fix-draft")).toBeNull();
   expect(accepts(asked)).toHaveLength(0);
-  expect(within(screen.getByTestId("column-queued")).getByText("medium")).toBeTruthy();
+  expect(within(card).getByText("medium")).toBeTruthy();
+});
+
+test("a draft with no answer never says nothing was changed, and shows the error under Details", async () => {
+  stub({ [DRAFT_URL]: ["lost"] });
+  board();
+
+  fireEvent.click(screen.getByRole("button", { name: "Fix with AI" }));
+  const failed = await within(screen.getByTestId("column-queued")).findByTestId("action-failed");
+  expect(failed.textContent).toContain(CHECK_FIRST);
+  expect(failed.textContent).not.toContain("Nothing was changed");
+  expect(failed.textContent).not.toContain(NOTHING_CHANGED);
+  expect(within(failed).getByTestId("said-details").textContent).toContain("Failed to fetch");
+});
+
+test("a refused draft says why on the card and that nothing changed", async () => {
+  stub({ [DRAFT_URL]: [{ status: 409, body: { detail: "The goal is not open." } }] });
+  board();
+
+  fireEvent.click(screen.getByRole("button", { name: "Fix with AI" }));
+  const failed = await within(screen.getByTestId("column-queued")).findByTestId("action-failed");
+  expect(failed.textContent).toContain(`The goal is not open. ${NOTHING_CHANGED}`);
+});
+
+test("a refused Draft again says why beside it, and the draft shown stays", async () => {
+  const kept = { ...DRAFTS, kept: true, drafts: [{ ...DRAFTS.drafts[0], text: "- `pytest -k kept`" }] };
+  stub({ [DRAFT_URL]: [{ status: 200, body: kept }, { status: 409, body: { detail: "The goal is not open." } }] });
+  board();
+
+  const draft = await openDraft();
+  fireEvent.click(within(draft).getByRole("button", { name: "Draft again" }));
+  const failed = await within(within(draft).getByTestId("fix-kept")).findByTestId("action-failed");
+  expect(failed.textContent).toContain(`The goal is not open. ${NOTHING_CHANGED}`);
+  expect((within(draft).getByRole("textbox", { name: "Draft of Acceptance checks" }) as HTMLTextAreaElement).value).toBe("- `pytest -k kept`");
+  // The card's own button pressed nothing, so it shows no failure.
+  expect(within(screen.getByTestId("column-queued")).queryByTestId("action-failed")).toBeNull();
+});
+
+test("an accept with no answer says Muxxy may have added the draft, with the error under Details, and keeps the draft", async () => {
+  stub({ [DRAFT_URL]: [{ status: 200, body: DRAFTS }], [ACCEPT_URL]: ["lost"], [ISSUES_URL]: [{ status: 200, body: { issues: [MARKED] } }] });
+  board();
+
+  const draft = await openDraft();
+  fireEvent.click(within(draft).getByRole("button", { name: "Accept" }));
+  const failed = await within(draft).findByTestId("action-failed");
+  expect(failed.textContent).toContain(CHECK_FIRST);
+  expect(failed.textContent).not.toContain(NOTHING_CHANGED);
+  expect(within(failed).getByTestId("said-details").textContent).toContain("Failed to fetch");
+  expect(screen.getByTestId("fix-draft")).toBeTruthy();
+});
+
+test("a refused accept says why and that nothing changed, and a new draft shows no failure", async () => {
+  stub({ [DRAFT_URL]: [{ status: 200, body: DRAFTS }], [ACCEPT_URL]: [{ status: 409, body: { detail: "The issue is closed." } }] });
+  board();
+
+  const draft = await openDraft();
+  fireEvent.click(within(draft).getByRole("button", { name: "Accept" }));
+  const failed = await within(draft).findByTestId("action-failed");
+  expect(failed.textContent).toContain(`The issue is closed. ${NOTHING_CHANGED}`);
+
+  fireEvent.click(within(draft).getByRole("button", { name: "Discard" }));
+  await waitFor(() => expect(screen.queryByTestId("fix-draft")).toBeNull());
+  const again = await openDraft();
+  expect(within(again).queryByTestId("action-failed")).toBeNull();
 });
 
 test("a board with no goal named, or an issue with no marks, offers no Fix with AI", () => {

@@ -2,7 +2,8 @@ import { IssueLink } from "../../components/ui";
 import { useEffect, useState } from "react";
 import { Alert, Button, Checkbox, Group, List, Loader, Modal, Paper, Stack, Text } from "@mantine/core";
 import { api, type IssueProgress } from "../../api";
-import { errorText, ReadFailed } from "../../components/ReadFailed";
+import { ReadFailed } from "../../components/ReadFailed";
+import { Failed } from "../../components/Failed";
 import { fresh, useData } from "../../data";
 import { useAction } from "../../action";
 
@@ -40,30 +41,29 @@ function ChooseDialog({ goalId, onClose, onDone }: { goalId: string; onClose: ()
   }, [goalId]);
   const current = opening === "landed" || (opening === "failed" && read.error === null);
   const issues: IssueProgress[] | null = current && read.data ? notReady(read.data.issues) : null;
-  const failed = opening === "failed" && !issues ? read.error : null;
-  const [error, setError] = useState<string | null>(null);
-  const { busy: saving, act } = useAction();
+  const readFailed = opening === "failed" && !issues ? read.error : null;
+  // A failed save is said above the dialog's buttons, with what to do next (action.ts).
+  const { busy: saving, failed, act } = useAction();
+  // The choice was saved, and left the goal nothing to plan, so it did not start.
+  const [unplanned, setUnplanned] = useState(false);
   const [included, setIncluded] = useState<string[]>([]);
 
   const save = () =>
     act(async (run) => {
-      try {
-        // The store reads the goal, its issues and the needs again before the button lets go.
-        const answer = await run(api.chooseStatuses(goalId, included, issues!.map((i) => i.ref).filter((ref) => !included.includes(ref))));
-        onDone();
-        if (answer.planned) onClose();
-        else setError("Your choice is saved. The goal has no issues left to plan, so it hasn't started. Add issues to it, then start it.");
-      } catch (err) {
-        setError(errorText(err));
-      }
+      setUnplanned(false);
+      // The store reads the goal, its issues and the needs again before the button lets go.
+      const answer = await run(api.chooseStatuses(goalId, included, issues!.map((i) => i.ref).filter((ref) => !included.includes(ref))));
+      onDone();
+      if (answer.planned) onClose();
+      else setUnplanned(true);
     });
 
   const needs = [...new Set((issues ?? []).map((i) => i.awaits_status))].join(" or ");
   return (
     <Modal opened onClose={onClose} title="Issues that aren't ready" size="lg">
       <Stack gap="md">
-        {failed && <ReadFailed what="the goal's issues" error={failed} />}
-        {!issues && !failed && <Loader aria-label="Loading the issues" />}
+        {readFailed && <ReadFailed what="the goal's issues" error={readFailed} more={read.more} />}
+        {!issues && !readFailed && <Loader aria-label="Loading the issues" />}
         {issues?.length === 0 && <Text size="sm">Every issue is ready now.</Text>}
         {issues && issues.length > 0 && (
           <>
@@ -75,7 +75,12 @@ function ChooseDialog({ goalId, onClose, onDone }: { goalId: string; onClose: ()
             </Checkbox.Group>
           </>
         )}
-        {error && <Alert color="red" variant="light">{error}</Alert>}
+        {unplanned && (
+          <Alert color="yellow" variant="light">
+            Your choice is saved. The goal has no issues left to plan, so it hasn't started. Add issues to it, then start it.
+          </Alert>
+        )}
+        {failed && <Failed failure={failed} />}
         <Group justify="flex-end">
           <Button variant="default" onClick={onClose}>Close</Button>
           {issues && issues.length > 0 && (
