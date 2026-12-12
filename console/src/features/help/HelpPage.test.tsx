@@ -138,6 +138,21 @@ test("an address that names no topic opens Help at its start", () => {
   expect(screen.getByTestId("where").textContent).toBe("/help");
 });
 
+// Pause is a goal's button, and a failed task has ended, so its page offers no Cancel (moves.CANCELABLE). The
+// topics that say what a task's page shows name only the buttons it draws.
+test("Help names only the buttons a task's page draws: no Pause, and no Cancel on a failed task", () => {
+  const text = (slug: string) => TOPICS.find((t) => t.slug === slug)!.blocks.flatMap(words).join("\n");
+  const all = TOPICS.flatMap((t) => t.blocks.flatMap(words)).join("\n");
+  expect(all).not.toContain("Pause and Cancel always show");
+  expect(all).not.toContain("Pause, Cancel and End the task always show");
+  for (const slug of ["spend-limits", "stuck-tasks"]) expect(text(slug)).not.toMatch(/\bPause\b/);
+  const retrying = TOPICS.flatMap((t) => t.blocks).flatMap((b) => (b.kind === "terms" ? b.items : [])).find(([name]) => name === "The Task Manager is about to retry a failed task");
+  expect(retrying?.[1]).not.toMatch(/\bCancel\b[^.]*\bshows?\b/);
+  // While the Task Manager is about to raise a held task's limit, the buttons Help names are ones the console draws.
+  expect(text("spend-limits")).toContain("End the task and Cancel task still show.");
+  for (const label of ["End the task", "Cancel task"]) expect(Object.values(SOURCES).some((source) => source.includes(`label="${label}"`))).toBe(true);
+});
+
 test("the goal's tabs topic names the five tabs", () => {
   const topic = TOPICS.find((t) => t.slug === "goal-tabs");
   expect(topic).toBeDefined();
