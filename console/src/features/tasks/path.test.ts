@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { MhEvent } from "../../api";
-import { STEP_EVENTS, candidateName, linkLabel, mergeChecksTitle, rows, span, steps, totals, withWait } from "./path";
+import { STEP_EVENTS, candidateName, linkLabel, mergeChecksTitle, onBaseToo, rows, span, steps, totals, withBaseFailures, withWait } from "./path";
 import { leaks } from "../../said";
 
 let n = 0;
@@ -162,6 +162,28 @@ test("a task waiting for the code host's checks says so, after its pull request 
   expect(steps(merged).at(-1)!.title).toBe("Waiting for the merge commit's checks");
   const closed = [...merged, ev("task_status_changed", { from: "running", to: "closed", reason: "merged" }, 300)];
   expect(steps(closed).at(-1)!.kind).toBe("end");
+});
+
+test("a check that fails on the default branch too is named beside the pass, apart from the change's own failures", () => {
+  const path = steps([
+    ...START(), ...run(1, "task", "standard", 60, "0.05"),
+    ev("pull_request_opened", { pr_url: "https://github.com/o/r/pull/9", files: ["a"] }, 4),
+    ev("pull_request_checks", { state: "failed", failed: ["tests"], inherited: ["lint"] }, 300),
+    ...run(2, "fix", "fix", 60, "0.05"),
+    ev("pull_request_checks", { state: "passed", failed: [], inherited: ["lint"] }, 300),
+    ...run(3, "review", "review", 30, "0.1"), REVIEWED(1, "clean", 0),
+    ev("pull_request_merged", { pr_url: "https://github.com/o/r/pull/9", merge_sha: "58e544902fca" }, 5),
+    ev("merge_checks", { merge_sha: "58e544902fca", state: "passed", failed: [], inherited: ["lint", "e2e"] }, 420),
+  ]);
+  const checks = path.filter((s) => s.kind === "checks" || s.kind === "merge_checks").map((s) => [s.title, s.detail, s.tone]);
+  expect(checks).toEqual([
+    ["Checks failed", "tests. lint fails on the default branch too", "bad"],
+    ["Checks passed", "lint fails on the default branch too", "ok"],
+    ["Merge commit's checks passed", "lint and e2e fail on the default branch too", "ok"],
+  ]);
+  expect(withBaseFailures("", undefined)).toBe("");
+  expect(withBaseFailures("tests", [])).toBe("tests");
+  expect(onBaseToo(["a", "b", "c"])).toBe("a, b and c fail on the default branch too");
 });
 
 test("the time a task waits for the code host's checks counts as waiting, and is said apart", () => {

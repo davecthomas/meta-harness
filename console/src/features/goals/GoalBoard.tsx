@@ -10,6 +10,7 @@ import { PrLink, StatusBadge, IssueLink } from "../../components/ui";
 import { BOX_BORDER_WIDTH, useBoxBorder, type BoxColor } from "../../components/boxBorder";
 import { projection } from "../tasks/Spend";
 import { NowLine } from "../tasks/TaskPath";
+import { withBaseFailures } from "../tasks/path";
 import { SizeBadge, SizingDoubts, SplitWindows, gapText, heldButtons } from "./sizing";
 import { SummarySource } from "./SummarySource";
 import { FixIssue } from "./FixIssue";
@@ -171,7 +172,7 @@ function IssueCard(props: {
             {checks && props.system ? (
               <Badge size="xs" variant="light" color="gray">checks waiting</Badge>
             ) : checks && (
-              <Tooltip label={issue.checks?.failed.length ? `Failing: ${issue.checks.failed.join(", ")}` : `Checks ${checks}`}>
+              <Tooltip label={withBaseFailures(issue.checks?.failed.length ? `Failing: ${issue.checks.failed.join(", ")}` : `Checks ${checks}`, issue.checks?.inherited)}>
                 <Badge size="xs" variant="light" color={checks === "passed" ? "teal" : checks === "failed" ? "red" : "yellow"}>checks {checks}</Badge>
               </Tooltip>
             )}

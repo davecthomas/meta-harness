@@ -65,6 +65,10 @@ export interface PullChecks {
   state: "pending" | "passed" | "failed" | "none";
   passed: number;
   failed: string[];
+  // On a pull request's head, the failed checks that fail on the default branch too: not the change's to fix, so
+  // they are not in failed, and a head whose every failure is one of these has passed. A server from before it
+  // sent this counts them as failed.
+  inherited?: string[];
   total: number;
   // GitHub has workflows for this commit that have not started: more checks are coming.
   waiting_to_start?: boolean;
