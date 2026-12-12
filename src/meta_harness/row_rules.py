@@ -6,7 +6,9 @@ role `muxxy_app`, to which the row rules below apply, so a query that names no o
 Work that names nobody, such as a service's own loop, reads every row, as before.
 
 The rules hold reads only. A write in a user's request is theirs already, and a rule on writes would refuse an
-insert that reads back a row the writer may not read, such as an event about no goal.
+insert that reads back a row the writer may not read, such as an event about no goal. Postgres still holds an upsert
+(`ON CONFLICT DO UPDATE`) and a write that returns its row (`RETURNING`) to the read rule. So a write of a row its
+writer may not read, such as a cost of no goal, opens its session as `Work.for_deployment`.
 
 `planner.goal` holds the rule itself. A table that names a goal shows the rows of the goals its reader may see,
 and one that names only a task shows the rows of the tasks they may see: the rule is said once. Events are read
