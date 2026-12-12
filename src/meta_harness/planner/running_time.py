@@ -36,16 +36,15 @@ def _status_change(event: dict) -> dict | None:
 def _planning_tasks(goal: dict, ordered: list[dict]) -> set[str]:
     """The goal's planning tasks, which are not work: those its planning runs started, its planning task now,
     and every task made as a planning type, such as a review of the plan, which records no planning run."""
-    found = {(e.get("payload") or {}).get("task_id") for e in ordered if e["event_type"] == "plan_requested"}
-    found |= {
+    found: list[Any] = [(e.get("payload") or {}).get("task_id") for e in ordered if e["event_type"] == "plan_requested"]
+    found += [
         e.get("task_id") or (e.get("payload") or {}).get("task_id")
         for e in ordered
         if e["event_type"] == "task_created"
         and (e.get("payload") or {}).get("task_type") in planning_spend.PLANNING_TYPES
-    }
-    found.add(goal.get("plan_task_id"))
-    found.discard(None)
-    return found
+    ]
+    found.append(goal.get("plan_task_id"))
+    return {str(task_id) for task_id in found if task_id}
 
 
 def figure(goal: dict, events: list[dict], now: datetime) -> dict:
