@@ -8,7 +8,7 @@ from decimal import Decimal
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import db
+from meta_harness import db, kept
 from meta_harness.health import rules, store
 from meta_harness.health.settings import Settings
 from meta_harness.planner.service import create_app
@@ -30,6 +30,12 @@ HEALTH = Settings(
     label="muxxy-sysadmin-system-health", assignee="acct-1", repo="o/muxxy", lines=rules.Lines(),
     monthly_budget=Decimal("200"), level="standard",
 )  # fmt: skip
+
+
+def _limit_passed() -> None:
+    """What drops System health's kept needs after a change no event says, such as a dismissal or a filing that
+    failed: their time limit (HEALTH_KEPT_SECONDS in planner/needs.py)."""
+    kept.drop("health")
 
 
 def _serve(tracker) -> Iterator[TestClient]:
@@ -188,6 +194,7 @@ def test_a_high_problem_and_one_with_muxxys_own_database_are_a_sysadmins_needs_a
     )
     # A dismissed one asks nothing.
     client.post("/v1/sysadmin/health/sig-loud/dismiss", json={"for": "day", "reason": "known"}, headers=ROOT)
+    _limit_passed()
     needs = client.get("/v1/needs", headers=ROOT).json()["needs"]
     assert {n["signature"] for n in needs if n["action"] == "check_health"} == {"health:sig-db"}
 
@@ -361,6 +368,7 @@ def test_with_automatic_filing_only_a_high_problem_a_pass_left_unfiled_is_asked_
             "UPDATE planner.health_problem SET auto_seen_at = now(), filing_error = 'the tracker refused the issue: "
             "no such project' WHERE signature = 'sig-err'"
         )
+    _limit_passed()
     [need] = [n for n in client.get("/v1/needs", headers=ROOT).json()["needs"] if n["action"] == "file_health_issue"]
     assert "Muxxy could not file it: the tracker refused the issue: no such project." in need["what"]
 

@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from meta_harness import db
+from meta_harness import db, kept
 import meta_harness.planner.service  # noqa: F401 - loads the planner's modules in an order with no import cycle
 from meta_harness.planner import repo_health, repos
 from meta_harness import code_hosts
@@ -291,8 +291,6 @@ def _kept_world() -> None:
     """The kept answers start empty and the event stream counts as just read."""
     import time
 
-    from meta_harness import kept
-
     kept.reset()
     kept._heard = time.monotonic()
 
@@ -302,8 +300,6 @@ def test_an_unreachable_code_host_leaves_the_kept_answer_and_a_change_to_checks_
     named,
     monkeypatch,
 ):
-    from meta_harness import kept
-
     client, _, _, _ = world
     red, green = named
     _kept_world()
@@ -332,12 +328,53 @@ def test_an_unreachable_code_host_leaves_the_kept_answer_and_a_change_to_checks_
     kept.reset()
 
 
+async def test_the_renew_pass_replaces_a_repos_check_times_and_a_failed_read_leaves_them(
+    world,  # noqa: F811
+    named,
+    monkeypatch,
+):
+    from meta_harness.work import Work
+
+    client, _, _, _ = world
+    _, green = named
+    _kept_world()
+    _feature(client, repos=[green], statement="Tidy the docs")
+    assert _health(client, green)[green]["usual_seconds"] == 300
+
+    async def renew() -> None:
+        # The pass runs as the deployment's own work (passes.every), and each turn reads the code host again.
+        kept.drop("repo")
+        with Work.for_deployment("repo health").run():
+            await client.app.state.renew_repo_health()
+
+    async def slower(repo, ref):
+        return [{"name": "tests", "seconds": 420}] if repo == green else []
+
+    monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(slower))
+    await renew()
+    assert _health(client, green)[green]["usual_seconds"] == 420, "the new times replace the old"
+
+    async def broken(repo, ref):
+        raise RuntimeError("the code host's answer could not be read")
+
+    monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(broken))
+    await renew()
+    assert _health(client, green)[green]["usual_seconds"] == 420, "a failed read leaves them in place"
+
+    async def none(repo, ref):
+        return []
+
+    monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(none))
+    await renew()
+    assert _health(client, green)[green]["usual_seconds"] == 420, "and so does a read that finds no checks"
+    kept.reset()
+
+
 def test_an_answer_kept_for_an_admin_is_not_served_to_a_user(named, monkeypatch):
     import time
 
     from fastapi.testclient import TestClient
 
-    from meta_harness import kept
     from meta_harness.planner.service import create_app
 
     from .test_planner import Events, FakeTasks, _no_title
@@ -380,7 +417,7 @@ def test_a_repos_checks_and_last_deploy_show_only_to_a_caller_whose_access_reach
 
     from fastapi.testclient import TestClient
 
-    from meta_harness import acting, github_user, kept
+    from meta_harness import acting, github_user
     from meta_harness.planner import reach
     from meta_harness.planner.service import create_app
 

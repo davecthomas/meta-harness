@@ -197,6 +197,8 @@ USUAL_CHECKS_SECONDS = 600.0
 # While a check on that commit still runs, its state is about to change, so the read is kept this long only: a
 # deploy that had finished was shown as "Deploying now" for ten minutes.
 RUNNING_CHECKS_SECONDS = 30.0
+# How long the last good read of those checks is served when the code host cannot be read.
+LAST_GOOD_CHECKS_SECONDS = 3600.0
 
 
 def checks_kept_for(found: list[dict]) -> float:
@@ -1614,7 +1616,7 @@ def create_app(
     # How long each of a repo's checks took on its default branch's newest commit, kept (kept.py): what a wait for
     # checks usually lasts, read once for every task that asks. Each repo's checks on that commit, and the commit,
     # are kept the same while: the Repos page reads its last deploy from them. A check that ran on the repo
-    # drops them, and a running check shortens how long they stand.
+    # drops them, and a running check shortens how long they stand. A read that fails serves the last good one.
     checks = kept.Answers()
 
     def kept_for() -> str:
@@ -1657,10 +1659,12 @@ def create_app(
                 read,
                 kinds=("repo",),
                 seconds=lambda value: checks_kept_for(value[1]),
+                last_good=LAST_GOOD_CHECKS_SECONDS,
             )
         except code_hosts.CodeHostError as err:
             log.warning("could not read %s's checks on its default branch: %s", repo, err, extra={"problem": "outside"})
-            return {}, [], {}
+            # The code host failed: the last good read stands in, so every task page keeps the usual check times.
+            return checks.last((repo,), kept_for()) or ({}, [], {})
 
     async def usual_seconds(repo: str) -> dict[str, int]:
         return (await head_checks(repo))[0]

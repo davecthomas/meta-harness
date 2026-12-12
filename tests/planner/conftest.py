@@ -2,6 +2,7 @@ import os
 
 import pytest
 
+from meta_harness import kept
 from meta_harness.planner import sizing
 
 
@@ -29,3 +30,12 @@ def named_work():
 
     with work.Work.from_request(None).run():
         yield
+
+
+@pytest.fixture(autouse=True)
+def nothing_kept():
+    """Each test starts with nothing kept (meta_harness/kept.py), as a planner that has just started does. A
+    timed answer stands until its limit, so one a module keeps for every app would reach the next test."""
+    kept.reset()
+    yield
+    kept.reset()
