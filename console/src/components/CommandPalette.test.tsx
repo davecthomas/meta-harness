@@ -201,6 +201,35 @@ test("a goal's command whose button asks first asks in the palette, and sends on
   await waitFor(() => expect(sent).toEqual([{ url: "/v1/goals/g-1/cancel", method: "POST" }]));
 });
 
+test("a task's page offers the task's commands, and one runs through useAction for that task", async () => {
+  const sent = renderPalette({ at: "/tasks/t-1" });
+  await screen.findByText("Retry the task");
+  const mine = await labels();
+  // Each under its own name, which says what it is about with no page around it.
+  for (const label of ["Merge the task's pull request", "Retry the task", "Start the task over", "Restart the task's checks", "Clear the task", "Cancel the task", "Review the task's changes"]) expect(mine).toContain(`${label}Actions`);
+  // A command that takes more than the page gives is not offered: words, an amount, a review's round.
+  for (const label of ["Tell the task's agent", "Raise the task's spend limit", "Send the review's findings to be fixed now"]) expect(mine).not.toContain(`${label}Actions`);
+  expect(mine).not.toContain("Pause the goalActions");
+  fireEvent.click(screen.getByText("Retry the task"));
+  await waitFor(() => expect(sent).toEqual([{ url: "/v1/tasks/t-1/retry", method: "POST" }]));
+  await waitFor(() => expect(screen.queryByLabelText("Search the console")).toBeNull());
+});
+
+test("a task's command whose button asks first asks in the palette, with its own way out, and sends only on the answer", async () => {
+  const sent = renderPalette({ at: "/tasks/t-1" });
+  fireEvent.click(await screen.findByText("End the task"));
+  const ending = await screen.findByRole("dialog", { name: "End this task?" });
+  fireEvent.click(within(ending).getByRole("button", { name: "Keep it waiting" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "End this task?" })).toBeNull());
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+  fireEvent.click(await screen.findByText("Cancel the task"));
+  const dialog = await screen.findByRole("dialog", { name: "Cancel the task?" });
+  expect(within(dialog).getByText("The task ends and no more runs start for it. Its pull request stays open on GitHub.")).toBeTruthy();
+  expect(sent).toEqual([]);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel the task" }));
+  await waitFor(() => expect(sent).toEqual([{ url: "/v1/tasks/t-1/cancel", method: "POST" }]));
+});
+
 test("the shortcuts ? lists are the commands' own, and n opens a new goal", async () => {
   renderPalette();
   fireEvent.keyDown(window, { key: "k", ctrlKey: true });

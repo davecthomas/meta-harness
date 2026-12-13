@@ -17,6 +17,8 @@ import { Empty, ErrorAlert, PageHeader, usePageTitle } from "../../components/ui
 import { useNeededTasks } from "./shownStatus";
 import { TaskList, type TaskRow } from "./TaskList";
 import { ConfirmButton } from "../../components/ConfirmButton";
+import { described } from "../../commands";
+import { TASK } from "./taskCommands";
 
 // Each tab: its key, its label, the stages it shows (the server's, as the goal Board's columns), and whether it
 // lists only the tasks that wait on a person. A task with a pull request, open or merged, is In review until it
@@ -92,7 +94,8 @@ export function TasksPage() {
 
   const showVerdicts = !tiles && (filter[0] === "review" || filter[0] === "ended");
 
-  // Clears each checked task in turn, through the dialog's `run`: its button is busy until the list shows them all.
+  // Clears each checked task in turn with the task's Clear (taskCommands.ts), through the dialog's `run`: its
+  // button is busy until the list shows them all. The dialog says how many it clears, as the command's cannot.
   // One that cannot be cleared stays checked and the rest go on. The dialog says why with the error of a send with
   // no answer when there is one, since its next step is to check the page first. Once some were cleared, it says
   // how many and which stay checked, and never that nothing changed (PartlyDone, action.ts).
@@ -101,7 +104,7 @@ export function TasksPage() {
     const failed: { id: string; err: unknown }[] = [];
     for (const id of ids) {
       try {
-        await run(api.clearTask(id));
+        await run(described(TASK.clear, { task: id }));
       } catch (err) {
         failed.push({ id, err });
       }

@@ -3,14 +3,16 @@ import { Fragment, useState, type ReactNode } from "react";
 import { Box, Button, Group, List, Stack, Text } from "@mantine/core";
 import { Link, useNavigate } from "react-router-dom";
 import { IconCheck, IconEyeOff, IconGitMerge, IconPlayerPlay, IconRefresh } from "@tabler/icons-react";
-import { api, type IssueProgress, type Task } from "../../api";
+import { api, type IssueProgress } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { errorText } from "../../components/ReadFailed";
 import { Details } from "../../components/Said";
 import { IssueLink } from "../../components/ui";
+import { HEALTH } from "../admin/healthCommands";
 import { startConnect } from "../github/GitHubConnect";
 import { tasksApi } from "../tasks/api";
 import { retryLimit } from "../tasks/Remedies";
+import { TASK } from "../tasks/taskCommands";
 import { issueUrl } from "../trackers/refs";
 import { reviewLink } from "../tasks/reviewing";
 import { ChooseIssues } from "./NotReady";
@@ -21,8 +23,6 @@ import { CommandButton } from "../../components/CommandButton";
 import { buttonLabel, described } from "../../commands";
 import { GOAL } from "./goalCommands";
 import { PLAN } from "./planCommands";
-import { type Send } from "../../client";
-import type { Run } from "../../action";
 import { useData } from "../../data";
 
 // The buttons for a need about a task or an issue, from the action the need carries (planner/actions.py decides
@@ -66,29 +66,14 @@ export function TaskNeedAction({ taskId, action, onDone }: { taskId: string; act
   // keeps the limit the server holds (retryLimit). Which buttons show is the need's action.
   const task = useData(tasksApi.task(taskId)).data;
   const open = <Button size="xs" variant="default" component={Link} to={`/tasks/${taskId}`}>Open the task</Button>;
-  // The answer is the task's new row, shown at once in every list. The need is settled: the button stays busy
-  // until every page that lists the needs has read them again (the send's changes), so the press is answered
-  // until the need is gone.
-  const settle = (described: () => Send<Task>) => async (run: Run) => {
-    await run(described());
-    onDone();
-  };
+  // The task's commands (taskCommands.ts). The answer is the task's new row, shown at once in every list. The need
+  // is settled: the button stays busy until every page that lists the needs has read them again (the send's
+  // changes), so the press is answered until the need is gone.
   const merge = (label: string) => (
-    <ConfirmButton
-      size="xs"
-      color="teal"
-      label={label}
-      title="Merge this pull request?"
-      says="The pull request merges once its checks pass. You cannot undo a merge to main from here."
-      confirm="Merge"
-      leftSection={<IconGitMerge size={14} />}
-      onConfirm={settle(() => tasksApi.mergeTask(taskId))}
-    />
+    <CommandButton command={TASK.merge} given={{ task: taskId }} label={label} size="xs" color="teal" leftSection={<IconGitMerge size={14} />} onDone={onDone} />
   );
   const retry = (label: string) => (
-    <ActionButton size="xs" variant="default" doing="Retrying…" leftSection={<IconRefresh size={14} />} run={settle(() => tasksApi.retryTask(taskId, retryLimit(task, false)))}>
-      {label}
-    </ActionButton>
+    <CommandButton command={TASK.retry} given={{ task: taskId, amount: retryLimit(task, false) }} label={label} size="xs" variant="default" doing="Retrying…" leftSection={<IconRefresh size={14} />} onDone={onDone} />
   );
   let buttons;
   switch (action) {
@@ -142,7 +127,7 @@ function FileHealthIssue({ signature, onDone }: { signature: string; onDone: () 
         doing="Filing…"
         run={async (run) => {
           try {
-            await run(api.fileProblem(signature));
+            await run(described(HEALTH.file_issue, { problem: signature }));
             setError(null);
             onDone();
           } catch (err) {
@@ -174,7 +159,7 @@ function StartHealthGoal({ signature, label, onDone }: { signature: string; labe
         doing="Starting…"
         run={async (run) => {
           try {
-            await run(api.fixProblem(signature));
+            await run(described(HEALTH.fix, { problem: signature }));
             setError(null);
             onDone();
           } catch (err) {

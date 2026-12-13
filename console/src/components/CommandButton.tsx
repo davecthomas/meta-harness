@@ -33,7 +33,7 @@ export function CommandButton<K extends SendName>(props: ButtonProps & {
     await onDone?.(answer);
   };
   const asks = command.asks;
-  if (asks) return <ConfirmButton {...button} label={shown} title={asks.title} says={asks.says} confirm={asks.confirm} onConfirm={run} />;
+  if (asks) return <ConfirmButton {...button} label={shown} title={asks.title} says={asks.says} confirm={asks.confirm} cancel={asks.cancel} onConfirm={run} />;
   return (
     <ActionButton {...button} action={action} doing={doing ?? shown} run={run}>
       {shown}

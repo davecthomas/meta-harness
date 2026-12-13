@@ -2,10 +2,12 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
-import type { Given } from "../../commands";
+import type { Command, Given } from "../../commands";
 import { forget } from "../../data";
 import { theme } from "../../theme";
+import { HEALTH } from "../admin/healthCommands";
 import { needsYouItems, type ServerNeed } from "../overview/needsYou";
+import { TASK } from "../tasks/taskCommands";
 import { AwayNeedButton, type NeedAction } from "./needActions";
 import { firstButton, needCommand } from "./needCommands";
 
@@ -127,6 +129,30 @@ test.each(all)("the command for $name is NeedButton's first button", async ({ ne
   } else expect(command.asks).toBeUndefined();
   await waitFor(() => expect(drawn.sent).toEqual([{ url: described.path, method: described.init.method, body: String(described.init.body ?? "") }]));
   expect(command.changes).toBe(true);
+});
+
+// A first button that runs a task's or a System health problem's command is that command (forTask, forProblem):
+// the same send, question and optional arguments, for what the need is about.
+test("a need's button that runs a task's or a problem's command is that command, for the need's task or problem", () => {
+  const sent = (command: Command, given: Given) => {
+    const runs = command.runs;
+    if (!("send" in runs)) throw new Error(`${command.id} opens a page`);
+    const send = runs.described(given);
+    return [runs.send, send.path, String(send.init.body ?? "")];
+  };
+  const pairs: [Asked, Command, Given][] = [
+    [ofTask("merge"), TASK.merge, { task: "t-1" }],
+    [ofTask("settle_review"), TASK.merge, { task: "t-1" }],
+    [ofTask("retry"), TASK.retry, { task: "t-1", amount: 5 }],
+    [about("file_health_issue", { signature: "s-1" }), HEALTH.file_issue, { problem: "s-1" }],
+    [about("start_health_goal", { signature: "s-1" }), HEALTH.fix, { problem: "s-1" }],
+  ];
+  for (const [need, command, given] of pairs) {
+    const found = firstButton(need)?.command;
+    if (!found) throw new Error(`${need.action} has a command`);
+    expect([found.asks, found.may], need.action).toEqual([command.asks, command.may]);
+    expect(sent(found, { need, amount: 5 }), need.action).toEqual(sent(command, given));
+  }
 });
 
 test("a need with no action has no command, and an action this console does not know opens the issue or the goal's issues", () => {

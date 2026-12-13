@@ -5,7 +5,8 @@ import { MantineProvider } from "@mantine/core";
 import { MemoryRouter, Route, Routes, matchPath, useLocation } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
-import { FEATURES } from "..";
+import { buttonLabel } from "../../commands";
+import { COMMANDS, FEATURES } from "..";
 import { linksIn } from "./HelpPage";
 import { feature } from "./index";
 import { MOVED, TOPICS, type Block } from "./topics";
@@ -150,7 +151,9 @@ test("Help names only the buttons a task's page draws: no Pause, and no Cancel o
   expect(retrying?.[1]).not.toMatch(/\bCancel\b[^.]*\bshows?\b/);
   // While the Task Manager is about to raise a held task's limit, the buttons Help names are ones the console draws.
   expect(text("spend-limits")).toContain("End the task and Cancel task still show.");
-  for (const label of ["End the task", "Cancel task"]) expect(Object.values(SOURCES).some((source) => source.includes(`label="${label}"`))).toBe(true);
+  // A button's words are its own (label="…") or its command's (commands.ts buttonLabel).
+  const drawn = (label: string) => Object.values(SOURCES).some((source) => source.includes(`label="${label}"`)) || COMMANDS.some((command) => buttonLabel(command) === label);
+  for (const label of ["End the task", "Cancel task"]) expect(drawn(label), label).toBe(true);
 });
 
 test("the goal's tabs topic names the five tabs", () => {

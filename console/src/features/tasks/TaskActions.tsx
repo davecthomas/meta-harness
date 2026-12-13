@@ -1,9 +1,10 @@
 import { Text } from "@mantine/core";
 import { IconGitMerge } from "@tabler/icons-react";
 import { api, type Task } from "../../api";
-import { ConfirmButton } from "../../components/ConfirmButton";
+import { CommandButton } from "../../components/CommandButton";
 import { useData } from "../../data";
 import { offeredMoves } from "./TaskManagerPanel";
+import { MERGE_SAYS, TASK } from "./taskCommands";
 
 // The supervisor's moves (supervisor/moves.py) each button here stands for. A button shows when the task's
 // served standing offers one of its moves to a person (moves.served): a step Muxxy takes itself is never among
@@ -16,8 +17,7 @@ export function describe(action: "retry" | "merge" | "cancel" | "done", task: Ta
     return task.pr_url
       ? "Sends the task back to the queue. Its pull request goes through checks, review and fixes again. Its fix rounds and its spend start again from zero. If the pull request has merged, the task closes."
       : "Sends the task back to the queue. If a problem outside the task stopped it, the next run goes on from the last run's work. Otherwise it runs from the start. Its spend starts again from zero.";
-  if (action === "merge")
-    return "Merges the pull request through the merge queue, even if the goal's auto-merge is off. The task then waits for the checks on the merge commit.";
+  if (action === "merge") return MERGE_SAYS;
   if (action === "done") return "Marks the task closed, because its pull request merged. Nothing changes on GitHub.";
   return "Marks the task canceled. Its pull request stays open on GitHub; close it there if you don't want it.";
 }
@@ -36,9 +36,10 @@ function useRetryRule(task: Task): string {
   return rule?.coming ? rule.says : "";
 }
 
-// Merge, saying what it does, when the task's served moves offer it. Retry is the Task Manager's move, drawn once
-// in its panel. A merged task's end is Muxxy's to record (the supervisor's pull_request_ended), so none offers Mark done.
-// The merge's answer is the task, which every page shows at once (action.ts).
+// Merge, saying what it does, when the task's served moves offer it: the task's command (taskCommands.ts). Retry is
+// the Task Manager's move, drawn once in its panel. A merged task's end is Muxxy's to record (the supervisor's
+// pull_request_ended), so none offers Mark done. The merge's answer is the task, which every page shows at once
+// (action.ts).
 export function TaskActions({ task, merged }: {
   task: Task;
   // Whether the task's pull request merged, as its events record.
@@ -50,17 +51,7 @@ export function TaskActions({ task, merged }: {
   return (
     <>
       {says && <Text size="sm" c="dimmed">{says}</Text>}
-      {canMerge && (
-        <ConfirmButton
-          label="Merge"
-          title="Merge this pull request?"
-          says={`${describe("merge", task)} A merge to the repository's default branch cannot be undone from here.`}
-          color="teal"
-          variant="light"
-          leftSection={<IconGitMerge size={16} />}
-          onConfirm={(run) => run(api.mergeTask(task.id))}
-        />
-      )}
+      {canMerge && <CommandButton command={TASK.merge} given={{ task: task.id }} color="teal" variant="light" leftSection={<IconGitMerge size={16} />} />}
     </>
   );
 }

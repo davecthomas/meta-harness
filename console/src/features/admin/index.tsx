@@ -9,6 +9,7 @@ import { PublicPagesPage } from "./PublicPages";
 import { ReviewersPage } from "./ReviewersPage";
 import { ScalePage } from "./ScalePage";
 import { UserStatsPage } from "./UserStatsPage";
+import { commands } from "./commands";
 import type { Feature } from "../types";
 
 // The sysadmin console, at /sysadmin: user statistics, and every page only the person who runs the deployment
@@ -40,17 +41,26 @@ export const feature: Feature = {
     { path: "/admin", element: <Navigate to="/sysadmin" replace /> },
     { path: "/admin/:page", element: <FromAdmin /> },
   ],
+  // names: the sends each page's forms run (commands.ts Command.names).
   nav: [
     { section: "Admin", label: "User statistics", to: "/sysadmin", icon: IconChartBar, admin: true },
-    { section: "Admin", label: "Users", to: "/sysadmin/users", icon: IconUsers, admin: true },
-    { section: "Admin", label: "Privacy and terms", to: "/sysadmin/pages", icon: IconShieldLock, admin: true },
+    {
+      section: "Admin",
+      label: "Users",
+      to: "/sysadmin/users",
+      icon: IconUsers,
+      admin: true,
+      names: ["inviteUser", "setUserRole", "deprovisionUser", "setInviteDomains", "saveInviteEmail", "resetInviteEmail"],
+    },
+    { section: "Admin", label: "Privacy and terms", to: "/sysadmin/pages", icon: IconShieldLock, admin: true, names: ["savePublicPage", "resetPublicPage", "previewPublicPage"] },
     { section: "Admin", label: "Deploys", to: "/sysadmin/deploys", icon: IconRocket, admin: true },
-    { section: "Admin", label: "Muxxy Health", to: "/sysadmin/health", icon: IconHeartbeat, admin: true },
+    { section: "Admin", label: "Muxxy Health", to: "/sysadmin/health", icon: IconHeartbeat, admin: true, names: ["dismissProblem", "undismissProblem", "setProblemKind"] },
     { section: "Admin", label: "Logs", to: "/sysadmin/logs", icon: IconFileText, admin: true },
     { section: "Admin", label: "Audit", to: "/sysadmin/audit", icon: IconHistory, admin: true },
     { section: "Admin", label: "Reviewer findings", to: "/sysadmin/reviewers", icon: IconScale, admin: true },
     { section: "Admin", label: "Costs", to: "/sysadmin/costs", icon: IconCoin, admin: true },
-    { section: "Admin", label: "Scale and cost", to: "/sysadmin/scale", icon: IconAdjustmentsHorizontal, admin: true },
+    { section: "Admin", label: "Scale and cost", to: "/sysadmin/scale", icon: IconAdjustmentsHorizontal, admin: true, names: ["costsRestart"] },
     { section: "Admin", label: "Google Cloud", to: "/sysadmin/cloud", icon: IconCloud, admin: true },
   ],
+  commands,
 };

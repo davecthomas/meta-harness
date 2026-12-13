@@ -8,16 +8,20 @@ import type { Feature } from "./features/types";
 // (features/types.ts `commands`), and features/index.ts registers them. The command palette and the keyboard
 // shortcuts read the list (components/CommandPalette.tsx), and so can anything else that drives Muxxy, so a new
 // caller runs what a button runs and nothing of its own. commands.test.ts fails a navigation entry or a
-// described send that no command names, and a page that calls a send a command names: the page draws the
-// command (components/CommandButton.tsx) or runs `described(command, given)` from its own control.
+// described send that no command names, and a page that calls a send a command runs: the page draws the
+// command (components/CommandButton.tsx) or runs `described(command, given)` from its own control. A form's
+// sends are named by the command that opens its page (`names`), and the form runs them itself.
 
 // What a command takes before it can run: the goal or the task it is about, an amount in dollars, words, an
-// item of the needs list, an issue of the goal or several, canceled goals, or one of a goal's next steps. The
-// open page gives a goal or a task (givenBy); the needs list gives a need; a row gives the rest.
-export type Argument = "goal" | "task" | "amount" | "words" | "need" | "issue" | "issues" | "goals" | "step";
+// item of the needs list, an issue of the goal or several, canceled goals, one of a goal's next steps, a count,
+// one of a task's attempts, a round of a task's review, or a System health problem. The open page gives a goal
+// or a task (givenBy); the needs list gives a need; a row gives the rest.
+export type Argument = "goal" | "task" | "amount" | "words" | "need" | "issue" | "issues" | "goals" | "step" | "count" | "attempt" | "round" | "problem";
 
 // What a caller gives a command. goal, task, step: an id. amount: dollars. need: the need as the planner serves
 // it, with the goal it is about. issue: an issue's ref, such as github:owner/repo#7; issues: several. goals: ids.
+// count: how many, such as attempts at once. attempt, round: their numbers. problem: a System health problem's
+// signature.
 export interface Given {
   goal?: string;
   task?: string;
@@ -28,6 +32,10 @@ export interface Given {
   issues?: string[];
   goals?: string[];
   step?: string;
+  count?: number;
+  attempt?: number;
+  round?: number;
+  problem?: string;
 }
 
 // What the caller gave for one of the things a command takes. A command run without it is the caller's mistake:
@@ -76,11 +84,12 @@ export function does(what: () => void): Runs {
 }
 
 // What a command's button asks before it runs (components/ConfirmButton.tsx): the question, what will happen,
-// and the words on the button that goes ahead.
+// the words on the button that goes ahead, and the dialog's way out where its button has words of its own.
 export interface Asks {
   title: string;
   says: string;
   confirm: string;
+  cancel?: string;
 }
 
 // One thing the console can do.
@@ -96,6 +105,12 @@ export interface Command {
   says: string;
   // What it takes before it can run. None: it runs anywhere.
   takes: readonly Argument[];
+  // What it may also be given, and runs without: the spend limit a retry sends, a note for the planner. A caller
+  // that has it gives it; one that has not runs the command all the same, and the service keeps what it holds.
+  may?: readonly Argument[];
+  // For a command that opens a page with a form: the sends the form runs. The form runs them itself, since a
+  // person fills it in, and the registry counts them as named (commands.test.ts).
+  names?: readonly SendName[];
   // Whether it changes anything. A command that opens a page changes nothing.
   changes: boolean;
   // Set when its button asks first.
@@ -117,15 +132,20 @@ export type Sends<K extends SendName = SendName> = Command & { runs: SendRuns<K>
 // A command that sends and so changes something: what a feature declares for each button that takes no form.
 // asks: given when its button asks first, and then the command is known to carry its question.
 // label: its name, or its name with its button's shorter words (Command.short).
-export function sending<K extends SendName>(id: string, label: Named, says: string, takes: readonly Argument[], runs: SendRuns<K>, asks: Asks): Sends<K> & { asks: Asks };
-export function sending<K extends SendName>(id: string, label: Named, says: string, takes: readonly Argument[], runs: SendRuns<K>): Sends<K>;
-export function sending<K extends SendName>(id: string, label: Named, says: string, takes: readonly Argument[], runs: SendRuns<K>, asks?: Asks): Sends<K> {
+// takes: what it takes, or that with what it may also be given (Command.may).
+export function sending<K extends SendName>(id: string, label: Named, says: string, takes: Takes, runs: SendRuns<K>, asks: Asks): Sends<K> & { asks: Asks };
+export function sending<K extends SendName>(id: string, label: Named, says: string, takes: Takes, runs: SendRuns<K>): Sends<K>;
+export function sending<K extends SendName>(id: string, label: Named, says: string, takes: Takes, runs: SendRuns<K>, asks?: Asks): Sends<K> {
   const named = typeof label === "string" ? { label } : label;
-  return { id, ...named, says, takes, changes: true, asks, runs };
+  const taking = "takes" in takes ? takes : { takes };
+  return { id, ...named, says, ...taking, changes: true, asks, runs };
 }
 
 // A command's name, alone or with the words its button shows.
 export type Named = string | { label: string; short: string };
+
+// What a command takes, alone or with what it may also be given.
+export type Takes = readonly Argument[] | { takes: readonly Argument[]; may: readonly Argument[] };
 
 // The words a command's button shows: its short words where it has them, since the button's place says what it
 // is about. The palette and anything else that lists commands away from their place show the label.
@@ -155,8 +175,9 @@ export function heldKey(commands: readonly Command[], key: string): Command | un
 }
 
 // The command that opens a page, under the page's name. Every navigation entry is one (commandsOf), and a page
-// with no entry declares its own with this, so every page command reads alike.
-export function pageCommand(entry: { label: string; to: string; admin?: boolean; keys?: string }): Command {
+// with no entry declares its own with this, so every page command reads alike. names: the sends the page's forms
+// run (Command.names).
+export function pageCommand(entry: { label: string; to: string; admin?: boolean; keys?: string; names?: readonly SendName[] }): Command {
   const name = entry.label.toLowerCase().replace(/[^a-z0-9]+/g, "-");
   return {
     id: `pages.${name}`,
@@ -166,6 +187,7 @@ export function pageCommand(entry: { label: string; to: string; admin?: boolean;
     changes: false,
     admin: entry.admin,
     keys: entry.keys,
+    names: entry.names,
     runs: opens(() => entry.to),
   };
 }
