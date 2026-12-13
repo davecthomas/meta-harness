@@ -655,7 +655,8 @@ def test_a_newer_merge_never_cancels_the_checks_the_deploy_of_an_earlier_one_wai
 
 class _GitHub:
     """GitHub's answers about one merged commit, `merge`, the commit before it, `before`, and the pull request's last
-    one, `head`. A check is named by its first word, and one left out did not run."""
+    one, `head`. A check is named by its first word, and one left out did not run. One that ran twice names both
+    endings, oldest first: "failure success". GitHub lists the newest first."""
 
     def __init__(self, **checks: dict[str, str]) -> None:
         self.checks = checks
@@ -669,7 +670,8 @@ class _GitHub:
         if where.startswith("git/commits/"):
             return {"tree": {"sha": self.trees[where.removeprefix("git/commits/")]}}
         commit = re.fullmatch(r"commits/(\w+)/check-runs\?per_page=100", where).group(1)
-        return {"check_runs": [_run(first, how) for first, how in self.checks.get(commit, {}).items()]}
+        ran = [(first, how) for first, ways in self.checks.get(commit, {}).items() for how in ways.split()]
+        return {"check_runs": [_run(first, how, number) for number, (first, how) in enumerate(ran)][::-1]}
 
 
 CHECKS = {
@@ -681,11 +683,11 @@ CHECKS = {
 }
 
 
-def _run(first: str, how: str) -> dict:
+def _run(first: str, how: str, number: int = 0) -> dict:
     """A check's run that ended this way, or that is still `running`."""
     name, done = CHECKS.get(first, first), how != "running"
     ended = {"status": "completed", "conclusion": how} if done else {"status": "in_progress", "conclusion": None}
-    return {"name": name, **ended, "html_url": f"https://x/{first}"}
+    return {"id": number, "name": name, **ended, "html_url": f"https://x/{first}"}
 
 
 def _all(how: str, **but: str) -> dict[str, str]:
@@ -701,11 +703,10 @@ def _settled(github: _GitHub, unaltered: str = "run") -> set[str]:
 def test_main_skips_each_check_that_passed_on_the_pull_request_on_the_same_files():
     """Main ran for thirteen minutes after each merge, on exactly the files that had just passed."""
     assert _settled(_GitHub(head=_all("success"))) == set(CHECKS)
-    # One that did not pass there runs, however it ended, and whatever another run of it said.
-    for how in ("failure", "cancelled", "neutral", "skipped", "running"):
+    # One that did not pass there runs, however it ended. Of two runs, the newest counts.
+    for how in ("failure", "cancelled", "neutral", "skipped", "running", "success failure", "success running"):
         assert _settled(_GitHub(head=_all("success", e2e=how))) == set(CHECKS) - {"e2e"}, how
-    again = [_run("control", "success"), _run("control", "failure"), _run("console", "success")]
-    assert _checks_scripts()[1].ended(again, "success") == {"console web app"}
+    assert _settled(_GitHub(head=_all("cancelled success", e2e="failure success"))) == set(CHECKS)
     # Main moved under the pull request, or nobody merged one: the files were never tested together.
     moved, by_hand = _GitHub(head=_all("success")), _GitHub(head=_all("success"))
     moved.trees["head"] = "t2"
@@ -762,7 +763,8 @@ def test_the_deploy_waits_until_main_has_passed_or_skipped_every_check(monkeypat
     monkeypatch.chdir(tmp_path)
     github = _GitHub(merge={})
     # What main says at each look: nothing yet, a check still running, then each one passed or skipped.
-    looks = iter([_all("skipped", e2e="running"), _all("skipped", e2e="success")])
+    # A check that failed and is running again has not failed.
+    looks = iter([_all("skipped", e2e="failure running"), _all("skipped", e2e="failure success")])
 
     def pause(seconds: float) -> None:
         assert seconds == checks.LOOK_SECONDS

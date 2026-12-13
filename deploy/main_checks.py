@@ -73,14 +73,15 @@ def github(path: str) -> Any:
 
 
 def check_runs(repo: str, sha: str, read: Read) -> list[dict]:
-    """The runs of the checks on a commit."""
-    return read(f"repos/{repo}/commits/{sha}/check-runs?per_page=100")["check_runs"]
+    """The newest run of each check on a commit, which is the one that counts. GitHub leaves out a run that a rerun
+    replaced, but not one from before a pull request was closed and reopened, which starts its checks again."""
+    runs = read(f"repos/{repo}/commits/{sha}/check-runs?per_page=100")["check_runs"]
+    return list({run["name"]: run for run in sorted(runs, key=lambda run: run["id"])}.values())
 
 
 def ended(runs: list[dict], *ways: str) -> set[str]:
-    """The required checks that have a run among these, and whose every run ended in one of these ways."""
-    ran = {run["name"] for run in runs} & set(REQUIRED)
-    return ran - {run["name"] for run in runs if run["status"] != "completed" or run["conclusion"] not in ways}
+    """The required checks whose run ended in one of these ways. One still running has no conclusion."""
+    return {run["name"] for run in runs if run["conclusion"] in ways} & set(REQUIRED)
 
 
 def on_the_same_files(repo: str, sha: str, read: Read) -> list[dict]:
