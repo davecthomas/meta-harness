@@ -207,3 +207,6 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
     sourceAnswer, whereAnswer, madeAnswer, runsAnswer, fromGoal, followOn,
   };
 }
+
+// What useGoalForm gives: every value the form holds, and each step's answer line.
+export type GoalForm = ReturnType<typeof useGoalForm>;
