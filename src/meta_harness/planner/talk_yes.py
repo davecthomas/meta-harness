@@ -15,7 +15,7 @@ import re
 YES = frozenset("yes yeah yep yup yea sure ok okay correct confirm confirmed absolutely definitely".split())
 GO = ("go ahead", "go for it", "do it", "please do", "sounds good", "that's right", "of course")
 NO = frozenset("no nope nah not don't dont never stop".split())
-HOLDS = frozenset("but wait instead actually unless".split())
+HOLDS = frozenset("but wait instead unless".split())
 
 
 class Answer(enum.Enum):
