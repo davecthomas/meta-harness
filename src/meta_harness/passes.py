@@ -234,3 +234,21 @@ def stop(*tasks: asyncio.Task[Any] | None) -> None:
     for task in tasks:
         if task is not None:
             task.cancel()
+
+
+async def ended(*tasks: asyncio.Task[Any] | None) -> None:
+    """Stops what is still running of these and waits until each has stopped, so nothing of them reads or writes
+    what the caller is about to close. A failure of one stays in its task, for whoever reads its result."""
+    stop(*tasks)
+    await asyncio.gather(*(task for task in tasks if task is not None), return_exceptions=True)
+
+
+async def first(*tasks: asyncio.Task[Any]) -> asyncio.Task[Any]:
+    """Waits until one of these ends, stops the others and waits until each has stopped. Returns the one that
+    ended, the earliest named when several did: its `result()` gives its answer or raises its failure. For two
+    sides of one exchange, such as the two directions of a socket, where either side ending ends both."""
+    try:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        await ended(*tasks)
+    return next(task for task in tasks if task in done)

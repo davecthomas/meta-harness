@@ -27,6 +27,8 @@ from typing import Any
 import httpx
 
 from meta_harness import ai, errors, inbound, owners, passes, prompts
+from meta_harness.talk_frames import FAILED, LIMIT, OFF, QUIET, TIME, YOU
+from meta_harness import talk_frames
 from meta_harness import work as works
 from meta_harness.config import skills as shipped_skills
 from meta_harness.planner import planning, talk_tools, voice
@@ -48,8 +50,7 @@ ID_MOST = 64
 REOPENS = 1
 # How many of the last things said a reopened conversation goes on from.
 REMEMBERED = 40
-# Why a conversation ended, as the `ended` frame names it, and what the person reads for each.
-YOU, TIME, QUIET, LIMIT, OFF, FAILED = "you", "time", "quiet", "limit", "off", "failed"
+# What the person reads for each way a conversation ends that needs no more words (talk_frames.py names them).
 SAYS = {
     YOU: "You ended the conversation.",
     TIME: "The conversation reached its time limit. Press Talk with Muxxy to start another.",
@@ -176,13 +177,6 @@ async def _from_model(held: _Held, talk: ai.Conversation) -> None:
             await held.person.send(json.dumps(frame))
 
 
-async def _over(*tasks: asyncio.Task[Any]) -> None:
-    """Stops what is still running of a conversation's two sides and waits until each has stopped, so nothing
-    reads or writes a socket that is about to be closed."""
-    passes.stop(*tasks)
-    await asyncio.gather(*tasks, return_exceptions=True)
-
-
 async def _run(held: _Held, model: str, transport: httpx.AsyncBaseTransport | None) -> None:
     """Holds the conversation to its end, opening the model's side again when its socket is lost."""
     system, tools = instructions(), talk_tools.schemas()
@@ -205,7 +199,7 @@ async def _run(held: _Held, model: str, transport: httpx.AsyncBaseTransport | No
                             # The person ended it or left. Leaving the block ends the model's side.
                             held.reason = YOU
                     finally:
-                        await _over(down)
+                        await passes.ended(down)
             except ai.AiError as err:
                 # Lost with no word from the gateway: open it again before the person is told.
                 if err.status is None and held.opened and tries_left and up is not None and not up.done():
@@ -219,8 +213,7 @@ async def _run(held: _Held, model: str, transport: httpx.AsyncBaseTransport | No
                 held.reason, held.says = LIMIT, errors.told(talk.stopped, "WS", held.person.path)[1]
             return
     finally:
-        if up is not None:
-            await _over(up)
+        await passes.ended(up)
 
 
 async def hold(
@@ -249,7 +242,7 @@ async def hold(
         )
         held.reason, held.says = FAILED, BROKE
     reason = held.reason or FAILED
-    await _to(person, "ended", reason=reason, says=held.says or SAYS.get(reason, ENDED_BY_MODEL), usd=str(held.usd))
+    await person.send(talk_frames.ended(reason, held.says or SAYS.get(reason, ENDED_BY_MODEL), str(held.usd)))
     await person.close()
     log.info(
         "talk: %s talked with Muxxy for %d seconds (conversation %s): it ended by %s, cost $%s and called %s",
