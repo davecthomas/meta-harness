@@ -63,7 +63,9 @@ class Gateway:
             ]
         if kind == "text":
             self.words.append(sent["text"])
-            given = {} if len(self.words) == 1 else {"after": self.results[-1]["result"]["need"]["key"]}
+            # The first words ask for the first need, and the next for the one after it.
+            last = (self.results[-1]["result"].get("need") or {}).get("key") if self.results else None
+            given = {"after": last} if last else {}
             return [_frame("tool_call", tool_call_id=f"c-{len(self.words)}", name="needs", input=given)]
         if kind == "tool_result":
             self.results.append(sent)
@@ -146,6 +148,8 @@ def test_muxxy_speaks_first_and_sound_and_frames_pass_both_ways(served, spend_in
         assert ws.receive_json() == {"type": "started", "input_rate": 16000, "output_rate": 24000, "max_seconds": 480}
         # Nobody has spoken: the planner asked for the person, and Muxxy answers aloud from the needs list.
         assert _until_turn_end(ws) == [
+            # What the person can say next comes with the tool's answer, before Muxxy has finished speaking.
+            {"type": "suggest", "say": ["Tell me more", "Next"]},
             {"type": "transcript", "role": "assistant", "text": HEARD, "final": True},
             b"\x01\x02",
             {"type": "turn_end"},
@@ -164,7 +168,7 @@ def test_muxxy_speaks_first_and_sound_and_frames_pass_both_ways(served, spend_in
     assert gateway.words == [talk.OPENING, "Next."] and gateway.sound == [b"\x05\x06"]
     [start] = gateway.started
     assert (start["engine"], start["model"], start["history"]) == ("openai-realtime", "gpt-talk", [])
-    assert [tool["name"] for tool in start["tools"]] == ["needs"]
+    assert [tool["name"] for tool in start["tools"]] == ["needs", "goals", "goal", "plan", "task"]
     assert skills.shipped_text(talk.SKILL) in start["system_prompt"] and "Tone:" in start["system_prompt"]
     first, second = gateway.results
     assert (first["tool_call_id"], first["is_error"]) == ("c-1", False)
@@ -359,6 +363,32 @@ async def test_every_tool_call_is_answered_once_whatever_went_wrong(monkeypatch,
     assert await talk_tools.answer(session, "needs", "not an object") == ({"error": talk_tools.NOT_NOW}, True)
     assert "the talk: the needs tool pass failed" in caplog.text
     assert session.called == ["launch", "needs"]
+
+
+def test_the_open_page_is_what_a_tool_with_no_name_answers_about(monkeypatch):
+    """The console says which goal its page shows, and the model then asks about "this goal" with no name."""
+    seen: list[str] = []
+
+    async def about(session: talk_tools.Session, given: dict) -> dict:
+        seen.append(session.goal)
+        return {"title": "Speed up the build"}
+
+    monkeypatch.setitem(talk_tools.BY_NAME, "needs", talk_tools.Tool(talk_tools.NEEDS_SCHEMA, about))
+    gateway = Gateway()
+    app = FastAPI()
+    talk_api.register(app, lambda: "ana@example.test", tasks=None, transport=gateway.wire.answers())
+    monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
+    monkeypatch.setenv("GATEWAY_API_KEY", "gw")
+    monkeypatch.setattr(talk_api, "_filed", lambda: MODEL)
+    with talk.works.Work.as_user("ana@example.test").run(), TestClient(app).websocket_connect("/v1/me/talk") as ws:
+        ws.receive_json()
+        _until_turn_end(ws)
+        ws.send_json({"type": "page", "goal": "g-7", "task": ""})
+        ws.send_json({"type": "text", "text": "Tell me about this goal."})
+        _until_turn_end(ws)
+        ws.send_json({"type": "end"})
+        ws.receive_json()
+    assert seen == ["", "g-7"]
 
 
 def test_the_needs_tool_reads_as_the_person_talking(served):

@@ -6,8 +6,9 @@ answers only from what its tools return (talk_tools.py), and its instructions ar
 `talk-with-muxxy`.
 
 Between the console and the planner, sound is bytes both ways. The console sends `text` (words typed, or a
-suggestion pressed) and `end`. The planner sends `started`, the gateway's own frames a person's screen draws
-(`PASSED`), and last `ended`, with why the conversation ended and what it cost.
+suggestion pressed), `page` (the goal or the task its open page shows) and `end`. The planner sends `started`,
+the gateway's own frames a person's screen draws (`PASSED`), `suggest` after each tool call (things the person
+can say next), and last `ended`, with why the conversation ended and what it cost.
 
 Nothing is kept: no sound and none of the words. One log line says who talked, for how long, what it cost and
 which tools the model called.
@@ -40,6 +41,8 @@ OPENING = "What needs me?"
 PASSED = frozenset({"transcript", "user_speech_started", "user_speech_ended", "interrupted", "turn_end"})
 # The most words one typed frame may hold, and the most sound one frame may (the gateway's own limit).
 MAX_TEXT, MAX_SOUND = 2000, 128 * 1024
+# The longest id of a goal or a task a `page` frame may name.
+ID_MOST = 64
 # How many times a conversation whose gateway socket was lost is opened again before the person is told. Each
 # opening already retries its handshake, so more than one would leave the person in silence.
 REOPENS = 1
@@ -122,6 +125,10 @@ async def _from_person(held: _Held) -> None:
             kind = sent.get("type") if isinstance(sent, dict) else None
             if kind == "end":
                 return
+            if kind == "page":
+                # The page the person has open now: "this goal" means the one it shows.
+                held.session.on(goal=str(sent.get("goal") or "")[:ID_MOST], task=str(sent.get("task") or "")[:ID_MOST])
+                continue
             if kind == "text" and talk is not None and str(sent.get("text") or "").strip():
                 await talk.send({"type": "text", "text": str(sent["text"]).strip()[:MAX_TEXT]})
         except ai.AiError:
@@ -149,7 +156,8 @@ async def _from_model(held: _Held, talk: ai.Conversation) -> None:
                 )
                 await talk.send({"type": "text", "text": OPENING})
         elif kind == "tool_call":
-            result, failed = await talk_tools.answer(held.session, str(frame.get("name") or ""), frame.get("input"))
+            name = str(frame.get("name") or "")
+            result, failed = await talk_tools.answer(held.session, name, frame.get("input"))
             await talk.send(
                 {
                     "type": "tool_result",
@@ -158,6 +166,7 @@ async def _from_model(held: _Held, talk: ai.Conversation) -> None:
                     "is_error": failed,
                 }
             )
+            await _to(held.person, "suggest", say=talk_tools.said_next(name, result, failed))
         elif kind == "session.ended":
             held.reason = GATEWAY_REASONS.get(str(frame.get("reason") or ""), FAILED)
         elif kind in PASSED:

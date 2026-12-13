@@ -1896,22 +1896,43 @@ bytes, and everything else as the gateway's frames.
 The planner holds the conversation (`planner/talk.py`). A person's console opens `WS /v1/me/talk`, and the route
 runs under that person's own `Work`, so their key pays and each tool reads only what they may see.
 
-- **Frames.** Sound is bytes both ways. The console sends `text` (words typed, or a suggestion pressed) and `end`.
-  The planner sends `started` with the sample rates and the time limit, then the gateway's own `transcript`,
-  `user_speech_started`, `user_speech_ended`, `interrupted` and `turn_end` frames as they are, and last one
-  `ended` frame before it closes the socket.
+- **Frames.** Sound is bytes both ways. The console sends `text` (words typed, or a suggestion pressed), `page`
+  (the goal or the task its open page shows) and `end`. The planner sends `started` with the sample rates and
+  the time limit, then the gateway's own `transcript`, `user_speech_started`, `user_speech_ended`, `interrupted`
+  and `turn_end` frames as they are, a `suggest` frame after each tool call, and last one `ended` frame before
+  it closes the socket.
 - **Muxxy speaks first.** Once the conversation is open the planner sends the words "What needs me?" as the
   gateway's `text` frame, so the person hears what needs them without thinking of an opening line.
 - **Instructions.** The model's instructions are the prompt `talk` (`config/prompts/talk.txt`): the locked skill
   `talk-with-muxxy`, then the planner's voice. They are passed to `ai.converse` as a rendered prompt, so each
   record of the conversation's cost names the prompt and its text, as a single call's does. The planner stops at
   startup when the skill is missing or not locked.
-- **Tools** (`planner/talk_tools.py`). The model says only what a tool returned. `needs` returns how many things
-  need the person and one of them: the first, or the one after the need the model names by its key. It reads the
-  one needs list (`planner/needs.py` `gather`) and gives each need's sentence as a page draws it. When the person
-  has dealt with a need and it has left the list, "next" goes on from where that need stood. A tool is its schema
-  and the coroutine that answers it, and a new one is an entry in `TOOLS`. Every call is answered once: a tool
-  that failed, or one the model made up, answers with an error in Muxxy's words and the conversation goes on.
+- **Tools** (`planner/talk_tools.py`). The model says only what a tool returned. A tool is its schema, the
+  coroutine that answers it and what it offers to say next, and a new one is an entry in `TOOLS`. Each answers
+  from the planner's own reads as its pages are served them (`Reads`, which `planner/service.py` fills), so a
+  tool builds nothing of its own, and no answer holds an id, a link or a path.
+
+  | Tool | Returns | From |
+  |---|---|---|
+  | `needs` | How many things need the person, and one of them: the first, or the one after the need the model names by its key. Its sentence as a page draws it and what it asks | `needs.gather` |
+  | `goals` | The person's open goals, newest first: how many, and the first eight by title with where each stands | The goal list's rows |
+  | `goal` | One goal: where it stands, its tasks by stage, what it has cost, its budget and what it needs | The goal's row, its tasks, the needs list |
+  | `plan` | One goal's plan: its tasks by title, what it may spend, its open questions, what it asks now with its buttons' labels, and its review's open findings | The plan as its page shows it |
+  | `task` | One task: its stage, whether it has a pull request and what it needs | The Task API, the needs list |
+
+  What a goal or a task needs comes from the needs list, never from its own fields. When the person has dealt
+  with a need and it has left the list, "next" goes on from where that need stood. Every call is answered once:
+  a tool that failed, or one the model made up, answers with an error in plain words and the conversation goes
+  on.
+- **Which goal or task.** A tool takes a name: the title, or the words the person used. One whose title is the
+  name is it; else the only one the palette's search finds for the name. When several fit, the answer holds
+  their titles (`which`) and Muxxy asks which. With no name a tool answers about the one the conversation is
+  on: the goal or task a tool last spoke of, or the one on the person's open page since (the `page` frame). So
+  "this goal", "it" and "tell me more" need no name.
+- **What to say next.** After each tool call the planner sends the console `suggest`: up to four short things
+  the person can say, from what the tool returned. After a need: "Tell me more" and "Next". After the goals:
+  one to ask about by title. After a goal: "What is in its plan?". After an answer that asks which: the titles.
+  The person can say anything else.
 - **How it ends.** The `ended` frame holds `reason`, `says` (one sentence that says what to do) and `usd`, what
   the conversation cost.
 
@@ -3968,7 +3989,8 @@ name used more than once in the code has its module beside it.
 | `Overviews` | none | Keeps each owner's `Overview` separate, plus one over every goal. |
 | `Proposal` | none (dataclass) | Returns a proposed goal statement, its additions, questions and cost. |
 | `Repo` | none (dataclass) | Describes a registered repo, its tracker and its checks. |
-| `Session` | none (dataclass) | Holds what one conversation's tools share: their clients, the needs Muxxy described and the tools called. |
+| `Reads` | none (dataclass) | Names the planner's own reads a conversation's tools answer from: the goal list, a goal's row, its plan and the search. |
+| `Session` | none (dataclass) | Holds what one conversation's tools share: what they read through, the needs Muxxy described, the tools called and the goal or task the conversation is on. |
 | `Sized` | none (dataclass) | Reports an issue's size, missing parts and suggested split. |
 | `Sound` | none (dataclass) | Separates a plan's sound part from what is left out. |
 | `SpecDraft` | none (dataclass) | Returns a goal title and statement drafted from a specification. |

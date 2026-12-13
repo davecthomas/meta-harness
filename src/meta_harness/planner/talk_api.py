@@ -53,9 +53,11 @@ def register(
     tasks: Any,
     events: Any = None,
     transport: httpx.AsyncBaseTransport | None = None,
+    reads: talk_tools.Reads | None = None,
 ) -> None:
     """Adds the route that says whether the caller can talk with Muxxy, and the conversation's socket. tasks,
-    events: the clients the conversation's tools read through. transport: a test's stand-in for the gateway."""
+    events: the clients the conversation's tools read through. reads: the planner's own reads of goals and
+    plans, for the tools that answer about them. transport: a test's stand-in for the gateway."""
 
     @app.get("/v1/me/talk")
     async def my_talk(who: str = Depends(operator)) -> dict:
@@ -67,4 +69,4 @@ def register(
         """One spoken conversation with the caller. It is always accepted, and its last frame says why it ended:
         a caller who cannot talk reads the reason there."""
         person = await inbound.accept(websocket)
-        await talk.hold(person, talk_tools.Session(tasks, events), model(), standing(), transport)
+        await talk.hold(person, talk_tools.Session(tasks, events, reads), model(), standing(), transport)
