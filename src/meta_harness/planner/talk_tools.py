@@ -332,8 +332,8 @@ def schemas() -> list[dict[str, Any]]:
 def _can(result: dict[str, Any]) -> list[str]:
     """What an answer says the person can do, as its buttons are labeled: a plan's, or the one need's."""
     need = result.get("need") or next(iter(result.get("needs") or []), None) or {}
-    can = result.get("can") if isinstance(result.get("can"), list) else [need.get("can")]
-    return [str(label) for label in can if label]
+    can = result.get("can")
+    return [str(label) for label in (can if isinstance(can, list) else [need.get("can")]) if label]
 
 
 def said_next(session: Session, name: str, result: dict[str, Any], failed: bool) -> list[str]:
@@ -352,7 +352,9 @@ def said_next(session: Session, name: str, result: dict[str, Any], failed: bool)
         said = BY_NAME[name].say(result)
     else:
         said = _after_needs(result) if "need" in result else [NEEDS]
-    return list(dict.fromkeys([*(_can(result) if session.runs else []), *said]))[:SUGGESTED]
+    offered: list[str] = [*(_can(result) if session.runs else []), *said]
+    # Each thing to say once, in order.
+    return [words for at, words in enumerate(offered) if words not in offered[:at]][:SUGGESTED]
 
 
 async def answer(session: Session, name: str, given: Any) -> tuple[dict[str, Any], bool]:
