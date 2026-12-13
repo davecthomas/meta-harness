@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { Anchor, Button, Checkbox, Group, Modal, Stack, Text } from "@mantine/core";
-import { api, type IssueProgress } from "../../api";
+import type { IssueProgress } from "../../api";
+import { described } from "../../commands";
+import { ISSUE } from "./issueCommands";
 import { Failed } from "../../components/Failed";
 import { PartlyDone, useAction } from "../../action";
 
@@ -39,12 +41,12 @@ export function RemoveIssue({ goalId, issueRef, effect = UNREAD, onRemoved }: { 
       // Whether this press removed the issue: a close that fails after that leaves the removal done.
       let removedNow = false;
       if (!removed) {
-        await run(api.removeIssue(goalId, issueRef, effect.leaves_pull_request));
+        await run(described(effect.leaves_pull_request ? ISSUE.remove_leaving_pull_request : ISSUE.remove, { goal: goalId, issue: issueRef }));
         setRemoved(true);
         removedNow = true;
       }
       try {
-        if (close) await run(api.closeRemovedIssue(goalId, issueRef));
+        if (close) await run(described(ISSUE.close_removed, { goal: goalId, issue: issueRef }));
       } catch (err) {
         throw removedNow ? new PartlyDone(err, LEFT_OPEN) : err;
       }
@@ -54,19 +56,17 @@ export function RemoveIssue({ goalId, issueRef, effect = UNREAD, onRemoved }: { 
   return (
     <span role="presentation" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
       <Anchor component="button" type="button" size="xs" c="dimmed" onClick={open} aria-label={`Remove ${name} from the goal`}>
-        Remove from goal
+        {ISSUE.remove.label}
       </Anchor>
       <Modal opened={asking} onClose={dismiss} title={`Remove ${name} from the goal`}>
         <Stack gap="md" data-testid="remove-issue">
-          <Text size="sm">
-            The issue leaves this goal. The goal's label will not add it again, it no longer counts toward the goal being met, and another goal may take it. To bring it back, use Add issues.
-          </Text>
+          <Text size="sm">{ISSUE.remove.asks.says}</Text>
           {effect.text && <Text size="sm">{effect.text}</Text>}
           <Checkbox label="Close it as won't do" checked={close} disabled={busy} onChange={(e) => setClose(e.currentTarget.checked)} />
           {failed && <Failed failure={failed} />}
           <Group justify="flex-end">
             <Button variant="default" onClick={dismiss}>Not now</Button>
-            <Button color="red" loading={busy} onClick={() => void remove()}>{removed ? "Close it" : "Remove from goal"}</Button>
+            <Button color="red" loading={busy} onClick={() => void remove()}>{removed ? "Close it" : ISSUE.remove.asks.confirm}</Button>
           </Group>
         </Stack>
       </Modal>

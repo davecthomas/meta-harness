@@ -8,25 +8,48 @@ import type { Feature } from "./features/types";
 // (features/types.ts `commands`), and features/index.ts registers them. The command palette and the keyboard
 // shortcuts read the list (components/CommandPalette.tsx), and so can anything else that drives Muxxy, so a new
 // caller runs what a button runs and nothing of its own. commands.test.ts fails a navigation entry or a
-// described send that no command names.
+// described send that no command names, and a page that calls a send a command names: the page draws the
+// command (components/CommandButton.tsx) or runs `described(command, given)` from its own control.
 
-// What a command takes before it can run: the goal or the task it is about, an amount in dollars, words, or an
-// item of the needs list. The open page gives a goal or a task (givenBy); the needs list gives a need.
-export type Argument = "goal" | "task" | "amount" | "words" | "need";
+// What a command takes before it can run: the goal or the task it is about, an amount in dollars, words, an
+// item of the needs list, an issue of the goal or several, canceled goals, or one of a goal's next steps. The
+// open page gives a goal or a task (givenBy); the needs list gives a need; a row gives the rest.
+export type Argument = "goal" | "task" | "amount" | "words" | "need" | "issue" | "issues" | "goals" | "step";
 
-// What a caller gives a command. goal, task: an id. amount: dollars. need: the need as the planner serves it,
-// with the goal it is about.
+// What a caller gives a command. goal, task, step: an id. amount: dollars. need: the need as the planner serves
+// it, with the goal it is about. issue: an issue's ref, such as github:owner/repo#7; issues: several. goals: ids.
 export interface Given {
   goal?: string;
   task?: string;
   amount?: number;
   words?: string;
   need?: Need & { goal_id?: string };
+  issue?: string;
+  issues?: string[];
+  goals?: string[];
+  step?: string;
+}
+
+// What the caller gave for one of the things a command takes. A command run without it is the caller's mistake:
+// `offered` lists a command only for a caller that gives all it takes.
+export function taken<A extends Argument>(given: Given, argument: A): NonNullable<Given[A]> {
+  const value = given[argument];
+  if (value === undefined) throw new Error(`A command ran without its ${argument}.`);
+  return value as NonNullable<Given[A]>;
 }
 
 // A member of `api` that describes a send (client.ts `send`).
 export type SendName = { [K in keyof typeof api]: (typeof api)[K] extends (...args: any[]) => Send<any> ? K : never }[keyof typeof api];
 type Describes<K extends SendName> = Extract<(typeof api)[K], (...args: any[]) => Send<any>>;
+// The send a member of `api` describes, and what the service answers it with.
+export type Sent<K extends SendName> = ReturnType<Describes<K>>;
+export type Answer<K extends SendName> = Sent<K> extends Send<infer T> ? T : never;
+
+// A described send a command runs, by its member of `api`: its answer keeps its type (described).
+export interface SendRuns<K extends SendName> {
+  send: K;
+  described: (given: Given) => Sent<K>;
+}
 
 // What a command runs: a page to open, or a described send. A send is named by its member of `api`, so the
 // registry's test can say which sends no command names. An address outside the console opens in a new tab.
@@ -41,8 +64,8 @@ export function opens(page: (given: Given) => string): Runs {
 
 // Runs a described send: the member of `api`, and its arguments from what the caller gave. Only useAction runs
 // what it describes (action.ts).
-export function sends<K extends SendName>(send: K, args: (given: Given) => Parameters<Describes<K>>): Runs {
-  return { send, described: (given) => (api[send] as (...with_: unknown[]) => Send<unknown>)(...args(given)) };
+export function sends<K extends SendName>(send: K, args: (given: Given) => Parameters<Describes<K>>): SendRuns<K> {
+  return { send, described: (given) => (api[send] as (...with_: unknown[]) => Sent<K>)(...args(given)) };
 }
 
 // What a command's button asks before it runs (components/ConfirmButton.tsx): the question, what will happen,
@@ -72,6 +95,27 @@ export interface Command {
   // Its keyboard shortcut, each key apart: "g o", "n".
   keys?: string;
   runs: Runs;
+}
+
+// A command that runs a send, typed by the send.
+export type Sends<K extends SendName = SendName> = Command & { runs: SendRuns<K> };
+
+// A command that sends and so changes something: what a feature declares for each button that takes no form.
+// asks: given when its button asks first, and then the command is known to carry its question.
+export function sending<K extends SendName>(id: string, label: string, says: string, takes: readonly Argument[], runs: SendRuns<K>, asks: Asks): Sends<K> & { asks: Asks };
+export function sending<K extends SendName>(id: string, label: string, says: string, takes: readonly Argument[], runs: SendRuns<K>): Sends<K>;
+export function sending<K extends SendName>(id: string, label: string, says: string, takes: readonly Argument[], runs: SendRuns<K>, asks?: Asks): Sends<K> {
+  return { id, label, says, takes, changes: true, asks, runs };
+}
+
+// The send a command describes for what the caller gave: what a page's own control runs through useAction
+// (action.ts) in place of a member of `api`, so each send is named once, in its command. A command that opens
+// a page describes none.
+export function described<K extends SendName>(command: Sends<K>, given: Given): Send<Answer<K>>;
+export function described(command: Command, given: Given): Send<unknown>;
+export function described(command: Command, given: Given): Send<unknown> {
+  if (!("send" in command.runs)) throw new Error(`The command ${command.id} opens a page and describes no send.`);
+  return command.runs.described(given);
 }
 
 // The command that opens a page, under the page's name. Every navigation entry is one (commandsOf), and a page

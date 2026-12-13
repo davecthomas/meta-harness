@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { Button, Group, Modal, Stack, Text } from "@mantine/core";
 import { IconArrowBackUp } from "@tabler/icons-react";
-import { api, refLabel, type IssueProgress } from "../../api";
+import { refLabel, type IssueProgress } from "../../api";
+import { described } from "../../commands";
+import { ISSUE } from "./issueCommands";
 import { Failed } from "../../components/Failed";
 import { IssueLink } from "../../components/ui";
 import { useAction } from "../../action";
@@ -28,7 +30,7 @@ export function UndoSplit({ goalId, issue, onChanged }: { goalId: string; issue:
   }
   const undo = () =>
     act(async (run) => {
-      const answer = await run(api.undoSplit(goalId, issue.ref));
+      const answer = await run(described(ISSUE.undo_split, { goal: goalId, issue: issue.ref }));
       if (answer.errors.length) setLeft(answer.errors);
       else {
         setAsking(false);
@@ -40,7 +42,7 @@ export function UndoSplit({ goalId, issue, onChanged }: { goalId: string; issue:
     <span role="presentation" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} data-testid="undo-split">
       {offer.offered ? (
         <Button size="compact-xs" variant="default" leftSection={<IconArrowBackUp size={12} />} onClick={() => setAsking(true)} aria-label={`Undo the split of ${name}`}>
-          Undo split
+          {ISSUE.undo_split.label}
         </Button>
       ) : (
         <Text size="xs" c="dimmed">{offer.says}</Text>
@@ -62,7 +64,7 @@ export function UndoSplit({ goalId, issue, onChanged }: { goalId: string; issue:
               {failed && <Failed failure={failed} />}
               <Group justify="flex-end">
                 <Button variant="default" onClick={dismiss}>Not now</Button>
-                <Button loading={busy} onClick={() => void undo()}>Undo split</Button>
+                <Button loading={busy} onClick={() => void undo()}>{ISSUE.undo_split.asks.confirm}</Button>
               </Group>
             </>
           )}

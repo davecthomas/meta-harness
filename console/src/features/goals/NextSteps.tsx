@@ -3,13 +3,14 @@ import { Alert, Anchor, Badge, Button, Collapse, Group, Loader, Paper, Stack, Te
 import { IconArrowRight, IconBulb, IconPlus } from "@tabler/icons-react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../../api";
-import { ActionButton } from "../../components/ActionButton";
+import { CommandButton } from "../../components/CommandButton";
 import { VoiceMark } from "../../components/Voice";
 import { Said } from "../../components/Said";
 import { useData } from "../../data";
 import { beingWritten } from "../narratives/api";
 import { AUTONOMY, approvesItself, type Autonomy } from "./autonomy";
 import type { NextStep } from "./api";
+import { GOAL } from "./goalCommands";
 import { usd } from "../../money";
 
 export type { NextStep, NextStepsRead } from "./api";
@@ -42,15 +43,15 @@ function Step({ step, goalId, onStarted }: { step: NextStep; goalId: string; onS
           </Group>
         ) : (
           // Busy until every page counting what needs the operator shows the new goal's plan, then on to the goal.
-          <ActionButton
+          <CommandButton
+            command={GOAL.next_step}
+            given={{ goal: goalId, step: step.id }}
             size="sm"
             color="teal"
             doing="Starting…"
             rightSection={<IconArrowRight size={16} />}
-            run={async (run) => onStarted((await run(api.startNextStep(goalId, step.id))).goal_id)}
-          >
-            Start a goal from this
-          </ActionButton>
+            onDone={(started) => onStarted(started.goal_id)}
+          />
         )}
       </Group>
     </Paper>

@@ -3438,14 +3438,26 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
 - **Commands:** what the console can do is one list (`console/src/commands.ts`, `features/index.ts` `COMMANDS`). A
   feature declares its commands in a `commands.ts` beside its routes, and every navigation entry is a command that
   opens its page. A command has an id, its button's label, one sentence that says what it does, what it takes (a
-  goal, a task, an amount, words or a need), whether it changes anything, the question its button asks first, and
-  what it runs: a page to open, or a described send. The command palette (`components/CommandPalette.tsx`, ⌘K or
-  Ctrl+K) and the keyboard shortcuts hold no list of their own. They offer the commands whose arguments the open
-  page gives, an admin's to an admin only, and each item of the needs list as the command of its first button
-  (`features/goals/needCommands.ts`), labeled by that button and what the item is about. A command that sends runs
-  through `useAction`, after its question when its button asks first (`ConfirmDialog`). `commands.test.ts` fails a
-  navigation entry with no command, a command with no sentence, two commands with one label, and a described send
-  that no command names and that is not on its list of sends still to name, which only shrinks.
+  goal, a task, an amount, words, a need, an issue or several, canceled goals or a next step), whether it changes
+  anything, the question its button asks first, and what it runs: a page to open, or a described send. The command
+  palette (`components/CommandPalette.tsx`, ⌘K or Ctrl+K) and the keyboard shortcuts hold no list of their own.
+  They offer the commands whose arguments the open page gives, an admin's to an admin only, and each item of the
+  needs list as the command of its first button (`features/goals/needCommands.ts`), labeled by that button and what
+  the item is about. A command that sends runs through `useAction`, after its question when its button asks first
+  (`ConfirmDialog`).
+  Every send a goal's, a plan's or an issue's button runs is a command (`features/goals/goalCommands.ts`,
+  `planCommands.ts`, `issueCommands.ts`), so the palette offers them on the goal's pages. A send a command names
+  runs only through its command. A page draws the command with `CommandButton`
+  (`components/CommandButton.tsx`), which shows the command's label and asks the command's question first. A
+  dialog, a form or a menu keeps its own control and runs `described(command, given)` (`commands.ts`) in place of
+  a member of the api. A need's first button that runs a goal's command is that command, for the need's goal.
+  Where one send does two things, each is a command: a cancel that closes the plan's issues or leaves them, an
+  approval that adds the new tasks to the tracker or keeps them in Muxxy. A command asks with the part of its
+  dialog that is always true, and the dialog on the page says the rest, such as how many tasks a cancel stops.
+  `commands.test.ts` fails a navigation entry with no command, a command with no sentence, two commands with one
+  label, a command that asks with part of its question missing, a described send that no command names and that
+  is not on its list of sends still to name, and a page that calls a send a command names. Both of its lists only
+  shrink: the sends still to name, and the task and health sends that pages still call themselves.
   `needCommands.test.tsx` draws `NeedButton` for every action and fails when its first button and the need's
   command differ in label, page or send.
 - **Headings and titles:** every page draws one `h1`, with `PageHeader`, and its sections use `h2` and their parts

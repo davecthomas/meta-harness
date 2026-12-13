@@ -24,8 +24,11 @@ import { HealthProblem } from "./HealthProblem";
 import { useGoalNeeds } from "../overview/needsYou";
 import { goalBadge } from "../../components/Outside";
 import { SideScroll } from "../../components/SideScroll";
-import { ActionButton } from "../../components/ActionButton";
 import { ActionMenu } from "../../components/ActionMenu";
+import { CommandButton } from "../../components/CommandButton";
+import { described, type Sends } from "../../commands";
+import { GOAL } from "./goalCommands";
+import { ISSUE } from "./issueCommands";
 import { EVENT_BY_DO, NEED_KEY_PARAM, NEED_PARAM } from "./needActions";
 import { OPEN_SETTINGS, SHOW_ISSUES } from "./PlannerUpdates";
 import { BudgetAlert, ResumeBudget } from "./budget";
@@ -38,15 +41,15 @@ import { useSent } from "./useSent";
 // How the note of a refresh that failed starts, so the next one that works can take it away.
 const REFRESH_FAILED = "The goal could not be refreshed";
 
-// What each served goal move's button says and does; raise_budget and cancel have dialogs of their own.
-// doing: what the button says from the click until the service answers (ActionButton).
-const MOVE_BUTTONS: Partial<Record<GoalMove, { label: string; doing: string; action: "pause" | "resume" | "reopen" | "sweep"; icon: ReactNode; variant?: string }>> = {
-  build: { label: "Build this plan", doing: "Starting…", action: "resume", icon: <IconPlayerPlay size={16} /> },
-  start: { label: "Start", doing: "Starting…", action: "resume", icon: <IconPlayerPlay size={16} /> },
-  resume: { label: "Resume", doing: "Resuming…", action: "resume", icon: <IconPlayerPlay size={16} /> },
-  reopen: { label: "Reopen goal", doing: "Reopening…", action: "reopen", icon: <IconArrowBackUp size={16} /> },
-  sweep: { label: "Check for new issues now", doing: "Checking…", action: "sweep", icon: <IconDownload size={16} /> },
-  pause: { label: "Pause", doing: "Pausing…", action: "pause", icon: <IconPlayerPause size={16} />, variant: "default" },
+// The command each served goal move's button runs (goalCommands.ts), under the command's label; raise_budget and
+// cancel have dialogs of their own. doing: what the button says from the click until the service answers.
+const MOVE_BUTTONS: Partial<Record<GoalMove, { command: Sends<"goalAction">; doing: string; icon: ReactNode; variant?: string }>> = {
+  build: { command: GOAL.build, doing: "Starting…", icon: <IconPlayerPlay size={16} /> },
+  start: { command: GOAL.start, doing: "Starting…", icon: <IconPlayerPlay size={16} /> },
+  resume: { command: GOAL.resume, doing: "Resuming…", icon: <IconPlayerPlay size={16} /> },
+  reopen: { command: GOAL.reopen, doing: "Reopening…", icon: <IconArrowBackUp size={16} /> },
+  sweep: { command: GOAL.sweep, doing: "Checking…", icon: <IconDownload size={16} /> },
+  pause: { command: GOAL.pause, doing: "Pausing…", icon: <IconPlayerPause size={16} />, variant: "default" },
 };
 
 // The tab each ?do= link opens: the one that holds what it asks for.
@@ -260,29 +263,25 @@ export function GoalPage() {
   const buttons: HeaderButton[] = [];
   for (const move of goal.moves ?? []) {
     const button = MOVE_BUTTONS[move];
-    if (move === "raise_budget") buttons.push({ key: move, label: "Raise budget", icon: <IconPlayerPlay size={16} />, own: true, node: <ResumeBudget key={move} goalId={goal.id} goal={goal} /> });
+    if (move === "raise_budget") buttons.push({ key: move, label: GOAL.raise_budget.label, icon: <IconPlayerPlay size={16} />, own: true, node: <ResumeBudget key={move} goalId={goal.id} goal={goal} /> });
     else if (button) {
       // The send says what it changes: the store reads the goal, its issues and the rest again before the control
       // lets go. A failure reaches the control's own useAction, which says it under the control.
-      const send = (run: Run) => run(api.goalAction(goal.id, button.action));
+      const given = { goal: goal.id };
       buttons.push({
         key: move,
-        label: button.label,
+        label: button.command.label,
         icon: button.icon,
-        send,
+        send: (run: Run) => run(described(button.command, given)),
         doing: button.doing,
-        node: (
-          <ActionButton key={move} variant={button.variant} leftSection={button.icon} doing={button.doing} run={send}>
-            {button.label}
-          </ActionButton>
-        ),
+        node: <CommandButton key={move} command={button.command} given={given} variant={button.variant} leftSection={button.icon} doing={button.doing} />,
       });
     }
   }
   if (open) {
     buttons.push({
       key: "change",
-      label: "Change goal",
+      label: GOAL.change.label,
       icon: <IconListCheck size={16} />,
       own: true,
       node: (
@@ -297,7 +296,7 @@ export function GoalPage() {
   if (goal.moves?.includes("cancel")) {
     buttons.push({
       key: "cancel",
-      label: "Cancel goal",
+      label: GOAL.cancel.label,
       icon: <IconX size={16} />,
       own: true,
       node: (
@@ -307,7 +306,7 @@ export function GoalPage() {
           createdIssues={!!goal.planned && !!goal.plan_approved_at}
           tracker={trackerTitle(goal.tracker ?? "github")}
           onCancel={async (run, closeIssues) => {
-            const left = (await run(api.cancelGoal(goal.id, closeIssues))).issues?.errors ?? [];
+            const left = (await run(described(closeIssues ? GOAL.cancel_closing : GOAL.cancel, { goal: goal.id }))).issues?.errors ?? [];
             // The goal is canceled all the same: say which of its issues are still open, and why.
             setLeftOpen(left.length ? `The goal is canceled, and ${left.length === 1 ? "one of its issues" : `${left.length} of its issues`} could not be closed: ${left.join("; ")}. Close ${left.length === 1 ? "it" : "them"} in ${trackerTitle(goal.tracker ?? "github")}.` : null);
           }}
@@ -410,11 +409,11 @@ export function GoalPage() {
         chosen={issues.map((i) => i.ref)}
         goalId={goal.id}
         source={goalSource(goal)}
-        action="Add to goal"
+        action={ISSUE.add.label}
         onPick={async (refs, run) => {
           const held = new Set(issues.map((i) => i.ref));
           const added = refs.filter((r) => !held.has(r));
-          if (added.length) sayEach((await run(api.addIssues(goal.id, added))).said);
+          if (added.length) sayEach((await run(described(ISSUE.add, { goal: goal.id, issues: added }))).said);
         }}
       />
       <Tabs

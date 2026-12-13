@@ -5,7 +5,8 @@ import { ErrorAlert } from "../../components/ui";
 import { ConnectButton } from "../github/GitHubConnect";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
 import { READS_AGAIN, useData } from "../../data";
-import { ActionButton } from "../../components/ActionButton";
+import { CommandButton } from "../../components/CommandButton";
+import { GOAL } from "./goalCommands";
 
 // Whose GitHub access the goal uses, from GET /v1/goals/{id}/acts-as.
 export interface ActsAsShown {
@@ -39,7 +40,7 @@ export function ActsAs({ goal, readOnly }: { goal: Goal; readOnly: boolean }) {
         )}
         {stopped && <Badge variant="light" color="red" tt="none" radius="sm">{found.state === "broken" ? "GitHub refused the connection" : "Disconnected"}</Badge>}
         {/* Busy from the press until the row shows the new account, and a refusal shows under it (action.ts). */}
-        {!readOnly && found.can_take && <ActionButton size="compact-xs" variant="default" doing="Taking over…" run={(run) => run(api.goalActAsMe(goal.id))}>Act as me</ActionButton>}
+        {!readOnly && found.can_take && <CommandButton command={GOAL.act_as_me} given={{ goal: goal.id }} size="compact-xs" variant="default" doing="Taking over…" />}
       </Group>
       <Text size="xs" c="dimmed">
         {found.acts_as === null

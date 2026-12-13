@@ -17,6 +17,8 @@ import { SIGNED_ISSUES } from "./provenance";
 import { errorText } from "../../components/ReadFailed";
 import { Failed } from "../../components/Failed";
 import { useAction } from "../../action";
+import { described } from "../../commands";
+import { ISSUE } from "./issueCommands";
 import { useLatestAction } from "./useLatestAction";
 
 const GAP_WORDS: Record<IssueGap, string> = {
@@ -263,13 +265,13 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
   // A step only a person can take, done: its issue closes as done, and the goal goes on.
   const stepDone = () =>
     actOn(async (run) => {
-      await run(api.closeRemovedIssue(props.goalId, props.issue.ref));
+      await run(described(ISSUE.step_done, { goal: props.goalId, issue: props.issue.ref }));
       props.onChanged();
     });
 
   const runAnyway = () =>
     actOn(async (run) => {
-      await run(api.runAnyway(props.goalId, props.issue.ref));
+      await run(described(ISSUE.run_anyway, { goal: props.goalId, issue: props.issue.ref }));
       props.onChanged();
     });
 
@@ -294,7 +296,7 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
           )}
           {allowed.has("step_done") && (
             <Button size="compact-xs" variant="default" loading={running} onClick={() => void stepDone()}>
-              Done
+              {ISSUE.step_done.label}
             </Button>
           )}
           {allowed.has("goal_repos") && (
@@ -310,7 +312,7 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
           )}
           {allowed.has("run_anyway") && (
             <Button size="compact-xs" variant="default" leftSection={<IconPlayerPlay size={12} />} loading={running} onClick={() => void runAnyway()}>
-              {props.issue.run_label || "Run anyway"}
+              {props.issue.run_label || ISSUE.run_anyway.label}
             </Button>
           )}
           {allowed.has("split") && (

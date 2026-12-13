@@ -8,6 +8,8 @@ import { Alert, Anchor, Badge, Button, Collapse, Group, Loader, Paper, Stack, Te
 import { IconRefresh } from "@tabler/icons-react";
 import { VoiceMark } from "../../components/Voice";
 import { api } from "../../api";
+import { described } from "../../commands";
+import { GOAL } from "./goalCommands";
 import { SubTitle, when } from "../../components/ui";
 import { NeedButton, type Need } from "./needActions";
 import { useWaitingNeeds } from "../overview/needsYou";
@@ -136,7 +138,7 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
 
   // Asks for an update now: from Ask for an update, or after an action taken from the panel (NEED).
   const { busy, by, failed, act } = useAction();
-  const ask = (control: string) => act((run) => run(api.askForGoalUpdate(goalId)), control);
+  const ask = (control: string) => act((run) => run(described(GOAL.ask_update, { goal: goalId })), control);
   const asking = busy && by === ASK;
   // An action taken from the panel: the need it answered is hidden at once, and a new update is asked for.
   const acted = busy && by === NEED;
@@ -204,7 +206,7 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
         </Group>
         {open && (
           <Button size="xs" variant="default" style={{ flexShrink: 0 }} leftSection={<IconRefresh size={14} />} loading={asking} disabled={acted} onClick={() => void ask(ASK)}>
-            Ask for an update
+            {GOAL.ask_update.label}
           </Button>
         )}
       </Group>
