@@ -14,15 +14,15 @@ the console plays no sound.
 
 ## What we want
 
-- **A Talk button in the header**, beside Needs you, labeled "Talk to Muxxy". Its picture is drawn for it: a person
-  on the left talking to a robot on the right, with the sound between them. A microphone stays the icon of the
+- **A Talk button in the header**, beside Needs you, labeled "Talk to Muxxy". Its picture is drawn for it: a person's
+  head in profile facing right and a robot's facing left, face to face, with sound coming from both. A microphone stays the icon of the
   field microphones, which only write speech into a field. ⌘. or Ctrl+. presses the button. It dims for a
   person who cannot talk and says which key turns it on, as the field microphones do.
 - **One press turns the conversation on, and it stays on.** Nobody holds the button. The console gets a ticket,
   opens the socket, sends the microphone's sound and plays Muxxy's voice as it arrives. It sends sound the whole
   time, silence included, since the gateway times the reply by it. Muxxy speaks first.
-- **The button shows whose turn it is.** While the conversation is on, the person stands out while they speak
-  and the robot while Muxxy speaks, and the sound comes from whoever is speaking. The panel under the button says "Listening" or "Muxxy is speaking".
+- **The button shows whose turn it is.** While the conversation is on, the robot dims while the person speaks
+  and the person dims while Muxxy speaks. The panel under the button says "Listening" or "Muxxy is speaking".
 - **Either can interrupt.** When the person talks over Muxxy (the `interrupted` frame), the console stops
   playing at once.
 - **The words show under the button**: what the person said and what Muxxy said (`transcript` frames),
