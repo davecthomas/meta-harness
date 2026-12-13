@@ -467,6 +467,24 @@ export const TOPICS: Topic[] = [
     ],
   },
   {
+    slug: "talk",
+    title: "Talk with Muxxy",
+    blocks: [
+      { kind: "text", text: "Press Talk with Muxxy in the header, or press `⌘.` or `Ctrl+.`. Let your browser use the microphone. Muxxy says what needs you first. Press again to end the conversation. Your own [model key](#set-up) pays for it." },
+      {
+        kind: "list",
+        items: [
+          "Ask about a goal, a plan or a task by its name. Say \"this goal\" for the one on the open page.",
+          "Say what to do, such as \"Pause it\" or \"Merge the task\". For a setting or a form, Muxxy can open its page, and you fill it in.",
+          "Say \"Next\" to hear the next thing that needs you. The panel under the button shows more you can say, and you can press one in place of saying it.",
+          "Talk over Muxxy at any time, and it stops to listen.",
+        ],
+      },
+      { kind: "text", text: "Before most things that change something, such as a merge, Muxxy asks and shows the question. It goes ahead only when you clearly say yes, or press the question's button. Say no, or press No, to leave it as it is. Pausing a goal happens at once, because resuming it puts it back." },
+      { kind: "text", text: "When Muxxy does the wrong thing, look at What Muxxy understood in your [Settings](/settings). It lists what Muxxy took each request to mean and how it ended, with none of your words." },
+    ],
+  },
+  {
     slug: "spend-limits",
     title: "Budgets and spending",
     blocks: [
@@ -637,6 +655,7 @@ export const TOPICS: Topic[] = [
           ["Planner, spend limits and models", "How the planner writes to you, your [spend limits](#spend-limits), and the most tasks one issue splits into. The coding models for easy, standard and complex tasks. Choose from the models the sysadmin set for coding."],
           ["Repo settings", "Your own [checks and deploy job](#repos) for repositories the sysadmin added and any you already have settings for."],
           ["Appearance and notifications", "Light, dark or your system's colors, and browser notifications."],
+          ["What Muxxy understood", "What Muxxy took each of your requests to mean when you [talked with it](#talk), and how each one ended. You see this once you have talked with Muxxy."],
         ],
       },
       { kind: "text", text: "Outside a text field, press `?` to see the keyboard shortcuts. Press `⌘K` or `Ctrl+K` to search or go to a page." },

@@ -223,6 +223,10 @@ the plan or raising the budget.
   a fix 24 hours after its deploy, and a problem that comes back reopens its issue.
 - **Speak instead of typing:** a microphone on a goal's description, a note for the planner
   and a message to a running agent writes what you say. Your own model key pays for it.
+- **Talk with Muxxy:** press the button in the header, or ⌘. (Ctrl+. on Windows and Linux), and Muxxy says what
+  needs you. Ask about a goal, a plan or a task, or say what to do, such as "Pause it". Before it
+  does most things that change something, such as merging, Muxxy asks and waits for a clear yes.
+  Your own OpenAI key pays for it. Settings lists what Muxxy understood, with none of your words.
 - **Questions about a task:** between runs, the task's page takes a question, and Muxxy
   answers from the task's issue, pull request and recent runs.
 - **Costs:** the Performance page totals model costs by model, run type, goal, repository, user,
