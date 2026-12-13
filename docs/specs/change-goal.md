@@ -13,7 +13,7 @@ the order to build them.
 | [The planner says what a change would do](change-goal-what-happens.md) | A free preview of a change, and Muxxy's repo pick for a saved goal | Nothing |
 | [One save changes a goal and plans it once](change-goal-save.md) | The whole change in one request, with one planning run | What a change would do |
 | [The Change goal page](change-goal-page.md) | The page at `/goals/{id}/change` | The three above |
-| [One place to change a goal](change-goal-one-place.md) | The goal page's other editors of these settings lead to the page | The Change goal page |
+| [The Overview says what the goal is, and each setting has one place to change it](change-goal-one-place.md) | The Overview starts with the goal's repos and other facts. Every other editor of these settings leads to the page | The Change goal page |
 
 The first two touch different paths, so they can be built at the same time.
 
