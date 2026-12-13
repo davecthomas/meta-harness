@@ -11,12 +11,17 @@ goal or task it is about is one the person can see. A command whose button asks 
 an amount or words, comes back to the model as a question: it runs on a second call, the same way, once the
 person has answered. The console then runs the command as its palette does and says what happened, and the
 model is told where the goal or the task stands now and what needs the person next.
+
+What the planner made of each call is noted in a `talk_tools.Took`, for the line that records what Muxxy
+understood (talk_lines.py): the command, what it was about, which of an amount and words it carried, and why
+it did not run.
 """
 
 from __future__ import annotations
 
 import asyncio
 import math
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -61,6 +66,15 @@ NO_WORD = (
 )
 WAIT = "The person has not answered the question yet, so nothing ran. Wait for their answer."
 REFUSED = "The console could not run it and gave no reason. Tell the person to try it on the page."
+# Why a call did not run, as the person reads it in what Muxxy understood (talk_lines.py). An error's reason is
+# written for the person already, and so is the console's, unless it repeats the words or the amount the command
+# was given, which no line may hold.
+WHY_NO_COMMAND = "Muxxy chose a command it does not have. Say it another way, or use the page."
+WHY_NOT_ASKED = "Muxxy tried a second command before you spoke again. Ask for it if you want it."
+WHY_WAIT = "Muxxy tried to run it before you answered its question. Answer the question first."
+WHY_REFUSED = "The console could not run it. Try it on the page."
+WHY_NO_WORD = "The console did not say whether it ran. Check the page to see where it stands."
+WHY_BROKE = "Muxxy could not do it. Try again, or use the page."
 
 
 @dataclass(frozen=True)
@@ -177,17 +191,23 @@ def _words(value: Any) -> str | None:
     return (value.strip()[:WORDS_MOST] or None) if isinstance(value, str) else None
 
 
+def _repeats(says: str, given: dict[str, Any]) -> bool:
+    """Whether the console's sentence repeats the words or the amount a command was given."""
+    words, amount = str(given.get(WORDS) or ""), given.get(AMOUNT)
+    if words and words.casefold() in says.casefold():
+        return True
+    forms = {f"{amount:.2f}", f"{amount:g}"} if amount is not None else set()
+    return any(re.search(rf"(?<![\d.]){re.escape(form)}(?!\d)", says) for form in forms)
+
+
 async def _thing(session: talk_tools.Session, kind: str, name: Any) -> tuple[dict[str, str] | None, dict | None]:
     """The goal or the task a command is about, as its id and title, or what to tell the model in its place.
     One the conversation is on is read as the person, so a goal or a task they cannot see is not found."""
     one, instead = await talk_tools.meant(session, {"name": name}, kind)
     if one is None:
         return None, instead
-    if not one.get("title"):
-        read = talk_tools.reads(session).goal if kind == "goal" else session.tasks.get
-        one = await asyncio.to_thread(read, one["id"])
-    title = one.get("title") or plain_words.capped(str(one.get("statement") or ""))
-    return {"id": str(one["id"]), "title": str(title)}, None
+    found = talk_tools.note(await talk_tools.titled(session, kind, one))
+    return {"id": found.id, "title": found.title}, None
 
 
 async def _given(
@@ -245,8 +265,9 @@ def ran(console: Console, frame: dict[str, Any]) -> None:
 
 
 async def passed_by(console: Console) -> None:
-    """Ends a question the person answered without a yes: they spoke, and the model's turn ended with the
-    command not run. The console takes the question off the screen."""
+    """Ends a question the person answered without a yes: they spoke, and the model's answer to that ended with
+    the command not run (talk_turns.py says which turn is the answer). The console takes the question off the
+    screen."""
     asked = console.asked
     if asked is not None and console.spoke:
         console.asked = None
@@ -254,16 +275,21 @@ async def passed_by(console: Console) -> None:
 
 
 async def _decide(
-    session: talk_tools.Session, console: Console, call: str, given: dict[str, Any]
+    session: talk_tools.Session, console: Console, call: str, given: dict[str, Any], took: talk_tools.Took
 ) -> tuple[dict[str, Any], bool]:
     command = console.commands.get(str(given.get("command") or ""))
     if command is None:
+        took.refused = WHY_NO_COMMAND
         return {
             "error": f"There is no command {str(given.get('command') or '')[:ID_MOST]!r}. Use an id from the list."
         }, True
+    took.command, took.label = command.id, command.label
     if not console.spoke:
+        took.refused = WHY_WAIT if console.asked is not None else WHY_NOT_ASKED
         return {"error": WAIT if console.asked is not None else NOT_ASKED}, True
     out, title, instead = await _given(session, command, given)
+    # Which of an amount and words the command was given: the fact, never the value.
+    took.carried = tuple(kind for kind in (AMOUNT, WORDS) if kind in out)
     if instead is not None:
         return instead, False
     asked, console.asked = console.asked, None
@@ -279,22 +305,33 @@ async def _decide(
         return {"ask": question, "tell": ASK}, False
     said = await _ran(console, call, command, out)
     if said is None:
+        took.failed = WHY_NO_WORD
         return {"error": NO_WORD}, True
     if not said.get("ok"):
-        return {"error": plain_words.scrub_detail(str(said.get("says") or REFUSED))[:SAYS_MOST]}, True
+        refused = plain_words.scrub_detail(str(said.get("says") or REFUSED))[:SAYS_MOST]
+        told = bool(said.get("says")) and not _repeats(refused, out)
+        took.refused = refused if told else WHY_REFUSED
+        return {"error": refused}, True
     done = {"ran" if command.changes else "opened": command.label, **({"about": title} if title else {})}
     return {**done, **await _after(session, command, out)}, False
 
 
-async def run(session: talk_tools.Session, console: Console, call: str, given: Any) -> tuple[dict[str, Any], bool]:
+async def run(
+    session: talk_tools.Session, console: Console, call: str, given: Any, took: talk_tools.Took | None = None
+) -> tuple[dict[str, Any], bool]:
     """A `run` call's result and whether it is an error, as the gateway's `tool_result` takes them. A call that
-    cannot run is answered and never raised: the gateway ends a conversation whose call goes unanswered."""
+    cannot run is answered and never raised: the gateway ends a conversation whose call goes unanswered.
+    took: where to note what the planner made of the call."""
     taken = given if isinstance(given, dict) else {}
     session.called.append(f"{TOOL} {str(taken.get('command') or '')[:ID_MOST]}")
-    try:
-        return await passes.run("talk: the run tool", lambda: _decide(session, console, call, taken))
-    except errors.MuxxyError as err:
-        # passes.run logged it. The model is told as an API's caller is, with the internals taken out.
-        return {"error": plain_words.scrub_detail(str(err))}, True
-    except Exception:  # noqa: BLE001 - recorded and logged by passes.run; the conversation goes on
-        return {"error": talk_tools.NOT_NOW}, True
+    took = talk_tools.Took() if took is None else took
+    with talk_tools.taking(took):
+        try:
+            return await passes.run("talk: the run tool", lambda: _decide(session, console, call, taken, took))
+        except errors.MuxxyError as err:
+            # passes.run logged it. The model is told as an API's caller is, with the internals taken out.
+            took.failed = plain_words.scrub_detail(str(err))
+            return {"error": took.failed}, True
+        except Exception:  # noqa: BLE001 - recorded and logged by passes.run; the conversation goes on
+            took.failed = WHY_BROKE
+            return {"error": talk_tools.NOT_NOW}, True

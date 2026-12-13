@@ -75,6 +75,7 @@ def _talk(client: TestClient, asking: list[Asking], calls: list[tuple[str, dict]
             said.append(frame)
         ws.send_json({"type": "end"})
         assert ws.receive_json()["reason"] == "you"
+    # The person has said nothing yet, so none of these calls is a thing Muxxy understood.
     assert [frame["type"] for frame in said] == ["started", *["suggest"] * len(calls)]
     return asking[-1].results
 

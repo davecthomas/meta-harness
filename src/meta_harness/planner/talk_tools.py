@@ -6,14 +6,20 @@ told, and the coroutine that answers a call. A new tool is a new entry in `TOOLS
 
 What needs the person comes from the one list that decides it (planner/needs.py), never from a goal's or a
 task's own fields.
+
+What the planner makes of each call, for the line that records what Muxxy understood (talk_lines.py), is a
+`Took`: the goal or the task the call was about, as the planner found it, and why it was refused or failed. A
+tool notes the goal or the task it found with `note`, and the call it answers is the only one that sees it.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -82,6 +88,62 @@ class Session:
     def on(self, goal: str = "", task: str = "") -> None:
         """The conversation is on this goal, this task, or the task and its goal."""
         self.goal, self.task = goal, task
+
+
+@dataclass(frozen=True)
+class Found:
+    """A goal or a task a call was about, as the planner found it: its kind, its id and the title on its own row."""
+
+    kind: str
+    id: str
+    title: str
+
+
+@dataclass
+class Took:
+    """What the planner made of one call, for the line that records what Muxxy understood (talk_lines.py). It
+    holds nothing the call was given: the goal or the task it was about as the planner found it, for `run` the
+    command and which of an amount and words it carried, and why it was refused or failed, for the person."""
+
+    found: Found | None = None
+    command: str = ""
+    label: str = ""
+    carried: tuple[str, ...] = ()
+    refused: str = ""
+    failed: str = ""
+
+
+# The record of the call being answered. A command's call is answered in a task of its own and every other call
+# in turn, so what one call notes is never another's.
+_taking: contextvars.ContextVar[Took | None] = contextvars.ContextVar("talk_took", default=None)
+
+
+@contextmanager
+def taking(took: Took) -> Iterator[Took]:
+    """Inside the block, what the planner makes of the call it answers is noted in `took`."""
+    token = _taking.set(took)
+    try:
+        yield took
+    finally:
+        _taking.reset(token)
+
+
+def note(found: Found) -> Found:
+    """Notes the goal or the task the call being answered is about, and returns it."""
+    took = _taking.get()
+    if took is not None and found.id:
+        took.found = found
+    return found
+
+
+async def titled(session: Session, kind: str, one: dict[str, Any]) -> Found:
+    """The goal or the task a call is about, with the title on its own row: the one the search found, or read as
+    the person when the call named it by its id alone, so one they cannot see is not found."""
+    if not one.get("title"):
+        read = reads(session).goal if kind == "goal" else session.tasks.get
+        one = await asyncio.to_thread(read, one["id"])
+    title = one.get("title") or plain_words.capped(str(one.get("statement") or ""))
+    return Found(kind, str(one["id"]), str(title))
 
 
 @dataclass(frozen=True)
@@ -181,7 +243,13 @@ async def needs(session: Session, given: dict[str, Any]) -> dict[str, Any]:
     if at >= len(found):
         return {"count": len(found), "need": None}
     session.told[keys[at]] = at
-    session.on(goal=str(found[at].get("goal_id") or ""), task=str(found[at].get("task_id") or ""))
+    goal_id, task_id = str(found[at].get("goal_id") or ""), str(found[at].get("task_id") or "")
+    session.on(goal=goal_id, task=task_id)
+    # The need's goal, by the title on the goal's row; a task of no goal by its own.
+    if goal_id:
+        note(Found("goal", goal_id, str(found[at].get("goal") or "")))
+    elif task_id:
+        note(Found("task", task_id, str(found[at].get("title") or "")))
     return {"count": len(found), "position": at + 1, "need": _heard(found[at])}
 
 
@@ -249,8 +317,10 @@ async def goal(session: Session, given: dict[str, Any]) -> dict[str, Any]:
     its_tasks = await asyncio.to_thread(session.tasks.list, None, row["id"], None)
     asked = await _needs_of(session, goal=row["id"])
     session.on(goal=row["id"])
+    stands = _standing(row)
+    note(Found("goal", str(row["id"]), stands["title"]))
     return {
-        **_standing(row),
+        **stands,
         "tasks": dict(Counter(shown.stage(task) for task in its_tasks)),
         "cost_usd": row.get("cost_usd"),
         "budget_usd": None if row.get("max_usd") is None else str(row["max_usd"]),
@@ -264,6 +334,7 @@ async def plan(session: Session, given: dict[str, Any]) -> dict[str, Any]:
     one, instead = await meant(session, given, "goal")
     if one is None:
         return instead or {}
+    note(await titled(session, "goal", one))
     served = await asyncio.to_thread(reads(session).plan, one["id"])
     session.on(goal=one["id"])
     drafts = (served.get("plan") or {}).get("drafts") or []
@@ -292,6 +363,7 @@ async def task(session: Session, given: dict[str, Any]) -> dict[str, Any]:
     row = await asyncio.to_thread(session.tasks.get, one["id"])
     asked = await _needs_of(session, task=row["id"])
     session.on(goal=str(row.get("goal_id") or ""), task=row["id"])
+    note(Found("task", str(row["id"]), str(row.get("title") or "")))
     return {
         "title": row.get("title") or "",
         "stage": shown.stage(row),
@@ -322,6 +394,9 @@ TOOLS: tuple[Tool, ...] = (
 BY_NAME = {tool.name: tool for tool in TOOLS}
 # Said to the model when a tool failed in a way that has no words of its own.
 NOT_NOW = "That could not be read. Tell the person so, and that they can ask again."
+# Why a call was refused or failed, as the person reads it in what Muxxy understood (talk_lines.py).
+WHY_NO_TOOL = "Muxxy asked for a tool it does not have. Ask your question again."
+WHY_NOT_READ = "Muxxy could not read it. Ask again."
 
 
 def schemas() -> list[dict[str, Any]]:
@@ -357,19 +432,24 @@ def said_next(session: Session, name: str, result: dict[str, Any], failed: bool)
     return [words for at, words in enumerate(offered) if words not in offered[:at]][:SUGGESTED]
 
 
-async def answer(session: Session, name: str, given: Any) -> tuple[dict[str, Any], bool]:
+async def answer(session: Session, name: str, given: Any, took: Took | None = None) -> tuple[dict[str, Any], bool]:
     """A tool call's result and whether it is an error, as the gateway's `tool_result` takes them. A tool that
     does not exist and one that failed are answered as errors and never raised: the gateway ends a conversation
-    whose call goes unanswered."""
+    whose call goes unanswered. took: where to note what the planner made of the call."""
     session.called.append(name)
+    took = Took() if took is None else took
     tool = BY_NAME.get(name)
     if tool is None:
+        took.refused = WHY_NO_TOOL
         return {"error": f"There is no tool named {name}."}, True
     taken = given if isinstance(given, dict) else {}
-    try:
-        return await passes.run(f"talk: the {name} tool", lambda: tool.run(session, taken)), False
-    except errors.MuxxyError as err:
-        # passes.run logged it. The model is told as an API's caller is, with the internals taken out.
-        return {"error": plain_words.scrub_detail(str(err))}, True
-    except Exception:  # noqa: BLE001 - recorded and logged by passes.run; the conversation goes on
-        return {"error": NOT_NOW}, True
+    with taking(took):
+        try:
+            return await passes.run(f"talk: the {name} tool", lambda: tool.run(session, taken)), False
+        except errors.MuxxyError as err:
+            # passes.run logged it. The model is told as an API's caller is, with the internals taken out.
+            took.failed = plain_words.scrub_detail(str(err))
+            return {"error": took.failed}, True
+        except Exception:  # noqa: BLE001 - recorded and logged by passes.run; the conversation goes on
+            took.failed = WHY_NOT_READ
+            return {"error": NOT_NOW}, True

@@ -104,7 +104,14 @@ def served(monkeypatch):
     # Who was asking each time the needs list was read.
     asked: list[str | None] = []
 
-    def make(*gateways: Gateway, needs: list[dict] | None = None, filed: dict | None = None) -> TestClient:
+    def make(
+        *gateways: Gateway,
+        needs: list[dict] | None = None,
+        filed: dict | None = None,
+        tasks: object = None,
+        reads: talk_tools.Reads | None = None,
+    ) -> TestClient:
+        """tasks, reads: what the conversation's tools read goals and tasks through, for one that names them."""
         monkeypatch.setattr(talk_api, "_filed", lambda: MODEL if filed is None else filed)
 
         # The list itself has its own tests (tests/planner/test_needs.py). It is read as the person asking.
@@ -126,7 +133,9 @@ def served(monkeypatch):
         async def operator(who: inbound.Caller = Depends(calling)) -> str:
             return who.actor
 
-        talk_api.register(app, operator, tasks=None, events=None, transport=httpx.MockTransport(handshake))
+        talk_api.register(
+            app, operator, tasks=tasks, events=None, transport=httpx.MockTransport(handshake), reads=reads
+        )
         client = TestClient(app)
         client.opened, client.asked = opened, asked
         return client
@@ -150,6 +159,7 @@ def test_muxxy_speaks_first_and_sound_and_frames_pass_both_ways(served, spend_in
     with caplog.at_level(logging.INFO), served(gateway).websocket_connect("/v1/me/talk", headers=ANA) as ws:
         assert ws.receive_json() == {"type": "started", "input_rate": 16000, "output_rate": 24000, "max_seconds": 480}
         # Nobody has spoken: the planner asked for the person, and Muxxy answers aloud from the needs list.
+        # So nothing is said to be understood.
         assert _until_turn_end(ws) == [
             # What the person can say next comes with the tool's answer, before Muxxy has finished speaking.
             {"type": "suggest", "say": ["Tell me more", "Next"]},

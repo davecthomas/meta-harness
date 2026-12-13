@@ -1903,8 +1903,8 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   then `text` (words typed, or a suggestion pressed), `page` (the goal or the task its open page shows), `ran`
   (what a command did) and `end`. The planner sends `started` with the sample rates and the time limit, then the
   gateway's own `transcript`, `user_speech_started`, `user_speech_ended`, `interrupted` and `turn_end` frames as
-  they are, a `suggest` frame after each tool call, `ask`, `answered` and `run` for a command, and last one
-  `ended` frame before it closes the socket.
+  they are, an `understood` frame for each thing Muxxy understood, a `suggest` frame after each tool call,
+  `ask`, `answered` and `run` for a command, and last one `ended` frame before it closes the socket.
 - **Muxxy speaks first.** Once the conversation is open the planner sends the words "What needs me?" as the
   gateway's `text` frame, so the person hears what needs them without thinking of an opening line.
 - **Instructions.** The model's instructions are the prompt `talk` (`config/prompts/talk.txt`): the locked skill
@@ -1961,7 +1961,12 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   id, and the title of what it is about). It runs on a second call that is the same, once the person has
   spoken. A press of Yes or No on the console is a `text` frame, so one path runs a command. A question ends
   with an `answered` frame: when the command runs, when another command follows, or when the person spoke and
-  the model's turn ended with nothing run.
+  the model's answer to that ended with nothing run.
+
+  The gateway ends a turn (`turn_end`) for every reply of the model's, so the next turn to end after the person
+  speaks may not be the answer. They may say yes while Muxxy is still asking, and a reply that calls a tool ends
+  its turn before the call's result is in. `planner/talk_turns.py` follows the frames and says which turn was the
+  answer.
 
   To run a command the planner sends `run` (the call's id, the command's id and what it is given), and the
   console runs it as its palette does, then answers `ran` with whether it ran and, when it did not, why. The
@@ -1987,9 +1992,44 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
 - **A lost gateway socket** is opened again once, with the last 40 things said as the gateway's `history`, before
   the person is told. Muxxy does not open with its first words again. What a conversation cost is the sum over
   its openings.
-- **Nothing is kept.** The planner stores no sound and none of the words. What was said is held in memory while
-  the conversation runs, for the reopening above. One log line says who talked, for how long, the conversation's
-  id at the gateway, why it ended, what it cost and each tool the model called, a command by its id.
+- **What Muxxy understood** (`planner/talk_lines.py`). The planner writes one line for each tool call, and one
+  for each time the person spoke (`user_speech_ended`, or a `text` frame) and the model's answer called no tool.
+  What Muxxy does to open a conversation has no line, since the person has said nothing yet. A line holds:
+
+  - the conversation's own id, a UUID the planner makes as the conversation starts, and the time;
+  - the tool, and for `run` the command's id and label;
+  - the goal or the task it was about: its kind, its id and the title on its own row;
+  - how it ended, and the reason when it did not run;
+  - whether the command had an amount, and whether it had words.
+
+  | `ended` | When |
+  |---|---|
+  | `ran` | A command ran, or a page opened |
+  | `asked` | A command came back as a question |
+  | `refused` | The planner or the console refused it: a command the console did not send, one the person had not spoken for, or one the console said no to |
+  | `failed` | A tool failed, or the console said nothing in time |
+  | `answered` | A tool answered, or Muxxy replied with no tool call |
+  | `unclear` | The answer asked the person for more (`which` or `tell`) |
+
+  The planner works `ended` out from what the call returned to the model and from what it noted as it checked
+  the call (a `Took`), never from a sentence. A reason is a sentence for the person, from the console, an error
+  or the planner. The console's is left out when it repeats the words or the amount the command had. Each line
+  also holds one sentence for the person, `says`, such as "Understood: Approve the plan, 'Speed up the build'.
+  Done." The planner makes it once and keeps it.
+
+  The planner sends the console each line in an `understood` frame, with the conversation's id, the tool call's
+  id (as in the call's `ask` and `run` frames) and the line's fields, before it gives the model the call's result. It then keeps the line under the person, in
+  `planner.talk_line`. The table's row rule (`row_rules.BY_OWNER`) lets each person read and write only their
+  own lines. A write runs in a thread, and one that fails is logged under its own name while the conversation
+  goes on. `GET /v1/me/talk/log` (`planner/talk_api.py`) serves the caller's newest 50 conversations, newest
+  first, each with its lines in order: `{"conversations": [{"conversation", "lines"}]}`.
+
+  A line holds no words. It has no sound, nothing the person or Muxxy said, and no amount or words given to a
+  command. Nor does it hold the name the model called a goal or a task by.
+- **No words are kept.** The planner stores no sound and none of the words, only the lines above. What was said is
+  held in memory while the conversation runs, for the reopening above. One log line says who talked, for how long,
+  the conversation's id at the gateway, why it ended, what it cost and each tool the model called, a command by
+  its id.
 
 The edge passes the conversation on (`edge/talk.py`). Firebase Hosting passes no WebSocket, so the console opens
 `WS /v1/me/talk` on the edge's own Cloud Run address (`MH_STREAM_ORIGIN`), where no session cookie reaches.
@@ -3184,10 +3224,12 @@ Each says who is asking in two session settings, `muxxy.for_user` and `muxxy.adm
 `muxxy_app`. The tables' owner is a superuser in production, and Postgres applies no row rule to one. `mh migrate`
 works as the owner (`db.as_owner`). After each run it makes the role, grants it every schema's tables and sets the
 row rules (`row_rules.py`). The rules mirror `owners.py`: a user reads their own goals, and an admin also reads the
-sysadmin goals. A table that names a goal or a task shows the rows of the goals and tasks its reader may see. Work
-that names nobody reads every row. An admin page that counts every user's work, such as the sysadmin's counts,
+sysadmin goals. A table that names a goal or a task shows the rows of the goals and tasks its reader may see. A
+table whose rows belong to one person (`BY_OWNER`), such as what Muxxy understood in their conversations, shows
+each person only their own, an admin included. Work that names nobody reads every row. An admin page that counts every user's work, such as the sysadmin's counts,
 System health or an admin's costs, reads as `Work.for_deployment`. The rules hold reads only, because a rule on
-writes would refuse an insert that reads back a row its writer may not read. Events have no rule: their store holds
+writes would refuse an insert that reads back a row its writer may not read. A write that returns its row is
+held to the read rule, so a line of what Muxxy understood is written only under its own person. Events have no rule: their store holds
 them to `owners.event_clause`. `tests/test_db_session.py` fails code that opens a connection another way, and checks
 the rules.
 
@@ -4120,6 +4162,10 @@ name used more than once in the code has its module beside it.
 | `Session` | none (dataclass) | Holds what one conversation's tools share: what they read through, the needs Muxxy described, the tools called, the goal or task the conversation is on and whether its console runs commands. |
 | `Command` | none (dataclass) | One thing the console can do, as the console told a conversation: its id, label and sentence, what it takes and may be given, whether it asks first and whether it changes anything. |
 | `Console` | none (dataclass) | Holds the console's side of one conversation's commands: the commands it sent, whether the person has spoken since the last one, the question not yet answered (`Asked`) and each run the console has yet to answer. |
+| `Found` | none (dataclass) | Names the goal or the task a conversation's call was about, by its kind, its id and the title on its own row. |
+| `Turns` | none (dataclass) | Follows the model's replies in a conversation and says whether a turn that ended was its whole answer to what the person last said. |
+| `Took` | none (dataclass) | Holds what the planner made of one call in a conversation, and nothing the call was given. It names what the call was about (`Found`), the command, which of an amount and words it carried, and why it did not run. |
+| `Line` | none (dataclass) | One thing Muxxy understood in a conversation, with none of the words. It is both the `understood` frame and a row of `planner.talk_line`, and holds its sentence for the person (`says`). |
 | `Sized` | none (dataclass) | Reports an issue's size, missing parts and suggested split. |
 | `Sound` | none (dataclass) | Separates a plan's sound part from what is left out. |
 | `SpecDraft` | none (dataclass) | Returns a goal title and statement drafted from a specification. |

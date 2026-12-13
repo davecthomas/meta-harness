@@ -6,9 +6,11 @@ profile, so their key pays for it, as it does for every model call of theirs (me
 as `GET /v1/me/speech` does for the field microphones. No model and no provider is named here: the job names
 the model, and the model's engine says whose key it runs on.
 
-`WS /v1/me/talk` is the conversation itself (planner/talk.py), under the caller's own `Work`.
+`WS /v1/me/talk` is the conversation itself (planner/talk.py), under the caller's own `Work`. `GET /v1/me/talk/log`
+is what Muxxy understood in the caller's conversations (planner/talk_lines.py), and nobody else's.
 """
 
+import asyncio
 from collections.abc import Callable
 from functools import cache
 from typing import Any
@@ -17,8 +19,9 @@ import httpx
 from fastapi import Depends, FastAPI, WebSocket
 
 from meta_harness import ai, inbound, user_keys
+from meta_harness import work as works
 from meta_harness.config import ai_models
-from meta_harness.planner import talk, talk_tools
+from meta_harness.planner import talk, talk_lines, talk_tools
 from meta_harness.run_service import routing
 
 
@@ -63,6 +66,12 @@ def register(
     async def my_talk(who: str = Depends(operator)) -> dict:
         """Whether the caller can talk with Muxxy, and the provider whose key turns that on."""
         return standing()
+
+    @app.get("/v1/me/talk/log")
+    async def my_talk_log(who: str = Depends(operator)) -> dict:
+        """What Muxxy understood in the caller's own conversations: their newest 50, newest first, each with its
+        lines in order."""
+        return {"conversations": await asyncio.to_thread(talk_lines.conversations, works.current())}
 
     @app.websocket("/v1/me/talk")
     async def our_talk(websocket: WebSocket, who: str = Depends(operator)) -> None:

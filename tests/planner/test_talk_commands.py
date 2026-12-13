@@ -277,7 +277,10 @@ def test_a_console_that_sends_its_commands_first_has_them_run_in_the_conversatio
         ws.send_json({"type": "text", "text": "Open the tasks page."})
         assert ws.receive_json() == {"type": "run", "id": "r-2", "command": "pages.tasks", "given": {}}
         ws.send_json({"type": "ran", "id": "r-2", "ok": True})
-        assert _until_turn_end(ws)[0] == {"type": "suggest", "say": ["Approve the plan", "Tell me more", "Next"]}
+        # What Muxxy understood comes before the things to say.
+        understood, suggested, *_ = _until_turn_end(ws)
+        assert (understood["type"], understood["command"], understood["ended"]) == ("understood", "pages.tasks", "ran")
+        assert suggested == {"type": "suggest", "say": ["Approve the plan", "Tell me more", "Next"]}
         ws.send_json({"type": "end"})
         assert ws.receive_json()["reason"] == "you"
     [start] = gateway.started

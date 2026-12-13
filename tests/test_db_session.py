@@ -130,4 +130,6 @@ def test_a_user_still_writes_what_they_may_not_read_back(conn, migrated) -> None
 def test_every_users_table_has_a_rule() -> None:
     tables = {*row_rules.RULES, *row_rules.BY_STORE}
     assert row_rules.GOAL in tables and row_rules.TASK in tables
-    assert len(tables) == len(row_rules.BY_GOAL) + len(row_rules.BY_TASK) + len(row_rules.BY_STORE) + 2
+    assert len(tables) == (
+        len(row_rules.BY_GOAL) + len(row_rules.BY_TASK) + len(row_rules.BY_OWNER) + len(row_rules.BY_STORE) + 2
+    )
