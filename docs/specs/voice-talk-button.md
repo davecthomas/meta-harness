@@ -14,11 +14,12 @@ the console plays no sound.
 
 ## What we want
 
-- **A Talk button in the header**, beside Needs you, labeled "Talk to Muxxy". Its picture is drawn for it
+- **A Talk button in the header**, beside Needs you, labeled "Talk with Muxxy": both sides speak, so every
+  label, tooltip and message says "with". Its picture is drawn for it
   (`docs/specs/voice/talk.svg`): a person's head in profile facing right and a robot's facing left, face to
   face, with sound coming from both. A microphone stays the icon of the field microphones, which only write
   speech into a field. ⌘. or Ctrl+. presses the button. It dims for a person who cannot talk.
-- **A tooltip names it**, on hover and on keyboard focus: "Talk to Muxxy", with the shortcut. While a
+- **A tooltip names it**, on hover and on keyboard focus: "Talk with Muxxy", with the shortcut. While a
   conversation is on it says "End the conversation". For a person who cannot talk it says which key turns the
   button on, as the field microphones do.
 - **One press turns the conversation on, and it stays on.** Nobody holds the button. The console gets a ticket,
@@ -64,5 +65,6 @@ A fake socket stands in for the edge.
 - The words of both sides show under the button, and no live region holds them.
 - The suggestions show as buttons under "You can say", and a press sends its words as a `text` frame.
 - A change of page sends the new page's title and what it shows.
+- The button's label and its tooltip say "Talk with Muxxy".
 - A person who cannot talk gets a dimmed button whose tooltip names the key to set.
 - The tooltip shows on hover and on keyboard focus, and says "End the conversation" while one is on.
