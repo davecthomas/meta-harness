@@ -183,7 +183,7 @@ export function TalkPanel({ talk, say, close }: { talk: Shown; say: (words: stri
                 size="compact-sm"
                 radius="xl"
                 onClick={() => say(words)}
-                styles={{ root: { height: "auto", paddingBlock: 4 }, label: { whiteSpace: "normal", textAlign: "left" } }}
+                styles={{ root: { height: "auto", paddingBlock: 4 }, label: { whiteSpace: "normal", textAlign: "left", lineHeight: 1.35 } }}
               >
                 {words}
               </Button>
