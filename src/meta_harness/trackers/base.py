@@ -472,5 +472,6 @@ class Supported:
     writes_progress: bool = False
     # Whether an issue's repo comes from its goal and not from the issue: the tracker keeps issues in projects, so
     # the goal's repos, the issue's own text or Muxxy settle where its work is done (planner/issue_repo.py). False
-    # for a tracker whose issues are each in a repo, as GitHub's are: such an issue's work is done in that repo.
+    # for a tracker whose issues are each in a repo, as GitHub's are: such an issue's work is done in that repo,
+    # and the label watch takes it in there (planner/label_watch.py).
     repo_from_goal: bool = False
