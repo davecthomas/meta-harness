@@ -3,7 +3,25 @@ import os
 import pytest
 
 from meta_harness import kept
-from meta_harness.planner import sizing
+from meta_harness.planner import sizing, talk_lines
+
+# What keeps a line of what Muxxy understood, kept for real_talk_lines to put back.
+_WRITE = talk_lines._write
+
+
+@pytest.fixture(autouse=True)
+def talk_lines_in_memory(monkeypatch) -> list:
+    """What Muxxy understood in a conversation is kept in memory, as (work, line), so a test that holds one needs
+    no database (planner/talk_lines.py). The tests of the table itself take `real_talk_lines`."""
+    kept_lines: list = []
+    monkeypatch.setattr(talk_lines, "_write", lambda work, line: kept_lines.append((work, line)))
+    return kept_lines
+
+
+@pytest.fixture
+def real_talk_lines(monkeypatch) -> None:
+    """Lines of what Muxxy understood are written to planner.talk_line."""
+    monkeypatch.setattr(talk_lines, "_write", _WRITE)
 
 
 @pytest.fixture(autouse=True)

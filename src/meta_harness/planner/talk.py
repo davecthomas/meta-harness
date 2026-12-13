@@ -8,12 +8,14 @@ answers only from what its tools return (talk_tools.py), and its instructions ar
 Between the console and the planner, sound is bytes both ways. The console sends `commands` first (what it
 can run for the person, talk_commands.py), then `text` (words typed, or a suggestion pressed), `page` (the goal
 or the task its open page shows), `ran` (what a command did) and `end`. The planner sends `started`, the
-gateway's own frames a person's screen draws (`PASSED`), `suggest` after each tool call (things the person can
-say next), `ask`, `answered` and `run` for a command (a question to show, the question over, the command to
-run), and last `ended`, with why the conversation ended and what it cost.
+gateway's own frames a person's screen draws (`PASSED`), `understood` for each thing Muxxy understood,
+`suggest` after each tool call (things the person can say next), `ask`, `answered` and `run` for a command (a
+question to show, the question over, the command to run), and last `ended`, with why the conversation ended and
+what it cost.
 
-Nothing is kept: no sound and none of the words. One log line says who talked, for how long, what it cost and
-which tools the model called.
+No sound and none of the words are kept. For each tool call, and each reply with none, the planner keeps one
+line of what Muxxy understood, which holds no words either (talk_lines.py). One log line says who talked, for
+how long, what it cost and which tools the model called.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ import functools
 import json
 import logging
 import time
+import uuid
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
@@ -34,7 +37,7 @@ from meta_harness.talk_frames import FAILED, LIMIT, OFF, QUIET, TIME, YOU
 from meta_harness import talk_frames
 from meta_harness import work as works
 from meta_harness.config import skills as shipped_skills
-from meta_harness.planner import planning, talk_commands, talk_tools, voice
+from meta_harness.planner import planning, talk_commands, talk_lines, talk_tools, voice
 
 log = logging.getLogger("meta_harness.planner.talk")
 
@@ -110,6 +113,13 @@ class _Held:
     # The commands the console can run for the person, and each command under way.
     console: talk_commands.Console = field(init=False)
     runs: set[asyncio.Task[Any]] = field(default_factory=set)
+    # The conversation's own id, which its lines of what Muxxy understood are kept by, and the person's work they
+    # are kept under.
+    conversation: str = field(default_factory=lambda: str(uuid.uuid4()))
+    work: works.Work = field(default_factory=works.current)
+    # Whether the person has spoken and the model has called no tool since: a turn that ends so was a reply with
+    # no tool call, which has its line too. Muxxy's opening words are not the person speaking.
+    heard: bool = False
 
     def __post_init__(self) -> None:
         self.console = talk_commands.Console(functools.partial(_to, self.person))
@@ -141,7 +151,7 @@ async def _taken(held: _Held, frame: str | bytes) -> bool:
             talk_commands.ran(held.console, sent)
         elif kind == "text" and talk is not None and str(sent.get("text") or "").strip():
             # Words typed or a suggestion pressed, such as Yes: the person has spoken.
-            held.console.spoke = True
+            held.console.spoke = held.heard = True
             await talk.send({"type": "text", "text": str(sent["text"]).strip()[:MAX_TEXT]})
     except ai.AiError:
         # The model's side is gone. What is sent meanwhile is dropped, and the other side decides what next.
@@ -178,24 +188,42 @@ async def _from_person(held: _Held, first: str | bytes | None = None) -> None:
         frame = await held.person.receive()
 
 
+async def _understood(held: _Held, line: talk_lines.Line) -> None:
+    """Shows the person what Muxxy understood (the `understood` frame)."""
+    await held.person.send(json.dumps(line.frame()))
+
+
 async def _answered(
-    held: _Held, talk: ai.Conversation, call: dict[str, Any], name: str, result: dict[str, Any], failed: bool
+    held: _Held,
+    talk: ai.Conversation,
+    call: dict[str, Any],
+    name: str,
+    result: dict[str, Any],
+    failed: bool,
+    took: talk_tools.Took,
 ) -> None:
-    """Gives the model a tool call's result, and the console what the person can say next."""
-    await talk.send(
-        {"type": "tool_result", "tool_call_id": call.get("tool_call_id"), "result": result, "is_error": failed}
-    )
-    await _to(held.person, "suggest", say=talk_tools.said_next(held.session, name, result, failed))
+    """Shows the person what Muxxy understood of a tool call, gives the model its result and the console what
+    the person can say next, then keeps the line, whatever became of the model's side."""
+    line = talk_lines.called(held.conversation, name, result, failed, took)
+    await _understood(held, line)
+    try:
+        await talk.send(
+            {"type": "tool_result", "tool_call_id": call.get("tool_call_id"), "result": result, "is_error": failed}
+        )
+        await _to(held.person, "suggest", say=talk_tools.said_next(held.session, name, result, failed))
+    finally:
+        await talk_lines.keep(held.work, line)
 
 
 async def _does(held: _Held, talk: ai.Conversation, call: dict[str, Any]) -> None:
     """Answers one call to run a command. It runs beside the model's frames, since the console takes its time
     to run a command and the person may speak meanwhile."""
+    took = talk_tools.Took()
     result, failed = await talk_commands.run(
-        held.session, held.console, str(call.get("tool_call_id") or ""), call.get("input")
+        held.session, held.console, str(call.get("tool_call_id") or ""), call.get("input"), took
     )
     try:
-        await _answered(held, talk, call, talk_commands.TOOL, result, failed)
+        await _answered(held, talk, call, talk_commands.TOOL, result, failed, took)
     except ai.AiError:
         # The model's side went while the command ran. The command stands, and the page shows it.
         pass
@@ -221,22 +249,31 @@ async def _from_model(held: _Held, talk: ai.Conversation) -> None:
                 )
                 await talk.send({"type": "text", "text": OPENING})
         elif kind == "tool_call":
+            # What the person said led to a call, and the call's own line says what Muxxy understood.
+            held.heard = False
             name = str(frame.get("name") or "")
             if name == talk_commands.TOOL and held.console.commands:
                 run = passes.once("talk: a command", _does(held, talk, frame))
                 held.runs.add(run)
                 run.add_done_callback(held.runs.discard)
                 continue
-            result, failed = await talk_tools.answer(held.session, name, frame.get("input"))
-            await _answered(held, talk, frame, name, result, failed)
+            took = talk_tools.Took()
+            result, failed = await talk_tools.answer(held.session, name, frame.get("input"), took)
+            await _answered(held, talk, frame, name, result, failed, took)
         elif kind == "session.ended":
             held.reason = GATEWAY_REASONS.get(str(frame.get("reason") or ""), FAILED)
         elif kind in PASSED:
             if kind == "user_speech_ended":
-                held.console.spoke = True
+                held.console.spoke = held.heard = True
             elif kind == "turn_end":
                 # A question the person answered without a yes is over.
                 await talk_commands.passed_by(held.console)
+                if held.heard:
+                    # The person spoke, and Muxxy answered with no tool call.
+                    held.heard = False
+                    line = talk_lines.replied(held.conversation)
+                    await _understood(held, line)
+                    await talk_lines.keep(held.work, line)
             if kind == "transcript" and frame.get("final") and str(frame.get("text") or "").strip():
                 held.said.append({"role": str(frame.get("role") or "assistant"), "text": str(frame["text"])})
                 del held.said[:-REMEMBERED]

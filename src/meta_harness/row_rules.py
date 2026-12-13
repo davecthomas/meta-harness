@@ -11,7 +11,9 @@ insert that reads back a row the writer may not read, such as an event about no 
 writer may not read, such as a cost of no goal, opens its session as `Work.for_deployment`.
 
 `planner.goal` holds the rule itself. A table that names a goal shows the rows of the goals its reader may see,
-and one that names only a task shows the rows of the tasks they may see: the rule is said once. Events are read
+and one that names only a task shows the rows of the tasks they may see: the rule is said once. A table whose rows
+belong to one person, by its `owner`, shows each person only their own, an admin included; its writer returns
+the row it writes, so a person writes only their own too. Events are read
 only through their store, which holds them to `owners.event_clause`, and have no rule here: an event about no goal
 is written in users' requests, and a rule would refuse its insert.
 
@@ -69,6 +71,8 @@ BY_TASK = (
     "tasks.task_message",
     "tasks.workflow_change",
 )
+# The tables whose rows belong to one person, by their owner: no other reads them, an admin included.
+BY_OWNER = ("planner.talk_line",)
 # Read only through their store, which applies the owner's rule itself.
 BY_STORE = ("events.event",)
 
@@ -91,6 +95,7 @@ RULES: dict[str, str] = {
     TASK: f"{EVERYTHING} OR goal_id IN (SELECT id FROM {GOAL}) OR (goal_id IS NULL AND {ADMIN})",
     **{table: f"{EVERYTHING} OR goal_id IS NULL OR goal_id IN (SELECT id FROM {GOAL})" for table in BY_GOAL},
     **{table: f"{EVERYTHING} OR task_id IS NULL OR task_id IN (SELECT id FROM {TASK})" for table in BY_TASK},
+    **{table: f"{EVERYTHING} OR lower(owner) = {READER}" for table in BY_OWNER},
 }
 
 
