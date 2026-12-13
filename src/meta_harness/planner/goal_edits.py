@@ -1,0 +1,198 @@
+# Created by the meta-harness in run t-077e392e44cb:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
+
+"""What a change to a goal would do, said before it is saved.
+
+    GET /v1/goals/{id}/change   what a save of this change does to the goal's tasks, issues and plan
+
+The Change goal page shows the answer first. `what_happens` is the one function that decides: the save
+(docs/specs/change-goal-save.md) calls it too, so the page never says one thing while the save does another. It
+reads only: it changes no row, records no event and calls no model.
+"""
+
+import asyncio
+from dataclasses import dataclass, field
+from typing import Any, Awaitable, Callable
+
+import psycopg
+from fastapi import Depends, FastAPI, Query
+
+from meta_harness import db, errors, owners, shown
+from meta_harness.planner import goal_changes, goal_moves, plan_api, plans, store
+
+# The statuses of a task that has started: it runs, a person took it over, or it waits on an open pull request.
+STARTED = (*shown.LIVE, "ready", "review_unresolved")
+# The statuses of a task that has not started.
+NOT_STARTED = ("queued", "blocked")
+
+NO_REPO = "a goal needs at least one repo: pick one"
+NO_LABEL = "a goal with no picked issues needs a label: pick its issues first"
+SYSADMIN_FIXED = (
+    "a sysadmin goal's repos come from the system: its repo is the one Muxxy runs from, so it cannot change"
+)
+
+
+@dataclass
+class Change:
+    """A change as the page has it."""
+
+    repos: list[str]
+    label: str = ""
+    refs: list[str] = field(default_factory=list)
+    described: bool = False
+
+
+def _names(repos: list[str] | None) -> set[str]:
+    return {name.lower() for name in repos or []}
+
+
+def _spelled(names: list[str], wanted: set[str]) -> list[str]:
+    return sorted(name for name in names if name.lower() in wanted)
+
+
+def _running(conn: psycopg.Connection, goal_id: str, removed: set[str]) -> list[dict]:
+    rows = conn.execute(
+        "SELECT id, title, repo, status, pr_url FROM tasks.task "
+        "WHERE goal_id = %s AND lower(repo) = ANY(%s) AND status = ANY(%s) ORDER BY created_at, id",
+        (goal_id, list(removed), list(STARTED)),
+    ).fetchall()
+    return [{"task_id": i, "title": t, "repo": r, "status": s, "pr_url": p} for i, t, r, s, p in rows]
+
+
+def _not_started(conn: psycopg.Connection, goal_id: str, removed: set[str]) -> list[dict]:
+    """The goal's issues in a removed repo whose work has not started. `created` is the rule cancel_issues.py
+    reads from the record: the plans' created issues and the parts of a split. An issue only its own text says
+    the goal made is not read here, since that needs the tracker."""
+    created = plans.created_refs(conn, goal_id)
+    links = store.links(conn, goal_id)
+    for link in links:
+        created.update(link.get("split_into") or [])
+    states = dict(
+        conn.execute(
+            "SELECT l.ref, t.status FROM planner.issue_link l JOIN tasks.task t ON t.id = l.task_id "
+            "WHERE l.goal_id = %s",
+            (goal_id,),
+        ).fetchall()
+    )
+    found = []
+    for link in links:
+        if (link["repo"] or "").lower() not in removed or link.get("held_kind") == store.NO_REPO:
+            continue
+        if link.get("task_id") and states.get(link["ref"]) not in NOT_STARTED:
+            continue
+        found.append(
+            {
+                "ref": link["ref"],
+                "title": link.get("title") or link["ref"],
+                "repo": link["repo"],
+                "created": link["ref"] in created,
+            }
+        )
+    return found
+
+
+def _kept(goal: dict) -> str:
+    """Why a save only keeps the change for the next planning run, by the goal's state."""
+    if goal["status"] == "budget_exhausted" or goal_moves.budget_state(goal) == "blocked":
+        return (
+            "The goal's budget stopped it. If the new budget lets it go on, the save plans the goal again. "
+            "Until then the change waits for the next planning run."
+        )
+    if goal["status"] == "paused":
+        return "The goal is paused, so the save keeps the change. The next planning run includes it."
+    return f"The goal is {goal['status']}, so the save keeps the change. The next planning run includes it."
+
+
+def _plan(goal: dict, change: Change, same: bool) -> dict:
+    """What the save does to the plan, by goal_changes_apply: a planning goal, or one replannable, takes a run."""
+    if same and not change.refs and not change.described:
+        return {"plan": "none", "why": None}
+    if not (goal["status"] == "planning" or goal_moves.replannable(goal)):
+        return {"plan": "kept", "why": _kept(goal)}
+    if goal.get("plan_task_id"):
+        return {"plan": "waits", "why": "A planning run is drafting. The change waits for its plan."}
+    return {"plan": "now", "why": None}
+
+
+def _refused(
+    conn: psycopg.Connection, goal: dict, change: Change, now: set[str], same: bool, unreachable: str | None
+) -> list[str]:
+    """Each reason the save would refuse the change, in the save's words (store.update and the route's repos)."""
+    refused = []
+    if not now:
+        refused.append(NO_REPO)
+    if unreachable:
+        refused.append(unreachable)
+    if owners.for_sysadmin(goal) and now != _names(goal["repos"]):
+        refused.append(SYSADMIN_FIXED)
+    label = (change.label or "").strip()
+    moved = label != (goal.get("label") or "") or now != _names(goal["repos"])
+    if moved and not label and not change.refs:
+        picked = conn.execute(
+            "SELECT 1 FROM planner.issue_link WHERE goal_id = %s AND picked AND NOT dropped "
+            "AND (task_id IS NOT NULL OR lower(repo) = ANY(%s) OR held_kind = %s) LIMIT 1",
+            (goal["id"], list(now), store.NO_REPO),
+        ).fetchone()
+        if picked is None:
+            refused.append(NO_LABEL)
+    return refused
+
+
+def what_happens(conn: psycopg.Connection, goal: dict, change: Change, unreachable: str | None = None) -> dict:
+    """What saving the change would do. Reads only. unreachable: why the person may not push to a repo they
+    keep (the route's own check, which needs their GitHub connection), as the save words it. A met or canceled
+    goal takes no change (goal_changes.GoalClosed)."""
+    if goal["status"] in goal_changes.CLOSED:
+        raise goal_changes.GoalClosed("this goal is closed: reopen it first, then change it")
+    before, now = _names(goal["repos"]), _names(change.repos)
+    removed = before - now
+    label = (change.label or "").strip()
+    same = before == now and label == (goal.get("label") or "")
+    return {
+        "removed": _spelled(goal["repos"], removed),
+        "added": sorted({name for name in change.repos if name.lower() in now - before}, key=str.lower),
+        "running": _running(conn, goal["id"], removed),
+        "not_started": _not_started(conn, goal["id"], removed),
+        **_plan(goal, change, same),
+        "planning_usd": plan_api._planning_usd(),
+        "refused": _refused(conn, goal, change, now, same, unreachable),
+    }
+
+
+def _list(text: str) -> list[str]:
+    return [part.strip() for part in text.split(",") if part.strip()]
+
+
+def register(app: FastAPI, operator: Callable[..., str], goal_repos: Callable[..., Awaitable[Any]]) -> None:
+    """Adds the route. goal_repos(names, who) is the save's check of the repos a person may name."""
+
+    def read(goal_id: str, change: Change, unreachable: str | None) -> dict:
+        with db.session(autocommit=True) as conn:
+            return what_happens(conn, store.get(conn, goal_id), change, unreachable)
+
+    def current(goal_id: str) -> dict:
+        with db.session(autocommit=True) as conn:
+            return store.get(conn, goal_id)
+
+    @app.get("/v1/goals/{goal_id}/change")
+    async def preview(
+        goal_id: str,
+        repos: str = Query(""),
+        refs: str = Query(""),
+        label: str = Query(""),
+        described: bool = Query(False),
+        who: str = Depends(operator),
+    ) -> dict:
+        """Say what saving this change would do: the repos it takes away and adds, the tasks that go on and the
+        issues not started in a removed repo, what happens to the plan, and why the save would refuse it. Changes
+        nothing. 409 for a met or canceled goal."""
+        change = Change(_list(repos), label, _list(refs), described)
+        goal = await asyncio.to_thread(current, goal_id)
+        if goal["status"] in goal_changes.CLOSED:
+            raise goal_changes.GoalClosed("this goal is closed: reopen it first, then change it")
+        unreachable = None
+        if change.repos:
+            try:
+                await goal_repos(change.repos, who)
+            except (errors.YoursToFix, errors.SettingError) as err:
+                unreachable = str(err)
+        return await asyncio.to_thread(read, goal_id, change, unreachable)

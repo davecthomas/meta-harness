@@ -1293,6 +1293,12 @@ characters), or with a note on Plan again. Both go through `goal_changes.add` (`
 `plan_version` stays null until a plan takes the change in. A met or canceled goal refuses a change with "reopen it
 first" (409). `GET /v1/goals/{id}` returns `changes`, oldest first.
 
+`GET /v1/goals/{id}/change` says what saving a change would do (`planner/goal_edits.py`), from the query `repos`,
+`refs`, `label` and `described`. It answers `removed`, `added`, `running` (started tasks in a removed repo),
+`not_started` (issues there with no task, or a queued or blocked one, with `created`), `plan` (`none`, `now`,
+`waits` or `kept`, with `why`), `planning_usd` and `refused`. It changes nothing and calls no model. A met or canceled
+goal answers 409. The save calls the same `what_happens`.
+
 **Watch columns.** Three nullable columns hold the label watch. `planner.goal.watch`
 is JSON, `{"repos", "since", "stopped_at"}`. `planner.goal.intake_at` is when the goal's open intake started.
 `planner.issue_link.repo_reason` is why the planner chose the issue's repo. `store.set_watch`, `store.set_intake`

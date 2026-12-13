@@ -9,6 +9,7 @@
     POST       /v1/goals/{id}/complete, /reopen  set a goal met by hand, or make a met or canceled goal active again
     POST       /v1/goals/{id}/sweep           take in the goal's labeled issues now
     POST       /v1/goals/{id}/issues/run-anyway, /split   answer an issue the sweep held (sizing_api.py)
+    GET        /v1/goals/{id}/change          what saving a change to the goal would do, from the page's values (goal_edits.py)
     GET        /v1/goals/{id}/spec            the specification the goal was created with (specs.py)
     GET, POST  /v1/goals/{id}/unstick         take each stuck task's recommended step, or say what it would do (unstick_api.py)
     POST       /v1/goals/{id}/issues/fix-draft, /fix-accept  draft and write what an issue lacks (fix_issue.py)
@@ -90,6 +91,7 @@ from meta_harness.planner import (
     close_removed,
     goal_changes,
     goal_changes_apply,
+    goal_edits,
     goal_cleanup,
     base_fix,
     follow_ups,
@@ -3236,6 +3238,7 @@ def create_app(
     aside_api.register(app, operator, load, move, tasks, events, sweep_one)
     specs.register(app, operator, load)
     cancel_issues.register(app, operator, load, tracker, tasks)
+    goal_edits.register(app, operator, goal_repos)
     close_removed.register(app, operator, load, tracker)
     goal_cleanup.register(app, operator)
     spec_files.register(app, operator, readable)
