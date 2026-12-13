@@ -16,11 +16,11 @@ from typing import Any, Awaitable, Callable
 import psycopg
 from fastapi import Depends, FastAPI, Query
 
-from meta_harness import db, errors, owners
+from meta_harness import db, errors, owners, shown
 from meta_harness.planner import goal_changes, goal_moves, plan_api, plans, store
 
 # The statuses of a task that has started: it runs, a person took it over, or it waits on an open pull request.
-STARTED = ("running", "taken_over", "ready", "review_unresolved")
+STARTED = (*shown.LIVE, "ready", "review_unresolved")
 # The statuses of a task that has not started.
 NOT_STARTED = ("queued", "blocked")
 
