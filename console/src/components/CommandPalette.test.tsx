@@ -268,6 +268,8 @@ test("the shortcuts ? lists are the commands' own, and n opens a new goal", asyn
   fireEvent.keyDown(window, { key: "?" });
   expect(await screen.findByText("Opens the Overview page")).toBeTruthy();
   expect(screen.getByText("Opens the form for a new goal")).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("dialog", { name: "Keyboard shortcuts" }), { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   fireEvent.keyDown(window, { key: "n" });
   await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/goals/new"));
 });
