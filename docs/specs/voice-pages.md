@@ -6,8 +6,7 @@ Part of `docs/specs/voice-everywhere.md`. Needs `docs/specs/voice-ask-do-open.md
 
 A person moves around the console by voice: "show me the goals", "open the export goal's plan", "take me to
 System health". Pages are the console's, not the API's, so each page and tab says what it shows where it is
-declared, and the console handles the planner's `open` and `changed` frames. The console's side of running
-commands for a conversation is no longer used once `do` calls routes, so it goes.
+declared, and the console handles the planner's `open` and `changed` frames.
 
 ## What we want
 
@@ -24,7 +23,7 @@ commands for a conversation is no longer used once `do` calls routes, so it goes
     only an admin may open it, and its address with `:goal` or `:task` where the goal's or the task's id goes;
   - an admin's pages only for an admin, as the navigation shows them.
 
-  The console sends it as the socket opens, as the first frame, in place of `commands`.
+  The console sends it as the socket opens, right after `commands`, which stays until `voice-run-retired.md`.
 - **`open`.** The console opens the address the planner sends, as a navigation link does, and answers
   `opened`. An address that isn't one of the console's routes is not opened, and the answer says so.
 - **`changed`.** The console tells its store that the goal or the task changed, as `changes.ts` does for an
@@ -32,12 +31,8 @@ commands for a conversation is no longer used once `do` calls routes, so it goes
 - **Switching views ends a conversation.** A conversation runs under the view it opened with. When a sysadmin
   switches between the sysadmin and user views while one is on, the console ends it and says: "You switched
   views, so the conversation ended. Start it again to go on."
-- **What goes:**
-  - the `commands` frame and `spoken`, `AT_ONCE`, `commandFrame`, `givenIn` and `missing` in
-    `features/speech/spoken.ts`;
-  - the handling of `run` and `ran` in `features/speech/conversation.ts`.
-
-  The command palette and the keyboard shortcuts keep the command list as it is.
+- **Running commands stays for now.** The `commands` frame and the handling of `run` and `ran` stay until
+  `voice-run-retired.md` removes them.
 - **The test.** `features/speech/pages.test.ts` fails:
   - a navigation entry or a tab with no `says`;
   - one with fewer than three phrases or more than six;
@@ -53,7 +48,7 @@ console/src/features/overview, console/src/features/performance, console/src/fea
 ## Tests
 
 - The pages frame holds every navigation entry and tab with its phrases, and an admin's pages only for an admin.
-- It is the first frame the console sends, and the console sends no `commands` frame.
+- The console sends it right after the `commands` frame, as the socket opens.
 - `open` with a goal's plan address opens the goal page on its Plan tab, and the console answers `opened`.
 - An address that isn't a console route is not opened, and the answer says so.
 - `changed` for a goal makes the goal's page and the goal list read again.

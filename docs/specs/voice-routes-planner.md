@@ -42,14 +42,16 @@ before Muxxy can find it by voice.
   level. The route's own checks still refuse what New goal refuses, such as a level the person may not pick.
 - **A goal from a spec in a repo.** Today New goal makes three calls. It reads the file
   (`GET /v1/repos/{owner}/{name}/spec-files/text`), drafts a title and a statement
-  (`POST /v1/goals/draft-from-spec`), and sends the text. A spoken call is one route, so `POST /v1/goals` does
-  that itself:
-  - `spec` gains `repo` and `path`. The planner reads the file from the repo's default branch with the person's
-    access, as the spec-files route does, and keeps its name and text as the goal's spec.
-  - `statement` may be left out when `spec` is given. The planner drafts the title and the statement from the
-    spec, as the draft route does for New goal, as the person's work. A draft that fails refuses the create, with
-    the draft route's reason.
-  - New goal keeps sending the text and statement it shows the person, as now.
+  (`POST /v1/goals/draft-from-spec`), shows them to the person, and sends the text with what they approved. By
+  voice the person must hear the title and the statement before they say yes, since at YOLO Muxxy acts on that
+  text with no other stop. So it is two calls, and the spec's text never passes through the model:
+  - **Draft.** `POST /v1/goals/draft-from-spec` gains a spec by `repo` and `path`. The planner reads the file from
+    the repo's default branch with the person's access, as the spec-files route does, and drafts the title and
+    the statement from it. It saves nothing, so its entry is a `question`, and Muxxy calls it with `ask`.
+  - **Create.** `POST /v1/goals` takes the same `spec: {repo, path}` in place of its text, and reads the file the
+    same way. `title` and `statement` stay required: Muxxy sends the drafted ones, and its question reads both
+    back. The goal is created only after a yes to those words.
+  - New goal keeps sending the text, title and statement it shows the person, as now.
 - **Tracker settings the person doesn't say**, such as a Jira project, take the defaults New goal fills for that
   tracker. If those defaults live only in the console, this spec moves them to the planner, so New goal and the
   route use the same ones.
@@ -66,8 +68,12 @@ src/meta_harness/planner/spec_draft.py, tests/spoken_waiting/planner_service.txt
   health goals.
 - `GET /v1/goals?system_health=true` answers a sysadmin only System health goals, and refuses anyone else with
   the sentence above. `false` leaves them out. No filter answers as now.
-- `POST /v1/goals` with `spec: {repo, path}` and no statement reads the file, drafts the title and the
-  statement, and saves the goal with the spec. A path the repo doesn't have is refused. The draft is a fake.
+- `POST /v1/goals/draft-from-spec` with `spec: {repo, path}` reads the file and answers a title and a statement,
+  and saves nothing. Its entry is a `question`. The draft's model call is a fake.
+- `POST /v1/goals` with `spec: {repo, path}`, a title and a statement saves the goal with the file's text as its
+  spec. A path the repo doesn't have is refused, and so is a spec with no statement.
+- By voice, "create a goal from the spec called voice everywhere in the meta-harness repo" drafts first, and the
+  question before the create reads back the drafted title and statement.
 - `POST /v1/goals` with `tracker: jira`, a label and `watch` saves a watching goal with no repos.
 - `POST /v1/goals` with `refs: ["jira:VL-1523"]` and no repos saves a goal whose repos Muxxy picks.
 - The key cases for creating goals (`voice-everywhere.md`) each reach this route with the inputs in their row,

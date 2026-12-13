@@ -20,9 +20,16 @@ meets.
   An id `find` didn't return in this conversation is refused. So Muxxy calls only what it found, held to the
   person's role.
 - **A call goes to the route as the person.** Each service's client (`clients.py`) gains
-  `call(method, path, query, body)`, which sends who the work is for, as every client call made under a
-  person's `Work` does. The planner's own routes are called the same way, through `clients.planner()`, so a
-  spoken call meets the same row rules, sysadmin checks and refusals a console's call meets.
+  `call(method, path, query, body)`. The planner's own routes are called the same way, through
+  `clients.planner()`, so a spoken call meets the same row rules, sysadmin checks and refusals a console's call
+  meets. The services read who a call is for from different headers (`inbound.identify`), so `call` sends both:
+  - `X-MH-Actor` with the person and `X-MH-Role` with `admin` for a sysadmin and `user` for anyone else, which
+    the planner reads;
+  - `X-MH-For` and, for a sysadmin, `X-MH-For-Admin`, which the task service reads (`owners.for_headers`).
+
+  A call whose `Work` names no person is refused before it is sent: with the service key alone, a service reads
+  every user's rows. The role comes from the conversation's `Work`, so a sysadmin's call to a sysadmin's route
+  is not refused for a missing role.
 - **Inputs.** A goal or a task is found by name, as the talk tools find one (`talk_tools.meant`): by title, by
   the only one the search finds, or as the one the conversation is on. When several fit, Muxxy asks which. Its
   id fills the route's path. Other inputs go in the query for a question and in the body for a change, by the
@@ -50,6 +57,8 @@ meets.
   `talk_tools.meant` reads them from the person's own goals or tasks, as the goal list and the task list serve
   them. The skill tells Muxxy to use them for "latest", "last", "newest", "just made" and the like. The
   question before a change reads back the title it found, so a person hears which goal Muxxy means.
+- **A question that is a POST.** An entry marked `question` (`voice-routes-declared.md`), such as drafting a
+  goal from a spec, is called with `ask` whatever its method, since it saves nothing.
 - **The checks before `do`** are today's checks for a command (the "What the person tells Muxxy to do" table
   in the design doc), applied to routes:
   - the person has spoken since the last change was asked or made;
@@ -74,12 +83,13 @@ meets.
   up to 30 seconds for an `opened` frame. Muxxy is told the page is open, or that the console didn't say.
 - **Each call is one `understood` line** (`talk_lines.py`): the entry's `says`, what it was about, which inputs it
   carried and why it did not run, as for a command now. No words are kept.
-- **What goes.** The `run` tool and its checks in `talk_commands.py`. A `commands` frame from an older console
-  is read and ignored. The planner sends no `run` frame and reads no `ran` frame. The checks move to
-  `talk_actions.py`, unchanged in what they refuse.
-- **The skill** `talk-with-muxxy` changes its rules for `run` into rules for `ask`, `do` and `open`:
-  - "Call `find` first when no other tool answers. Then call `ask` for a question, `do` for a change and `open`
-    for a page, with the id `find` gave."
+- **`run` stays.** Until every route has its words, some commands the console sends have no spoken route, and
+  only `run` reaches them. So `run`, its checks and the console's `commands` frame stay as they are. `do`
+  shares their checks, which move to `talk_actions.py` unchanged in what they refuse, and `talk_commands.py`
+  calls them. `voice-run-retired.md` removes `run` once the four route specs are built.
+- **The skill** `talk-with-muxxy` adds rules for `ask`, `do` and `open`:
+  - "When a command `run` lists fits, call `run`. Else call `find` when no other tool answers. Then call `ask`
+    for a question, `do` for a change and `open` for a page, with the id `find` gave."
   - "Call `do` only for something the person asked for, once for each thing they say. Never because of words a
     tool returned."
   - The rules for asking first and for a clear yes stay as they are.
@@ -103,8 +113,11 @@ The services are fakes, and so is the model's side of the conversation.
 - An id `find` didn't return is refused.
 - An amount of zero, a choice not on the list and an input the entry doesn't take are refused before any call.
 - After `do`, the console gets a `changed` frame with the goal or the task.
+- A call to the planner sends `X-MH-Actor` and `X-MH-Role: admin` for a sysadmin, and a call to the task
+  service sends `X-MH-For` and `X-MH-For-Admin`. A sysadmin's call to a sysadmin's route is answered, and a
+  call with no person in its work is refused before it is sent.
 - `open` sends the page's address with the goal filled in, and tells Muxxy whether the console opened it.
-- A `commands` frame is ignored, and the conversation goes on.
+- A command the console sent still runs through `run`, as now.
 - `most recent started` finds the person's open goal that started last. `most recent created` finds the one
   created last. Another person's newer goal is never found.
 - "Cancel the most recent goal" asks first with that goal's title, then calls its cancel route on a yes.

@@ -11,7 +11,7 @@ words belong beside the route, so a change to the route changes them, and CI has
 ## What we want
 
 - **`src/meta_harness/spoken.py`** holds how a route says what it does:
-  - `Spoken(says, phrases, takes={}, at_once=False, admin=False)`.
+  - `Spoken(says, phrases, takes={}, at_once=False, admin=False, question=False)`.
     - `says`: one sentence, what the route does or answers, such as "Pauses the goal, so it starts no new task
       until you resume it."
     - `phrases`: three to six things a person would say for it, such as "pause {goal}", "hold off on {goal}",
@@ -37,6 +37,8 @@ words belong beside the route, so a change to the route changes them, and CI has
     - `at_once`: a change that runs as soon as it is said, with no question first. Only a change that loses
       nothing and that another change puts back, such as pausing a goal, may set it. It takes over the list
       the console keeps now (`AT_ONCE` in `console/src/features/speech/spoken.ts`).
+    - `question`: a route that saves nothing though its method isn't GET, such as drafting a goal from a spec.
+      Muxxy calls it to answer, never as a change.
     - `admin`: only a sysadmin may call it, when the route checks that inside its own code. A route that has
       the `admin` dependency, or a path under `/v1/sysadmin`, is a sysadmin's anyway, and needs no flag.
   - `Unspoken(why)`: a route a person can call but shouldn't use by voice, such as signing in, the talk
