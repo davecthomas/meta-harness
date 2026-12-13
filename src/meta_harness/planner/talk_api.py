@@ -5,16 +5,20 @@ profile, so their key pays for it, as it does for every model call of theirs (me
 `GET /v1/me/talk` says whether the caller can talk now and which provider's key turns it on when they cannot,
 as `GET /v1/me/speech` does for the field microphones. No model and no provider is named here: the job names
 the model, and the model's engine says whose key it runs on.
+
+`WS /v1/me/talk` is the conversation itself (planner/talk.py), under the caller's own `Work`.
 """
 
 from collections.abc import Callable
 from functools import cache
 from typing import Any
 
-from fastapi import Depends, FastAPI
+import httpx
+from fastapi import Depends, FastAPI, WebSocket
 
-from meta_harness import ai, user_keys
+from meta_harness import ai, inbound, user_keys
 from meta_harness.config import ai_models
+from meta_harness.planner import talk, talk_tools
 from meta_harness.run_service import routing
 
 
@@ -43,10 +47,24 @@ def standing() -> dict[str, Any]:
     return {"enabled": can, "chosen": True, "providers": named}
 
 
-def register(app: FastAPI, operator: Callable[..., str]) -> None:
-    """Adds the route that says whether the caller can talk with Muxxy."""
+def register(
+    app: FastAPI,
+    operator: Callable[..., str],
+    tasks: Any,
+    events: Any = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> None:
+    """Adds the route that says whether the caller can talk with Muxxy, and the conversation's socket. tasks,
+    events: the clients the conversation's tools read through. transport: a test's stand-in for the gateway."""
 
     @app.get("/v1/me/talk")
     async def my_talk(who: str = Depends(operator)) -> dict:
         """Whether the caller can talk with Muxxy, and the provider whose key turns that on."""
         return standing()
+
+    @app.websocket("/v1/me/talk")
+    async def our_talk(websocket: WebSocket, who: str = Depends(operator)) -> None:
+        """One spoken conversation with the caller. It is always accepted, and its last frame says why it ended:
+        a caller who cannot talk reads the reason there."""
+        person = await inbound.accept(websocket)
+        await talk.hold(person, talk_tools.Session(tasks, events), model(), standing(), transport)

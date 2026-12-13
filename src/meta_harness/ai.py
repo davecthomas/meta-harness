@@ -310,9 +310,14 @@ class Conversation:
     """
 
     def __init__(
-        self, work: Work, model: str, start: dict[str, Any], transport: httpx.AsyncBaseTransport | None
+        self,
+        work: Work,
+        model: str,
+        system: prompts.Prompt,
+        start: dict[str, Any],
+        transport: httpx.AsyncBaseTransport | None,
     ) -> None:
-        self.work, self.model = work, model
+        self.work, self.model, self.system = work, model, system
         # The gateway's id for it, once it has started, and what it has cost so far.
         self.id, self.usd = "", Decimal(0)
         # Why Muxxy ended it, when it did: a spend limit that was reached, or totals it could not read.
@@ -341,7 +346,15 @@ class Conversation:
                 self._socket = await self._open.enter_async_context(
                     gateway.socket(SPOKEN, headers={user_keys.JOB_HEADER: TALK})
                 )
-            await self.send({"type": "session.start", "engine": engine, "model": name, **self._start})
+            await self.send(
+                {
+                    "type": "session.start",
+                    "engine": engine,
+                    "model": name,
+                    "system_prompt": self.system.text,
+                    **self._start,
+                }
+            )
         except BaseException as err:
             await self._open.aclose()
             if isinstance(err, remote.Unreachable):
@@ -423,7 +436,7 @@ class Conversation:
         spend limit, or when the totals cannot be read, since a call whose limit cannot be checked is not made."""
         total = spend.amount(usage.get("usd_cost"))
         if total > self.usd:
-            spend.record(self.work, TALK, total - self.usd, self.model)
+            spend.record(self.work, TALK, total - self.usd, self.model, list(self.system.uses))
             self.usd = total
         if not check or self.stopped is not None:
             return
@@ -444,7 +457,7 @@ def converse(
     work: Work,
     model: str,
     *,
-    system: str,
+    system: prompts.Prompt,
     tools: list[dict[str, Any]] | None = None,
     history: list[dict[str, str]] | None = None,
     extra: dict[str, Any] | None = None,
@@ -453,7 +466,8 @@ def converse(
     """A spoken conversation with a model, for an `async with`, which opens it and ends it.
 
     work: who it is for and whose keys pay. model: engine:model, a model that takes and gives speech. system:
-    its instructions. tools: what it may call, each `{name, description, input_schema}`; the caller runs a
+    its instructions, a prompt from config/prompts (prompts.render), whose name and digest each record of the
+    conversation's cost keeps. tools: what it may call, each `{name, description, input_schema}`; the caller runs a
     call and answers it with a `tool_result` frame. history: what was said before, to go on from, each
     `{role, text}`. extra: more fields of the gateway's `session.start`, such as the voice and the sound's rate.
 
@@ -463,5 +477,5 @@ def converse(
         NoModel: No model is chosen, or the gateway is not set.
         AiError: The gateway could not be reached, or refused.
     """
-    start = {"system_prompt": system, "tools": tools or [], "history": history or [], **(extra or {})}
-    return Conversation(work, model, start, transport)
+    start = {"tools": tools or [], "history": history or [], **(extra or {})}
+    return Conversation(work, model, system, start, transport)

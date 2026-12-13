@@ -219,16 +219,14 @@ def skill_for(reader: str, short: bool) -> str:
 
 
 def skill_text(name: str) -> str:
-    """A shipped skill's own file, without its frontmatter: what the model is given to run. Never the stored
-    copy: the control plane puts this in a prompt, so a pull request decides what it says (the skill is locked)."""
+    """A shipped skill's own file, without its frontmatter: what the model is given to run (config/skills.py's
+    `shipped_text`)."""
     from meta_harness.config import skills
 
-    path = skills.skills_dir() / name / "SKILL.md"
     try:
-        text = path.read_text(encoding="utf-8")
+        return skills.shipped_text(name)
     except OSError as err:
         raise WritingError(f"the shipped skill {name} could not be read: {err}") from err
-    return re.sub(r"\A---\n.*?\n---\n", "", text, flags=re.DOTALL).strip()
 
 
 def tone() -> str:

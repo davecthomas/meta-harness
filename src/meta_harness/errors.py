@@ -16,7 +16,7 @@ import logging
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 if TYPE_CHECKING:
-    from fastapi import Request
+    from starlette.requests import HTTPConnection
     from fastapi.responses import JSONResponse
 
 _log = logging.getLogger(__name__)
@@ -145,24 +145,27 @@ def deciding(err: BaseException) -> BaseException:
     return err
 
 
-async def answer(request: Request, err: Exception) -> JSONResponse:
-    """The API edge's translator: an error of the family that reached the edge answers with its kind's status
-    and its text with the internals taken out."""
-    from fastapi.responses import JSONResponse
-
+def told(err: MuxxyError, method: str, path: str) -> tuple[MuxxyError, str]:
+    """Logs an error of the family that reached a caller, once, at its kind's level, and returns the error that
+    says what the failure means with its text as the caller reads it: the internals taken out. method, path: the
+    request it answers. A WebSocket that ends on an error tells its caller the same way, as "WS"."""
     from meta_harness import said
 
-    assert isinstance(err, MuxxyError)
     err = cast(MuxxyError, deciding(err))
     text = str(err)
     level = logging.ERROR if err.kind == FAULT else logging.WARNING
-    status = err.answers()
-    _log.log(level, "%s %s answered %s: %s", request.method, request.url.path, status, text, exc_info=err)
-    return JSONResponse(
-        body(err, said.scrub_detail(text) if text else NO_TEXT),
-        status_code=status,
-        headers=err.answer_headers() or None,
-    )
+    _log.log(level, "%s %s answered %s: %s", method, path, err.answers(), text, exc_info=err)
+    return err, (said.scrub_detail(text) if text else NO_TEXT)
+
+
+async def answer(request: HTTPConnection, err: Exception) -> JSONResponse:
+    """The API edge's translator: an error of the family that reached the edge answers with its kind's status
+    and its text with the internals taken out. A WebSocket's handshake is answered the same way, as "WS"."""
+    from fastapi.responses import JSONResponse
+
+    assert isinstance(err, MuxxyError)
+    err, text = told(err, request.scope.get("method") or "WS", request.url.path)
+    return JSONResponse(body(err, text), status_code=err.answers(), headers=err.answer_headers() or None)
 
 
 def carried(record: logging.LogRecord) -> MuxxyError | None:

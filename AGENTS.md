@@ -105,7 +105,9 @@ is. Its Classes section lists the main classes.
 - A route returns data or raises an error of the family; `inbound.found(row, what)` raises the one for a row that
   is not there (`src/meta_harness/inbound.py`), which also holds the refusals a route may need: `NotAllowed`,
   `Refused` (a list of reasons), `TooLarge`, `TooMany` and `NotReady`. No code builds an `HTTPException`:
-  `tests/test_inbound.py` fails a file that does.
+  `tests/test_inbound.py` fails a file that does. A WebSocket a caller opens is taken with `inbound.accept`,
+  which gives a `Socket`: a caller who has gone is a value it returns. The same test fails a file that reads
+  one another way.
 - A list of files still to move (`NOT_MOVED` in the tests named above) never grows, and no count in one rises.
   New code uses the interface the list waits on. When the interface lacks what the code needs, the same pull
   request adds it to the interface. Every coding run and review loads the `design-and-scope` skill

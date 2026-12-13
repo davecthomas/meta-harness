@@ -114,8 +114,7 @@ def max_rounds() -> int:
 def skill_text() -> str:
     """The reviewer's instructions: the shipped skill's text, without its frontmatter. Never the stored copy:
     the control plane puts this in a prompt, so a pull request decides what it says."""
-    text = (shipped_skills.skills_dir() / SKILL / "SKILL.md").read_text(encoding="utf-8")
-    return re.sub(r"\A---\n.*?\n---\n", "", text, flags=re.DOTALL).strip()
+    return shipped_skills.shipped_text(SKILL)
 
 
 def check_settings() -> None:
