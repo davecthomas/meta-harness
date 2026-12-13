@@ -322,6 +322,25 @@ test("a command Muxxy names runs at once with what it was given, and its line st
   expect(conversation.shown().words[1]).toMatchObject({ doing: false, failure: null });
 });
 
+test("what Muxxy understood stands among the words, and a command the console ran keeps its one line", async () => {
+  const { conversation, hear, done } = await runner();
+  hear({ type: "transcript", role: "user", text: "Open the tasks, then tell me about the export.", final: true });
+  hear({ type: "run", id: "c-1", command: "test.tasks", given: {} });
+  await done(1);
+  hear({ type: "understood", call: "c-1", ended: "ran", says: "Understood: Tasks. Done." });
+  hear({ type: "understood", call: "c-2", ended: "answered", says: "Understood a question about the goal 'Export', and answered it." });
+  // One the console was never asked to run, such as a command Muxxy had to ask about first, has the planner's line.
+  hear({ type: "understood", call: "c-3", ended: "asked", says: "Understood: Merge the task's pull request, 'Export'. Asked you first." });
+  // A frame with no sentence shows nothing.
+  hear({ type: "understood", call: "c-4", ended: "ran" });
+  expect(conversation.shown().words.map((line) => (line.role === "did" ? line.command.id : line.role === "understood" ? line.says : line.role))).toEqual([
+    "user",
+    "test.tasks",
+    "Understood a question about the goal 'Export', and answered it.",
+    "Understood: Merge the task's pull request, 'Export'. Asked you first.",
+  ]);
+});
+
 test("commands run one at a time, in the order they came", async () => {
   const finish: (() => void)[] = [];
   const { hear, ran, answers, done } = await runner(() => new Promise((resolve) => finish.push(() => resolve(null))));

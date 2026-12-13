@@ -325,6 +325,7 @@ export function answer(world: World, url: URL): unknown {
   if (path === "/v1/me/settings") return { appearance: "light", notifications: false, planner: { repos: [], modality: "fix", latitude: null, max_usd: null, auto_merge: false }, overrides: { voice: { tone: null, detail: null }, budgets: { small: null, medium: null, large: null }, planning: { max_usd: null, max_unasked_usd: null } } };
   if (path === "/v1/me/defaults") return { voice: { tone: "casual", detail: "low" }, budgets: {}, planning: {}, max_task_usd: "100.00" };
   // The header's Talk button reads this on every page: a model is chosen for talking, and this person has its key.
+  if (path === "/v1/me/talk/log") return { conversations: [] };
   if (path === "/v1/me/talk") return { enabled: true, chosen: true, providers: [{ provider: "openai", name: "OpenAI", set: true }] };
   if (path === "/v1/me/keys") return { enabled: true, keys: [{ provider: "anthropic", name: "Anthropic", set: true, needed: true, hint: "", set_at: NOW }] };
   if (path === "/v1/github/connection") return { enabled: true, why_off: null, state: "connected", connected: true, login: "operator", scopes: "repo", workflows: true, connected_at: NOW, owners: [] };

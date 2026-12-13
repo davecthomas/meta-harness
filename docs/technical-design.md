@@ -2106,6 +2106,11 @@ The button is in the console's header beside Needs you, for every signed-in pers
 - **The panel** under the button says "Listening" or "Muxxy is speaking". It shows the words of both sides,
   newest last, in no live region, since Muxxy says its words aloud. Under "You can say" it offers up to four
   buttons from the planner's `suggest` frame, and a press on one sends its words as a `text` frame.
+- **What Muxxy understood** shows among the words as it happens, in the sentence of the planner's `understood`
+  frame. A command the console ran already has its line, so the frame for the same call adds none. The person's
+  Settings page lists the lines of their newest 50 conversations (`UnderstoodSection.tsx`, from
+  `GET /v1/me/talk/log`), with a mark by each thing that did not happen. Someone who has never talked with Muxxy
+  has no such section.
 - **The open page.** The console sends a `page` frame with the page's title and the goal or task it shows,
   right after the commands and whenever either changes.
 - **Ending.** A second press gives the microphone back at once, sends `end` and waits up to eight seconds for
