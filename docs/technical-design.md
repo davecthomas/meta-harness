@@ -573,6 +573,8 @@ sign-in web client must list it as an authorized JavaScript origin (`deploy/READ
   that key. A change must come from the console's own address, and some actions need an admin.
 - **Live events.** The stream connects straight to Cloud Run, because Firebase Hosting ends a request after 60 seconds.
   It uses a ticket that works only for the stream and expires in five minutes.
+- **Conversations.** A conversation with Muxxy is a WebSocket, which connects straight to Cloud Run too, with a
+  ticket that works only for it ([Talk with Muxxy](#talk-with-muxxy)).
 - **Logs for admins.** `GET /v1/admin/logs` reads the services' and the edge's logs from Cloud Logging
   (`edge/logs.py`), 500 entries a page, newest first. Google allows 60 reads a minute for each project, so the Logs
   page reads an older page only when someone scrolls to it, and Follow reads only the newest page. An older page is
@@ -1942,8 +1944,8 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   | `time` | The gateway's time limit was reached |
   | `quiet` | The gateway ended it after a long silence |
   | `limit` | A spend limit was reached while talking; `says` is the limit's own text |
-  | `off` | It never opened: no model is chosen, the person has no key for it, or a limit is already reached |
-  | `failed` | The gateway or the model failed; `says` is the failure's own text |
+  | `off` | It never opened: no model is chosen, the person has no key for it, a limit is already reached, or the edge did not pass the socket on |
+  | `failed` | The gateway or the model failed, and `says` is the failure's own text; or the planner went away, and `says` tells the person to start another |
 
   An error's text reaches the person as an API's answer does, with the internals taken out (`said.scrub_detail`),
   and the log line keeps it whole. When the person leaves, the planner still ends the gateway's side and waits
@@ -1954,6 +1956,27 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
 - **Nothing is kept.** The planner stores no sound and none of the words. What was said is held in memory while
   the conversation runs, for the reopening above. One log line says who talked, for how long, the conversation's
   id at the gateway, why it ended, what it cost and each tool the model called.
+
+The edge passes the conversation on (`edge/talk.py`). Firebase Hosting passes no WebSocket, so the console opens
+`WS /v1/me/talk` on the edge's own Cloud Run address (`MH_STREAM_ORIGIN`), where no session cookie reaches.
+
+- **The ticket.** `POST /auth/talk-ticket` gives a signed-in console that address and a ticket: for a
+  conversation only, good for five minutes. It is the event stream's ticket with another scope
+  (`new_ticket`), so a stream ticket opens no conversation, a talk ticket opens no stream, and neither is a
+  session. The console sends it as the socket's first frame, `{"type": "ticket", "ticket": "..."}`, within ten
+  seconds, so no log holds it. With no sign-in (locally) there is no ticket, and the frame holds none.
+- **Who may open it.** The edge refuses the handshake with 403 unless the page that opened the socket is at one
+  of the console's addresses (`MH_CONSOLE_ORIGIN`). It then checks the person the ticket names against the access
+  list, as on every request. The page's content policy names the address as a WebSocket's too.
+- **Passing it on.** The edge opens the planner's `WS /v1/me/talk` through `remote`, with the service key, the
+  person and their role, as it forwards a request. A sysadmin who is viewing the console as a regular user talks
+  as one: the ticket carries that view. The planner never sees the ticket. Every frame then passes both ways
+  until either side closes, and the edge closes the other (`passes.first`).
+- **A socket it does not pass on** ends as a conversation does, with one `ended` frame
+  (`talk_frames.ended`, which the planner sends too) and then the close: `off` with what to do when the ticket
+  opens nothing, the person is off the access list or the planner refused the socket. When the planner goes
+  away during a conversation, as it does for a few seconds in a deploy, the person reads that it was cut off
+  and to start another. The planner still ends the gateway's side and records the cost as it stops.
 
 ## Routing
 

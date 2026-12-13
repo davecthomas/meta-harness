@@ -15,6 +15,7 @@ from starlette.testclient import WebSocketDenialResponse
 from meta_harness import inbound, owners, remote, said, spend, user_keys
 from meta_harness.config import skills
 from meta_harness.planner import talk, talk_api, talk_tools
+from talk_people import Person
 
 MODEL = {"engine": "openai-realtime", "model": "gpt-talk"}
 ANA = {"Authorization": "Bearer edge-key", "X-MH-Actor": "ana@example.test", "X-MH-Role": "member"}
@@ -192,24 +193,6 @@ def test_muxxy_speaks_first_and_sound_and_frames_pass_both_ways(served, spend_in
     [line] = [r.getMessage() for r in caplog.records if "talked with Muxxy" in r.getMessage()]
     assert "ana@example.test" in line and "s-1" in line and "$0.02" in line and "needs, needs" in line
     assert HEARD not in caplog.text and "Next." not in caplog.text
-
-
-class Person:
-    """A person's side of the socket for `talk.hold` itself, as inbound.Socket gives it: what they send, in
-    order, and then they are gone."""
-
-    def __init__(self, *sends: str | bytes) -> None:
-        self._sends, self.got, self.gone, self.closed = list(sends), [], False, False
-        self.path = "/v1/me/talk"
-
-    async def receive(self) -> str | bytes | None:
-        return self._sends.pop(0) if self._sends else None
-
-    async def send(self, frame: str | bytes) -> None:
-        self.got.append(frame)
-
-    async def close(self, code: int = 1000, reason: str = "") -> None:
-        self.closed = True
 
 
 async def test_a_person_who_leaves_ends_the_models_side(monkeypatch, spend_in_memory):
