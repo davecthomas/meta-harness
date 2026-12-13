@@ -197,9 +197,9 @@ async def _from_person(held: _Held, first: str | bytes | None = None) -> None:
         frame = await held.person.receive()
 
 
-async def _understood(held: _Held, line: talk_lines.Line) -> None:
-    """Shows the person what Muxxy understood (the `understood` frame)."""
-    await held.person.send(json.dumps(line.frame()))
+async def _understood(held: _Held, line: talk_lines.Line, call: str = "") -> None:
+    """Shows the person what Muxxy understood (the `understood` frame). call: the tool call's id, when it was one."""
+    await held.person.send(json.dumps(line.frame(call)))
 
 
 async def _answered(
@@ -216,7 +216,7 @@ async def _answered(
     person has spoken, as Muxxy opens the conversation, has no line."""
     line = talk_lines.called(held.conversation, name, result, failed, took) if held.talked else None
     if line is not None:
-        await _understood(held, line)
+        await _understood(held, line, str(call.get("tool_call_id") or ""))
     try:
         await talk.send(
             {"type": "tool_result", "tool_call_id": call.get("tool_call_id"), "result": result, "is_error": failed}

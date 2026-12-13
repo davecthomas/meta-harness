@@ -119,7 +119,9 @@ def test_a_checked_call_writes_one_line_with_its_command_what_it_was_about_and_h
     assert (refused.command, refused.ended, refused.reason) == ("pages.tasks", "refused", talk_commands.WHY_NOT_ASKED)
     assert refused.says == f"Understood: Tasks. Not run: {talk_commands.WHY_NOT_ASKED}"
     # The console was sent each line as it was written, and each is kept under the person who talked.
-    assert _understood(frames) == [ran.frame(), refused.frame()]
+    assert _understood(frames) == [ran.frame("c-0"), refused.frame("c-1")]
+    # The frame of a command that ran names the same call as the frame that had the console run it.
+    assert [frame["id"] for frame in frames if isinstance(frame, dict) and frame["type"] == "run"] == ["c-0"]
     assert ran.frame()["conversation"] == refused.conversation and uuid.UUID(ran.conversation)
     assert [work.for_user for work, _ in talk_lines_in_memory] == [ANA_EMAIL, ANA_EMAIL]
 

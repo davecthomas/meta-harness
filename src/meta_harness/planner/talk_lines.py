@@ -92,9 +92,10 @@ class Line:
             "says": self.says,
         }
 
-    def frame(self) -> dict[str, Any]:
-        """The `understood` frame the console is sent as the line is written."""
-        return {"type": "understood", "conversation": self.conversation, **self.shown()}
+    def frame(self, call: str = "") -> dict[str, Any]:
+        """The `understood` frame the console is sent as the line is written. call: the id of the tool call it is
+        for, which the call's `ask` and `run` frames carry too, "" for a reply with no tool call."""
+        return {"type": "understood", "conversation": self.conversation, "call": call, **self.shown()}
 
 
 def ended(result: dict[str, Any], failed: bool, took: talk_tools.Took) -> str:

@@ -2017,8 +2017,8 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   also holds one sentence for the person, `says`, such as "Understood: Approve the plan, 'Speed up the build'.
   Done." The planner makes it once and keeps it.
 
-  The planner sends the console each line in an `understood` frame, with the conversation's id and the line's
-  fields, before it gives the model the call's result. It then keeps the line under the person, in
+  The planner sends the console each line in an `understood` frame, with the conversation's id, the tool call's
+  id (as in the call's `ask` and `run` frames) and the line's fields, before it gives the model the call's result. It then keeps the line under the person, in
   `planner.talk_line`. The table's row rule (`row_rules.BY_OWNER`) lets each person read and write only their
   own lines. A write runs in a thread, and one that fails is logged under its own name while the conversation
   goes on. `GET /v1/me/talk/log` (`planner/talk_api.py`) serves the caller's newest 50 conversations, newest
