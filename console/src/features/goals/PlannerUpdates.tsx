@@ -8,7 +8,7 @@ import { Alert, Anchor, Badge, Button, Collapse, Group, Loader, Paper, Stack, Te
 import { IconRefresh } from "@tabler/icons-react";
 import { VoiceMark } from "../../components/Voice";
 import { api } from "../../api";
-import { described } from "../../commands";
+import { buttonLabel, described } from "../../commands";
 import { GOAL } from "./goalCommands";
 import { SubTitle, when } from "../../components/ui";
 import { NeedButton, type Need } from "./needActions";
@@ -206,7 +206,7 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
         </Group>
         {open && (
           <Button size="xs" variant="default" style={{ flexShrink: 0 }} leftSection={<IconRefresh size={14} />} loading={asking} disabled={acted} onClick={() => void ask(ASK)}>
-            {GOAL.ask_update.label}
+            {buttonLabel(GOAL.ask_update)}
           </Button>
         )}
       </Group>

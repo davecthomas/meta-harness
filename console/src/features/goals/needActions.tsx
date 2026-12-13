@@ -18,7 +18,7 @@ import { HeldActions, heldButtons } from "./sizing";
 import { NEED_KEY_PARAM, NEED_PARAM, needLink } from "./needLink";
 import { ActionButton } from "../../components/ActionButton";
 import { CommandButton } from "../../components/CommandButton";
-import { described } from "../../commands";
+import { buttonLabel, described } from "../../commands";
 import { GOAL } from "./goalCommands";
 import { PLAN } from "./planCommands";
 import { type Send } from "../../client";
@@ -321,7 +321,7 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
           <ConfirmButton
             size="xs"
             color="teal"
-            label={PLAN.accept_fix.label}
+            label={buttonLabel(PLAN.accept_fix)}
             title={ACCEPT_FIX.title}
             says={
               <Stack gap={4}>

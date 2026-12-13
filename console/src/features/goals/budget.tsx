@@ -3,7 +3,7 @@ import { Alert, Anchor, Badge, Button, Group, Modal, NumberInput, Stack, Text } 
 import { Link } from "react-router-dom";
 import { IconCoin, IconPlayerPlay } from "@tabler/icons-react";
 import { api, type BudgetAlertServed, type Goal } from "../../api";
-import { described } from "../../commands";
+import { buttonLabel, described } from "../../commands";
 import { GOAL } from "./goalCommands";
 import type { BudgetResume } from "./api";
 import { BudgetEdit, type FieldProps } from "./GoalFields";
@@ -146,7 +146,7 @@ export function ResumeBudget(props: {
   return (
     <>
       <Button size={props.size} variant={props.variant} leftSection={<IconPlayerPlay size={16} />} onClick={open}>
-        {GOAL.raise_budget.label}
+        {buttonLabel(GOAL.raise_budget)}
       </Button>
       <Modal opened={opened} onClose={() => setOpened(false)} title={GOAL.raise_budget.asks.title}>
         <Stack gap="md">

@@ -1,11 +1,11 @@
 import type { ButtonProps } from "@mantine/core";
 import type { Action, Run } from "../action";
-import { described, type Answer, type Given, type SendName, type Sends } from "../commands";
+import { buttonLabel, described, type Answer, type Given, type SendName, type Sends } from "../commands";
 import { ActionButton } from "./ActionButton";
 import { ConfirmButton } from "./ConfirmButton";
 
 // The button for a command that sends (commands.ts), with what the command takes given. It shows the command's
-// label and runs the command's send, so a page names no send of its own and the palette, the page and any other
+// button words (buttonLabel) and runs the command's send, so a page names no send of its own and the palette, the page and any other
 // caller run one thing. A command that asks first opens its question (ConfirmButton), and any other runs at the
 // press (ActionButton). Either way the send goes through the control's useAction: busy until the page shows
 // the result, and a failure beside the control with what to do next.
@@ -27,7 +27,7 @@ export function CommandButton<K extends SendName>(props: ButtonProps & {
   "data-testid"?: string;
 }) {
   const { command, given, label, doing, onDone, action, ...button } = props;
-  const shown = label ?? command.label;
+  const shown = label ?? buttonLabel(command);
   const run = async (send: Run) => {
     const answer = await send(described(command, given));
     await onDone?.(answer);

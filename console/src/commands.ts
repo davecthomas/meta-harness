@@ -80,8 +80,11 @@ export interface Asks {
 export interface Command {
   // Its name for code, by feature: "goals.new", "pages.tasks".
   id: string;
-  // Its button's words.
+  // Its name, which stands alone wherever it shows: "Pause the goal", "Fix the default branch".
   label: string;
+  // Its button's words where the place already says what it is about: "Pause", "Fix it". Without it, the label
+  // (buttonLabel).
+  short?: string;
   // One sentence that says what it does.
   says: string;
   // What it takes before it can run. None: it runs anywhere.
@@ -94,6 +97,9 @@ export interface Command {
   admin?: boolean;
   // Its keyboard shortcut, each key apart: "g o", "n".
   keys?: string;
+  // Set when it is one of a goal's moves (planner/goal_moves.py MOVES), under the move's name. The goal's row
+  // lists the moves the goal offers now, and the command is offered only for a goal that lists this one.
+  move?: string;
   runs: Runs;
 }
 
@@ -102,10 +108,21 @@ export type Sends<K extends SendName = SendName> = Command & { runs: SendRuns<K>
 
 // A command that sends and so changes something: what a feature declares for each button that takes no form.
 // asks: given when its button asks first, and then the command is known to carry its question.
-export function sending<K extends SendName>(id: string, label: string, says: string, takes: readonly Argument[], runs: SendRuns<K>, asks: Asks): Sends<K> & { asks: Asks };
-export function sending<K extends SendName>(id: string, label: string, says: string, takes: readonly Argument[], runs: SendRuns<K>): Sends<K>;
-export function sending<K extends SendName>(id: string, label: string, says: string, takes: readonly Argument[], runs: SendRuns<K>, asks?: Asks): Sends<K> {
-  return { id, label, says, takes, changes: true, asks, runs };
+// label: its name, or its name with its button's shorter words (Command.short).
+export function sending<K extends SendName>(id: string, label: Named, says: string, takes: readonly Argument[], runs: SendRuns<K>, asks: Asks): Sends<K> & { asks: Asks };
+export function sending<K extends SendName>(id: string, label: Named, says: string, takes: readonly Argument[], runs: SendRuns<K>): Sends<K>;
+export function sending<K extends SendName>(id: string, label: Named, says: string, takes: readonly Argument[], runs: SendRuns<K>, asks?: Asks): Sends<K> {
+  const named = typeof label === "string" ? { label } : label;
+  return { id, ...named, says, takes, changes: true, asks, runs };
+}
+
+// A command's name, alone or with the words its button shows.
+export type Named = string | { label: string; short: string };
+
+// The words a command's button shows: its short words where it has them, since the button's place says what it
+// is about. The palette and anything else that lists commands away from their place show the label.
+export function buttonLabel(command: Command): string {
+  return command.short ?? command.label;
 }
 
 // The send a command describes for what the caller gave: what a page's own control runs through useAction
@@ -148,8 +165,12 @@ export function givenBy(features: readonly Feature[], pathname: string): Given {
 }
 
 // The commands a caller may run now: the ones whose every argument it gives, and an admin's only for an admin.
-export function offered(commands: readonly Command[], given: Given, admin: boolean): Command[] {
-  return commands.filter((command) => (admin || !command.admin) && command.takes.every((argument) => given[argument] !== undefined));
+// moves: what the row of the goal given says the goal offers now. A command that is one of a goal's moves is
+// offered only when the row lists it, so not before the row is read.
+export function offered(commands: readonly Command[], given: Given, admin: boolean, moves: readonly string[] = []): Command[] {
+  return commands.filter(
+    (command) => (admin || !command.admin) && command.takes.every((argument) => given[argument] !== undefined) && (!command.move || moves.includes(command.move)),
+  );
 }
 
 // A command with its arguments given, so it takes nothing more: what a list of things to run holds. named: its

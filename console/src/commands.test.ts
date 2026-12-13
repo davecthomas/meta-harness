@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { bind, described, givenBy, offered, opens, sending, sends, taken, type Command } from "./commands";
+import { bind, buttonLabel, described, givenBy, offered, opens, sending, sends, taken, type Command } from "./commands";
 import { COMMANDS, FEATURES } from "./features";
 
 // The registry of commands (commands.ts, features/index.ts COMMANDS): every page and every described send is
@@ -136,6 +136,28 @@ test("a command is offered only when all it takes is given, and an admin's only 
   expect(offered(all, givenBy(FEATURES, "/goals"), false)).toEqual([]);
   expect(offered(all, givenBy(FEATURES, "/goals"), true)).toEqual([users]);
   expect(offered(all, { goal: "g-1", amount: 20 }, true)).toEqual(all);
+});
+
+// The goal's row lists the moves the goal offers now (planner/goal_moves.py), so a caller offers Resume to a
+// paused goal and never Pause, and offers neither before it has read the row.
+test("a command that is one of a goal's moves is offered only for a goal whose row lists the move", () => {
+  const pause = COMMANDS.find((command) => command.id === "goals.pause")!;
+  const resume = COMMANDS.find((command) => command.id === "goals.resume")!;
+  const review = COMMANDS.find((command) => command.id === "goals.review_plan")!;
+  expect(offered([pause, resume, review], { goal: "g-1" }, false, ["resume", "cancel"])).toEqual([resume, review]);
+  expect(offered([pause, resume, review], { goal: "g-1" }, false)).toEqual([review]);
+  // Every move the goal's page draws a button for is a command's.
+  const moves = COMMANDS.flatMap((command) => command.move ?? []);
+  for (const move of ["build", "start", "resume", "raise_budget", "reopen", "sweep", "pause", "cancel"]) expect(moves, move).toContain(move);
+});
+
+// A command's label stands alone, since the palette lists it with no page around it. Its button shows its short
+// words where it has them, since the button's place says what it is about.
+test("a command's button shows its short words, and its label where it has none", () => {
+  const pause = COMMANDS.find((command) => command.id === "goals.pause")!;
+  const review = COMMANDS.find((command) => command.id === "goals.review_plan")!;
+  expect([pause.label, buttonLabel(pause)]).toEqual(["Pause the goal", "Pause"]);
+  expect(buttonLabel(review)).toBe(review.label);
 });
 
 test("a command describes its send for what the caller gave, and one that opens a page describes none", () => {

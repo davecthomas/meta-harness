@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Anchor, Button, Checkbox, Group, Modal, Stack, Text } from "@mantine/core";
 import type { IssueProgress } from "../../api";
-import { described } from "../../commands";
+import { buttonLabel, described } from "../../commands";
 import { ISSUE } from "./issueCommands";
 import { Failed } from "../../components/Failed";
 import { PartlyDone, useAction } from "../../action";
@@ -56,7 +56,7 @@ export function RemoveIssue({ goalId, issueRef, effect = UNREAD, onRemoved }: { 
   return (
     <span role="presentation" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
       <Anchor component="button" type="button" size="xs" c="dimmed" onClick={open} aria-label={`Remove ${name} from the goal`}>
-        {ISSUE.remove.label}
+        {buttonLabel(ISSUE.remove)}
       </Anchor>
       <Modal opened={asking} onClose={dismiss} title={`Remove ${name} from the goal`}>
         <Stack gap="md" data-testid="remove-issue">

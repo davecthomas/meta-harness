@@ -1,4 +1,4 @@
-import { bind, opens, sends, type Asks, type Command, type Given, type Runs, type Sends } from "../../commands";
+import { buttonLabel, bind, opens, sends, type Asks, type Command, type Given, type Runs, type Sends } from "../../commands";
 import type { NeedsYouItem } from "../overview/needsYou";
 import { retryLimit } from "../tasks/Remedies";
 import { issueUrl } from "../trackers/refs";
@@ -39,7 +39,7 @@ function forNeed(name: string, label: string, says: string, runs: Runs, asks?: A
 // the need's button has for it, when they are not the goal's own.
 function forGoal(name: string, command: Sends, named: { label?: string; says?: string } = {}): Command {
   const runs: Runs = { send: command.runs.send, described: (given) => command.runs.described({ goal: goal(given) }) };
-  return forNeed(name, named.label ?? command.label, named.says ?? command.says, runs, command.asks);
+  return forNeed(name, named.label ?? buttonLabel(command), named.says ?? command.says, runs, command.asks);
 }
 
 const MERGE_ASKS: Asks = {
@@ -87,7 +87,7 @@ export const NEED_COMMANDS: Command[] = Object.values(NEED);
 // The command for a need's first button, and the label that button shows for this need. Null for a need with
 // no action, which its page settles.
 export function firstButton(asked: Needed): { command: Command; label: string } | null {
-  const named = (command: Command, label = command.label) => ({ command, label });
+  const named = (command: Command, label = buttonLabel(command)) => ({ command, label });
   // A need about a task gets its task's button; with no task, the goal's issues.
   const ofTask = (command: Command) => named(asked.task_id ? command : NEED.show_issues);
   switch (asked.action) {

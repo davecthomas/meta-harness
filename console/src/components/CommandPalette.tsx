@@ -61,11 +61,11 @@ export function CommandPalette({ admin }: { admin: boolean }) {
   const { busy, failed, act, clear } = useAction();
   const needs = useNeedsYou().items;
 
-  // What this person may run on this page, each with its arguments given.
-  const mine = useMemo(() => {
-    const given = givenBy(FEATURES, pathname);
-    return offered(COMMANDS, given, admin).map((command) => bind(command, given));
-  }, [pathname, admin]);
+  // What this person may run on this page, each with its arguments given. On a goal's page the goal's row says
+  // which of its moves it offers now: the page shows the same row, so the store reads it once.
+  const given = useMemo(() => givenBy(FEATURES, pathname), [pathname]);
+  const moves = useData(given.goal ? api.goal(given.goal) : null).data?.moves;
+  const mine = useMemo(() => offered(COMMANDS, given, admin, moves).map((command) => bind(command, given)), [given, admin, moves]);
   const asked = useMemo(() => (needs ?? []).flatMap((item) => needCommand(item) ?? []), [needs]);
 
   const shut = () => {

@@ -26,7 +26,7 @@ import { goalBadge } from "../../components/Outside";
 import { SideScroll } from "../../components/SideScroll";
 import { ActionMenu } from "../../components/ActionMenu";
 import { CommandButton } from "../../components/CommandButton";
-import { described, type Sends } from "../../commands";
+import { buttonLabel, described, type Sends } from "../../commands";
 import { GOAL } from "./goalCommands";
 import { ISSUE } from "./issueCommands";
 import { EVENT_BY_DO, NEED_KEY_PARAM, NEED_PARAM } from "./needActions";
@@ -263,14 +263,14 @@ export function GoalPage() {
   const buttons: HeaderButton[] = [];
   for (const move of goal.moves ?? []) {
     const button = MOVE_BUTTONS[move];
-    if (move === "raise_budget") buttons.push({ key: move, label: GOAL.raise_budget.label, icon: <IconPlayerPlay size={16} />, own: true, node: <ResumeBudget key={move} goalId={goal.id} goal={goal} /> });
+    if (move === "raise_budget") buttons.push({ key: move, label: buttonLabel(GOAL.raise_budget), icon: <IconPlayerPlay size={16} />, own: true, node: <ResumeBudget key={move} goalId={goal.id} goal={goal} /> });
     else if (button) {
       // The send says what it changes: the store reads the goal, its issues and the rest again before the control
       // lets go. A failure reaches the control's own useAction, which says it under the control.
       const given = { goal: goal.id };
       buttons.push({
         key: move,
-        label: button.command.label,
+        label: buttonLabel(button.command),
         icon: button.icon,
         send: (run: Run) => run(described(button.command, given)),
         doing: button.doing,
@@ -281,7 +281,7 @@ export function GoalPage() {
   if (open) {
     buttons.push({
       key: "change",
-      label: GOAL.change.label,
+      label: buttonLabel(GOAL.change),
       icon: <IconListCheck size={16} />,
       own: true,
       node: (
@@ -296,7 +296,7 @@ export function GoalPage() {
   if (goal.moves?.includes("cancel")) {
     buttons.push({
       key: "cancel",
-      label: GOAL.cancel.label,
+      label: buttonLabel(GOAL.cancel),
       icon: <IconX size={16} />,
       own: true,
       node: (
@@ -409,7 +409,7 @@ export function GoalPage() {
         chosen={issues.map((i) => i.ref)}
         goalId={goal.id}
         source={goalSource(goal)}
-        action={ISSUE.add.label}
+        action={buttonLabel(ISSUE.add)}
         onPick={async (refs, run) => {
           const held = new Set(issues.map((i) => i.ref));
           const added = refs.filter((r) => !held.has(r));

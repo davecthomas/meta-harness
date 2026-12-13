@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Button, Group, Modal, SegmentedControl, Stack, Text, Textarea } from "@mantine/core";
 import { IconListCheck } from "@tabler/icons-react";
 import { api, type Goal, type IssueLink } from "../../api";
-import { described } from "../../commands";
+import { buttonLabel, described } from "../../commands";
 import { GOAL } from "./goalCommands";
 import { Failed } from "../../components/Failed";
 import { speaking } from "../speech/SpeakButton";
@@ -48,7 +48,7 @@ export function ChangeGoal({ goalId, onAddIssues, onSaved }: { goalId: string; o
 
   return (
     <>
-      <Button variant="default" leftSection={<IconListCheck size={16} />} onClick={open}>{GOAL.change.label}</Button>
+      <Button variant="default" leftSection={<IconListCheck size={16} />} onClick={open}>{buttonLabel(GOAL.change)}</Button>
       <Modal opened={opened} onClose={() => setOpened(false)} title="Change goal" data-testid="change-goal">
         <Stack gap="md">
           <SegmentedControl fullWidth value={mode} onChange={setMode} data={[ADD, DESCRIBE]} aria-label="How to change the goal" />

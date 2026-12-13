@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { buttonLabel } from "../../commands";
 import { TaskName } from "../../components/TaskName";
 import { Checkbox, Group, Loader, Stack, Text } from "@mantine/core";
 import { IconX } from "@tabler/icons-react";
@@ -33,7 +34,7 @@ export function CancelGoal({ goalId, createdIssues = false, tracker = "its track
       color="red"
       variant="light"
       leftSection={<IconX size={16} />}
-      label={GOAL.cancel.label}
+      label={buttonLabel(GOAL.cancel)}
       title={GOAL.cancel.asks.title}
       says={<CancelEffects goalId={goalId} createdIssues={createdIssues} tracker={tracker} closeIssues={closeIssues} onCloseIssues={setCloseIssues} />}
       onConfirm={(run) => onCancel(run, createdIssues && closeIssues)}

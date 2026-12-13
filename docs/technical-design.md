@@ -3437,18 +3437,24 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
   A send that can change needs names `needs` among the kinds it changes, and the store reads the list again.
 - **Commands:** what the console can do is one list (`console/src/commands.ts`, `features/index.ts` `COMMANDS`). A
   feature declares its commands in a `commands.ts` beside its routes, and every navigation entry is a command that
-  opens its page. A command has an id, its button's label, one sentence that says what it does, what it takes (a
+  opens its page. A command has an id, a label, one sentence that says what it does, what it takes (a
   goal, a task, an amount, words, a need, an issue or several, canceled goals or a next step), whether it changes
-  anything, the question its button asks first, and what it runs: a page to open, or a described send. The command
+  anything, the question its button asks first, and what it runs: a page to open, or a described send. Its label
+  stands alone, since the palette lists it with no page around it: "Pause the goal", "Fix the default branch". A
+  command may also have short words for its button, whose place says what it is about: "Pause", "Fix it"
+  (`buttonLabel`). The command
   palette (`components/CommandPalette.tsx`, ⌘K or Ctrl+K) and the keyboard shortcuts hold no list of their own.
   They offer the commands whose arguments the open page gives, an admin's to an admin only, and each item of the
   needs list as the command of its first button (`features/goals/needCommands.ts`), labeled by that button and what
-  the item is about. A command that sends runs through `useAction`, after its question when its button asks first
-  (`ConfirmDialog`).
+  the item is about. A command that is one of a goal's moves names the move (`planner/goal_moves.py` `MOVES`), and
+  is offered only for a goal whose row lists that move (`offered`), so the palette offers Resume on a paused goal's
+  page and never Pause. A goal's other commands are offered on every page of the goal, and the service refuses one
+  that does not apply now. A command that sends runs through `useAction`, after its question when its button asks
+  first (`ConfirmDialog`).
   Every send a goal's, a plan's or an issue's button runs is a command (`features/goals/goalCommands.ts`,
   `planCommands.ts`, `issueCommands.ts`), so the palette offers them on the goal's pages. A send a command names
   runs only through its command. A page draws the command with `CommandButton`
-  (`components/CommandButton.tsx`), which shows the command's label and asks the command's question first. A
+  (`components/CommandButton.tsx`), which shows the command's button words and asks the command's question first. A
   dialog, a form or a menu keeps its own control and runs `described(command, given)` (`commands.ts`) in place of
   a member of the api. A need's first button that runs a goal's command is that command, for the need's goal.
   Where one send does two things, each is a command: a cancel that closes the plan's issues or leaves them, an

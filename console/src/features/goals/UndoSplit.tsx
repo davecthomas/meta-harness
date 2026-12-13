@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Button, Group, Modal, Stack, Text } from "@mantine/core";
 import { IconArrowBackUp } from "@tabler/icons-react";
 import { refLabel, type IssueProgress } from "../../api";
-import { described } from "../../commands";
+import { buttonLabel, described } from "../../commands";
 import { ISSUE } from "./issueCommands";
 import { Failed } from "../../components/Failed";
 import { IssueLink } from "../../components/ui";
@@ -42,7 +42,7 @@ export function UndoSplit({ goalId, issue, onChanged }: { goalId: string; issue:
     <span role="presentation" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} data-testid="undo-split">
       {offer.offered ? (
         <Button size="compact-xs" variant="default" leftSection={<IconArrowBackUp size={12} />} onClick={() => setAsking(true)} aria-label={`Undo the split of ${name}`}>
-          {ISSUE.undo_split.label}
+          {buttonLabel(ISSUE.undo_split)}
         </Button>
       ) : (
         <Text size="xs" c="dimmed">{offer.says}</Text>

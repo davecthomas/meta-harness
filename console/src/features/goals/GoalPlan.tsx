@@ -19,7 +19,7 @@ import { Said } from "../../components/Said";
 import { ErrorAlert, ScrollFold, SectionTitle, SubTitle, when } from "../../components/ui";
 import { ActionButton } from "../../components/ActionButton";
 import { CommandButton } from "../../components/CommandButton";
-import { described } from "../../commands";
+import { buttonLabel, described } from "../../commands";
 import { PLAN } from "./planCommands";
 import { useAction, type Run } from "../../action";
 import { sayEach } from "./sayEach";
@@ -683,7 +683,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
                 changed();
               }}
             >
-              {PLAN.replan.label}
+              {buttonLabel(PLAN.replan)}
             </ActionButton>
           </Group>
         </Stack>
@@ -746,7 +746,7 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
           <Textarea label="Note for the planner" placeholder="What changed, or what to do differently" autosize minRows={3} value={note} onChange={(e) => setNote(e.currentTarget.value)} {...speaking(note, setNote)} />
           <Group justify="flex-end" align="flex-start">
             <Button variant="default" onClick={() => setAsking(false)}>Cancel</Button>
-            <ActionButton doing="Asking…" run={planAgain}>{PLAN.replan.label}</ActionButton>
+            <ActionButton doing="Asking…" run={planAgain}>{buttonLabel(PLAN.replan)}</ActionButton>
           </Group>
         </Stack>
       </Modal>

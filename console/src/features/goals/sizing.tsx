@@ -17,7 +17,7 @@ import { SIGNED_ISSUES } from "./provenance";
 import { errorText } from "../../components/ReadFailed";
 import { Failed } from "../../components/Failed";
 import { useAction } from "../../action";
-import { described } from "../../commands";
+import { buttonLabel, described } from "../../commands";
 import { ISSUE } from "./issueCommands";
 import { useLatestAction } from "./useLatestAction";
 
@@ -296,7 +296,7 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
           )}
           {allowed.has("step_done") && (
             <Button size="compact-xs" variant="default" loading={running} onClick={() => void stepDone()}>
-              {ISSUE.step_done.label}
+              {buttonLabel(ISSUE.step_done)}
             </Button>
           )}
           {allowed.has("goal_repos") && (
@@ -312,7 +312,7 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
           )}
           {allowed.has("run_anyway") && (
             <Button size="compact-xs" variant="default" leftSection={<IconPlayerPlay size={12} />} loading={running} onClick={() => void runAnyway()}>
-              {props.issue.run_label || ISSUE.run_anyway.label}
+              {props.issue.run_label || buttonLabel(ISSUE.run_anyway)}
             </Button>
           )}
           {allowed.has("split") && (
